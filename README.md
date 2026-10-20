@@ -442,7 +442,7 @@ DELETE /v1/memories/{id}
 
 - 手动记忆来自 `memory` 工具或 API
 - `AUTO_MEMORY=1` 时，每个成功 turn 后会调用模型提取 0-3 条长期事实
-- 配置 `EMBEDDING_MODEL` 且 `OPENAI_API_KEY` 可用时，记忆会生成 embedding，搜索走余弦相似度；新记忆与已有条目的 cosine ≥ 0.98 时视为同一条事实，更新来源/时间而不再重复写入
+- 配置 `EMBEDDING_MODEL` 且 `OPENAI_API_KEY` 可用时，记忆会生成 embedding，搜索走余弦相似度；新记忆与已有条目的 cosine ≥ 0.98 时视为同一条事实，更新来源/时间而不再重复写入；写入前拒绝含凭证/密钥或指令注入、外泄模式的文本
 - 上下文注入时按最近一条用户消息的 embedding 对记忆做相关性排序（最多 50 条），而不是只按创建时间取前 100 条；没有 embedding 时回退到最近记忆
 - 没有 embedding 时回退到 LIKE 子串检索
 - `MESSAGE_EMBEDDINGS_ENABLED=1` 时，新的用户/助手消息会异步生成 embedding，供 `/v1/search?mode=semantic|hybrid` 使用；服务端会把这些消息内容发送到配置的 embeddings 端点
