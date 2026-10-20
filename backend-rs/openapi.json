@@ -1780,12 +1780,32 @@
             "application/json": {
               "schema": {
                 "type": "object",
-                "required": [
-                  "goal"
-                ],
                 "properties": {
                   "goal": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Single goal. Omit when sending tasks."
+                  },
+                  "tasks": {
+                    "type": "array",
+                    "maxItems": 10,
+                    "description": "Batch of up to 10 goals run concurrently. Returns {results: [...]} in input order; all output_schema values are validated before any child starts.",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "goal"
+                      ],
+                      "properties": {
+                        "goal": {
+                          "type": "string"
+                        },
+                        "context": {
+                          "type": "string"
+                        },
+                        "output_schema": {
+                          "type": "object"
+                        }
+                      }
+                    }
                   },
                   "parent_conversation_id": {
                     "type": "string"

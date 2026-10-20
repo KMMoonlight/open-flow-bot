@@ -160,7 +160,7 @@ async fn subagent_runs_per_turn_are_limited() {
     .await;
     let parent_turn_id = turn["id"].as_str().unwrap();
 
-    for _ in 0..4 {
+    for _ in 0..10 {
         let (status, _) = call(
             &state,
             &token,
@@ -255,6 +255,73 @@ async fn subagent_validates_structured_output() {
         Some(json!({
             "goal": "/echo anything",
             "output_schema": {"type": "string", "pattern": "^x$"}
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn batch_subagents_run_and_validate_before_starting() {
+    let (_dir, state, token) = setup().await;
+    let schema = json!({
+        "type": "object",
+        "required": ["value"],
+        "additionalProperties": false,
+        "properties": {"value": {"type": "integer"}}
+    });
+    let (status, body) = call(
+        &state,
+        &token,
+        "POST",
+        "/v1/subagents",
+        Some(json!({
+            "tasks": [
+                {"goal": "/echo first"},
+                {
+                    "goal": "/echo {\"value\": 7}",
+                    "context": "use the cached data",
+                    "output_schema": schema
+                }
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let results = body["results"].as_array().unwrap();
+    assert_eq!(results.len(), 2);
+    assert_eq!(results[0]["status"], "completed");
+    assert_eq!(results[0]["output"], "first");
+    assert_eq!(results[1]["status"], "completed", "{}", results[1]);
+    assert_eq!(results[1]["output_json"], json!({"value": 7}));
+
+    let (_, before) = call(&state, &token, "GET", "/v1/subagents", None).await;
+    let count_before = before.as_array().unwrap().len();
+    let (status, _) = call(
+        &state,
+        &token,
+        "POST",
+        "/v1/subagents",
+        Some(json!({
+            "tasks": [
+                {"goal": "/echo x"},
+                {"goal": "/echo y", "output_schema": {"type": "string", "pattern": "^x$"}}
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (_, after) = call(&state, &token, "GET", "/v1/subagents", None).await;
+    assert_eq!(after.as_array().unwrap().len(), count_before);
+
+    let (status, _) = call(
+        &state,
+        &token,
+        "POST",
+        "/v1/subagents",
+        Some(json!({
+            "goal": "/echo single",
+            "tasks": [{"goal": "/echo nested"}]
         })),
     )
     .await;

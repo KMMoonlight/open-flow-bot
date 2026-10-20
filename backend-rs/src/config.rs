@@ -140,7 +140,7 @@ impl Config {
             auto_memory: env_bool_default("AUTO_MEMORY", false),
             memory_snapshot_seconds: env_u64("MEMORY_SNAPSHOT_SECONDS", 1_800).min(86_400),
             max_subagent_depth: env_u64("MAX_SUBAGENT_DEPTH", 2).clamp(0, 10) as usize,
-            max_subagent_runs_per_turn: env_u64("MAX_SUBAGENT_RUNS_PER_TURN", 4).clamp(1, 50)
+            max_subagent_runs_per_turn: env_u64("MAX_SUBAGENT_RUNS_PER_TURN", 10).clamp(1, 50)
                 as usize,
             max_steps: env_i64("MAX_STEPS", 20),
             scheduler_enabled: env_bool_default("SCHEDULER_ENABLED", true),

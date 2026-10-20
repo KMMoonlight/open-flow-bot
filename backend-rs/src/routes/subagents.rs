@@ -12,8 +12,18 @@ use crate::services::users;
 use crate::state::AppState;
 
 #[derive(Deserialize)]
-pub struct CreateSubagent {
+pub struct SubagentTaskInput {
     pub goal: String,
+    pub context: Option<String>,
+    pub output_schema: Option<Value>,
+}
+
+#[derive(Deserialize)]
+pub struct CreateSubagent {
+    /// Single goal. Omit when sending `tasks`.
+    pub goal: Option<String>,
+    /// Run up to 10 goals concurrently.
+    pub tasks: Option<Vec<SubagentTaskInput>>,
     pub parent_conversation_id: Option<String>,
     pub parent_turn_id: Option<String>,
     pub bot_id: Option<String>,
@@ -23,6 +33,32 @@ pub struct CreateSubagent {
     /// Optional JSON Schema for structured output (supported subset: type,
     /// enum, required, properties, additionalProperties, items).
     pub output_schema: Option<Value>,
+}
+
+fn map_error(error: subagents::SubagentError) -> ApiError {
+    match error {
+        subagents::SubagentError::Invalid(message) => ApiError::BadRequest(message),
+        other => ApiError::Internal(other.to_string()),
+    }
+}
+
+fn batch_results(
+    results: Vec<Result<subagents::SubagentResult, subagents::SubagentError>>,
+) -> Value {
+    json!({
+        "results": results
+            .into_iter()
+            .enumerate()
+            .map(|(index, result)| match result {
+                Ok(result) => result.to_json(),
+                Err(error) => json!({
+                    "index": index,
+                    "status": "failed",
+                    "error": error.to_string(),
+                }),
+            })
+            .collect::<Vec<_>>()
+    })
 }
 
 #[derive(FromRow)]
@@ -69,7 +105,13 @@ pub async fn create(
     device: Device,
     Json(body): Json<CreateSubagent>,
 ) -> ApiResult<Json<Value>> {
-    if body.goal.trim().is_empty() {
+    let single_goal = body.goal.as_deref().unwrap_or_default().trim();
+    if body.tasks.is_some() && !single_goal.is_empty() {
+        return Err(ApiError::BadRequest(
+            "pass either goal or tasks, not both".into(),
+        ));
+    }
+    if body.tasks.is_none() && single_goal.is_empty() {
         return Err(ApiError::BadRequest("goal is required".into()));
     }
     let mut bot_id = body.bot_id.clone();
@@ -108,11 +150,46 @@ pub async fn create(
             return Err(ApiError::NotFound("parent turn not found".into()));
         }
     }
+    if let Some(tasks) = body.tasks.as_ref() {
+        let tasks: Vec<subagents::SubagentTask> = tasks
+            .iter()
+            .map(|task| subagents::SubagentTask {
+                goal: task.goal.clone(),
+                context: task.context.clone(),
+                output_schema: task.output_schema.clone(),
+            })
+            .collect();
+        let results = subagents::run_tasks(
+            &state.runtime,
+            &state.db,
+            &tasks,
+            body.parent_conversation_id.as_deref(),
+            body.parent_turn_id.as_deref(),
+            &device.user_id,
+            &bot_id,
+            body.background,
+        )
+        .await
+        .map_err(map_error)?;
+        let _ = audit::record(
+            &state.db,
+            Some(&device.id),
+            "subagent.created",
+            None,
+            json!({
+                "count": results.len(),
+                "status": if body.background { "running" } else { "completed" },
+                "background": body.background,
+            }),
+        )
+        .await;
+        return Ok(Json(batch_results(results)));
+    }
     let result = if body.background {
         subagents::start_background_subagent(
             &state.runtime,
             &state.db,
-            &body.goal,
+            single_goal,
             body.parent_conversation_id.as_deref(),
             body.parent_turn_id.as_deref(),
             &device.user_id,
@@ -124,7 +201,7 @@ pub async fn create(
         subagents::run_subagent(
             &state.runtime,
             &state.db,
-            &body.goal,
+            single_goal,
             body.parent_conversation_id.as_deref(),
             body.parent_turn_id.as_deref(),
             &device.user_id,
@@ -133,10 +210,7 @@ pub async fn create(
         )
         .await
     }
-    .map_err(|error| match error {
-        subagents::SubagentError::Invalid(message) => ApiError::BadRequest(message),
-        other => ApiError::Internal(other.to_string()),
-    })?;
+    .map_err(map_error)?;
     let _ = audit::record(
         &state.db,
         Some(&device.id),

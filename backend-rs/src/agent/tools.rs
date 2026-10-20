@@ -315,18 +315,32 @@ impl ToolRegistry {
                 "type": "function",
                 "function": {
                     "name": "subagent",
-                    "description": "Delegate a self-contained goal to a child agent with its own conversation. By default the call waits and returns the child's final answer. Set background=true to return immediately with a run id that can be checked with subagent_status. Pass output_schema to require a validated JSON result.",
+                    "description": "Delegate a self-contained goal to a child agent with its own conversation. By default the call waits and returns the child's final answer. Set background=true to return immediately with a run id that can be checked with subagent_status. Pass output_schema to require a validated JSON result. Pass `tasks` (max 10) to delegate a batch concurrently; omit `goal` in that case.",
                     "parameters": {
                         "type": "object",
                         "properties": {
-                            "goal": {"type": "string"},
+                            "goal": {"type": "string", "description": "Single goal. Omit when using tasks."},
                             "background": {"type": "boolean", "description": "Run the child without blocking this turn."},
                             "output_schema": {
                                 "type": "object",
                                 "description": "Optional JSON Schema for the child's final answer. Supported: type, enum, required, properties, additionalProperties (boolean), items. The result is returned as output_json; a mismatch fails the run with an error."
+                            },
+                            "tasks": {
+                                "type": "array",
+                                "maxItems": 10,
+                                "description": "Batch of goals run concurrently. Returns {results: [...]} in input order.",
+                                "items": {
+                                    "type": "object",
+                                    "required": ["goal"],
+                                    "properties": {
+                                        "goal": {"type": "string"},
+                                        "context": {"type": "string", "description": "Optional background material appended to the child's goal."},
+                                        "output_schema": {"type": "object", "description": "Per-task JSON Schema for structured output."}
+                                    },
+                                    "additionalProperties": false
+                                }
                             }
                         },
-                        "required": ["goal"],
                         "additionalProperties": false
                     }
                 }
@@ -1453,7 +1467,8 @@ impl ToolRegistry {
         let goal = arguments
             .get("goal")
             .and_then(Value::as_str)
-            .unwrap_or_default();
+            .unwrap_or_default()
+            .trim();
         let runtime = self
             .runtime
             .get()
@@ -1463,6 +1478,54 @@ impl ToolRegistry {
             .get("background")
             .and_then(Value::as_bool)
             .unwrap_or(false);
+        if let Some(tasks) = arguments.get("tasks") {
+            if !goal.is_empty() {
+                return Err("pass either goal or tasks, not both".into());
+            }
+            let tasks = tasks.as_array().ok_or("tasks must be an array")?;
+            let tasks: Vec<subagents::SubagentTask> = tasks
+                .iter()
+                .map(|task| {
+                    Ok(subagents::SubagentTask {
+                        goal: task
+                            .get("goal")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string(),
+                        context: task
+                            .get("context")
+                            .and_then(Value::as_str)
+                            .map(str::to_string),
+                        output_schema: task.get("output_schema").cloned(),
+                    })
+                })
+                .collect::<Result<Vec<_>, String>>()?;
+            let results = subagents::run_tasks(
+                &runtime,
+                &self.context.db,
+                &tasks,
+                Some(&context.conversation_id),
+                Some(&context.turn_id),
+                &context.user_id,
+                &context.bot_id,
+                background,
+            )
+            .await
+            .map_err(|error| error.to_string())?;
+            let results: Vec<Value> = results
+                .into_iter()
+                .enumerate()
+                .map(|(index, result)| match result {
+                    Ok(result) => result.to_json(),
+                    Err(error) => json!({
+                        "index": index,
+                        "status": "failed",
+                        "error": error.to_string(),
+                    }),
+                })
+                .collect();
+            return Ok(json!({"results": results}));
+        }
         let output_schema = arguments.get("output_schema");
         let result = if background {
             subagents::start_background_subagent(

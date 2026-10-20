@@ -52,6 +52,108 @@ fn is_terminal(status: &str) -> bool {
 /// tool execution cannot exceed the per-turn run limit.
 static CREATE_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 
+/// One entry in a delegated batch. `context` is optional background material
+/// appended to the child's goal; `output_schema` constraints are validated
+/// before any child starts.
+#[derive(Clone, Debug)]
+pub struct SubagentTask {
+    pub goal: String,
+    pub context: Option<String>,
+    pub output_schema: Option<Value>,
+}
+
+impl SubagentTask {
+    fn composed_goal(&self) -> String {
+        match self
+            .context
+            .as_deref()
+            .map(str::trim)
+            .filter(|context| !context.is_empty())
+        {
+            Some(context) => format!("{}\n\n## Context\n{context}", self.goal.trim()),
+            None => self.goal.trim().to_string(),
+        }
+    }
+
+    fn check(&self, index: usize) -> Result<(), SubagentError> {
+        let goal = self.composed_goal();
+        if goal.is_empty() {
+            return Err(SubagentError::Invalid(format!(
+                "tasks[{index}].goal is required"
+            )));
+        }
+        if goal.chars().count() > 20_000 {
+            return Err(SubagentError::Invalid(format!(
+                "tasks[{index}] goal is too long"
+            )));
+        }
+        if let Some(schema) = &self.output_schema {
+            json_schema::check_schema(schema).map_err(|error| {
+                SubagentError::Invalid(format!("tasks[{index}].output_schema: {error}"))
+            })?;
+        }
+        Ok(())
+    }
+}
+
+/// Delegate a batch concurrently. All tasks are validated before the first
+/// child is created so a bad schema cannot leave a partial batch behind.
+/// Per-task failures after that point are returned in place.
+pub async fn run_tasks(
+    runtime: &Arc<AgentRuntime>,
+    db: &SqlitePool,
+    tasks: &[SubagentTask],
+    parent_conversation_id: Option<&str>,
+    parent_turn_id: Option<&str>,
+    user_id: &str,
+    bot_id: &str,
+    background: bool,
+) -> Result<Vec<Result<SubagentResult, SubagentError>>, SubagentError> {
+    if tasks.is_empty() {
+        return Err(SubagentError::Invalid("tasks must not be empty".into()));
+    }
+    if tasks.len() > 10 {
+        return Err(SubagentError::Invalid(
+            "at most 10 subagent tasks per call".into(),
+        ));
+    }
+    for (index, task) in tasks.iter().enumerate() {
+        task.check(index)?;
+    }
+    let futures = tasks.iter().map(|task| {
+        let goal = task.composed_goal();
+        let schema = task.output_schema.clone();
+        async move {
+            if background {
+                start_background_subagent(
+                    runtime,
+                    db,
+                    &goal,
+                    parent_conversation_id,
+                    parent_turn_id,
+                    user_id,
+                    bot_id,
+                    schema.as_ref(),
+                )
+                .await
+            } else {
+                run_subagent(
+                    runtime,
+                    db,
+                    &goal,
+                    parent_conversation_id,
+                    parent_turn_id,
+                    user_id,
+                    bot_id,
+                    schema.as_ref(),
+                )
+                .await
+            }
+        }
+    });
+    Ok(futures_util::future::join_all(futures).await)
+}
+
 struct CreatedRun {
     run_id: String,
     child_conversation_id: String,
