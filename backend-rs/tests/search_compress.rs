@@ -207,3 +207,72 @@ async fn turn_attaches_uploaded_file() {
         .unwrap();
     assert_eq!(links, 1);
 }
+
+#[tokio::test]
+async fn cjk_search_uses_trigram_index_and_like_fallback() {
+    let (_dir, state, token) = setup().await;
+    let conversation = conversation(&state, &token).await;
+    turn(
+        &state,
+        &token,
+        &conversation,
+        "/echo 这是一个用于测试中文检索的句子",
+        "cjk-1",
+    )
+    .await;
+
+    // Four-character substring: must be found in the middle of a sentence.
+    let (status, hits) = call(
+        &state,
+        &token,
+        "GET",
+        "/v1/search?q=%E4%B8%AD%E6%96%87%E6%A3%80%E7%B4%A2",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        hits["hits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|hit| hit["conversation_id"] == conversation),
+        "trigram search should find 中文检索: {hits}"
+    );
+
+    // Two-character query is too short for trigram and falls back to LIKE.
+    let (status, hits) = call(
+        &state,
+        &token,
+        "GET",
+        "/v1/search?q=%E4%B8%AD%E6%96%87",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        hits["hits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|hit| hit["conversation_id"] == conversation),
+        "LIKE fallback should find 中文: {hits}"
+    );
+}
+
+#[tokio::test]
+async fn fts_search_is_order_independent() {
+    let (_dir, state, token) = setup().await;
+    let conversation = conversation(&state, &token).await;
+    turn(&state, &token, &conversation, "/echo alpha beta", "fts-1").await;
+    let (status, hits) = call(&state, &token, "GET", "/v1/search?q=beta%20alpha", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        hits["hits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|hit| hit["conversation_id"] == conversation),
+        "FTS should match terms regardless of order: {hits}"
+    );
+}

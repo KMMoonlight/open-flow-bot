@@ -1,0 +1,329 @@
+use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::Arc;
+
+use serde_json::{Value, json};
+use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::process::Command;
+use tokio::sync::Mutex;
+
+use super::ExecutorConfig;
+use super::runner::sandbox_args;
+
+const OUTPUT_CAP_BYTES: usize = 200_000;
+
+#[derive(Default)]
+pub struct ProcessRegistry {
+    entries: Mutex<HashMap<String, Arc<Mutex<ProcessEntry>>>>,
+}
+
+struct ProcessEntry {
+    id: String,
+    scope: String,
+    command: String,
+    cwd: PathBuf,
+    started_at: String,
+    status: String,
+    exit_code: Option<i32>,
+    pid: Option<u32>,
+    stdout: RingBuffer,
+    stderr: RingBuffer,
+}
+
+#[derive(Default)]
+struct RingBuffer {
+    data: VecDeque<u8>,
+    truncated: bool,
+}
+
+impl RingBuffer {
+    fn push(&mut self, chunk: &[u8]) {
+        self.data.extend(chunk);
+        if self.data.len() > OUTPUT_CAP_BYTES {
+            let excess = self.data.len() - OUTPUT_CAP_BYTES;
+            self.data.drain(..excess);
+            self.truncated = true;
+        }
+    }
+
+    fn text(&self) -> String {
+        String::from_utf8_lossy(&self.data.iter().copied().collect::<Vec<_>>()).into_owned()
+    }
+}
+
+impl ProcessRegistry {
+    pub async fn start(
+        &self,
+        config: &ExecutorConfig,
+        scope: &str,
+        command: &str,
+        cwd: &Path,
+    ) -> Result<Value, String> {
+        if command.trim().is_empty() {
+            return Err("command is required".into());
+        }
+        {
+            let mut entries = self.entries.lock().await;
+            let mut running = 0;
+            let mut finished = vec![];
+            for (id, entry) in entries.iter() {
+                let entry = entry.lock().await;
+                if entry.scope != scope {
+                    continue;
+                }
+                if entry.status == "running" {
+                    running += 1;
+                } else {
+                    finished.push((entry.started_at.clone(), id.clone()));
+                }
+            }
+            if running >= 32 {
+                return Err("too many background processes for this user (max 32)".into());
+            }
+            // Finished entries stay queryable, but do not grow without bound.
+            if finished.len() > 64 {
+                finished.sort();
+                let excess = finished.len() - 64;
+                for (_, id) in finished.into_iter().take(excess) {
+                    entries.remove(&id);
+                }
+            }
+        }
+        let sandbox = sandbox_args(config, scope, command, cwd);
+        let mut process = if let Some(args) = &sandbox {
+            let mut process = Command::new(&config.bwrap_bin);
+            process.args(args);
+            process
+        } else {
+            let mut process = Command::new("bash");
+            process.arg("-lc").arg(command);
+            process
+        };
+        process
+            .current_dir(if sandbox.is_some() {
+                Path::new("/")
+            } else {
+                cwd
+            })
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(false);
+        if sandbox.is_none() {
+            process.env(
+                "HOME",
+                std::env::var("HOME").unwrap_or_else(|_| "/tmp".into()),
+            );
+            if let Some(proxy) = &config.egress_proxy_url {
+                for key in [
+                    "HTTP_PROXY",
+                    "HTTPS_PROXY",
+                    "ALL_PROXY",
+                    "http_proxy",
+                    "https_proxy",
+                    "all_proxy",
+                ] {
+                    process.env(key, proxy);
+                }
+            }
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            process.as_std_mut().process_group(0);
+        }
+        let mut child = process.spawn().map_err(|error| error.to_string())?;
+        let pid = child.id();
+        let stdout = child.stdout.take();
+        let stderr = child.stderr.take();
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        let entry = Arc::new(Mutex::new(ProcessEntry {
+            id: id.clone(),
+            scope: scope.to_string(),
+            command: command.to_string(),
+            cwd: cwd.to_path_buf(),
+            started_at: crate::db::now_iso(),
+            status: "running".into(),
+            exit_code: None,
+            pid,
+            stdout: RingBuffer::default(),
+            stderr: RingBuffer::default(),
+        }));
+        self.entries.lock().await.insert(id.clone(), entry.clone());
+
+        let stdout_entry = entry.clone();
+        tokio::spawn(async move {
+            drain(stdout, stdout_entry, true).await;
+        });
+        let stderr_entry = entry.clone();
+        tokio::spawn(async move {
+            drain(stderr, stderr_entry, false).await;
+        });
+        tokio::spawn(async move {
+            let status = child.wait().await;
+            let mut entry = entry.lock().await;
+            if entry.status == "running" {
+                entry.status = "exited".into();
+            }
+            if let Ok(status) = status {
+                entry.exit_code = status.code();
+            }
+        });
+        Ok(json!({"id": id, "pid": pid, "status": "running"}))
+    }
+
+    pub async fn status(&self, scope: &str, id: &str) -> Option<Value> {
+        let entry = {
+            let entries = self.entries.lock().await;
+            entries.get(id).cloned()?
+        };
+        let entry = entry.lock().await;
+        if entry.scope != scope {
+            return None;
+        }
+        Some(entry_json(&entry, true))
+    }
+
+    pub async fn list(&self, scope: &str) -> Value {
+        let entries: Vec<_> = self.entries.lock().await.values().cloned().collect();
+        let mut output = vec![];
+        for entry in entries {
+            let entry = entry.lock().await;
+            if entry.scope == scope {
+                output.push(entry_json(&entry, false));
+            }
+        }
+        Value::Array(output)
+    }
+
+    pub async fn kill(&self, scope: &str, id: &str) -> Result<Option<Value>, String> {
+        let entry = {
+            let entries = self.entries.lock().await;
+            entries.get(id).cloned()
+        };
+        let Some(entry) = entry else {
+            return Ok(None);
+        };
+        let mut entry = entry.lock().await;
+        if entry.scope != scope {
+            return Ok(None);
+        }
+        if entry.status != "running" {
+            return Ok(Some(entry_json(&entry, true)));
+        }
+        if let Some(pid) = entry.pid {
+            #[cfg(unix)]
+            unsafe {
+                // The child was started in its own process group.
+                libc::kill(-(pid as i32), libc::SIGTERM);
+            }
+            #[cfg(not(unix))]
+            {
+                let _ = pid;
+            }
+        }
+        entry.status = "killed".into();
+        Ok(Some(entry_json(&entry, true)))
+    }
+}
+
+async fn drain<R: AsyncRead + Unpin>(
+    reader: Option<R>,
+    entry: Arc<Mutex<ProcessEntry>>,
+    stdout: bool,
+) {
+    let Some(mut reader) = reader else {
+        return;
+    };
+    let mut buffer = [0u8; 8192];
+    loop {
+        match reader.read(&mut buffer).await {
+            Ok(0) => break,
+            Ok(n) => {
+                let mut entry = entry.lock().await;
+                if stdout {
+                    entry.stdout.push(&buffer[..n]);
+                } else {
+                    entry.stderr.push(&buffer[..n]);
+                }
+            }
+            Err(_) => break,
+        }
+    }
+}
+
+fn entry_json(entry: &ProcessEntry, include_output: bool) -> Value {
+    let mut value = json!({
+        "id": entry.id,
+        "command": entry.command,
+        "cwd": entry.cwd.to_string_lossy(),
+        "status": entry.status,
+        "exit_code": entry.exit_code,
+        "pid": entry.pid,
+        "started_at": entry.started_at,
+        "stdout_truncated": entry.stdout.truncated,
+        "stderr_truncated": entry.stderr.truncated,
+    });
+    if include_output {
+        value["stdout"] = Value::String(entry.stdout.text());
+        value["stderr"] = Value::String(entry.stderr.text());
+    }
+    value
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::executor::SandboxMode;
+
+    fn config(dir: &Path) -> ExecutorConfig {
+        ExecutorConfig {
+            workspace_dir: dir.join("workspace"),
+            files_dir: dir.join("files"),
+            token: "test".into(),
+            max_output_bytes: 1024,
+            browser_url: None,
+            browser_token: String::new(),
+            browser_timeout_seconds: 1,
+            snapshots_enabled: false,
+            snapshots_dir: dir.join("snapshots"),
+            egress_proxy_url: None,
+            sandbox_mode: SandboxMode::None,
+            sandbox_network: false,
+            bwrap_bin: "bwrap".into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn caps_running_processes_per_scope() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = config(dir.path());
+        let registry = ProcessRegistry::default();
+        for _ in 0..32 {
+            registry
+                .start(&config, "u1", "sleep 30", dir.path())
+                .await
+                .unwrap();
+        }
+        let error = registry
+            .start(&config, "u1", "sleep 30", dir.path())
+            .await
+            .unwrap_err();
+        assert!(error.contains("max 32"), "{error}");
+        // Limits are per user, not executor-wide.
+        registry
+            .start(&config, "u2", "sleep 30", dir.path())
+            .await
+            .unwrap();
+
+        for scope in ["u1", "u2"] {
+            for entry in registry.list(scope).await.as_array().unwrap() {
+                registry
+                    .kill(scope, entry["id"].as_str().unwrap())
+                    .await
+                    .unwrap();
+            }
+        }
+    }
+}

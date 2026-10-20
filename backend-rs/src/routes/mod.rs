@@ -1,16 +1,24 @@
 pub mod approvals;
+pub mod audit;
 pub mod auth;
+pub mod bots;
 pub mod compress;
 pub mod conversations;
 pub mod files;
+pub mod goals;
 pub mod health;
 pub mod jobs;
 pub mod mcp;
+pub mod memories;
 pub mod metrics;
+pub mod notifications;
+pub mod openapi;
 pub mod push;
 pub mod search;
+pub mod secrets;
 pub mod settings;
 pub mod skills;
+pub mod snapshots;
 pub mod subagents;
 pub mod sync;
 pub mod turns;
@@ -18,7 +26,7 @@ pub mod webhooks;
 pub mod ws;
 
 use axum::Router;
-use axum::routing::{get, post, put};
+use axum::routing::{get, patch, post, put};
 use tower_http::trace::TraceLayer;
 
 use crate::state::AppState;
@@ -26,9 +34,33 @@ use crate::state::AppState;
 pub fn app(state: AppState) -> Router {
     Router::new()
         .route("/v1/health", get(health::health))
+        .route("/v1/ready", get(health::ready))
+        .route("/v1/openapi.json", get(openapi::spec))
+        .route("/openapi.json", get(openapi::spec))
         .route("/v1/setup/status", get(auth::setup_status))
         .route("/v1/pair", post(auth::pair))
         .route("/v1/me", get(auth::me))
+        .route("/v1/bots", get(bots::list).post(bots::create))
+        .route("/v1/goals", get(goals::list).post(goals::create))
+        .route("/v1/memories", get(memories::list).post(memories::add))
+        .route("/v1/memories/search", get(memories::search))
+        .route(
+            "/v1/memories/{memory_id}",
+            patch(memories::update).delete(memories::delete),
+        )
+        .route(
+            "/v1/goals/{goal_id}",
+            patch(goals::update).delete(goals::delete),
+        )
+        .route(
+            "/v1/bots/{bot_id}",
+            get(bots::get).patch(bots::update).delete(bots::archive),
+        )
+        .route("/v1/bots/{bot_id}/restore", post(bots::restore))
+        .route(
+            "/v1/bots/{bot_id}/settings",
+            get(bots::get_settings).put(bots::update_settings),
+        )
         .route("/v1/mcp/servers", get(mcp::list).post(mcp::create))
         .route(
             "/v1/mcp/servers/{server_id}",
@@ -44,14 +76,25 @@ pub fn app(state: AppState) -> Router {
                 .patch(webhooks::update)
                 .delete(webhooks::delete),
         )
+        .route(
+            "/v1/webhooks/{webhook_id}/rotate-secret",
+            post(webhooks::rotate_secret),
+        )
+        .route(
+            "/v1/webhooks/{webhook_id}/deliveries",
+            get(webhooks::deliveries),
+        )
         .route("/v1/hooks/{secret}", post(webhooks::trigger))
         .route(
             "/v1/subagents",
             get(subagents::list).post(subagents::create),
         )
         .route("/v1/subagents/{run_id}", get(subagents::get))
+        .route("/v1/subagents/{run_id}/cancel", post(subagents::cancel))
         .route("/v1/skills", get(skills::list).post(skills::upsert))
+        .route("/v1/skills/curator", get(skills::curator))
         .route("/v1/skills/{name}", get(skills::get).delete(skills::delete))
+        .route("/v1/skills/{name}/archive", post(skills::archive))
         .route("/v1/jobs", get(jobs::list).post(jobs::create))
         .route(
             "/v1/jobs/{job_id}",
@@ -59,18 +102,59 @@ pub fn app(state: AppState) -> Router {
         )
         .route("/v1/jobs/{job_id}/runs", get(jobs::runs))
         .route("/v1/jobs/{job_id}/run", post(jobs::run))
+        .route("/v1/jobs/{job_id}/cancel", post(jobs::cancel))
         .route("/v1/files", get(files::list).post(files::upload))
-        .route("/v1/files/{file_id}", get(files::download))
+        .route(
+            "/v1/files/{file_id}",
+            get(files::download).delete(files::delete),
+        )
+        .route("/v1/files/{file_id}/text", get(files::text))
         .route("/v1/metrics", get(metrics::metrics))
+        .route("/v1/metrics/prometheus", get(metrics::prometheus))
         .route("/v1/heartbeat", get(metrics::heartbeat))
         .route("/v1/search", get(search::search))
+        .route("/v1/search/index", post(search::index))
         .route(
             "/v1/conversations/{conversation_id}/compress",
             post(compress::compress),
         )
         .route("/v1/settings", get(settings::get).put(settings::update))
+        .route("/v1/secrets", get(secrets::list))
+        .route("/v1/secrets/rotate", post(secrets::rotate))
+        .route(
+            "/v1/secrets/{name}",
+            put(secrets::put).delete(secrets::delete),
+        )
+        .route(
+            "/v1/snapshots",
+            get(snapshots::list).post(snapshots::create),
+        )
+        .route(
+            "/v1/snapshots/{snapshot_id}/restore",
+            post(snapshots::restore),
+        )
         .route("/v1/sync", get(sync::sync))
+        .route("/v1/audit", get(audit::list))
+        .route("/v1/notifications", get(notifications::list))
+        .route(
+            "/v1/notifications/unread-count",
+            get(notifications::unread_count),
+        )
+        .route("/v1/notifications/read-all", post(notifications::read_all))
+        .route(
+            "/v1/notifications/{notification_id}",
+            axum::routing::delete(notifications::delete),
+        )
+        .route(
+            "/v1/notifications/{notification_id}/read",
+            post(notifications::read),
+        )
+        .route(
+            "/v1/notifications/{notification_id}/unread",
+            post(notifications::unread),
+        )
         .route("/v1/approvals", get(approvals::list))
+        .route("/v1/approvals/{approval_id}", get(approvals::get))
         .route(
             "/v1/approvals/{approval_id}/decision",
             post(approvals::decide),
@@ -82,16 +166,38 @@ pub fn app(state: AppState) -> Router {
             axum::routing::delete(auth::revoke_device),
         )
         .route(
+            "/v1/devices/{device_id}/rotate",
+            post(auth::rotate_device_token),
+        )
+        .route(
             "/v1/conversations",
             get(conversations::list).post(conversations::create),
         )
         .route(
             "/v1/conversations/{conversation_id}",
-            get(conversations::get_one),
+            get(conversations::get_one)
+                .patch(conversations::update)
+                .delete(conversations::delete),
+        )
+        .route(
+            "/v1/conversations/{conversation_id}/branch",
+            post(conversations::branch),
+        )
+        .route(
+            "/v1/conversations/{conversation_id}/messages/{seq}",
+            axum::routing::delete(conversations::delete_message),
+        )
+        .route(
+            "/v1/conversations/{conversation_id}/messages/{seq}/regenerate",
+            post(conversations::regenerate),
         )
         .route(
             "/v1/conversations/{conversation_id}/messages",
             get(conversations::messages),
+        )
+        .route(
+            "/v1/conversations/{conversation_id}/export",
+            get(conversations::export),
         )
         .route(
             "/v1/conversations/{conversation_id}/turns",

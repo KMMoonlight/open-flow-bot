@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use async_trait::async_trait;
 use serde_json::Value;
 use tokio::sync::mpsc;
@@ -40,12 +42,66 @@ impl Provider for MockProvider {
             }
 
             let prompt = message.content.trim();
+            if let Some(needle) = prompt.strip_prefix("/system-contains ") {
+                let found = messages
+                    .iter()
+                    .any(|message| message.role == "system" && message.content.contains(needle));
+                send_text(&tx, if found { "yes" } else { "no" }).await;
+                let _ = tx.send(ProviderEvent::Done).await;
+                return Ok(());
+            }
+            if let Some(query) = prompt.strip_prefix("/session-search ") {
+                let arguments = serde_json::json!({"query": query.trim()});
+                let call = ToolCall {
+                    id: format!("call_{}", uuid::Uuid::new_v4().simple()),
+                    name: "session_search".into(),
+                    raw_arguments: arguments.to_string(),
+                    arguments,
+                };
+                let _ = tx.send(ProviderEvent::ToolCalls(vec![call])).await;
+                let _ = tx.send(ProviderEvent::Done).await;
+                return Ok(());
+            }
+            if let Some(path) = prompt.strip_prefix("/view-image ") {
+                let arguments = serde_json::json!({"path": path.trim()});
+                let call = ToolCall {
+                    id: format!("call_{}", uuid::Uuid::new_v4().simple()),
+                    name: "view_image".into(),
+                    raw_arguments: arguments.to_string(),
+                    arguments,
+                };
+                let _ = tx.send(ProviderEvent::ToolCalls(vec![call])).await;
+                let _ = tx.send(ProviderEvent::Done).await;
+                return Ok(());
+            }
             if let Some(command) = prompt.strip_prefix("/shell ") {
                 let call = ToolCall {
                     id: format!("call_{}", uuid::Uuid::new_v4().simple()),
                     name: "shell".into(),
                     arguments: serde_json::json!({ "command": command.trim() }),
                     raw_arguments: serde_json::json!({ "command": command.trim() }).to_string(),
+                };
+                let _ = tx.send(ProviderEvent::ToolCalls(vec![call])).await;
+                let _ = tx.send(ProviderEvent::Done).await;
+                return Ok(());
+            }
+
+            if let Some(rest) = prompt.strip_prefix("/ask ") {
+                let mut parts = rest.split('|').map(str::trim);
+                let question = parts.next().unwrap_or_default();
+                let options: Vec<String> = parts
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_string)
+                    .collect();
+                let mut arguments = serde_json::json!({ "question": question });
+                if !options.is_empty() {
+                    arguments["options"] = serde_json::json!(options);
+                }
+                let call = ToolCall {
+                    id: format!("call_{}", uuid::Uuid::new_v4().simple()),
+                    name: "ask_user".into(),
+                    raw_arguments: arguments.to_string(),
+                    arguments,
                 };
                 let _ = tx.send(ProviderEvent::ToolCalls(vec![call])).await;
                 let _ = tx.send(ProviderEvent::Done).await;
@@ -81,15 +137,114 @@ async fn send_text(tx: &mpsc::Sender<ProviderEvent>, text: &str) {
     }
 }
 
-pub fn build_provider(config: &crate::config::Config) -> std::sync::Arc<dyn Provider> {
-    if config.model_provider == "openai" {
-        if let Some(key) = &config.openai_api_key {
-            return std::sync::Arc::new(super::openai::OpenAIProvider::new(
+pub struct ProviderRouter {
+    mock: Arc<dyn Provider>,
+    openai: Option<Arc<dyn Provider>>,
+    openai_responses: Option<Arc<dyn Provider>>,
+    anthropic: Option<Arc<dyn Provider>>,
+    fallbacks: Vec<String>,
+}
+
+impl ProviderRouter {
+    pub fn new(config: &crate::config::Config) -> Arc<Self> {
+        let openai = config.openai_api_key.as_ref().map(|key| {
+            Arc::new(super::openai::OpenAIProvider::new(
                 key.clone(),
                 config.openai_base_url.clone(),
                 std::time::Duration::from_secs(120),
-            ));
+                config.openai_stream_usage,
+            )) as Arc<dyn Provider>
+        });
+        let openai_responses = config.openai_responses_api_key.as_ref().map(|key| {
+            Arc::new(super::responses::OpenAIResponsesProvider::new(
+                key.clone(),
+                config.openai_responses_base_url.clone(),
+                std::time::Duration::from_secs(120),
+            )) as Arc<dyn Provider>
+        });
+        let anthropic = config.anthropic_api_key.as_ref().map(|key| {
+            Arc::new(super::anthropic::AnthropicProvider::new(
+                key.clone(),
+                config.anthropic_base_url.clone(),
+                std::time::Duration::from_secs(120),
+                config.anthropic_max_tokens,
+            )) as Arc<dyn Provider>
+        });
+        let mut fallbacks = vec![];
+        if let Some(raw) = &config.model_fallback {
+            for name in raw.split(',') {
+                let name = name.trim();
+                if !name.is_empty() && !fallbacks.iter().any(|item: &String| item == name) {
+                    fallbacks.push(name.to_string());
+                }
+            }
+        }
+        Arc::new(Self {
+            mock: Arc::new(MockProvider),
+            openai,
+            openai_responses,
+            anthropic,
+            fallbacks,
+        })
+    }
+
+    /// Whether this provider has the credentials/configuration it needs.
+    /// `get` still falls back to mock for compatibility, but the runtime must
+    /// not silently answer with mock text when a real provider was requested.
+    pub fn is_available(&self, name: &str) -> bool {
+        match name {
+            "openai" => self.openai.is_some(),
+            "openai_responses" => self.openai_responses.is_some(),
+            "anthropic" => self.anthropic.is_some(),
+            "mock" => true,
+            _ => false,
         }
     }
-    std::sync::Arc::new(MockProvider)
+
+    pub fn get(&self, name: &str) -> Arc<dyn Provider> {
+        if name == "openai" {
+            if let Some(provider) = &self.openai {
+                return provider.clone();
+            }
+        }
+        if name == "openai_responses" {
+            if let Some(provider) = &self.openai_responses {
+                return provider.clone();
+            }
+        }
+        if name == "anthropic" {
+            if let Some(provider) = &self.anthropic {
+                return provider.clone();
+            }
+        }
+        self.mock.clone()
+    }
+
+    pub fn fallback_names(&self) -> &[String] {
+        &self.fallbacks
+    }
+}
+
+pub fn build_provider(config: &crate::config::Config) -> std::sync::Arc<dyn Provider> {
+    ProviderRouter::new(config).get(&config.model_provider)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn availability_reflects_credentials() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut config = crate::config::Config::build(dir.path().to_path_buf()).unwrap();
+        config.openai_api_key = None;
+        config.openai_responses_api_key = None;
+        config.anthropic_api_key = Some("test-key".into());
+        let router = ProviderRouter::new(&config);
+        assert!(!router.is_available("openai"));
+        assert!(!router.is_available("openai_responses"));
+        assert!(router.is_available("anthropic"));
+        assert!(router.is_available("mock"));
+        assert!(!router.is_available("unknown"));
+    }
 }

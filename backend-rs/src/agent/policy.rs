@@ -44,25 +44,198 @@ static PATTERNS: LazyLock<Vec<Pattern>> = LazyLock::new(|| {
     .collect()
 });
 
+/// Commands that are never safe to run unattended, and that should not become
+/// safe merely because approval mode is `off`. Keep this list deliberately
+/// short and unambiguous so ordinary workspace deletes still work.
+static HARDLINE_PATTERNS: LazyLock<Vec<Pattern>> = LazyLock::new(|| {
+    [
+        (
+            r"\brm\s+(-[a-zA-Z]*[rf][a-zA-Z]*\s+)+(/|/\*|~|~/|\$HOME)(\s|$)",
+            "recursive delete of the root or home directory",
+        ),
+        (
+            r"\brm\s+.*--no-preserve-root",
+            "recursive delete with --no-preserve-root",
+        ),
+        (r"\bmkfs(\.[a-z0-9]+)?\b", "format a filesystem"),
+        (
+            r"\bdd\b[^\n]*\bof=/dev/",
+            "write directly to a block device",
+        ),
+        (
+            r"\b(shutdown|reboot|poweroff)\b",
+            "shut down or reboot the host",
+        ),
+        (r">\s*/etc/", "overwrite a system configuration file"),
+        (r":\(\)\s*\{", "fork bomb"),
+        (
+            r"\bchmod\s+-R\s+777\s+/\s*$",
+            "make the root filesystem world-writable",
+        ),
+        (r"\bkill\s+-9\s+1\b", "kill init"),
+    ]
+    .into_iter()
+    .map(|(regex, reason)| Pattern {
+        regex: Regex::new(regex).expect("valid hardline regex"),
+        reason,
+    })
+    .collect()
+});
+
+/// Returns the hardline reason if this call must be refused even when the
+/// user disabled approvals.
+pub fn hardline_violation(tool_name: &str, arguments: &Value) -> Option<String> {
+    let is_command = tool_name == "shell"
+        || (tool_name == "process"
+            && arguments.get("action").and_then(Value::as_str) == Some("start"));
+    if !is_command {
+        return None;
+    }
+    let command = arguments.get("command").and_then(Value::as_str)?;
+    HARDLINE_PATTERNS
+        .iter()
+        .find(|pattern| pattern.regex.is_match(command))
+        .map(|pattern| pattern.reason.to_string())
+}
+
+pub fn approval_allow_key(tool_name: &str, arguments: &Value) -> Option<String> {
+    match tool_name {
+        "shell" => arguments
+            .get("command")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string),
+        "process" => {
+            if arguments.get("action").and_then(Value::as_str) != Some("start") {
+                return None;
+            }
+            arguments
+                .get("command")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string)
+        }
+        "write_file" | "patch" => arguments
+            .get("path")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(|path| format!("{tool_name}:{path}")),
+        name if name.starts_with("mcp__") => Some(name.to_string()),
+        "browser" => {
+            let action = arguments
+                .get("action")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .trim();
+            if action.is_empty() {
+                return None;
+            }
+            let selector = arguments
+                .get("selector")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .trim();
+            let submit = arguments
+                .get("submit")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            if action == "type" && submit {
+                return Some(format!("browser:type:{selector}:submit"));
+            }
+            if selector.is_empty() {
+                Some(format!("browser:{action}"))
+            } else {
+                Some(format!("browser:{action}:{selector}"))
+            }
+        }
+        _ => None,
+    }
+}
+
 pub fn requires_approval(
     tool_name: &str,
     arguments: &Value,
+    approval_enabled: bool,
     approval_mode: &str,
     approve_all_shell: bool,
     always_allow: &[String],
 ) -> (bool, Option<String>) {
-    if approval_mode == "off" || tool_name != "shell" {
+    // Asking the user a question is a clarification, not an approval. It must
+    // work even when the approval module is disabled.
+    if tool_name == "ask_user" {
+        return (true, Some("user input required".into()));
+    }
+    if !approval_enabled || approval_mode == "off" {
+        return (false, None);
+    }
+    let is_mcp = tool_name.starts_with("mcp__");
+    if !is_mcp && !["shell", "process", "browser", "write_file", "patch"].contains(&tool_name) {
+        return (false, None);
+    }
+    if let Some(key) = approval_allow_key(tool_name, arguments) {
+        if always_allow.iter().any(|item| item.trim() == key) {
+            return (false, None);
+        }
+    }
+    if is_mcp {
+        // MCP servers can send mail, change external systems or run local
+        // commands. The server config is trusted, but the concrete call is
+        // chosen by the model, so it goes through the same approval flow.
+        return (
+            true,
+            Some("MCP tool calls can change external state".into()),
+        );
+    }
+    if tool_name == "write_file" || tool_name == "patch" {
+        if approval_mode == "strict" {
+            return (true, Some(format!("{tool_name} changes workspace files")));
+        }
+        return (false, None);
+    }
+    if tool_name == "browser" {
+        let action = arguments
+            .get("action")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if ["click", "type"].contains(&action) {
+            let reason = if action == "type"
+                && arguments
+                    .get("submit")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+            {
+                "browser form submission can change external state"
+            } else {
+                "browser interaction can change page state"
+            };
+            return (true, Some(reason.into()));
+        }
+        return (false, None);
+    }
+    if tool_name == "process" && arguments.get("action").and_then(Value::as_str) != Some("start") {
+        // status/list/kill only touch processes this user already started.
         return (false, None);
     }
     let command = arguments
         .get("command")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    if always_allow
-        .iter()
-        .any(|item| item.trim() == command.trim())
-    {
-        return (false, None);
+    command_policy(command, approval_mode, approve_all_shell)
+}
+
+fn command_policy(
+    command: &str,
+    approval_mode: &str,
+    approve_all_shell: bool,
+) -> (bool, Option<String>) {
+    if approval_mode == "strict" {
+        return (
+            true,
+            Some("strict mode requires approval for every shell command".into()),
+        );
     }
     if approve_all_shell {
         return (
@@ -76,4 +249,229 @@ pub fn requires_approval(
         }
     }
     (false, None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn browser_reads_do_not_require_approval() {
+        for action in ["open", "snapshot", "screenshot", "close"] {
+            let (required, _) = requires_approval(
+                "browser",
+                &json!({"action": action}),
+                true,
+                "dangerous",
+                false,
+                &[],
+            );
+            assert!(!required, "{action}");
+        }
+    }
+
+    #[test]
+    fn browser_interactions_require_approval() {
+        for action in ["click", "type"] {
+            let (required, reason) = requires_approval(
+                "browser",
+                &json!({"action": action, "selector": "#q"}),
+                true,
+                "dangerous",
+                false,
+                &[],
+            );
+            assert!(required, "{action}");
+            assert!(reason.unwrap().contains("browser"));
+        }
+    }
+
+    #[test]
+    fn browser_always_allow_uses_action_key() {
+        let arguments = json!({"action": "click", "selector": "#submit"});
+        let key = approval_allow_key("browser", &arguments).unwrap();
+        let (required, _) =
+            requires_approval("browser", &arguments, true, "dangerous", false, &[key]);
+        assert!(!required);
+    }
+
+    #[test]
+    fn approval_switch_and_mode_disable_policy() {
+        let arguments = json!({"action": "click", "selector": "#submit"});
+        assert!(!requires_approval("browser", &arguments, false, "dangerous", false, &[]).0);
+        assert!(!requires_approval("browser", &arguments, true, "off", false, &[]).0);
+    }
+
+    #[test]
+    fn mcp_tools_require_approval_but_can_be_always_allowed() {
+        let arguments = json!({"query": "inbox"});
+        let (required, reason) = requires_approval(
+            "mcp__mail__search",
+            &arguments,
+            true,
+            "dangerous",
+            false,
+            &[],
+        );
+        assert!(required);
+        assert!(reason.unwrap().contains("MCP"));
+        let (required, _) = requires_approval(
+            "mcp__mail__search",
+            &arguments,
+            true,
+            "dangerous",
+            false,
+            &["mcp__mail__search".to_string()],
+        );
+        assert!(!required);
+    }
+}
+
+#[cfg(test)]
+mod strict_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn strict_mode_approves_file_writes() {
+        for tool in ["write_file", "patch"] {
+            let arguments = json!({"path": "notes/a.txt", "content": "x", "old": "a", "new": "b"});
+            let (required, _) = requires_approval(tool, &arguments, true, "strict", false, &[]);
+            assert!(required, "{tool}");
+        }
+    }
+
+    #[test]
+    fn strict_mode_approves_every_shell_command() {
+        let (required, _) = requires_approval(
+            "shell",
+            &json!({"command": "echo hi"}),
+            true,
+            "strict",
+            false,
+            &[],
+        );
+        assert!(required);
+    }
+
+    #[test]
+    fn dangerous_mode_does_not_approve_plain_file_writes() {
+        let (required, _) = requires_approval(
+            "write_file",
+            &json!({"path": "notes/a.txt", "content": "x"}),
+            true,
+            "dangerous",
+            false,
+            &[],
+        );
+        assert!(!required);
+    }
+
+    #[test]
+    fn file_write_always_allow_key() {
+        let arguments = json!({"path": "notes/a.txt", "content": "x"});
+        let key = approval_allow_key("write_file", &arguments).unwrap();
+        let (required, _) =
+            requires_approval("write_file", &arguments, true, "strict", false, &[key]);
+        assert!(!required);
+    }
+}
+
+#[cfg(test)]
+mod process_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn process_start_uses_shell_approval_policy() {
+        let (required, reason) = requires_approval(
+            "process",
+            &json!({"action": "start", "command": "rm -rf /tmp/x"}),
+            true,
+            "dangerous",
+            false,
+            &[],
+        );
+        assert!(required);
+        assert!(reason.unwrap().contains("delete"));
+
+        let (required, _) = requires_approval(
+            "process",
+            &json!({"action": "start", "command": "npm run dev"}),
+            true,
+            "dangerous",
+            false,
+            &[],
+        );
+        assert!(!required);
+
+        for action in ["status", "list", "kill"] {
+            let (required, _) = requires_approval(
+                "process",
+                &json!({"action": action, "id": "p1"}),
+                true,
+                "strict",
+                true,
+                &[],
+            );
+            assert!(!required, "{action}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod hardline_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn hardline_blocks_catastrophic_shell_commands() {
+        for command in [
+            "rm -rf /",
+            "rm -rf /*",
+            "rm -rf ~",
+            "rm -rf $HOME",
+            "rm -rf --no-preserve-root /",
+            "mkfs.ext4 /dev/sda",
+            "dd if=/dev/zero of=/dev/sda",
+            "shutdown -h now",
+            "echo x > /etc/passwd",
+            ":(){ :|:& };:",
+            "chmod -R 777 /",
+            "kill -9 1",
+        ] {
+            assert!(
+                hardline_violation("shell", &json!({"command": command})).is_some(),
+                "expected hardline block for {command}"
+            );
+        }
+    }
+
+    #[test]
+    fn hardline_applies_to_process_start() {
+        assert!(
+            hardline_violation(
+                "process",
+                &json!({"action": "start", "command": "rm -rf /"})
+            )
+            .is_some()
+        );
+        assert!(hardline_violation("process", &json!({"action": "status", "id": "p1"})).is_none());
+    }
+
+    #[test]
+    fn hardline_allows_workspace_deletes() {
+        for command in [
+            "rm -rf ./target",
+            "rm -rf /tmp/build",
+            "rm -rf node_modules",
+            "git clean -fd",
+        ] {
+            assert!(
+                hardline_violation("shell", &json!({"command": command})).is_none(),
+                "unexpected hardline block for {command}"
+            );
+        }
+    }
 }

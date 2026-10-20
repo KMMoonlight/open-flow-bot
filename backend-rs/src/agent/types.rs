@@ -11,9 +11,16 @@ pub struct ToolCall {
 }
 
 #[derive(Clone, Debug)]
+pub struct ImageInput {
+    pub mime: String,
+    pub data_base64: String,
+}
+
+#[derive(Clone, Debug)]
 pub struct Message {
     pub role: String,
     pub content: String,
+    pub images: Vec<ImageInput>,
     pub tool_calls: Vec<ToolCall>,
     pub tool_call_id: Option<String>,
 }
@@ -23,6 +30,7 @@ impl Message {
         Self {
             role: "system".into(),
             content: content.into(),
+            images: vec![],
             tool_calls: vec![],
             tool_call_id: None,
         }
@@ -32,6 +40,17 @@ impl Message {
         Self {
             role: "user".into(),
             content: content.into(),
+            images: vec![],
+            tool_calls: vec![],
+            tool_call_id: None,
+        }
+    }
+
+    pub fn assistant(content: impl Into<String>) -> Self {
+        Self {
+            role: "assistant".into(),
+            content: content.into(),
+            images: vec![],
             tool_calls: vec![],
             tool_call_id: None,
         }
@@ -42,5 +61,9 @@ impl Message {
 pub enum ProviderEvent {
     Text(String),
     ToolCalls(Vec<ToolCall>),
+    Usage {
+        input_tokens: i64,
+        output_tokens: i64,
+    },
     Done,
 }

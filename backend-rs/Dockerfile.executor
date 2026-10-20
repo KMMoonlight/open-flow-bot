@@ -14,7 +14,7 @@ FROM debian:trixie-slim
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        bash ca-certificates curl git jq ripgrep python3 tini \
+        bash bubblewrap ca-certificates curl git jq ripgrep python3 tini \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home --uid 1000 app \
     && mkdir -p /workspace /files \

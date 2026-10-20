@@ -20,15 +20,47 @@ async fn main() -> anyhow::Result<()> {
     }
     let mcp = state.mcp.clone();
     tokio::spawn(async move {
-        let _ = mcp.refresh().await;
+        let _ = mcp.refresh_all().await;
     });
-    let app = routes::app(state);
+    let app = routes::app(state.clone());
 
     let addr: SocketAddr = std::env::var("ADDR")
         .unwrap_or_else(|_| "0.0.0.0:8080".into())
         .parse()?;
     let listener = tokio::net::TcpListener::bind(addr).await?;
     tracing::info!("api listening on {addr}");
-    axum::serve(listener, app).await?;
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown_signal())
+        .await?;
+
+    // In-flight turns are process-local tasks. Mark them interrupted so clients
+    // do not see a permanently "running" turn after a clean shutdown.
+    if let Err(error) = personal_agent_backend::agent::runtime::recover_turns(&state.db).await {
+        tracing::warn!(%error, "failed to mark unfinished turns after shutdown");
+    }
     Ok(())
+}
+
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut signal) => {
+                signal.recv().await;
+            }
+            Err(_) => std::future::pending::<()>().await,
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        _ = ctrl_c => {}
+        _ = terminate => {}
+    }
+    tracing::info!("shutdown signal received");
 }

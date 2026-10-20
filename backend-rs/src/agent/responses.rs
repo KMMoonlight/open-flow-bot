@@ -1,0 +1,412 @@
+use std::time::Duration;
+
+use async_trait::async_trait;
+use futures_util::StreamExt;
+use serde_json::{Value, json};
+use tokio::sync::mpsc;
+
+use super::providers::Provider;
+use super::types::{Message, ProviderEvent, ToolCall};
+
+/// OpenAI Responses API provider (`POST /responses`).
+///
+/// Chat Completions and Responses differ in both the message shape and the
+/// streaming events. This adapter converts the internal history into
+/// `input` items, flattens tool schemas, and reassembles function calls from
+/// the Responses SSE stream.
+pub struct OpenAIResponsesProvider {
+    api_key: String,
+    base_url: String,
+    timeout: Duration,
+}
+
+impl OpenAIResponsesProvider {
+    pub fn new(api_key: String, base_url: String, timeout: Duration) -> Self {
+        Self {
+            api_key,
+            base_url: base_url.trim_end_matches('/').to_string(),
+            timeout,
+        }
+    }
+
+    fn convert_input(messages: &[Message]) -> (String, Vec<Value>) {
+        let mut instructions = String::new();
+        let mut input = vec![];
+        let mut pending_images: Vec<Value> = vec![];
+        for message in messages {
+            match message.role.as_str() {
+                "system" => {
+                    if !instructions.is_empty() {
+                        instructions.push_str("\n\n");
+                    }
+                    instructions.push_str(&message.content);
+                }
+                "assistant" => {
+                    input.append(&mut pending_images);
+                    if !message.content.is_empty() {
+                        input.push(json!({
+                            "role": "assistant",
+                            "content": [{"type": "output_text", "text": message.content}],
+                        }));
+                    }
+                    for call in &message.tool_calls {
+                        input.push(json!({
+                            "type": "function_call",
+                            "call_id": call.id,
+                            "name": call.name,
+                            "arguments": if call.raw_arguments.is_empty() {
+                                serde_json::to_string(&call.arguments).unwrap_or_else(|_| "{}".into())
+                            } else {
+                                call.raw_arguments.clone()
+                            },
+                        }));
+                    }
+                }
+                "tool" => {
+                    input.push(json!({
+                        "type": "function_call_output",
+                        "call_id": message.tool_call_id.clone().unwrap_or_default(),
+                        "output": message.content,
+                    }));
+                    if !message.images.is_empty() {
+                        pending_images.push(image_message(&message.images));
+                    }
+                }
+                _ => {
+                    input.append(&mut pending_images);
+                    if message.images.is_empty() {
+                        input.push(json!({
+                            "role": "user",
+                            "content": [{"type": "input_text", "text": message.content}],
+                        }));
+                    } else {
+                        let mut parts =
+                            vec![json!({"type": "input_text", "text": message.content})];
+                        for image in &message.images {
+                            parts.push(json!({
+                                "type": "input_image",
+                                "image_url": format!("data:{};base64,{}", image.mime, image.data_base64),
+                            }));
+                        }
+                        input.push(json!({"role": "user", "content": parts}));
+                    }
+                }
+            }
+        }
+        input.append(&mut pending_images);
+        (instructions, input)
+    }
+
+    fn convert_tools(tools: &[Value]) -> Vec<Value> {
+        tools
+            .iter()
+            .filter_map(|schema| {
+                let function = schema.get("function")?;
+                Some(json!({
+                    "type": "function",
+                    "name": function.get("name")?.clone(),
+                    "description": function.get("description").cloned().unwrap_or_default(),
+                    "parameters": function.get("parameters").cloned().unwrap_or_else(|| json!({"type": "object"})),
+                }))
+            })
+            .collect()
+    }
+}
+
+fn image_message(images: &[super::types::ImageInput]) -> Value {
+    let mut parts = vec![json!({
+        "type": "input_text",
+        "text": "Image output from the view_image tool:"
+    })];
+    for image in images {
+        parts.push(json!({
+            "type": "input_image",
+            "image_url": format!("data:{};base64,{}", image.mime, image.data_base64),
+        }));
+    }
+    json!({"role": "user", "content": parts})
+}
+
+#[derive(Default)]
+struct PendingCall {
+    item_id: String,
+    call_id: String,
+    name: String,
+    arguments: String,
+}
+
+fn upsert_call(calls: &mut Vec<PendingCall>, item: &Value) {
+    if item.get("type").and_then(Value::as_str) != Some("function_call") {
+        return;
+    }
+    let item_id = item
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let call_id = item
+        .get("call_id")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let name = item
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let arguments = item
+        .get("arguments")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let index = calls.iter().position(|call| {
+        (!item_id.is_empty() && call.item_id == item_id)
+            || (!call_id.is_empty() && call.call_id == call_id)
+    });
+    if let Some(index) = index {
+        let call = &mut calls[index];
+        if call.item_id.is_empty() {
+            call.item_id = item_id;
+        }
+        if !call_id.is_empty() {
+            call.call_id = call_id;
+        }
+        if !name.is_empty() {
+            call.name = name;
+        }
+        if !arguments.is_empty() {
+            call.arguments = arguments;
+        }
+    } else if !name.is_empty() {
+        calls.push(PendingCall {
+            item_id,
+            call_id,
+            name,
+            arguments,
+        });
+    }
+}
+
+#[async_trait]
+impl Provider for OpenAIResponsesProvider {
+    async fn stream(
+        &self,
+        messages: Vec<Message>,
+        tools: Vec<Value>,
+        model: &str,
+        tx: mpsc::Sender<ProviderEvent>,
+    ) -> anyhow::Result<()> {
+        let (instructions, input) = Self::convert_input(&messages);
+        let mut payload = json!({
+            "model": model,
+            "input": input,
+            "tools": Self::convert_tools(&tools),
+            "tool_choice": "auto",
+            "stream": true,
+            "store": false,
+        });
+        if !instructions.trim().is_empty() {
+            payload["instructions"] = Value::String(instructions);
+        }
+        let client = reqwest::Client::builder().timeout(self.timeout).build()?;
+        let response = client
+            .post(format!("{}/responses", self.base_url))
+            .bearer_auth(&self.api_key)
+            .json(&payload)
+            .send()
+            .await?;
+        if !response.status().is_success() {
+            let status = response.status();
+            let body = response.text().await.unwrap_or_default();
+            anyhow::bail!(
+                "model provider returned {status}: {}",
+                body.chars().take(1000).collect::<String>()
+            );
+        }
+
+        let mut buffer = String::new();
+        let mut stream = response.bytes_stream();
+        let mut calls: Vec<PendingCall> = vec![];
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk?;
+            buffer.push_str(&String::from_utf8_lossy(&chunk));
+            while let Some(index) = buffer.find('\n') {
+                let line = buffer[..index].trim_end_matches('\r').to_string();
+                buffer.drain(..=index);
+                let Some(data) = line.strip_prefix("data:") else {
+                    continue;
+                };
+                let data = data.trim();
+                if data.is_empty() || data == "[DONE]" {
+                    continue;
+                }
+                let Ok(value) = serde_json::from_str::<Value>(data) else {
+                    continue;
+                };
+                match value
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                {
+                    "response.output_text.delta" => {
+                        if let Some(delta) = value.get("delta").and_then(Value::as_str) {
+                            if tx
+                                .send(ProviderEvent::Text(delta.to_string()))
+                                .await
+                                .is_err()
+                            {
+                                return Ok(());
+                            }
+                        }
+                    }
+                    "response.function_call_arguments.delta" => {
+                        let item_id = value
+                            .get("item_id")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default();
+                        let delta = value
+                            .get("delta")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default();
+                        if let Some(call) = calls.iter_mut().find(|call| call.item_id == item_id) {
+                            call.arguments.push_str(delta);
+                        }
+                    }
+                    "response.output_item.added" | "response.output_item.done" => {
+                        if let Some(item) = value.get("item") {
+                            upsert_call(&mut calls, item);
+                        }
+                    }
+                    "response.completed" => {
+                        if let Some(items) =
+                            value.pointer("/response/output").and_then(Value::as_array)
+                        {
+                            for item in items {
+                                upsert_call(&mut calls, item);
+                            }
+                        }
+                        if let Some(usage) = value.pointer("/response/usage") {
+                            let input_tokens = usage
+                                .get("input_tokens")
+                                .and_then(Value::as_i64)
+                                .unwrap_or(0);
+                            let output_tokens = usage
+                                .get("output_tokens")
+                                .and_then(Value::as_i64)
+                                .unwrap_or(0);
+                            let _ = tx
+                                .send(ProviderEvent::Usage {
+                                    input_tokens,
+                                    output_tokens,
+                                })
+                                .await;
+                        }
+                    }
+                    "response.failed" => {
+                        let message = value
+                            .pointer("/response/error/message")
+                            .or_else(|| value.pointer("/error/message"))
+                            .and_then(Value::as_str)
+                            .unwrap_or("response failed");
+                        anyhow::bail!("model provider failed: {message}");
+                    }
+                    "error" => {
+                        let message = value
+                            .get("message")
+                            .and_then(Value::as_str)
+                            .unwrap_or("model provider error");
+                        anyhow::bail!("model provider error: {message}");
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        let mut tool_calls = vec![];
+        for call in calls {
+            if call.name.is_empty() {
+                continue;
+            }
+            let raw = if call.arguments.trim().is_empty() {
+                "{}".to_string()
+            } else {
+                call.arguments
+            };
+            let arguments =
+                serde_json::from_str(&raw).unwrap_or_else(|_| json!({"_raw": raw.clone()}));
+            tool_calls.push(ToolCall {
+                id: if call.call_id.is_empty() {
+                    call.item_id
+                } else {
+                    call.call_id
+                },
+                name: call.name,
+                arguments,
+                raw_arguments: raw,
+            });
+        }
+        if !tool_calls.is_empty() {
+            let _ = tx.send(ProviderEvent::ToolCalls(tool_calls)).await;
+        }
+        let _ = tx.send(ProviderEvent::Done).await;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent::types::ImageInput;
+
+    #[test]
+    fn converts_history_to_responses_input_items() {
+        let mut assistant = Message::assistant("");
+        assistant.tool_calls.push(ToolCall {
+            id: "call_1".into(),
+            name: "shell".into(),
+            arguments: json!({"command": "echo hi"}),
+            raw_arguments: "{\"command\":\"echo hi\"}".into(),
+        });
+        let tool = Message {
+            role: "tool".into(),
+            content: "hi\n".into(),
+            images: vec![],
+            tool_calls: vec![],
+            tool_call_id: Some("call_1".into()),
+        };
+        let mut user = Message::user("look");
+        user.images.push(ImageInput {
+            mime: "image/png".into(),
+            data_base64: "aGVsbG8=".into(),
+        });
+        let (instructions, input) = OpenAIResponsesProvider::convert_input(&[
+            Message::system("sys"),
+            user,
+            assistant,
+            tool,
+        ]);
+        assert_eq!(instructions, "sys");
+        assert_eq!(input[0]["content"][0]["type"], "input_text");
+        assert_eq!(input[0]["content"][1]["type"], "input_image");
+        assert_eq!(input[1]["type"], "function_call");
+        assert_eq!(input[1]["call_id"], "call_1");
+        assert_eq!(input[2]["type"], "function_call_output");
+        assert_eq!(input[2]["call_id"], "call_1");
+        assert_eq!(input[2]["output"], "hi\n");
+    }
+
+    #[test]
+    fn flattens_tool_schemas() {
+        let tools = OpenAIResponsesProvider::convert_tools(&[json!({
+            "type": "function",
+            "function": {
+                "name": "shell",
+                "description": "run",
+                "parameters": {"type": "object"}
+            }
+        })]);
+        assert_eq!(tools[0]["type"], "function");
+        assert_eq!(tools[0]["name"], "shell");
+        assert!(tools[0].get("function").is_none());
+    }
+}

@@ -14,15 +14,25 @@ use crate::state::AppState;
 pub struct ListQuery {
     #[serde(default = "default_status")]
     status: String,
+    #[serde(default = "default_limit")]
+    limit: i64,
+    #[serde(default)]
+    offset: i64,
 }
 
 fn default_status() -> String {
     "pending".into()
 }
 
+fn default_limit() -> i64 {
+    50
+}
+
 #[derive(Deserialize)]
 pub struct DecisionRequest {
     decision: String,
+    /// Required when the pending item is an ask_user clarification.
+    answer: Option<String>,
 }
 
 pub fn serialize_approval(row: &ApprovalRow) -> Value {
@@ -36,6 +46,7 @@ pub fn serialize_approval(row: &ApprovalRow) -> Value {
         "reason": row.reason,
         "status": row.status,
         "decision": row.decision,
+        "answer": row.answer,
         "expires_at": row.expires_at,
         "created_at": row.created_at,
         "decided_at": row.decided_at,
@@ -43,36 +54,58 @@ pub fn serialize_approval(row: &ApprovalRow) -> Value {
 }
 
 pub async fn expire_pending(state: &AppState) -> Result<(), ApiError> {
-    sqlx::query(
-        "UPDATE approvals SET status = 'expired' WHERE status = 'pending' AND expires_at < ?",
-    )
-    .bind(now_iso())
-    .execute(&state.db)
-    .await?;
+    state.runtime.expire_approvals().await?;
     Ok(())
 }
 
 pub async fn list(
     State(state): State<AppState>,
     Query(query): Query<ListQuery>,
-    _device: Device,
+    device: Device,
 ) -> ApiResult<Json<Value>> {
     expire_pending(&state).await?;
+    let limit = query.limit.clamp(1, 200);
+    let offset = query.offset.max(0);
     let rows: Vec<ApprovalRow> = if query.status == "all" {
-        sqlx::query_as("SELECT * FROM approvals ORDER BY created_at DESC LIMIT 100")
-            .fetch_all(&state.db)
-            .await?
+        sqlx::query_as(
+            "SELECT * FROM approvals WHERE turn_id IN (SELECT id FROM turns WHERE user_id = ?) ORDER BY created_at DESC LIMIT ? OFFSET ?",
+        )
+        .bind(&device.user_id)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(&state.db)
+        .await?
     } else {
         sqlx::query_as(
-            "SELECT * FROM approvals WHERE status = ? ORDER BY created_at DESC LIMIT 100",
+            "SELECT * FROM approvals WHERE status = ? AND turn_id IN (SELECT id FROM turns WHERE user_id = ?) ORDER BY created_at DESC LIMIT ? OFFSET ?",
         )
         .bind(&query.status)
+        .bind(&device.user_id)
+        .bind(limit)
+        .bind(offset)
         .fetch_all(&state.db)
         .await?
     };
     Ok(Json(Value::Array(
         rows.iter().map(serialize_approval).collect(),
     )))
+}
+
+pub async fn get(
+    State(state): State<AppState>,
+    Path(approval_id): Path<String>,
+    device: Device,
+) -> ApiResult<Json<Value>> {
+    expire_pending(&state).await?;
+    let row: Option<ApprovalRow> = sqlx::query_as(
+        "SELECT * FROM approvals WHERE id = ? AND turn_id IN (SELECT id FROM turns WHERE user_id = ?)",
+    )
+    .bind(&approval_id)
+    .bind(&device.user_id)
+    .fetch_optional(&state.db)
+    .await?;
+    row.map(|row| Json(serialize_approval(&row)))
+        .ok_or_else(|| ApiError::NotFound("approval not found".into()))
 }
 
 pub async fn decide(
@@ -87,10 +120,13 @@ pub async fn decide(
         ));
     }
     expire_pending(&state).await?;
-    let row: Option<ApprovalRow> = sqlx::query_as("SELECT * FROM approvals WHERE id = ?")
-        .bind(&approval_id)
-        .fetch_optional(&state.db)
-        .await?;
+    let row: Option<ApprovalRow> = sqlx::query_as(
+        "SELECT * FROM approvals WHERE id = ? AND turn_id IN (SELECT id FROM turns WHERE user_id = ?)",
+    )
+    .bind(&approval_id)
+    .bind(&device.user_id)
+    .fetch_optional(&state.db)
+    .await?;
     let Some(row) = row else {
         return Err(ApiError::NotFound("approval not found".into()));
     };
@@ -105,33 +141,46 @@ pub async fn decide(
     } else {
         "allowed"
     };
+    let answer = body
+        .answer
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    if row.tool_name == "ask_user" && body.decision != "deny" && answer.is_none() {
+        return Err(ApiError::BadRequest(
+            "answer is required to resolve an ask_user clarification".into(),
+        ));
+    }
     sqlx::query(
-        "UPDATE approvals SET status = ?, decision = ?, decided_at = ? WHERE id = ? AND status = 'pending'",
+        "UPDATE approvals SET status = ?, decision = ?, answer = ?, decided_at = ? WHERE id = ? AND status = 'pending'",
     )
     .bind(status)
     .bind(&body.decision)
+    .bind(answer)
     .bind(now_iso())
     .bind(&approval_id)
     .execute(&state.db)
     .await?;
 
-    if body.decision == "allow_always" && row.tool_name == "shell" {
+    if body.decision == "allow_always" {
         if let Ok(action) = serde_json::from_str::<Value>(&row.action_json) {
-            if let Some(command) = action.get("command").and_then(Value::as_str) {
+            if let Some(key) = crate::agent::policy::approval_allow_key(&row.tool_name, &action) {
                 let current: Option<(String,)> = sqlx::query_as(
-                    "SELECT value FROM settings WHERE key = 'always_allow_commands'",
+                    "SELECT value FROM user_settings WHERE user_id = ? AND key = 'always_allow_commands'",
                 )
+                .bind(&device.user_id)
                 .fetch_optional(&state.db)
                 .await?;
                 let mut values: Vec<String> = current
                     .and_then(|(raw,)| serde_json::from_str(&raw).ok())
                     .unwrap_or_default();
-                if !values.iter().any(|item| item == command) {
-                    values.push(command.to_string());
+                if !values.iter().any(|item| item == &key) {
+                    values.push(key);
                 }
                 sqlx::query(
-                    "INSERT INTO settings(key, value) VALUES('always_allow_commands', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    "INSERT INTO user_settings(user_id, key, value) VALUES(?, 'always_allow_commands', ?) ON CONFLICT(user_id, key) DO UPDATE SET value = excluded.value",
                 )
+                .bind(&device.user_id)
                 .bind(serde_json::to_string(&values).unwrap_or_else(|_| "[]".into()))
                 .execute(&state.db)
                 .await?;
@@ -140,9 +189,10 @@ pub async fn decide(
     }
 
     let _ = sqlx::query(
-        "INSERT INTO audit_log(device_id, action, target, detail_json, created_at) VALUES(?, 'approval.decided', ?, ?, ?)",
+        "INSERT INTO audit_log(device_id, user_id, action, target, detail_json, created_at) VALUES(?, ?, 'approval.decided', ?, ?, ?)",
     )
     .bind(&device.id)
+    .bind(&device.user_id)
     .bind(&approval_id)
     .bind(json!({"decision": body.decision}).to_string())
     .bind(now_iso())

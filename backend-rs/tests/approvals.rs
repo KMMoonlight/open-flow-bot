@@ -148,6 +148,52 @@ async fn decide(state: &AppState, token: &str, approval_id: &str, decision: &str
     serde_json::from_slice(&bytes).unwrap()
 }
 
+async fn decide_with_answer(
+    state: &AppState,
+    token: &str,
+    approval_id: &str,
+    decision: &str,
+    answer: &str,
+) -> Value {
+    let app = routes::app(state.clone());
+    let response = app
+        .oneshot(
+            axum::http::Request::builder()
+                .method("POST")
+                .uri(format!("/v1/approvals/{approval_id}/decision"))
+                .header("authorization", format!("Bearer {token}"))
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(
+                    json!({"decision": decision, "answer": answer}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    serde_json::from_slice(&bytes).unwrap()
+}
+
+async fn update_settings(state: &AppState, token: &str, values: Value) -> Value {
+    let app = routes::app(state.clone());
+    let response = app
+        .oneshot(
+            axum::http::Request::builder()
+                .method("PUT")
+                .uri("/v1/settings")
+                .header("authorization", format!("Bearer {token}"))
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(
+                    json!({"values": values}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    serde_json::from_slice(&bytes).unwrap()
+}
+
 #[tokio::test]
 async fn dangerous_command_waits_for_approval() {
     let (_dir, state, token) = setup().await;
@@ -164,6 +210,65 @@ async fn dangerous_command_waits_for_approval() {
     let approvals = pending(&state, &token).await;
     assert_eq!(approvals.len(), 1);
     assert_eq!(approvals[0]["tool"], "shell");
+
+    let approval = decide(
+        &state,
+        &token,
+        approvals[0]["id"].as_str().unwrap(),
+        "allow_once",
+    )
+    .await;
+    assert_eq!(approval["status"], "allowed");
+
+    let app = routes::app(state.clone());
+    let response = app
+        .oneshot(
+            axum::http::Request::builder()
+                .uri(format!("/v1/turns/{}", turn["id"].as_str().unwrap()))
+                .header("authorization", format!("Bearer {token}"))
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let final_turn: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(final_turn["status"], "completed");
+}
+
+#[tokio::test]
+async fn approval_switch_controls_prompts() {
+    let (_dir, state, token) = setup().await;
+
+    // Disable the approval module: dangerous commands run without a prompt.
+    let settings = update_settings(&state, &token, json!({"approval_enabled": false})).await;
+    assert_eq!(settings["approval_enabled"], false);
+    let conversation_id = create_conversation(&state, &token).await;
+    let turn = send_turn(
+        &state,
+        &token,
+        &conversation_id,
+        "/shell rm -rf /tmp/x",
+        "switch-off",
+    )
+    .await;
+    assert_eq!(turn["status"], "completed");
+    assert!(pending(&state, &token).await.is_empty());
+
+    // Re-enable it: the next dangerous command waits again.
+    let settings = update_settings(&state, &token, json!({"approval_enabled": true})).await;
+    assert_eq!(settings["approval_enabled"], true);
+    let turn = send_turn(
+        &state,
+        &token,
+        &conversation_id,
+        "/shell rm -rf /tmp/x",
+        "switch-on",
+    )
+    .await;
+    assert_eq!(turn["status"], "waiting_approval");
+    let approvals = pending(&state, &token).await;
+    assert_eq!(approvals.len(), 1);
 
     let approval = decide(
         &state,
@@ -247,6 +352,20 @@ async fn allow_always_skips_next_time() {
     )
     .await;
 
+    let stored: Option<String> = sqlx::query_scalar(
+        "SELECT value FROM user_settings WHERE user_id = 'default' AND key = 'always_allow_commands'",
+    )
+    .fetch_optional(&state.db)
+    .await
+    .unwrap();
+    assert!(stored.unwrap_or_default().contains("rm -rf /tmp/x"));
+    let global: Option<String> =
+        sqlx::query_scalar("SELECT value FROM settings WHERE key = 'always_allow_commands'")
+            .fetch_optional(&state.db)
+            .await
+            .unwrap();
+    assert!(global.is_none(), "allow-always must not be global");
+
     let second = send_turn(
         &state,
         &token,
@@ -257,4 +376,115 @@ async fn allow_always_skips_next_time() {
     .await;
     assert_eq!(second["status"], "completed");
     assert!(pending(&state, &token).await.is_empty());
+}
+
+#[tokio::test]
+async fn ask_user_waits_for_answer_and_resumes() {
+    let (_dir, state, token) = setup().await;
+    let conversation_id = create_conversation(&state, &token).await;
+    let turn = send_turn(
+        &state,
+        &token,
+        &conversation_id,
+        "/ask Which city? | Tokyo | Paris",
+        "ask-1",
+    )
+    .await;
+    assert_eq!(turn["status"], "waiting_approval");
+    let approvals = pending(&state, &token).await;
+    assert_eq!(approvals.len(), 1);
+    assert_eq!(approvals[0]["tool"], "ask_user");
+    assert_eq!(approvals[0]["action"]["question"], "Which city?");
+    let approval_id = approvals[0]["id"].as_str().unwrap();
+
+    // An approval decision without an answer is rejected.
+    let missing = decide(&state, &token, approval_id, "allow_once").await;
+    assert!(
+        missing["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("answer is required"),
+        "{missing}"
+    );
+
+    let approval = decide_with_answer(&state, &token, approval_id, "allow_once", "Tokyo").await;
+    assert_eq!(approval["status"], "allowed");
+    assert_eq!(approval["answer"], "Tokyo");
+
+    let app = routes::app(state.clone());
+    let response = app
+        .oneshot(
+            axum::http::Request::builder()
+                .uri(format!("/v1/turns/{}", turn["id"].as_str().unwrap()))
+                .header("authorization", format!("Bearer {token}"))
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let final_turn: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(final_turn["status"], "completed");
+
+    let app = routes::app(state.clone());
+    let response = app
+        .oneshot(
+            axum::http::Request::builder()
+                .uri(format!("/v1/conversations/{conversation_id}/messages"))
+                .header("authorization", format!("Bearer {token}"))
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let messages: Value = serde_json::from_slice(&bytes).unwrap();
+    let tool = messages["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|message| message["role"] == "tool")
+        .unwrap();
+    assert!(tool["content"].as_str().unwrap().contains("Tokyo"));
+}
+
+#[tokio::test]
+async fn expired_approval_resumes_turn_with_denial() {
+    let (_dir, state, token) = setup().await;
+    let conversation_id = create_conversation(&state, &token).await;
+    let turn = send_turn(
+        &state,
+        &token,
+        &conversation_id,
+        "/shell rm -rf /tmp/x",
+        "expire-1",
+    )
+    .await;
+    assert_eq!(turn["status"], "waiting_approval");
+    let approvals = pending(&state, &token).await;
+    assert_eq!(approvals.len(), 1);
+
+    sqlx::query("UPDATE approvals SET expires_at = ? WHERE id = ?")
+        .bind("2000-01-01T00:00:00.000Z")
+        .bind(approvals[0]["id"].as_str().unwrap())
+        .execute(&state.db)
+        .await
+        .unwrap();
+
+    assert!(pending(&state, &token).await.is_empty());
+
+    let app = routes::app(state.clone());
+    let response = app
+        .oneshot(
+            axum::http::Request::builder()
+                .uri(format!("/v1/turns/{}", turn["id"].as_str().unwrap()))
+                .header("authorization", format!("Bearer {token}"))
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let final_turn: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(final_turn["status"], "completed");
 }

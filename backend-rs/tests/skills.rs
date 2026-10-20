@@ -114,6 +114,151 @@ async fn invalid_skill_name_is_rejected() {
 }
 
 #[tokio::test]
+async fn curator_reports_and_archives_only_unused_skills() {
+    let (_dir, state, token) = setup().await;
+    for (name, pinned) in [
+        ("unused", false),
+        ("protected", true),
+        ("referenced", false),
+    ] {
+        let (status, _) = call(
+            &state,
+            &token,
+            "POST",
+            "/v1/skills",
+            Some(json!({
+                "name": name,
+                "description": name,
+                "content": "steps",
+                "pinned": pinned
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        let (_, skill) = call(&state, &token, "GET", &format!("/v1/skills/{name}"), None).await;
+        let path = skill["path"].as_str().unwrap().to_string();
+        let file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+        file.set_modified(
+            std::time::SystemTime::now() - std::time::Duration::from_secs(40 * 86_400),
+        )
+        .unwrap();
+    }
+    let (status, _) = call(
+        &state,
+        &token,
+        "POST",
+        "/v1/jobs",
+        Some(json!({
+            "name": "uses-skill",
+            "schedule": "in 1h",
+            "prompt": "/echo run",
+            "skills": ["referenced"]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    // A job run records real skill usage. Deleting the job afterwards keeps
+    // the "referenced_by_jobs" protection out of the curator decision.
+    let (status, _) = call(
+        &state,
+        &token,
+        "POST",
+        "/v1/skills",
+        Some(json!({
+            "name": "used",
+            "description": "loaded by a job",
+            "content": "steps"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (_, skill) = call(&state, &token, "GET", "/v1/skills/used", None).await;
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .open(skill["path"].as_str().unwrap())
+        .unwrap();
+    file.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(40 * 86_400))
+        .unwrap();
+    let (status, job) = call(
+        &state,
+        &token,
+        "POST",
+        "/v1/jobs",
+        Some(json!({
+            "name": "uses-used",
+            "schedule": "in 1h",
+            "prompt": "/echo run",
+            "skills": ["used"]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let job_id = job["id"].as_str().unwrap();
+    let (status, _) = call(
+        &state,
+        &token,
+        "POST",
+        &format!("/v1/jobs/{job_id}/run"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = call(
+        &state,
+        &token,
+        "DELETE",
+        &format!("/v1/jobs/{job_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let (status, report) = call(&state, &token, "GET", "/v1/skills/curator", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let skills = report["skills"].as_array().unwrap();
+    let unused = skills.iter().find(|s| s["name"] == "unused").unwrap();
+    assert_eq!(unused["stale"], true);
+    assert_eq!(unused["suggested_action"], "archive");
+    let protected = skills.iter().find(|s| s["name"] == "protected").unwrap();
+    assert_eq!(protected["pinned"], true);
+    assert_eq!(protected["suggested_action"], "keep");
+    let referenced = skills.iter().find(|s| s["name"] == "referenced").unwrap();
+    assert_eq!(referenced["referenced_by_jobs"], 1);
+    assert_eq!(referenced["suggested_action"], "keep");
+    let used = skills.iter().find(|s| s["name"] == "used").unwrap();
+    assert_eq!(used["use_count"], 1, "{used}");
+    assert!(used["last_used_at"].is_string(), "{used}");
+    assert_eq!(used["age_days"], 0, "{used}");
+    assert_eq!(used["stale"], false, "{used}");
+    assert_eq!(used["suggested_action"], "keep", "{used}");
+
+    for (name, expected) in [
+        ("protected", StatusCode::CONFLICT),
+        ("referenced", StatusCode::CONFLICT),
+        ("unused", StatusCode::NO_CONTENT),
+    ] {
+        let (status, _) = call(
+            &state,
+            &token,
+            "POST",
+            &format!("/v1/skills/{name}/archive"),
+            None,
+        )
+        .await;
+        assert_eq!(status, expected, "{name}");
+    }
+    let (_, listing) = call(&state, &token, "GET", "/v1/skills", None).await;
+    assert!(
+        !listing
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|skill| skill["name"] == "unused")
+    );
+}
+
+#[tokio::test]
 async fn job_attaches_skill_context() {
     let (_dir, state, token) = setup().await;
     call(

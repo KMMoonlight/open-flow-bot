@@ -172,6 +172,60 @@ async fn run_job_creates_conversation_and_turn() {
 }
 
 #[tokio::test]
+async fn job_approval_is_fail_closed() {
+    let (_dir, state, token) = setup().await;
+    let (status, job) = call(
+        &state,
+        &token,
+        "POST",
+        "/v1/jobs",
+        Some(json!({
+            "name": "unattended",
+            "schedule": "in 1h",
+            "prompt": "/shell rm -rf /tmp/never"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let job_id = job["id"].as_str().unwrap();
+
+    let (status, run) = call(
+        &state,
+        &token,
+        "POST",
+        &format!("/v1/jobs/{job_id}/run"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(run["run"]["status"], "completed");
+
+    let (_, approvals) = call(&state, &token, "GET", "/v1/approvals?status=pending", None).await;
+    assert!(
+        approvals.as_array().unwrap().is_empty(),
+        "unattended job must not leave a pending approval: {approvals}"
+    );
+
+    let (_, conversations) = call(&state, &token, "GET", "/v1/conversations", None).await;
+    let conversation = conversations
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| {
+            item["title"]
+                .as_str()
+                .unwrap_or("")
+                .starts_with("unattended")
+        })
+        .unwrap();
+    let last = conversation["last_message"].as_str().unwrap_or_default();
+    assert!(
+        last.contains("cannot ask for approval") || last.contains("action blocked"),
+        "expected fail-closed tool result, got: {last}"
+    );
+}
+
+#[tokio::test]
 async fn scheduler_tick_runs_due_job() {
     let (_dir, state, token) = setup().await;
     let (_, job) = call(
@@ -200,4 +254,63 @@ async fn scheduler_tick_runs_due_job() {
     let (_, fresh) = call(&state, &token, "GET", &format!("/v1/jobs/{job_id}"), None).await;
     assert_eq!(fresh["last_status"], "completed");
     assert!(fresh["next_run_at"].is_string());
+}
+
+#[tokio::test]
+async fn job_retries_failed_run_and_can_be_cancelled() {
+    let (_dir, state, token) = setup().await;
+    let (status, _) = call(
+        &state,
+        &token,
+        "PUT",
+        "/v1/settings",
+        Some(json!({"values": {"max_turn_tokens": 1000}})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, job) = call(
+        &state,
+        &token,
+        "POST",
+        "/v1/jobs",
+        Some(json!({
+            "name": "retry",
+            "schedule": "in 1h",
+            "prompt": "x".repeat(6000),
+            "max_retries": 1,
+            "retry_backoff_seconds": 60
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let job_id = job["id"].as_str().unwrap();
+
+    let (status, run) = call(
+        &state,
+        &token,
+        "POST",
+        &format!("/v1/jobs/{job_id}/run"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(run["status"], "failed");
+
+    let (_, fresh) = call(&state, &token, "GET", &format!("/v1/jobs/{job_id}"), None).await;
+    assert_eq!(fresh["last_status"], "retrying");
+    assert_eq!(fresh["retry_count"], 1);
+    assert!(fresh["next_run_at"].is_string());
+
+    let (status, cancelled) = call(
+        &state,
+        &token,
+        "POST",
+        &format!("/v1/jobs/{job_id}/cancel"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(cancelled["enabled"], false);
+    assert_eq!(cancelled["last_status"], "cancelled");
 }

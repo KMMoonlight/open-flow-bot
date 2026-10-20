@@ -1,0 +1,457 @@
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use http_body_util::BodyExt;
+use serde_json::{Value, json};
+use tempfile::TempDir;
+use tower::ServiceExt;
+
+use personal_agent_backend::config::Config;
+use personal_agent_backend::routes;
+use personal_agent_backend::services::pairing::create_pairing_code;
+use personal_agent_backend::state::{AppState, build_state};
+
+async fn setup() -> (TempDir, AppState, String) {
+    let dir = TempDir::new().unwrap();
+    let mut config = Config::build(dir.path().to_path_buf()).unwrap();
+    config.turn_inline = true;
+    config.model_provider = "mock".into();
+    config.executor_url = "http://127.0.0.1:9".into();
+    let state = build_state(config).await.unwrap();
+    let code = create_pairing_code(&state.db, 10).await.unwrap();
+    let app = routes::app(state.clone());
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/pair")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({"code": code, "device_name": "t", "platform": "macos"}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let value: Value = serde_json::from_slice(&bytes).unwrap();
+    (dir, state, value["token"].as_str().unwrap().to_string())
+}
+
+async fn call(
+    state: &AppState,
+    token: &str,
+    method: &str,
+    uri: &str,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    let response = raw_call(
+        state,
+        method,
+        uri,
+        Some(token),
+        body.map(|value| (value.to_string(), "application/json".into())),
+    )
+    .await;
+    let status = response.status();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+async fn raw_call(
+    state: &AppState,
+    method: &str,
+    uri: &str,
+    token: Option<&str>,
+    body: Option<(String, String)>,
+) -> axum::response::Response {
+    let app = routes::app(state.clone());
+    let mut builder = Request::builder().method(method).uri(uri);
+    if let Some(token) = token {
+        builder = builder.header("authorization", format!("Bearer {token}"));
+    }
+    if let Some((_, content_type)) = &body {
+        builder = builder.header("content-type", content_type);
+    }
+    app.oneshot(
+        builder
+            .body(Body::from(body.map(|(value, _)| value).unwrap_or_default()))
+            .unwrap(),
+    )
+    .await
+    .unwrap()
+}
+
+async fn upload(
+    state: &AppState,
+    token: &str,
+    name: &str,
+    mime: &str,
+    content: &str,
+) -> (StatusCode, Value) {
+    let boundary = "test-boundary";
+    let body = format!(
+        "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\nContent-Type: {mime}\r\n\r\n{content}\r\n--{boundary}--\r\n"
+    );
+    let response = raw_call(
+        state,
+        "POST",
+        "/v1/files",
+        Some(token),
+        Some((body, format!("multipart/form-data; boundary={boundary}"))),
+    )
+    .await;
+    let status = response.status();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+#[test]
+fn openapi_documents_new_endpoints() {
+    let spec: Value =
+        serde_json::from_str(include_str!("../openapi.json")).expect("valid OpenAPI JSON");
+    let paths = spec["paths"].as_object().unwrap();
+    for path in [
+        "/v1/bots/{bot_id}/settings",
+        "/v1/bots/{bot_id}/restore",
+        "/v1/conversations/{conversation_id}/export",
+        "/v1/files/{file_id}/text",
+        "/v1/search/index",
+        "/v1/webhooks/{webhook_id}/rotate-secret",
+        "/v1/webhooks/{webhook_id}/deliveries",
+        "/v1/subagents/{run_id}/cancel",
+        "/v1/notifications/{notification_id}/unread",
+        "/v1/approvals/{approval_id}",
+        "/v1/devices",
+    ] {
+        assert!(paths.contains_key(path), "OpenAPI is missing {path}");
+    }
+}
+
+#[tokio::test]
+async fn bot_settings_and_tool_allowlist_roundtrip() {
+    let (_dir, state, token) = setup().await;
+    let (status, bot) = call(
+        &state,
+        &token,
+        "POST",
+        "/v1/bots",
+        Some(json!({"name": "Ops", "description": "ops bot"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let bot_id = bot["id"].as_str().unwrap();
+
+    let (status, updated) = call(
+        &state,
+        &token,
+        "PUT",
+        &format!("/v1/bots/{bot_id}/settings"),
+        Some(json!({
+            "allowed_tools": ["read_file", "mcp__mail__*"],
+            "disabled_tools": ["shell"],
+            "max_steps": 5,
+            "approval_mode": "strict"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert_eq!(updated["settings"]["max_steps"], 5);
+
+    let (status, fetched) = call(
+        &state,
+        &token,
+        "GET",
+        &format!("/v1/bots/{bot_id}/settings"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(fetched["settings"]["allowed_tools"][0], "read_file");
+
+    let (status, _) = call(
+        &state,
+        &token,
+        "PUT",
+        &format!("/v1/bots/{bot_id}/settings"),
+        Some(json!({"unknown": true})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, fetched) = call(&state, &token, "GET", &format!("/v1/bots/{bot_id}"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(fetched["settings"]["disabled_tools"][0], "shell");
+}
+
+#[tokio::test]
+async fn uploaded_documents_are_extracted_and_readable() {
+    let (_dir, state, token) = setup().await;
+    let (status, file) = upload(
+        &state,
+        &token,
+        "notes.md",
+        "text/markdown",
+        "Hello document\n\nSecond paragraph",
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{file}");
+    assert_eq!(file["text_available"], true);
+    let file_id = file["id"].as_str().unwrap();
+
+    let (status, text) = call(
+        &state,
+        &token,
+        "GET",
+        &format!("/v1/files/{file_id}/text"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(text["text"].as_str().unwrap().contains("Hello document"));
+    assert!(text["text"].as_str().unwrap().contains("Second paragraph"));
+
+    let (status, _) = call(
+        &state,
+        &token,
+        "DELETE",
+        &format!("/v1/files/{file_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = call(
+        &state,
+        &token,
+        "GET",
+        &format!("/v1/files/{file_id}/text"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn conversation_pagination_export_and_search_filters() {
+    let (_dir, state, token) = setup().await;
+    let (status, conversation) = call(
+        &state,
+        &token,
+        "POST",
+        "/v1/conversations",
+        Some(json!({"title": "Feature test"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let conversation_id = conversation["id"].as_str().unwrap();
+
+    for (index, text) in ["/echo first-answer", "/echo second-answer"]
+        .iter()
+        .enumerate()
+    {
+        let (status, turn) = call(
+            &state,
+            &token,
+            "POST",
+            &format!("/v1/conversations/{conversation_id}/turns"),
+            Some(json!({"text": text, "client_msg_id": format!("msg-{index}")})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{turn}");
+        assert_eq!(turn["status"], "completed", "{turn}");
+    }
+
+    let (status, page) = call(
+        &state,
+        &token,
+        "GET",
+        &format!("/v1/conversations/{conversation_id}/messages?limit=1&before_seq=999999"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(page["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(page["has_more"], true);
+    let before_seq = page["first_seq"].as_i64().unwrap();
+    let (status, older) = call(
+        &state,
+        &token,
+        "GET",
+        &format!("/v1/conversations/{conversation_id}/messages?limit=10&before_seq={before_seq}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!older["messages"].as_array().unwrap().is_empty());
+
+    let response = raw_call(
+        &state,
+        "GET",
+        &format!("/v1/conversations/{conversation_id}/export?format=markdown"),
+        Some(&token),
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let content_type = response
+        .headers()
+        .get("content-type")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    assert!(content_type.contains("text/markdown"));
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let markdown = String::from_utf8_lossy(&bytes);
+    assert!(markdown.contains("first-answer"));
+
+    let (status, hits) = call(
+        &state,
+        &token,
+        "GET",
+        &format!("/v1/search?q=first-answer&role=assistant&conversation_id={conversation_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(hits["mode"], "keyword");
+    assert_eq!(hits["hits"].as_array().unwrap().len(), 1);
+    assert_eq!(hits["hits"][0]["role"], "assistant");
+
+    let (status, hits) = call(
+        &state,
+        &token,
+        "GET",
+        "/v1/search?q=nothingmatchesthis&role=tool",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(hits["hits"].as_array().unwrap().is_empty());
+
+    let (status, _) = call(
+        &state,
+        &token,
+        "GET",
+        "/v1/search?q=first&role=invalid",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn webhook_deliveries_and_secret_rotation() {
+    let (_dir, state, token) = setup().await;
+    let (status, hook) = call(
+        &state,
+        &token,
+        "POST",
+        "/v1/webhooks",
+        Some(json!({"name": "deliveries", "prompt_template": "/echo hook-ok"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let webhook_id = hook["id"].as_str().unwrap();
+    let secret = hook["secret"].as_str().unwrap().to_string();
+
+    let response = raw_call(
+        &state,
+        "POST",
+        &format!("/v1/hooks/{secret}"),
+        None,
+        Some(("{\"text\":\"hello\"}".into(), "application/json".into())),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let (status, deliveries) = call(
+        &state,
+        &token,
+        "GET",
+        &format!("/v1/webhooks/{webhook_id}/deliveries"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(deliveries["deliveries"][0]["status"], "accepted");
+
+    let (status, rotated) = call(
+        &state,
+        &token,
+        "POST",
+        &format!("/v1/webhooks/{webhook_id}/rotate-secret"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let new_secret = rotated["secret"].as_str().unwrap();
+    assert_ne!(new_secret, secret);
+
+    let response = raw_call(
+        &state,
+        "POST",
+        &format!("/v1/hooks/{secret}"),
+        None,
+        Some(("{\"text\":\"old\"}".into(), "application/json".into())),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let response = raw_call(
+        &state,
+        "POST",
+        &format!("/v1/hooks/{new_secret}"),
+        None,
+        Some(("{\"text\":\"new\"}".into(), "application/json".into())),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn notification_read_state_and_delete() {
+    let (_dir, state, token) = setup().await;
+    let (_, me) = call(&state, &token, "GET", "/v1/me", None).await;
+    let user_id = me["user"]["id"].as_str().unwrap();
+    sqlx::query(
+        "INSERT INTO notifications(id, user_id, bot_id, type, title, body, data_json, read_at, created_at) VALUES('n1', ?, NULL, 'test', 'Title', 'Body', '{}', NULL, ?)",
+    )
+    .bind(user_id)
+    .bind(personal_agent_backend::db::now_iso())
+    .execute(&state.db)
+    .await
+    .unwrap();
+
+    let (status, unread) = call(
+        &state,
+        &token,
+        "GET",
+        "/v1/notifications?limit=10&offset=0",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(unread["unread_count"], 1);
+    assert_eq!(unread["entries"].as_array().unwrap().len(), 1);
+
+    let (status, _) = call(&state, &token, "POST", "/v1/notifications/n1/unread", None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, count) = call(
+        &state,
+        &token,
+        "GET",
+        "/v1/notifications/unread-count",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(count["unread_count"], 1);
+
+    let (status, _) = call(&state, &token, "DELETE", "/v1/notifications/n1", None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+}

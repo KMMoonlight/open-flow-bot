@@ -1,10 +1,11 @@
 # 部署到服务器
 
-目标：一台 Linux 服务器，Docker Compose 起 `caddy + api + executor`，Flutter 客户端通过 HTTPS 访问。
+目标：一台 Linux 服务器，Docker Compose 起 `caddy + api + executor + browser`，Flutter 客户端通过 HTTPS 访问。
 
 ## 0. 最低要求
 
-- Linux（amd64 或 arm64），1–2 vCPU，2–4 GB 内存，20 GB 磁盘。
+- Linux（amd64 或 arm64），2 vCPU，4 GB 内存，20 GB 磁盘。
+- 浏览器侧车会额外占用约 1.5–2 GB 镜像空间和数百 MB 运行内存；不需要浏览器能力时，从 compose 中移除 `browser` 服务和 executor 的 `depends_on`，并在 `.env` 设置 `BROWSER_ENABLED=0`。
 - Docker Engine 24+，Compose v2（`docker compose version`）。
 - 一个域名（推荐）；没有域名只能内网/隧道访问。
 - 出站网络能访问模型 API、Docker Hub、Let's Encrypt。
@@ -44,6 +45,7 @@ cp .env.example .env
 ```ini
 DOMAIN=agent.example.com
 EXECUTOR_TOKEN=<openssl rand -hex 32>
+BROWSER_TOKEN=<再生成一个 openssl rand -hex 32>
 AGENT_UID=<id -u>
 AGENT_GID=<id -g>
 
@@ -51,8 +53,44 @@ MODEL_PROVIDER=mock          # 先用 mock 跑通
 OPENAI_API_KEY=
 OPENAI_BASE_URL=https://api.openai.com/v1
 OPENAI_MODEL=gpt-4o-mini
+# 也可以接 Anthropic Messages API
+ANTHROPIC_API_KEY=
+ANTHROPIC_MODEL=claude-sonnet-5-5
+# 或 OpenAI Responses API（key/base/model 留空时回退到 OPENAI_*）
+OPENAI_RESPONSES_API_KEY=
+OPENAI_RESPONSES_MODEL=
 
 PUBLIC_BASE_URL=https://agent.example.com
+
+# 32-byte base64 key for the encrypted secret vault.
+SECRETS_KEY=<openssl rand -base64 32>
+
+# 可按需调整
+RATE_LIMIT_ENABLED=1
+PAIR_RATE_LIMIT=5
+PAIR_RATE_WINDOW_SECONDS=600
+API_RATE_LIMIT=240
+API_RATE_WINDOW_SECONDS=60
+SNAPSHOTS_ENABLED=1
+
+# 可选：消息语义检索（会把消息内容发送到 embeddings 端点）
+MESSAGE_EMBEDDINGS_ENABLED=0
+EMBEDDING_MODEL=text-embedding-3-small
+# 记忆块按会话冻结的秒数；保 prompt 前缀稳定、提高缓存命中。0 表示每轮重算
+MEMORY_SNAPSHOT_SECONDS=1800
+
+# 每用户并发 turn、后台 job 并发与存储配额；0 表示不限
+MAX_CONCURRENT_TURNS_PER_USER=4
+MAX_CONCURRENT_JOBS=2
+USER_STORAGE_QUOTA_BYTES=0
+
+# 后台保留清理（天）；0 表示关闭对应规则
+EVENT_RETENTION_DAYS=90
+JOB_RUN_RETENTION_DAYS=90
+SUBAGENT_RUN_RETENTION_DAYS=90
+NOTIFICATION_RETENTION_DAYS=30
+WEBHOOK_DELIVERY_RETENTION_DAYS=30
+SNAPSHOT_RETENTION_DAYS=0
 ```
 
 `DOMAIN` 也可以先填 `:80` 做纯 HTTP 内网测试。
@@ -60,11 +98,11 @@ PUBLIC_BASE_URL=https://agent.example.com
 ## 3. 数据目录
 
 ```bash
-mkdir -p data-rs/db data-rs/files data-rs/workspace data-rs/memory data-rs/skills data-rs/logs
+mkdir -p data-rs/db data-rs/files data-rs/workspace data-rs/snapshots data-rs/memory data-rs/skills data-rs/logs
 chown -R "$(id -u):$(id -g)" data-rs
 ```
 
-`api` 和 `executor` 都以 `AGENT_UID:AGENT_GID` 运行。这两个值和 `data-rs/` 的属主必须一致，否则会出现 `unable to open database file` 或 `permission denied`。
+`api` 和 `executor` 都以 `AGENT_UID:AGENT_GID` 运行；`browser` 使用镜像自带的非 root 用户。这两个值和 `data-rs/` 的属主必须一致，否则会出现 `unable to open database file` 或 `permission denied`。
 
 ## 4. DNS 与防火墙
 
@@ -80,7 +118,7 @@ docker compose up -d --build
 docker compose ps
 ```
 
-预期三个服务都是 `running`，`api` 和 `executor` 显示 `healthy`。
+预期四个服务都是 `running`，`api`、`executor` 和 `browser` 显示 `healthy`。
 
 健康检查：
 
@@ -91,15 +129,16 @@ curl -fsS https://agent.example.com/v1/health
 返回：
 
 ```json
-{"status":"ok","version":"0.1.0","database":true,"executor":true}
+{"status":"ok","version":"0.1.0","database":true,"executor":true,"browser":true}
 ```
 
 如果 `executor` 是 `false`，看 `docker compose logs executor`。
 
-## 6. 配对第一台设备
+## 6. 创建用户并配对第一台设备
 
 ```bash
-docker compose exec api admin pair
+docker compose exec api admin user create Alice alice@example.com
+docker compose exec api admin pair --user <USER_ID>
 ```
 
 记下 6 位配对码，10 分钟内有效。客户端调用：
@@ -142,6 +181,16 @@ curl -sS -X PUT https://agent.example.com/v1/settings \
 
 服务端没有配置 `OPENAI_API_KEY` 时，切换会被拒绝（400），避免静默回退到 mock。
 
+OpenAI Responses API（`/v1/responses`）用 `openai_responses`：
+
+```ini
+MODEL_PROVIDER=openai_responses
+OPENAI_RESPONSES_API_KEY=sk-...        # 留空时回退到 OPENAI_API_KEY
+OPENAI_RESPONSES_MODEL=gpt-5
+```
+
+Anthropic 用 `anthropic`，并设置 `ANTHROPIC_API_KEY` / `ANTHROPIC_MODEL`。`MODEL_FALLBACK` 可填逗号分隔的 provider 列表；每个 provider 使用自己的默认模型，未配置 key 的项会被跳过。
+
 ## 8. 没有公网 IP 的两种做法
 
 ### Cloudflare Tunnel
@@ -166,7 +215,7 @@ docker compose up -d --build
 docker compose ps
 ```
 
-数据库 schema 目前用 `CREATE TABLE IF NOT EXISTS` 初始化。第一次部署没问题；有真实数据后，改表必须加迁移脚本，不能靠自动建表。
+数据库 schema 由 `backend-rs/migrations` 管理；改表必须新增迁移脚本，不能靠自动建表。
 
 ## 10. 备份
 
@@ -176,9 +225,30 @@ tar -czf backup.tgz data-rs
 docker compose start api executor
 ```
 
-把 `backup.tgz` 拷到另一台机器。不要在运行中直接 `cp` 正在写的 SQLite 库。
+也可以使用 CLI：
 
-恢复：停服务，解压覆盖 `data-rs/`，再启动。
+```bash
+docker compose exec api admin backup /data/backups/latest
+```
+
+恢复需要先停 api，并显式确认：
+
+```bash
+docker compose stop api
+docker compose run --rm -e ADMIN_RESTORE_CONFIRM=1 api admin restore /data/backups/latest
+docker compose start api
+```
+
+把备份拷到另一台机器。不要在运行中直接 `cp` 正在写的 SQLite 库。
+
+用户数据导出与删除：
+
+```bash
+docker compose exec api admin user export <user_id> /data/backups/user-export
+ADMIN_DELETE_CONFIRM=1 docker compose exec api admin user delete <user_id>
+```
+
+导出包含用户、Bot、会话、消息、记忆、goals、jobs、webhook、MCP/凭证名称、设备和审计，不包含凭证值。删除会同时清理数据库记录、用户目录、Bot 记忆和快照，不可恢复；删除前先停掉该用户的活跃 turn。
 
 ## 11. 排错
 
@@ -209,6 +279,18 @@ docker compose start api executor
 - `docker compose logs executor`。
 - `docker compose exec api curl -fsS http://executor:8090/health`。
 
+**readiness / metrics**
+
+- `curl -fsS https://agent.example.com/v1/ready`：DB/executor/browser 任一不可用会返回 503。
+- `curl -fsS -H "Authorization: Bearer <TOKEN>" https://agent.example.com/v1/metrics/prometheus`：Prometheus 文本指标。
+
+**browser unreachable / browser tool 报错**
+
+- `docker compose logs browser`。
+- `docker compose exec executor curl -fsS http://browser:8091/health`。
+- 确认 `.env` 里的 `BROWSER_TOKEN` 在 executor 和 browser 两边一致。
+- 首次启动需要拉 Playwright 镜像，体积较大；`docker compose ps` 在健康检查通过前会显示 `starting`。
+
 **配对码无效**
 
 - 过期（10 分钟）或已使用；重新 `pair`。
@@ -216,10 +298,15 @@ docker compose start api executor
 
 ## 12. 安全清单
 
-- 公网只开 80/443；不要映射 8080/8090。
-- `EXECUTOR_TOKEN` 必须换成随机值。
-- 不要把 `APPROVAL_MODE` 设成 `off`。
+- 公网只开 80/443；不要映射 8080/8090/8091。
+- `EXECUTOR_TOKEN` 和 `BROWSER_TOKEN` 必须换成两个不同的随机值。
+- 定期查看 `GET /v1/audit`，确认没有异常配对、设备撤销和工具执行。
+- `SECRETS_KEY` 只放在服务器环境里，不要交给客户端；轮换密钥前需要先重新写入所有凭证。
+- 工作区快照在 `data-rs/snapshots`，恢复前先确认目标快照；恢复会删除快照中不存在的未跟踪文件。
+- 不要把 `APPROVAL_MODE` 设成 `off`，也不要把 `APPROVAL_ENABLED` 关掉。
 - 不要给 executor 挂 `docker.sock`、`.env`、数据库目录。
+- browser 容器不要挂载宿主机目录；它不需要任何持久卷。
 - 服务器磁盘加密；备份加密。
 - 定期 `docker compose exec api admin devices` 检查设备，撤销不用的。
-- 当前是单用户后端，不要直接多租户共用。
+- 当前是多用户 + 多 Bot，但 executor 仍是逻辑隔离；只适合信任的用户，不受信任用户需要 per-user 沙箱。
+- Bot 不是安全边界；跨用户隔离依赖服务端 user_id/bot_id 过滤。

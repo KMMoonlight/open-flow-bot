@@ -40,6 +40,30 @@ pub async fn get_summary(
     .await?)
 }
 
+pub async fn store_summary(
+    db: &SqlitePool,
+    conversation_id: &str,
+    through_seq: i64,
+    summary: &str,
+) -> Result<Option<SummaryRow>, CompressionError> {
+    let existing = get_summary(db, conversation_id).await?;
+    let created = existing
+        .as_ref()
+        .map(|row| row.created_at.clone())
+        .unwrap_or_else(now_iso);
+    sqlx::query(
+        "INSERT INTO conversation_summaries(conversation_id, through_seq, summary, created_at, updated_at) VALUES(?, ?, ?, ?, ?) ON CONFLICT(conversation_id) DO UPDATE SET through_seq = excluded.through_seq, summary = excluded.summary, updated_at = excluded.updated_at",
+    )
+    .bind(conversation_id)
+    .bind(through_seq)
+    .bind(summary)
+    .bind(&created)
+    .bind(now_iso())
+    .execute(db)
+    .await?;
+    get_summary(db, conversation_id).await
+}
+
 pub async fn compress(
     db: &SqlitePool,
     conversation_id: &str,
@@ -48,7 +72,7 @@ pub async fn compress(
 ) -> Result<Option<SummaryRow>, CompressionError> {
     let keep_tail = keep_tail.clamp(2, 80);
     let rows: Vec<SourceRow> = sqlx::query_as(
-        "SELECT seq, role, content FROM messages WHERE conversation_id = ? ORDER BY seq ASC",
+        "SELECT seq, role, content FROM messages WHERE conversation_id = ? AND draft_content IS NULL ORDER BY seq ASC",
     )
     .bind(conversation_id)
     .fetch_all(db)

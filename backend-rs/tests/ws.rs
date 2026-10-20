@@ -58,6 +58,23 @@ async fn websocket_hello_and_turn_events() {
         other => panic!("unexpected frame: {other:?}"),
     };
     assert_eq!(hello["type"], "hello");
+    assert_eq!(hello["replay_truncated"], false);
+    socket
+        .send(Message::Text(
+            json!({"type": "ack", "seq": 0}).to_string().into(),
+        ))
+        .await
+        .unwrap();
+    let ack = tokio::time::timeout(Duration::from_secs(3), socket.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let ack: Value = match ack {
+        Message::Text(text) => serde_json::from_str(text.as_str()).unwrap(),
+        other => panic!("unexpected frame: {other:?}"),
+    };
+    assert_eq!(ack["type"], "ack");
 
     let conversation: Value = client
         .post(format!("{base}/v1/conversations"))

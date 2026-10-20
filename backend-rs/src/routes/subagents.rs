@@ -6,13 +6,20 @@ use sqlx::FromRow;
 
 use crate::auth::Device;
 use crate::error::{ApiError, ApiResult};
+use crate::services::audit;
 use crate::services::subagents;
+use crate::services::users;
 use crate::state::AppState;
 
 #[derive(Deserialize)]
 pub struct CreateSubagent {
     pub goal: String,
     pub parent_conversation_id: Option<String>,
+    pub parent_turn_id: Option<String>,
+    pub bot_id: Option<String>,
+    /// Return immediately and let the child run in the background.
+    #[serde(default)]
+    pub background: bool,
 }
 
 #[derive(FromRow)]
@@ -22,6 +29,7 @@ struct RunRow {
     child_conversation_id: String,
     goal: String,
     status: String,
+    depth: i64,
     result: Option<String>,
     created_at: String,
     finished_at: Option<String>,
@@ -34,6 +42,7 @@ fn serialize(row: &RunRow) -> Value {
         "child_conversation_id": row.child_conversation_id,
         "goal": row.goal,
         "status": row.status,
+        "depth": row.depth,
         "result": row.result,
         "created_at": row.created_at,
         "finished_at": row.finished_at,
@@ -42,49 +51,130 @@ fn serialize(row: &RunRow) -> Value {
 
 pub async fn create(
     State(state): State<AppState>,
-    _device: Device,
+    device: Device,
     Json(body): Json<CreateSubagent>,
 ) -> ApiResult<Json<Value>> {
     if body.goal.trim().is_empty() {
         return Err(ApiError::BadRequest("goal is required".into()));
     }
+    let mut bot_id = body.bot_id.clone();
     if let Some(parent) = &body.parent_conversation_id {
-        let exists: Option<(String,)> = sqlx::query_as("SELECT id FROM conversations WHERE id = ?")
-            .bind(parent)
-            .fetch_optional(&state.db)
-            .await?;
-        if exists.is_none() {
+        let row: Option<(String,)> =
+            sqlx::query_as("SELECT bot_id FROM conversations WHERE id = ? AND user_id = ?")
+                .bind(parent)
+                .bind(&device.user_id)
+                .fetch_optional(&state.db)
+                .await?;
+        let Some((parent_bot,)) = row else {
             return Err(ApiError::NotFound("parent conversation not found".into()));
+        };
+        bot_id = Some(parent_bot);
+    }
+    let bot_id = match bot_id.as_deref() {
+        Some(bot_id) => {
+            if users::bot_for_user(&state.db, bot_id, &device.user_id)
+                .await?
+                .is_none()
+            {
+                return Err(ApiError::NotFound("bot not found".into()));
+            }
+            bot_id.to_string()
+        }
+        None => users::ensure_default_bot(&state.db, &device.user_id).await?,
+    };
+    if let Some(parent_turn_id) = body.parent_turn_id.as_deref() {
+        let exists: Option<(String,)> =
+            sqlx::query_as("SELECT id FROM turns WHERE id = ? AND user_id = ?")
+                .bind(parent_turn_id)
+                .bind(&device.user_id)
+                .fetch_optional(&state.db)
+                .await?;
+        if exists.is_none() {
+            return Err(ApiError::NotFound("parent turn not found".into()));
         }
     }
-    let result = subagents::run_subagent(
-        &state.runtime,
+    let result = if body.background {
+        subagents::start_background_subagent(
+            &state.runtime,
+            &state.db,
+            &body.goal,
+            body.parent_conversation_id.as_deref(),
+            body.parent_turn_id.as_deref(),
+            &device.user_id,
+            &bot_id,
+        )
+        .await
+    } else {
+        subagents::run_subagent(
+            &state.runtime,
+            &state.db,
+            &body.goal,
+            body.parent_conversation_id.as_deref(),
+            body.parent_turn_id.as_deref(),
+            &device.user_id,
+            &bot_id,
+        )
+        .await
+    }
+    .map_err(|error| match error {
+        subagents::SubagentError::Invalid(message) => ApiError::BadRequest(message),
+        other => ApiError::Internal(other.to_string()),
+    })?;
+    let _ = audit::record(
         &state.db,
-        &body.goal,
-        body.parent_conversation_id.as_deref(),
+        Some(&device.id),
+        "subagent.created",
+        Some(&result.id),
+        json!({
+            "child_conversation_id": result.child_conversation_id,
+            "status": result.status,
+            "background": body.background,
+        }),
     )
-    .await
-    .map_err(|error| ApiError::Internal(error.to_string()))?;
+    .await;
     Ok(Json(result.to_json()))
 }
 
-pub async fn list(State(state): State<AppState>, _device: Device) -> ApiResult<Json<Value>> {
-    let rows: Vec<RunRow> =
-        sqlx::query_as("SELECT * FROM subagent_runs ORDER BY created_at DESC LIMIT 100")
-            .fetch_all(&state.db)
-            .await?;
+pub async fn list(State(state): State<AppState>, device: Device) -> ApiResult<Json<Value>> {
+    let rows: Vec<RunRow> = sqlx::query_as(
+        "SELECT * FROM subagent_runs WHERE user_id = ? ORDER BY created_at DESC LIMIT 100",
+    )
+    .bind(&device.user_id)
+    .fetch_all(&state.db)
+    .await?;
     Ok(Json(Value::Array(rows.iter().map(serialize).collect())))
 }
 
 pub async fn get(
     State(state): State<AppState>,
     Path(run_id): Path<String>,
-    _device: Device,
+    device: Device,
 ) -> ApiResult<Json<Value>> {
-    let row: Option<RunRow> = sqlx::query_as("SELECT * FROM subagent_runs WHERE id = ?")
-        .bind(&run_id)
-        .fetch_optional(&state.db)
-        .await?;
+    let row: Option<RunRow> =
+        sqlx::query_as("SELECT * FROM subagent_runs WHERE id = ? AND user_id = ?")
+            .bind(&run_id)
+            .bind(&device.user_id)
+            .fetch_optional(&state.db)
+            .await?;
     row.map(|row| Json(serialize(&row)))
         .ok_or_else(|| ApiError::NotFound("subagent run not found".into()))
+}
+
+pub async fn cancel(
+    State(state): State<AppState>,
+    Path(run_id): Path<String>,
+    device: Device,
+) -> ApiResult<Json<Value>> {
+    let row = subagents::cancel_run(&state.db, &device.user_id, &run_id)
+        .await?
+        .ok_or_else(|| ApiError::NotFound("subagent run not found".into()))?;
+    let _ = audit::record(
+        &state.db,
+        Some(&device.id),
+        "subagent.cancelled",
+        Some(&run_id),
+        json!({}),
+    )
+    .await;
+    Ok(Json(row))
 }

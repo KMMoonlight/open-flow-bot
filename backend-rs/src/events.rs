@@ -6,6 +6,8 @@ use tokio::sync::broadcast;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Event {
     pub seq: i64,
+    pub user_id: String,
+    pub bot_id: String,
     pub event: String,
     pub conversation_id: Option<String>,
     pub turn_id: Option<String>,
@@ -19,6 +21,8 @@ pub struct Event {
 pub enum WsFrame {
     Event {
         seq: i64,
+        user_id: String,
+        bot_id: String,
         event: String,
         conversation_id: Option<String>,
         turn_id: Option<String>,
@@ -27,6 +31,8 @@ pub enum WsFrame {
         ts: String,
     },
     Delta {
+        user_id: String,
+        bot_id: String,
         turn_id: String,
         message_id: String,
         delta: String,
@@ -34,6 +40,10 @@ pub enum WsFrame {
     Hello {
         device_id: String,
         server_seq: i64,
+        replay_truncated: bool,
+    },
+    Ack {
+        seq: i64,
     },
     Ping,
 }
@@ -42,6 +52,8 @@ impl From<Event> for WsFrame {
     fn from(event: Event) -> Self {
         Self::Event {
             seq: event.seq,
+            user_id: event.user_id,
+            bot_id: event.bot_id,
             event: event.event,
             conversation_id: event.conversation_id,
             turn_id: event.turn_id,
@@ -92,9 +104,28 @@ pub async fn record_event(
 ) -> anyhow::Result<Event> {
     let ts = crate::db::now_iso();
     let payload_json = serde_json::to_string(&payload)?;
+    let (user_id, bot_id) = if let Some(conversation_id) = conversation_id {
+        sqlx::query_as::<_, (String, String)>(
+            "SELECT user_id, bot_id FROM conversations WHERE id = ?",
+        )
+        .bind(conversation_id)
+        .fetch_optional(db)
+        .await?
+        .unwrap_or_else(|| ("default".into(), "default".into()))
+    } else if let Some(turn_id) = turn_id {
+        sqlx::query_as::<_, (String, String)>("SELECT user_id, bot_id FROM turns WHERE id = ?")
+            .bind(turn_id)
+            .fetch_optional(db)
+            .await?
+            .unwrap_or_else(|| ("default".into(), "default".into()))
+    } else {
+        ("default".into(), "default".into())
+    };
     let result = sqlx::query(
-        "INSERT INTO events(type, conversation_id, turn_id, message_seq, payload_json, created_at) VALUES(?, ?, ?, ?, ?, ?)",
+        "INSERT INTO events(user_id, bot_id, type, conversation_id, turn_id, message_seq, payload_json, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
     )
+    .bind(&user_id)
+    .bind(&bot_id)
     .bind(event)
     .bind(conversation_id)
     .bind(turn_id)
@@ -105,6 +136,8 @@ pub async fn record_event(
     .await?;
     Ok(Event {
         seq: result.last_insert_rowid(),
+        user_id,
+        bot_id,
         event: event.to_string(),
         conversation_id: conversation_id.map(ToOwned::to_owned),
         turn_id: turn_id.map(ToOwned::to_owned),

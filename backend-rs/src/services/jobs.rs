@@ -18,6 +18,8 @@ pub enum JobError {
 #[derive(Clone, Debug, FromRow)]
 pub struct JobRow {
     pub id: String,
+    pub user_id: String,
+    pub bot_id: String,
     pub name: String,
     pub schedule: String,
     pub kind: String,
@@ -26,6 +28,9 @@ pub struct JobRow {
     pub conversation_id: Option<String>,
     pub skills_json: String,
     pub enabled: i64,
+    pub max_retries: i64,
+    pub retry_backoff_seconds: i64,
+    pub retry_count: i64,
     pub next_run_at: Option<String>,
     pub last_run_at: Option<String>,
     pub last_status: Option<String>,
@@ -37,6 +42,8 @@ pub fn serialize_job(row: &JobRow) -> Value {
     let skills: Vec<String> = serde_json::from_str(&row.skills_json).unwrap_or_default();
     json!({
         "id": row.id,
+        "user_id": row.user_id,
+        "bot_id": row.bot_id,
         "name": row.name,
         "schedule": row.schedule,
         "kind": row.kind,
@@ -45,6 +52,9 @@ pub fn serialize_job(row: &JobRow) -> Value {
         "conversation_id": row.conversation_id,
         "skills": skills,
         "enabled": row.enabled != 0,
+        "max_retries": row.max_retries,
+        "retry_backoff_seconds": row.retry_backoff_seconds,
+        "retry_count": row.retry_count,
         "next_run_at": row.next_run_at,
         "last_run_at": row.last_run_at,
         "last_status": row.last_status,
@@ -55,6 +65,8 @@ pub fn serialize_job(row: &JobRow) -> Value {
 
 pub async fn create_job(
     db: &SqlitePool,
+    user_id: &str,
+    bot_id: &str,
     name: &str,
     schedule: &str,
     prompt: &str,
@@ -62,6 +74,8 @@ pub async fn create_job(
     conversation_id: Option<&str>,
     skills: &[String],
     enabled: bool,
+    max_retries: i64,
+    retry_backoff_seconds: i64,
 ) -> Result<JobRow, JobError> {
     let name = name.trim();
     let prompt = prompt.trim();
@@ -79,9 +93,11 @@ pub async fn create_job(
     let id = uuid::Uuid::new_v4().simple().to_string();
     let created = now_iso();
     sqlx::query(
-        "INSERT INTO jobs(id, name, schedule, kind, timezone, prompt, conversation_id, skills_json, enabled, next_run_at, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO jobs(id, user_id, bot_id, name, schedule, kind, timezone, prompt, conversation_id, skills_json, enabled, max_retries, retry_backoff_seconds, next_run_at, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
+    .bind(user_id)
+    .bind(bot_id)
     .bind(name)
     .bind(schedule.trim())
     .bind(parsed.kind.as_str())
@@ -90,6 +106,8 @@ pub async fn create_job(
     .bind(conversation_id)
     .bind(serde_json::to_string(skills).unwrap_or_else(|_| "[]".into()))
     .bind(if enabled { 1 } else { 0 })
+    .bind(max_retries.clamp(0, 10))
+    .bind(retry_backoff_seconds.clamp(1, 86_400))
     .bind(next.map(|value| value.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)))
     .bind(&created)
     .bind(&created)
@@ -107,9 +125,10 @@ pub async fn get_job(db: &SqlitePool, id: &str) -> Result<Option<JobRow>, JobErr
         .await?)
 }
 
-pub async fn list_jobs(db: &SqlitePool) -> Result<Vec<JobRow>, JobError> {
+pub async fn list_jobs(db: &SqlitePool, user_id: &str) -> Result<Vec<JobRow>, JobError> {
     Ok(
-        sqlx::query_as("SELECT * FROM jobs ORDER BY created_at DESC")
+        sqlx::query_as("SELECT * FROM jobs WHERE user_id = ? ORDER BY created_at DESC")
+            .bind(user_id)
             .fetch_all(db)
             .await?,
     )
@@ -131,6 +150,8 @@ pub struct JobChanges {
     pub conversation_id: Option<Option<String>>,
     pub skills: Option<Vec<String>>,
     pub enabled: Option<bool>,
+    pub max_retries: Option<i64>,
+    pub retry_backoff_seconds: Option<i64>,
 }
 
 pub async fn update_job(
@@ -148,6 +169,11 @@ pub async fn update_job(
     let prompt = changes.prompt.unwrap_or(row.prompt);
     let timezone = changes.timezone.unwrap_or(row.timezone);
     let enabled = changes.enabled.unwrap_or(row.enabled != 0);
+    let max_retries = changes.max_retries.unwrap_or(row.max_retries).clamp(0, 10);
+    let retry_backoff_seconds = changes
+        .retry_backoff_seconds
+        .unwrap_or(row.retry_backoff_seconds)
+        .clamp(1, 86_400);
     let conversation_id = changes.conversation_id.unwrap_or(row.conversation_id);
     let skills = changes
         .skills
@@ -181,7 +207,7 @@ pub async fn update_job(
     };
 
     sqlx::query(
-        "UPDATE jobs SET name = ?, schedule = ?, kind = ?, timezone = ?, prompt = ?, conversation_id = ?, skills_json = ?, enabled = ?, next_run_at = ?, updated_at = ? WHERE id = ?",
+        "UPDATE jobs SET name = ?, schedule = ?, kind = ?, timezone = ?, prompt = ?, conversation_id = ?, skills_json = ?, enabled = ?, max_retries = ?, retry_backoff_seconds = ?, next_run_at = ?, updated_at = ? WHERE id = ?",
     )
     .bind(name.trim())
     .bind(schedule.trim())
@@ -191,6 +217,8 @@ pub async fn update_job(
     .bind(conversation_id)
     .bind(serde_json::to_string(&skills).unwrap_or_else(|_| "[]".into()))
     .bind(if enabled { 1 } else { 0 })
+    .bind(max_retries)
+    .bind(retry_backoff_seconds)
     .bind(next_at.map(|value| value.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)))
     .bind(now_iso())
     .bind(id)

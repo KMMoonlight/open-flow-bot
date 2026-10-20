@@ -12,3 +12,4 @@ backend/*.egg-info/
 .DS_Store
 dist/
 build/
+browser/node_modules/

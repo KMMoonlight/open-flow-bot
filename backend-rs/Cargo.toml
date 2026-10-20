@@ -17,6 +17,7 @@ cron = "0.15"
 chrono-tz = "0.10"
 uuid = { version = "1", features = ["v4", "serde"] }
 sha2 = "0.10"
+hmac = "0.12"
 rand = "0.8"
 regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
@@ -29,9 +30,13 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 dotenvy = "0.15"
 mime_guess = "2"
 html-escape = "0.2"
+base64 = "0.22"
+aes-gcm = "0.10"
 bytes = "1"
 libc = "0.2"
 http-body-util = "0.1"
+pdf-extract = "0.10"
+zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 tokio-tungstenite = "0.29"

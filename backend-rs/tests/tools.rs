@@ -10,7 +10,7 @@ use tempfile::TempDir;
 use tower::ServiceExt;
 
 use personal_agent_backend::agent::executor_client::ExecutorClient;
-use personal_agent_backend::agent::tools::{ToolContext, ToolRegistry};
+use personal_agent_backend::agent::tools::{ToolCallContext, ToolContext, ToolRegistry};
 use personal_agent_backend::config::Config;
 use personal_agent_backend::db;
 use personal_agent_backend::services::mcp::McpHub;
@@ -30,8 +30,33 @@ async fn mock_executor() -> SocketAddr {
     async fn health() -> Json<Value> {
         Json(json!({"status": "ok"}))
     }
+    async fn browser(Json(body): Json<Value>) -> Json<Value> {
+        if body["action"] == "screenshot" {
+            Json(json!({
+                "url": "https://example.com",
+                "title": "Example",
+                "png_base64": "cG5n",
+                "bytes": 3,
+                "width": 10,
+                "height": 20
+            }))
+        } else if body["action"] == "download" {
+            Json(json!({
+                "filename": "report.txt",
+                "bytes": 5,
+                "data_base64": "aGVsbG8="
+            }))
+        } else {
+            Json(json!({
+                "url": body["url"].clone(),
+                "title": "Example",
+                "text": "hello from browser"
+            }))
+        }
+    }
     let app = Router::new()
         .route("/exec", post(exec))
+        .route("/browser/action", post(browser))
         .route("/health", get(health));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -52,7 +77,11 @@ async fn shell_tool_calls_executor() {
     let executor = ExecutorClient::new(&config);
     let memory = MemoryStore::new(config.memory_path(), None);
     let skills = SkillStore::new(config.skills_dir());
-    let mcp = McpHub::new(pool.clone());
+    let mcp = McpHub::new(
+        pool.clone(),
+        personal_agent_backend::services::secrets::SecretStore::new(pool.clone(), None, None),
+        executor.clone(),
+    );
     let registry = ToolRegistry::new(ToolContext {
         config: Arc::new(config),
         db: pool,
@@ -71,6 +100,67 @@ async fn shell_tool_calls_executor() {
 }
 
 #[tokio::test]
+async fn browser_tool_uses_conversation_session() {
+    let dir = TempDir::new().unwrap();
+    let addr = mock_executor().await;
+    let mut config = Config::build(dir.path().to_path_buf()).unwrap();
+    config.executor_url = format!("http://{addr}");
+    config.browser_enabled = true;
+    config.allow_private_urls = true;
+    let pool = db::connect(&config).await.unwrap();
+    let executor = ExecutorClient::new(&config);
+    let memory = MemoryStore::new(config.memory_path(), None);
+    let skills = SkillStore::new(config.skills_dir());
+    let mcp = McpHub::new(
+        pool.clone(),
+        personal_agent_backend::services::secrets::SecretStore::new(pool.clone(), None, None),
+        executor.clone(),
+    );
+    let registry = ToolRegistry::new(ToolContext {
+        config: Arc::new(config),
+        db: pool,
+        executor,
+        memory,
+        skills,
+        mcp,
+    });
+
+    let context = ToolCallContext {
+        conversation_id: "conversation-1".into(),
+        turn_id: "turn-1".into(),
+        user_id: "default".into(),
+        bot_id: "default".into(),
+    };
+    let opened: Value = serde_json::from_str(
+        &registry
+            .execute_in_context(
+                "browser",
+                &json!({"action": "open", "url": "https://example.com"}),
+                &context,
+            )
+            .await,
+    )
+    .unwrap();
+    assert_eq!(opened["title"], "Example");
+    assert_eq!(opened["text"], "hello from browser");
+
+    let screenshot: Value = serde_json::from_str(
+        &registry
+            .execute_in_context("browser", &json!({"action": "screenshot"}), &context)
+            .await,
+    )
+    .unwrap();
+    assert_eq!(screenshot["file"]["mime"], "image/png");
+    assert_eq!(screenshot["file"]["size"], 3);
+    assert!(
+        screenshot["file"]["url"]
+            .as_str()
+            .unwrap()
+            .starts_with("/v1/files/")
+    );
+}
+
+#[tokio::test]
 async fn memory_tool_roundtrip() {
     let dir = TempDir::new().unwrap();
     let mut config = Config::build(dir.path().to_path_buf()).unwrap();
@@ -79,7 +169,11 @@ async fn memory_tool_roundtrip() {
     let executor = ExecutorClient::new(&config);
     let memory = MemoryStore::new(config.memory_path(), None);
     let skills = SkillStore::new(config.skills_dir());
-    let mcp = McpHub::new(pool.clone());
+    let mcp = McpHub::new(
+        pool.clone(),
+        personal_agent_backend::services::secrets::SecretStore::new(pool.clone(), None, None),
+        executor.clone(),
+    );
     let registry = ToolRegistry::new(ToolContext {
         config: Arc::new(config),
         db: pool,
@@ -99,6 +193,20 @@ async fn memory_tool_roundtrip() {
         serde_json::from_str(&registry.execute("memory", &json!({"action": "list"})).await)
             .unwrap();
     assert_eq!(listed["entries"][0], "likes tea");
+    let patched: Value = serde_json::from_str(
+        &registry
+            .execute(
+                "memory",
+                &json!({"action": "patch", "substring": "tea", "content": "likes coffee"}),
+            )
+            .await,
+    )
+    .unwrap();
+    assert_eq!(patched["patched"], true);
+    let listed: Value =
+        serde_json::from_str(&registry.execute("memory", &json!({"action": "list"})).await)
+            .unwrap();
+    assert_eq!(listed["entries"][0], "likes coffee");
 }
 
 #[tokio::test]
@@ -187,4 +295,192 @@ async fn shell_turn_runs_through_registry() {
     assert_eq!(list[0]["role"], "user");
     assert_eq!(list[2]["role"], "tool");
     assert!(list[2]["content"].as_str().unwrap().contains("mock-ok"));
+}
+
+#[tokio::test]
+async fn todo_tool_manages_conversation_tasks() {
+    let dir = TempDir::new().unwrap();
+    let addr = mock_executor().await;
+    let mut config = Config::build(dir.path().to_path_buf()).unwrap();
+    config.executor_url = format!("http://{addr}");
+    let pool = db::connect(&config).await.unwrap();
+    let executor = ExecutorClient::new(&config);
+    let memory = MemoryStore::new(config.memory_path(), None);
+    let skills = SkillStore::new(config.skills_dir());
+    let mcp = McpHub::new(
+        pool.clone(),
+        personal_agent_backend::services::secrets::SecretStore::new(pool.clone(), None, None),
+        executor.clone(),
+    );
+    let registry = ToolRegistry::new(ToolContext {
+        config: Arc::new(config),
+        db: pool.clone(),
+        executor,
+        memory,
+        skills,
+        mcp,
+    });
+    sqlx::query(
+        "INSERT INTO conversations(id, user_id, bot_id, title, created_at, updated_at) VALUES('c1', 'u1', 'b1', 't', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let context = ToolCallContext {
+        conversation_id: "c1".into(),
+        turn_id: "t1".into(),
+        user_id: "u1".into(),
+        bot_id: "b1".into(),
+    };
+
+    let added: Value = serde_json::from_str(
+        &registry
+            .execute_in_context(
+                "todo",
+                &json!({"action": "add", "content": "write tests"}),
+                &context,
+            )
+            .await,
+    )
+    .unwrap();
+    let id = added["todo"]["id"].as_str().unwrap().to_string();
+    assert_eq!(added["todo"]["status"], "pending");
+
+    let listed: Value = serde_json::from_str(
+        &registry
+            .execute_in_context("todo", &json!({"action": "list"}), &context)
+            .await,
+    )
+    .unwrap();
+    assert_eq!(listed["todos"].as_array().unwrap().len(), 1);
+
+    let updated: Value = serde_json::from_str(
+        &registry
+            .execute_in_context(
+                "todo",
+                &json!({"action": "update", "id": id, "status": "completed"}),
+                &context,
+            )
+            .await,
+    )
+    .unwrap();
+    assert_eq!(updated["todo"]["status"], "completed");
+
+    let removed: Value = serde_json::from_str(
+        &registry
+            .execute_in_context("todo", &json!({"action": "remove", "id": id}), &context)
+            .await,
+    )
+    .unwrap();
+    assert_eq!(removed["removed"], id);
+    let listed: Value = serde_json::from_str(
+        &registry
+            .execute_in_context("todo", &json!({"action": "list"}), &context)
+            .await,
+    )
+    .unwrap();
+    assert!(listed["todos"].as_array().unwrap().is_empty());
+}
+
+async fn mock_export_executor(export_path: std::path::PathBuf) -> SocketAddr {
+    async fn exec(Json(_body): Json<Value>) -> Json<Value> {
+        Json(
+            json!({"exit_code": 0, "stdout": "", "stderr": "", "timed_out": false, "truncated": false}),
+        )
+    }
+    async fn health() -> Json<Value> {
+        Json(json!({"status": "ok"}))
+    }
+    async fn export(
+        axum::extract::State(path): axum::extract::State<Arc<std::path::PathBuf>>,
+        Json(_body): Json<Value>,
+    ) -> Json<Value> {
+        let size = std::fs::metadata(&*path)
+            .map(|meta| meta.len())
+            .unwrap_or(0);
+        Json(json!({"path": path.to_string_lossy(), "name": "report.txt", "size": size}))
+    }
+    let app = Router::new()
+        .route("/exec", post(exec))
+        .route("/export", post(export))
+        .route("/health", get(health))
+        .with_state(Arc::new(export_path));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    addr
+}
+
+#[tokio::test]
+async fn send_file_registers_and_attaches_artifact() {
+    let dir = TempDir::new().unwrap();
+    let export_dir = TempDir::new().unwrap();
+    let export_path = export_dir.path().join("report.txt");
+    std::fs::write(&export_path, b"quarterly report").unwrap();
+    let addr = mock_export_executor(export_path).await;
+    let mut config = Config::build(dir.path().to_path_buf()).unwrap();
+    config.executor_url = format!("http://{addr}");
+    let pool = db::connect(&config).await.unwrap();
+    let executor = ExecutorClient::new(&config);
+    let memory = MemoryStore::new(config.memory_path(), None);
+    let skills = SkillStore::new(config.skills_dir());
+    let mcp = McpHub::new(
+        pool.clone(),
+        personal_agent_backend::services::secrets::SecretStore::new(pool.clone(), None, None),
+        executor.clone(),
+    );
+    let registry = ToolRegistry::new(ToolContext {
+        config: Arc::new(config),
+        db: pool.clone(),
+        executor,
+        memory,
+        skills,
+        mcp,
+    });
+    sqlx::query(
+        "INSERT INTO conversations(id, user_id, bot_id, title, created_at, updated_at) VALUES('c1', 'u1', 'b1', 't', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO messages(id, conversation_id, turn_id, role, content, created_at) VALUES('m1', 'c1', 't1', 'assistant', '', '2026-01-01T00:00:00Z')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let context = ToolCallContext {
+        conversation_id: "c1".into(),
+        turn_id: "t1".into(),
+        user_id: "u1".into(),
+        bot_id: "b1".into(),
+    };
+    let result: Value = serde_json::from_str(
+        &registry
+            .execute_in_context("send_file", &json!({"path": "report.txt"}), &context)
+            .await,
+    )
+    .unwrap();
+    assert_eq!(result["name"], "report.txt");
+    assert_eq!(result["size"], 16);
+    assert_eq!(result["attached"], true);
+    let file_id = result["file_id"].as_str().unwrap();
+    let row: (String, i64) = sqlx::query_as("SELECT name, size FROM files WHERE id = ?")
+        .bind(file_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(row.0, "report.txt");
+    assert_eq!(row.1, 16);
+    let attached: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM message_attachments WHERE file_id = ? AND message_seq = (SELECT seq FROM messages WHERE id = 'm1')",
+    )
+    .bind(file_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(attached, 1);
 }

@@ -1,7 +1,9 @@
 {$DOMAIN:localhost} {
 	encode zstd gzip
 
-	reverse_proxy api:8080
+	reverse_proxy api:8080 {
+		header_up X-Real-IP {remote_host}
+	}
 
 	request_body {
 		max_size 200MB

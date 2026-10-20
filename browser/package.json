@@ -1,0 +1,13 @@
+{
+  "name": "personal-agent-browser",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Playwright browser sidecar for the personal-agent backend",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "playwright": "1.52.0"
+  }
+}

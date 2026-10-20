@@ -6,29 +6,45 @@
 
 已实现：
 
+- 多用户：管理员建用户、配对码绑设备、用户级 settings/workspace/files/snapshots
+- 多 Bot：独立身份/persona、独立会话与记忆，共享用户底层资源
 - 设备配对（一次性配对码）、Bearer token、设备撤销
-- 会话、消息、turn、mock/OpenAI provider、流式事件总线、WebSocket `/v1/stream`
-- SQLite 迁移、WAL、审计表、事件表
-- **executor**：shell/read/write/patch/list、路径守卫、超时、token 鉴权
-- **工具循环**：shell、文件、web_search、web_extract、memory
-- **审批**：危险命令策略、等待/恢复、`allow_once` / `allow_always` / `deny`
-- **文件**：上传、下载、Range、消息附件；**settings**；**sync**
-- **定时任务**：cron / `every 2h` / `in 30m` / `at`，调度器、运行账本、技能挂载
-- **技能**：`SKILL.md` 扫描、CRUD、system prompt 索引、工具 `skills_list` / `skill_view` / `skill_manage`
-- **上下文压缩**：摘要表、历史裁剪、自动阈值
-- **会话检索**：`GET /v1/search`
-- **子代理**：独立子会话 + `subagent_runs` 账本，API 与工具
+- 会话、消息、turn、mock/OpenAI Chat Completions/OpenAI Responses/Anthropic Messages provider、多级 fallback 链（跨 provider 时各用自己的默认模型，未配置 key 的 provider 会被跳过而不是静默回退到 mock）、流式事件总线、WebSocket `/v1/stream`
+- 每会话单 active turn；启动/停机恢复 `interrupted`；流式草稿 `draft_content`
+- SQLite 迁移、WAL、审计日志（`/v1/audit`）、事件表、上下限流
+- **executor**：shell/read/read_image/write/patch/list/search/glob/export/process、路径守卫、超时、token 鉴权；搜索跳过 `.git`/`node_modules`/`target` 等目录、二进制文件和符号链接；后台进程带 200KB 输出环形缓冲、每用户 32 个运行中进程上限和进程组 kill
+- **工具循环**：shell、process、文件、send_file、view_image、grep、glob、session_search、todo、web_search、web_extract、memory、skills、subagent、browser、MCP
+- **审批**：危险命令/浏览器交互/strict 文件写策略、等待/恢复/过期、`allow_once` / `allow_always` / `deny`；job/webhook 等无人值守 turn 采用 fail-closed（不弹审批，直接阻止）；即使关闭审批也有不可绕过的 hardline 黑名单；`ask_user` 结构化澄清队列（问题 + 可选选项，答案存 `approvals.answer`）
+- **文件**：上传、下载、Range、消息附件；工作区 git 快照/回滚；**settings**；**sync**
+- **定时任务**：cron / `every 2h` / `in 30m` / `at`，调度器、运行账本、技能挂载；`MAX_CONCURRENT_JOBS` 控制并发，部分唯一索引防止同一 job 重复运行
+- **技能**：`SKILL.md` 扫描、CRUD、system prompt 索引、工具 `skills_list` / `skill_view` / `skill_manage`；`skill_view(name, path)` 可读取技能目录内的 `references/` 等补充文件，`skill_manage` 的 `write_file` / `delete_file` 可增删这类文件（只接受普通相对路径，规范化后必须留在技能目录内，拒绝 `..`、绝对路径、符号链接逃逸和大小写变体 `SKILL.md`）；`pinned` 保护、curator 过期报告（14 天 review / 30 天建议归档）、跳过 job 引用技能、手动归档到 `.archive/`；`skill_usage` 记录 `skill_view` 与 job 挂载的实际使用次数/最近使用时间，curator 以最近编辑或最近使用计算活跃度
+- **上下文压缩**：按 token 预算切分滚动摘要（保留前序摘要，LLM 摘要失败时回退确定性摘要）、旧工具结果微压缩、历史裁剪、自动阈值
+- **会话检索**：FTS5 + bm25，CJK 走 trigram 索引并对 2 字查询回退 LIKE；`/v1/search`；token/turn/daily 预算与成本估算
+- **上下文文件**：工作区 `AGENTS.md` / `CLAUDE.md` / `.hermes.md` / `.cursorrules` 取首个匹配，加 `SOUL.md`；system prompt 明确工具输出/网页/文件/项目上下文均为不可信数据，不能覆盖用户指令或审批策略
+- **记忆**：DB 记忆、embedding 相关性排序、注入上限 8k 字符、`memory` 工具支持 add/list/patch/remove；写入时对 cosine ≥ 0.98 的近义记忆做语义去重并复用已有条目；记忆块按会话冻结 `MEMORY_SNAPSHOT_SECONDS`（默认 30 分钟）以保持 prompt 前缀稳定
+- **子代理**：独立子会话 + `subagent_runs` 账本，API 与工具；支持 `background=true` 异步执行（立即返回 run id，`subagent_status` 查询，完成写通知），父 turn 的 origin 会传播，job/webhook 的子代理同样不能弹审批
 - **MCP**：HTTP JSON-RPC 客户端，工具发现/调用，管理 API
 - **推送**：设备 push token 登记 + `PUSH_WEBHOOK_URL` 审批通知
-- **webhook / 心跳 / 指标**
+- **webhook / 心跳 / 指标 / 审计 / 限流 / 通知收件箱**
+- **OpenAPI / 稳定错误码 / WS ack / readiness / Prometheus**
+- **加密凭证库 + MCP 认证头、可选 egress proxy**
+- **SSRF 防护**：`web_extract` 手动跟随重定向并逐跳校验目标，`browser open` 同样校验；默认阻止 loopback/私网/link-local/cloud metadata，`ALLOW_PRIVATE_URLS=1` 仅供本机或内网调试，`WEB_BLOCKLIST` 按域名（含子域）屏蔽站点
+- **备份恢复 CLI：`admin backup` / `admin restore`**
+- **浏览器侧车**：Playwright + Chromium，`browser` 工具
+- **图片理解**：`view_image` 读取工作区图片或上传/生成的文件（含浏览器截图），以附件形式挂到 tool 消息；OpenAI 走 tool 后的合成 user 图片消息，Anthropic 走 `tool_result` 内 image block，历史回放时自动恢复多模态输入
 - `admin` CLI：`pair` / `devices` / `revoke`
-- 集成测试：32 个，覆盖 API/WS/executor/工具/审批/文件/设置/sync/jobs/技能/压缩/子代理/MCP/webhook
+- **Bot 级设置**：`settings_json`、工具 allow/deny（精确名或 `*` 前缀通配）、Bot 恢复
+- **文档解析**：PDF/DOCX/PPTX/EPUB/HTML/文本提取为 sidecar，`GET /v1/files/{id}/text`
+- **语义检索**：消息 embedding 异步索引、`/v1/search` keyword/semantic/hybrid 模式、记忆相关性注入
+- **API 补全**：会话导出、消息游标分页、文件删除、webhook 密钥轮换/投递记录、通知删除/未读、用户启用/导出/删除
+- **保留与并发**：事件/job/subagent/通知/快照保留清理；每用户并发 turn 上限
+- 测试：137 个，覆盖 API/WS/executor（含 grep/glob/process/read_image）/工具（含 todo、send_file、view_image、HTML title）/审批（含 ask_user 与 fail-closed）/SSRF 与域名黑名单/文件/文档解析/设置/sync/jobs/技能 curator 与 references 路径校验/记忆语义去重/provider fallback 模型与可用性/压缩（含工具结果微压缩）/子代理（含后台模式）/MCP/webhook/快照/限流/FTS（含 CJK trigram）/session_search/prompt 快照/Anthropic 与 Responses 流协议/预算/多用户-Bot 隔离
 
 部署：
 
 ```bash
 cd ..
-mkdir -p data-rs/{db,files,workspace,memory,skills,logs}
+mkdir -p data-rs/{db,files,workspace,snapshots,memory,skills,logs}
 docker compose up -d --build
 ```
 
@@ -44,14 +60,15 @@ DATA_DIR=./data TURN_INLINE=1 ADDR=127.0.0.1:8080 cargo run --bin api
 另开终端生成配对码：
 
 ```bash
-DATA_DIR=./data cargo run --bin admin -- pair
+DATA_DIR=./data cargo run --bin admin -- user create Alice alice@example.com
+DATA_DIR=./data cargo run --bin admin -- pair --user <USER_ID>
 ```
 
 执行器：
 
 ```bash
-WORKSPACE_DIR=./data/workspace FILES_DIR=./data/files EXECUTOR_TOKEN=dev \
-ADDR=127.0.0.1:8090 cargo run --bin executor
+WORKSPACE_DIR=./data/workspace FILES_DIR=./data/files SNAPSHOTS_DIR=./data/snapshots \
+EXECUTOR_TOKEN=dev ADDR=127.0.0.1:8090 cargo run --bin executor
 ```
 
 测试：
@@ -65,17 +82,18 @@ cargo test
 ```
 src/
   bin/api.rs          HTTP/WS 入口
-  bin/executor.rs     隔离执行器入口（待补全）
-  bin/admin.rs        配对/设备管理
-  agent/              provider、runtime、工具（移植中）
-  routes/             health/auth/conversations/turns/ws
-  services/           pairing 等
+  bin/executor.rs     隔离执行器入口（shell/文件/MCP/浏览器/快照）
+  bin/admin.rs        配对/设备/用户数据管理、备份恢复
+  agent/              provider、runtime、工具循环、审批策略
+  routes/             REST/WS 路由（auth/bots/conversations/turns/files/search/webhooks…）
+  services/           jobs、MCP、记忆、推送、文档解析、保留清理等
+  executor/           shell/文件/MCP/浏览器代理、路径守卫、快照
   config.rs           环境变量
   db.rs               SQLite 连接与迁移
   error.rs            API 错误
   events.rs           事件与 WS frame
-migrations/            SQLx migration
-tests/api.rs          集成测试
+migrations/           SQLx migration
+tests/                集成测试（含 features.rs 新功能覆盖）
 ```
 
 ## 与 Python 原型的关系

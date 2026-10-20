@@ -2,7 +2,7 @@
 
 > **2026-10-19：后端目标实现为 Rust。** 主实现在 [backend-rs](backend-rs/README.md)，`docker-compose.yml` 已切到 Rust 多阶段构建；`backend/`、`executor/` 和 `docker-compose.python.yml` 是 Python 参考原型，不再作为部署目标。
 >
-一个自托管的 personal agent 后端。当前版本只做后端：API、会话、流式事件、审批、文件、SQLite 状态库，以及一个与 API 隔离的执行器（shell / 文件）。
+一个自托管的多用户 personal agent 后端。每个用户可以拥有多个 Bot：Bot 有独立身份、人格、会话和记忆，但共享该用户的 workspace、文件、技能和 MCP 配置。
 
 前端（Flutter）还没开始；这份后端的协议就是给后续 iOS/Android/macOS/Windows/Linux 客户端用的。
 
@@ -22,24 +22,31 @@ Flutter app (待开发)
    ┌──▼─────────────┐
    │ executor       │  shell / 读 / 写 / patch / list
    │ /workspace     │  不拿模型 key、不拿数据库
+   └──┬─────────────┘
+      │ 内网 HTTP
+   ┌──▼─────────────┐
+   │ browser        │  Playwright / Chromium
+   │ 无持久卷        │  只接 executor 的代理请求
    └────────────────┘
 ```
 
-- `api` 和 `executor` 只通过 compose 内网通信，executor 不映射端口。
-- 模型 key 只在 `api`；shell 只在 `executor`。
+- `api`、`executor`、`browser` 只通过 compose 内网通信，均不映射端口。
+- 模型 key 只在 `api`；shell 只在 `executor`；浏览器进程只在 `browser`。
+- 浏览器侧车不挂载数据库、模型 key 或用户文件，截图通过 executor 转交 api 落盘。
 - 所有客户端状态以服务端为准；WS 只是加速器，断线走 `/v1/sync`。
 
 ## 目录
 
 ```
 backend-rs/       Rust API、agent loop、工具、executor 服务
+browser/          Playwright 浏览器侧车（Node.js）
 backend/          Python 参考原型（不部署）
 executor/         Python 参考执行器（不部署）
 docker-compose.yml        Rust 部署
 docker-compose.python.yml Python 原型部署
 Caddyfile
 .env.example
-data-rs/          运行时卷：db、files、workspace、memory、skills、logs
+data-rs/          运行时卷：db、files、workspace、snapshots、memory、skills、logs
 design/           两层架构设计文档
 research/         模块调研与原始笔记
 ```
@@ -59,6 +66,7 @@ cp .env.example .env
 ```ini
 DOMAIN=agent.example.com          # 有域名就填；纯局域网测试用 :80
 EXECUTOR_TOKEN=<openssl rand -hex 32 的输出>
+BROWSER_TOKEN=<再生成一个 openssl rand -hex 32 的输出>
 AGENT_UID=<id -u>
 AGENT_GID=<id -g>
 OPENAI_API_KEY=...                # 可选；不填就用 mock 模型
@@ -71,10 +79,12 @@ MODEL_PROVIDER=mock               # 先用 mock 跑通，再改 openai
 openssl rand -hex 32
 ```
 
+`EXECUTOR_TOKEN` 和 `BROWSER_TOKEN` 必须是两个不同的随机值；compose 会在缺失时直接拒绝启动。
+
 ### 2. 准备数据目录
 
 ```bash
-mkdir -p data-rs/{db,files,workspace,memory,skills,logs}
+mkdir -p data-rs/{db,files,workspace,snapshots,memory,skills,logs}
 ```
 
 Linux 服务器上确保目录属于 `AGENT_UID:AGENT_GID`：
@@ -108,18 +118,23 @@ DOMAIN=:80
 - 如果用 Cloudflare Tunnel：把 tunnel 指向 `http://localhost:80`，`DOMAIN` 设为 `:80`，TLS 交给 Cloudflare。
 - 如果用 Tailscale：直接把 `DOMAIN=:80`，App 通过 Tailscale IP 访问，不走公网。
 
-### 5. 配对第一台设备
+### 5. 创建用户并配对第一台设备
 
-后端没有账号密码，只有一次性配对码：
+后端没有账号密码，采用“管理员建用户 + 一次性配对码”：
 
 ```bash
-docker compose exec api admin pair
+# 创建用户，输出 user_id
+docker compose exec api admin user create Alice alice@example.com
+
+# 为该用户生成配对码
+docker compose exec api admin pair --user <USER_ID>
 ```
 
 输出类似：
 
 ```
 Pairing code: 7KQ2MD
+User: <USER_ID>
 Expires in: 10 minutes
 Server: https://agent.example.com
 ```
@@ -162,18 +177,20 @@ OPENAI_MODEL=gpt-4o-mini
 docker compose up -d
 ```
 
-也支持任何 OpenAI 兼容端点（OpenRouter、vLLM、Ollama 的 `/v1` 等），改 `OPENAI_BASE_URL` 即可。不配置 key 时默认是 `mock`，可以用 `/shell echo hi` 验证工具链路。
+也支持任何 OpenAI 兼容端点（OpenRouter、vLLM、Ollama 的 `/v1` 等），改 `OPENAI_BASE_URL` 即可；或配置 `ANTHROPIC_API_KEY` / `ANTHROPIC_MODEL` 走 Anthropic Messages API（带 prompt cache 断点）；或配置 `OPENAI_RESPONSES_API_KEY` / `OPENAI_RESPONSES_MODEL` 并把 `MODEL_PROVIDER` 设为 `openai_responses`，走 `/v1/responses`（key/base/model 留空时回退到对应的 `OPENAI_*` 值）。不配置 key 时默认是 `mock`，可以用 `/shell echo hi` 验证工具链路。
+
+用户可以在 settings 里切换 `model_provider`（`mock` / `openai` / `anthropic`），下一轮立即生效；`MODEL_FALLBACK` 可以配置逗号分隔的备用 provider 链，仅在主 provider **未产生任何输出前**失败时切换，`PROVIDER_RETRIES` 控制每个 provider 的重试次数。流式过程中取消 turn 会在 250ms 内中止 provider 任务。
 
 ## 本地开发（不用 Docker）
 
-需要 Rust 1.97+。
+需要 Rust 1.85+。
 
 后端：
 
 ```bash
 cd backend-rs
 DATA_DIR=./data TURN_INLINE=1 \
-MODEL_PROVIDER=mock \
+MODEL_PROVIDER=mock BROWSER_ENABLED=1 \
 EXECUTOR_URL=http://127.0.0.1:8090 EXECUTOR_TOKEN=dev \
 ADDR=127.0.0.1:8080 cargo run --bin api
 ```
@@ -183,14 +200,29 @@ ADDR=127.0.0.1:8080 cargo run --bin api
 ```bash
 cd backend-rs
 WORKSPACE_DIR=./data/workspace FILES_DIR=./data/files \
-EXECUTOR_TOKEN=dev ADDR=127.0.0.1:8090 cargo run --bin executor
+SNAPSHOTS_DIR=./data/snapshots \
+EXECUTOR_TOKEN=dev \
+BROWSER_URL=http://127.0.0.1:8091 BROWSER_TOKEN=dev-browser \
+ADDR=127.0.0.1:8090 cargo run --bin executor
 ```
 
-生成配对码：
+浏览器侧车（第三个终端）：
+
+```bash
+cd browser
+npm install
+npx playwright install chromium
+BROWSER_TOKEN=dev-browser PORT=8091 node server.js
+```
+
+不想本地装 Chromium 时，用 `docker compose up -d browser` 起浏览器容器，然后把 `BROWSER_URL` 改成容器地址。
+
+创建用户并生成配对码：
 
 ```bash
 cd backend-rs
-DATA_DIR=./data cargo run --bin admin -- pair
+DATA_DIR=./data cargo run --bin admin -- user create Alice alice@example.com
+DATA_DIR=./data cargo run --bin admin -- pair --user <USER_ID>
 ```
 
 测试：
@@ -202,32 +234,68 @@ cargo test
 
 ## API 速览
 
-所有 `/v1/*` 除 `/health`、`/pair`、`/setup/status` 外都需要 Bearer token。
+所有 `/v1/*` 除 `/health`、`/pair`、`/setup/status`、`/hooks/{secret}` 外都需要 Bearer token。
 
 | 方法 | 路径 | 用途 |
 |---|---|---|
-| GET | `/v1/health` | 健康检查（DB + executor） |
+| GET | `/v1/health` | 健康检查（DB + executor + browser） |
+| GET | `/v1/ready` | readiness；DB/executor 不可用时 503 |
+| GET | `/v1/openapi.json` | OpenAPI 3.1 文档 |
 | POST | `/v1/pair` | 配对码换设备 token |
-| GET | `/v1/me` | 当前设备 |
-| GET/POST | `/v1/conversations` | 会话列表/新建 |
-| GET | `/v1/conversations/{id}/messages` | 消息分页 |
+| GET | `/v1/me` | 当前设备 + 当前用户 |
+| GET/POST | `/v1/bots` | 当前用户的 Bot 列表/新建 |
+| GET/POST | `/v1/goals` | 目标列表/新建；`?bot_id=&status=` |
+| GET/POST | `/v1/memories` | Bot 记忆列表/新增；`?bot_id=` |
+| GET | `/v1/memories/search?q=` | 语义/子串记忆检索 |
+| DELETE | `/v1/memories/{id}` | 删除记忆 |
+| PATCH/DELETE | `/v1/goals/{id}` | 更新状态/目标、删除 |
+| GET/PATCH/DELETE | `/v1/bots/{id}` | Bot 详情/更新/归档；`POST /v1/bots/{id}/restore` 恢复 |
+| GET/PUT | `/v1/bots/{id}/settings` | Bot 级设置与工具 allowlist（覆盖用户级设置） |
+| GET/POST | `/v1/conversations` | 会话列表/新建；`?bot_id=&limit=&offset=` |
+| GET | `/v1/conversations/{id}/messages` | 消息分页；`?limit=&after_seq=&before_seq=`，返回 `first_seq`/`last_seq`/`has_more` |
+| GET | `/v1/conversations/{id}/export?format=markdown\|json` | 导出会话 |
+| PATCH/DELETE | `/v1/conversations/{id}` | 重命名/归档/删除会话 |
+| POST | `/v1/conversations/{id}/branch` | 从指定消息分支新会话 |
+| DELETE | `/v1/conversations/{id}/messages/{seq}` | 删除单条非 tool 消息 |
+| POST | `/v1/conversations/{id}/messages/{seq}/regenerate` | 删除该回答及其后内容并重新生成 |
 | POST | `/v1/conversations/{id}/turns` | 发起一轮 |
-| GET | `/v1/turns/{id}` | turn 状态 |
+| GET | `/v1/turns/{id}` | turn 状态、token/cost 用量 |
 | POST | `/v1/turns/{id}/cancel` | 取消 |
-| GET | `/v1/approvals?status=pending` | 待审批 |
+| GET/POST | `/v1/snapshots` | 工作区快照列表/创建 |
+| POST | `/v1/snapshots/{id}/restore` | 恢复工作区快照 |
+| GET | `/v1/notifications` | 通知收件箱；`?unread=true&bot_id=&limit=&offset=` |
+| POST | `/v1/notifications/{id}/read` | 标记已读 |
+| POST | `/v1/notifications/{id}/unread` | 标记未读 |
+| DELETE | `/v1/notifications/{id}` | 删除通知 |
+| POST | `/v1/notifications/read-all` | 全部已读 |
+| GET | `/v1/notifications/unread-count` | 未读数 |
+| GET | `/v1/approvals?status=pending&limit=&offset=` | 待审批 |
+| GET | `/v1/approvals/{id}` | 审批详情 |
 | POST | `/v1/approvals/{id}/decision` | `allow_once` / `allow_always` / `deny` |
-| POST | `/v1/files` | 上传（multipart，≤50MB） |
-| GET | `/v1/files/{id}` | 下载，支持 Range |
+| GET/POST | `/v1/files` | 文件列表（`limit`/`offset`）/上传（multipart，≤50MB） |
+| GET/DELETE | `/v1/files/{id}` | 下载（支持 Range）/删除未附加文件 |
+| GET | `/v1/files/{id}/text` | 读取提取后的文档文本（分页） |
 | GET | `/v1/sync?since_seq=` | 断线增量同步 |
-| GET/PUT | `/v1/settings` | 模型、审批策略、步数上限 |
-| GET/POST | `/v1/jobs` | 定时任务；`PATCH/DELETE /v1/jobs/{id}`，`POST /v1/jobs/{id}/run` |
-| GET/POST | `/v1/skills` | SKILL.md 技能；`GET/DELETE /v1/skills/{name}` |
+| GET/PUT | `/v1/settings` | 模型、审批、上下文/token 预算、成本单价 |
+| GET | `/v1/secrets` | 凭证名称列表（不返回值） |
+| PUT/DELETE | `/v1/secrets/{name}` | 创建/更新/删除加密凭证 |
+| POST | `/v1/secrets/rotate` | 用当前主密钥重加密当前用户的凭证 |
+| POST | `/v1/devices/{id}/rotate` | 轮换设备 token，旧 token 立即失效 |
+| GET/POST | `/v1/jobs` | 定时任务；`PATCH/DELETE /v1/jobs/{id}`，`POST /v1/jobs/{id}/run` / `cancel` |
+| GET/POST | `/v1/skills` | SKILL.md 技能；`GET/DELETE /v1/skills/{name}`；`GET /v1/skills/curator`、`POST /v1/skills/{name}/archive` |
 | POST | `/v1/conversations/{id}/compress` | 生成/更新上下文摘要 |
-| GET | `/v1/search?q=` | 会话全文检索 |
-| GET/POST | `/v1/subagents` | 子代理运行记录/新建 |
-| GET/POST | `/v1/mcp/servers` | MCP HTTP server；`POST /v1/mcp/call` |
+| GET | `/v1/search?q=` | 会话检索；`mode=keyword\|semantic\|hybrid`，支持 `bot_id`/`conversation_id`/`role`/`since`/`until` |
+| POST | `/v1/search/index?limit=` | 为最近消息补建 embedding（`MESSAGE_EMBEDDINGS_ENABLED=1` 时新消息自动索引） |
+| GET/POST | `/v1/subagents` | 子代理运行记录/新建；`{"background":true}` 立即返回 run id |
+| POST | `/v1/subagents/{run_id}/cancel` | 取消子代理运行 |
+| GET/POST | `/v1/mcp/servers` | MCP HTTP/stdio server；`POST /v1/mcp/call` |
 | GET/POST | `/v1/webhooks` | Webhook 管理；`POST /v1/hooks/{secret}` 触发 |
-| GET | `/v1/metrics` | 计数指标 |
+| | | Webhook 可开启 `signature_required`；需要 `x-webhook-timestamp` + `x-webhook-nonce` + `x-webhook-signature: sha256=<hex>` |
+| POST | `/v1/webhooks/{id}/rotate-secret` | 轮换签名密钥；旧密钥立即失效 |
+| GET | `/v1/webhooks/{id}/deliveries?limit=&offset=` | 投递记录（accepted/rejected 及错误） |
+| GET | `/v1/audit?limit=&action=&since_id=` | 审计日志 |
+| GET | `/v1/metrics` | 计数指标、累计 token/cost |
+| GET | `/v1/metrics/prometheus` | Prometheus 文本指标 |
 | GET | `/v1/heartbeat` | 心跳 |
 | WS | `/v1/stream` | 事件流 |
 
@@ -237,29 +305,377 @@ WebSocket 首帧：
 {"type":"hello","token":"<device token>","since_seq":0}
 ```
 
+`hello` 响应包含 `server_seq` 和 `replay_truncated`。如果 `replay_truncated=true`，说明内存重放超过 200 条，客户端应先调用 `/v1/sync`。
+
+客户端可以发送 ack：
+
+```json
+{"type":"ack","seq":42}
+```
+
+服务端会记录 `devices.ws_ack_seq` 并回 `{"type":"ack","seq":42}`。
+
 之后收到：
 
 ```json
-{"type":"event","seq":12,"event":"message.created","conversation_id":"...","turn_id":"...","payload":{"message_id":"...","role":"assistant"}}
+{"type":"event","seq":12,"event":"message.draft","conversation_id":"...","turn_id":"...","payload":{"message_id":"...","role":"assistant","draft":true}}
+{"type":"event","seq":13,"event":"message.created","conversation_id":"...","turn_id":"...","payload":{"message_id":"...","role":"assistant"}}
 {"type":"delta","turn_id":"...","message_id":"...","delta":"你好"}
 ```
 
-流式文字用 `delta`；控制事件用 `event`。断线后先 `GET /v1/sync?since_seq=<最后 seq>`，再重连 WS。
+流式文字用 `delta`；控制事件用 `event`。`message.draft` 表示已创建草稿，消息接口会返回 `draft_content` 和 `is_draft: true`；完稿后推 `message.created`。空回复会推 `message.deleted`。
+
+断线后先 `GET /v1/sync?since_seq=<最后 seq>`，再重连 WS。服务端重启时，`queued/running` 的 turn 会被标记为 `interrupted`，不会永久卡住。
+
+同一会话同时只允许一个 active turn（`queued/running/waiting_approval`）；第二个请求返回 `409`。同一用户默认最多 4 个并发 active turn，可用 `MAX_CONCURRENT_TURNS_PER_USER` 调整。
 
 ## 审批
 
-默认策略 `APPROVAL_MODE=dangerous`：只有命中危险模式（`rm -rf`、`mkfs`、`dd`、`shutdown`、`curl | sh` 等）的 shell 命令才需要审批。审批会：
+审批模块有一个总开关 `approval_enabled`，默认开启。关闭后所有工具调用直接执行，不再产生审批请求：
+
+```bash
+curl -sS -X PUT https://agent.example.com/v1/settings \
+  -H "Authorization: Bearer <TOKEN>" \
+  -H 'Content-Type: application/json' \
+  -d '{"values":{"approval_enabled":false}}'
+```
+
+也可以启动时用 `APPROVAL_ENABLED=0` 初始化（只影响首次建库；之后以 `settings` 表为准）。
+
+开关只影响之后的工具调用；已经挂在 `waiting_approval` 的 turn 仍然需要一次决策或取消。
+
+开启时默认策略 `APPROVAL_MODE=dangerous`：命中危险模式（`rm -rf`、`mkfs`、`dd`、`shutdown`、`curl | sh` 等）的 shell 命令，以及浏览器的 `click` / `type` 交互，才需要审批。
+
+把 `approval_mode` 设为 `strict` 后，所有 shell 命令、`write_file`、`patch` 都需要审批。`allow_always` 对文件写入会存成 `write_file:<path>` / `patch:<path>`。
+
+审批会：
 
 1. 把 turn 置为 `waiting_approval`；
 2. 写入 `approvals` 表；
 3. 通过 WS 推 `approval.requested`；
 4. 等待 `/v1/approvals/{id}/decision`。
 
-`allow_always` 会把该条命令加入 `settings.always_allow_commands`，下次不再问。
+`allow_always` 会把该条操作加入当前用户的 `always_allow_commands`，下次不再问。浏览器动作会存成 `browser:<action>:<selector>` 形式的 key。
 
-不要在生产环境用 `APPROVAL_MODE=off`。
+`APPROVAL_ENABLED` / `approval_enabled` 是审批模块总开关；`APPROVAL_MODE=off` 仍然保留，用于只关闭危险命令检查、但保留审批模块配置的场景。生产环境不建议关闭审批。
 
-## 推送
+## 用户与 Bot
+
+### 身份模型
+
+- 用户由管理员创建，不开放注册。
+- 用户通过一次性配对码绑定设备；设备 token 只属于一个用户。
+- 每个用户可以有多个 Bot。
+- Bot 有独立名称、描述、头像、persona 和会话/记忆。
+- Bot 不是安全边界；安全边界是用户。
+
+### 数据隔离
+
+| 数据 | 隔离级别 |
+|---|---|
+| 会话、消息、turn、审批、事件、通知 | Bot |
+| Bot 记忆 `MEMORY.md` | Bot |
+| workspace、files、snapshots | 用户（同用户的 Bot 共享） |
+| 技能、MCP server、用户 settings | 用户 |
+| Bot 设置、工具 allowlist | Bot |
+| 设备、审计、限流额度 | 用户/设备 |
+
+存储布局：
+
+```text
+data-rs/
+├── workspace/<user_id>/
+├── files/<user_id>/
+├── snapshots/<user_id>/
+├── memory/<bot_id>/MEMORY.md
+├── skills/<user_id>/
+└── db/agent.db
+```
+
+### 会话生命周期
+
+```bash
+PATCH  /v1/conversations/{id}          {"title":"...","archived":true}
+POST   /v1/conversations/{id}/branch   {"up_to_seq":123,"title":"..."}
+DELETE /v1/conversations/{id}
+DELETE /v1/conversations/{id}/messages/{seq}
+POST   /v1/conversations/{id}/messages/{seq}/regenerate
+```
+
+- 归档后默认列表不显示，`?include_archived=true` 可查看
+- 分支会复制目标消息之前的最终消息和附件，新会话属于同一个 user/bot
+- 单条 tool 消息不能单独删除
+- 重新生成会删除目标 assistant 消息及其后的消息，然后基于前面的对话重新跑一个 turn
+
+图片附件会作为视觉输入发送给支持 vision 的 OpenAI 兼容模型（png/jpeg/webp/gif，单图 ≤8MB，最多 4 张）。
+
+文档附件在上传时会提取文本并写入同目录的 `<sha256>.txt` sidecar，支持 PDF、DOCX、PPTX、EPUB、HTML 以及常见文本/代码/JSON/CSV/YAML 格式。发起 turn 时会把每份文档的前 8KB 注入消息（总预算 24KB），并在附件列表里给出 `extracted_text` 路径，模型可用 `read_file` 继续分页读取；客户端也可以用 `GET /v1/files/{id}/text?offset=&limit=` 读取全文。扫描版 PDF 需要 OCR，当前不支持。
+
+### Job 可靠性
+
+Job 支持：
+
+```json
+{
+  "name": "daily",
+  "schedule": "every 1d",
+  "prompt": "...",
+  "max_retries": 2,
+  "retry_backoff_seconds": 60
+}
+```
+
+- 失败后按 `retry_backoff_seconds * 2^retry_count` 退避重试
+- `POST /v1/jobs/{id}/cancel` 会取消运行中的 turn、停用 job、清空下次运行时间
+- `retry_count` / `last_status` / `next_run_at` 在 job 详情里可见
+
+### 记忆
+
+每个 Bot 有独立记忆，存储在 `memories` 表：
+
+```bash
+GET    /v1/memories?bot_id=
+POST   /v1/memories              {"bot_id":"...","content":"..."}
+GET    /v1/memories/search?q=...
+DELETE /v1/memories/{id}
+```
+
+- 手动记忆来自 `memory` 工具或 API
+- `AUTO_MEMORY=1` 时，每个成功 turn 后会调用模型提取 0-3 条长期事实
+- 配置 `EMBEDDING_MODEL` 且 `OPENAI_API_KEY` 可用时，记忆会生成 embedding，搜索走余弦相似度；新记忆与已有条目的 cosine ≥ 0.98 时视为同一条事实，更新来源/时间而不再重复写入
+- 上下文注入时按最近一条用户消息的 embedding 对记忆做相关性排序（最多 50 条），而不是只按创建时间取前 100 条；没有 embedding 时回退到最近记忆
+- 没有 embedding 时回退到 LIKE 子串检索
+- `MESSAGE_EMBEDDINGS_ENABLED=1` 时，新的用户/助手消息会异步生成 embedding，供 `/v1/search?mode=semantic|hybrid` 使用；服务端会把这些消息内容发送到配置的 embeddings 端点
+- 可用 `POST /v1/search/index?limit=50` 分批补索引历史消息
+- 旧 `MEMORY.md` 仍然会注入上下文，兼容已有数据
+- 上下文超过阈值时优先用模型生成摘要，失败回退到原来的截取式摘要
+
+### Goals
+
+```bash
+GET    /v1/goals?bot_id=&status=
+POST   /v1/goals                  {"conversation_id":"...","objective":"...","status":"active"}
+PATCH  /v1/goals/{id}             {"objective":"...","status":"completed"}
+DELETE /v1/goals/{id}
+```
+
+状态：`active` / `paused` / `completed` / `cancelled`。当前会话的 active goals 会注入 system prompt。
+
+### Bot API
+
+```bash
+GET    /v1/bots
+POST   /v1/bots                 {"name":"Researcher","description":"...","system_prompt":"...","model":"gpt-4o-mini"}
+GET    /v1/bots/{id}
+PATCH  /v1/bots/{id}
+DELETE /v1/bots/{id}            # 归档；不能归档最后一个 Bot
+```
+
+创建会话时传 `bot_id`；不传则使用当前用户最早创建的 Bot。
+
+Bot 级设置存储在 `bots.settings_json`，会覆盖同名的用户级设置；`model` 的优先级是 Bot 设置 > `bots.model` > 用户设置 > 服务端默认。
+
+```bash
+GET /v1/bots/{id}/settings
+PUT /v1/bots/{id}/settings
+{
+  "allowed_tools": ["read_file", "web_search", "mcp__mail__*"],
+  "disabled_tools": ["shell"],
+  "max_steps": 8,
+  "approval_mode": "strict"
+}
+```
+
+`allowed_tools` 为空表示不限制；`*` 后缀支持前缀通配（例如 `mcp__mail__*`）。`disabled_tools` 优先于 allowlist。限制同时作用于发给模型的工具 schema 和执行阶段：模型若仍调用被禁工具，会收到一条工具错误响应，而不是执行。
+
+### 管理命令
+
+```bash
+admin user create <name> [email]
+admin user list
+admin user disable <user_id>
+admin user enable <user_id>
+admin user export <user_id> <target-dir>
+ADMIN_DELETE_CONFIRM=1 admin user delete <user_id>   # 不可逆
+
+admin pair [--user <user_id>]
+admin devices
+admin revoke <device_id>
+```
+
+### 隔离边界
+
+当前是**逻辑隔离**：workspace/files/snapshots 按 `user_id` 分目录，服务端所有查询都按 `user_id`/`bot_id` 过滤；但所有用户的 shell 仍运行在同一个 executor 容器和同一个 OS 用户下。
+
+因此：
+
+- 适合信任的用户（自己多设备、家庭、小团队）。
+- 不适合把 shell 交给不受信任的外部用户。
+- 需要 Grok 级隔离时，下一步是把 executor 换成 per-user container/microVM runner；现有 API 和路径作用域可以保留。
+
+## 浏览器
+
+浏览器能力由独立的 `browser` 容器提供（Playwright + Chromium），executor 只做代理，api 不直接接触浏览器进程。模型可以通过 `browser` 工具操作当前会话的持久页面：
+
+| action | 用途 | 是否需要审批 |
+|---|---|---|
+| `open` | 打开 http(s) 页面 | 否 |
+| `snapshot` | 返回页面文本/HTML，并附带可交互元素的 CSS selector | 否 |
+| `screenshot` | 截图并保存到 `/files` | 否 |
+| `download` | 点击 selector 并下载文件到 `/files` | 否 |
+| `tabs` | 列出标签页 | 否 |
+| `tab_new` | 新建标签页，可带 URL | 否 |
+| `tab_switch` | 切换标签页 | 否 |
+| `tab_close` | 关闭标签页 | 否 |
+| `click` | 点击 CSS selector | 是 |
+| `type` | 向 selector 输入文本，可 `submit` 回车 | 是 |
+| `close` | 释放当前会话的浏览器 | 否 |
+
+示例工具参数：
+
+```json
+{"action":"open","url":"https://example.com"}
+{"action":"snapshot","format":"text"}
+{"action":"click","selector":"#login"}
+{"action":"type","selector":"input[name=q]","text":"hello","submit":true}
+{"action":"screenshot","full_page":false}
+{"action":"download","selector":"a.report"}
+{"action":"tabs"}
+{"action":"tab_new","url":"https://example.com"}
+{"action":"tab_switch","index":1}
+{"action":"tab_close","index":1}
+```
+
+截图返回 `file` 元数据（含 `/v1/files/{id}`），不会把 base64 塞进模型上下文。浏览器会话按 `conversation_id` 隔离，默认 30 分钟空闲回收，最多 8 个并发会话。
+
+安全限制：
+
+- 只允许 http(s)，拒绝 `file://`、`data:` 导航；
+- 拦截 loopback、RFC1918、link-local、CGNAT、云 metadata 等私网地址；
+- 每个请求（包括重定向和子资源）都过一次 DNS/私网检查；
+- 不暴露任意 JS evaluate；不接受下载；
+- browser 容器不映射端口、不挂载数据库/模型 key/用户文件。
+
+## 工作区快照
+
+executor 在写入前会用影子 git 仓库做快照，默认覆盖：
+
+- `write_file`
+- `patch`
+- 命中危险模式的 shell 命令（`rm`、`mv`、`dd`、`sed -i`、`git reset --hard` 等）
+
+快照存放在 `data-rs/snapshots`，不污染 `/workspace`。API：
+
+```bash
+GET  /v1/snapshots?limit=50
+POST /v1/snapshots              {"label":"before experiment"}
+POST /v1/snapshots/{id}/restore
+```
+
+恢复会执行 `git checkout -f <id> -- .` 并 `git clean -fd`，删除快照中不存在的未跟踪文件；被 `.gitignore` 忽略的文件会保留。`SNAPSHOTS_ENABLED=0` 可关闭；关闭后写入不再受快照失败影响。
+
+`SNAPSHOT_RETENTION_DAYS=N`（默认 0，关闭）会由后台每小时清理 N 天前的快照；保留的最新快照 id 不变，旧历史通过 git shallow/prune 删除。
+
+## 限流、审计与预算
+
+- **限流**：默认配对 5 次 / 10 分钟 / IP，认证 API 240 次 / 分钟 / 设备。可用 `PAIR_RATE_LIMIT`、`PAIR_RATE_WINDOW_SECONDS`、`API_RATE_LIMIT`、`API_RATE_WINDOW_SECONDS` 调整，`RATE_LIMIT_ENABLED=0` 关闭。
+- **审计**：设备配对/撤销、会话、turn、工具执行、审批、文件、settings、jobs、skills、MCP、webhook、snapshot、子代理都会写 `audit_log`；通过 `GET /v1/audit` 查询。
+- **上下文预算**：`max_context_tokens` 控制每次送给模型的历史长度，按从旧到新裁剪，保留 system prompt 和最新完整 turn。
+- **Turn 预算**：`max_turn_tokens` 超限会把 turn 标为 `failed`；`daily_token_budget` 为 0 表示不限，超限后新 turn 直接失败。
+- **成本**：设置 `input_cost_per_million` / `output_cost_per_million` 后，turn 会记录估算的 `input_tokens`、`output_tokens`、`total_tokens`、`cost_usd`。
+- **Tracing**：设置 `OTEL_EXPORTER_OTLP_ENDPOINT` 后，turn 和工具执行会以 OTLP/HTTP JSON 发送到 collector（`/v1/traces`）。
+- **保留策略**：后台每小时清理过期数据，默认 `EVENT_RETENTION_DAYS=90`、`JOB_RUN_RETENTION_DAYS=90`、`SUBAGENT_RUN_RETENTION_DAYS=90`、`NOTIFICATION_RETENTION_DAYS=30`、`WEBHOOK_DELIVERY_RETENTION_DAYS=30`；设为 0 关闭。`SNAPSHOT_RETENTION_DAYS` 默认 0。
+- **存储配额**：`USER_STORAGE_QUOTA_BYTES` 默认 0（不限）；超过时上传返回 `413 payload_too_large`。
+- **并发**：`MAX_CONCURRENT_TURNS_PER_USER` 默认 4；也适用于定时任务和 webhook 触发。
+
+```bash
+PUT /v1/settings
+{"values":{
+  "max_context_tokens":12000,
+  "max_turn_tokens":50000,
+  "daily_token_budget":0,
+  "input_cost_per_million":0,
+  "output_cost_per_million":0
+}}
+```
+
+检索使用 SQLite FTS5（`messages_fts`），按 `bm25` 排序；FTS 无结果或查询无法解析时回退到原来的 `LIKE` 子串检索。`mode=semantic` 会在 `message_embeddings` 上做余弦相似度排序（最多扫描最近 2000 条候选），`mode=hybrid` 先合并语义结果再补关键词结果；embeddings 未配置或没有索引时自动回退到关键词模式，响应里的 `mode` 字段会说明实际使用的模式。支持 `bot_id`、`conversation_id`、`role`、`since`、`until` 过滤，日期可用 RFC3339 或 `YYYY-MM-DD`。
+
+## 凭证库
+
+凭证使用 AES-256-GCM 加密存储在 `secrets` 表，`SECRETS_KEY` 必须是 32 字节 base64：
+
+```bash
+openssl rand -base64 32
+```
+
+API：
+
+```bash
+GET    /v1/secrets
+PUT    /v1/secrets/{name}       {"value":"..."}
+DELETE /v1/secrets/{name}
+```
+
+凭证值不会通过 API 返回。未配置 `SECRETS_KEY` 时凭证接口返回 `503`。
+
+MCP server 可以引用凭证作为认证头：
+
+```bash
+POST /v1/mcp/servers
+{
+  "name": "private-mcp",
+  "url": "https://mcp.example.com",
+  "auth_header": "Authorization",
+  "auth_secret": "mcp_token"
+}
+```
+
+调用 MCP 时，后端会解密当前用户的 `mcp_token`，并把它作为 `Authorization` 头的原始值发送；如果要发 `Bearer`，secret 里存 `Bearer <token>`。
+
+### MCP transport
+
+HTTP：
+
+```json
+{"name":"remote","url":"https://mcp.example.com","auth_header":"Authorization","auth_secret":"mcp_token"}
+```
+
+stdio：
+
+```json
+{
+  "name":"local",
+  "command":"python3",
+  "args":["/workspace/mcp_server.py"],
+  "env":{"SOME_TOKEN":"secret:mcp_env"},
+  "cwd":"."
+}
+```
+
+- stdio 命令由 executor 在用户 workspace 作用域内启动
+- 每次 list/call 使用一个新进程，完成 initialize → tools/list 或 tools/call
+- executor 会清空环境变量，再注入 PATH/HOME 和配置里的 `env`
+- `env` 值支持 `secret:<name>`，会从当前用户的加密凭证库解析，不会以明文落库
+- stdio 只适合可信的用户配置；它等价于执行本地命令
+- 迁移：`0015_mcp_stdio.sql`
+
+密钥轮换：
+
+1. 新密钥写入 `SECRETS_KEY`，旧密钥写入 `SECRETS_KEY_PREVIOUS`
+2. 启动后调用 `POST /v1/secrets/rotate`
+3. 确认所有凭证的 `key_id` 已更新
+4. 删除 `SECRETS_KEY_PREVIOUS` 并重启
+
+设备 token 轮换：
+
+```bash
+POST /v1/devices/{device_id}/rotate
+```
+
+返回的新 token 只出现一次，旧 token 立即失效。
+
+## 推送与通知
 
 设备推送 token 登记：
 
@@ -268,7 +684,17 @@ PUT /v1/devices/{device_id}/push
 {"token":"...","provider":"apns|fcm|webhook"}
 ```
 
-后端目前不直连 APNs/FCM；配置 `PUSH_WEBHOOK_URL` 后，审批请求会 POST 到该地址，由 relay（ntfy、Slack bot、自建服务）负责真正推送。没有配置时只通过 WS 推 `approval.requested`。
+后端维护应用内通知收件箱：
+
+- 审批请求：`approval.requested`
+- turn 完成/失败：`turn.completed` / `turn.failed`
+- 通知数据包含深链：
+  - `agent://approval/{approval_id}`
+  - `agent://conversation/{conversation_id}`
+
+`/v1/notifications` 和 `/v1/sync` 都会返回未读通知。
+
+当前后端仍不直连 APNs/FCM；配置 `PUSH_WEBHOOK_URL` 后，审批和 turn 事件会 POST 到该地址，由 relay（ntfy、Slack bot、自建服务）负责真正推送。要直连 APNs/FCM，下一步需要接 provider 凭证和签名。
 
 ## 运维
 
@@ -289,6 +715,23 @@ tar -czf backup.tgz data-rs
 docker compose start api executor
 ```
 
+也可以使用 CLI（会 `VACUUM INTO` 数据库并复制 files/workspace/memory/skills/snapshots）：
+
+```bash
+docker compose exec api admin backup /data/backups/2026-10-20
+
+# 清理旧审计
+docker compose exec api admin audit prune 90
+```
+
+恢复需要先停 api，并显式确认：
+
+```bash
+docker compose stop api
+docker compose run --rm -e ADMIN_RESTORE_CONFIRM=1 api admin restore /data/backups/2026-10-20
+docker compose start api
+```
+
 SQLite 是单文件加 WAL；不要在运行中直接 `cp` 数据库文件。
 
 **升级**
@@ -298,7 +741,7 @@ git pull
 docker compose up -d --build
 ```
 
-当前 schema 用 `CREATE TABLE IF NOT EXISTS` 初始化，第一次部署没问题；一旦有真实数据，后续改表要加迁移脚本，不能靠自动建表。
+当前 schema 由 `backend-rs/migrations` 管理；改表必须新增迁移脚本，不要依赖自动建表。
 
 **重置（会删数据）**
 
@@ -309,35 +752,73 @@ rm -rf data-rs
 
 ## 安全边界
 
-- 公网只暴露 Caddy 的 80/443；`api`、`executor` 不映射端口。
+- 公网只暴露 Caddy 的 80/443；`api`、`executor`、`browser` 不映射端口。
 - `EXECUTOR_TOKEN` 是 api 与 executor 之间的共享密钥，必须改。
+- `BROWSER_TOKEN` 是 executor 与 browser 之间的共享密钥，必须改，且不能与 `EXECUTOR_TOKEN` 相同。
 - 设备 token 只存 SHA-256，可随时撤销。
-- 审批默认拒绝无人值守的危险命令；不要关。
+- 审批默认拒绝无人值守的危险命令和浏览器交互；需要更严格时用 `APPROVAL_MODE=strict`。
 - executor 只挂 `/workspace` 和 `/files`，不挂数据库、不挂 `.env`、不挂 `docker.sock`。
+- browser 容器无持久卷、无端口映射；浏览器进程即使被页面逃逸，也只能看到容器内部。
+- `web_extract` 与 `browser open` 默认阻止 localhost、私网、link-local 和云 metadata 地址；`web_extract` 手动跟随重定向并逐跳校验。需要在局域网/本机调试时设 `ALLOW_PRIVATE_URLS=1`；`WEB_BLOCKLIST=example.com,...` 可按域名（含子域）屏蔽站点。
+- system prompt 明确工具输出、网页、上传文件和项目上下文是不可信数据，不能覆盖用户指令或审批策略；危险操作仍需审批或触发 hardline。
+- 工具输出和审计 detail 会做常见密钥模式脱敏（`sk-*`、Bearer、AKIA、GitHub token、私钥块、服务端 env 密钥）。
+- 工作区快照存放在 `data-rs/snapshots`，恢复会删除快照中不存在的未跟踪文件，执行前确认。
+- 配对接口按 IP 限流；服务端只存 token 哈希。
 - 数据库未做静态加密；服务器磁盘加密和备份加密需要你自己加。
-- 这是单用户后端；多用户/多租户不在当前范围。
+- 当前是多用户 + 多 Bot，但 executor 仍是逻辑隔离；不受信任用户需要 per-user 沙箱。
+- executor 支持 `SANDBOX_MODE=auto|bwrap|none`：使用 bubblewrap 时，shell 只 bind mount 当前用户的 `/workspace` 和 `/files`，清除环境变量，隐藏 `/snapshots`，其他用户目录不可见。
+- `SANDBOX_NETWORK=0` 会在 sandbox 内关闭网络；默认 `1` 保留网络。
+- `EGRESS_PROXY_URL` 可把 shell 的 HTTP(S) 流量导向代理，但不是强制出口 allowlist。
+- `bwrap` 需要 user namespaces；compose 给 executor 设置了 `seccomp=unconfined`。如果运行环境不允许 user namespaces，`auto` 会回退到 `none` 并打印警告。
+- Bot 不是安全边界；跨 Bot 的数据隔离依赖服务端查询过滤。
 
 ## 当前范围
 
 已实现：
 
-- 设备配对、撤销、推送 token 登记
-- 会话、消息、turn、取消
-- mock / OpenAI 兼容模型，流式输出
-- 工具：shell、read_file、write_file、patch、list_dir、web_search、web_extract、memory、skills、subagent
-- 危险命令审批、`allow_always`、可选推送 webhook
+- 多用户：管理员建用户、配对码绑设备、用户级 settings/workspace/files/snapshots
+- 多 Bot：独立身份/persona/system prompt、独立会话与记忆，共享用户底层资源
+- 设备配对、撤销、推送 token 登记；配对与 API 限流
+- 会话、消息、turn、取消；每会话单 active turn
+- 服务重启恢复：`queued/running` 标记 `interrupted`，审批过期自动恢复 turn
+- 流式草稿落库：`message.draft` + `draft_content`，断线可恢复半截回答
+- mock / OpenAI 兼容 / OpenAI Responses / Anthropic Messages 模型，流式输出，多级 provider fallback（fallback 使用目标 provider 的默认模型；未配置的 provider 跳过，不静默降级到 mock）
+- 工具：shell、process（后台进程）、read_file、write_file、patch、list_dir、send_file、view_image、grep、glob、session_search、todo、web_search、web_extract、browser、memory、skills、subagent、MCP
+- 浏览器侧车：打开页面、文本/DOM 快照、点击、输入、提交、截图、下载、多标签页
+- 危险命令、浏览器交互、strict 模式文件写审批、`allow_always`、可选推送 webhook
 - WebSocket 事件、`/v1/sync`
-- 文件上传/下载/Range、消息附件
-- 定时任务、SKILL.md 技能、上下文压缩、会话检索
-- 子代理、MCP HTTP 客户端、webhook 触发
-- 指标、心跳、SQLite WAL、审计字段
+- 文件上传/下载/Range、消息附件；工作区快照与回滚
+- 定时任务、SKILL.md 技能（`skill_view(name, path)` 可读 `references/` 补充文件，`skill_manage` 可写入/删除这些文件，路径规范化防逃逸）、按 token 预算滚动摘要 + 旧工具结果微压缩、FTS5（CJK trigram）全文检索
+- 子代理、MCP HTTP/stdio 客户端、webhook 触发
+- Job 失败重试/退避/取消；Subagent 深度、每 turn 次数限制与 `background=true` 异步模式
+- 无人值守 turn（job/webhook）审批 fail-closed；关闭审批仍保留 hardline 危险命令黑名单；`ask_user` 结构化澄清队列；todo 任务清单；技能 curator（pinned/job 引用保护、归档、实际使用次数与最近使用时间跟踪）
+- 上下文/turn/daily token 预算、成本估算
+- provider 重试/fallback、运行时模型切换、流式取消
+- OpenAPI、稳定错误码、WS ack/重放截断提示
+- 通知收件箱 + 深链、readiness、Prometheus、备份/恢复 CLI
+- 工具输出/审计脱敏
+- AES-256-GCM 加密凭证库；MCP 认证头引用凭证；支持主密钥轮换
+- 会话重命名/归档/删除/分支、消息删除、重新生成；Goals 目标管理
+- 图片附件作为多模态输入发送给模型；`view_image` 可读取工作区图片或文件库中的截图/生成图，图片挂到 tool 结果并在历史回放中恢复为多模态输入；PDF/DOCX/PPTX/EPUB/HTML/文本附件自动提取文本
+- 结构化 Bot 记忆、自动记忆提取、embedding 语义检索、按当前问题相关性注入记忆、按会话冻结记忆快照保 prompt 缓存、模型摘要
+- 消息 embedding + `/v1/search` keyword/semantic/hybrid、历史消息分批补索引
+- Bot 级设置与工具 allowlist；Bot 恢复
+- 会话导出、消息游标分页、文件删除、webhook 密钥轮换与投递记录、通知删除/未读
+- 用户启用/数据导出/删除 CLI；事件/job/subagent/通知/快照保留清理
+- 设备 token 轮换；审计保留清理
+- Webhook HMAC-SHA256 签名 + timestamp/nonce 防重放
+- MCP stdio env 引用加密凭证
+- Bubblewrap per-user shell sandbox；可关闭 sandbox 网络
+- 可选 `EGRESS_PROXY_URL`：把 executor shell 的 HTTP(S) 流量导向代理（非强制网络隔离）
+- 审计日志、通知收件箱、指标、Prometheus、readiness、OTLP tracing、心跳、SQLite WAL
+- 备份/恢复 CLI：`admin backup` / `admin restore`
 
 还没做：
 
-- APNs/FCM 直连（目前用 `PUSH_WEBHOOK_URL` 转发）
+- APNs/FCM 直连（目前有通知收件箱 + `PUSH_WEBHOOK_URL` relay）
 - Flutter 客户端
-- 多用户/多租户
-- 语义检索（当前是子串检索）
+- 扫描版 PDF 的 OCR
+- 语音 STT/TTS、IM 网关/A2A/ACP、Web 控制台/CORS、水平扩展
 
 ## 设计文档
 

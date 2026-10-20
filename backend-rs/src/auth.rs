@@ -11,6 +11,7 @@ use crate::state::AppState;
 #[derive(Clone, Debug, FromRow)]
 pub struct Device {
     pub id: String,
+    pub user_id: String,
     pub name: String,
     pub platform: String,
     pub token_hash: String,
@@ -41,9 +42,10 @@ pub fn bearer_token(header: Option<&str>) -> Option<String> {
 
 pub async fn authenticate_token(state: &AppState, token: &str) -> Result<Device, ApiError> {
     let hash = hash_token(token);
-    let device: Option<Device> =
-        sqlx::query_as("SELECT * FROM devices WHERE token_hash = ? AND revoked_at IS NULL")
-            .bind(hash)
+    let device: Option<Device> = sqlx::query_as(
+        "SELECT d.* FROM devices d JOIN users u ON u.id = d.user_id WHERE d.token_hash = ? AND d.revoked_at IS NULL AND u.disabled_at IS NULL",
+    )
+    .bind(hash)
             .fetch_optional(&state.db)
             .await?;
     let Some(device) = device else {
@@ -51,6 +53,11 @@ pub async fn authenticate_token(state: &AppState, token: &str) -> Result<Device,
             "invalid or revoked device token".into(),
         ));
     };
+    if !state.rate_limiter.check_api(&device.id) {
+        return Err(ApiError::TooManyRequests(
+            "too many requests; slow down and retry later".into(),
+        ));
+    }
     let _ = sqlx::query("UPDATE devices SET last_seen_at = ? WHERE id = ?")
         .bind(now_iso())
         .bind(&device.id)

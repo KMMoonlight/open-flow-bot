@@ -10,7 +10,8 @@ use crate::agent::runtime::TurnRow;
 use crate::auth::Device;
 use crate::db::now_iso;
 use crate::error::ApiResult;
-use crate::services::settings::{raw_settings, serialize as serialize_settings};
+use crate::services::notifications;
+use crate::services::settings::{raw_user_settings, serialize as serialize_settings};
 use crate::state::AppState;
 
 use super::approvals::{expire_pending, serialize_approval};
@@ -38,6 +39,7 @@ struct EventRow {
 #[derive(FromRow)]
 struct ConversationRow {
     id: String,
+    bot_id: String,
     title: String,
     created_at: String,
     updated_at: String,
@@ -47,14 +49,15 @@ struct ConversationRow {
 pub async fn sync(
     State(state): State<AppState>,
     Query(query): Query<SyncQuery>,
-    _device: Device,
+    device: Device,
 ) -> ApiResult<Json<Value>> {
     expire_pending(&state).await?;
     let limit = query.limit.clamp(1, 1000);
     let events: Vec<EventRow> = sqlx::query_as(
-        "SELECT conversation_id, turn_id, message_seq FROM events WHERE id > ? ORDER BY id ASC LIMIT ?",
+        "SELECT conversation_id, turn_id, message_seq FROM events WHERE id > ? AND user_id = ? ORDER BY id ASC LIMIT ?",
     )
     .bind(query.since_seq)
+    .bind(&device.user_id)
     .bind(limit)
     .fetch_all(&state.db)
     .await?;
@@ -108,14 +111,16 @@ pub async fn sync(
 
     let conversations: Vec<Value> = if query.since_seq == 0 {
         let rows: Vec<ConversationRow> = sqlx::query_as(
-            "SELECT id, title, created_at, updated_at, archived_at FROM conversations WHERE archived_at IS NULL ORDER BY updated_at DESC LIMIT 100",
+            "SELECT id, bot_id, title, created_at, updated_at, archived_at FROM conversations WHERE user_id = ? AND archived_at IS NULL ORDER BY updated_at DESC LIMIT 100",
         )
+        .bind(&device.user_id)
         .fetch_all(&state.db)
         .await?;
         rows.into_iter()
             .map(|row| {
                 json!({
                     "id": row.id,
+                    "bot_id": row.bot_id,
                     "title": row.title,
                     "created_at": row.created_at,
                     "updated_at": row.updated_at,
@@ -128,15 +133,17 @@ pub async fn sync(
         for chunk in conversation_ids.chunks(400) {
             let placeholders = vec!["?"; chunk.len()].join(",");
             let sql = format!(
-                "SELECT id, title, created_at, updated_at, archived_at FROM conversations WHERE id IN ({placeholders})"
+                "SELECT id, bot_id, title, created_at, updated_at, archived_at FROM conversations WHERE id IN ({placeholders}) AND user_id = ?"
             );
             let mut request = sqlx::query_as::<_, ConversationRow>(&sql);
             for id in chunk {
                 request = request.bind(id);
             }
+            request = request.bind(&device.user_id);
             for row in request.fetch_all(&state.db).await? {
                 result.push(json!({
                     "id": row.id,
+                    "bot_id": row.bot_id,
                     "title": row.title,
                     "created_at": row.created_at,
                     "updated_at": row.updated_at,
@@ -160,23 +167,36 @@ pub async fn sync(
                 "id": row.id,
                 "conversation_id": row.conversation_id,
                 "status": row.status,
+                "origin": row.origin,
                 "error": row.error,
                 "created_at": row.created_at,
                 "started_at": row.started_at,
                 "finished_at": row.finished_at,
+                "usage": {
+                    "input_tokens": row.input_tokens,
+                    "output_tokens": row.output_tokens,
+                    "total_tokens": row.total_tokens,
+                    "cost_usd": row.cost_usd,
+                },
             }));
         }
     }
 
     let approvals = sqlx::query_as::<_, crate::agent::runtime::ApprovalRow>(
-        "SELECT * FROM approvals WHERE status = 'pending' ORDER BY created_at DESC",
+        "SELECT * FROM approvals WHERE status = 'pending' AND turn_id IN (SELECT id FROM turns WHERE user_id = ?) ORDER BY created_at DESC",
     )
+    .bind(&device.user_id)
     .fetch_all(&state.db)
     .await?;
-    let settings = raw_settings(&state.db).await?;
-    let max_seq: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(id), 0) FROM events")
-        .fetch_one(&state.db)
-        .await?;
+    let notification_entries =
+        notifications::list(&state.db, &device.user_id, true, None, 20, 0).await?;
+    let unread_notifications = notifications::unread_count(&state.db, &device.user_id).await?;
+    let settings = raw_user_settings(&state.db, &device.user_id).await?;
+    let max_seq: i64 =
+        sqlx::query_scalar("SELECT COALESCE(MAX(id), 0) FROM events WHERE user_id = ?")
+            .bind(&device.user_id)
+            .fetch_one(&state.db)
+            .await?;
 
     Ok(Json(json!({
         "server_version": state.version,
@@ -187,6 +207,8 @@ pub async fn sync(
         "messages": messages,
         "turns": turns,
         "approvals": approvals.iter().map(serialize_approval).collect::<Vec<_>>(),
+        "notifications": notification_entries.iter().map(notifications::serialize).collect::<Vec<_>>(),
+        "unread_notifications": unread_notifications,
         "settings": serialize_settings(&settings),
     })))
 }

@@ -148,3 +148,82 @@ async fn metrics_and_heartbeat() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(heartbeat["status"], "ok");
 }
+
+#[tokio::test]
+async fn webhook_signature_is_required_when_enabled() {
+    use hmac::{Hmac, Mac};
+    use sha2::Sha256;
+
+    let (_dir, state, token) = setup().await;
+    let (status, hook) = call(
+        &state,
+        Some(&token),
+        "POST",
+        "/v1/webhooks",
+        Some(json!({
+            "name": "signed-hook",
+            "prompt_template": "/echo signed-ok",
+            "signature_required": true
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let secret = hook["secret"].as_str().unwrap();
+
+    let (status, _) = call(
+        &state,
+        None,
+        "POST",
+        &format!("/v1/hooks/{secret}"),
+        Some(json!({"text": "unsigned"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let body = json!({"text": "signed"}).to_string();
+    let timestamp = chrono::Utc::now().timestamp();
+    let nonce = "nonce-1";
+    type HmacSha256 = Hmac<Sha256>;
+    let mut mac = HmacSha256::new_from_slice(secret.as_bytes()).unwrap();
+    mac.update(format!("{timestamp}.{nonce}.").as_bytes());
+    mac.update(body.as_bytes());
+    let signature = mac
+        .finalize()
+        .into_bytes()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    let app = routes::app(state.clone());
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/v1/hooks/{secret}"))
+                .header("content-type", "application/json")
+                .header("x-webhook-timestamp", timestamp.to_string())
+                .header("x-webhook-nonce", nonce)
+                .header("x-webhook-signature", format!("sha256={signature}"))
+                .body(Body::from(body.clone()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/v1/hooks/{secret}"))
+                .header("content-type", "application/json")
+                .header("x-webhook-timestamp", timestamp.to_string())
+                .header("x-webhook-nonce", nonce)
+                .header("x-webhook-signature", format!("sha256={signature}"))
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}

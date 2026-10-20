@@ -1,7 +1,9 @@
-use axum::extract::State;
+use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -10,20 +12,41 @@ use crate::error::{ApiError, ApiResult};
 use super::ExecutorState;
 use super::guard::{GuardError, resolve_path};
 use super::runner::run_command;
+use super::snapshots;
 
 pub fn app(state: ExecutorState) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/exec", post(exec))
         .route("/read", post(read_file))
+        .route("/read_image", post(read_image))
         .route("/write", post(write_file))
         .route("/patch", post(patch_file))
         .route("/list", post(list_dir))
+        .route("/search", post(search_files))
+        .route("/glob", post(glob_files))
+        .route("/export", post(export_file))
+        .route("/process/start", post(process_start))
+        .route("/process/status", post(process_status))
+        .route("/process/list", post(process_list))
+        .route("/process/kill", post(process_kill))
+        .route("/snapshots", get(snapshot_list).post(snapshot_create))
+        .route("/snapshots/{snapshot_id}/restore", post(snapshot_restore))
+        .route("/snapshots/prune", post(snapshot_prune))
+        .route("/snapshots/purge", post(snapshot_purge))
+        .route("/mcp/action", post(mcp_action))
+        .route("/browser/action", post(browser_action))
         .with_state(state)
 }
 
-async fn health() -> Json<Value> {
-    Json(json!({"status": "ok", "service": "executor"}))
+async fn health(State(state): State<ExecutorState>) -> Json<Value> {
+    let browser = super::browser::health(&state.config).await;
+    let status = if browser == Some(false) {
+        "degraded"
+    } else {
+        "ok"
+    };
+    Json(json!({"status": status, "service": "executor", "browser": browser}))
 }
 
 fn check_token(headers: &HeaderMap, state: &ExecutorState) -> Result<(), ApiError> {
@@ -44,8 +67,14 @@ fn map_guard(error: GuardError) -> ApiError {
     }
 }
 
+fn default_scope() -> String {
+    "default".into()
+}
+
 #[derive(Deserialize)]
 struct ExecRequest {
+    #[serde(default = "default_scope")]
+    scope: String,
     command: String,
     cwd: Option<String>,
     #[serde(default = "default_timeout")]
@@ -67,6 +96,7 @@ async fn exec(
     }
     let cwd = resolve_path(
         &state.config,
+        &body.scope,
         body.cwd.as_deref().unwrap_or("."),
         false,
         true,
@@ -75,10 +105,21 @@ async fn exec(
     if !cwd.is_dir() {
         return Err(ApiError::BadRequest("cwd is not a directory".into()));
     }
+    if snapshots::is_risky_shell(&body.command) {
+        snapshots::auto_snapshot(&state.config, &body.scope, "before risky shell")
+            .await
+            .map_err(ApiError::internal)?;
+    }
     let timeout_secs = body.timeout.clamp(1, 300);
-    let result = run_command(&state.config, &body.command, &cwd, timeout_secs)
-        .await
-        .map_err(ApiError::internal)?;
+    let result = run_command(
+        &state.config,
+        &body.scope,
+        &body.command,
+        &cwd,
+        timeout_secs,
+    )
+    .await
+    .map_err(ApiError::internal)?;
     Ok(Json(json!({
         "exit_code": result.exit_code,
         "stdout": result.stdout,
@@ -90,6 +131,8 @@ async fn exec(
 
 #[derive(Deserialize)]
 struct ReadRequest {
+    #[serde(default = "default_scope")]
+    scope: String,
     path: String,
     #[serde(default)]
     offset: usize,
@@ -107,7 +150,8 @@ async fn read_file(
     Json(body): Json<ReadRequest>,
 ) -> ApiResult<Json<Value>> {
     check_token(&headers, &state)?;
-    let path = resolve_path(&state.config, &body.path, true, true).map_err(map_guard)?;
+    let path =
+        resolve_path(&state.config, &body.scope, &body.path, true, true).map_err(map_guard)?;
     if !path.is_file() {
         return Err(ApiError::BadRequest("not a file".into()));
     }
@@ -131,8 +175,58 @@ async fn read_file(
     })))
 }
 
+const MAX_IMAGE_BYTES: u64 = 5 * 1024 * 1024;
+
+#[derive(Deserialize)]
+struct ReadImageRequest {
+    #[serde(default = "default_scope")]
+    scope: String,
+    path: String,
+}
+
+async fn read_image(
+    State(state): State<ExecutorState>,
+    headers: HeaderMap,
+    Json(body): Json<ReadImageRequest>,
+) -> ApiResult<Json<Value>> {
+    check_token(&headers, &state)?;
+    let path =
+        resolve_path(&state.config, &body.scope, &body.path, true, true).map_err(map_guard)?;
+    if !path.is_file() {
+        return Err(ApiError::BadRequest("not a file".into()));
+    }
+    let mime = mime_guess::from_path(&path)
+        .first_or_octet_stream()
+        .to_string();
+    if !["image/png", "image/jpeg", "image/webp", "image/gif"].contains(&mime.as_str()) {
+        return Err(ApiError::BadRequest(format!(
+            "unsupported image type: {mime}"
+        )));
+    }
+    let metadata = tokio::fs::metadata(&path)
+        .await
+        .map_err(|error| ApiError::BadRequest(error.to_string()))?;
+    if metadata.len() > MAX_IMAGE_BYTES {
+        return Err(ApiError::BadRequest(format!(
+            "image is larger than {}MB",
+            MAX_IMAGE_BYTES / 1024 / 1024
+        )));
+    }
+    let bytes = tokio::fs::read(&path)
+        .await
+        .map_err(|error| ApiError::BadRequest(error.to_string()))?;
+    Ok(Json(json!({
+        "path": path,
+        "mime": mime,
+        "size": bytes.len(),
+        "data_base64": STANDARD.encode(&bytes),
+    })))
+}
+
 #[derive(Deserialize)]
 struct WriteRequest {
+    #[serde(default = "default_scope")]
+    scope: String,
     path: String,
     content: String,
 }
@@ -143,7 +237,8 @@ async fn write_file(
     Json(body): Json<WriteRequest>,
 ) -> ApiResult<Json<Value>> {
     check_token(&headers, &state)?;
-    let path = resolve_path(&state.config, &body.path, true, false).map_err(map_guard)?;
+    let path =
+        resolve_path(&state.config, &body.scope, &body.path, true, false).map_err(map_guard)?;
     if path.is_dir() {
         return Err(ApiError::BadRequest("path is a directory".into()));
     }
@@ -152,6 +247,9 @@ async fn write_file(
             .await
             .map_err(|error| ApiError::BadRequest(error.to_string()))?;
     }
+    snapshots::auto_snapshot(&state.config, &body.scope, "before write_file")
+        .await
+        .map_err(ApiError::internal)?;
     tokio::fs::write(&path, body.content.as_bytes())
         .await
         .map_err(|error| ApiError::BadRequest(error.to_string()))?;
@@ -160,6 +258,8 @@ async fn write_file(
 
 #[derive(Deserialize)]
 struct PatchRequest {
+    #[serde(default = "default_scope")]
+    scope: String,
     path: String,
     old: String,
     new: String,
@@ -174,7 +274,8 @@ async fn patch_file(
     if body.old.is_empty() {
         return Err(ApiError::BadRequest("old must not be empty".into()));
     }
-    let path = resolve_path(&state.config, &body.path, true, true).map_err(map_guard)?;
+    let path =
+        resolve_path(&state.config, &body.scope, &body.path, true, true).map_err(map_guard)?;
     if !path.is_file() {
         return Err(ApiError::BadRequest("not a file".into()));
     }
@@ -187,6 +288,9 @@ async fn patch_file(
             "expected exactly one match, found {matches}"
         )));
     }
+    snapshots::auto_snapshot(&state.config, &body.scope, "before patch")
+        .await
+        .map_err(ApiError::internal)?;
     let replaced = text.replacen(&body.old, &body.new, 1);
     tokio::fs::write(&path, replaced)
         .await
@@ -196,6 +300,8 @@ async fn patch_file(
 
 #[derive(Deserialize)]
 struct ListRequest {
+    #[serde(default = "default_scope")]
+    scope: String,
     #[serde(default = "default_path")]
     path: String,
 }
@@ -204,13 +310,146 @@ fn default_path() -> String {
     ".".into()
 }
 
+#[derive(Deserialize)]
+struct SnapshotListQuery {
+    #[serde(default = "default_scope")]
+    scope: String,
+    #[serde(default = "default_snapshot_limit")]
+    limit: usize,
+}
+
+fn default_snapshot_limit() -> usize {
+    50
+}
+
+#[derive(Deserialize)]
+struct SnapshotCreateRequest {
+    #[serde(default = "default_scope")]
+    scope: String,
+    #[serde(default)]
+    label: String,
+}
+
+#[derive(Deserialize)]
+struct SnapshotScopeQuery {
+    #[serde(default = "default_scope")]
+    scope: String,
+}
+
+async fn snapshot_list(
+    State(state): State<ExecutorState>,
+    headers: HeaderMap,
+    Query(query): Query<SnapshotListQuery>,
+) -> ApiResult<Json<Value>> {
+    check_token(&headers, &state)?;
+    let snapshots = snapshots::list(&state.config, &query.scope, query.limit)
+        .await
+        .map_err(ApiError::internal)?;
+    Ok(Json(json!({"snapshots": snapshots})))
+}
+
+async fn snapshot_create(
+    State(state): State<ExecutorState>,
+    headers: HeaderMap,
+    Json(body): Json<SnapshotCreateRequest>,
+) -> ApiResult<Json<Value>> {
+    check_token(&headers, &state)?;
+    let label = if body.label.trim().is_empty() {
+        "manual snapshot"
+    } else {
+        body.label.trim()
+    };
+    let snapshot = snapshots::create(&state.config, &body.scope, label, true)
+        .await
+        .map_err(ApiError::internal)?;
+    Ok(Json(
+        json!({"created": snapshot.is_some(), "snapshot": snapshot}),
+    ))
+}
+
+#[derive(Deserialize)]
+struct PruneRequest {
+    scope: String,
+    before: String,
+}
+
+async fn snapshot_prune(
+    State(state): State<ExecutorState>,
+    headers: HeaderMap,
+    Json(body): Json<PruneRequest>,
+) -> ApiResult<Json<Value>> {
+    check_token(&headers, &state)?;
+    let before = chrono::DateTime::parse_from_rfc3339(body.before.trim())
+        .map_err(|_| ApiError::BadRequest("before must be an RFC3339 timestamp".into()))?
+        .with_timezone(&chrono::Utc);
+    let value = snapshots::prune(&state.config, &body.scope, &before)
+        .await
+        .map_err(|error| ApiError::BadRequest(format!("{error}")))?;
+    Ok(Json(value))
+}
+
+#[derive(Deserialize)]
+struct PurgeRequest {
+    scope: String,
+}
+
+async fn snapshot_purge(
+    State(state): State<ExecutorState>,
+    headers: HeaderMap,
+    Json(body): Json<PurgeRequest>,
+) -> ApiResult<Json<Value>> {
+    check_token(&headers, &state)?;
+    let removed = snapshots::purge(&state.config, &body.scope)
+        .await
+        .map_err(|error| ApiError::BadRequest(format!("{error}")))?;
+    Ok(Json(json!({"scope": body.scope, "removed": removed})))
+}
+
+async fn snapshot_restore(
+    State(state): State<ExecutorState>,
+    headers: HeaderMap,
+    Path(snapshot_id): Path<String>,
+    Query(query): Query<SnapshotScopeQuery>,
+) -> ApiResult<Json<Value>> {
+    check_token(&headers, &state)?;
+    let snapshot = snapshots::restore(&state.config, &query.scope, &snapshot_id)
+        .await
+        .map_err(ApiError::internal)?;
+    Ok(Json(json!({"restored": true, "snapshot": snapshot})))
+}
+
+async fn mcp_action(
+    State(state): State<ExecutorState>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> ApiResult<Json<Value>> {
+    check_token(&headers, &state)?;
+    let value = super::mcp_stdio::action(&state.config, body)
+        .await
+        .map_err(ApiError::BadRequest)?;
+    Ok(Json(value))
+}
+
+async fn browser_action(
+    State(state): State<ExecutorState>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> ApiResult<Json<Value>> {
+    check_token(&headers, &state)?;
+    let value = super::browser::action(&state.config, body)
+        .await
+        .map_err(ApiError::BadRequest)?;
+    Ok(Json(value))
+}
+
 async fn list_dir(
     State(state): State<ExecutorState>,
     headers: HeaderMap,
     Json(body): Json<ListRequest>,
 ) -> ApiResult<Json<Value>> {
     check_token(&headers, &state)?;
-    let path = resolve_path(&state.config, &body.path, true, true).map_err(map_guard)?;
+    let path =
+        resolve_path(&state.config, &body.scope, &body.path, true, true).map_err(map_guard)?;
     if !path.is_dir() {
         return Err(ApiError::BadRequest("not a directory".into()));
     }
@@ -245,4 +484,244 @@ async fn list_dir(
         })
     });
     Ok(Json(json!({"path": path, "entries": entries})))
+}
+
+#[derive(Deserialize)]
+struct SearchRequest {
+    #[serde(default = "default_scope")]
+    scope: String,
+    pattern: String,
+    #[serde(default = "default_path")]
+    path: String,
+    #[serde(default)]
+    regex: bool,
+    glob: Option<String>,
+    #[serde(default = "default_true")]
+    case_sensitive: bool,
+    #[serde(default = "default_search_limit")]
+    max_results: usize,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_search_limit() -> usize {
+    100
+}
+
+async fn search_files(
+    State(state): State<ExecutorState>,
+    headers: HeaderMap,
+    Json(body): Json<SearchRequest>,
+) -> ApiResult<Json<Value>> {
+    check_token(&headers, &state)?;
+    if body.pattern.trim().is_empty() {
+        return Err(ApiError::BadRequest("pattern is required".into()));
+    }
+    let root =
+        resolve_path(&state.config, &body.scope, &body.path, true, true).map_err(map_guard)?;
+    if !root.is_file() && !root.is_dir() {
+        return Err(ApiError::BadRequest(
+            "path is not a file or directory".into(),
+        ));
+    }
+    let value = tokio::task::spawn_blocking(move || {
+        super::search::search(
+            root,
+            body.pattern,
+            body.regex,
+            body.glob,
+            body.case_sensitive,
+            body.max_results,
+        )
+    })
+    .await
+    .map_err(ApiError::internal)?
+    .map_err(ApiError::BadRequest)?;
+    Ok(Json(value))
+}
+
+#[derive(Deserialize)]
+struct ExportRequest {
+    #[serde(default = "default_scope")]
+    scope: String,
+    path: String,
+}
+
+async fn export_file(
+    State(state): State<ExecutorState>,
+    headers: HeaderMap,
+    Json(body): Json<ExportRequest>,
+) -> ApiResult<Json<Value>> {
+    check_token(&headers, &state)?;
+    let source =
+        resolve_path(&state.config, &body.scope, &body.path, true, true).map_err(map_guard)?;
+    if !source.is_file() {
+        return Err(ApiError::BadRequest("not a file".into()));
+    }
+    let size = tokio::fs::metadata(&source)
+        .await
+        .map_err(ApiError::internal)?
+        .len();
+    if size > 50 * 1024 * 1024 {
+        return Err(ApiError::BadRequest("file is larger than 50MB".into()));
+    }
+    let raw_name = source
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_else(|| "artifact.bin".into());
+    let name: String = raw_name
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || matches!(character, '.' | '-' | '_') {
+                character
+            } else {
+                '_'
+            }
+        })
+        .take(120)
+        .collect();
+    let exports = state.config.files_for(&body.scope).join("exports");
+    tokio::fs::create_dir_all(&exports)
+        .await
+        .map_err(ApiError::internal)?;
+    let destination = exports.join(format!("{}-{name}", uuid::Uuid::new_v4().simple()));
+    tokio::fs::copy(&source, &destination)
+        .await
+        .map_err(ApiError::internal)?;
+    Ok(Json(json!({
+        "path": destination,
+        "name": raw_name,
+        "size": size,
+    })))
+}
+
+#[derive(Deserialize)]
+struct ProcessStartRequest {
+    #[serde(default = "default_scope")]
+    scope: String,
+    command: String,
+    cwd: Option<String>,
+}
+
+async fn process_start(
+    State(state): State<ExecutorState>,
+    headers: HeaderMap,
+    Json(body): Json<ProcessStartRequest>,
+) -> ApiResult<Json<Value>> {
+    check_token(&headers, &state)?;
+    if body.command.trim().is_empty() {
+        return Err(ApiError::BadRequest("command is required".into()));
+    }
+    let cwd = resolve_path(
+        &state.config,
+        &body.scope,
+        body.cwd.as_deref().unwrap_or("."),
+        false,
+        true,
+    )
+    .map_err(map_guard)?;
+    if !cwd.is_dir() {
+        return Err(ApiError::BadRequest("cwd is not a directory".into()));
+    }
+    if snapshots::is_risky_shell(&body.command) {
+        snapshots::auto_snapshot(&state.config, &body.scope, "before risky process")
+            .await
+            .map_err(ApiError::internal)?;
+    }
+    let value = state
+        .processes
+        .start(&state.config, &body.scope, &body.command, &cwd)
+        .await
+        .map_err(ApiError::BadRequest)?;
+    Ok(Json(value))
+}
+
+#[derive(Deserialize)]
+struct ProcessIdRequest {
+    #[serde(default = "default_scope")]
+    scope: String,
+    id: String,
+}
+
+async fn process_status(
+    State(state): State<ExecutorState>,
+    headers: HeaderMap,
+    Json(body): Json<ProcessIdRequest>,
+) -> ApiResult<Json<Value>> {
+    check_token(&headers, &state)?;
+    state
+        .processes
+        .status(&body.scope, &body.id)
+        .await
+        .map(Json)
+        .ok_or_else(|| ApiError::NotFound("process not found".into()))
+}
+
+#[derive(Deserialize)]
+struct ProcessListRequest {
+    #[serde(default = "default_scope")]
+    scope: String,
+}
+
+async fn process_list(
+    State(state): State<ExecutorState>,
+    headers: HeaderMap,
+    Json(body): Json<ProcessListRequest>,
+) -> ApiResult<Json<Value>> {
+    check_token(&headers, &state)?;
+    Ok(Json(state.processes.list(&body.scope).await))
+}
+
+async fn process_kill(
+    State(state): State<ExecutorState>,
+    headers: HeaderMap,
+    Json(body): Json<ProcessIdRequest>,
+) -> ApiResult<Json<Value>> {
+    check_token(&headers, &state)?;
+    state
+        .processes
+        .kill(&body.scope, &body.id)
+        .await
+        .map_err(ApiError::BadRequest)?
+        .map(Json)
+        .ok_or_else(|| ApiError::NotFound("process not found".into()))
+}
+
+#[derive(Deserialize)]
+struct GlobRequest {
+    #[serde(default = "default_scope")]
+    scope: String,
+    pattern: String,
+    #[serde(default = "default_path")]
+    path: String,
+    #[serde(default = "default_glob_limit")]
+    max_results: usize,
+}
+
+fn default_glob_limit() -> usize {
+    200
+}
+
+async fn glob_files(
+    State(state): State<ExecutorState>,
+    headers: HeaderMap,
+    Json(body): Json<GlobRequest>,
+) -> ApiResult<Json<Value>> {
+    check_token(&headers, &state)?;
+    let root =
+        resolve_path(&state.config, &body.scope, &body.path, true, true).map_err(map_guard)?;
+    if !root.is_file() && !root.is_dir() {
+        return Err(ApiError::BadRequest(
+            "path is not a file or directory".into(),
+        ));
+    }
+    let value = tokio::task::spawn_blocking(move || {
+        super::search::glob(root, body.pattern, body.max_results)
+    })
+    .await
+    .map_err(ApiError::internal)?
+    .map_err(ApiError::BadRequest)?;
+    Ok(Json(value))
 }

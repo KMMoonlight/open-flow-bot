@@ -95,3 +95,97 @@ async fn subagent_runs_child_conversation() {
     .await;
     assert_eq!(status, StatusCode::OK);
 }
+
+#[tokio::test]
+async fn background_subagent_returns_run_and_completes() {
+    let (_dir, state, token) = setup().await;
+    let (status, run) = call(
+        &state,
+        &token,
+        "POST",
+        "/v1/subagents",
+        Some(json!({"goal": "/echo bg-ok", "background": true})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let run_id = run["id"].as_str().unwrap().to_string();
+    assert!(
+        ["running", "completed"].contains(&run["status"].as_str().unwrap()),
+        "{run}"
+    );
+
+    let mut latest = run;
+    for _ in 0..100 {
+        if latest["status"] == "completed" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        let (status, value) = call(
+            &state,
+            &token,
+            "GET",
+            &format!("/v1/subagents/{run_id}"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        latest = value;
+    }
+    assert_eq!(latest["status"], "completed", "{latest}");
+    assert_eq!(latest["result"], "bg-ok");
+
+    let notification: Option<String> = sqlx::query_scalar(
+        "SELECT type FROM notifications WHERE user_id = 'default' AND type = 'subagent.completed' LIMIT 1",
+    )
+    .fetch_optional(&state.db)
+    .await
+    .unwrap();
+    assert_eq!(notification.as_deref(), Some("subagent.completed"));
+}
+
+#[tokio::test]
+async fn subagent_runs_per_turn_are_limited() {
+    let (_dir, state, token) = setup().await;
+    let (status, conversation) =
+        call(&state, &token, "POST", "/v1/conversations", Some(json!({}))).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let conversation_id = conversation["id"].as_str().unwrap();
+    let (_, turn) = call(
+        &state,
+        &token,
+        "POST",
+        &format!("/v1/conversations/{conversation_id}/turns"),
+        Some(json!({"text": "/echo parent", "client_msg_id": "parent-1"})),
+    )
+    .await;
+    let parent_turn_id = turn["id"].as_str().unwrap();
+
+    for _ in 0..4 {
+        let (status, _) = call(
+            &state,
+            &token,
+            "POST",
+            "/v1/subagents",
+            Some(json!({
+                "goal": "/echo child",
+                "parent_conversation_id": conversation_id,
+                "parent_turn_id": parent_turn_id
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    let (status, _) = call(
+        &state,
+        &token,
+        "POST",
+        "/v1/subagents",
+        Some(json!({
+            "goal": "/echo child",
+            "parent_conversation_id": conversation_id,
+            "parent_turn_id": parent_turn_id
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}

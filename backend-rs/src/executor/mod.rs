@@ -1,26 +1,85 @@
+pub mod browser;
 pub mod guard;
+pub mod mcp_stdio;
+pub mod processes;
 pub mod routes;
 pub mod runner;
+pub mod search;
+pub mod snapshots;
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SandboxMode {
+    None,
+    Auto,
+    Bwrap,
+}
+
+impl SandboxMode {
+    fn parse(value: &str) -> Self {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "bwrap" | "bubblewrap" => Self::Bwrap,
+            "none" | "off" | "0" => Self::None,
+            _ => Self::Auto,
+        }
+    }
+}
+
 pub struct ExecutorConfig {
     pub workspace_dir: PathBuf,
     pub files_dir: PathBuf,
     pub token: String,
     pub max_output_bytes: usize,
+    pub browser_url: Option<String>,
+    pub browser_token: String,
+    pub browser_timeout_seconds: u64,
+    pub snapshots_enabled: bool,
+    pub snapshots_dir: PathBuf,
+    pub egress_proxy_url: Option<String>,
+    pub sandbox_mode: SandboxMode,
+    pub sandbox_network: bool,
+    pub bwrap_bin: String,
 }
 
 impl ExecutorConfig {
+    pub fn workspace_for(&self, scope: &str) -> PathBuf {
+        self.workspace_dir.join(safe_scope(scope))
+    }
+
+    pub fn files_for(&self, scope: &str) -> PathBuf {
+        self.files_dir.join(safe_scope(scope))
+    }
+
+    pub fn snapshots_for(&self, scope: &str) -> PathBuf {
+        self.snapshots_dir.join(safe_scope(scope))
+    }
+
     pub fn from_env() -> anyhow::Result<Self> {
         let workspace_dir =
             PathBuf::from(std::env::var("WORKSPACE_DIR").unwrap_or_else(|_| "/workspace".into()));
         let files_dir =
             PathBuf::from(std::env::var("FILES_DIR").unwrap_or_else(|_| "/files".into()));
+        let snapshots_dir =
+            PathBuf::from(std::env::var("SNAPSHOTS_DIR").unwrap_or_else(|_| "/snapshots".into()));
         std::fs::create_dir_all(&workspace_dir)?;
         std::fs::create_dir_all(&files_dir)?;
+        std::fs::create_dir_all(&snapshots_dir)?;
+        let bwrap_bin = std::env::var("BWRAP_BIN").unwrap_or_else(|_| "bwrap".into());
+        let requested_sandbox =
+            SandboxMode::parse(&std::env::var("SANDBOX_MODE").unwrap_or_else(|_| "auto".into()));
+        let sandbox_mode = match requested_sandbox {
+            SandboxMode::Auto => {
+                if bwrap_works(&bwrap_bin) {
+                    SandboxMode::Bwrap
+                } else {
+                    tracing::warn!("bubblewrap not available; executor sandbox disabled");
+                    SandboxMode::None
+                }
+            }
+            mode => mode,
+        };
         Ok(Self {
             workspace_dir: std::fs::canonicalize(&workspace_dir).unwrap_or(workspace_dir),
             files_dir: std::fs::canonicalize(&files_dir).unwrap_or(files_dir),
@@ -29,6 +88,22 @@ impl ExecutorConfig {
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(200_000),
+            browser_url: std::env::var("BROWSER_URL")
+                .ok()
+                .filter(|value| !value.trim().is_empty()),
+            browser_token: std::env::var("BROWSER_TOKEN").unwrap_or_default(),
+            browser_timeout_seconds: std::env::var("BROWSER_TIMEOUT_SECONDS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(90),
+            snapshots_enabled: env_bool_default("SNAPSHOTS_ENABLED", true),
+            snapshots_dir: std::fs::canonicalize(&snapshots_dir).unwrap_or(snapshots_dir),
+            egress_proxy_url: std::env::var("EGRESS_PROXY_URL")
+                .ok()
+                .filter(|value| !value.trim().is_empty()),
+            sandbox_mode,
+            sandbox_network: env_bool_default("SANDBOX_NETWORK", true),
+            bwrap_bin,
         })
     }
 }
@@ -36,4 +111,35 @@ impl ExecutorConfig {
 #[derive(Clone)]
 pub struct ExecutorState {
     pub config: Arc<ExecutorConfig>,
+    pub processes: Arc<processes::ProcessRegistry>,
+}
+
+fn env_bool_default(key: &str, default: bool) -> bool {
+    match std::env::var(key) {
+        Ok(value) => matches!(
+            value.to_ascii_lowercase().as_str(),
+            "1" | "true" | "yes" | "on"
+        ),
+        Err(_) => default,
+    }
+}
+
+fn safe_scope(value: &str) -> String {
+    let cleaned: String = value
+        .chars()
+        .filter(|value| value.is_ascii_alphanumeric() || *value == '_' || *value == '-')
+        .collect();
+    if cleaned.is_empty() {
+        "default".into()
+    } else {
+        cleaned
+    }
+}
+
+fn bwrap_works(bin: &str) -> bool {
+    std::process::Command::new(bin)
+        .args(["--unshare-all", "--ro-bind", "/", "/", "--", "true"])
+        .output()
+        .map(|output| output.status.success())
+        .unwrap_or(false)
 }

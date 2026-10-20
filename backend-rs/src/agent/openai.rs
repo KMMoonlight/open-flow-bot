@@ -12,15 +12,58 @@ pub struct OpenAIProvider {
     api_key: String,
     base_url: String,
     timeout: std::time::Duration,
+    stream_usage: bool,
 }
 
 impl OpenAIProvider {
-    pub fn new(api_key: String, base_url: String, timeout: std::time::Duration) -> Self {
+    pub fn new(
+        api_key: String,
+        base_url: String,
+        timeout: std::time::Duration,
+        stream_usage: bool,
+    ) -> Self {
         Self {
             api_key,
             base_url: base_url.trim_end_matches('/').to_string(),
             timeout,
+            stream_usage,
         }
+    }
+
+    fn image_message(images: &[super::types::ImageInput]) -> Value {
+        let mut parts = vec![json!({
+            "type": "text",
+            "text": "Image output from the view_image tool:"
+        })];
+        for image in images {
+            parts.push(json!({
+                "type": "image_url",
+                "image_url": {
+                    "url": format!("data:{};base64,{}", image.mime, image.data_base64)
+                }
+            }));
+        }
+        json!({"role": "user", "content": parts})
+    }
+
+    /// OpenAI tool messages cannot carry images, so images attached to tool
+    /// results follow the contiguous tool block as a synthetic user message.
+    fn messages_value(messages: &[Message]) -> Vec<Value> {
+        let mut output = vec![];
+        let mut pending_images = vec![];
+        for message in messages {
+            if message.role == "tool" {
+                output.push(Self::message_value(message));
+                if !message.images.is_empty() {
+                    pending_images.push(Self::image_message(&message.images));
+                }
+            } else {
+                output.append(&mut pending_images);
+                output.push(Self::message_value(message));
+            }
+        }
+        output.append(&mut pending_images);
+        output
     }
 
     fn message_value(message: &Message) -> Value {
@@ -47,6 +90,17 @@ impl OpenAIProvider {
                 "tool_call_id": message.tool_call_id.clone().unwrap_or_default(),
                 "content": message.content,
             })
+        } else if message.role == "user" && !message.images.is_empty() {
+            let mut parts = vec![json!({"type": "text", "text": message.content})];
+            for image in &message.images {
+                parts.push(json!({
+                    "type": "image_url",
+                    "image_url": {
+                        "url": format!("data:{};base64,{}", image.mime, image.data_base64)
+                    }
+                }));
+            }
+            json!({"role": "user", "content": parts})
         } else {
             json!({"role": message.role, "content": message.content})
         }
@@ -62,13 +116,16 @@ impl Provider for OpenAIProvider {
         model: &str,
         tx: mpsc::Sender<ProviderEvent>,
     ) -> anyhow::Result<()> {
-        let payload = json!({
+        let mut payload = json!({
             "model": model,
-            "messages": messages.iter().map(Self::message_value).collect::<Vec<_>>(),
+            "messages": Self::messages_value(&messages),
             "stream": true,
             "tools": tools,
             "tool_choice": "auto",
         });
+        if self.stream_usage {
+            payload["stream_options"] = json!({"include_usage": true});
+        }
         let client = reqwest::Client::builder().timeout(self.timeout).build()?;
         let response = client
             .post(format!("{}/chat/completions", self.base_url))
@@ -104,6 +161,28 @@ impl Provider for OpenAIProvider {
                 let Ok(value) = serde_json::from_str::<Value>(data) else {
                     continue;
                 };
+                if let Some(usage) = value.get("usage") {
+                    let input = usage
+                        .get("prompt_tokens")
+                        .or_else(|| usage.get("input_tokens"))
+                        .and_then(Value::as_i64);
+                    let output = usage
+                        .get("completion_tokens")
+                        .or_else(|| usage.get("output_tokens"))
+                        .and_then(Value::as_i64);
+                    if let (Some(input_tokens), Some(output_tokens)) = (input, output) {
+                        if tx
+                            .send(ProviderEvent::Usage {
+                                input_tokens,
+                                output_tokens,
+                            })
+                            .await
+                            .is_err()
+                        {
+                            return Ok(());
+                        }
+                    }
+                }
                 let Some(delta) = value
                     .get("choices")
                     .and_then(Value::as_array)
@@ -164,5 +243,71 @@ impl Provider for OpenAIProvider {
         }
         let _ = tx.send(ProviderEvent::Done).await;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent::types::{ImageInput, Message};
+
+    #[test]
+    fn user_images_become_content_parts() {
+        let mut message = Message::user("look");
+        message.images.push(ImageInput {
+            mime: "image/png".into(),
+            data_base64: "aGVsbG8=".into(),
+        });
+        let value = OpenAIProvider::message_value(&message);
+        assert_eq!(value["role"], "user");
+        assert_eq!(value["content"][0]["type"], "text");
+        assert_eq!(value["content"][1]["type"], "image_url");
+        assert!(
+            value["content"][1]["image_url"]["url"]
+                .as_str()
+                .unwrap()
+                .starts_with("data:image/png;base64,")
+        );
+    }
+
+    #[test]
+    fn tool_images_follow_the_tool_block() {
+        let mut assistant = Message::assistant("");
+        assistant.tool_calls.push(ToolCall {
+            id: "c1".into(),
+            name: "view_image".into(),
+            arguments: json!({"path": "a.png"}),
+            raw_arguments: "{\"path\":\"a.png\"}".into(),
+        });
+        let mut tool = Message {
+            role: "tool".into(),
+            content: "{\"file_id\":\"f1\"}".into(),
+            images: vec![ImageInput {
+                mime: "image/png".into(),
+                data_base64: "aGVsbG8=".into(),
+            }],
+            tool_calls: vec![],
+            tool_call_id: Some("c1".into()),
+        };
+        let mut second = tool.clone();
+        second.tool_call_id = Some("c2".into());
+        second.images.clear();
+        tool.images.push(ImageInput {
+            mime: "image/png".into(),
+            data_base64: "d29ybGQ=".into(),
+        });
+        let converted =
+            OpenAIProvider::messages_value(&[assistant, tool, second, Message::assistant("ok")]);
+        assert_eq!(converted[0]["role"], "assistant");
+        assert_eq!(converted[1]["role"], "tool");
+        assert_eq!(converted[2]["role"], "tool");
+        assert_eq!(converted[3]["role"], "user");
+        assert_eq!(
+            converted[3]["content"][0]["text"],
+            "Image output from the view_image tool:"
+        );
+        assert_eq!(converted[3]["content"][1]["type"], "image_url");
+        assert_eq!(converted[3]["content"][2]["type"], "image_url");
+        assert_eq!(converted[4]["role"], "assistant");
     }
 }

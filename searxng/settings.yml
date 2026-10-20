@@ -1,0 +1,13 @@
+use_default_settings: true
+
+server:
+  # Override with SEARXNG_SECRET in docker-compose.yml for any real deployment.
+  secret_key: "change-me"
+  limiter: false
+  image_proxy: false
+
+search:
+  safe_search: 0
+  formats:
+    - html
+    - json

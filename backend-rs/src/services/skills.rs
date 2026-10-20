@@ -1,6 +1,24 @@
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use serde::Serialize;
+use sqlx::SqlitePool;
+
+use crate::db::now_iso;
+
+/// Record that an agent actually loaded a skill. The curator uses this to
+/// distinguish unused skills from ones that are read but rarely edited.
+pub async fn record_usage(db: &SqlitePool, user_id: &str, skill: &str) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO skill_usage(user_id, skill, use_count, last_used_at) VALUES(?, ?, 1, ?) \
+         ON CONFLICT(user_id, skill) DO UPDATE SET use_count = use_count + 1, last_used_at = excluded.last_used_at",
+    )
+    .bind(user_id)
+    .bind(skill)
+    .bind(now_iso())
+    .execute(db)
+    .await?;
+    Ok(())
+}
 
 #[derive(Clone)]
 pub struct SkillStore {
@@ -14,6 +32,8 @@ pub struct SkillMeta {
     pub content: String,
     pub path: String,
     pub updated_at: String,
+    /// Pinned skills are never archived by the curator.
+    pub pinned: bool,
 }
 
 impl SkillStore {
@@ -46,6 +66,7 @@ impl SkillStore {
         name: &str,
         description: &str,
         content: &str,
+        pinned: Option<bool>,
     ) -> Result<SkillMeta, String> {
         if !valid_name(name) {
             return Err("name must match [a-z0-9][a-z0-9_-]{0,63}".into());
@@ -57,9 +78,33 @@ impl SkillStore {
         std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
         let description = description.trim().replace('\n', " ");
         let body = content.trim();
-        let rendered = format!("---\nname: {name}\ndescription: {description}\n---\n\n{body}\n");
+        let pinned = pinned.unwrap_or_else(|| self.get(name).is_some_and(|skill| skill.pinned));
+        let pinned_line = if pinned { "\npinned: true" } else { "" };
+        let rendered =
+            format!("---\nname: {name}\ndescription: {description}{pinned_line}\n---\n\n{body}\n");
         std::fs::write(directory.join("SKILL.md"), rendered).map_err(|error| error.to_string())?;
         read_skill(&directory).ok_or_else(|| "skill could not be read back".to_string())
+    }
+
+    /// Move a skill out of the active directory without deleting it. The
+    /// archive lives under `.archive/` and is ignored by `list`.
+    pub fn archive(&self, name: &str) -> Result<bool, String> {
+        if !valid_name(name) {
+            return Err("invalid skill name".into());
+        }
+        let directory = self.root.join(name);
+        if !directory.exists() {
+            return Ok(false);
+        }
+        let archive_root = self.root.join(".archive");
+        std::fs::create_dir_all(&archive_root).map_err(|error| error.to_string())?;
+        let suffix = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_secs())
+            .unwrap_or(0);
+        let destination = archive_root.join(format!("{name}-{suffix}"));
+        std::fs::rename(&directory, destination).map_err(|error| error.to_string())?;
+        Ok(true)
     }
 
     pub fn delete(&self, name: &str) -> Result<bool, String> {
@@ -90,6 +135,120 @@ impl SkillStore {
             text.push_str(&format!("- {}: {}\n", skill.name, skill.description));
         }
         text
+    }
+
+    /// Read a supplementary file from a skill directory (for example
+    /// `references/api.md`). The path is canonicalized and must stay inside
+    /// the skill directory, so `..` and symlink escapes are rejected.
+    pub fn read_file(&self, name: &str, relative: &str) -> Result<String, String> {
+        if !valid_name(name) {
+            return Err("invalid skill name".into());
+        }
+        let relative = relative.trim();
+        if relative.is_empty() {
+            return Err("path is required".into());
+        }
+        if Path::new(relative).is_absolute() {
+            return Err("path must be relative to the skill directory".into());
+        }
+        let root = self.root.join(name);
+        if !root.is_dir() {
+            return Err("skill not found".into());
+        }
+        let root = std::fs::canonicalize(&root).map_err(|error| error.to_string())?;
+        let resolved =
+            std::fs::canonicalize(root.join(relative)).map_err(|_| "file not found".to_string())?;
+        if !resolved.starts_with(&root) {
+            return Err("path escapes the skill directory".into());
+        }
+        if !resolved.is_file() {
+            return Err("not a file".into());
+        }
+        let size = std::fs::metadata(&resolved)
+            .map(|meta| meta.len())
+            .unwrap_or(0);
+        if size > 200_000 {
+            return Err("skill file is larger than 200KB".into());
+        }
+        std::fs::read_to_string(&resolved).map_err(|_| "file is not valid UTF-8 text".into())
+    }
+
+    /// Write a supplementary file under a skill directory. Only normal
+    /// relative paths are accepted, and the resolved target must stay inside
+    /// the skill directory. SKILL.md itself is managed by `upsert`.
+    pub fn write_file(&self, name: &str, relative: &str, content: &str) -> Result<(), String> {
+        let (root, target) = self.skill_target(name, relative)?;
+        if content.len() > 200_000 {
+            return Err("skill file is larger than 200KB".into());
+        }
+        // symlink_metadata also catches dangling symlinks, which `exists`
+        // reports as absent; writing through one could escape the skill dir.
+        if std::fs::symlink_metadata(&target).is_ok() {
+            let existing = std::fs::canonicalize(&target)
+                .map_err(|_| "target is a dangling symlink".to_string())?;
+            if !existing.starts_with(&root) {
+                return Err("path escapes the skill directory".into());
+            }
+            if existing.is_dir() {
+                return Err("target is a directory".into());
+            }
+        }
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+            let parent = std::fs::canonicalize(parent).map_err(|error| error.to_string())?;
+            if !parent.starts_with(&root) {
+                return Err("path escapes the skill directory".into());
+            }
+        }
+        std::fs::write(&target, content).map_err(|error| error.to_string())
+    }
+
+    pub fn delete_file(&self, name: &str, relative: &str) -> Result<(), String> {
+        let (root, target) = self.skill_target(name, relative)?;
+        let metadata =
+            std::fs::symlink_metadata(&target).map_err(|_| "file not found".to_string())?;
+        if metadata.file_type().is_symlink() {
+            return Err("refusing to delete a symlink".into());
+        }
+        let resolved = std::fs::canonicalize(&target).map_err(|_| "file not found".to_string())?;
+        if !resolved.starts_with(&root) {
+            return Err("path escapes the skill directory".into());
+        }
+        if !metadata.is_file() {
+            return Err("not a file".into());
+        }
+        std::fs::remove_file(&resolved).map_err(|error| error.to_string())
+    }
+
+    fn skill_target(&self, name: &str, relative: &str) -> Result<(PathBuf, PathBuf), String> {
+        if !valid_name(name) {
+            return Err("invalid skill name".into());
+        }
+        let relative = relative.trim();
+        if relative.is_empty() {
+            return Err("path is required".into());
+        }
+        let candidate = Path::new(relative);
+        if candidate.is_absolute()
+            || candidate
+                .components()
+                .any(|component| !matches!(component, Component::Normal(_)))
+        {
+            return Err("path must be a normal relative path".into());
+        }
+        if candidate.to_string_lossy().eq_ignore_ascii_case("SKILL.md") {
+            return Err("use the update action to edit SKILL.md".into());
+        }
+        let root = self.root.join(name);
+        if !root.is_dir() {
+            return Err("skill not found".into());
+        }
+        let root = std::fs::canonicalize(root).map_err(|error| error.to_string())?;
+        let target = root.join(candidate);
+        if !target.starts_with(&root) {
+            return Err("path escapes the skill directory".into());
+        }
+        Ok((root, target))
     }
 
     pub fn context_for(&self, names: &[String]) -> String {
@@ -130,6 +289,7 @@ fn read_skill(directory: &Path) -> Option<SkillMeta> {
         .unwrap_or_default();
     let mut name = directory_name.clone();
     let mut description = String::new();
+    let mut pinned = false;
     for line in front.lines() {
         if let Some(value) = line.strip_prefix("name:") {
             name = value
@@ -143,6 +303,11 @@ fn read_skill(directory: &Path) -> Option<SkillMeta> {
                 .trim_matches('"')
                 .trim_matches('\'')
                 .to_string();
+        } else if let Some(value) = line.strip_prefix("pinned:") {
+            pinned = matches!(
+                value.trim().to_ascii_lowercase().as_str(),
+                "true" | "1" | "yes" | "on"
+            );
         }
     }
     let updated_at = std::fs::metadata(&path)
@@ -157,6 +322,7 @@ fn read_skill(directory: &Path) -> Option<SkillMeta> {
         content: body.trim().to_string(),
         path: path.to_string_lossy().to_string(),
         updated_at,
+        pinned,
     })
 }
 
@@ -168,5 +334,72 @@ fn split_frontmatter(raw: &str) -> (&str, &str) {
         (front, body)
     } else {
         ("", raw)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_skill_reference_files_without_escaping() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let store = SkillStore::new(dir.path().to_path_buf());
+        store.upsert("demo", "demo", "body", None).unwrap();
+        let skill_dir = dir.path().join("demo");
+        std::fs::create_dir_all(skill_dir.join("references")).unwrap();
+        std::fs::write(skill_dir.join("references/api.md"), "reference").unwrap();
+        assert_eq!(
+            store.read_file("demo", "references/api.md").unwrap(),
+            "reference"
+        );
+        assert!(store.read_file("demo", "../secret").is_err());
+        assert!(store.read_file("demo", "/etc/passwd").is_err());
+
+        store
+            .write_file("demo", "references/guide.md", "guide v1")
+            .unwrap();
+        assert_eq!(
+            store.read_file("demo", "references/guide.md").unwrap(),
+            "guide v1"
+        );
+        assert!(store.write_file("demo", "SKILL.md", "nope").is_err());
+        assert!(store.write_file("demo", "skill.md", "nope").is_err());
+        assert!(store.write_file("demo", "../escape.md", "nope").is_err());
+        assert!(
+            store
+                .write_file("missing", "references/x.md", "nope")
+                .is_err()
+        );
+        store.delete_file("demo", "references/guide.md").unwrap();
+        assert!(store.read_file("demo", "references/guide.md").is_err());
+        assert!(store.delete_file("demo", "SKILL.md").is_err());
+        assert!(store.delete_file("demo", "references/guide.md").is_err());
+
+        let outside = tempfile::TempDir::new().unwrap();
+        std::fs::write(outside.path().join("secret.txt"), "secret").unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(
+                outside.path().join("secret.txt"),
+                skill_dir.join("link.txt"),
+            )
+            .unwrap();
+            assert!(store.read_file("demo", "link.txt").is_err());
+            assert!(store.write_file("demo", "link.txt", "overwrite").is_err());
+            assert!(store.delete_file("demo", "link.txt").is_err());
+            assert_eq!(
+                std::fs::read_to_string(outside.path().join("secret.txt")).unwrap(),
+                "secret"
+            );
+
+            std::os::unix::fs::symlink(
+                outside.path().join("created.txt"),
+                skill_dir.join("dangling.txt"),
+            )
+            .unwrap();
+            assert!(store.write_file("demo", "dangling.txt", "escape").is_err());
+            assert!(!outside.path().join("created.txt").exists());
+        }
     }
 }

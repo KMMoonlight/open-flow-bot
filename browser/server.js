@@ -1,0 +1,624 @@
+'use strict';
+
+const http = require('http');
+const crypto = require('crypto');
+const dns = require('dns').promises;
+const net = require('net');
+const fs = require('fs').promises;
+const { chromium } = require('playwright');
+
+const PORT = Number(process.env.PORT || 8091);
+const TOKEN = process.env.BROWSER_TOKEN || '';
+const MAX_SESSIONS = Math.max(1, Number(process.env.BROWSER_MAX_SESSIONS || 8));
+const IDLE_MS = Math.max(60_000, Number(process.env.BROWSER_IDLE_MS || 30 * 60 * 1000));
+const ACTION_TIMEOUT_MS = Math.max(1_000, Number(process.env.BROWSER_ACTION_TIMEOUT_MS || 30_000));
+const NAV_TIMEOUT_MS = Math.max(1_000, Number(process.env.BROWSER_NAV_TIMEOUT_MS || 30_000));
+const MAX_BODY_BYTES = Math.max(1_024, Number(process.env.BROWSER_MAX_BODY_BYTES || 2 * 1024 * 1024));
+const MAX_TEXT_CHARS = Math.max(1_000, Number(process.env.BROWSER_MAX_TEXT_CHARS || 20_000));
+const MAX_HTML_CHARS = Math.max(1_000, Number(process.env.BROWSER_MAX_HTML_CHARS || 50_000));
+const MAX_SCREENSHOT_BYTES = Math.max(
+  1_024,
+  Number(process.env.BROWSER_MAX_SCREENSHOT_BYTES || 8 * 1024 * 1024),
+);
+const VIEWPORT = {
+  width: Math.max(320, Number(process.env.BROWSER_VIEWPORT_WIDTH || 1280)),
+  height: Math.max(240, Number(process.env.BROWSER_VIEWPORT_HEIGHT || 800)),
+};
+
+class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const badRequest = (message) => new HttpError(400, message);
+const notFound = (message) => new HttpError(404, message);
+
+let browser = null;
+const sessions = new Map();
+const dnsCache = new Map();
+const DNS_CACHE_MS = 60_000;
+
+async function getBrowser() {
+  if (browser && browser.isConnected()) return browser;
+  browser = await chromium.launch({
+    headless: true,
+    args: [
+      '--no-sandbox',
+      '--disable-dev-shm-usage',
+      '--disable-gpu',
+      '--disable-background-networking',
+      '--disable-component-update',
+      '--disable-default-apps',
+      '--disable-sync',
+      '--no-first-run',
+    ],
+  });
+  return browser;
+}
+
+function isPrivateV4(address) {
+  const parts = address.split('.').map(Number);
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+    return true;
+  }
+  const [a, b] = parts;
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
+  if (a === 169 && b === 254) return true; // link-local / cloud metadata
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 192 && (b === 0 || b === 88)) return true;
+  if (a === 198 && (b === 18 || b === 19 || b === 51)) return true;
+  if (a === 203 && b === 0) return true;
+  if (a >= 224) return true; // multicast and reserved
+  return false;
+}
+
+function isPrivateV6(address) {
+  const value = address.toLowerCase();
+  if (value === '::' || value === '::1') return true;
+  if (/^f[cd][0-9a-f]{2}:/.test(value)) return true; // fc00::/7 unique local
+  if (/^fe[89ab][0-9a-f]:/.test(value)) return true; // fe80::/10 link local
+  if (/^ff[0-9a-f]{2}:/.test(value)) return true; // multicast
+  if (value.startsWith('2001:db8:')) return true; // documentation
+  if (value.startsWith('::ffff:')) return true; // IPv4-mapped, reject conservatively
+  if (value.startsWith('64:ff9b:')) return true; // NAT64
+  if (value.startsWith('2002:')) return true; // 6to4
+  return false;
+}
+
+function isPrivateIp(address) {
+  const family = net.isIP(address);
+  if (family === 4) return isPrivateV4(address);
+  if (family === 6) return isPrivateV6(address);
+  return true;
+}
+
+async function assertPublicUrl(raw) {
+  let parsed;
+  try {
+    parsed = new URL(String(raw));
+  } catch {
+    throw badRequest('url must be a valid http(s) URL');
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw badRequest('only http(s) URLs are allowed');
+  }
+  const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  if (
+    !host ||
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host === 'metadata.google.internal'
+  ) {
+    throw badRequest('private, loopback and link-local hosts are blocked');
+  }
+  if (net.isIP(host)) {
+    if (isPrivateIp(host)) {
+      throw badRequest('private, loopback and link-local hosts are blocked');
+    }
+    return parsed;
+  }
+
+  const cached = dnsCache.get(host);
+  if (cached && cached.expires > Date.now()) {
+    if (cached.private) {
+      throw badRequest('private, loopback and link-local hosts are blocked');
+    }
+    return parsed;
+  }
+
+  let records;
+  try {
+    records = await dns.lookup(host, { all: true, verbatim: true });
+  } catch {
+    dnsCache.set(host, { expires: Date.now() + DNS_CACHE_MS, private: true });
+    throw badRequest('hostname could not be resolved');
+  }
+  if (!records.length || records.some((record) => isPrivateIp(record.address))) {
+    dnsCache.set(host, { expires: Date.now() + DNS_CACHE_MS, private: true });
+    throw badRequest('private, loopback and link-local hosts are blocked');
+  }
+  dnsCache.set(host, { expires: Date.now() + DNS_CACHE_MS, private: false });
+  return parsed;
+}
+
+async function guardRoute(route) {
+  const raw = route.request().url();
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === 'data:' || parsed.protocol === 'blob:') {
+      return route.continue();
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return route.abort();
+    }
+    await assertPublicUrl(raw);
+    return route.continue();
+  } catch {
+    return route.abort();
+  }
+}
+
+async function createSession(id) {
+  if (sessions.size >= MAX_SESSIONS) {
+    let oldestId = null;
+    let oldestAt = Infinity;
+    for (const [key, session] of sessions) {
+      if (session.lastUsed < oldestAt) {
+        oldestAt = session.lastUsed;
+        oldestId = key;
+      }
+    }
+    if (oldestId) await closeSession(oldestId);
+  }
+
+  const activeBrowser = await getBrowser();
+  const options = {
+    viewport: VIEWPORT,
+    acceptDownloads: true,
+    ignoreHTTPSErrors: false,
+  };
+  if (process.env.BROWSER_USER_AGENT) {
+    options.userAgent = process.env.BROWSER_USER_AGENT;
+  }
+  const context = await activeBrowser.newContext(options);
+  await context.route('**/*', guardRoute);
+  const page = await context.newPage();
+  page.setDefaultTimeout(ACTION_TIMEOUT_MS);
+  page.setDefaultNavigationTimeout(NAV_TIMEOUT_MS);
+  page.on('dialog', (dialog) => dialog.dismiss().catch(() => {}));
+
+  const session = {
+    id,
+    context,
+    pages: [page],
+    active: 0,
+    lastUsed: Date.now(),
+    queue: Promise.resolve(),
+  };
+  sessions.set(id, session);
+  return session;
+}
+
+async function closeSession(id) {
+  const session = sessions.get(id);
+  if (!session) return false;
+  sessions.delete(id);
+  await session.queue.catch(() => {});
+  await session.context.close().catch(() => {});
+  return true;
+}
+
+function enqueue(session, task) {
+  const run = session.queue.then(task, task);
+  session.queue = run.then(
+    () => {},
+    () => {},
+  );
+  return run;
+}
+
+function requireString(value, name) {
+  const text = typeof value === 'string' ? value.trim() : '';
+  if (!text) throw badRequest(`${name} is required`);
+  return text;
+}
+
+function clampNumber(value, minimum, maximum, fallback) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return fallback;
+  return Math.min(maximum, Math.max(minimum, Math.trunc(number)));
+}
+
+async function settle(page) {
+  await page.waitForLoadState('domcontentloaded', { timeout: 5_000 }).catch(() => {});
+  await page.waitForTimeout(300);
+}
+
+async function snapshot(page, format) {
+  const url = page.url();
+  const title = await page.title().catch(() => '');
+  if (format === 'html') {
+    const html = await page.content();
+    return {
+      url,
+      title,
+      html: html.slice(0, MAX_HTML_CHARS),
+      truncated: html.length > MAX_HTML_CHARS,
+    };
+  }
+  const text = await page
+    .locator('body')
+    .innerText({ timeout: ACTION_TIMEOUT_MS })
+    .catch(() => '');
+  // Give the model stable selectors for the controls it can actually use.
+  const interactive = await page
+    .evaluate(() => {
+      const selectorFor = (element) => {
+        if (element.id) return `#${CSS.escape(element.id)}`;
+        const name = element.getAttribute('name');
+        if (name) {
+          return `${element.tagName.toLowerCase()}[name="${CSS.escape(name)}"]`;
+        }
+        const parts = [];
+        let node = element;
+        while (node && node.nodeType === 1 && parts.length < 5) {
+          let part = node.tagName.toLowerCase();
+          if (node.id) {
+            parts.unshift(`#${CSS.escape(node.id)}`);
+            break;
+          }
+          const parent = node.parentElement;
+          if (parent) {
+            const siblings = [...parent.children].filter(
+              (child) => child.tagName === node.tagName,
+            );
+            if (siblings.length > 1) {
+              part += `:nth-of-type(${siblings.indexOf(node) + 1})`;
+            }
+          }
+          parts.unshift(part);
+          node = node.parentElement;
+        }
+        return parts.join(' > ');
+      };
+
+      const items = [];
+      const nodes = document.querySelectorAll(
+        'a[href],button,input,textarea,select,[role="button"],[role="link"]',
+      );
+      for (const element of nodes) {
+        if (items.length >= 80) break;
+        const rect = element.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) continue;
+        const label = (
+          element.innerText ||
+          element.value ||
+          element.getAttribute('aria-label') ||
+          element.getAttribute('placeholder') ||
+          ''
+        )
+          .trim()
+          .slice(0, 120);
+        items.push({
+          tag: element.tagName.toLowerCase(),
+          type: element.getAttribute('type') || '',
+          text: label,
+          selector: selectorFor(element),
+          href: element.href || '',
+        });
+      }
+      return items;
+    })
+    .catch(() => []);
+  return {
+    url,
+    title,
+    text: text.slice(0, MAX_TEXT_CHARS),
+    truncated: text.length > MAX_TEXT_CHARS,
+    interactive,
+  };
+}
+
+function activePage(session) {
+  return session.pages[session.active];
+}
+
+async function runAction(session, action, body) {
+  const page = activePage(session);
+  session.lastUsed = Date.now();
+
+  switch (action) {
+    case 'open': {
+      const url = requireString(body.url, 'url');
+      await assertPublicUrl(url);
+      const waitMs = clampNumber(body.wait_ms, 0, 10_000, 0);
+      let response;
+      try {
+        response = await page.goto(url, {
+          waitUntil: 'domcontentloaded',
+          timeout: NAV_TIMEOUT_MS,
+        });
+      } catch (error) {
+        throw badRequest(`navigation failed: ${error.message || error}`);
+      }
+      if (waitMs > 0) await page.waitForTimeout(waitMs);
+      const result = await snapshot(page, body.format === 'html' ? 'html' : 'text');
+      result.status = response ? response.status() : null;
+      return result;
+    }
+    case 'snapshot': {
+      return snapshot(page, body.format === 'html' ? 'html' : 'text');
+    }
+    case 'click': {
+      const selector = requireString(body.selector, 'selector');
+      try {
+        await page.locator(selector).first().click({ timeout: ACTION_TIMEOUT_MS });
+      } catch (error) {
+        throw badRequest(`click failed: ${error.message || error}`);
+      }
+      await settle(page);
+      return snapshot(page, 'text');
+    }
+    case 'type': {
+      const selector = requireString(body.selector, 'selector');
+      const text = typeof body.text === 'string' ? body.text : '';
+      if (text.length > 20_000) throw badRequest('text is too long');
+      const locator = page.locator(selector).first();
+      try {
+        await locator.fill(text, { timeout: ACTION_TIMEOUT_MS });
+        if (body.submit === true) {
+          await locator.press('Enter', { timeout: ACTION_TIMEOUT_MS });
+          await settle(page);
+        }
+      } catch (error) {
+        throw badRequest(`type failed: ${error.message || error}`);
+      }
+      return snapshot(page, 'text');
+    }
+    case 'tabs': {
+      const tabs = [];
+      for (let index = 0; index < session.pages.length; index += 1) {
+        const item = session.pages[index];
+        tabs.push({
+          index,
+          url: item.url(),
+          title: await item.title().catch(() => ''),
+          active: index === session.active,
+        });
+      }
+      return { tabs, active: session.active };
+    }
+    case 'tab_new': {
+      const newPage = await session.context.newPage();
+      newPage.setDefaultTimeout(ACTION_TIMEOUT_MS);
+      newPage.setDefaultNavigationTimeout(NAV_TIMEOUT_MS);
+      newPage.on('dialog', (dialog) => dialog.dismiss().catch(() => {}));
+      session.pages.push(newPage);
+      session.active = session.pages.length - 1;
+      if (body.url) {
+        const url = requireString(body.url, 'url');
+        await assertPublicUrl(url);
+        await newPage.goto(url, {
+          waitUntil: 'domcontentloaded',
+          timeout: NAV_TIMEOUT_MS,
+        });
+      }
+      return snapshot(newPage, body.format === 'html' ? 'html' : 'text');
+    }
+    case 'tab_switch': {
+      const index = clampNumber(body.index, 0, session.pages.length - 1, 0);
+      if (!session.pages[index]) throw badRequest('tab index out of range');
+      session.active = index;
+      return snapshot(session.pages[index], body.format === 'html' ? 'html' : 'text');
+    }
+    case 'tab_close': {
+      if (session.pages.length <= 1) throw badRequest('cannot close the last tab');
+      const index = clampNumber(body.index, 0, session.pages.length - 1, session.active);
+      const [closed] = session.pages.splice(index, 1);
+      await closed.close().catch(() => {});
+      if (session.active >= session.pages.length) {
+        session.active = session.pages.length - 1;
+      }
+      return snapshot(activePage(session), 'text');
+    }
+    case 'download': {
+      const selector = requireString(body.selector, 'selector');
+      let download;
+      try {
+        [download] = await Promise.all([
+          page.waitForEvent('download', { timeout: ACTION_TIMEOUT_MS }),
+          page.locator(selector).first().click({ timeout: ACTION_TIMEOUT_MS }),
+        ]);
+      } catch (error) {
+        throw badRequest(`download failed: ${error.message || error}`);
+      }
+      const path = await download.path();
+      if (!path) throw new HttpError(500, 'download path is unavailable');
+      const data = await fs.readFile(path);
+      if (data.length > MAX_SCREENSHOT_BYTES) {
+        await download.delete().catch(() => {});
+        throw new HttpError(413, 'download is too large');
+      }
+      const result = {
+        filename: download.suggestedFilename(),
+        bytes: data.length,
+        data_base64: data.toString('base64'),
+      };
+      await download.delete().catch(() => {});
+      return result;
+    }
+    case 'screenshot': {
+      const fullPage = body.full_page === true;
+      const png = await page.screenshot({
+        type: 'png',
+        fullPage,
+        animations: 'disabled',
+        timeout: ACTION_TIMEOUT_MS,
+      });
+      if (png.length > MAX_SCREENSHOT_BYTES) {
+        throw new HttpError(413, 'screenshot is too large');
+      }
+      const viewport = page.viewportSize() || VIEWPORT;
+      let width = viewport.width;
+      let height = viewport.height;
+      if (fullPage) {
+        const size = await page
+          .evaluate(() => ({
+            width: document.documentElement.scrollWidth,
+            height: document.documentElement.scrollHeight,
+          }))
+          .catch(() => ({ width: viewport.width, height: viewport.height }));
+        width = size.width;
+        height = size.height;
+      }
+      return {
+        url: page.url(),
+        title: await page.title().catch(() => ''),
+        png_base64: png.toString('base64'),
+        bytes: png.length,
+        width,
+        height,
+      };
+    }
+    default:
+      throw badRequest('unknown action');
+  }
+}
+
+async function handleAction(body) {
+  const action = requireString(body.action, 'action');
+  const sessionId = requireString(body.session, 'session');
+  if (sessionId.length > 200) throw badRequest('session is too long');
+
+  if (action === 'close') {
+    return { closed: await closeSession(sessionId) };
+  }
+  if (
+    ![
+      'open',
+      'snapshot',
+      'click',
+      'type',
+      'screenshot',
+      'tabs',
+      'tab_new',
+      'tab_switch',
+      'tab_close',
+      'download',
+    ].includes(action)
+  ) {
+    throw badRequest('unknown action');
+  }
+
+  let session;
+  if (action === 'open') {
+    // Validate before creating a browser context so blocked URLs never launch Chromium.
+    await assertPublicUrl(requireString(body.url, 'url'));
+    session = sessions.get(sessionId) || (await createSession(sessionId));
+  } else {
+    session = sessions.get(sessionId);
+    if (!session) throw notFound('no open browser session; call open first');
+  }
+
+  return enqueue(session, () => runAction(session, action, body));
+}
+
+function readJson(req, limit) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > limit) {
+        reject(new HttpError(413, 'request body is too large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      try {
+        const raw = Buffer.concat(chunks).toString('utf8');
+        resolve(raw ? JSON.parse(raw) : {});
+      } catch {
+        reject(badRequest('request body must be valid JSON'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function authorized(req) {
+  if (!TOKEN) return false;
+  const supplied = String(req.headers['x-browser-token'] || '');
+  if (supplied.length !== TOKEN.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(supplied), Buffer.from(TOKEN));
+}
+
+function send(res, status, payload) {
+  const body = JSON.stringify(payload);
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'content-length': Buffer.byteLength(body),
+    'cache-control': 'no-store',
+  });
+  res.end(body);
+}
+
+const server = http.createServer(async (req, res) => {
+  if (req.method === 'GET' && req.url === '/health') {
+    return send(res, 200, {
+      status: 'ok',
+      service: 'browser',
+      sessions: sessions.size,
+      browser: Boolean(browser && browser.isConnected()),
+    });
+  }
+  if (req.method !== 'POST' || req.url !== '/browser/action') {
+    return send(res, 404, { error: 'not found' });
+  }
+  if (!authorized(req)) {
+    return send(res, 401, { error: 'invalid browser token' });
+  }
+  try {
+    const body = await readJson(req, MAX_BODY_BYTES);
+    const result = await handleAction(body);
+    return send(res, 200, result);
+  } catch (error) {
+    const status = Number(error.status) || 500;
+    if (status >= 500) console.error(error);
+    return send(res, status, { error: error.message || String(error) });
+  }
+});
+
+server.headersTimeout = 35_000;
+server.requestTimeout = 120_000;
+server.keepAliveTimeout = 10_000;
+
+const sweeper = setInterval(() => {
+  const now = Date.now();
+  for (const [id, session] of sessions) {
+    if (now - session.lastUsed > IDLE_MS) {
+      closeSession(id).catch(() => {});
+    }
+  }
+}, 60_000);
+sweeper.unref();
+
+async function shutdown() {
+  server.close();
+  await Promise.all([...sessions.keys()].map((id) => closeSession(id)));
+  if (browser) await browser.close().catch(() => {});
+  process.exit(0);
+}
+
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);
+
+server.listen(PORT, '0.0.0.0', () => {
+  console.log(`browser sidecar listening on :${PORT}`);
+});

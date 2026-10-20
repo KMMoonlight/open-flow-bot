@@ -1,0 +1,3 @@
+ALTER TABLE mcp_servers ADD COLUMN args_json TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE mcp_servers ADD COLUMN env_json TEXT NOT NULL DEFAULT '{}';
+ALTER TABLE mcp_servers ADD COLUMN cwd TEXT;

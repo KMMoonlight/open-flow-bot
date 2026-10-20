@@ -5,15 +5,19 @@ use anyhow::Result;
 use sqlx::SqlitePool;
 
 use crate::agent::executor_client::ExecutorClient;
-use crate::agent::providers::build_provider;
+use crate::agent::providers::ProviderRouter;
 use crate::agent::runtime::AgentRuntime;
 use crate::agent::tools::{ToolContext, ToolRegistry};
 use crate::config::Config;
 use crate::db;
 use crate::events::EventBus;
 use crate::services::mcp::McpHub;
+use crate::services::memories::MemoryService;
 use crate::services::memory::MemoryStore;
+use crate::services::otel::OtelExporter;
+use crate::services::rate_limit::RateLimiter;
 use crate::services::scheduler::Scheduler;
+use crate::services::secrets::SecretStore;
 use crate::services::skills::SkillStore;
 
 #[derive(Clone)]
@@ -25,6 +29,10 @@ pub struct AppState {
     pub scheduler: Arc<Scheduler>,
     pub executor: ExecutorClient,
     pub mcp: McpHub,
+    pub rate_limiter: Arc<RateLimiter>,
+    pub secrets: SecretStore,
+    pub otel: OtelExporter,
+    pub memories: MemoryService,
     pub version: &'static str,
     pub started_at: Instant,
 }
@@ -33,11 +41,25 @@ pub async fn build_state(config: Config) -> Result<AppState> {
     config.ensure_dirs()?;
     let config = Arc::new(config);
     let db = db::connect(&config).await?;
+    let recovered = crate::agent::runtime::recover_turns(&db).await?;
+    if recovered > 0 {
+        tracing::warn!(recovered, "marked unfinished turns as interrupted");
+    }
     let bus = EventBus::new();
-    let provider = build_provider(&config);
+    let providers = ProviderRouter::new(&config);
     let executor = ExecutorClient::new(&config);
     let memory = MemoryStore::new(config.memory_path(), None);
-    let mcp = McpHub::new(db.clone());
+    let secrets = SecretStore::new(
+        db.clone(),
+        config.secrets_key.as_deref(),
+        config.secrets_key_previous.as_deref(),
+    );
+    let otel = OtelExporter::new(&config);
+    if config.secrets_key.is_some() && !secrets.enabled() {
+        tracing::warn!("SECRETS_KEY is invalid; secret vault is disabled");
+    }
+    let mcp = McpHub::new(db.clone(), secrets.clone(), executor.clone());
+    let memories = MemoryService::new(db.clone(), config.clone());
     let skills = SkillStore::new(config.skills_dir());
     let registry = Arc::new(ToolRegistry::new(ToolContext {
         config: config.clone(),
@@ -51,11 +73,19 @@ pub async fn build_state(config: Config) -> Result<AppState> {
         db.clone(),
         config.clone(),
         bus.clone(),
-        provider,
+        providers,
+        otel.clone(),
         registry.clone(),
     );
     registry.attach_runtime(runtime.clone());
     let scheduler = Scheduler::new(db.clone(), runtime.clone(), config.clone());
+    let rate_limiter = Arc::new(RateLimiter::new(
+        config.rate_limit_enabled,
+        config.pair_rate_limit,
+        std::time::Duration::from_secs(config.pair_rate_window_seconds.max(1)),
+        config.api_rate_limit,
+        std::time::Duration::from_secs(config.api_rate_window_seconds.max(1)),
+    ));
     Ok(AppState {
         config,
         db,
@@ -64,6 +94,10 @@ pub async fn build_state(config: Config) -> Result<AppState> {
         scheduler,
         executor,
         mcp,
+        rate_limiter,
+        secrets,
+        otel,
+        memories,
         version: env!("CARGO_PKG_VERSION"),
         started_at: Instant::now(),
     })

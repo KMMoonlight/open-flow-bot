@@ -27,13 +27,15 @@ fn default_chars() -> usize {
 pub async fn compress(
     State(state): State<AppState>,
     Path(conversation_id): Path<String>,
-    _device: Device,
+    device: Device,
     Json(body): Json<CompressRequest>,
 ) -> ApiResult<Json<Value>> {
-    let exists: Option<(String,)> = sqlx::query_as("SELECT id FROM conversations WHERE id = ?")
-        .bind(&conversation_id)
-        .fetch_optional(&state.db)
-        .await?;
+    let exists: Option<(String,)> =
+        sqlx::query_as("SELECT id FROM conversations WHERE id = ? AND user_id = ?")
+            .bind(&conversation_id)
+            .bind(&device.user_id)
+            .fetch_optional(&state.db)
+            .await?;
     if exists.is_none() {
         return Err(ApiError::NotFound("conversation not found".into()));
     }

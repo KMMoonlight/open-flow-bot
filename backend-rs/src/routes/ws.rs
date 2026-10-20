@@ -22,6 +22,8 @@ struct ClientHello {
 #[derive(FromRow)]
 struct EventRow {
     id: i64,
+    user_id: String,
+    bot_id: String,
     r#type: String,
     conversation_id: Option<String>,
     turn_id: Option<String>,
@@ -53,22 +55,33 @@ async fn handle_socket(mut socket: WebSocket, state: AppState) {
         }
     };
 
-    let max_seq: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(id), 0) FROM events")
-        .fetch_one(&state.db)
-        .await
-        .unwrap_or(0);
+    let max_seq: i64 =
+        sqlx::query_scalar("SELECT COALESCE(MAX(id), 0) FROM events WHERE user_id = ?")
+            .bind(&device.user_id)
+            .fetch_one(&state.db)
+            .await
+            .unwrap_or(0);
+    let replay_count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM events WHERE id > ? AND user_id = ?")
+            .bind(hello.since_seq.max(0))
+            .bind(&device.user_id)
+            .fetch_one(&state.db)
+            .await
+            .unwrap_or(0);
     let hello_frame = WsFrame::Hello {
         device_id: device.id.clone(),
         server_seq: max_seq,
+        replay_truncated: replay_count > 200,
     };
     if send_frame(&mut socket, &hello_frame).await.is_err() {
         return;
     }
 
     let replay: Vec<EventRow> = sqlx::query_as(
-        "SELECT id, type, conversation_id, turn_id, message_seq, payload_json, created_at FROM events WHERE id > ? ORDER BY id ASC LIMIT 200",
+        "SELECT id, user_id, bot_id, type, conversation_id, turn_id, message_seq, payload_json, created_at FROM events WHERE id > ? AND user_id = ? ORDER BY id ASC LIMIT 200",
     )
     .bind(hello.since_seq.max(0))
+    .bind(&device.user_id)
     .fetch_all(&state.db)
     .await
     .unwrap_or_default();
@@ -76,6 +89,8 @@ async fn handle_socket(mut socket: WebSocket, state: AppState) {
         let payload: Value = serde_json::from_str(&row.payload_json).unwrap_or(Value::Null);
         let frame = WsFrame::Event {
             seq: row.id,
+            user_id: row.user_id,
+            bot_id: row.bot_id,
             event: row.r#type,
             conversation_id: row.conversation_id,
             turn_id: row.turn_id,
@@ -96,7 +111,12 @@ async fn handle_socket(mut socket: WebSocket, state: AppState) {
             frame = rx.recv() => {
                 match frame {
                     Ok(frame) => {
-                        if send_frame(&mut socket, &frame).await.is_err() {
+                        let allowed = match &frame {
+                            WsFrame::Event { user_id, .. } => user_id == &device.user_id,
+                            WsFrame::Delta { user_id, .. } => user_id == &device.user_id,
+                            _ => true,
+                        };
+                        if allowed && send_frame(&mut socket, &frame).await.is_err() {
                             break;
                         }
                     }
@@ -111,10 +131,31 @@ async fn handle_socket(mut socket: WebSocket, state: AppState) {
                         let _ = socket.send(Message::Pong(payload)).await;
                     }
                     Some(Ok(Message::Text(text))) => {
-                        if text.as_str().contains("\"ping\"") {
-                            if send_frame(&mut socket, &WsFrame::Ping).await.is_err() {
-                                break;
+                        let Some(value) = serde_json::from_str::<Value>(text.as_str()).ok() else {
+                            continue;
+                        };
+                        match value.get("type").and_then(Value::as_str) {
+                            Some("ping") => {
+                                if send_frame(&mut socket, &WsFrame::Ping).await.is_err() {
+                                    break;
+                                }
                             }
+                            Some("ack") => {
+                                if let Some(seq) = value.get("seq").and_then(Value::as_i64) {
+                                    let _ = sqlx::query(
+                                        "UPDATE devices SET ws_ack_seq = ? WHERE id = ? AND user_id = ?",
+                                    )
+                                    .bind(seq)
+                                    .bind(&device.id)
+                                    .bind(&device.user_id)
+                                    .execute(&state.db)
+                                    .await;
+                                    if send_frame(&mut socket, &WsFrame::Ack { seq }).await.is_err() {
+                                        break;
+                                    }
+                                }
+                            }
+                            _ => {}
                         }
                     }
                     Some(Err(_)) => break,

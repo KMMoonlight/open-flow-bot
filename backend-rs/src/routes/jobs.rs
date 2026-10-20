@@ -5,7 +5,9 @@ use serde_json::{Value, json};
 
 use crate::auth::Device;
 use crate::error::{ApiError, ApiResult};
+use crate::services::audit;
 use crate::services::jobs::{self, JobChanges, JobError};
+use crate::services::users;
 use crate::state::AppState;
 
 fn map_error(error: JobError) -> ApiError {
@@ -17,6 +19,7 @@ fn map_error(error: JobError) -> ApiError {
 
 #[derive(Deserialize)]
 pub struct JobCreate {
+    pub bot_id: Option<String>,
     pub name: String,
     pub schedule: String,
     pub prompt: String,
@@ -27,6 +30,14 @@ pub struct JobCreate {
     pub skills: Vec<String>,
     #[serde(default = "default_true")]
     pub enabled: bool,
+    #[serde(default)]
+    pub max_retries: i64,
+    #[serde(default = "default_backoff")]
+    pub retry_backoff_seconds: i64,
+}
+
+fn default_backoff() -> i64 {
+    60
 }
 
 fn default_timezone() -> String {
@@ -46,10 +57,14 @@ pub struct JobUpdate {
     pub conversation_id: Option<String>,
     pub skills: Option<Vec<String>>,
     pub enabled: Option<bool>,
+    pub max_retries: Option<i64>,
+    pub retry_backoff_seconds: Option<i64>,
 }
 
-pub async fn list(State(state): State<AppState>, _device: Device) -> ApiResult<Json<Value>> {
-    let rows = jobs::list_jobs(&state.db).await.map_err(map_error)?;
+pub async fn list(State(state): State<AppState>, device: Device) -> ApiResult<Json<Value>> {
+    let rows = jobs::list_jobs(&state.db, &device.user_id)
+        .await
+        .map_err(map_error)?;
     Ok(Json(Value::Array(
         rows.iter().map(jobs::serialize_job).collect(),
     )))
@@ -57,21 +72,39 @@ pub async fn list(State(state): State<AppState>, _device: Device) -> ApiResult<J
 
 pub async fn create(
     State(state): State<AppState>,
-    _device: Device,
+    device: Device,
     Json(body): Json<JobCreate>,
 ) -> ApiResult<(axum::http::StatusCode, Json<Value>)> {
+    let mut bot_id = body.bot_id.clone();
     if let Some(conversation_id) = &body.conversation_id {
-        let exists: Option<(String,)> =
-            sqlx::query_as("SELECT id FROM conversations WHERE id = ? AND archived_at IS NULL")
-                .bind(conversation_id)
-                .fetch_optional(&state.db)
-                .await?;
-        if exists.is_none() {
+        let exists: Option<(String,)> = sqlx::query_as(
+            "SELECT bot_id FROM conversations WHERE id = ? AND user_id = ? AND archived_at IS NULL",
+        )
+        .bind(conversation_id)
+        .bind(&device.user_id)
+        .fetch_optional(&state.db)
+        .await?;
+        let Some((conversation_bot,)) = exists else {
             return Err(ApiError::NotFound("conversation not found".into()));
-        }
+        };
+        bot_id = Some(conversation_bot);
     }
+    let bot_id = match bot_id.as_deref() {
+        Some(bot_id) => {
+            if users::bot_for_user(&state.db, bot_id, &device.user_id)
+                .await?
+                .is_none()
+            {
+                return Err(ApiError::NotFound("bot not found".into()));
+            }
+            bot_id.to_string()
+        }
+        None => users::ensure_default_bot(&state.db, &device.user_id).await?,
+    };
     let row = jobs::create_job(
         &state.db,
+        &device.user_id,
+        &bot_id,
         &body.name,
         &body.schedule,
         &body.prompt,
@@ -79,9 +112,19 @@ pub async fn create(
         body.conversation_id.as_deref(),
         &body.skills,
         body.enabled,
+        body.max_retries,
+        body.retry_backoff_seconds,
     )
     .await
     .map_err(map_error)?;
+    let _ = audit::record(
+        &state.db,
+        Some(&device.id),
+        "job.created",
+        Some(&row.id),
+        json!({"name": row.name, "schedule": row.schedule}),
+    )
+    .await;
     Ok((
         axum::http::StatusCode::CREATED,
         Json(jobs::serialize_job(&row)),
@@ -91,11 +134,12 @@ pub async fn create(
 pub async fn get(
     State(state): State<AppState>,
     Path(job_id): Path<String>,
-    _device: Device,
+    device: Device,
 ) -> ApiResult<Json<Value>> {
     let row = jobs::get_job(&state.db, &job_id)
         .await
         .map_err(map_error)?
+        .filter(|row| row.user_id == device.user_id)
         .ok_or_else(|| ApiError::NotFound("job not found".into()))?;
     Ok(Json(jobs::serialize_job(&row)))
 }
@@ -103,9 +147,29 @@ pub async fn get(
 pub async fn update(
     State(state): State<AppState>,
     Path(job_id): Path<String>,
-    _device: Device,
+    device: Device,
     Json(body): Json<JobUpdate>,
 ) -> ApiResult<Json<Value>> {
+    if jobs::get_job(&state.db, &job_id)
+        .await
+        .map_err(map_error)?
+        .is_none_or(|row| row.user_id != device.user_id)
+    {
+        return Err(ApiError::NotFound("job not found".into()));
+    }
+    let mut conversation_bot = None;
+    if let Some(conversation_id) = body.conversation_id.as_deref() {
+        let row: Option<(String,)> =
+            sqlx::query_as("SELECT bot_id FROM conversations WHERE id = ? AND user_id = ?")
+                .bind(conversation_id)
+                .bind(&device.user_id)
+                .fetch_optional(&state.db)
+                .await?;
+        let Some((bot_id,)) = row else {
+            return Err(ApiError::NotFound("conversation not found".into()));
+        };
+        conversation_bot = Some(bot_id);
+    }
     let row = jobs::update_job(
         &state.db,
         &job_id,
@@ -117,33 +181,102 @@ pub async fn update(
             conversation_id: body.conversation_id.map(Some),
             skills: body.skills,
             enabled: body.enabled,
+            max_retries: body.max_retries,
+            retry_backoff_seconds: body.retry_backoff_seconds,
         },
     )
     .await
     .map_err(map_error)?
     .ok_or_else(|| ApiError::NotFound("job not found".into()))?;
+    if let Some(bot_id) = conversation_bot {
+        sqlx::query("UPDATE jobs SET bot_id = ?, updated_at = ? WHERE id = ?")
+            .bind(&bot_id)
+            .bind(crate::db::now_iso())
+            .bind(&job_id)
+            .execute(&state.db)
+            .await?;
+    }
+    let _ = audit::record(
+        &state.db,
+        Some(&device.id),
+        "job.updated",
+        Some(&job_id),
+        json!({"name": row.name, "enabled": row.enabled != 0}),
+    )
+    .await;
     Ok(Json(jobs::serialize_job(&row)))
 }
 
 pub async fn delete(
     State(state): State<AppState>,
     Path(job_id): Path<String>,
-    _device: Device,
+    device: Device,
 ) -> ApiResult<axum::http::StatusCode> {
+    if jobs::get_job(&state.db, &job_id)
+        .await
+        .map_err(map_error)?
+        .is_none_or(|row| row.user_id != device.user_id)
+    {
+        return Err(ApiError::NotFound("job not found".into()));
+    }
     let deleted = jobs::delete_job(&state.db, &job_id)
         .await
         .map_err(map_error)?;
     if !deleted {
         return Err(ApiError::NotFound("job not found".into()));
     }
+    let _ = audit::record(
+        &state.db,
+        Some(&device.id),
+        "job.deleted",
+        Some(&job_id),
+        json!({}),
+    )
+    .await;
     Ok(axum::http::StatusCode::NO_CONTENT)
+}
+
+pub async fn cancel(
+    State(state): State<AppState>,
+    Path(job_id): Path<String>,
+    device: Device,
+) -> ApiResult<Json<Value>> {
+    if jobs::get_job(&state.db, &job_id)
+        .await
+        .map_err(map_error)?
+        .is_none_or(|row| row.user_id != device.user_id)
+    {
+        return Err(ApiError::NotFound("job not found".into()));
+    }
+    let job = state
+        .scheduler
+        .cancel_job(&job_id)
+        .await
+        .map_err(ApiError::internal)?
+        .ok_or_else(|| ApiError::NotFound("job not found".into()))?;
+    let _ = audit::record(
+        &state.db,
+        Some(&device.id),
+        "job.cancelled",
+        Some(&job_id),
+        json!({}),
+    )
+    .await;
+    Ok(Json(job))
 }
 
 pub async fn runs(
     State(state): State<AppState>,
     Path(job_id): Path<String>,
-    _device: Device,
+    device: Device,
 ) -> ApiResult<Json<Value>> {
+    if jobs::get_job(&state.db, &job_id)
+        .await
+        .map_err(map_error)?
+        .is_none_or(|row| row.user_id != device.user_id)
+    {
+        return Err(ApiError::NotFound("job not found".into()));
+    }
     let rows = jobs::list_runs(&state.db, &job_id, 20)
         .await
         .map_err(map_error)?;
@@ -153,19 +286,32 @@ pub async fn runs(
 pub async fn run(
     State(state): State<AppState>,
     Path(job_id): Path<String>,
-    _device: Device,
+    device: Device,
 ) -> ApiResult<Json<Value>> {
     let exists = jobs::get_job(&state.db, &job_id).await.map_err(map_error)?;
-    if exists.is_none() {
+    if exists.is_none_or(|row| row.user_id != device.user_id) {
         return Err(ApiError::NotFound("job not found".into()));
     }
+    let _ = audit::record(
+        &state.db,
+        Some(&device.id),
+        "job.triggered",
+        Some(&job_id),
+        json!({"trigger": "manual"}),
+    )
+    .await;
     if state.config.turn_inline {
         let run = state
             .scheduler
             .run_job(&job_id, "manual")
             .await
             .map_err(ApiError::internal)?;
-        return Ok(Json(json!({"status": "completed", "run": run})));
+        let status = run
+            .as_ref()
+            .and_then(|value| value.get("status"))
+            .and_then(Value::as_str)
+            .unwrap_or("triggered");
+        return Ok(Json(json!({"status": status, "run": run})));
     }
     let scheduler = state.scheduler.clone();
     let id = job_id.clone();

@@ -1,0 +1,1 @@
+ALTER TABLE webhooks ADD COLUMN signature_required INTEGER NOT NULL DEFAULT 0;

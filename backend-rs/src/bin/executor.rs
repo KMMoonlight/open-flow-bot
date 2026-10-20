@@ -13,6 +13,7 @@ async fn main() -> anyhow::Result<()> {
     let config = ExecutorConfig::from_env()?;
     let state = ExecutorState {
         config: Arc::new(config),
+        processes: Arc::new(Default::default()),
     };
     let app = routes::app(state);
 

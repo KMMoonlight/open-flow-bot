@@ -28,19 +28,33 @@ pub async fn connect(config: &Config) -> Result<SqlitePool> {
         .run(&pool)
         .await
         .context("run migrations")?;
-    seed_settings(&pool).await?;
+    seed_settings(&pool, config).await?;
     Ok(pool)
 }
 
-async fn seed_settings(pool: &SqlitePool) -> Result<()> {
+async fn seed_settings(pool: &SqlitePool, config: &Config) -> Result<()> {
     let defaults = [
-        ("model_provider", "mock"),
-        ("model", "mock-1"),
-        ("approval_mode", "dangerous"),
-        ("max_steps", "20"),
+        ("model_provider", "mock".to_string()),
+        ("model", "mock-1".to_string()),
+        ("approval_mode", config.approval_mode.clone()),
+        (
+            "approval_enabled",
+            if config.approval_enabled {
+                "true".to_string()
+            } else {
+                "false".to_string()
+            },
+        ),
+        ("max_steps", "20".to_string()),
+        ("max_context_tokens", "12000".to_string()),
+        ("max_turn_tokens", "50000".to_string()),
+        ("daily_token_budget", "0".to_string()),
+        ("auto_memory", if config.auto_memory { "true".to_string() } else { "false".to_string() }),
+        ("input_cost_per_million", "0".to_string()),
+        ("output_cost_per_million", "0".to_string()),
         (
             "system_prompt",
-            "You are a personal agent running on the user's own server. You can use tools to read and write files, run shell commands, and search the web. Be concise. Ask for approval before destructive actions. Never invent tool results.",
+            "You are a personal agent running on the user's own server. You can use tools to read and write files, run shell commands, and search the web. Be concise. Ask for approval before destructive actions. Never invent tool results.".to_string(),
         ),
     ];
     for (key, value) in defaults {

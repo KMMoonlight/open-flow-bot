@@ -20,6 +20,7 @@ pub enum GuardError {
 
 pub fn resolve_path(
     config: &ExecutorConfig,
+    scope: &str,
     raw: &str,
     allow_files: bool,
     must_exist: bool,
@@ -29,10 +30,14 @@ pub fn resolve_path(
     } else {
         raw.trim()
     };
+    let workspace_root = config.workspace_for(scope);
+    let files_root = config.files_for(scope);
+    std::fs::create_dir_all(&workspace_root)?;
+    std::fs::create_dir_all(&files_root)?;
     let candidate = if Path::new(raw).is_absolute() {
         PathBuf::from(raw)
     } else {
-        config.workspace_dir.join(raw)
+        workspace_root.join(raw)
     };
 
     let resolved = if candidate.exists() {
@@ -41,7 +46,7 @@ pub fn resolve_path(
         if must_exist {
             return Err(GuardError::Missing);
         }
-        let parent = candidate.parent().unwrap_or(&config.workspace_dir);
+        let parent = candidate.parent().unwrap_or(&workspace_root);
         std::fs::create_dir_all(parent)?;
         let parent = std::fs::canonicalize(parent)?;
         match candidate.file_name() {
@@ -50,10 +55,9 @@ pub fn resolve_path(
         }
     };
 
-    let workspace = config.workspace_dir.as_path();
+    let workspace = workspace_root.as_path();
     let in_workspace = resolved == workspace || resolved.starts_with(workspace);
-    let in_files =
-        allow_files && (resolved == config.files_dir || resolved.starts_with(&config.files_dir));
+    let in_files = allow_files && (resolved == files_root || resolved.starts_with(&files_root));
     if !in_workspace && !in_files {
         return Err(GuardError::Escape);
     }

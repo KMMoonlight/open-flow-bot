@@ -22,15 +22,34 @@ pub fn new_token() -> String {
 }
 
 pub async fn create_pairing_code(db: &SqlitePool, ttl_minutes: i64) -> Result<String, ApiError> {
+    create_pairing_code_for_user(db, "default", ttl_minutes).await
+}
+
+pub async fn create_pairing_code_for_user(
+    db: &SqlitePool,
+    user_id: &str,
+    ttl_minutes: i64,
+) -> Result<String, ApiError> {
+    let user: Option<(String,)> =
+        sqlx::query_as("SELECT id FROM users WHERE id = ? AND disabled_at IS NULL")
+            .bind(user_id)
+            .fetch_optional(db)
+            .await?;
+    if user.is_none() {
+        return Err(ApiError::NotFound("user not found or disabled".into()));
+    }
     let code = new_pairing_code();
     let created = Utc::now();
     let expires = created + Duration::minutes(ttl_minutes);
-    sqlx::query("INSERT INTO pairing_codes(code, created_at, expires_at) VALUES(?, ?, ?)")
-        .bind(&code)
-        .bind(created.to_rfc3339())
-        .bind(expires.to_rfc3339())
-        .execute(db)
-        .await?;
+    sqlx::query(
+        "INSERT INTO pairing_codes(code, user_id, created_at, expires_at) VALUES(?, ?, ?, ?)",
+    )
+    .bind(&code)
+    .bind(user_id)
+    .bind(created.to_rfc3339())
+    .bind(expires.to_rfc3339())
+    .execute(db)
+    .await?;
     Ok(code)
 }
 
@@ -41,12 +60,13 @@ pub async fn consume_pairing_code(
     platform: &str,
 ) -> Result<(Device, String), ApiError> {
     let normalized = code.trim().to_ascii_uppercase();
-    let row: Option<(String, String, Option<String>)> =
-        sqlx::query_as("SELECT code, expires_at, used_at FROM pairing_codes WHERE code = ?")
-            .bind(&normalized)
-            .fetch_optional(db)
-            .await?;
-    let Some((_, expires_at, used_at)) = row else {
+    let row: Option<(String, String, Option<String>, String)> = sqlx::query_as(
+        "SELECT code, expires_at, used_at, user_id FROM pairing_codes WHERE code = ?",
+    )
+    .bind(&normalized)
+    .fetch_optional(db)
+    .await?;
+    let Some((_, expires_at, used_at, user_id)) = row else {
         return Err(ApiError::Unauthorized(
             "invalid or expired pairing code".into(),
         ));
@@ -73,9 +93,10 @@ pub async fn consume_pairing_code(
     let token = new_token();
     let created = now_iso();
     sqlx::query(
-        "INSERT INTO devices(id, name, platform, token_hash, created_at, last_seen_at) VALUES(?, ?, ?, ?, ?, ?)",
+        "INSERT INTO devices(id, user_id, name, platform, token_hash, created_at, last_seen_at) VALUES(?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&device_id)
+    .bind(&user_id)
     .bind(device_name.trim())
     .bind(platform.trim())
     .bind(hash_token(&token))
@@ -84,11 +105,12 @@ pub async fn consume_pairing_code(
     .execute(db)
     .await?;
     let _ = sqlx::query(
-        "INSERT INTO audit_log(device_id, action, target, detail_json, created_at) VALUES(?, 'device.paired', ?, ?, ?)",
+        "INSERT INTO audit_log(device_id, user_id, action, target, detail_json, created_at) VALUES(?, ?, 'device.paired', ?, ?, ?)",
     )
     .bind(&device_id)
+    .bind(&user_id)
     .bind(&device_id)
-    .bind(serde_json::json!({"platform": platform.trim()}).to_string())
+    .bind(serde_json::json!({"platform": platform.trim(), "user_id": user_id}).to_string())
     .bind(&created)
     .execute(db)
     .await;
