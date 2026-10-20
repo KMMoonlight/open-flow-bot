@@ -1,0 +1,150 @@
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use http_body_util::BodyExt;
+use serde_json::{Value, json};
+use tempfile::TempDir;
+use tower::ServiceExt;
+
+use personal_agent_backend::config::Config;
+use personal_agent_backend::routes;
+use personal_agent_backend::services::pairing::create_pairing_code;
+use personal_agent_backend::state::{AppState, build_state};
+
+async fn setup() -> (TempDir, AppState, String) {
+    let dir = TempDir::new().unwrap();
+    let mut config = Config::build(dir.path().to_path_buf()).unwrap();
+    config.turn_inline = true;
+    config.executor_url = "http://127.0.0.1:9".into();
+    let state = build_state(config).await.unwrap();
+    let code = create_pairing_code(&state.db, 10).await.unwrap();
+    let app = routes::app(state.clone());
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/pair")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({"code": code, "device_name": "t", "platform": "macos"}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let value: Value = serde_json::from_slice(&bytes).unwrap();
+    (dir, state, value["token"].as_str().unwrap().to_string())
+}
+
+async fn call(
+    state: &AppState,
+    token: Option<&str>,
+    method: &str,
+    uri: &str,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    let app = routes::app(state.clone());
+    let mut builder = Request::builder().method(method).uri(uri);
+    if let Some(token) = token {
+        builder = builder.header("authorization", format!("Bearer {token}"));
+    }
+    if body.is_some() {
+        builder = builder.header("content-type", "application/json");
+    }
+    let response = app
+        .oneshot(
+            builder
+                .body(Body::from(body.map(|v| v.to_string()).unwrap_or_default()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+#[tokio::test]
+async fn device_push_registration() {
+    let (_dir, state, token) = setup().await;
+    let (status, devices) = call(&state, Some(&token), "GET", "/v1/devices", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let device_id = devices[0]["id"].as_str().unwrap();
+    let (status, result) = call(
+        &state,
+        Some(&token),
+        "PUT",
+        &format!("/v1/devices/{device_id}/push"),
+        Some(json!({"token": "push-token", "provider": "fcm"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(result["registered"], true);
+    let stored: (Option<String>, Option<String>) =
+        sqlx::query_as("SELECT push_token, push_provider FROM devices WHERE id = ?")
+            .bind(device_id)
+            .fetch_one(&state.db)
+            .await
+            .unwrap();
+    assert_eq!(stored.0.as_deref(), Some("push-token"));
+    assert_eq!(stored.1.as_deref(), Some("fcm"));
+}
+
+#[tokio::test]
+async fn webhook_triggers_turn() {
+    let (_dir, state, token) = setup().await;
+    let (status, hook) = call(
+        &state,
+        Some(&token),
+        "POST",
+        "/v1/webhooks",
+        Some(json!({
+            "name": "echo-hook",
+            "prompt_template": "/echo hook-ok"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let secret = hook["secret"].as_str().unwrap();
+    let (status, result) = call(
+        &state,
+        None,
+        "POST",
+        &format!("/v1/hooks/{secret}"),
+        Some(json!({"text": "hello"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(result["status"], "accepted");
+    let conversation_id = result["conversation_id"].as_str().unwrap();
+    let messages: Vec<(String, String)> = sqlx::query_as(
+        "SELECT role, content FROM messages WHERE conversation_id = ? ORDER BY seq ASC",
+    )
+    .bind(conversation_id)
+    .fetch_all(&state.db)
+    .await
+    .unwrap();
+    assert_eq!(messages[0].0, "user");
+    assert!(messages[0].1.contains("hook-ok"));
+    assert!(
+        messages
+            .iter()
+            .any(|(role, content)| role == "assistant" && content == "hook-ok")
+    );
+}
+
+#[tokio::test]
+async fn metrics_and_heartbeat() {
+    let (_dir, state, token) = setup().await;
+    let (status, metrics) = call(&state, Some(&token), "GET", "/v1/metrics", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(metrics["devices_active"].as_i64().unwrap() >= 1);
+    assert!(metrics["uptime_seconds"].is_number());
+
+    let (status, heartbeat) = call(&state, Some(&token), "GET", "/v1/heartbeat", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(heartbeat["status"], "ok");
+}

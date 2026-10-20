@@ -1,0 +1,105 @@
+name: personal-agent
+
+services:
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data_rs:/data
+      - caddy_config_rs:/config
+    depends_on:
+      api:
+        condition: service_healthy
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  api:
+    build:
+      context: ./backend-rs
+      dockerfile: Dockerfile.api
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DATA_DIR: /data
+      FILES_DIR: /files
+      EXECUTOR_URL: http://executor:8090
+      HOME: /tmp
+    user: "${AGENT_UID:-1000}:${AGENT_GID:-1000}"
+    volumes:
+      - ./data-rs:/data
+      - ./data-rs/files:/files
+    expose:
+      - "8080"
+    depends_on:
+      executor:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    pids_limit: 512
+    mem_limit: 2g
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/v1/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  executor:
+    build:
+      context: ./backend-rs
+      dockerfile: Dockerfile.executor
+    restart: unless-stopped
+    environment:
+      WORKSPACE_DIR: /workspace
+      FILES_DIR: /files
+      HOME: /tmp
+      EXECUTOR_TOKEN: ${EXECUTOR_TOKEN:?set EXECUTOR_TOKEN in .env}
+    user: "${AGENT_UID:-1000}:${AGENT_GID:-1000}"
+    volumes:
+      - ./data-rs/workspace:/workspace
+      - ./data-rs/files:/files
+    expose:
+      - "8090"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp
+    pids_limit: 1024
+    mem_limit: 4g
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8090/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  caddy_data_rs:
+  caddy_config_rs:

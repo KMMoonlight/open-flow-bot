@@ -1,0 +1,243 @@
+use chrono::{DateTime, Utc};
+use serde_json::{Value, json};
+use sqlx::{FromRow, SqlitePool};
+use thiserror::Error;
+
+use crate::db::now_iso;
+
+use super::schedules::{ScheduleError, next_run, parse_schedule};
+
+#[derive(Debug, Error)]
+pub enum JobError {
+    #[error(transparent)]
+    Schedule(#[from] ScheduleError),
+    #[error(transparent)]
+    Database(#[from] sqlx::Error),
+}
+
+#[derive(Clone, Debug, FromRow)]
+pub struct JobRow {
+    pub id: String,
+    pub name: String,
+    pub schedule: String,
+    pub kind: String,
+    pub timezone: String,
+    pub prompt: String,
+    pub conversation_id: Option<String>,
+    pub skills_json: String,
+    pub enabled: i64,
+    pub next_run_at: Option<String>,
+    pub last_run_at: Option<String>,
+    pub last_status: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+pub fn serialize_job(row: &JobRow) -> Value {
+    let skills: Vec<String> = serde_json::from_str(&row.skills_json).unwrap_or_default();
+    json!({
+        "id": row.id,
+        "name": row.name,
+        "schedule": row.schedule,
+        "kind": row.kind,
+        "timezone": row.timezone,
+        "prompt": row.prompt,
+        "conversation_id": row.conversation_id,
+        "skills": skills,
+        "enabled": row.enabled != 0,
+        "next_run_at": row.next_run_at,
+        "last_run_at": row.last_run_at,
+        "last_status": row.last_status,
+        "created_at": row.created_at,
+        "updated_at": row.updated_at,
+    })
+}
+
+pub async fn create_job(
+    db: &SqlitePool,
+    name: &str,
+    schedule: &str,
+    prompt: &str,
+    timezone: &str,
+    conversation_id: Option<&str>,
+    skills: &[String],
+    enabled: bool,
+) -> Result<JobRow, JobError> {
+    let name = name.trim();
+    let prompt = prompt.trim();
+    if name.is_empty() || name.chars().count() > 100 {
+        return Err(ScheduleError::Invalid("name must be 1-100 characters".into()).into());
+    }
+    if prompt.is_empty() || prompt.chars().count() > 20_000 {
+        return Err(ScheduleError::Invalid("prompt must be 1-20000 characters".into()).into());
+    }
+    let parsed = parse_schedule(schedule, timezone)?;
+    let next = next_run(&parsed, timezone, Utc::now())?;
+    if parsed.kind == super::schedules::ScheduleKind::Once && next.is_none() {
+        return Err(ScheduleError::Invalid("one-shot time is in the past".into()).into());
+    }
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    let created = now_iso();
+    sqlx::query(
+        "INSERT INTO jobs(id, name, schedule, kind, timezone, prompt, conversation_id, skills_json, enabled, next_run_at, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&id)
+    .bind(name)
+    .bind(schedule.trim())
+    .bind(parsed.kind.as_str())
+    .bind(timezone.trim())
+    .bind(prompt)
+    .bind(conversation_id)
+    .bind(serde_json::to_string(skills).unwrap_or_else(|_| "[]".into()))
+    .bind(if enabled { 1 } else { 0 })
+    .bind(next.map(|value| value.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)))
+    .bind(&created)
+    .bind(&created)
+    .execute(db)
+    .await?;
+    get_job(db, &id)
+        .await?
+        .ok_or_else(|| JobError::Database(sqlx::Error::RowNotFound))
+}
+
+pub async fn get_job(db: &SqlitePool, id: &str) -> Result<Option<JobRow>, JobError> {
+    Ok(sqlx::query_as("SELECT * FROM jobs WHERE id = ?")
+        .bind(id)
+        .fetch_optional(db)
+        .await?)
+}
+
+pub async fn list_jobs(db: &SqlitePool) -> Result<Vec<JobRow>, JobError> {
+    Ok(
+        sqlx::query_as("SELECT * FROM jobs ORDER BY created_at DESC")
+            .fetch_all(db)
+            .await?,
+    )
+}
+
+pub async fn delete_job(db: &SqlitePool, id: &str) -> Result<bool, JobError> {
+    let result = sqlx::query("DELETE FROM jobs WHERE id = ?")
+        .bind(id)
+        .execute(db)
+        .await?;
+    Ok(result.rows_affected() == 1)
+}
+
+pub struct JobChanges {
+    pub name: Option<String>,
+    pub schedule: Option<String>,
+    pub prompt: Option<String>,
+    pub timezone: Option<String>,
+    pub conversation_id: Option<Option<String>>,
+    pub skills: Option<Vec<String>>,
+    pub enabled: Option<bool>,
+}
+
+pub async fn update_job(
+    db: &SqlitePool,
+    id: &str,
+    changes: JobChanges,
+) -> Result<Option<JobRow>, JobError> {
+    let Some(row) = get_job(db, id).await? else {
+        return Ok(None);
+    };
+    let original_schedule = row.schedule.clone();
+    let original_timezone = row.timezone.clone();
+    let name = changes.name.unwrap_or(row.name);
+    let schedule = changes.schedule.unwrap_or(row.schedule);
+    let prompt = changes.prompt.unwrap_or(row.prompt);
+    let timezone = changes.timezone.unwrap_or(row.timezone);
+    let enabled = changes.enabled.unwrap_or(row.enabled != 0);
+    let conversation_id = changes.conversation_id.unwrap_or(row.conversation_id);
+    let skills = changes
+        .skills
+        .unwrap_or_else(|| serde_json::from_str(&row.skills_json).unwrap_or_default());
+
+    if name.trim().is_empty() || name.chars().count() > 100 {
+        return Err(ScheduleError::Invalid("name must be 1-100 characters".into()).into());
+    }
+    if prompt.trim().is_empty() || prompt.chars().count() > 20_000 {
+        return Err(ScheduleError::Invalid("prompt must be 1-20000 characters".into()).into());
+    }
+    let parsed = parse_schedule(&schedule, &timezone)?;
+    let next_at: Option<DateTime<Utc>> = if enabled {
+        let current = row
+            .next_run_at
+            .as_deref()
+            .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
+            .map(|value| value.with_timezone(&Utc));
+        let changed = schedule != original_schedule || timezone != original_timezone;
+        if changed || current.is_none() || current.is_some_and(|value| value <= Utc::now()) {
+            let next = next_run(&parsed, &timezone, Utc::now())?;
+            if parsed.kind == super::schedules::ScheduleKind::Once && next.is_none() {
+                return Err(ScheduleError::Invalid("one-shot time is in the past".into()).into());
+            }
+            next
+        } else {
+            current
+        }
+    } else {
+        None
+    };
+
+    sqlx::query(
+        "UPDATE jobs SET name = ?, schedule = ?, kind = ?, timezone = ?, prompt = ?, conversation_id = ?, skills_json = ?, enabled = ?, next_run_at = ?, updated_at = ? WHERE id = ?",
+    )
+    .bind(name.trim())
+    .bind(schedule.trim())
+    .bind(parsed.kind.as_str())
+    .bind(timezone.trim())
+    .bind(prompt.trim())
+    .bind(conversation_id)
+    .bind(serde_json::to_string(&skills).unwrap_or_else(|_| "[]".into()))
+    .bind(if enabled { 1 } else { 0 })
+    .bind(next_at.map(|value| value.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)))
+    .bind(now_iso())
+    .bind(id)
+    .execute(db)
+    .await?;
+    get_job(db, id).await
+}
+
+pub async fn list_runs(db: &SqlitePool, job_id: &str, limit: i64) -> Result<Vec<Value>, JobError> {
+    #[derive(FromRow)]
+    struct RunRow {
+        id: String,
+        job_id: String,
+        status: String,
+        turn_id: Option<String>,
+        trigger: String,
+        started_at: String,
+        finished_at: Option<String>,
+        output: Option<String>,
+        error: Option<String>,
+    }
+    let rows: Vec<RunRow> = sqlx::query_as(
+        "SELECT id, job_id, status, turn_id, trigger, started_at, finished_at, output, error FROM job_runs WHERE job_id = ? ORDER BY started_at DESC LIMIT ?",
+    )
+    .bind(job_id)
+    .bind(limit.clamp(1, 100))
+    .fetch_all(db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            json!({
+                "id": row.id,
+                "job_id": row.job_id,
+                "status": row.status,
+                "turn_id": row.turn_id,
+                "trigger": row.trigger,
+                "started_at": row.started_at,
+                "finished_at": row.finished_at,
+                "output": row.output,
+                "error": row.error,
+            })
+        })
+        .collect())
+}
+
+pub fn next_for_job(row: &JobRow, after: DateTime<Utc>) -> Result<Option<DateTime<Utc>>, JobError> {
+    let parsed = parse_schedule(&row.schedule, &row.timezone)?;
+    Ok(next_run(&parsed, &row.timezone, after)?)
+}

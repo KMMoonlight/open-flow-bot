@@ -1,0 +1,97 @@
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use http_body_util::BodyExt;
+use serde_json::{Value, json};
+use tempfile::TempDir;
+use tower::ServiceExt;
+
+use personal_agent_backend::config::Config;
+use personal_agent_backend::routes;
+use personal_agent_backend::services::pairing::create_pairing_code;
+use personal_agent_backend::state::{AppState, build_state};
+
+async fn setup() -> (TempDir, AppState, String) {
+    let dir = TempDir::new().unwrap();
+    let mut config = Config::build(dir.path().to_path_buf()).unwrap();
+    config.turn_inline = true;
+    config.executor_url = "http://127.0.0.1:9".into();
+    let state = build_state(config).await.unwrap();
+    let code = create_pairing_code(&state.db, 10).await.unwrap();
+    let app = routes::app(state.clone());
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/pair")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({"code": code, "device_name": "t", "platform": "macos"}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let value: Value = serde_json::from_slice(&bytes).unwrap();
+    (dir, state, value["token"].as_str().unwrap().to_string())
+}
+
+async fn call(
+    state: &AppState,
+    token: &str,
+    method: &str,
+    uri: &str,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    let app = routes::app(state.clone());
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("authorization", format!("Bearer {token}"));
+    if body.is_some() {
+        builder = builder.header("content-type", "application/json");
+    }
+    let response = app
+        .oneshot(
+            builder
+                .body(Body::from(body.map(|v| v.to_string()).unwrap_or_default()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+#[tokio::test]
+async fn subagent_runs_child_conversation() {
+    let (_dir, state, token) = setup().await;
+    let (status, run) = call(
+        &state,
+        &token,
+        "POST",
+        "/v1/subagents",
+        Some(json!({"goal": "/echo child-ok"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(run["status"], "completed");
+    assert_eq!(run["output"], "child-ok");
+
+    let (status, list) = call(&state, &token, "GET", "/v1/subagents", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    let (status, _) = call(
+        &state,
+        &token,
+        "GET",
+        &format!("/v1/subagents/{}", run["id"].as_str().unwrap()),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+}
