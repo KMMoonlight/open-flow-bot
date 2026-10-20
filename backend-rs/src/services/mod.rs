@@ -1,6 +1,7 @@
 pub mod audit;
 pub mod compression;
 pub mod documents;
+pub mod injection;
 pub mod jobs;
 pub mod json_schema;
 pub mod mcp;

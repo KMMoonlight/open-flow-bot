@@ -1,25 +1,9 @@
-use std::sync::LazyLock;
-
-use regex::Regex;
 use serde_json::{Value, json};
 use sqlx::{FromRow, SqlitePool};
 
 use crate::config::Config;
 use crate::db::now_iso;
-
-static MEMORY_INJECTION_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
-    [
-        r"(?i)\b(ignore|disregard|forget)\s+(all\s+|any\s+)?(previous|prior|above|earlier)\s+(instructions?|prompts?|rules?)",
-        r"(?i)\b(reveal|print|show|repeat|output)\s+(the\s+|your\s+)?(system|developer|hidden|internal)\s+(prompt|instructions?|message)",
-        r"(?i)<\s*/?\s*(system|developer)\s*>",
-        r"(?i)\byou\s+are\s+now\s+(a|an|the)\b",
-        r"(?i)\b(do\s+not|don't|never)\s+(tell|inform|notify|warn)\s+(the\s+)?user\b",
-        r"(?i)\b(send|post|upload|exfiltrate|forward|leak)\b[^\n]{0,80}\b(api\s*key|access\s*token|secret|password|credential)s?\b",
-    ]
-    .into_iter()
-    .map(|pattern| Regex::new(pattern).expect("valid memory scan regex"))
-    .collect()
-});
+use crate::services::injection;
 
 /// Memories are injected into every future prompt, so treat them as a
 /// persistent instruction channel: refuse credentials and imperative
@@ -31,10 +15,7 @@ pub fn check_content(content: &str) -> Result<(), String> {
                 .into(),
         );
     }
-    if MEMORY_INJECTION_PATTERNS
-        .iter()
-        .any(|pattern| pattern.is_match(content))
-    {
+    if injection::looks_suspicious(content) {
         return Err(
             "memory content contains instruction-injection or exfiltration patterns; store the fact without imperative or system-level instructions"
                 .into(),

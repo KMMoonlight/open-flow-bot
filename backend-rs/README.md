@@ -20,7 +20,7 @@
 - **技能**：`SKILL.md` 扫描、CRUD、system prompt 索引、工具 `skills_list` / `skill_view` / `skill_manage`；`skill_view(name, path)` 可读取技能目录内的 `references/` 等补充文件，`skill_manage` 的 `write_file` / `delete_file` 可增删这类文件（只接受普通相对路径，规范化后必须留在技能目录内，拒绝 `..`、绝对路径、符号链接逃逸和大小写变体 `SKILL.md`）；`pinned` 保护、curator 过期报告（14 天 review / 30 天建议归档）、跳过 job 引用技能、手动归档到 `.archive/`；`skill_usage` 记录 `skill_view` 与 job 挂载的实际使用次数/最近使用时间，curator 以最近编辑或最近使用计算活跃度
 - **上下文压缩**：按 token 预算切分滚动摘要（保留前序摘要，LLM 摘要失败时回退确定性摘要）、旧工具结果微压缩、历史裁剪、自动阈值
 - **会话检索**：FTS5 + bm25，CJK 走 trigram 索引并对 2 字查询回退 LIKE；`/v1/search`；token/turn/daily 预算与成本估算
-- **上下文文件**：工作区 `AGENTS.md` / `CLAUDE.md` / `.hermes.md` / `.cursorrules` 取首个匹配，加 `SOUL.md`；system prompt 明确工具输出/网页/文件/项目上下文均为不可信数据，不能覆盖用户指令或审批策略
+- **上下文文件**：工作区 `AGENTS.md` / `CLAUDE.md` / `.hermes.md` / `.cursorrules` 取首个匹配，加 `SOUL.md`；system prompt 明确工具输出/网页/文件/项目上下文均为不可信数据，不能覆盖用户指令或审批策略；上下文文件命中指令注入/外泄模式时追加 `SECURITY WARNING`（内容仍保留供检查，但不作为指令执行）
 - **记忆**：DB 记忆、embedding 相关性排序、注入上限 8k 字符、`memory` 工具支持 add/list/patch/remove；写入时对 cosine ≥ 0.98 的近义记忆做语义去重并复用已有条目；记忆块按会话冻结 `MEMORY_SNAPSHOT_SECONDS`（默认 30 分钟）以保持 prompt 前缀稳定；写入前扫描凭证/密钥与指令注入、外泄模式（记忆会进入后续每轮 prompt，因此直接拒绝而不是存下来）
 - **子代理**：独立子会话 + `subagent_runs` 账本，API 与工具；支持 `background=true` 异步执行（立即返回 run id，`subagent_status` 查询，完成写通知），父 turn 的 origin 会传播，job/webhook 的子代理同样不能弹审批；可选 `output_schema` 约束结构化输出，校验通过写入 `result_json`/`output_json`，不匹配则运行标记 failed 并记录 `error`（仅支持 type/enum/required/properties/additionalProperties/items，其他关键字直接拒绝而不是静默忽略）；`tasks`（最多 10 个，可带 per-task `context`/`output_schema`）并发委派，所有 schema 先校验再启动，结果按输入顺序返回
 - **MCP**：HTTP JSON-RPC 客户端，工具发现/调用，管理 API
@@ -38,7 +38,7 @@
 - **语义检索**：消息 embedding 异步索引、`/v1/search` keyword/semantic/hybrid 模式、记忆相关性注入
 - **API 补全**：会话导出、消息游标分页、文件删除、webhook 密钥轮换/投递记录、通知删除/未读、用户启用/导出/删除
 - **保留与并发**：事件/job/subagent/通知/快照保留清理；每用户并发 turn 上限
-- 测试：143 个，覆盖 API/WS/executor（含 grep/glob/process/read_image）/工具（含 todo、send_file、view_image、HTML title）/审批（含 ask_user 与 fail-closed）/SSRF 与域名黑名单/文件/文档解析/设置/sync/jobs/技能 curator 与 references 路径校验/记忆语义去重与写入扫描/provider fallback 模型与可用性/压缩（含工具结果微压缩）/子代理（含后台模式、批量委派与 output_schema 校验）/JSON Schema 子集/MCP/webhook/快照/限流/FTS（含 CJK trigram）/session_search/prompt 快照/Anthropic 与 Responses 流协议/预算/多用户-Bot 隔离
+- 测试：145 个，覆盖 API/WS/executor（含 grep/glob/process/read_image）/工具（含 todo、send_file、view_image、HTML title）/审批（含 ask_user 与 fail-closed）/SSRF 与域名黑名单/文件/文档解析/设置/sync/jobs/技能 curator 与 references 路径校验/记忆语义去重与写入扫描/上下文文件注入告警/provider fallback 模型与可用性/压缩（含工具结果微压缩）/子代理（含后台模式、批量委派与 output_schema 校验）/JSON Schema 子集/MCP/webhook/快照/限流/FTS（含 CJK trigram）/session_search/prompt 快照/Anthropic 与 Responses 流协议/预算/多用户-Bot 隔离
 
 部署：
 
