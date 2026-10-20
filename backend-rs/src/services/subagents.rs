@@ -7,7 +7,7 @@ use tokio::sync::Mutex;
 
 use crate::agent::runtime::{AgentRuntime, TurnRow};
 use crate::db::now_iso;
-use crate::services::{notifications, push};
+use crate::services::{json_schema, notifications, push};
 
 #[derive(Debug, Error)]
 pub enum SubagentError {
@@ -25,6 +25,10 @@ pub struct SubagentResult {
     pub child_conversation_id: String,
     pub status: String,
     pub output: String,
+    /// Parsed and validated output when the caller supplied a schema.
+    pub output_json: Option<Value>,
+    /// Why structured output failed validation, when applicable.
+    pub error: Option<String>,
 }
 
 impl SubagentResult {
@@ -34,6 +38,8 @@ impl SubagentResult {
             "child_conversation_id": self.child_conversation_id,
             "status": self.status,
             "output": self.output,
+            "output_json": self.output_json,
+            "error": self.error,
         })
     }
 }
@@ -53,6 +59,7 @@ struct CreatedRun {
     parent_turn_id: Option<String>,
     user_id: String,
     bot_id: String,
+    output_schema: Option<Value>,
 }
 
 /// Run a subagent and wait for its final answer. Used by the synchronous API
@@ -65,6 +72,7 @@ pub async fn run_subagent(
     parent_turn_id: Option<&str>,
     user_id: &str,
     bot_id: &str,
+    output_schema: Option<&Value>,
 ) -> Result<SubagentResult, SubagentError> {
     let created = create_run(
         runtime,
@@ -74,6 +82,7 @@ pub async fn run_subagent(
         parent_turn_id,
         user_id,
         bot_id,
+        output_schema,
     )
     .await?;
     drive_created(runtime, db, created, true, false).await
@@ -90,6 +99,7 @@ pub async fn start_background_subagent(
     parent_turn_id: Option<&str>,
     user_id: &str,
     bot_id: &str,
+    output_schema: Option<&Value>,
 ) -> Result<SubagentResult, SubagentError> {
     let created = create_run(
         runtime,
@@ -99,6 +109,7 @@ pub async fn start_background_subagent(
         parent_turn_id,
         user_id,
         bot_id,
+        output_schema,
     )
     .await?;
     let run_id = created.run_id.clone();
@@ -109,6 +120,8 @@ pub async fn start_background_subagent(
         child_conversation_id: child_id,
         status: "running".into(),
         output: String::new(),
+        output_json: None,
+        error: None,
     })
 }
 
@@ -130,6 +143,7 @@ async fn create_run(
     parent_turn_id: Option<&str>,
     user_id: &str,
     bot_id: &str,
+    output_schema: Option<&Value>,
 ) -> Result<CreatedRun, SubagentError> {
     let goal = goal.trim();
     if goal.is_empty() {
@@ -138,6 +152,13 @@ async fn create_run(
     if goal.chars().count() > 20_000 {
         return Err(SubagentError::Invalid("goal is too long".into()));
     }
+    let output_schema = match output_schema {
+        Some(schema) => {
+            json_schema::check_schema(schema).map_err(SubagentError::Invalid)?;
+            Some(schema.clone())
+        }
+        None => None,
+    };
     let create_guard = CREATE_LOCK.lock().await;
     let depth: i64 = if let Some(parent_turn_id) = parent_turn_id {
         let parent: Option<i64> = sqlx::query_scalar(
@@ -222,7 +243,7 @@ async fn create_run(
     // long-running subagent while it is still working or waiting for an
     // approval.
     sqlx::query(
-        "INSERT INTO subagent_runs(id, user_id, bot_id, parent_conversation_id, child_conversation_id, child_turn_id, parent_turn_id, depth, goal, status, result, created_at, finished_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', NULL, ?, NULL)",
+        "INSERT INTO subagent_runs(id, user_id, bot_id, parent_conversation_id, child_conversation_id, child_turn_id, parent_turn_id, depth, goal, status, result, output_schema, created_at, finished_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', NULL, ?, ?, NULL)",
     )
     .bind(&run_id)
     .bind(user_id)
@@ -233,12 +254,21 @@ async fn create_run(
     .bind(parent_turn_id)
     .bind(depth)
     .bind(goal)
+    .bind(output_schema.as_ref().map(|schema| schema.to_string()))
     .bind(&created)
     .execute(db)
     .await?;
     drop(create_guard);
+    let child_goal = match &output_schema {
+        Some(schema) => format!(
+            "{goal}\n\n## Required output\nReturn only a single JSON value that matches this JSON Schema. \
+             Do not wrap it in prose or a Markdown fence.\n{}",
+            serde_json::to_string_pretty(schema).unwrap_or_default()
+        ),
+        None => goal.to_string(),
+    };
     runtime
-        .append_user_message(&turn, goal)
+        .append_user_message(&turn, &child_goal)
         .await
         .map_err(|error| SubagentError::Runtime(error.to_string()))?;
     Ok(CreatedRun {
@@ -248,6 +278,7 @@ async fn create_run(
         parent_turn_id: parent_turn_id.map(str::to_string),
         user_id: user_id.to_string(),
         bot_id: bot_id.to_string(),
+        output_schema,
     })
 }
 
@@ -265,6 +296,7 @@ async fn drive_created(
         parent_turn_id,
         user_id,
         bot_id,
+        output_schema,
     } = created;
     let run_result = Box::pin(runtime.run_turn(&turn_id)).await;
     let mut final_turn: TurnRow = sqlx::query_as("SELECT * FROM turns WHERE id = ?")
@@ -349,16 +381,41 @@ async fn drive_created(
     .fetch_optional(db)
     .await?;
     let output = output.unwrap_or_default();
-    sqlx::query("UPDATE subagent_runs SET status = ?, result = ?, finished_at = ? WHERE id = ?")
-        .bind(&status)
-        .bind(&output)
-        .bind(now_iso())
-        .bind(&run_id)
-        .execute(db)
-        .await?;
+    let mut output_json = None;
+    let mut validation_error = None;
+    if let (Some(schema), "completed") = (output_schema.as_ref(), status.as_str()) {
+        match json_schema::extract_json(&output)
+            .and_then(|value| json_schema::validate(schema, &value).map(|()| value))
+        {
+            Ok(value) => output_json = Some(value),
+            Err(message) => {
+                status = "failed".into();
+                validation_error = Some(format!("output does not match schema: {message}"));
+            }
+        }
+    }
+    sqlx::query(
+        "UPDATE subagent_runs SET status = ?, result = ?, result_json = ?, error = ?, finished_at = ? WHERE id = ?",
+    )
+    .bind(&status)
+    .bind(&output)
+    .bind(output_json.as_ref().map(|value| value.to_string()))
+    .bind(&validation_error)
+    .bind(now_iso())
+    .bind(&run_id)
+    .execute(db)
+    .await?;
     if notify {
         notify_completion(
-            runtime, db, &run_id, &user_id, &bot_id, &child_id, &status, &output,
+            runtime,
+            db,
+            &run_id,
+            &user_id,
+            &bot_id,
+            &child_id,
+            &status,
+            &output,
+            validation_error.as_deref(),
         )
         .await;
     }
@@ -367,6 +424,8 @@ async fn drive_created(
         child_conversation_id: child_id,
         status,
         output,
+        output_json,
+        error: validation_error,
     })
 }
 
@@ -379,6 +438,7 @@ async fn notify_completion(
     child_conversation_id: &str,
     status: &str,
     output: &str,
+    error: Option<&str>,
 ) {
     let kind = if status == "completed" {
         "subagent.completed"
@@ -391,11 +451,14 @@ async fn notify_completion(
         "Background subagent stopped"
     };
     let preview: String = output.chars().take(300).collect();
-    let body = if preview.trim().is_empty() {
+    let mut body = if preview.trim().is_empty() {
         format!("Subagent finished with status {status}.")
     } else {
         preview
     };
+    if let Some(error) = error {
+        body = format!("{error}\n\n{body}");
+    }
     let payload = json!({
         "run_id": run_id,
         "conversation_id": child_conversation_id,
@@ -436,8 +499,10 @@ pub async fn run_status(
         String,
         Option<String>,
         Option<String>,
+        Option<String>,
+        Option<String>,
     );
-    let select = "SELECT id, child_conversation_id, goal, status, created_at, result, finished_at FROM subagent_runs";
+    let select = "SELECT id, child_conversation_id, goal, status, created_at, result, finished_at, result_json, error FROM subagent_runs";
     let rows: Vec<Row> = if let Some(run_id) = run_id {
         sqlx::query_as(&format!(
             "{select} WHERE id = ? AND user_id = ? AND bot_id = ? LIMIT 1"
@@ -459,13 +524,25 @@ pub async fn run_status(
     let items: Vec<Value> = rows
         .into_iter()
         .map(
-            |(id, child_conversation_id, goal, status, created_at, result, finished_at)| {
+            |(
+                id,
+                child_conversation_id,
+                goal,
+                status,
+                created_at,
+                result,
+                finished_at,
+                result_json,
+                error,
+            )| {
                 json!({
                     "id": id,
                     "child_conversation_id": child_conversation_id,
                     "goal": goal,
                     "status": status,
                     "result": result,
+                    "result_json": result_json.and_then(|value| serde_json::from_str::<Value>(&value).ok()),
+                    "error": error,
                     "created_at": created_at,
                     "finished_at": finished_at,
                 })
@@ -522,21 +599,40 @@ pub async fn cancel_run(
     if !is_terminal(&status) {
         cancel_child(db, &child_turn_id, &id).await?;
     }
-    let row: Option<(String, String, String, Option<String>, String, Option<String>)> =
-        sqlx::query_as(
-            "SELECT id, child_conversation_id, goal, result, status, finished_at FROM subagent_runs WHERE id = ? AND user_id = ?",
-        )
-        .bind(&id)
-        .bind(user_id)
-        .fetch_optional(db)
-        .await?;
+    let row: Option<(
+        String,
+        String,
+        String,
+        Option<String>,
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    )> = sqlx::query_as(
+        "SELECT id, child_conversation_id, goal, result, status, finished_at, result_json, error FROM subagent_runs WHERE id = ? AND user_id = ?",
+    )
+    .bind(&id)
+    .bind(user_id)
+    .fetch_optional(db)
+    .await?;
     Ok(row.map(
-        |(id, child_conversation_id, goal, result, status, finished_at)| {
+        |(
+            id,
+            child_conversation_id,
+            goal,
+            result,
+            status,
+            finished_at,
+            result_json,
+            error,
+        )| {
             json!({
                 "id": id,
                 "child_conversation_id": child_conversation_id,
                 "goal": goal,
                 "result": result,
+                "result_json": result_json.and_then(|value| serde_json::from_str::<Value>(&value).ok()),
+                "error": error,
                 "status": status,
                 "finished_at": finished_at,
             })

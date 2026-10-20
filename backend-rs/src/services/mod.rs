@@ -2,6 +2,7 @@ pub mod audit;
 pub mod compression;
 pub mod documents;
 pub mod jobs;
+pub mod json_schema;
 pub mod mcp;
 pub mod memories;
 pub mod memory;

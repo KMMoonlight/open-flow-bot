@@ -189,3 +189,74 @@ async fn subagent_runs_per_turn_are_limited() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn subagent_validates_structured_output() {
+    let (_dir, state, token) = setup().await;
+    let schema = json!({
+        "type": "object",
+        "required": ["answer"],
+        "additionalProperties": false,
+        "properties": {"answer": {"type": "integer"}}
+    });
+    let (status, run) = call(
+        &state,
+        &token,
+        "POST",
+        "/v1/subagents",
+        Some(json!({
+            "goal": "/echo {\"answer\": 42}",
+            "output_schema": schema
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(run["status"], "completed", "{run}");
+    assert_eq!(run["output_json"], json!({"answer": 42}));
+    assert!(run["error"].is_null());
+
+    let run_id = run["id"].as_str().unwrap();
+    let (status, fetched) = call(
+        &state,
+        &token,
+        "GET",
+        &format!("/v1/subagents/{run_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(fetched["result_json"], json!({"answer": 42}));
+    assert_eq!(fetched["output_schema"], schema);
+
+    let (status, run) = call(
+        &state,
+        &token,
+        "POST",
+        "/v1/subagents",
+        Some(json!({
+            "goal": "/echo {\"answer\": \"forty-two\"}",
+            "output_schema": schema
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(run["status"], "failed", "{run}");
+    assert!(run["output_json"].is_null());
+    assert!(
+        run["error"].as_str().unwrap().contains("wrong type"),
+        "{run}"
+    );
+
+    let (status, _) = call(
+        &state,
+        &token,
+        "POST",
+        "/v1/subagents",
+        Some(json!({
+            "goal": "/echo anything",
+            "output_schema": {"type": "string", "pattern": "^x$"}
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}

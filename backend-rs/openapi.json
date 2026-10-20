@@ -1799,6 +1799,10 @@
                   "background": {
                     "type": "boolean",
                     "description": "Return immediately with a run id instead of waiting for the child to finish."
+                  },
+                  "output_schema": {
+                    "type": "object",
+                    "description": "Optional JSON Schema for structured output. Supported keywords: type, enum, required, properties, additionalProperties (boolean), items. The validated value is returned as result_json/output_json; a mismatch marks the run failed with an error."
                   }
                 }
               }

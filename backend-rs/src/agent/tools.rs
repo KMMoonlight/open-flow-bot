@@ -315,12 +315,16 @@ impl ToolRegistry {
                 "type": "function",
                 "function": {
                     "name": "subagent",
-                    "description": "Delegate a self-contained goal to a child agent with its own conversation. By default the call waits and returns the child's final answer. Set background=true to return immediately with a run id that can be checked with subagent_status.",
+                    "description": "Delegate a self-contained goal to a child agent with its own conversation. By default the call waits and returns the child's final answer. Set background=true to return immediately with a run id that can be checked with subagent_status. Pass output_schema to require a validated JSON result.",
                     "parameters": {
                         "type": "object",
                         "properties": {
                             "goal": {"type": "string"},
-                            "background": {"type": "boolean", "description": "Run the child without blocking this turn."}
+                            "background": {"type": "boolean", "description": "Run the child without blocking this turn."},
+                            "output_schema": {
+                                "type": "object",
+                                "description": "Optional JSON Schema for the child's final answer. Supported: type, enum, required, properties, additionalProperties (boolean), items. The result is returned as output_json; a mismatch fails the run with an error."
+                            }
                         },
                         "required": ["goal"],
                         "additionalProperties": false
@@ -1459,6 +1463,7 @@ impl ToolRegistry {
             .get("background")
             .and_then(Value::as_bool)
             .unwrap_or(false);
+        let output_schema = arguments.get("output_schema");
         let result = if background {
             subagents::start_background_subagent(
                 &runtime,
@@ -1468,6 +1473,7 @@ impl ToolRegistry {
                 Some(&context.turn_id),
                 &context.user_id,
                 &context.bot_id,
+                output_schema,
             )
             .await
         } else {
@@ -1479,6 +1485,7 @@ impl ToolRegistry {
                 Some(&context.turn_id),
                 &context.user_id,
                 &context.bot_id,
+                output_schema,
             )
             .await
         }

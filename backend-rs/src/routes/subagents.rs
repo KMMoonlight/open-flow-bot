@@ -20,6 +20,9 @@ pub struct CreateSubagent {
     /// Return immediately and let the child run in the background.
     #[serde(default)]
     pub background: bool,
+    /// Optional JSON Schema for structured output (supported subset: type,
+    /// enum, required, properties, additionalProperties, items).
+    pub output_schema: Option<Value>,
 }
 
 #[derive(FromRow)]
@@ -31,8 +34,17 @@ struct RunRow {
     status: String,
     depth: i64,
     result: Option<String>,
+    result_json: Option<String>,
+    error: Option<String>,
+    output_schema: Option<String>,
     created_at: String,
     finished_at: Option<String>,
+}
+
+fn parse_json(raw: &Option<String>) -> Value {
+    raw.as_deref()
+        .and_then(|value| serde_json::from_str::<Value>(value).ok())
+        .unwrap_or(Value::Null)
 }
 
 fn serialize(row: &RunRow) -> Value {
@@ -44,6 +56,9 @@ fn serialize(row: &RunRow) -> Value {
         "status": row.status,
         "depth": row.depth,
         "result": row.result,
+        "result_json": parse_json(&row.result_json),
+        "error": row.error,
+        "output_schema": parse_json(&row.output_schema),
         "created_at": row.created_at,
         "finished_at": row.finished_at,
     })
@@ -102,6 +117,7 @@ pub async fn create(
             body.parent_turn_id.as_deref(),
             &device.user_id,
             &bot_id,
+            body.output_schema.as_ref(),
         )
         .await
     } else {
@@ -113,6 +129,7 @@ pub async fn create(
             body.parent_turn_id.as_deref(),
             &device.user_id,
             &bot_id,
+            body.output_schema.as_ref(),
         )
         .await
     }

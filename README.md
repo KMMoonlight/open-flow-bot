@@ -286,7 +286,7 @@ cargo test
 | POST | `/v1/conversations/{id}/compress` | 生成/更新上下文摘要 |
 | GET | `/v1/search?q=` | 会话检索；`mode=keyword\|semantic\|hybrid`，支持 `bot_id`/`conversation_id`/`role`/`since`/`until` |
 | POST | `/v1/search/index?limit=` | 为最近消息补建 embedding（`MESSAGE_EMBEDDINGS_ENABLED=1` 时新消息自动索引） |
-| GET/POST | `/v1/subagents` | 子代理运行记录/新建；`{"background":true}` 立即返回 run id |
+| GET/POST | `/v1/subagents` | 子代理运行记录/新建；`{"background":true}` 立即返回 run id；`output_schema` 约束结构化输出（`result_json`） |
 | POST | `/v1/subagents/{run_id}/cancel` | 取消子代理运行 |
 | GET/POST | `/v1/mcp/servers` | MCP HTTP/stdio server；`POST /v1/mcp/call` |
 | GET/POST | `/v1/webhooks` | Webhook 管理；`POST /v1/hooks/{secret}` 触发 |
