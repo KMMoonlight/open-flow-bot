@@ -816,6 +816,14 @@ async fn openapi_notifications_and_prometheus_are_available() {
 
     let response = app
         .clone()
+        .oneshot(request("GET", "/v1/plugins", Some(&token), None))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(body_json(response).await["plugins"].is_array());
+
+    let response = app
+        .clone()
         .oneshot(request("GET", "/v1/metrics/prometheus", Some(&token), None))
         .await
         .unwrap();

@@ -30,6 +30,25 @@ async fn mock_executor() -> SocketAddr {
     async fn health() -> Json<Value> {
         Json(json!({"status": "ok"}))
     }
+    async fn images(Json(_body): Json<Value>) -> Json<Value> {
+        Json(json!({
+            "data": [{
+                "b64_json": "iVBORw0KGgo=",
+                "revised_prompt": "a revised prompt"
+            }]
+        }))
+    }
+    async fn video(Json(_body): Json<Value>) -> Json<Value> {
+        Json(json!({"data_base64": "AAAAIGZ0eXBpc29t", "mime": "video/mp4"}))
+    }
+    async fn read_image(Json(body): Json<Value>) -> Json<Value> {
+        Json(json!({
+            "path": body["path"],
+            "mime": "image/png",
+            "size": 8,
+            "data_base64": "iVBORw0KGgo="
+        }))
+    }
     async fn browser(Json(body): Json<Value>) -> Json<Value> {
         if body["action"] == "screenshot" {
             Json(json!({
@@ -55,13 +74,21 @@ async fn mock_executor() -> SocketAddr {
                 "key": body["key"].clone(),
                 "direction": body["direction"].clone(),
                 "amount": body["amount"].clone(),
-                "index": body["index"].clone()
+                "index": body["index"].clone(),
+                "code": body["code"].clone(),
+                "method": body["method"].clone(),
+                "operation": body["operation"].clone(),
+                "accept": body["accept"].clone(),
+                "params": body["params"].clone()
             }))
         }
     }
     let app = Router::new()
         .route("/exec", post(exec))
         .route("/browser/action", post(browser))
+        .route("/images/generations", post(images))
+        .route("/video-gen", post(video))
+        .route("/read_image", post(read_image))
         .route("/health", get(health));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -210,6 +237,61 @@ async fn browser_tool_uses_conversation_session() {
         .unwrap();
         assert_eq!(result["action"], arguments["action"], "{result}");
     }
+
+    let executed: Value = serde_json::from_str(
+        &registry
+            .execute_in_context(
+                "browser",
+                &json!({"action": "exec", "code": "document.title"}),
+                &context,
+            )
+            .await,
+    )
+    .unwrap();
+    assert_eq!(executed["code"], "document.title");
+
+    let cdp: Value = serde_json::from_str(
+        &registry
+            .execute_in_context(
+                "browser",
+                &json!({"action": "cdp", "method": "DOM.getDocument", "params": {"depth": 1}}),
+                &context,
+            )
+            .await,
+    )
+    .unwrap();
+    assert_eq!(cdp["method"], "DOM.getDocument");
+    assert_eq!(cdp["params"]["depth"], 1);
+
+    let blocked_cdp: Value = serde_json::from_str(
+        &registry
+            .execute_in_context(
+                "browser",
+                &json!({"action": "cdp", "method": "Network.getCookies"}),
+                &context,
+            )
+            .await,
+    )
+    .unwrap();
+    assert!(
+        blocked_cdp["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("not allowed")
+    );
+
+    let dialog: Value = serde_json::from_str(
+        &registry
+            .execute_in_context(
+                "browser",
+                &json!({"action": "dialog", "operation": "once", "accept": true}),
+                &context,
+            )
+            .await,
+    )
+    .unwrap();
+    assert_eq!(dialog["operation"], "once");
+    assert_eq!(dialog["accept"], true);
 
     let download: Value = serde_json::from_str(
         &registry
@@ -913,4 +995,92 @@ async fn file_mutation_tools_dispatch_to_executor() {
     assert_eq!(calls[1].1["to"], "archive/a.txt");
     assert_eq!(calls[2].0, "mkdir");
     assert_eq!(calls[2].1["path"], "archive/2026");
+}
+
+#[tokio::test]
+async fn multimodal_tools_use_the_configured_provider_and_image_backend() {
+    let dir = TempDir::new().unwrap();
+    let addr = mock_executor().await;
+    let mut config = Config::build(dir.path().to_path_buf()).unwrap();
+    config.executor_url = format!("http://{addr}");
+    config.openai_api_key = Some("test-key".into());
+    config.openai_base_url = format!("http://{addr}");
+    config.video_generation_url = Some(format!("http://{addr}/video-gen"));
+    config.model_provider = "mock".into();
+    let pool = db::connect(&config).await.unwrap();
+    let executor = ExecutorClient::new(&config);
+    let memory = MemoryStore::new(config.memory_path(), None);
+    let skills = SkillStore::new(config.skills_dir());
+    let mcp = McpHub::new(
+        pool.clone(),
+        personal_agent_backend::services::secrets::SecretStore::new(pool.clone(), None, None),
+        executor.clone(),
+    );
+    let registry = ToolRegistry::new(ToolContext {
+        config: Arc::new(config),
+        db: pool.clone(),
+        executor,
+        memory,
+        skills,
+        mcp,
+    });
+    let context = ToolCallContext {
+        conversation_id: "conversation-1".into(),
+        turn_id: "turn-1".into(),
+        user_id: "default".into(),
+        bot_id: "default".into(),
+        workspace_subdir: None,
+    };
+
+    let vision: Value = serde_json::from_str(
+        &registry
+            .execute_in_context(
+                "vision_analyze",
+                &json!({"path": "chart.png", "prompt": "Describe the chart"}),
+                &context,
+            )
+            .await,
+    )
+    .unwrap();
+    assert!(
+        vision["analysis"]
+            .as_str()
+            .unwrap()
+            .contains("Describe the chart"),
+        "{vision}"
+    );
+
+    let generated: Value = serde_json::from_str(
+        &registry
+            .execute_in_context(
+                "image_generate",
+                &json!({"prompt": "a red bicycle"}),
+                &context,
+            )
+            .await,
+    )
+    .unwrap();
+    assert_eq!(generated["file"]["mime"], "image/png", "{generated}");
+    assert_eq!(generated["file"]["size"], 8, "{generated}");
+    assert_eq!(generated["revised_prompt"], "a revised prompt");
+    let file_id = generated["file"]["id"].as_str().unwrap();
+    let stored: (String,) = sqlx::query_as("SELECT path FROM files WHERE id = ?")
+        .bind(file_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(std::path::Path::new(&stored.0).is_file());
+
+    let video: Value = serde_json::from_str(
+        &registry
+            .execute_in_context(
+                "video_generate",
+                &json!({"prompt": "waves on a beach"}),
+                &context,
+            )
+            .await,
+    )
+    .unwrap();
+    assert_eq!(video["file"]["mime"], "video/mp4", "{video}");
+    assert!(video["file"]["size"].as_u64().unwrap() > 0);
 }

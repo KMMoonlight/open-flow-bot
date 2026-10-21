@@ -11,23 +11,86 @@ use sqlx::SqlitePool;
 use crate::config::Config;
 use crate::db::now_iso;
 use crate::services::audit;
+use crate::services::browser_credentials;
 use crate::services::documents;
+use crate::services::hooks;
 use crate::services::injection;
 use crate::services::jobs::{self, JobChanges};
 use crate::services::mcp::{McpHub, McpTool};
 use crate::services::memories::MemoryService;
 use crate::services::memory::MemoryStore;
 use crate::services::scheduler::Scheduler;
+use crate::services::secrets::SecretStore;
 use crate::services::skills::SkillStore;
 use crate::services::subagents;
 
 use super::executor_client::ExecutorClient;
+use super::keys::{ApiKeyRing, should_rotate_key};
+use super::providers::ProviderRouter;
 use super::runtime::AgentRuntime;
-use super::types::ToolCall;
+use super::types::{ImageInput, Message, ProviderEvent, ToolCall};
 use tokio::sync::OnceCell;
+use tokio::sync::mpsc;
 
 const IMAGE_MIMES: [&str; 4] = ["image/png", "image/jpeg", "image/webp", "image/gif"];
 const MAX_VIEW_IMAGE_BYTES: usize = 5 * 1024 * 1024;
+const MAX_EXEC_CODE_CHARS: usize = 50_000;
+const MAX_CDP_PARAMS_CHARS: usize = 100_000;
+const MAX_EXECUTE_CODE_CHARS: usize = 100_000;
+const MAX_EXECUTE_CODE_TOOL_CALLS: usize = 50;
+const MAX_EXECUTE_CODE_TOOL_ARGS_CHARS: usize = 200_000;
+const MAX_EXECUTE_CODE_STDOUT_CHARS: usize = 50_000;
+const MAX_EXECUTE_CODE_STDERR_CHARS: usize = 10_000;
+
+/// Tools a script may call. Shell is included for parity with the terminal
+/// tool, but stays foreground-only, is screened by the same hardline and
+/// deny-list policy, and passes through `pre_command` hooks. Interactive or
+/// externally visible tools (process, browser, MCP, subagent) are excluded so
+/// code cannot start side effects that outlive the approved execution.
+const EXECUTE_CODE_TOOLS: &[&str] = &[
+    "shell",
+    "read_file",
+    "write_file",
+    "patch",
+    "list_dir",
+    "grep",
+    "glob",
+    "web_search",
+    "web_extract",
+    "session_search",
+    "view_image",
+];
+
+/// Raw CDP methods exposed by the browser tool. Fetch/network interception,
+/// cookie/storage access, navigation and target management are deliberately
+/// absent: they would bypass the SSRF guard or expose credentials.
+const BROWSER_CDP_METHODS: &[&str] = &[
+    "Runtime.evaluate",
+    "Runtime.getProperties",
+    "Runtime.compileScript",
+    "DOM.getDocument",
+    "DOM.querySelector",
+    "DOM.querySelectorAll",
+    "DOM.getOuterHTML",
+    "DOM.describeNode",
+    "DOM.getBoxModel",
+    "Page.captureScreenshot",
+    "Page.getLayoutMetrics",
+    "Page.getNavigationHistory",
+    "Page.getFrameTree",
+    "Emulation.setDeviceMetricsOverride",
+    "Emulation.clearDeviceMetricsOverride",
+    "Emulation.setEmulatedMedia",
+    "Input.dispatchMouseEvent",
+    "Input.dispatchKeyEvent",
+    "Input.insertText",
+    "Log.enable",
+    "Log.clear",
+    "Performance.getMetrics",
+    "Performance.enable",
+    "Accessibility.getFullAXTree",
+    "CSS.getComputedStyleForNode",
+];
 
 #[derive(Clone)]
 pub struct ToolContext {
@@ -129,6 +192,22 @@ impl ToolRegistry {
                             "data": {"type": "string", "description": "Raw text to write to the process stdin (max 64KB)."}
                         },
                         "required": ["action"],
+                        "additionalProperties": false
+                    }
+                }
+            }),
+            json!({
+                "type": "function",
+                "function": {
+                    "name": "execute_code",
+                    "description": "Run a Python 3 script that can call tools programmatically. Use it for workflows with three or more tool calls, filtering large results, loops or conditional branching. Only what the script prints is returned to the model. Import tools with `from wency_tools import read_file, write_file, ...`, or call `wency_tools.call_tool(name, arguments)`. Available: read_file, write_file, patch, list_dir, grep, glob, web_search, web_extract, session_search, view_image, shell (foreground). Limits: 300s, 50 tool calls, 50KB stdout, 10KB stderr.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "code": {"type": "string", "description": "Python 3 source. Write results with print()."},
+                            "timeout_seconds": {"type": "integer", "description": "Seconds before execution is killed (1-300, default 60)."}
+                        },
+                        "required": ["code"],
                         "additionalProperties": false
                     }
                 }
@@ -250,6 +329,75 @@ impl ToolRegistry {
                             "path": {"type": "string", "description": "Image path relative to the workspace."},
                             "file_id": {"type": "string", "description": "ID of an uploaded or generated file, such as the file returned by a browser screenshot. Use this instead of path."}
                         },
+                        "additionalProperties": false
+                    }
+                }
+            }),
+            json!({
+                "type": "function",
+                "function": {
+                    "name": "vision_analyze",
+                    "description": "Analyze an image with a vision-capable model and return text. Use for detailed inspection, OCR, charts or screenshots when a textual answer is enough. Accepts a workspace path, an uploaded/generated file_id, or a public image URL.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "path": {"type": "string", "description": "Image path relative to the workspace."},
+                            "file_id": {"type": "string", "description": "Uploaded or generated file id."},
+                            "image_url": {"type": "string", "description": "Public http(s) image URL."},
+                            "prompt": {"type": "string", "description": "Question or instruction for the vision model."},
+                            "detail": {"type": "string", "enum": ["low", "high", "auto"], "description": "Optional detail hint."}
+                        },
+                        "additionalProperties": false
+                    }
+                }
+            }),
+            json!({
+                "type": "function",
+                "function": {
+                    "name": "image_generate",
+                    "description": "Generate an image from a text prompt, or edit/transform an existing image with image_url. Uses the configured OpenAI-compatible image model. Returns a stored file with a file id and URL.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "prompt": {"type": "string"},
+                            "size": {"type": "string", "description": "Optional size such as 1024x1024, 1536x1024 or auto."},
+                            "image_url": {"type": "string", "description": "Public image URL to edit instead of generating from scratch."},
+                            "reference_image_urls": {"type": "array", "items": {"type": "string"}, "maxItems": 4, "description": "Optional reference images for style or subject guidance."}
+                        },
+                        "required": ["prompt"],
+                        "additionalProperties": false
+                    }
+                }
+            }),
+            json!({
+                "type": "function",
+                "function": {
+                    "name": "video_analyze",
+                    "description": "Analyze a video from the workspace or a public URL. Extracts metadata and sampled frames with ffmpeg, then describes each frame with a vision model. Requires ffmpeg on the executor host.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "path": {"type": "string", "description": "Video path relative to the workspace."},
+                            "url": {"type": "string", "description": "Public http(s) video URL."},
+                            "prompt": {"type": "string", "description": "What to look for in the video."},
+                            "max_frames": {"type": "integer", "description": "Frames to sample, 1-8 (default 6)."}
+                        },
+                        "additionalProperties": false
+                    }
+                }
+            }),
+            json!({
+                "type": "function",
+                "function": {
+                    "name": "video_generate",
+                    "description": "Generate a video from a text prompt, or animate a still image by passing image_url. Requires VIDEO_GENERATION_URL to be configured on the server. Returns a stored video file.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "prompt": {"type": "string"},
+                            "image_url": {"type": "string", "description": "Optional public image URL to animate."}
+                        },
+                        "required": ["prompt"],
                         "additionalProperties": false
                     }
                 }
@@ -396,6 +544,53 @@ impl ToolRegistry {
             json!({
                 "type": "function",
                 "function": {
+                    "name": "manage_connections",
+                    "description": "Inspect or enable MCP connections for this user. Actions: status lists configured MCP servers without secrets; enable turns a disabled server on and refreshes its tools. Hosted connectors are not available in API mode.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "action": {"type": "string", "enum": ["status", "enable"]},
+                            "name": {"type": "string", "description": "Server name or id for enable."},
+                            "mcp": {"type": "boolean", "description": "Must be true for MCP targets."}
+                        },
+                        "required": ["action"],
+                        "additionalProperties": false
+                    }
+                }
+            }),
+            json!({
+                "type": "function",
+                "function": {
+                    "name": "manage_catalog",
+                    "description": "Search the local plugin and skill catalog. The API backend has no hosted plugin catalog, so install returns instructions for adding a manifest or creating a skill instead.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "action": {"type": "string", "enum": ["search", "install"]},
+                            "query": {"type": "string", "description": "Search text."},
+                            "kind": {"type": "string", "enum": ["all", "plugin", "skill"], "description": "Filter for search."},
+                            "items": {
+                                "type": "array",
+                                "maxItems": 10,
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "kind": {"type": "string"},
+                                        "id": {"type": "string"}
+                                    },
+                                    "required": ["kind", "id"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        },
+                        "required": ["action"],
+                        "additionalProperties": false
+                    }
+                }
+            }),
+            json!({
+                "type": "function",
+                "function": {
                     "name": "cronjob",
                     "description": "Create and manage scheduled tasks for this bot. Jobs run a prompt in a fresh conversation, can attach skills, and support cron expressions, 'every 2h', 'in 30m' or 'at <ISO time>'. Actions: create, list, get, update, pause, resume, run, runs, remove.",
                     "parameters": {
@@ -522,18 +717,52 @@ impl ToolRegistry {
                 "type": "function",
                 "function": {
                     "name": "ask_user",
-                    "description": "Ask the user a clarification question and wait for the answer. Use when a required detail is missing or several interpretations are possible. Do not use for confirmation of a tool call; that is handled by approvals.",
+                    "description": "Ask the user one or more clarification questions and wait for the answers. Use when a required detail is missing or several interpretations are possible. Do not use for confirmation of a tool call; that is handled by approvals. Prefer a small batch of questions over several round trips.",
                     "parameters": {
                         "type": "object",
                         "properties": {
-                            "question": {"type": "string", "description": "The question to ask."},
+                            "question": {"type": "string", "description": "Single question (legacy form). Use instead of questions."},
                             "options": {
                                 "type": "array",
                                 "items": {"type": "string"},
-                                "description": "Optional short answers the user can pick from."
+                                "description": "Optional short answers for the legacy single question."
+                            },
+                            "questions": {
+                                "type": "array",
+                                "minItems": 1,
+                                "maxItems": 5,
+                                "description": "One to five questions answered in a single request.",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "question": {"type": "string"},
+                                        "options": {
+                                            "type": "array",
+                                            "items": {"type": "string"},
+                                            "maxItems": 10
+                                        },
+                                        "multi_select": {
+                                            "type": "boolean",
+                                            "description": "Allow several options to be selected. Requires options."
+                                        }
+                                    },
+                                    "required": ["question"],
+                                    "additionalProperties": false
+                                }
+                            },
+                            "allow_skip": {
+                                "type": "boolean",
+                                "description": "Whether the user may skip the questions. Defaults to true."
+                            },
+                            "timeout_seconds": {
+                                "type": "integer",
+                                "description": "How long to wait before the questions expire (5-1800, default 1800)."
                             }
                         },
-                        "required": ["question"],
+                        "anyOf": [
+                            {"required": ["question"]},
+                            {"required": ["questions"]}
+                        ],
                         "additionalProperties": false
                     }
                 }
@@ -544,11 +773,11 @@ impl ToolRegistry {
                 "type": "function",
                 "function": {
                     "name": "browser",
-                    "description": "Control a persistent headless browser for this conversation. State (cookies, tabs and the current page) persists across calls. Navigate with open/back/forward, inspect with snapshot/console/get_images, interact with click/type/press/scroll, capture with screenshot/download, and manage tabs.",
+                    "description": "Control a persistent headless browser for this conversation. State (cookies, tabs and the current page) persists across calls. Navigate with open/back/forward, inspect with snapshot/console/get_images, interact with click/type/press/scroll, run JavaScript with exec, use raw CDP for DevTools inspection, handle dialogs, fill saved logins with vault, capture with screenshot/download, and manage tabs.",
                     "parameters": {
                         "type": "object",
                         "properties": {
-                            "action": {"type": "string", "enum": ["open", "back", "forward", "snapshot", "click", "type", "press", "scroll", "console", "get_images", "screenshot", "download", "tabs", "tab_new", "tab_switch", "tab_close", "close"]},
+                            "action": {"type": "string", "enum": ["open", "back", "forward", "snapshot", "click", "type", "press", "scroll", "console", "get_images", "screenshot", "download", "tabs", "tab_new", "tab_switch", "tab_close", "exec", "cdp", "dialog", "vault", "close"]},
                             "url": {"type": "string", "description": "http(s) URL for open or tab_new."},
                             "selector": {"type": "string", "description": "CSS selector for click, type or download."},
                             "text": {"type": "string", "description": "Text to fill for type."},
@@ -560,6 +789,15 @@ impl ToolRegistry {
                             "full_page": {"type": "boolean", "description": "Capture the full page for screenshot."},
                             "format": {"type": "string", "enum": ["text", "html"], "description": "Snapshot format; defaults to text."},
                             "index": {"type": "integer", "description": "Tab index for tab_switch/tab_close."},
+                            "code": {"type": "string", "description": "JavaScript expression or statements for exec, evaluated in the page. The return value must be JSON-serializable."},
+                            "method": {"type": "string", "description": "CDP method for cdp, for example DOM.getDocument or Runtime.getProperties. Network, cookie, storage and navigation methods are blocked."},
+                            "params": {"type": "object", "description": "CDP parameters for cdp."},
+                            "operation": {"type": "string", "enum": ["list", "once", "clear", "fill", "delete"], "description": "Dialog operation for dialog (list/once/clear) or credential operation for vault (list/fill/delete)."},
+                            "accept": {"type": "boolean", "description": "For dialog once: accept the next dialog instead of dismissing it."},
+                            "prompt_text": {"type": "string", "description": "Text for a prompt dialog accepted by a one-shot handler."},
+                            "site": {"type": "string", "description": "Site hostname or URL for vault fill/delete, for example example.com."},
+                            "username_selector": {"type": "string", "description": "Optional CSS selector overriding the saved username field."},
+                            "password_selector": {"type": "string", "description": "Optional CSS selector overriding the saved password field."},
                             "wait_ms": {"type": "integer", "description": "Extra wait after open, 0-10000 ms."}
                         },
                         "required": ["action"],
@@ -669,6 +907,7 @@ impl ToolRegistry {
         let result = match name {
             "shell" => self.shell(arguments, context).await,
             "process" => self.process(arguments, context).await,
+            "execute_code" => self.execute_code(arguments, context).await,
             "read_file" => self.read_file(arguments, context).await,
             "write_file" => self.write_file(arguments, context).await,
             "patch" => self.patch(arguments, context).await,
@@ -678,6 +917,10 @@ impl ToolRegistry {
             "list_dir" => self.list_dir(arguments, context).await,
             "send_file" => self.send_file(arguments, context).await,
             "view_image" => self.view_image(arguments, context).await,
+            "vision_analyze" => self.vision_analyze(arguments, context).await,
+            "image_generate" => self.image_generate(arguments, context).await,
+            "video_analyze" => self.video_analyze(arguments, context).await,
+            "video_generate" => self.video_generate(arguments, context).await,
             "session_search" => self.session_search(arguments, context).await,
             "grep" => self.grep(arguments, context).await,
             "glob" => self.glob(arguments, context).await,
@@ -686,6 +929,8 @@ impl ToolRegistry {
             "skills_list" => self.skills_list(context).await,
             "skill_view" => self.skill_view(arguments, context).await,
             "skill_manage" => self.skill_manage(arguments, context).await,
+            "manage_connections" => self.manage_connections(arguments, context).await,
+            "manage_catalog" => self.manage_catalog(arguments, context).await,
             "cronjob" => self.cronjob(arguments, context).await,
             "subagent" => self.subagent(arguments, context).await,
             "subagent_status" => self.subagent_status(arguments, context).await,
@@ -700,8 +945,13 @@ impl ToolRegistry {
             // of executing nested calls without approval.
             "tool_call" => Err("tool_call must contain a valid calls list of MCP tools".into()),
             // ask_user is resolved by the runtime when the answer arrives; it
-            // must never fall through to direct execution.
-            "ask_user" => Err("ask_user must be resolved through the approval flow".into()),
+            // must never fall through to direct execution. Malformed calls
+            // reach this arm and get a useful validation error instead of an
+            // unanswerable approval request.
+            "ask_user" => Err(match super::clarification::normalize(arguments) {
+                Err(error) => format!("invalid ask_user call: {error}"),
+                Ok(_) => "ask_user must be resolved through the approval flow".into(),
+            }),
             "browser" => self.browser(arguments, context).await,
             other => Err(format!("unknown tool: {other}")),
         };
@@ -881,6 +1131,9 @@ impl ToolRegistry {
         if session.is_empty() {
             return Err("browser requires an active conversation".into());
         }
+        if action == "vault" {
+            return self.browser_vault(arguments, context, session).await;
+        }
         let mut payload = json!({"action": action, "session": session});
         match action {
             "open" => {
@@ -1048,10 +1301,77 @@ impl ToolRegistry {
                 }
                 payload["index"] = json!(index);
             }
+            "exec" => {
+                let code = arguments
+                    .get("code")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .ok_or("code is required")?;
+                if code.chars().count() > MAX_EXEC_CODE_CHARS {
+                    return Err(format!(
+                        "code is too long (max {MAX_EXEC_CODE_CHARS} chars)"
+                    ));
+                }
+                payload["code"] = json!(code);
+            }
+            "cdp" => {
+                let method = arguments
+                    .get("method")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .ok_or("method is required")?;
+                if !BROWSER_CDP_METHODS.contains(&method) {
+                    return Err(format!("CDP method is not allowed: {method}"));
+                }
+                let params = match arguments.get("params") {
+                    Some(value) if value.is_object() => value.clone(),
+                    None => json!({}),
+                    _ => return Err("params must be an object".into()),
+                };
+                if params.to_string().len() > MAX_CDP_PARAMS_CHARS {
+                    return Err("params are too large".into());
+                }
+                payload["method"] = json!(method);
+                payload["params"] = params;
+            }
+            "dialog" => {
+                let operation = arguments
+                    .get("operation")
+                    .and_then(Value::as_str)
+                    .unwrap_or("list");
+                if !["list", "once", "clear"].contains(&operation) {
+                    return Err("dialog operation must be list, once or clear".into());
+                }
+                payload["operation"] = json!(operation);
+                if operation == "once" {
+                    payload["accept"] = json!(
+                        arguments
+                            .get("accept")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false)
+                    );
+                    if let Some(text) = arguments.get("prompt_text").and_then(Value::as_str) {
+                        if text.chars().count() > 4_000 {
+                            return Err("prompt_text is too long".into());
+                        }
+                        payload["prompt_text"] = json!(text);
+                    }
+                }
+                if operation == "list" {
+                    let limit = arguments
+                        .get("limit")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(20)
+                        .clamp(1, 100);
+                    payload["limit"] = json!(limit);
+                }
+            }
             "close" => {}
             _ => {
                 return Err(
-                    "action must be open, back, forward, snapshot, click, type, press, scroll, console, get_images, screenshot, download, tabs, tab_new, tab_switch, tab_close or close".into(),
+                    "action must be open, back, forward, snapshot, click, type, press, scroll, console, get_images, screenshot, download, tabs, tab_new, tab_switch, tab_close, exec, cdp, dialog, vault or close".into(),
                 );
             }
         }
@@ -1098,6 +1418,99 @@ impl ToolRegistry {
             return Ok(json!({"file": file, "bytes": data.len()}));
         }
         Ok(result)
+    }
+
+    /// Browser credential operations. Passwords are decrypted only for the
+    /// duration of a fill action and are never returned to the model.
+    async fn browser_vault(
+        &self,
+        arguments: &Value,
+        context: &ToolCallContext,
+        session: &str,
+    ) -> Result<Value, String> {
+        let secrets = SecretStore::new(
+            self.context.db.clone(),
+            self.context.config.secrets_key.as_deref(),
+            self.context.config.secrets_key_previous.as_deref(),
+        );
+        if !secrets.enabled() {
+            return Err("browser vault is disabled; set SECRETS_KEY".into());
+        }
+        let operation = arguments
+            .get("operation")
+            .and_then(Value::as_str)
+            .unwrap_or("list");
+        match operation {
+            "list" => {
+                let credentials = browser_credentials::list(&secrets, &context.user_id).await?;
+                Ok(json!({"credentials": credentials}))
+            }
+            "delete" => {
+                let site = arguments
+                    .get("site")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .ok_or("site is required for vault delete")?;
+                let deleted = browser_credentials::delete(&secrets, &context.user_id, site).await?;
+                Ok(json!({"site": browser_credentials::normalize_site(site)?, "deleted": deleted}))
+            }
+            "fill" => {
+                let site = arguments
+                    .get("site")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .ok_or("site is required for vault fill")?;
+                let Some(credential) =
+                    browser_credentials::get(&secrets, &context.user_id, site).await?
+                else {
+                    return Err(format!(
+                        "no saved browser credential for {}",
+                        browser_credentials::normalize_site(site)?
+                    ));
+                };
+                let mut payload = json!({
+                    "action": "vault_fill",
+                    "session": session,
+                    "site": credential.site,
+                    "username": credential.username,
+                    "password": credential.password,
+                    "submit": arguments.get("submit").and_then(Value::as_bool).unwrap_or(false),
+                });
+                if let Some(scheme) = credential.scheme.as_deref() {
+                    payload["scheme"] = json!(scheme);
+                }
+                if let Some(port) = credential.port {
+                    payload["port"] = json!(port);
+                }
+                let username_selector = arguments
+                    .get("username_selector")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_string)
+                    .or(credential.username_selector);
+                let password_selector = arguments
+                    .get("password_selector")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_string)
+                    .or(credential.password_selector);
+                if let Some(selector) = username_selector {
+                    payload["username_selector"] = json!(selector);
+                }
+                if let Some(selector) = password_selector {
+                    payload["password_selector"] = json!(selector);
+                }
+                self.context.executor.browser(payload).await
+            }
+            "save" => Err(
+                "save browser credentials through PUT /v1/browser/credentials so the password never enters the conversation".into(),
+            ),
+            other => Err(format!("unknown vault operation: {other}")),
+        }
     }
 
     async fn store_file(
@@ -1267,6 +1680,164 @@ impl ToolRegistry {
                     .await
             }
             other => Err(format!("unknown process action: {other}")),
+        }
+    }
+
+    async fn execute_code(
+        &self,
+        arguments: &Value,
+        context: &ToolCallContext,
+    ) -> Result<Value, String> {
+        let code = arguments
+            .get("code")
+            .and_then(Value::as_str)
+            .ok_or("code is required")?;
+        if code.trim().is_empty() {
+            return Err("code is required".into());
+        }
+        if code.chars().count() > MAX_EXECUTE_CODE_CHARS {
+            return Err(format!(
+                "code is too large (max {MAX_EXECUTE_CODE_CHARS} chars)"
+            ));
+        }
+        let language = arguments
+            .get("language")
+            .and_then(Value::as_str)
+            .unwrap_or("python");
+        if language != "python" && language != "python3" {
+            return Err("only Python executes are supported".into());
+        }
+        // Hardline commands are refused even when approvals are disabled. The
+        // script itself can call os.system(), so apply the same literal screen
+        // to the code before running it (defense in depth; obfuscated variants
+        // still rely on the executor sandbox).
+        if let Some(reason) =
+            crate::agent::policy::hardline_violation("shell", &json!({"command": code}))
+        {
+            return Err(format!("code is refused by hardline policy: {reason}"));
+        }
+        let timeout_seconds = arguments
+            .get("timeout_seconds")
+            .and_then(Value::as_u64)
+            .unwrap_or(60)
+            .clamp(1, 300);
+        let token = format!("exec-{}", uuid::Uuid::new_v4().simple());
+        let bridge = ExecuteCodeBridge {
+            registry: self.clone(),
+            context: context.clone(),
+            token: token.clone(),
+            calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            edited: Arc::new(std::sync::Mutex::new(Vec::new())),
+        };
+        let app = axum::Router::new()
+            .route("/call", axum::routing::post(execute_code_bridge))
+            .layer(axum::extract::DefaultBodyLimit::max(2 * 1024 * 1024))
+            .with_state(bridge.clone());
+        // The executor may run in a separate container. Loopback is the safe
+        // default; an operator-set hostname makes the ephemeral bridge
+        // reachable on the container network (still token-authenticated).
+        let bridge_host = self
+            .context
+            .config
+            .execute_code_bridge_host
+            .trim()
+            .to_ascii_lowercase();
+        if bridge_host.is_empty()
+            || bridge_host.len() > 253
+            || !bridge_host
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_'))
+        {
+            return Err("EXECUTE_CODE_BRIDGE_HOST must be a hostname or IPv4 address".into());
+        }
+        let loopback = matches!(bridge_host.as_str(), "127.0.0.1" | "localhost");
+        let listen_host = if loopback { "127.0.0.1" } else { "0.0.0.0" };
+        let listener = tokio::net::TcpListener::bind((listen_host, 0))
+            .await
+            .map_err(|error| format!("failed to start execute_code bridge: {error}"))?;
+        let address = listener
+            .local_addr()
+            .map_err(|error| format!("failed to read bridge address: {error}"))?;
+        let bridge_url_host = if loopback {
+            "127.0.0.1"
+        } else {
+            bridge_host.as_str()
+        };
+        let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app)
+                .with_graceful_shutdown(async {
+                    let _ = shutdown_rx.await;
+                })
+                .await;
+        });
+        let script = format!("{PYTHON_TOOL_PRELUDE}\n{code}");
+        let result = self
+            .context
+            .executor
+            .execute_code(
+                &context.executor_scope(),
+                &script,
+                timeout_seconds,
+                &format!("http://{bridge_url_host}:{}", address.port()),
+                &token,
+            )
+            .await;
+        let _ = shutdown_tx.send(());
+        let _ = server.await;
+        let value = result?;
+        let text = |key: &str, limit: usize| {
+            value
+                .get(key)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .chars()
+                .take(limit)
+                .collect::<String>()
+        };
+        let edited_paths = bridge
+            .edited
+            .lock()
+            .map(|edited| edited.clone())
+            .unwrap_or_default();
+        Ok(json!({
+            "stdout": text("stdout", MAX_EXECUTE_CODE_STDOUT_CHARS),
+            "stderr": text("stderr", MAX_EXECUTE_CODE_STDERR_CHARS),
+            "exit_code": value.get("exit_code").cloned().unwrap_or(Value::Null),
+            "timed_out": value.get("timed_out").and_then(Value::as_bool).unwrap_or(false),
+            "truncated": value.get("truncated").and_then(Value::as_bool).unwrap_or(false),
+            "tool_calls": bridge.calls.load(std::sync::atomic::Ordering::SeqCst),
+            "edited_paths": edited_paths,
+            "timeout_seconds": timeout_seconds,
+        }))
+    }
+
+    /// Dispatch used by the `execute_code` bridge. Keeping this match separate
+    /// from [`Self::execute_in_context`] both enforces the allowlist and stops
+    /// the async type from recursively containing `execute_code` itself.
+    async fn execute_bridge_tool(
+        &self,
+        name: &str,
+        arguments: &Value,
+        context: &ToolCallContext,
+    ) -> String {
+        let result = match name {
+            "shell" => self.shell(arguments, context).await,
+            "read_file" => self.read_file(arguments, context).await,
+            "write_file" => self.write_file(arguments, context).await,
+            "patch" => self.patch(arguments, context).await,
+            "list_dir" => self.list_dir(arguments, context).await,
+            "grep" => self.grep(arguments, context).await,
+            "glob" => self.glob(arguments, context).await,
+            "web_search" => self.web_search(arguments).await,
+            "web_extract" => self.web_extract(arguments).await,
+            "session_search" => self.session_search(arguments, context).await,
+            "view_image" => self.view_image(arguments, context).await,
+            other => Err(format!("tool '{other}' is not available to execute_code")),
+        };
+        match result {
+            Ok(value) => value.to_string(),
+            Err(error) => json!({"error": error}).to_string(),
         }
     }
 
@@ -1667,6 +2238,754 @@ impl ToolRegistry {
         }))
     }
 
+    /// Resolve the provider/model a bot uses for auxiliary multimodal calls.
+    async fn tool_model(&self, context: &ToolCallContext) -> (String, String) {
+        let mut provider = self.context.config.model_provider.clone();
+        let mut model: Option<String> = None;
+        if let Ok(Some(raw)) = sqlx::query_scalar::<_, String>(
+            "SELECT settings_json FROM bots WHERE id = ? AND user_id = ?",
+        )
+        .bind(&context.bot_id)
+        .bind(&context.user_id)
+        .fetch_optional(&self.context.db)
+        .await
+        {
+            if let Ok(Value::Object(settings)) = serde_json::from_str::<Value>(&raw) {
+                if let Some(value) = settings.get("model_provider").and_then(Value::as_str) {
+                    provider = value.to_string();
+                }
+                model = settings
+                    .get("model")
+                    .and_then(Value::as_str)
+                    .filter(|value| *value != "mock-1")
+                    .map(str::to_string);
+            }
+        }
+        if let Ok(settings) =
+            crate::services::settings::raw_user_settings(&self.context.db, &context.user_id).await
+        {
+            if model.is_none() {
+                model = settings
+                    .get("model")
+                    .filter(|value| value.as_str() != "mock-1")
+                    .cloned();
+            }
+            if let Some(value) = settings.get("model_provider") {
+                if provider == self.context.config.model_provider {
+                    provider = value.clone();
+                }
+            }
+        }
+        let providers = ProviderRouter::new(&self.context.config);
+        let model = model
+            .or_else(|| providers.default_model(&provider))
+            .unwrap_or_else(|| "mock-1".into());
+        (provider, model)
+    }
+
+    fn sniff_image_mime(data: &[u8]) -> Option<&'static str> {
+        if data.starts_with(b"\x89PNG\r\n\x1a\n") {
+            Some("image/png")
+        } else if data.starts_with(&[0xff, 0xd8, 0xff]) {
+            Some("image/jpeg")
+        } else if data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a") {
+            Some("image/gif")
+        } else if data.len() > 12 && &data[0..4] == b"RIFF" && &data[8..12] == b"WEBP" {
+            Some("image/webp")
+        } else {
+            None
+        }
+    }
+
+    async fn fetch_media(
+        &self,
+        url: &str,
+        max_bytes: usize,
+        allow_video: bool,
+    ) -> Result<(String, Vec<u8>), String> {
+        let parsed = reqwest::Url::parse(url).map_err(|error| format!("invalid URL: {error}"))?;
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(120))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|error| error.to_string())?;
+        // Follow redirects manually so every hop passes the SSRF/blocklist
+        // check. The default reqwest policy would validate only the first URL.
+        let mut current_url = parsed;
+        let mut response = None;
+        for _ in 0..=5 {
+            ensure_public_url(
+                &current_url,
+                self.context.config.allow_private_urls,
+                &self.context.config.web_blocklist,
+            )
+            .await?;
+            let current = client
+                .get(current_url.clone())
+                .send()
+                .await
+                .map_err(|error| format!("download failed: {error}"))?;
+            if current.status().is_redirection() {
+                let location = current
+                    .headers()
+                    .get(reqwest::header::LOCATION)
+                    .and_then(|value| value.to_str().ok())
+                    .ok_or("download redirect without location")?;
+                current_url = current_url
+                    .join(location)
+                    .map_err(|error| format!("invalid redirect: {error}"))?;
+                continue;
+            }
+            response = Some(current);
+            break;
+        }
+        let response = response.ok_or("download failed: too many redirects")?;
+        if !response.status().is_success() {
+            return Err(format!("download failed: HTTP {}", response.status()));
+        }
+        if let Some(length) = response.content_length() {
+            if length as usize > max_bytes {
+                return Err(format!("media is larger than {} bytes", max_bytes));
+            }
+        }
+        let content_type = response
+            .headers()
+            .get("content-type")
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default()
+            .split(';')
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        let data = response
+            .bytes()
+            .await
+            .map_err(|error| format!("download failed: {error}"))?
+            .to_vec();
+        if data.len() > max_bytes {
+            return Err(format!("media is larger than {} bytes", max_bytes));
+        }
+        let mime = if IMAGE_MIMES.contains(&content_type.as_str()) {
+            content_type
+        } else if let Some(sniffed) = Self::sniff_image_mime(&data) {
+            sniffed.to_string()
+        } else if allow_video
+            && (content_type.starts_with("video/") || content_type == "application/octet-stream")
+        {
+            content_type
+        } else {
+            return Err(format!("unsupported media type: {content_type}"));
+        };
+        Ok((mime, data))
+    }
+
+    /// Load an image from file_id, workspace path or public URL.
+    async fn vision_image(
+        &self,
+        arguments: &Value,
+        context: &ToolCallContext,
+    ) -> Result<(ImageInput, String), String> {
+        let raw = |key: &str| {
+            arguments
+                .get(key)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+        };
+        let file_id = raw("file_id");
+        let path = raw("path").or_else(|| raw("image_path"));
+        let url = raw("image_url");
+        let sources = [file_id.is_some(), path.is_some(), url.is_some()]
+            .into_iter()
+            .filter(|value| *value)
+            .count();
+        if sources != 1 {
+            return Err("provide exactly one of path, file_id or image_url".into());
+        }
+        if let Some(file_id) = file_id {
+            let row: Option<(String, String, String, i64)> = sqlx::query_as(
+                "SELECT name, mime, path, size FROM files WHERE id = ? AND user_id = ?",
+            )
+            .bind(file_id)
+            .bind(&context.user_id)
+            .fetch_optional(&self.context.db)
+            .await
+            .map_err(|error| error.to_string())?;
+            let Some((name, mime, stored_path, size)) = row else {
+                return Err("file not found".into());
+            };
+            if !IMAGE_MIMES.contains(&mime.as_str()) {
+                return Err(format!("unsupported image type: {mime}"));
+            }
+            if size > MAX_VIEW_IMAGE_BYTES as i64 {
+                return Err("image is larger than 5MB".into());
+            }
+            let data = tokio::fs::read(&stored_path)
+                .await
+                .map_err(|error| format!("read image: {error}"))?;
+            return Ok((
+                ImageInput {
+                    mime,
+                    data_base64: STANDARD.encode(&data),
+                },
+                name,
+            ));
+        }
+        if let Some(path) = path {
+            let image = self
+                .context
+                .executor
+                .read_image(&context.executor_scope(), path)
+                .await?;
+            let mime = image
+                .get("mime")
+                .and_then(Value::as_str)
+                .ok_or("executor did not return an image mime type")?
+                .to_string();
+            if !IMAGE_MIMES.contains(&mime.as_str()) {
+                return Err(format!("unsupported image type: {mime}"));
+            }
+            let encoded = image
+                .get("data_base64")
+                .and_then(Value::as_str)
+                .ok_or("executor did not return image data")?;
+            let data = STANDARD
+                .decode(encoded)
+                .map_err(|error| format!("invalid image data: {error}"))?;
+            if data.len() > MAX_VIEW_IMAGE_BYTES {
+                return Err("image is larger than 5MB".into());
+            }
+            let name = std::path::Path::new(path)
+                .file_name()
+                .and_then(|value| value.to_str())
+                .unwrap_or("image")
+                .to_string();
+            return Ok((image_input(mime, data), name));
+        }
+        let url = url.unwrap_or_default();
+        let (mime, data) = self.fetch_media(url, MAX_VIEW_IMAGE_BYTES, false).await?;
+        let name = url
+            .rsplit('/')
+            .find(|segment| !segment.is_empty())
+            .unwrap_or("remote-image")
+            .split('?')
+            .next()
+            .unwrap_or("remote-image")
+            .to_string();
+        Ok((image_input(mime, data), name))
+    }
+
+    async fn analyze_image(
+        &self,
+        context: &ToolCallContext,
+        image: ImageInput,
+        prompt: &str,
+    ) -> Result<String, String> {
+        let (provider_name, model) = self.tool_model(context).await;
+        let providers = ProviderRouter::new(&self.context.config);
+        if !providers.is_available(&provider_name) {
+            return Err(format!(
+                "vision provider '{provider_name}' is not configured"
+            ));
+        }
+        let provider = providers.get(&provider_name);
+        let message = Message {
+            images: vec![image],
+            ..Message::user(prompt)
+        };
+        let (tx, mut rx) = mpsc::channel::<ProviderEvent>(32);
+        let model_for_task = model.clone();
+        let task = tokio::spawn(async move {
+            provider
+                .stream(vec![message], vec![], &model_for_task, tx)
+                .await
+        });
+        let mut text = String::new();
+        let deadline = tokio::time::sleep(Duration::from_secs(120));
+        tokio::pin!(deadline);
+        loop {
+            tokio::select! {
+                _ = &mut deadline => {
+                    task.abort();
+                    return Err("vision request timed out".into());
+                }
+                event = rx.recv() => {
+                    match event {
+                        Some(ProviderEvent::Text(delta)) => text.push_str(&delta),
+                        Some(ProviderEvent::Done) | None => break,
+                        _ => {}
+                    }
+                }
+            }
+        }
+        let _ = task.await;
+        let text = text.trim().to_string();
+        if text.is_empty() {
+            return Err("vision model returned an empty response".into());
+        }
+        Ok(text.chars().take(20_000).collect())
+    }
+
+    async fn vision_analyze(
+        &self,
+        arguments: &Value,
+        context: &ToolCallContext,
+    ) -> Result<Value, String> {
+        let (image, name) = self.vision_image(arguments, context).await?;
+        let prompt = arguments
+            .get("prompt")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or("Describe this image in detail. Transcribe visible text, explain charts and note anything unusual.")
+            .chars()
+            .take(4_000)
+            .collect::<String>();
+        let (provider, model) = self.tool_model(context).await;
+        let analysis = self.analyze_image(context, image, &prompt).await?;
+        Ok(json!({
+            "analysis": analysis,
+            "image": name,
+            "provider": provider,
+            "model": model,
+        }))
+    }
+
+    async fn image_generate(
+        &self,
+        arguments: &Value,
+        context: &ToolCallContext,
+    ) -> Result<Value, String> {
+        let prompt = arguments
+            .get("prompt")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or("prompt is required")?;
+        if prompt.chars().count() > 4_000 {
+            return Err("prompt is too large (max 4000 chars)".into());
+        }
+        let size = arguments
+            .get("size")
+            .and_then(Value::as_str)
+            .filter(|value| ["auto", "1024x1024", "1536x1024", "1024x1536"].contains(value))
+            .unwrap_or("1024x1024");
+        let image_url = arguments.get("image_url").and_then(Value::as_str);
+        let references: Vec<String> = arguments
+            .get("reference_image_urls")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .take(4)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if image_url.is_some() && !references.is_empty() {
+            return Err("use image_url or reference_image_urls, not both".into());
+        }
+        let keys = self.context.config.openai_keys();
+        if keys.is_empty() {
+            return Err(
+                "image_generate requires OPENAI_API_KEY (or an OpenAI-compatible image endpoint)"
+                    .into(),
+            );
+        }
+        let endpoint = if image_url.is_some() || !references.is_empty() {
+            format!(
+                "{}/images/edits",
+                self.context.config.openai_base_url.trim_end_matches('/')
+            )
+        } else {
+            format!(
+                "{}/images/generations",
+                self.context.config.openai_base_url.trim_end_matches('/')
+            )
+        };
+        let mut uploads: Vec<(String, Vec<u8>)> = Vec::new();
+        if let Some(url) = image_url {
+            uploads.push(self.fetch_media(url, 10 * 1024 * 1024, false).await?);
+        }
+        for url in &references {
+            uploads.push(self.fetch_media(url, 10 * 1024 * 1024, false).await?);
+        }
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(180))
+            .build()
+            .map_err(|error| error.to_string())?;
+        let model = self.context.config.openai_image_model.clone();
+        let mut last_error = String::new();
+        let mut payload: Option<Value> = None;
+        for key in ApiKeyRing::new(keys).order() {
+            let request = if uploads.is_empty() {
+                client.post(&endpoint).bearer_auth(&key).json(&json!({
+                    "model": model,
+                    "prompt": prompt,
+                    "n": 1,
+                    "size": size,
+                }))
+            } else {
+                let mut form = reqwest::multipart::Form::new()
+                    .text("model", model.clone())
+                    .text("prompt", prompt.to_string())
+                    .text("n", "1");
+                if size != "auto" {
+                    form = form.text("size", size.to_string());
+                }
+                for (index, (mime, data)) in uploads.iter().enumerate() {
+                    let extension = mime.rsplit('/').next().unwrap_or("png");
+                    let part = reqwest::multipart::Part::bytes(data.clone())
+                        .file_name(format!("image-{index}.{extension}"))
+                        .mime_str(mime)
+                        .map_err(|error| error.to_string())?;
+                    form = if index == 0 {
+                        form.part("image", part)
+                    } else {
+                        form.part("image[]", part)
+                    };
+                }
+                client.post(&endpoint).bearer_auth(&key).multipart(form)
+            };
+            let response = request.send().await.map_err(|error| error.to_string())?;
+            let status = response.status();
+            let body: Value = response
+                .json()
+                .await
+                .unwrap_or_else(|_| json!({"error": {"message": "invalid image response"}}));
+            if status.is_success() {
+                payload = Some(body);
+                break;
+            }
+            last_error = format!("image API returned {status}: {body}");
+            if !should_rotate_key(status) {
+                break;
+            }
+        }
+        let payload = payload.ok_or(last_error)?;
+        let item = payload
+            .get("data")
+            .and_then(Value::as_array)
+            .and_then(|items| items.first())
+            .ok_or("image API returned no data")?;
+        let (mime, data) = if let Some(encoded) = item.get("b64_json").and_then(Value::as_str) {
+            let data = STANDARD
+                .decode(encoded)
+                .map_err(|error| format!("invalid image data: {error}"))?;
+            ("image/png".to_string(), data)
+        } else if let Some(url) = item.get("url").and_then(Value::as_str) {
+            self.fetch_media(url, 10 * 1024 * 1024, false).await?
+        } else {
+            return Err("image API returned neither b64_json nor url".into());
+        };
+        let name = format!("generated-{}.png", uuid::Uuid::new_v4().simple());
+        let file = self.store_file(context, &name, &mime, &data).await?;
+        Ok(json!({
+            "file": file,
+            "prompt": prompt,
+            "model": model,
+            "revised_prompt": item.get("revised_prompt").cloned().unwrap_or(Value::Null),
+        }))
+    }
+
+    fn shell_quote(value: &str) -> String {
+        format!("'{}'", value.replace('\'', "'\\''"))
+    }
+
+    /// Remove temporary media paths even when a later ffmpeg/vision step
+    /// fails, so a rejected download cannot accumulate in the workspace.
+    async fn cleanup_media(&self, scope: &str, paths: &[String]) {
+        if paths.is_empty() {
+            return;
+        }
+        let quoted = paths
+            .iter()
+            .map(|path| Self::shell_quote(path))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let _ = self
+            .context
+            .executor
+            .exec(scope, &format!("rm -rf -- {quoted}"), None, 30)
+            .await;
+    }
+
+    async fn video_analyze(
+        &self,
+        arguments: &Value,
+        context: &ToolCallContext,
+    ) -> Result<Value, String> {
+        let path = arguments
+            .get("path")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        let url = arguments
+            .get("url")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        if path.is_some() == url.is_some() {
+            return Err("provide exactly one of path or url".into());
+        }
+        let max_frames = arguments
+            .get("max_frames")
+            .and_then(Value::as_u64)
+            .unwrap_or(6)
+            .clamp(1, 8) as usize;
+        let prompt = arguments
+            .get("prompt")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or("Describe what is happening, including people, objects, text, scene changes and any notable events.")
+            .chars()
+            .take(4_000)
+            .collect::<String>();
+        let scope = context.executor_scope();
+        let mut cleanup: Vec<String> = Vec::new();
+        let video_path = if let Some(path) = path {
+            path.to_string()
+        } else {
+            let (mime, data) = self
+                .fetch_media(url.unwrap_or_default(), 64 * 1024 * 1024, true)
+                .await?;
+            let extension = match mime.as_str() {
+                "video/webm" => "webm",
+                "video/quicktime" => "mov",
+                "video/x-matroska" => "mkv",
+                _ => "mp4",
+            };
+            let name = format!(".wency-media/{}.{extension}", uuid::Uuid::new_v4().simple());
+            self.context
+                .executor
+                .write_base64(&scope, &name, &STANDARD.encode(&data))
+                .await?;
+            cleanup.push(name.clone());
+            name
+        };
+        // Canonicalize through the executor guard before handing the path to
+        // ffmpeg. Shell quoting alone does not stop `../`, symlinks to another
+        // tenant, or an `http://` input that ffmpeg would treat as a URL.
+        let video_path = match self
+            .context
+            .executor
+            .resolve_path(&scope, &video_path, true)
+            .await
+        {
+            Ok(path) => path,
+            Err(error) => {
+                self.cleanup_media(&scope, &cleanup).await;
+                return Err(error);
+            }
+        };
+        let probe = self
+            .context
+            .executor
+            .exec(
+                &scope,
+                &format!(
+                    "ffprobe -protocol_whitelist file -v error -show_entries format=duration,size -of json -- {}",
+                    Self::shell_quote(&video_path)
+                ),
+                None,
+                60,
+            )
+            .await
+            .map_err(|error| format!("ffprobe failed: {error}"))?;
+        if probe.get("exit_code").and_then(Value::as_i64) != Some(0) {
+            self.cleanup_media(&scope, &cleanup).await;
+            return Err(format!(
+                "ffprobe failed: {}",
+                probe
+                    .get("stderr")
+                    .and_then(Value::as_str)
+                    .unwrap_or("unknown error")
+            ));
+        }
+        let metadata: Value = probe
+            .get("stdout")
+            .and_then(Value::as_str)
+            .and_then(|value| serde_json::from_str(value).ok())
+            .unwrap_or_else(|| json!({}));
+        let duration: f64 = metadata
+            .get("format")
+            .and_then(|format| format.get("duration"))
+            .and_then(Value::as_str)
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(0.0);
+        let directory = format!(".wency-frames/{}", uuid::Uuid::new_v4().simple());
+        let fps = if duration > 0.0 {
+            (max_frames as f64 / duration).clamp(0.05, 1.0)
+        } else {
+            0.5
+        };
+        let command = format!(
+            "mkdir -p {dir} && ffmpeg -protocol_whitelist file -v error -y -i {video} -vf {filter} -frames:v {frames} {dir}/frame-%02d.jpg",
+            dir = Self::shell_quote(&directory),
+            video = Self::shell_quote(&video_path),
+            filter = Self::shell_quote(&format!("fps={fps:.4}")),
+            frames = max_frames,
+        );
+        let extracted = self
+            .context
+            .executor
+            .exec(&scope, &command, None, 180)
+            .await
+            .map_err(|error| format!("ffmpeg failed: {error}"))?;
+        cleanup.push(directory.clone());
+        if extracted.get("exit_code").and_then(Value::as_i64) != Some(0) {
+            self.cleanup_media(&scope, &cleanup).await;
+            return Err(format!(
+                "ffmpeg failed: {}",
+                extracted
+                    .get("stderr")
+                    .and_then(Value::as_str)
+                    .unwrap_or("unknown error")
+            ));
+        }
+        let frames = match self
+            .context
+            .executor
+            .glob(&scope, &format!("{directory}/*.jpg"), ".", 20)
+            .await
+        {
+            Ok(frames) => frames,
+            Err(error) => {
+                self.cleanup_media(&scope, &cleanup).await;
+                return Err(error);
+            }
+        };
+        let mut paths: Vec<String> = frames
+            .get("matches")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        paths.sort();
+        paths.truncate(max_frames);
+        let mut analyses = Vec::new();
+        for (index, frame) in paths.iter().enumerate() {
+            let image = self
+                .context
+                .executor
+                .read_image(&scope, frame)
+                .await
+                .ok()
+                .and_then(|value| {
+                    let mime = value.get("mime").and_then(Value::as_str)?.to_string();
+                    let encoded = value.get("data_base64").and_then(Value::as_str)?;
+                    let data = STANDARD.decode(encoded).ok()?;
+                    Some(image_input(mime, data))
+                });
+            let Some(image) = image else {
+                continue;
+            };
+            let timestamp = if duration > 0.0 {
+                duration * (index as f64 + 0.5) / paths.len().max(1) as f64
+            } else {
+                0.0
+            };
+            let frame_prompt = format!(
+                "This is frame {} of {} sampled at about {:.1}s from a video. {}",
+                index + 1,
+                paths.len(),
+                timestamp,
+                prompt
+            );
+            if let Ok(analysis) = self.analyze_image(context, image, &frame_prompt).await {
+                analyses.push(json!({
+                    "timestamp_seconds": (timestamp * 10.0).round() / 10.0,
+                    "analysis": analysis,
+                }));
+            }
+        }
+        let _ = self.cleanup_media(&scope, &cleanup).await;
+        Ok(json!({
+            "video": video_path,
+            "duration_seconds": duration,
+            "size_bytes": metadata.get("format").and_then(|format| format.get("size")).cloned().unwrap_or(Value::Null),
+            "frames_analyzed": analyses.len(),
+            "frames": analyses,
+        }))
+    }
+
+    async fn video_generate(
+        &self,
+        arguments: &Value,
+        context: &ToolCallContext,
+    ) -> Result<Value, String> {
+        let prompt = arguments
+            .get("prompt")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or("prompt is required")?;
+        if prompt.chars().count() > 4_000 {
+            return Err("prompt is too large (max 4000 chars)".into());
+        }
+        let Some(endpoint) = self.context.config.video_generation_url.clone() else {
+            return Err(
+                "video_generate is not configured; set VIDEO_GENERATION_URL (and optionally VIDEO_GENERATION_API_KEY)".into(),
+            );
+        };
+        let image_url = arguments.get("image_url").and_then(Value::as_str);
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(300))
+            .build()
+            .map_err(|error| error.to_string())?;
+        let mut request = client.post(&endpoint).json(&json!({
+            "model": self.context.config.video_generation_model,
+            "prompt": prompt,
+            "image_url": image_url,
+        }));
+        if let Some(key) = self.context.config.video_generation_api_key.as_deref() {
+            request = request.bearer_auth(key);
+        }
+        let response = request.send().await.map_err(|error| error.to_string())?;
+        let status = response.status();
+        let payload: Value = response.json().await.map_err(|error| error.to_string())?;
+        if !status.is_success() {
+            return Err(format!("video API returned {status}: {payload}"));
+        }
+        let mime = payload
+            .get("mime")
+            .and_then(Value::as_str)
+            .unwrap_or("video/mp4")
+            .to_string();
+        if !mime.starts_with("video/") {
+            return Err(format!("video API returned unsupported mime: {mime}"));
+        }
+        let data = if let Some(encoded) = payload.get("data_base64").and_then(Value::as_str) {
+            STANDARD
+                .decode(encoded)
+                .map_err(|error| format!("invalid video data: {error}"))?
+        } else if let Some(url) = payload.get("url").and_then(Value::as_str) {
+            self.fetch_media(url, 128 * 1024 * 1024, true).await?.1
+        } else {
+            return Err("video API returned neither url nor data_base64".into());
+        };
+        let extension = match mime.as_str() {
+            "video/webm" => "webm",
+            "video/quicktime" => "mov",
+            _ => "mp4",
+        };
+        let name = format!("generated-{}.{}", uuid::Uuid::new_v4().simple(), extension);
+        let file = self.store_file(context, &name, &mime, &data).await?;
+        Ok(json!({
+            "file": file,
+            "prompt": prompt,
+            "model": self.context.config.video_generation_model,
+        }))
+    }
+
     async fn grep(&self, arguments: &Value, context: &ToolCallContext) -> Result<Value, String> {
         let pattern = arguments
             .get("pattern")
@@ -1983,7 +3302,7 @@ impl ToolRegistry {
             .get("name")
             .and_then(Value::as_str)
             .unwrap_or_default();
-        match action {
+        let result = match action {
             "create" | "update" => {
                 let description = arguments
                     .get("description")
@@ -1995,11 +3314,11 @@ impl ToolRegistry {
                     .unwrap_or("");
                 let pinned = arguments.get("pinned").and_then(Value::as_bool);
                 let skill = skills.upsert(name, description, content, pinned)?;
-                Ok(json!({"name": skill.name, "description": skill.description}))
+                json!({"name": skill.name, "description": skill.description})
             }
             "delete" => {
                 let deleted = skills.delete(name)?;
-                Ok(json!({"deleted": deleted}))
+                json!({"deleted": deleted})
             }
             "write_file" => {
                 let path = arguments
@@ -2011,7 +3330,7 @@ impl ToolRegistry {
                     .and_then(Value::as_str)
                     .ok_or("content is required for write_file")?;
                 skills.write_file(name, path, content)?;
-                Ok(json!({"name": name, "path": path, "written": content.len()}))
+                json!({"name": name, "path": path, "written": content.len()})
             }
             "delete_file" => {
                 let path = arguments
@@ -2019,9 +3338,179 @@ impl ToolRegistry {
                     .and_then(Value::as_str)
                     .ok_or("path is required for delete_file")?;
                 skills.delete_file(name, path)?;
-                Ok(json!({"name": name, "path": path, "deleted": true}))
+                json!({"name": name, "path": path, "deleted": true})
             }
-            _ => Err("action must be create, update, delete, write_file or delete_file".into()),
+            _ => {
+                return Err(
+                    "action must be create, update, delete, write_file or delete_file".into(),
+                );
+            }
+        };
+        hooks::emit_now(
+            &self.context.db,
+            self.context.config.clone(),
+            &self.context.executor,
+            &context.user_id,
+            Some(&context.bot_id),
+            &context.executor_scope(),
+            "on_skill_lifecycle",
+            json!({
+                "action": action,
+                "name": name,
+                "path": arguments.get("path"),
+                "result": result,
+                "turn_id": context.turn_id,
+                "session_id": context.conversation_id,
+            }),
+        )
+        .await;
+        Ok(result)
+    }
+
+    async fn manage_connections(
+        &self,
+        arguments: &Value,
+        context: &ToolCallContext,
+    ) -> Result<Value, String> {
+        let action = arguments
+            .get("action")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if arguments.get("mcp").and_then(Value::as_bool) == Some(false) {
+            return Err("hosted connectors are not available in API mode; pass mcp=true".into());
+        }
+        match action {
+            "status" => {
+                let rows: Vec<(String, String, String, Option<String>, i64)> = sqlx::query_as(
+                    "SELECT id, name, transport, url, enabled FROM mcp_servers WHERE user_id = ? ORDER BY created_at ASC",
+                )
+                .bind(&context.user_id)
+                .fetch_all(&self.context.db)
+                .await
+                .map_err(|error| error.to_string())?;
+                let tools = self.context.mcp.tools(&context.user_id).await;
+                let connections: Vec<Value> = rows
+                    .into_iter()
+                    .map(|(id, name, transport, url, enabled)| {
+                        let count = tools.iter().filter(|tool| tool.server_id == id).count();
+                        json!({
+                            "id": id,
+                            "name": name,
+                            "kind": "mcp",
+                            "transport": transport,
+                            "url": url,
+                            "enabled": enabled != 0,
+                            "tool_count": count,
+                        })
+                    })
+                    .collect();
+                Ok(json!({"connections": connections}))
+            }
+            "enable" => {
+                let target = arguments
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .ok_or("name is required for enable")?;
+                let result = sqlx::query(
+                    "UPDATE mcp_servers SET enabled = 1, updated_at = ? WHERE user_id = ? AND (id = ? OR name = ?)",
+                )
+                .bind(now_iso())
+                .bind(&context.user_id)
+                .bind(target)
+                .bind(target)
+                .execute(&self.context.db)
+                .await
+                .map_err(|error| error.to_string())?;
+                if result.rows_affected() == 0 {
+                    return Err(format!("MCP connection not found: {target}"));
+                }
+                let tools = self
+                    .context
+                    .mcp
+                    .refresh(&context.user_id)
+                    .await
+                    .map_err(|error| error.to_string())?;
+                Ok(json!({"name": target, "enabled": true, "tools": tools.len()}))
+            }
+            other => Err(format!(
+                "unsupported action '{other}'; use status or enable"
+            )),
+        }
+    }
+
+    async fn manage_catalog(
+        &self,
+        arguments: &Value,
+        context: &ToolCallContext,
+    ) -> Result<Value, String> {
+        let action = arguments
+            .get("action")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        match action {
+            "search" => {
+                let query = arguments
+                    .get("query")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .trim()
+                    .to_ascii_lowercase();
+                let kind = arguments
+                    .get("kind")
+                    .and_then(Value::as_str)
+                    .unwrap_or("all");
+                let mut entries = Vec::new();
+                if kind == "all" || kind == "plugin" {
+                    for plugin in crate::services::plugins::infos() {
+                        let name = plugin
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default();
+                        let description = plugin
+                            .get("description")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default();
+                        if query.is_empty()
+                            || name.to_ascii_lowercase().contains(&query)
+                            || description.to_ascii_lowercase().contains(&query)
+                        {
+                            entries.push(json!({
+                                "kind": "plugin",
+                                "id": name,
+                                "title": name,
+                                "description": description,
+                            }));
+                        }
+                    }
+                }
+                if kind == "all" || kind == "skill" {
+                    let skills = SkillStore::new(
+                        self.context.config.skills_dir_for_user(&context.user_id),
+                    )
+                    .list();
+                    for skill in skills {
+                        if query.is_empty()
+                            || skill.name.to_ascii_lowercase().contains(&query)
+                            || skill.description.to_ascii_lowercase().contains(&query)
+                        {
+                            entries.push(json!({
+                                "kind": "skill",
+                                "id": skill.name,
+                                "title": skill.name,
+                                "description": skill.description,
+                            }));
+                        }
+                    }
+                }
+                entries.truncate(50);
+                Ok(json!({"entries": entries, "query": query, "kind": kind}))
+            }
+            "install" => Err(
+                "catalog install is unavailable in API mode. Add a JSON manifest to PLUGINS_DIR and restart, or create a skill with skill_manage.".into(),
+            ),
+            other => Err(format!("unsupported action '{other}'; use search")),
         }
     }
 
@@ -2852,6 +4341,13 @@ fn search_terms(query: &str) -> Vec<String> {
         .collect()
 }
 
+fn image_input(mime: String, data: Vec<u8>) -> ImageInput {
+    ImageInput {
+        mime,
+        data_base64: STANDARD.encode(data),
+    }
+}
+
 /// Every term must match at least one searchable field. Names outweigh
 /// descriptions so `mail` prefers `send_mail` over an unrelated server whose
 /// description happens to mention mail.
@@ -3009,6 +4505,367 @@ fn truncate_process_output(value: &mut Value) {
         }
     }
 }
+
+#[derive(Clone)]
+struct ExecuteCodeBridge {
+    registry: ToolRegistry,
+    context: ToolCallContext,
+    token: String,
+    calls: Arc<std::sync::atomic::AtomicUsize>,
+    /// Paths successfully written by nested `write_file` / `patch` calls.
+    /// Returned with the execute_code result so the runtime can trigger the
+    /// `pre_verify` gate just as it does for direct edits.
+    edited: Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+fn constant_time_eq(left: &str, right: &str) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    left.bytes()
+        .zip(right.bytes())
+        .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+        == 0
+}
+
+/// Local RPC endpoint used by a running `execute_code` script. The server is
+/// bound to loopback for the lifetime of one execution, so a token leak cannot
+/// outlive the call. Only [`EXECUTE_CODE_TOOLS`] are reachable.
+async fn execute_code_bridge(
+    axum::extract::State(bridge): axum::extract::State<ExecuteCodeBridge>,
+    headers: axum::http::HeaderMap,
+    body: axum::body::Bytes,
+) -> (axum::http::StatusCode, axum::Json<Value>) {
+    use axum::http::StatusCode;
+
+    let authorized = headers
+        .get("authorization")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .is_some_and(|value| constant_time_eq(value, &bridge.token));
+    if !authorized {
+        return (
+            StatusCode::UNAUTHORIZED,
+            axum::Json(json!({"error": "unauthorized"})),
+        );
+    }
+    let request: Value = match serde_json::from_slice(&body) {
+        Ok(value) => value,
+        Err(_) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                axum::Json(json!({"error": "invalid JSON"})),
+            );
+        }
+    };
+    let name = request
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim();
+    if !EXECUTE_CODE_TOOLS.contains(&name) {
+        return (
+            StatusCode::FORBIDDEN,
+            axum::Json(json!({"error": format!("tool '{name}' is not available to execute_code")})),
+        );
+    }
+    let arguments = request
+        .get("arguments")
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    if !arguments.is_object() {
+        return (
+            StatusCode::BAD_REQUEST,
+            axum::Json(json!({"error": "arguments must be an object"})),
+        );
+    }
+    if arguments.to_string().chars().count() > MAX_EXECUTE_CODE_TOOL_ARGS_CHARS {
+        return (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            axum::Json(json!({"error": "arguments are too large"})),
+        );
+    }
+    let mut arguments = arguments;
+    // The top-level allowlist only contains execute_code, so nested calls must
+    // be checked against the Bot's own tool allow/deny lists as well.
+    let (allowed, disabled) = match super::runtime::tool_permissions(
+        &bridge.registry.context.db,
+        &bridge.context.user_id,
+        &bridge.context.bot_id,
+    )
+    .await
+    {
+        Ok(permissions) => permissions,
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                axum::Json(json!({"error": "failed to check tool permissions"})),
+            );
+        }
+    };
+    if !super::runtime::tool_permitted(name, &allowed, &disabled) {
+        return (
+            StatusCode::FORBIDDEN,
+            axum::Json(json!({"error": format!("tool '{name}' is disabled for this bot")})),
+        );
+    }
+    let hook_data = json!({
+        "tool_name": name,
+        "args": arguments,
+        "turn_id": bridge.context.turn_id,
+        "session_id": bridge.context.conversation_id,
+        "source": "execute_code",
+    });
+    let pre = hooks::pre_tool_call(
+        &bridge.registry.context.db,
+        bridge.registry.context.config.clone(),
+        &bridge.registry.context.executor,
+        &bridge.context.user_id,
+        Some(&bridge.context.bot_id),
+        &bridge.context.executor_scope(),
+        hook_data,
+    )
+    .await;
+    if let Some(message) = pre.block {
+        return (
+            StatusCode::OK,
+            axum::Json(json!({
+                "result": {"error": "blocked by pre_tool_call hook", "message": message}
+            })),
+        );
+    }
+    arguments = pre.args;
+    if !arguments.is_object()
+        || arguments.to_string().chars().count() > MAX_EXECUTE_CODE_TOOL_ARGS_CHARS
+    {
+        return (
+            StatusCode::BAD_REQUEST,
+            axum::Json(json!({"error": "hook produced invalid arguments"})),
+        );
+    }
+    let count = bridge
+        .calls
+        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    if count >= MAX_EXECUTE_CODE_TOOL_CALLS {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            axum::Json(json!({
+                "error": format!("execute_code is limited to {MAX_EXECUTE_CODE_TOOL_CALLS} tool calls")
+            })),
+        );
+    }
+    if name == "shell" {
+        if let Some(reason) = crate::agent::policy::hardline_violation(name, &arguments) {
+            return (
+                StatusCode::OK,
+                axum::Json(json!({
+                    "result": {"error": "blocked by hardline policy", "reason": reason}
+                })),
+            );
+        }
+        let patterns = crate::services::settings::raw_user_settings(
+            &bridge.registry.context.db,
+            &bridge.context.user_id,
+        )
+        .await
+        .map(|settings| crate::services::settings::deny_commands(&settings))
+        .unwrap_or_default();
+        if let Some(reason) = crate::agent::policy::deny_list_violation(name, &arguments, &patterns)
+        {
+            return (
+                StatusCode::OK,
+                axum::Json(json!({
+                    "result": {"error": "blocked by command denylist", "reason": reason}
+                })),
+            );
+        }
+        // There is no way to pause a running script for a human approval, so
+        // any command that would normally be gated is refused instead of
+        // being silently allowed.
+        let (needs_approval, reason) = crate::agent::policy::requires_approval(
+            name,
+            &arguments,
+            true,
+            "dangerous",
+            false,
+            &[],
+        );
+        if needs_approval {
+            return (
+                StatusCode::OK,
+                axum::Json(json!({
+                    "result": {
+                        "error": "blocked by execute_code command policy",
+                        "reason": reason,
+                        "message": "This command would require approval; call it as a top-level tool instead."
+                    }
+                })),
+            );
+        }
+        if let Some(message) = hooks::pre_command(
+            &bridge.registry.context.db,
+            bridge.registry.context.config.clone(),
+            &bridge.registry.context.executor,
+            &bridge.context.user_id,
+            Some(&bridge.context.bot_id),
+            &bridge.context.executor_scope(),
+            json!({
+                "tool_name": "shell",
+                "args": arguments,
+                "command": arguments.get("command"),
+                "cwd": arguments.get("cwd"),
+                "turn_id": bridge.context.turn_id,
+                "session_id": bridge.context.conversation_id,
+                "source": "execute_code",
+            }),
+        )
+        .await
+        {
+            return (
+                StatusCode::OK,
+                axum::Json(json!({
+                    "result": {"error": "blocked by pre_command hook", "message": message}
+                })),
+            );
+        }
+    }
+    let result = bridge
+        .registry
+        .execute_bridge_tool(name, &arguments, &bridge.context)
+        .await;
+    let is_error = serde_json::from_str::<Value>(&result)
+        .map(|value| value.get("error").is_some())
+        .unwrap_or(false);
+    if !is_error && matches!(name, "write_file" | "patch") {
+        let path = arguments
+            .get("path")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        if let Some(path) = path {
+            if let Ok(mut edited) = bridge.edited.lock() {
+                if !edited.iter().any(|existing| existing == path) {
+                    edited.push(path.to_string());
+                }
+            }
+        }
+    }
+    let _ = audit::record_scoped(
+        &bridge.registry.context.db,
+        None,
+        Some(&bridge.context.user_id),
+        Some(&bridge.context.bot_id),
+        "execute_code.tool_call",
+        Some(&bridge.context.turn_id),
+        json!({"tool": name, "status": if is_error { "error" } else { "ok" }}),
+    )
+    .await;
+    let parsed = serde_json::from_str::<Value>(&result).unwrap_or(Value::String(result));
+    (StatusCode::OK, axum::Json(json!({"result": parsed})))
+}
+
+const PYTHON_TOOL_PRELUDE: &str = r#"import json as _json
+import os as _os
+import sys as _sys
+import types as _types
+import urllib.error as _urlerror
+import urllib.request as _urlrequest
+
+_BRIDGE_URL = _os.environ.get("WENCY_TOOL_BRIDGE_URL", "").rstrip("/")
+_BRIDGE_TOKEN = _os.environ.get("WENCY_TOOL_BRIDGE_TOKEN", "")
+
+def call_tool(name, arguments=None, **kwargs):
+    """Call an allowed agent tool and return its structured result."""
+    if not _BRIDGE_URL:
+        raise RuntimeError("execute_code tool bridge is not configured")
+    args = dict(arguments or {})
+    args.update(kwargs)
+    body = _json.dumps({"name": name, "arguments": args}).encode("utf-8")
+    request = _urlrequest.Request(
+        _BRIDGE_URL + "/call",
+        data=body,
+        headers={
+            "content-type": "application/json",
+            "authorization": "Bearer " + _BRIDGE_TOKEN,
+        },
+        method="POST",
+    )
+    with _urlrequest.urlopen(request, timeout=295) as response:
+        payload = _json.loads(response.read().decode("utf-8"))
+    return payload.get("result", payload)
+
+def read_file(path, offset=0, limit=20000):
+    return call_tool("read_file", {"path": path, "offset": offset, "limit": limit})
+
+def write_file(path, content):
+    return call_tool("write_file", {"path": path, "content": content})
+
+def patch(path, old, new):
+    return call_tool("patch", {"path": path, "old": old, "new": new})
+
+def list_dir(path="."):
+    return call_tool("list_dir", {"path": path})
+
+def grep(pattern, path=None, regex=False, glob=None, case_sensitive=True, max_results=100):
+    args = {
+        "pattern": pattern,
+        "regex": regex,
+        "case_sensitive": case_sensitive,
+        "max_results": max_results,
+    }
+    if path is not None:
+        args["path"] = path
+    if glob is not None:
+        args["glob"] = glob
+    return call_tool("grep", args)
+
+def glob(pattern, path=None, max_results=200):
+    args = {"pattern": pattern, "max_results": max_results}
+    if path is not None:
+        args["path"] = path
+    return call_tool("glob", args)
+
+def web_search(query, count=5):
+    return call_tool("web_search", {"query": query, "count": count})
+
+def web_extract(url):
+    return call_tool("web_extract", {"url": url})
+
+def session_search(query, limit=10):
+    return call_tool("session_search", {"query": query, "limit": limit})
+
+def view_image(path=None, file_id=None):
+    args = {}
+    if path is not None:
+        args["path"] = path
+    if file_id is not None:
+        args["file_id"] = file_id
+    return call_tool("view_image", args)
+
+def shell(command, cwd=None, timeout=60):
+    args = {"command": command, "timeout": timeout}
+    if cwd is not None:
+        args["cwd"] = cwd
+    return call_tool("shell", args)
+
+wency_tools = _types.ModuleType("wency_tools")
+for _export in (
+    "call_tool",
+    "read_file",
+    "write_file",
+    "patch",
+    "list_dir",
+    "grep",
+    "glob",
+    "web_search",
+    "web_extract",
+    "session_search",
+    "view_image",
+    "shell",
+):
+    setattr(wency_tools, _export, globals()[_export])
+_sys.modules["wency_tools"] = wency_tools
+"#;
 
 #[cfg(test)]
 mod tests {

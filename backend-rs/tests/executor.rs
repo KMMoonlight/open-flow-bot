@@ -873,6 +873,7 @@ fn bubblewrap_args_scope_workspace_and_network() {
         "alice",
         "echo hi",
         &std::fs::canonicalize(&user_workspace).unwrap(),
+        &[],
     )
     .unwrap();
     assert!(args.contains(&"--clearenv".to_string()));

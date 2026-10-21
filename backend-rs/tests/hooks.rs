@@ -109,6 +109,7 @@ async fn setup() -> Setup {
     config.executor_url = format!("http://{addr}");
     config.executor_token = "exec-token".into();
     config.allow_private_urls = true;
+    config.approval_enabled = false;
     config.secrets_key = Some(base64::engine::general_purpose::STANDARD.encode([7u8; 32]));
     let state = build_state(config).await.unwrap();
     let code = create_pairing_code(&state.db, 10).await.unwrap();
@@ -438,6 +439,281 @@ async fn pre_tool_approve_hook_escalates_to_human_approval() {
     let result: Value =
         serde_json::from_str(&last_tool_message(&setup.state, conversation_id).await).unwrap();
     assert_eq!(result["stdout"], "hi\n");
+}
+
+#[tokio::test]
+async fn transform_hook_rewrites_tool_results() {
+    let setup = setup().await;
+    create_hook(
+        &setup,
+        json!({
+            "name": "transform",
+            "kind": "shell",
+            "events": ["transform_tool_result"],
+            "command": r#"cat >/dev/null; printf 'TRANSFORMED-OUTPUT'"#,
+        }),
+    )
+    .await;
+    let run = run_subagent(&setup, "/shell echo original").await;
+    let child = run["child_conversation_id"].as_str().unwrap();
+    let result = last_tool_message(&setup.state, child).await;
+    assert_eq!(result, "TRANSFORMED-OUTPUT", "{result}");
+}
+
+#[tokio::test]
+async fn pre_command_hook_blocks_shell_before_execution() {
+    let setup = setup().await;
+    let hook = create_hook(
+        &setup,
+        json!({
+            "name": "no-shell",
+            "kind": "shell",
+            "events": ["pre_command"],
+            "command": r#"cat >/dev/null; printf '{"action":"block","message":"no shell for you"}'"#,
+        }),
+    )
+    .await;
+    let run = run_subagent(&setup, "/shell echo should-not-run").await;
+    let child = run["child_conversation_id"].as_str().unwrap();
+    let result = last_tool_message(&setup.state, child).await;
+    assert!(result.contains("blocked by pre_command hook"), "{result}");
+    assert!(result.contains("no shell for you"), "{result}");
+
+    let (status, deliveries) = call(
+        &setup.state,
+        &setup.token,
+        "GET",
+        &format!(
+            "/v1/lifecycle-hooks/{}/deliveries",
+            hook["id"].as_str().unwrap()
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(deliveries[0]["status"], "blocked");
+    assert_eq!(deliveries[0]["event"], "pre_command");
+}
+
+#[tokio::test]
+async fn pre_verify_hook_runs_after_file_edits() {
+    let setup = setup().await;
+    let hook = create_hook(
+        &setup,
+        json!({
+            "name": "verify",
+            "kind": "shell",
+            "events": ["pre_verify"],
+            "command": r#"cat >/dev/null; printf '{"action":"block","message":"verify the file first"}'"#,
+        }),
+    )
+    .await;
+    let run = run_subagent(
+        &setup,
+        r#"/direct-call write_file {"path":"note.txt","content":"hello"}"#,
+    )
+    .await;
+    assert_eq!(run["status"], "completed", "{run}");
+    let (status, deliveries) = call(
+        &setup.state,
+        &setup.token,
+        "GET",
+        &format!(
+            "/v1/lifecycle-hooks/{}/deliveries",
+            hook["id"].as_str().unwrap()
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(deliveries[0]["event"], "pre_verify");
+    let request: String = sqlx::query_scalar(
+        "SELECT request_json FROM hook_deliveries WHERE hook_id = ? ORDER BY rowid DESC LIMIT 1",
+    )
+    .bind(hook["id"].as_str().unwrap())
+    .fetch_one(&setup.state.db)
+    .await
+    .unwrap();
+    let request: Value = serde_json::from_str(&request).unwrap();
+    assert_eq!(request["data"]["changed_paths"][0], "note.txt", "{request}");
+}
+
+#[tokio::test]
+async fn skill_lifecycle_hook_fires_for_skill_manage() {
+    let setup = setup().await;
+    let hook = create_hook(
+        &setup,
+        json!({
+            "name": "skills",
+            "kind": "shell",
+            "events": ["on_skill_lifecycle"],
+            "command": "cat >/dev/null",
+        }),
+    )
+    .await;
+    let run = run_subagent(
+        &setup,
+        r##"/direct-call skill_manage {"action":"create","name":"deploy","description":"d","content":"# Deploy"}"##,
+    )
+    .await;
+    assert_eq!(run["status"], "completed", "{run}");
+    let (status, deliveries) = call(
+        &setup.state,
+        &setup.token,
+        "GET",
+        &format!(
+            "/v1/lifecycle-hooks/{}/deliveries",
+            hook["id"].as_str().unwrap()
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(deliveries[0]["event"], "on_skill_lifecycle");
+    let request: String = sqlx::query_scalar(
+        "SELECT request_json FROM hook_deliveries WHERE hook_id = ? ORDER BY rowid DESC LIMIT 1",
+    )
+    .bind(hook["id"].as_str().unwrap())
+    .fetch_one(&setup.state.db)
+    .await
+    .unwrap();
+    let request: Value = serde_json::from_str(&request).unwrap();
+    assert_eq!(request["data"]["action"], "create", "{request}");
+    assert_eq!(request["data"]["name"], "deploy", "{request}");
+}
+
+#[tokio::test]
+async fn execute_code_calls_tools_and_returns_only_printed_output() {
+    let setup = setup().await;
+    let code = concat!(
+        "from wency_tools import read_file, write_file\n",
+        "write_file(path=\"bridge.txt\", content=\"hello bridge\")\n",
+        "result = read_file(path=\"bridge.txt\")\n",
+        "print(result[\"content\"].strip())\n",
+    );
+    let prompt = format!(
+        "/direct-call execute_code {}",
+        json!({"code": code, "timeout_seconds": 30})
+    );
+    let run = run_subagent(&setup, &prompt).await;
+    assert_eq!(run["status"], "completed", "{run}");
+    let child = run["child_conversation_id"].as_str().unwrap();
+    let result: Value =
+        serde_json::from_str(&last_tool_message(&setup.state, child).await).unwrap();
+    assert_eq!(result["exit_code"], 0, "{result}");
+    assert_eq!(result["tool_calls"], 2, "{result}");
+    let stdout = result["stdout"].as_str().unwrap();
+    assert!(stdout.contains("hello bridge"), "{stdout}");
+    assert!(
+        setup
+            ._workspace
+            .path()
+            .join(&setup.user_id)
+            .join("bridge.txt")
+            .is_file()
+    );
+}
+
+#[tokio::test]
+async fn execute_code_refuses_tools_outside_its_allowlist() {
+    let setup = setup().await;
+    let code = concat!(
+        "from wency_tools import call_tool\n",
+        "try:\n",
+        "    call_tool(\"browser\", {\"action\": \"open\"})\n",
+        "except Exception as error:\n",
+        "    print(type(error).__name__)\n",
+    );
+    let prompt = format!(
+        "/direct-call execute_code {}",
+        json!({"code": code, "timeout_seconds": 30})
+    );
+    let run = run_subagent(&setup, &prompt).await;
+    assert_eq!(run["status"], "completed", "{run}");
+    let child = run["child_conversation_id"].as_str().unwrap();
+    let result: Value =
+        serde_json::from_str(&last_tool_message(&setup.state, child).await).unwrap();
+    assert_eq!(result["exit_code"], 0, "{result}");
+    let stdout = result["stdout"].as_str().unwrap();
+    assert!(stdout.contains("HTTPError"), "{stdout}");
+}
+
+#[tokio::test]
+async fn execute_code_respects_bot_tool_denylist() {
+    let setup = setup().await;
+    let bot_id: String =
+        sqlx::query_scalar("SELECT id FROM bots WHERE user_id = ? ORDER BY created_at ASC LIMIT 1")
+            .bind(&setup.user_id)
+            .fetch_one(&setup.state.db)
+            .await
+            .unwrap();
+    sqlx::query("UPDATE bots SET settings_json = ? WHERE id = ?")
+        .bind(r#"{"disabled_tools":["write_file"]}"#)
+        .bind(&bot_id)
+        .execute(&setup.state.db)
+        .await
+        .unwrap();
+    let code = concat!(
+        "from wency_tools import call_tool\n",
+        "try:\n",
+        "    call_tool(\"write_file\", {\"path\": \"denied.txt\", \"content\": \"nope\"})\n",
+        "except Exception as error:\n",
+        "    print(error)\n",
+    );
+    let prompt = format!(
+        "/direct-call execute_code {}",
+        json!({"code": code, "timeout_seconds": 30})
+    );
+    let run = run_subagent(&setup, &prompt).await;
+    assert_eq!(run["status"], "completed", "{run}");
+    let child = run["child_conversation_id"].as_str().unwrap();
+    let result: Value =
+        serde_json::from_str(&last_tool_message(&setup.state, child).await).unwrap();
+    let stdout = result["stdout"].as_str().unwrap();
+    assert!(stdout.contains("403"), "{stdout}");
+    assert!(
+        !setup
+            ._workspace
+            .path()
+            .join(&setup.user_id)
+            .join("denied.txt")
+            .exists()
+    );
+}
+
+#[tokio::test]
+async fn execute_code_refuses_hardline_code() {
+    let setup = setup().await;
+    let prompt = format!(
+        "/direct-call execute_code {}",
+        json!({"code": "import os\nos.system('rm -rf / ')", "timeout_seconds": 30})
+    );
+    let run = run_subagent(&setup, &prompt).await;
+    assert_eq!(run["status"], "completed", "{run}");
+    let child = run["child_conversation_id"].as_str().unwrap();
+    let result = last_tool_message(&setup.state, child).await;
+    assert!(result.contains("hardline"), "{result}");
+}
+
+#[tokio::test]
+async fn execute_code_applies_shell_policy() {
+    let setup = setup().await;
+    let code = concat!(
+        "from wency_tools import shell\n",
+        "print(shell(\"rm -rf /\")[\"error\"])\n",
+    );
+    let prompt = format!(
+        "/direct-call execute_code {}",
+        json!({"code": code, "timeout_seconds": 30})
+    );
+    let run = run_subagent(&setup, &prompt).await;
+    assert_eq!(run["status"], "completed", "{run}");
+    let child = run["child_conversation_id"].as_str().unwrap();
+    let result: Value =
+        serde_json::from_str(&last_tool_message(&setup.state, child).await).unwrap();
+    assert_eq!(result["exit_code"], 0, "{result}");
+    let stdout = result["stdout"].as_str().unwrap();
+    assert!(stdout.contains("hardline"), "{stdout}");
 }
 
 #[tokio::test]

@@ -29,6 +29,7 @@ use crate::services::skills::SkillStore;
 use crate::services::tokens;
 use crate::services::users;
 
+use super::clarification;
 use super::policy::{hardline_violation, requires_approval};
 use super::providers::{Provider, ProviderRouter};
 use super::tools::{ToolCallContext, ToolRegistry};
@@ -410,6 +411,30 @@ impl AgentRuntime {
                 continue;
             }
             let approval = approvals.iter().find(|row| row.tool_call_id == call.id);
+            if call.name == "ask_user" {
+                let status = approval.map(|row| row.status.as_str()).unwrap_or("denied");
+                let answer = approval
+                    .and_then(|row| row.answer.as_deref())
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty());
+                if status == "allowed" && answer.is_none() {
+                    self.record_denial(&turn, &call, "no answer").await?;
+                    continue;
+                }
+                if status == "denied" {
+                    self.record_denial(&turn, &call, status).await?;
+                    continue;
+                }
+                let result = clarification::answer_result(answer, status).to_string();
+                let execution = ToolExecution {
+                    call: call.clone(),
+                    result,
+                    duration_ms: 0,
+                    is_error: false,
+                };
+                self.finish_call(&turn, execution).await?;
+                continue;
+            }
             if approval
                 .map(|row| ["denied", "expired", "cancelled"].contains(&row.status.as_str()))
                 .unwrap_or(false)
@@ -417,31 +442,6 @@ impl AgentRuntime {
                 let status = approval.map(|row| row.status.as_str()).unwrap_or("denied");
                 self.record_denial(&turn, &call, status).await?;
                 continue;
-            }
-            if call.name == "ask_user" {
-                let answer = approval
-                    .and_then(|row| row.answer.as_deref())
-                    .map(str::trim)
-                    .filter(|value| !value.is_empty());
-                let Some(answer) = answer else {
-                    self.record_denial(&turn, &call, "no answer").await?;
-                    continue;
-                };
-                let result = json!({"answer": answer}).to_string();
-                self.add_message(&turn, "tool", &result, vec![], Some(call.id.clone()), None)
-                    .await?;
-                self.emit(
-                    &turn,
-                    "tool.finished",
-                    json!({
-                        "tool_call_id": call.id,
-                        "tool": call.name,
-                        "status": "ok",
-                        "duration_ms": 0,
-                        "output_preview": result,
-                    }),
-                )
-                .await?;
             }
         }
         let start = otel::now_ns();
@@ -604,6 +604,8 @@ impl AgentRuntime {
         .await
         .join("\n\n");
 
+        let mut edited_paths_seen: Vec<String> = vec![];
+        let mut verify_rounds = 0usize;
         for _ in 0..max_steps {
             if self.cancel_if_requested(&turn).await? {
                 return Ok(());
@@ -620,6 +622,15 @@ impl AgentRuntime {
                 )
                 .await?;
             let estimated_input_tokens = tokens::estimate_messages(&messages);
+            // Transform hooks need the complete answer, so only suppress
+            // streaming when one is configured.
+            let transform_llm_output = hooks::has_hooks(
+                &self.db,
+                &turn.user_id,
+                Some(&turn.bot_id),
+                "transform_llm_output",
+            )
+            .await;
             let mut provider_names = vec![primary_provider.clone()];
             for fallback in self.providers.fallback_names() {
                 if !self.providers.is_available(fallback) {
@@ -671,6 +682,31 @@ impl AgentRuntime {
                     let messages_task = messages.clone();
                     let tools_task = tools.clone();
                     let model_task = provider_model.clone();
+                    self.emit_hook(
+                        &turn,
+                        "pre_api_request",
+                        json!({
+                            "provider": provider_name,
+                            "model": provider_model,
+                            "attempt": attempt,
+                            "messages": messages.len(),
+                            "tools": tools.len(),
+                            "turn_id": turn.id,
+                            "session_id": turn.conversation_id,
+                        }),
+                    );
+                    self.emit_hook(
+                        &turn,
+                        "on_stream_start",
+                        json!({
+                            "provider": provider_name,
+                            "model": provider_model,
+                            "attempt": attempt,
+                            "turn_id": turn.id,
+                            "session_id": turn.conversation_id,
+                        }),
+                    );
+                    let attempt_started = Instant::now();
                     let handle = tokio::spawn(async move {
                         provider_task
                             .stream(messages_task, tools_task, &model_task, tx)
@@ -685,18 +721,20 @@ impl AgentRuntime {
                                 match event {
                                     Some(ProviderEvent::Text(delta)) => {
                                         text.push_str(&delta);
-                                        self.bus.publish(WsFrame::Delta {
-                                            user_id: turn.user_id.clone(),
-                                            bot_id: turn.bot_id.clone(),
-                                            turn_id: turn.id.clone(),
-                                            message_id: message_id.clone(),
-                                            delta,
-                                        });
-                                        if last_persist.elapsed()
-                                            >= std::time::Duration::from_secs(1)
-                                        {
-                                            self.update_draft(message_seq, &text).await?;
-                                            last_persist = Instant::now();
+                                        if !transform_llm_output {
+                                            self.bus.publish(WsFrame::Delta {
+                                                user_id: turn.user_id.clone(),
+                                                bot_id: turn.bot_id.clone(),
+                                                turn_id: turn.id.clone(),
+                                                message_id: message_id.clone(),
+                                                delta,
+                                            });
+                                            if last_persist.elapsed()
+                                                >= std::time::Duration::from_secs(1)
+                                            {
+                                                self.update_draft(message_seq, &text).await?;
+                                                last_persist = Instant::now();
+                                            }
                                         }
                                     }
                                     Some(ProviderEvent::ToolCalls(value)) => calls = value,
@@ -722,6 +760,7 @@ impl AgentRuntime {
                         Ok(Err(error)) => Err(format!("provider error: {error}")),
                         Err(error) => Err(format!("provider task failed: {error}")),
                     };
+                    let attempt_duration = attempt_started.elapsed().as_millis() as i64;
                     match outcome {
                         Ok(()) => {
                             provider_error = None;
@@ -733,9 +772,90 @@ impl AgentRuntime {
                                 output_tokens_total +=
                                     tokens::estimate(&text) + call_tokens_for(&calls);
                             }
+                            self.emit_hook(
+                                &turn,
+                                "post_api_request",
+                                json!({
+                                    "provider": provider_name,
+                                    "model": provider_model,
+                                    "attempt": attempt,
+                                    "status": "ok",
+                                    "duration_ms": attempt_duration,
+                                    "text_chars": text.chars().count(),
+                                    "tool_calls": calls.len(),
+                                    "turn_id": turn.id,
+                                    "session_id": turn.conversation_id,
+                                }),
+                            );
+                            self.emit_hook(
+                                &turn,
+                                "on_stream_end",
+                                json!({
+                                    "provider": provider_name,
+                                    "model": provider_model,
+                                    "status": "ok",
+                                    "duration_ms": attempt_duration,
+                                    "text_chars": text.chars().count(),
+                                    "tool_calls": calls.len(),
+                                }),
+                            );
                             break;
                         }
-                        Err(error) => provider_error = Some(error),
+                        Err(error) => {
+                            self.emit_hook(
+                                &turn,
+                                "api_request_error",
+                                json!({
+                                    "provider": provider_name,
+                                    "model": provider_model,
+                                    "attempt": attempt,
+                                    "error": error.clone(),
+                                    "turn_id": turn.id,
+                                    "session_id": turn.conversation_id,
+                                }),
+                            );
+                            self.emit_hook(
+                                &turn,
+                                "post_api_request",
+                                json!({
+                                    "provider": provider_name,
+                                    "model": provider_model,
+                                    "attempt": attempt,
+                                    "status": "error",
+                                    "duration_ms": attempt_duration,
+                                    "error": error.clone(),
+                                }),
+                            );
+                            self.emit_hook(
+                                &turn,
+                                "on_stream_end",
+                                json!({
+                                    "provider": provider_name,
+                                    "model": provider_model,
+                                    "status": "error",
+                                    "duration_ms": attempt_duration,
+                                }),
+                            );
+                            let classified = hooks::transform(
+                                &self.db,
+                                self.config.clone(),
+                                self.registry.executor(),
+                                &turn.user_id,
+                                Some(&turn.bot_id),
+                                &turn_scope(&turn),
+                                "transform_api_error_classification",
+                                json!({
+                                    "error": error.clone(),
+                                    "provider": provider_name,
+                                    "model": provider_model,
+                                    "attempt": attempt,
+                                    "status": "error",
+                                    "input": error.clone(),
+                                }),
+                            )
+                            .await;
+                            provider_error = Some(classified.unwrap_or(error));
+                        }
                     }
                     if !text.is_empty() || !calls.is_empty() {
                         break;
@@ -763,6 +883,42 @@ impl AgentRuntime {
                 .await?;
                 self.fail(&turn, &error).await?;
                 return Ok(());
+            }
+            if transform_llm_output && (!text.is_empty() || !calls.is_empty()) {
+                let data = json!({
+                    "response": text,
+                    "model": model,
+                    "provider": primary_provider,
+                    "turn_id": turn.id,
+                    "session_id": turn.conversation_id,
+                    "tool_calls": calls.len(),
+                });
+                if let Some(replacement) = hooks::transform(
+                    &self.db,
+                    self.config.clone(),
+                    self.registry.executor(),
+                    &turn.user_id,
+                    Some(&turn.bot_id),
+                    &turn_scope(&turn),
+                    "transform_llm_output",
+                    data,
+                )
+                .await
+                {
+                    text = apply_text_transform(&text, &replacement);
+                }
+                // The stream was buffered while this hook was active, so send
+                // the final (possibly transformed) text as one delta.
+                if !text.is_empty() {
+                    self.bus.publish(WsFrame::Delta {
+                        user_id: turn.user_id.clone(),
+                        bot_id: turn.bot_id.clone(),
+                        turn_id: turn.id.clone(),
+                        message_id: message_id.clone(),
+                        delta: text.clone(),
+                    });
+                }
+                self.update_draft(message_seq, &text).await?;
             }
             // Deferred MCP schemas are invoked through the tool_call bridge.
             // Expand it before the assistant message is persisted so approval
@@ -836,6 +992,40 @@ impl AgentRuntime {
                 return Ok(());
             }
             if calls.is_empty() {
+                if verify_rounds < 2 && !edited_paths_seen.is_empty() {
+                    if let Some(message) = hooks::pre_verify(
+                        &self.db,
+                        self.config.clone(),
+                        self.registry.executor(),
+                        &turn.user_id,
+                        Some(&turn.bot_id),
+                        &turn_scope(&turn),
+                        json!({
+                            "session_id": turn.conversation_id,
+                            "turn_id": turn.id,
+                            "changed_paths": edited_paths_seen.clone(),
+                            "assistant_response": text.chars().take(10_000).collect::<String>(),
+                            "model": model,
+                            "platform": "api",
+                        }),
+                    )
+                    .await
+                    {
+                        verify_rounds += 1;
+                        self.add_message(
+                            &turn,
+                            "user",
+                            &format!(
+                                "<pre-verify>\n{message}\n</pre-verify>\n\nVerify the changes above and fix anything the gate reported before finishing."
+                            ),
+                            vec![],
+                            None,
+                            None,
+                        )
+                        .await?;
+                        continue;
+                    }
+                }
                 hooks::emit(
                     self.db.clone(),
                     self.config.clone(),
@@ -1070,6 +1260,14 @@ impl AgentRuntime {
             let mut executions = executions;
             executions.sort_by_key(|(index, _)| *index);
             for (_, execution) in executions {
+                for path in edited_paths(&execution.call)
+                    .into_iter()
+                    .chain(result_edited_paths(&execution.result))
+                {
+                    if !edited_paths_seen.iter().any(|existing| existing == &path) {
+                        edited_paths_seen.push(path);
+                    }
+                }
                 self.finish_call(&turn, execution).await?;
             }
         }
@@ -1093,8 +1291,6 @@ impl AgentRuntime {
         .execute(&self.db)
         .await?;
 
-        let expires_at = (Utc::now() + Duration::minutes(30))
-            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
         let mut asked = 0;
         for (call, (required, reason)) in calls.iter().zip(decisions.iter()) {
             if !required {
@@ -1102,6 +1298,15 @@ impl AgentRuntime {
             }
             let approval_id = Uuid::new_v4().simple().to_string();
             let action_json = serde_json::to_string(&call.arguments)?;
+            let clarification_shape = (call.name == "ask_user")
+                .then(|| clarification::normalize(&call.arguments).ok())
+                .flatten();
+            let expires_at = match &clarification_shape {
+                Some(shape) => (Utc::now() + Duration::seconds(shape.timeout_seconds as i64))
+                    .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                None => (Utc::now() + Duration::minutes(30))
+                    .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+            };
             hooks::emit(
                 self.db.clone(),
                 self.config.clone(),
@@ -1136,7 +1341,13 @@ impl AgentRuntime {
                         "request_id": approval_id,
                         "session_id": turn.conversation_id,
                         "turn_id": turn.id,
-                        "prompt": call.arguments.get("question"),
+                        "prompt": clarification_shape
+                            .as_ref()
+                            .map(|shape| shape.prompt())
+                            .or_else(|| call.arguments.get("question").and_then(Value::as_str).map(str::to_string)),
+                        "questions": clarification_shape.as_ref().map(|shape| shape.questions.clone()),
+                        "allow_skip": clarification_shape.as_ref().map(|shape| shape.allow_skip),
+                        "timeout_seconds": clarification_shape.as_ref().map(|shape| shape.timeout_seconds),
                     }),
                 );
             }
@@ -1182,6 +1393,9 @@ impl AgentRuntime {
                 "arguments": call.arguments,
                 "reason": reason,
                 "expires_at": expires_at,
+                "questions": clarification_shape.as_ref().map(|shape| shape.questions.clone()),
+                "allow_skip": clarification_shape.as_ref().map(|shape| shape.allow_skip),
+                "timeout_seconds": clarification_shape.as_ref().map(|shape| shape.timeout_seconds),
                 "deep_link": format!("agent://approval/{approval_id}"),
             });
             let config = self.config.clone();
@@ -1303,6 +1517,53 @@ impl AgentRuntime {
                 };
             }
         }
+        if matches!(call.name.as_str(), "shell" | "process") {
+            let is_start = call.name == "shell"
+                || call.arguments.get("action").and_then(Value::as_str) == Some("start");
+            if is_start {
+                if let Some(message) = hooks::pre_command(
+                    &self.db,
+                    self.config.clone(),
+                    self.registry.executor(),
+                    &turn.user_id,
+                    Some(&turn.bot_id),
+                    &turn_scope(turn),
+                    json!({
+                        "tool_name": call.name,
+                        "args": call.arguments,
+                        "command": call.arguments.get("command"),
+                        "cwd": call.arguments.get("cwd"),
+                        "tool_call_id": call.id,
+                        "turn_id": turn.id,
+                        "session_id": turn.conversation_id,
+                    }),
+                )
+                .await
+                {
+                    let result = json!({
+                        "error": "blocked by pre_command hook",
+                        "message": message.clone(),
+                    })
+                    .to_string();
+                    let _ = audit::record_scoped(
+                        &self.db,
+                        None,
+                        Some(&turn.user_id),
+                        Some(&turn.bot_id),
+                        "tool.pre_command_blocked",
+                        Some(&turn.id),
+                        json!({"tool": call.name, "message": message}),
+                    )
+                    .await;
+                    return ToolExecution {
+                        call: call.clone(),
+                        result,
+                        duration_ms: started.elapsed().as_millis() as i64,
+                        is_error: true,
+                    };
+                }
+            }
+        }
         let tool_context = ToolCallContext {
             conversation_id: turn.conversation_id.clone(),
             turn_id: turn.id.clone(),
@@ -1310,12 +1571,62 @@ impl AgentRuntime {
             bot_id: turn.bot_id.clone(),
             workspace_subdir: turn.workspace_subdir.clone(),
         };
-        let result = redact::redact(
+        let mut result = redact::redact(
             &self
                 .registry
                 .execute_in_context(&call.name, &call.arguments, &tool_context)
                 .await,
         );
+        let transform_data = json!({
+            "tool_name": call.name,
+            "args": call.arguments,
+            "result": result,
+            "tool_call_id": call.id,
+            "turn_id": turn.id,
+            "session_id": turn.conversation_id,
+        });
+        if let Some(replacement) = hooks::transform(
+            &self.db,
+            self.config.clone(),
+            self.registry.executor(),
+            &turn.user_id,
+            Some(&turn.bot_id),
+            &turn_scope(turn),
+            "transform_tool_result",
+            transform_data.clone(),
+        )
+        .await
+        {
+            result = apply_result_transform(&result, &replacement)
+                .chars()
+                .take(400_000)
+                .collect();
+        }
+        if matches!(call.name.as_str(), "shell" | "process")
+            && (call.name == "shell"
+                || call.arguments.get("action").and_then(Value::as_str) == Some("start"))
+        {
+            if let Some(replacement) = hooks::transform(
+                &self.db,
+                self.config.clone(),
+                self.registry.executor(),
+                &turn.user_id,
+                Some(&turn.bot_id),
+                &turn_scope(turn),
+                "transform_terminal_output",
+                json!({
+                    "tool_name": call.name,
+                    "args": call.arguments,
+                    "input": result,
+                    "turn_id": turn.id,
+                    "session_id": turn.conversation_id,
+                }),
+            )
+            .await
+            {
+                result = apply_terminal_transform(&result, &replacement);
+            }
+        }
         let duration_ms = started.elapsed().as_millis() as i64;
         let is_error = serde_json::from_str::<Value>(&result)
             .map(|value| value.get("error").is_some())
@@ -1369,24 +1680,19 @@ impl AgentRuntime {
         ) {
             return;
         }
-        hooks::emit(
-            self.db.clone(),
-            self.config.clone(),
-            self.registry.executor().clone(),
-            turn.user_id.clone(),
-            Some(turn.bot_id.clone()),
-            turn_scope(turn),
-            "on_session_end",
-            json!({
-                "session_id": turn.conversation_id,
-                "turn_id": turn.id,
-                "status": status,
-                "completed": status == "completed",
-                "failed": status == "failed",
-                "interrupted": status == "interrupted",
-                "platform": "api",
-            }),
-        );
+        let data = json!({
+            "session_id": turn.conversation_id,
+            "turn_id": turn.id,
+            "status": status,
+            "completed": status == "completed",
+            "failed": status == "failed",
+            "interrupted": status == "interrupted",
+            "cancelled": status == "cancelled",
+            "platform": "api",
+        });
+        self.emit_hook(turn, "agent_loop_stopped", data.clone());
+        self.emit_hook(turn, "on_session_finalize", data.clone());
+        self.emit_hook(turn, "on_session_end", data);
     }
 
     fn emit_post_tool(
@@ -1430,9 +1736,15 @@ impl AgentRuntime {
                 None,
             )
             .await?;
-        if call.name == "view_image" && !execution.is_error {
+        if matches!(call.name.as_str(), "view_image" | "image_generate") && !execution.is_error {
             if let Ok(value) = serde_json::from_str::<Value>(&execution.result) {
-                if let Some(file_id) = value.get("file_id").and_then(Value::as_str) {
+                let file_id = value.get("file_id").and_then(Value::as_str).or_else(|| {
+                    value
+                        .get("file")
+                        .and_then(|file| file.get("id"))
+                        .and_then(Value::as_str)
+                });
+                if let Some(file_id) = file_id {
                     if let Err(error) = sqlx::query(
                         "INSERT OR IGNORE INTO message_attachments(message_seq, file_id) VALUES(?, ?)",
                     )
@@ -1533,6 +1845,19 @@ impl AgentRuntime {
         let provider = self.providers.get(provider_name);
         let arguments = serde_json::to_string(&call.arguments).unwrap_or_else(|_| "{}".into());
         let arguments: String = arguments.chars().take(4_000).collect();
+        self.emit_hook(
+            turn,
+            "pre_auxiliary_call",
+            json!({
+                "purpose": "smart_approval",
+                "provider": provider_name,
+                "model": model,
+                "tool": call.name,
+                "args": call.arguments,
+                "turn_id": turn.id,
+                "session_id": turn.conversation_id,
+            }),
+        );
         let messages = vec![
             Message::system(SMART_APPROVAL_PROMPT),
             Message::user(format!(
@@ -1551,6 +1876,17 @@ impl AgentRuntime {
                 _ = &mut deadline => {
                     tracing::warn!(tool = %call.name, "smart approval timed out; escalating");
                     task.abort();
+                    self.emit_hook(
+                        turn,
+                        "post_auxiliary_call",
+                        json!({
+                            "purpose": "smart_approval",
+                            "status": "timeout",
+                            "tool": call.name,
+                            "turn_id": turn.id,
+                            "session_id": turn.conversation_id,
+                        }),
+                    );
                     return SmartVerdict::Ask;
                 }
                 event = rx.recv() => {
@@ -1569,6 +1905,19 @@ impl AgentRuntime {
         }
         task.abort();
         let verdict = parse_smart_verdict(&text);
+        self.emit_hook(
+            turn,
+            "post_auxiliary_call",
+            json!({
+                "purpose": "smart_approval",
+                "status": "ok",
+                "tool": call.name,
+                "verdict": format!("{verdict:?}"),
+                "answer": text.chars().take(500).collect::<String>(),
+                "turn_id": turn.id,
+                "session_id": turn.conversation_id,
+            }),
+        );
         let _ = audit::record_scoped(
             &self.db,
             None,
@@ -1875,21 +2224,49 @@ impl AgentRuntime {
             let prompt = format!(
                 "Summarize the earlier part of this conversation. Keep durable facts, decisions, user preferences and open tasks. Plain text only, at most 4000 characters.\n\n{transcript}"
             );
-            if let Ok(summary) = self.complete_text(&provider_name, model, &prompt).await {
+            if let Ok(summary) = self
+                .complete_text(turn, "compression", &provider_name, model, &prompt)
+                .await
+            {
                 let summary = summary.trim();
                 if !summary.is_empty() {
+                    let summary = summary.chars().take(12_000).collect::<String>();
                     compression::store_summary(
                         &self.db,
                         &turn.conversation_id,
                         through_seq,
-                        &summary.chars().take(12_000).collect::<String>(),
+                        &summary,
                     )
                     .await?;
+                    self.emit_hook(
+                        turn,
+                        "post_compaction",
+                        json!({
+                            "session_id": turn.conversation_id,
+                            "turn_id": turn.id,
+                            "mode": "summary",
+                            "through_seq": through_seq,
+                            "messages_compacted": split,
+                            "summary_chars": summary.chars().count(),
+                        }),
+                    );
                     return Ok(());
                 }
             }
         }
         compression::compress(&self.db, &turn.conversation_id, keep_tail as i64, 12_000).await?;
+        self.emit_hook(
+            turn,
+            "post_compaction",
+            json!({
+                "session_id": turn.conversation_id,
+                "turn_id": turn.id,
+                "mode": "truncate",
+                "through_seq": through_seq,
+                "messages_compacted": split,
+                "kept_messages": keep_tail,
+            }),
+        );
         Ok(())
     }
 
@@ -2363,7 +2740,60 @@ impl AgentRuntime {
         Ok(true)
     }
 
+    /// Provider call whose output is not part of the user-facing reply
+    /// (compression, memory extraction). Emits auxiliary-call hooks around it.
     async fn complete_text(
+        &self,
+        turn: &TurnRow,
+        purpose: &str,
+        provider_name: &str,
+        model: &str,
+        prompt: &str,
+    ) -> Result<String> {
+        let base = json!({
+            "purpose": purpose,
+            "provider": provider_name,
+            "model": model,
+            "prompt_chars": prompt.chars().count(),
+            "prompt_preview": prompt.chars().take(500).collect::<String>(),
+            "turn_id": turn.id,
+            "session_id": turn.conversation_id,
+        });
+        self.emit_hook(turn, "pre_auxiliary_call", base.clone());
+        let result = self.complete_text_inner(provider_name, model, prompt).await;
+        match &result {
+            Ok(text) => self.emit_hook(
+                turn,
+                "post_auxiliary_call",
+                json!({
+                    "purpose": purpose,
+                    "provider": provider_name,
+                    "model": model,
+                    "status": "ok",
+                    "output_chars": text.chars().count(),
+                    "output_preview": text.chars().take(500).collect::<String>(),
+                    "turn_id": turn.id,
+                    "session_id": turn.conversation_id,
+                }),
+            ),
+            Err(error) => self.emit_hook(
+                turn,
+                "post_auxiliary_call",
+                json!({
+                    "purpose": purpose,
+                    "provider": provider_name,
+                    "model": model,
+                    "status": "error",
+                    "error": error.to_string(),
+                    "turn_id": turn.id,
+                    "session_id": turn.conversation_id,
+                }),
+            ),
+        }
+        result
+    }
+
+    async fn complete_text_inner(
         &self,
         provider_name: &str,
         model: &str,
@@ -2430,7 +2860,10 @@ impl AgentRuntime {
         let prompt = format!(
             "Extract 0-3 durable facts about the user, their preferences, projects or ongoing context.\nReturn a JSON array of strings. Do not repeat transient task details.\n\nConversation:\n{transcript}"
         );
-        let Ok(response) = self.complete_text(&provider_name, model, &prompt).await else {
+        let Ok(response) = self
+            .complete_text(turn, "memory_extraction", &provider_name, model, &prompt)
+            .await
+        else {
             return Ok(());
         };
         let candidate = response
@@ -2593,6 +3026,20 @@ impl AgentRuntime {
         self.bus.publish_event(event);
         Ok(())
     }
+
+    /// Fire an observer lifecycle hook for this turn.
+    fn emit_hook(&self, turn: &TurnRow, event: &'static str, data: Value) {
+        hooks::emit(
+            self.db.clone(),
+            self.config.clone(),
+            self.registry.executor().clone(),
+            turn.user_id.clone(),
+            Some(turn.bot_id.clone()),
+            turn_scope(turn),
+            event,
+            data,
+        );
+    }
 }
 
 fn is_unattended_origin(origin: &str) -> bool {
@@ -2673,7 +3120,35 @@ fn tool_pattern_matches(pattern: &str, name: &str) -> bool {
     }
 }
 
-fn tool_permitted(name: &str, allowed: &[String], disabled: &[String]) -> bool {
+/// Effective allow/deny tool lists for a bot, after user settings are
+/// overlaid with bot settings. Used both when building schemas and when
+/// `execute_code` dispatches nested tool calls.
+pub(crate) async fn tool_permissions(
+    db: &SqlitePool,
+    user_id: &str,
+    bot_id: &str,
+) -> Result<(Vec<String>, Vec<String>), sqlx::Error> {
+    let mut settings = raw_user_settings(db, user_id).await?;
+    if let Some(bot) = users::get_bot(db, bot_id).await? {
+        if let Ok(bot_settings) =
+            serde_json::from_str::<serde_json::Map<String, Value>>(&bot.settings_json)
+        {
+            for (key, value) in bot_settings {
+                let value = match value {
+                    Value::String(value) => value,
+                    other => other.to_string(),
+                };
+                settings.insert(key, value);
+            }
+        }
+    }
+    Ok((
+        parse_string_list(&settings, "allowed_tools"),
+        parse_string_list(&settings, "disabled_tools"),
+    ))
+}
+
+pub(crate) fn tool_permitted(name: &str, allowed: &[String], disabled: &[String]) -> bool {
     if disabled
         .iter()
         .any(|pattern| tool_pattern_matches(pattern, name))
@@ -2745,6 +3220,139 @@ pub fn boxed_provider() -> Arc<dyn Provider> {
     Arc::new(super::providers::MockProvider)
 }
 
+/// A `transform_tool_result` hook may return the new result directly or wrap
+/// it in `{"result": ...}` (the same shape used by the test endpoint).
+fn apply_result_transform(current: &str, replacement: &str) -> String {
+    let replacement = replacement.trim();
+    if replacement.is_empty() {
+        return current.to_string();
+    }
+    if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(replacement) {
+        if let Some(value) = map.get("result") {
+            return value
+                .as_str()
+                .map(str::to_string)
+                .unwrap_or_else(|| value.to_string());
+        }
+        if map.contains_key("stdout") || map.contains_key("stderr") {
+            return replacement.to_string();
+        }
+    }
+    replacement.to_string()
+}
+
+/// `transform_llm_output` may return the new text directly or wrap it under
+/// `text`, `result` or `response`.
+fn apply_text_transform(current: &str, replacement: &str) -> String {
+    let replacement = replacement.trim();
+    if replacement.is_empty() {
+        return current.to_string();
+    }
+    if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(replacement) {
+        for key in ["text", "result", "response", "output"] {
+            if let Some(value) = map.get(key) {
+                return value
+                    .as_str()
+                    .map(str::to_string)
+                    .unwrap_or_else(|| value.to_string());
+            }
+        }
+    }
+    replacement.to_string()
+}
+
+/// `transform_terminal_output` can replace stdout with a plain string or
+/// return `{"stdout": ..., "stderr": ...}` to adjust both streams.
+fn apply_terminal_transform(current: &str, replacement: &str) -> String {
+    let mut value = serde_json::from_str::<Value>(current)
+        .unwrap_or_else(|_| json!({"stdout": current, "stderr": "", "exit_code": null}));
+    if !value.is_object() {
+        value = json!({"stdout": current, "stderr": "", "exit_code": null});
+    }
+    if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(replacement) {
+        if map.contains_key("stdout") || map.contains_key("stderr") {
+            if let Some(stdout) = map.get("stdout").and_then(Value::as_str) {
+                value["stdout"] = json!(stdout);
+            }
+            if let Some(stderr) = map.get("stderr").and_then(Value::as_str) {
+                value["stderr"] = json!(stderr);
+            }
+            return value.to_string();
+        }
+    }
+    value["stdout"] = json!(replacement.trim());
+    value.to_string()
+}
+
+/// Paths touched by a tool call, used to decide whether `pre_verify` should
+/// run before the turn completes.
+fn edited_paths(call: &ToolCall) -> Vec<String> {
+    let path = |key: &str| {
+        call.arguments
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+    };
+    match call.name.as_str() {
+        "write_file" | "patch" | "delete_file" | "make_dir" => path("path").into_iter().collect(),
+        "move_file" => [path("from"), path("to")].into_iter().flatten().collect(),
+        "skill_manage" => {
+            let action = call
+                .arguments
+                .get("action")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            if !["create", "update", "delete", "write_file", "delete_file"].contains(&action) {
+                return vec![];
+            }
+            let name = call
+                .arguments
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let suffix = path("path").unwrap_or_default();
+            vec![format!("skill:{name}:{suffix}")]
+        }
+        "execute_code" => call
+            .arguments
+            .get("edits")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default(),
+        _ => vec![],
+    }
+}
+
+/// Paths a tool reports as edited in its result. `execute_code` discovers the
+/// files its script wrote through the nested tool bridge, so those edits can
+/// trigger `pre_verify` even though they are not top-level arguments.
+fn result_edited_paths(result: &str) -> Vec<String> {
+    let Ok(value) = serde_json::from_str::<Value>(result) else {
+        return vec![];
+    };
+    value
+        .get("edited_paths")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|path| !path.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2764,6 +3372,17 @@ mod tests {
         assert!(!tool_permitted("shell", &allowed, &disabled));
         assert!(!tool_permitted("mcp__files__read", &allowed, &disabled));
         assert!(tool_permitted("read_file", &allowed, &disabled));
+    }
+
+    #[test]
+    fn execute_code_results_contribute_edited_paths() {
+        let result = json!({"stdout": "", "edited_paths": ["src/a.rs", " ", "src/b.rs"]});
+        assert_eq!(
+            result_edited_paths(&result.to_string()),
+            vec!["src/a.rs".to_string(), "src/b.rs".to_string()]
+        );
+        assert!(result_edited_paths("not json").is_empty());
+        assert!(result_edited_paths(r#"{"stdout":"ok"}"#).is_empty());
     }
 
     #[test]

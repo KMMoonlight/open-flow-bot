@@ -1,4 +1,5 @@
 pub mod audit;
+pub mod browser_credentials;
 pub mod compression;
 pub mod documents;
 pub mod heartbeats;
@@ -12,6 +13,7 @@ pub mod memory;
 pub mod notifications;
 pub mod otel;
 pub mod pairing;
+pub mod plugins;
 pub mod provider_oauth;
 pub mod push;
 pub mod rate_limit;

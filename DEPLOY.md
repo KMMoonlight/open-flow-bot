@@ -62,6 +62,27 @@ ANTHROPIC_THINKING_BUDGET_TOKENS=0
 OPENAI_RESPONSES_API_KEY=
 OPENAI_RESPONSES_MODEL=
 
+# 原生 Gemini / Azure OpenAI / AWS Bedrock（可选；未配置 key 的 provider 不注册）
+GEMINI_API_KEY=
+GEMINI_MODEL=gemini-2.5-pro
+AZURE_OPENAI_API_KEY=
+AZURE_OPENAI_BASE_URL=
+AZURE_OPENAI_MODEL=gpt-4o-mini
+AZURE_OPENAI_API_VERSION=2024-10-21
+AWS_ACCESS_KEY_ID=
+AWS_SECRET_ACCESS_KEY=
+AWS_REGION=us-east-1
+BEDROCK_MODEL=anthropic.claude-3-5-sonnet-20241022-v2:0
+
+# 多模态工具（可选）
+OPENAI_IMAGE_MODEL=gpt-image-1
+VIDEO_GENERATION_URL=
+VIDEO_GENERATION_API_KEY=
+VIDEO_GENERATION_MODEL=video-1
+
+# executor 通过该主机名访问 execute_code 的临时工具桥；compose 默认 api
+EXECUTE_CODE_BRIDGE_HOST=api
+
 PUBLIC_BASE_URL=https://agent.example.com
 
 # 32-byte base64 key for the encrypted secret vault.
@@ -108,7 +129,7 @@ SNAPSHOT_RETENTION_DAYS=0
 ## 3. 数据目录
 
 ```bash
-mkdir -p data-rs/db data-rs/files data-rs/workspace data-rs/snapshots data-rs/memory data-rs/skills data-rs/logs
+mkdir -p data-rs/db data-rs/files data-rs/workspace data-rs/snapshots data-rs/memory data-rs/skills data-rs/plugins data-rs/logs
 chown -R "$(id -u):$(id -g)" data-rs
 ```
 
@@ -232,6 +253,42 @@ curl -sS -X PUT https://agent.example.com/v1/settings \
 ```
 
 access token 到期前 2 分钟自动刷新；provider 返回 401/403 时会强制刷新并重试一次。refresh token 轮换后会立即写回凭证库。`admin oauth set` 可配置任意 OAuth 端点（`--api-mode chat|responses|anthropic`、`--token-style form|json`、`--header 'Name: value'`、`--account-header chatgpt-account-id` 等），也支持用 `WENCY_OAUTH_ACCESS_TOKEN` / `WENCY_OAUTH_REFRESH_TOKEN` 环境变量避免把 token 写进 shell history。
+
+### 外部终端后端
+
+默认 `TERMINAL_BACKEND=local`，executor 在 bubblewrap 沙箱中执行命令。需要把命令放到 Docker、SSH 主机、Singularity 或云端 CLI 时，在 `.env` 设置对应变量（compose 已透传到 executor）：
+
+```ini
+TERMINAL_BACKEND=docker            # 或 ssh / singularity / custom / modal / daytona / vercel
+TERMINAL_DOCKER_IMAGE=ubuntu:24.04
+TERMINAL_DOCKER_NETWORK=bridge
+# TERMINAL_SSH_HOST=build.example.com
+# TERMINAL_SSH_USER=agent
+# TERMINAL_SSH_KEY=/data/ssh/id_ed25519   # 需要把密钥挂进 executor
+# TERMINAL_SINGULARITY_IMAGE=/images/agent.sif
+# TERMINAL_BACKEND_COMMAND=modal run --detach app.py --cmd {command}
+```
+
+非 local 后端会绕过 bwrap，隔离和网络策略由外部环境负责；executor 仍会剥离自身环境里的 token/key。Docker 后端需要访问 Docker daemon，而默认 compose 故意不挂 `docker.sock`，采用前请先评估容器逃逸风险。`video_analyze` 需要 executor 镜像里的 `ffmpeg`（Dockerfile 已包含）。
+
+### 插件（操作员维护的生命周期钩子）
+
+把 JSON manifest 放进 `data-rs/plugins/`（容器内 `/data/plugins`，也可用 `PLUGINS_DIR` 覆盖），重启 api 后生效：
+
+```json
+{
+  "name": "audit-tools",
+  "description": "Log tool calls",
+  "hooks": [{
+    "name": "log",
+    "kind": "shell",
+    "events": ["post_tool_call"],
+    "command": "/opt/hooks/log-tool-call.sh"
+  }]
+}
+```
+
+`GET /v1/plugins` 可查看已加载插件。插件与用户钩子共用事件校验、hardline 命令检查和 webhook SSRF 检查；损坏的 manifest 会被跳过并写日志。插件只能由服务器操作员安装，API 和模型都没有安装入口。
 
 ## 8. 没有公网 IP 的两种做法
 

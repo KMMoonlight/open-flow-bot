@@ -24,11 +24,20 @@ impl ExecutorClient {
     }
 
     async fn post(&self, path: &str, body: Value) -> Result<Value, String> {
+        self.post_with_timeout(path, body, self.timeout).await
+    }
+
+    async fn post_with_timeout(
+        &self,
+        path: &str,
+        body: Value,
+        timeout: Duration,
+    ) -> Result<Value, String> {
         let response = self
             .client
             .post(format!("{}{}", self.base_url, path))
             .header("x-executor-token", &self.token)
-            .timeout(self.timeout)
+            .timeout(timeout)
             .json(&body)
             .send()
             .await
@@ -42,6 +51,33 @@ impl ExecutorClient {
             return Err(format!("executor returned {status}: {value}"));
         }
         Ok(value)
+    }
+
+    /// Run a Python script in the executor sandbox. The bridge URL and token
+    /// are ephemeral and scoped to this single execution.
+    pub async fn execute_code(
+        &self,
+        scope: &str,
+        code: &str,
+        timeout_seconds: u64,
+        bridge_url: &str,
+        bridge_token: &str,
+    ) -> Result<Value, String> {
+        let timeout = Duration::from_secs(timeout_seconds.saturating_add(20).min(330));
+        self.post_with_timeout(
+            "/execute-code",
+            json!({
+                "scope": scope,
+                "code": code,
+                "timeout": timeout_seconds,
+                "env": {
+                    "WENCY_TOOL_BRIDGE_URL": bridge_url,
+                    "WENCY_TOOL_BRIDGE_TOKEN": bridge_token,
+                },
+            }),
+            timeout,
+        )
+        .await
     }
 
     pub async fn exec(
@@ -121,10 +157,46 @@ impl ExecutorClient {
             .await
     }
 
+    /// Ask the executor to canonicalize a path with its workspace/files guard.
+    /// Returns the absolute executor-side path, which callers can pass to
+    /// ffmpeg or other local tools without risking a tenant escape.
+    pub async fn resolve_path(
+        &self,
+        scope: &str,
+        path: &str,
+        allow_files: bool,
+    ) -> Result<String, String> {
+        let value = self
+            .post(
+                "/resolve",
+                json!({"scope": scope, "path": path, "allow_files": allow_files}),
+            )
+            .await?;
+        value
+            .get("path")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| "executor did not return a resolved path".to_string())
+    }
+
     pub async fn write(&self, scope: &str, path: &str, content: &str) -> Result<Value, String> {
         self.post(
             "/write",
             json!({"scope": scope, "path": path, "content": content}),
+        )
+        .await
+    }
+
+    /// Write binary data (downloaded media) into the executor workspace.
+    pub async fn write_base64(
+        &self,
+        scope: &str,
+        path: &str,
+        data_base64: &str,
+    ) -> Result<Value, String> {
+        self.post(
+            "/write_base64",
+            json!({"scope": scope, "path": path, "data_base64": data_base64}),
         )
         .await
     }

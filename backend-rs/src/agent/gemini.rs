@@ -1,0 +1,440 @@
+use std::collections::HashMap;
+
+use async_trait::async_trait;
+use futures_util::StreamExt;
+use serde_json::{Map, Value, json};
+use tokio::sync::mpsc;
+
+use super::keys::{ApiKeyRing, should_rotate_key};
+use super::providers::Provider;
+use super::types::{Message, ProviderEvent, ToolCall};
+
+/// Native Google Gemini `streamGenerateContent` provider.
+pub struct GeminiProvider {
+    api_keys: ApiKeyRing,
+    base_url: String,
+    timeout: std::time::Duration,
+}
+
+impl GeminiProvider {
+    pub fn with_keys(
+        api_keys: Vec<String>,
+        base_url: String,
+        timeout: std::time::Duration,
+    ) -> Self {
+        Self {
+            api_keys: ApiKeyRing::new(api_keys),
+            base_url: base_url.trim_end_matches('/').to_string(),
+            timeout,
+        }
+    }
+
+    fn sanitize_schema(value: &Value) -> Value {
+        match value {
+            Value::Object(map) => {
+                let mut output = Map::new();
+                for (key, value) in map {
+                    if matches!(
+                        key.as_str(),
+                        "additionalProperties" | "$schema" | "default" | "strict"
+                    ) {
+                        continue;
+                    }
+                    output.insert(key.clone(), Self::sanitize_schema(value));
+                }
+                Value::Object(output)
+            }
+            Value::Array(items) => Value::Array(items.iter().map(Self::sanitize_schema).collect()),
+            other => other.clone(),
+        }
+    }
+
+    fn tools_value(tools: &[Value]) -> Option<Value> {
+        let declarations: Vec<Value> = tools
+            .iter()
+            .filter_map(|tool| tool.get("function"))
+            .filter_map(|function| {
+                let name = function.get("name")?.as_str()?;
+                Some(json!({
+                    "name": name,
+                    "description": function.get("description").and_then(Value::as_str).unwrap_or_default(),
+                    "parameters": Self::sanitize_schema(
+                        function.get("parameters").unwrap_or(&json!({"type": "object", "properties": {}}))
+                    ),
+                }))
+            })
+            .collect();
+        (!declarations.is_empty()).then(|| json!({"functionDeclarations": declarations}))
+    }
+
+    /// Google reports an invalid key as HTTP 400 with `API_KEY_INVALID`, not
+    /// as 401/403. Treat that specific body as a credential failure so the key
+    /// ring can try the next key.
+    fn invalid_key_response(status: u16, body: &str) -> bool {
+        status == 400
+            && (body.contains("API_KEY_INVALID")
+                || body.to_ascii_lowercase().contains("api key not valid"))
+    }
+
+    fn parts(message: &Message) -> Vec<Value> {
+        let mut parts = Vec::new();
+        if !message.content.is_empty() {
+            parts.push(json!({"text": message.content}));
+        }
+        for image in &message.images {
+            parts.push(json!({
+                "inlineData": {
+                    "mimeType": image.mime,
+                    "data": image.data_base64,
+                }
+            }));
+        }
+        parts
+    }
+
+    fn contents_value(messages: &[Message]) -> (Vec<Value>, Vec<Value>) {
+        let mut system = Vec::new();
+        let mut contents: Vec<Value> = Vec::new();
+        let mut tool_names: HashMap<String, String> = HashMap::new();
+        for message in messages {
+            if message.role == "assistant" {
+                for call in &message.tool_calls {
+                    tool_names.insert(call.id.clone(), call.name.clone());
+                }
+            }
+        }
+        for message in messages {
+            match message.role.as_str() {
+                "system" => {
+                    if !message.content.trim().is_empty() {
+                        system.push(json!({"text": message.content}));
+                    }
+                }
+                "assistant" => {
+                    let mut parts = Self::parts(message);
+                    for call in &message.tool_calls {
+                        parts.push(json!({
+                            "functionCall": {
+                                "name": call.name,
+                                "args": call.arguments,
+                            }
+                        }));
+                    }
+                    if parts.is_empty() {
+                        continue;
+                    }
+                    Self::push_content(&mut contents, "model", parts);
+                }
+                "tool" => {
+                    let name = message
+                        .tool_call_id
+                        .as_ref()
+                        .and_then(|id| tool_names.get(id))
+                        .cloned()
+                        .unwrap_or_else(|| "tool".into());
+                    let response = serde_json::from_str::<Value>(&message.content)
+                        .ok()
+                        .filter(Value::is_object)
+                        .unwrap_or_else(|| json!({"result": message.content}));
+                    // Tool results may carry images (for example screenshots).
+                    // Gemini accepts inlineData parts next to a
+                    // functionResponse, but text is already embedded in the
+                    // response object, so only images are appended here.
+                    let mut parts = vec![json!({
+                        "functionResponse": {
+                            "name": name,
+                            "response": response,
+                        }
+                    })];
+                    for image in &message.images {
+                        parts.push(json!({
+                            "inlineData": {
+                                "mimeType": image.mime,
+                                "data": image.data_base64,
+                            }
+                        }));
+                    }
+                    Self::push_content(&mut contents, "user", parts);
+                }
+                _ => {
+                    let parts = Self::parts(message);
+                    if !parts.is_empty() {
+                        Self::push_content(&mut contents, "user", parts);
+                    }
+                }
+            }
+        }
+        (contents, system)
+    }
+
+    fn push_content(contents: &mut Vec<Value>, role: &str, parts: Vec<Value>) {
+        if let Some(last) = contents.last_mut() {
+            if last.get("role").and_then(Value::as_str) == Some(role) {
+                if let Some(existing) = last.get_mut("parts").and_then(Value::as_array_mut) {
+                    existing.extend(parts);
+                    return;
+                }
+            }
+        }
+        contents.push(json!({"role": role, "parts": parts}));
+    }
+}
+
+#[async_trait]
+impl Provider for GeminiProvider {
+    async fn stream(
+        &self,
+        messages: Vec<Message>,
+        tools: Vec<Value>,
+        model: &str,
+        tx: mpsc::Sender<ProviderEvent>,
+    ) -> anyhow::Result<()> {
+        let (contents, system) = Self::contents_value(&messages);
+        let mut payload = json!({
+            "contents": contents,
+            "generationConfig": {},
+        });
+        if !system.is_empty() {
+            payload["systemInstruction"] = json!({"parts": system});
+        }
+        if let Some(tools) = Self::tools_value(&tools) {
+            payload["tools"] = json!([tools]);
+        }
+        let client = reqwest::Client::builder().timeout(self.timeout).build()?;
+        let url = format!(
+            "{}/models/{}:streamGenerateContent?alt=sse",
+            self.base_url, model
+        );
+        let order = self.api_keys.order();
+        if order.is_empty() {
+            anyhow::bail!("no API key configured for gemini");
+        }
+        let mut response = None;
+        let mut last_error = String::new();
+        for (index, key) in order.iter().enumerate() {
+            let result = client
+                .post(&url)
+                .header("x-goog-api-key", key)
+                .json(&payload)
+                .send()
+                .await?;
+            if result.status().is_success() {
+                response = Some(result);
+                break;
+            }
+            let status = result.status();
+            let body = result.text().await.unwrap_or_default();
+            last_error = format!(
+                "gemini returned {status}: {}",
+                body.chars().take(1000).collect::<String>()
+            );
+            // Google reports an invalid key as HTTP 400 with a structured
+            // API_KEY_INVALID reason instead of 401/403, so rotate on that too.
+            let bad_key = Self::invalid_key_response(status.as_u16(), &body);
+            if (!should_rotate_key(status) && !bad_key) || index + 1 == order.len() {
+                anyhow::bail!(last_error);
+            }
+        }
+        let response = response.ok_or_else(|| anyhow::anyhow!(last_error))?;
+
+        let mut calls: Vec<ToolCall> = Vec::new();
+        let mut buffer = String::new();
+        let mut stream = response.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk?;
+            buffer.push_str(&String::from_utf8_lossy(&chunk));
+            while let Some(index) = buffer.find('\n') {
+                let line = buffer[..index].trim_end_matches('\r').to_string();
+                buffer.drain(..=index);
+                let Some(data) = line.strip_prefix("data:") else {
+                    continue;
+                };
+                let data = data.trim();
+                if data.is_empty() || data == "[DONE]" {
+                    continue;
+                }
+                let Ok(value) = serde_json::from_str::<Value>(data) else {
+                    continue;
+                };
+                if let Some(usage) = value.get("usageMetadata") {
+                    let input = usage.get("promptTokenCount").and_then(Value::as_i64);
+                    let output = usage
+                        .get("candidatesTokenCount")
+                        .and_then(Value::as_i64)
+                        .or_else(|| usage.get("thoughtsTokenCount").and_then(Value::as_i64));
+                    if let (Some(input_tokens), Some(output_tokens)) = (input, output) {
+                        if tx
+                            .send(ProviderEvent::Usage {
+                                input_tokens,
+                                output_tokens,
+                            })
+                            .await
+                            .is_err()
+                        {
+                            return Ok(());
+                        }
+                    }
+                }
+                let parts = value
+                    .get("candidates")
+                    .and_then(Value::as_array)
+                    .and_then(|items| items.first())
+                    .and_then(|candidate| candidate.get("content"))
+                    .and_then(|content| content.get("parts"))
+                    .and_then(Value::as_array);
+                let Some(parts) = parts else {
+                    continue;
+                };
+                for part in parts {
+                    if let Some(text) = part.get("text").and_then(Value::as_str) {
+                        if !text.is_empty()
+                            && tx
+                                .send(ProviderEvent::Text(text.to_string()))
+                                .await
+                                .is_err()
+                        {
+                            return Ok(());
+                        }
+                    }
+                    if let Some(function) = part.get("functionCall") {
+                        let Some(name) = function.get("name").and_then(Value::as_str) else {
+                            continue;
+                        };
+                        let arguments = function
+                            .get("args")
+                            .cloned()
+                            .filter(Value::is_object)
+                            .unwrap_or_else(|| json!({}));
+                        calls.push(ToolCall {
+                            id: format!("call_{}", uuid::Uuid::new_v4().simple()),
+                            name: name.to_string(),
+                            raw_arguments: arguments.to_string(),
+                            arguments,
+                        });
+                    }
+                }
+            }
+        }
+        if !calls.is_empty() {
+            let _ = tx.send(ProviderEvent::ToolCalls(calls)).await;
+        }
+        let _ = tx.send(ProviderEvent::Done).await;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn converts_tool_calls_and_results() {
+        let messages = vec![
+            Message::system("be brief"),
+            Message::user("hi"),
+            Message {
+                role: "assistant".into(),
+                content: String::new(),
+                images: vec![],
+                tool_calls: vec![ToolCall {
+                    id: "call_1".into(),
+                    name: "read_file".into(),
+                    arguments: json!({"path": "a.txt"}),
+                    raw_arguments: String::new(),
+                }],
+                tool_call_id: None,
+                reasoning: vec![],
+            },
+            Message {
+                role: "tool".into(),
+                content: json!({"content": "hello"}).to_string(),
+                images: vec![],
+                tool_calls: vec![],
+                tool_call_id: Some("call_1".into()),
+                reasoning: vec![],
+            },
+        ];
+        let (contents, system) = GeminiProvider::contents_value(&messages);
+        assert_eq!(system[0]["text"], "be brief");
+        assert_eq!(contents[1]["role"], "model");
+        assert_eq!(contents[1]["parts"][0]["functionCall"]["name"], "read_file");
+        assert_eq!(contents[2]["role"], "user");
+        assert_eq!(
+            contents[2]["parts"][0]["functionResponse"]["name"],
+            "read_file"
+        );
+        assert_eq!(
+            contents[2]["parts"][0]["functionResponse"]["response"]["content"],
+            "hello"
+        );
+    }
+
+    #[test]
+    fn detects_invalid_key_responses_for_rotation() {
+        assert!(GeminiProvider::invalid_key_response(
+            400,
+            r#"{"error":{"status":"INVALID_ARGUMENT","details":[{"reason":"API_KEY_INVALID"}]}}"#
+        ));
+        assert!(GeminiProvider::invalid_key_response(
+            400,
+            "API key not valid. Please pass a valid API key."
+        ));
+        assert!(!GeminiProvider::invalid_key_response(
+            400,
+            r#"{"error":{"status":"INVALID_ARGUMENT"}}"#
+        ));
+        assert!(!GeminiProvider::invalid_key_response(
+            500,
+            "API_KEY_INVALID"
+        ));
+    }
+
+    #[test]
+    fn tool_result_images_become_inline_data_parts() {
+        let messages = vec![
+            Message {
+                role: "assistant".into(),
+                content: String::new(),
+                images: vec![],
+                tool_calls: vec![ToolCall {
+                    id: "call_1".into(),
+                    name: "screenshot".into(),
+                    arguments: json!({}),
+                    raw_arguments: String::new(),
+                }],
+                tool_call_id: None,
+                reasoning: vec![],
+            },
+            Message {
+                role: "tool".into(),
+                content: json!({"ok": true}).to_string(),
+                images: vec![crate::agent::types::ImageInput {
+                    mime: "image/png".into(),
+                    data_base64: "aGVsbG8=".into(),
+                }],
+                tool_calls: vec![],
+                tool_call_id: Some("call_1".into()),
+                reasoning: vec![],
+            },
+        ];
+        let (contents, _) = GeminiProvider::contents_value(&messages);
+        assert_eq!(contents[1]["parts"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            contents[1]["parts"][1]["inlineData"]["mimeType"],
+            "image/png"
+        );
+        assert_eq!(contents[1]["parts"][1]["inlineData"]["data"], "aGVsbG8=");
+    }
+
+    #[test]
+    fn sanitizes_unsupported_schema_keys() {
+        let schema = json!({
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {"q": {"type": "string", "default": "x"}}
+        });
+        let sanitized = GeminiProvider::sanitize_schema(&schema);
+        assert!(sanitized.get("additionalProperties").is_none());
+        assert!(sanitized["properties"]["q"].get("default").is_none());
+    }
+}

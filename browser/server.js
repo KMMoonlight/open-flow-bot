@@ -24,6 +24,44 @@ const VIEWPORT = {
   width: Math.max(320, Number(process.env.BROWSER_VIEWPORT_WIDTH || 1280)),
   height: Math.max(240, Number(process.env.BROWSER_VIEWPORT_HEIGHT || 800)),
 };
+const MAX_EXEC_CODE_CHARS = Math.max(1_000, Number(process.env.BROWSER_MAX_EXEC_CHARS || 50_000));
+const MAX_CDP_RESULT_CHARS = Math.max(
+  1_000,
+  Number(process.env.BROWSER_MAX_CDP_RESULT_CHARS || 200_000),
+);
+
+// Raw CDP is powerful enough to bypass the navigation guard (Fetch,
+// Page.navigate) or read credentials (cookies, storage), so only inspection
+// and interaction domains are exposed. Runtime.evaluate is already available
+// through the dedicated `exec` action and is governed by the same page origin
+// and network guard.
+const CDP_METHODS = new Set([
+  'Runtime.evaluate',
+  'Runtime.getProperties',
+  'Runtime.compileScript',
+  'DOM.getDocument',
+  'DOM.querySelector',
+  'DOM.querySelectorAll',
+  'DOM.getOuterHTML',
+  'DOM.describeNode',
+  'DOM.getBoxModel',
+  'Page.captureScreenshot',
+  'Page.getLayoutMetrics',
+  'Page.getNavigationHistory',
+  'Page.getFrameTree',
+  'Emulation.setDeviceMetricsOverride',
+  'Emulation.clearDeviceMetricsOverride',
+  'Emulation.setEmulatedMedia',
+  'Input.dispatchMouseEvent',
+  'Input.dispatchKeyEvent',
+  'Input.insertText',
+  'Log.enable',
+  'Log.clear',
+  'Performance.getMetrics',
+  'Performance.enable',
+  'Accessibility.getFullAXTree',
+  'CSS.getComputedStyleForNode',
+]);
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -191,6 +229,43 @@ function attachDiagnostics(session, page) {
   });
 }
 
+// Dialogs block the page until they are handled. The default policy dismisses
+// them immediately so a stray alert cannot wedge the session. A one-shot
+// handler can be armed with the `dialog` action to accept (optionally with
+// prompt text) the next dialog a click or navigation triggers.
+function attachDialogHandler(session, page) {
+  page.on('dialog', (dialog) => {
+    try {
+      if (session.dialogs.length >= 100) session.dialogs.shift();
+      session.dialogs.push({
+        type: dialog.type(),
+        message: String(dialog.message() || '').slice(0, 4_000),
+        default_value: String(dialog.defaultValue() || '').slice(0, 4_000),
+        url: page.url(),
+        at: new Date().toISOString(),
+      });
+      const once = session.dialogOnce;
+      session.dialogOnce = null;
+      const accept = Boolean(once && once.accept === true);
+      const promptText =
+        once && typeof once.prompt_text === 'string' ? once.prompt_text.slice(0, 4_000) : undefined;
+      const handled = accept ? dialog.accept(promptText) : dialog.dismiss();
+      handled.catch(() => {});
+    } catch {
+      dialog.dismiss().catch(() => {});
+    }
+  });
+}
+
+async function newPage(session) {
+  const page = await session.context.newPage();
+  page.setDefaultTimeout(ACTION_TIMEOUT_MS);
+  page.setDefaultNavigationTimeout(NAV_TIMEOUT_MS);
+  attachDialogHandler(session, page);
+  attachDiagnostics(session, page);
+  return page;
+}
+
 async function createSession(id) {
   if (sessions.size >= MAX_SESSIONS) {
     let oldestId = null;
@@ -215,21 +290,19 @@ async function createSession(id) {
   }
   const context = await activeBrowser.newContext(options);
   await context.route('**/*', guardRoute);
-  const page = await context.newPage();
-  page.setDefaultTimeout(ACTION_TIMEOUT_MS);
-  page.setDefaultNavigationTimeout(NAV_TIMEOUT_MS);
-  page.on('dialog', (dialog) => dialog.dismiss().catch(() => {}));
-
   const session = {
     id,
     context,
-    pages: [page],
+    pages: [],
     active: 0,
     lastUsed: Date.now(),
     queue: Promise.resolve(),
     consoleLogs: [],
+    dialogs: [],
+    dialogOnce: null,
   };
-  attachDiagnostics(session, page);
+  const page = await newPage(session);
+  session.pages.push(page);
   sessions.set(id, session);
   return session;
 }
@@ -325,9 +398,18 @@ async function snapshot(page, format) {
         if (items.length >= 80) break;
         const rect = element.getBoundingClientRect();
         if (rect.width === 0 || rect.height === 0) continue;
+        // Never expose live input values (passwords, tokens, typed text). Only
+        // button captions are safe and useful; everything else uses a static
+        // label so vault_fill results cannot echo secrets back to the model.
+        const tag = element.tagName.toLowerCase();
+        const type = (element.getAttribute('type') || '').toLowerCase();
+        const safeValue =
+          tag === 'input' && ['button', 'submit', 'reset'].includes(type)
+            ? element.value
+            : '';
         const label = (
           element.innerText ||
-          element.value ||
+          safeValue ||
           element.getAttribute('aria-label') ||
           element.getAttribute('placeholder') ||
           ''
@@ -335,8 +417,8 @@ async function snapshot(page, format) {
           .trim()
           .slice(0, 120);
         items.push({
-          tag: element.tagName.toLowerCase(),
-          type: element.getAttribute('type') || '',
+          tag,
+          type,
           text: label,
           selector: selectorFor(element),
           href: element.href || '',
@@ -506,22 +588,18 @@ async function runAction(session, action, body) {
       return { tabs, active: session.active };
     }
     case 'tab_new': {
-      const newPage = await session.context.newPage();
-      newPage.setDefaultTimeout(ACTION_TIMEOUT_MS);
-      newPage.setDefaultNavigationTimeout(NAV_TIMEOUT_MS);
-      newPage.on('dialog', (dialog) => dialog.dismiss().catch(() => {}));
-      attachDiagnostics(session, newPage);
-      session.pages.push(newPage);
+      const added = await newPage(session);
+      session.pages.push(added);
       session.active = session.pages.length - 1;
       if (body.url) {
         const url = requireString(body.url, 'url');
         await assertPublicUrl(url);
-        await newPage.goto(url, {
+        await added.goto(url, {
           waitUntil: 'domcontentloaded',
           timeout: NAV_TIMEOUT_MS,
         });
       }
-      return snapshot(newPage, body.format === 'html' ? 'html' : 'text');
+      return snapshot(added, body.format === 'html' ? 'html' : 'text');
     }
     case 'tab_switch': {
       const index = clampNumber(body.index, 0, session.pages.length - 1, 0);
@@ -563,6 +641,183 @@ async function runAction(session, action, body) {
         data_base64: data.toString('base64'),
       };
       await download.delete().catch(() => {});
+      return result;
+    }
+    case 'exec': {
+      const code = requireString(body.code, 'code');
+      if (code.length > MAX_EXEC_CODE_CHARS) throw badRequest('code is too long');
+      const client = await session.context.newCDPSession(page);
+      try {
+        const evaluated = await client.send('Runtime.evaluate', {
+          expression: code,
+          returnByValue: true,
+          awaitPromise: true,
+          userGesture: true,
+        });
+        if (evaluated.exceptionDetails) {
+          const detail =
+            evaluated.exceptionDetails.exception?.description ||
+            evaluated.exceptionDetails.text ||
+            'JavaScript evaluation failed';
+          throw badRequest(`exec failed: ${detail}`.slice(0, 4_000));
+        }
+        const value = evaluated.result ? evaluated.result.value : null;
+        const serialized = JSON.stringify(value);
+        if (serialized && serialized.length > MAX_CDP_RESULT_CHARS) {
+          throw new HttpError(413, 'exec result is too large');
+        }
+        return {
+          url: page.url(),
+          title: await page.title().catch(() => ''),
+          type: evaluated.result ? evaluated.result.type : null,
+          result: value,
+        };
+      } finally {
+        await client.detach().catch(() => {});
+      }
+    }
+    case 'cdp': {
+      const method = requireString(body.method, 'method');
+      if (!CDP_METHODS.has(method)) {
+        throw badRequest(`CDP method is not allowed: ${method}`);
+      }
+      const params = body.params === undefined ? {} : body.params;
+      if (!params || typeof params !== 'object' || Array.isArray(params)) {
+        throw badRequest('params must be an object');
+      }
+      const client = await session.context.newCDPSession(page);
+      try {
+        const result = await client.send(method, params);
+        const serialized = JSON.stringify(result);
+        if (serialized && serialized.length > MAX_CDP_RESULT_CHARS) {
+          throw new HttpError(413, 'CDP result is too large');
+        }
+        return { url: page.url(), method, result };
+      } catch (error) {
+        if (error instanceof HttpError) throw error;
+        throw badRequest(`CDP call failed: ${error.message || error}`.slice(0, 4_000));
+      } finally {
+        await client.detach().catch(() => {});
+      }
+    }
+    case 'dialog': {
+      const operation = typeof body.operation === 'string' ? body.operation : 'list';
+      if (operation === 'once') {
+        session.dialogOnce = {
+          accept: body.accept === true,
+          prompt_text: typeof body.prompt_text === 'string' ? body.prompt_text : undefined,
+        };
+        return { armed: true, accept: session.dialogOnce.accept };
+      }
+      if (operation === 'clear') {
+        session.dialogs = [];
+        session.dialogOnce = null;
+        return { cleared: true };
+      }
+      if (operation !== 'list') {
+        throw badRequest('dialog operation must be list, once or clear');
+      }
+      const limit = clampNumber(body.limit, 1, 100, 20);
+      return {
+        url: page.url(),
+        title: await page.title().catch(() => ''),
+        count: session.dialogs.length,
+        armed: Boolean(session.dialogOnce),
+        dialogs: session.dialogs.slice(-limit),
+      };
+    }
+    case 'vault_fill': {
+      const username = typeof body.username === 'string' ? body.username : '';
+      const password = typeof body.password === 'string' ? body.password : '';
+      if (!username && !password) throw badRequest('credential is empty');
+      const site = typeof body.site === 'string'
+        ? body.site.trim().toLowerCase().replace(/\.$/, '')
+        : '';
+      if (!site) throw badRequest('site is required for vault_fill');
+      let currentHost = '';
+      try {
+        currentHost = new URL(page.url()).hostname.toLowerCase().replace(/\.$/, '');
+      } catch {
+        currentHost = '';
+      }
+      const sameSite =
+        currentHost === site ||
+        currentHost === `www.${site}` ||
+        site === `www.${currentHost}`;
+      if (!sameSite) {
+        throw badRequest(
+          `saved credential is for ${site}, but the current page is ${currentHost || 'not a web page'}`
+        );
+      }
+      const savedScheme = typeof body.scheme === 'string'
+        ? body.scheme.trim().toLowerCase()
+        : '';
+      if (savedScheme && savedScheme !== 'http' && savedScheme !== 'https') {
+        throw badRequest('scheme must be http or https');
+      }
+      if (savedScheme) {
+        const currentScheme = new URL(page.url()).protocol.replace(/:$/, '');
+        if (currentScheme !== savedScheme) {
+          throw badRequest(
+            `saved credential is for ${savedScheme}, but the current page uses ${currentScheme}`
+          );
+        }
+      }
+      if (body.port !== undefined && body.port !== null) {
+        const savedPort = Number(body.port);
+        if (!Number.isInteger(savedPort) || savedPort < 1 || savedPort > 65_535) {
+          throw badRequest('port must be a valid TCP port');
+        }
+        const current = new URL(page.url());
+        const currentPort = Number(
+          current.port || (current.protocol === 'https:' ? 443 : 80)
+        );
+        if (currentPort !== savedPort) {
+          throw badRequest(
+            `saved credential is for port ${savedPort}, but the current page uses ${currentPort}`
+          );
+        }
+      }
+      const fill = async (locator, value, label) => {
+        if (!value) return false;
+        if ((await locator.count().catch(() => 0)) === 0) return false;
+        try {
+          await locator.first().fill(value, { timeout: ACTION_TIMEOUT_MS });
+          return true;
+        } catch (error) {
+          throw badRequest(`${label} field could not be filled: ${error.message || error}`);
+        }
+      };
+      const usernameSelector =
+        typeof body.username_selector === 'string' && body.username_selector.trim()
+          ? body.username_selector.trim()
+          : null;
+      const passwordSelector =
+        typeof body.password_selector === 'string' && body.password_selector.trim()
+          ? body.password_selector.trim()
+          : null;
+      const userFilled = await fill(
+        usernameSelector
+          ? page.locator(usernameSelector)
+          : page.locator(
+              'input[autocomplete="username"], input[type="email"], input[name*="user" i], input[name*="email" i]',
+            ),
+        username,
+        'username',
+      );
+      const passwordFilled = await fill(
+        passwordSelector ? page.locator(passwordSelector) : page.locator('input[type="password"]'),
+        password,
+        'password',
+      );
+      if (!passwordFilled) throw badRequest('password field was not found');
+      if (body.submit === true) {
+        await page.keyboard.press('Enter', { timeout: ACTION_TIMEOUT_MS });
+        await settle(page);
+      }
+      const result = await snapshot(page, 'text');
+      result.username_filled = userFilled;
+      result.password_filled = passwordFilled;
       return result;
     }
     case 'screenshot': {
@@ -629,6 +884,10 @@ async function handleAction(body) {
       'tab_switch',
       'tab_close',
       'download',
+      'cdp',
+      'exec',
+      'dialog',
+      'vault_fill',
     ].includes(action)
   ) {
     throw badRequest('unknown action');

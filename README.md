@@ -84,7 +84,7 @@ openssl rand -hex 32
 ### 2. 准备数据目录
 
 ```bash
-mkdir -p data-rs/{db,files,workspace,snapshots,memory,skills,logs}
+mkdir -p data-rs/{db,files,workspace,snapshots,memory,skills,plugins,logs}
 ```
 
 Linux 服务器上确保目录属于 `AGENT_UID:AGENT_GID`：
@@ -179,7 +179,13 @@ docker compose up -d
 
 也支持任何 OpenAI 兼容端点（OpenRouter、vLLM、Ollama 的 `/v1` 等），改 `OPENAI_BASE_URL` 即可；或配置 `ANTHROPIC_API_KEY` / `ANTHROPIC_MODEL` 走 Anthropic Messages API（带 prompt cache 断点）；或配置 `OPENAI_RESPONSES_API_KEY` / `OPENAI_RESPONSES_MODEL` 并把 `MODEL_PROVIDER` 设为 `openai_responses`，走 `/v1/responses`（key/base/model 留空时回退到对应的 `OPENAI_*` 值）。不配置 key 时默认是 `mock`，可以用 `/shell echo hi` 验证工具链路。需要多 key 轮换时，设置 `OPENAI_API_KEYS` / `OPENAI_RESPONSES_API_KEYS` / `ANTHROPIC_API_KEYS`（逗号或换行分隔）：请求在 401/402/403/429 时会自动换下一个 key，主 key 与列表合并去重。
 
-用户可以在 settings 里切换 `model_provider`（`mock` / `openai` / `openai_responses` / `anthropic`，或启动时注册的 OAuth 订阅 profile 名），下一轮立即生效；`MODEL_FALLBACK` 可以配置逗号分隔的备用 provider 链，仅在主 provider **未产生任何输出前**失败时切换，`PROVIDER_RETRIES` 控制每个 provider 的重试次数。流式过程中取消 turn 会在 250ms 内中止 provider 任务。
+原生协议还支持：
+
+- `gemini`：Google Generative Language `streamGenerateContent`，`GEMINI_API_KEY` / `GEMINI_API_KEYS`、`GEMINI_BASE_URL`、`GEMINI_MODEL`。
+- `bedrock`：AWS Bedrock Converse，启动时用 SigV4 签名；需要 `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`（可选 `AWS_SESSION_TOKEN`）、`AWS_REGION`、`BEDROCK_MODEL`。当前为非流式，一次性返回文本和 tool call。
+- `azure_openai`：Azure OpenAI Chat Completions，用 `api-key` 头和 `api-version` 查询参数；需要 `AZURE_OPENAI_BASE_URL`、`AZURE_OPENAI_API_KEY` / `AZURE_OPENAI_API_KEYS`、部署名 `AZURE_OPENAI_MODEL`、`AZURE_OPENAI_API_VERSION`。
+
+用户可以在 settings 里切换 `model_provider`（`mock` / `openai` / `openai_responses` / `anthropic` / `gemini` / `bedrock` / `azure_openai`，或启动时注册的 OAuth 订阅 profile 名），下一轮立即生效；`MODEL_FALLBACK` 可以配置逗号分隔的备用 provider 链，仅在主 provider **未产生任何输出前**失败时切换，`PROVIDER_RETRIES` 控制每个 provider 的重试次数。流式过程中取消 turn 会在 250ms 内中止 provider 任务。
 
 ## 本地开发（不用 Docker）
 
@@ -294,6 +300,8 @@ cargo test
 | PATCH/DELETE | `/v1/lifecycle-hooks/{id}` | 更新/删除钩子（创建时 secret 写入加密凭证库） |
 | GET | `/v1/lifecycle-hooks/{id}/deliveries?limit=&offset=` | 钩子执行/投递记录 |
 | POST | `/v1/lifecycle-hooks/{id}/test` | 用样例事件试跑钩子（不创建 turn） |
+| GET | `/v1/plugins` | 只读列出 `PLUGINS_DIR` 中加载的插件 manifest 与其钩子数量 |
+| GET/PUT/DELETE | `/v1/browser/credentials` | 浏览器登录凭证库：列表（不返回密码）/按 `site` 保存/删除；密码只用于 `browser` 的 `vault` 填表 |
 | GET/POST | `/v1/mcp/servers` | MCP HTTP/stdio server；`POST /v1/mcp/call` |
 | GET/POST | `/v1/webhooks` | Webhook 管理；`POST /v1/hooks/{secret}` 触发 |
 | | | Webhook 可开启 `signature_required`；需要 `x-webhook-timestamp` + `x-webhook-nonce` + `x-webhook-signature: sha256=<hex>`；绑定 `job_id` 时请求体注入任务（agent 追加 `## Trigger payload`，`no_agent` 通过 `WEBHOOK_PAYLOAD` 环境变量传入） |
@@ -352,11 +360,13 @@ curl -sS -X PUT https://agent.example.com/v1/settings \
 
 开启时默认策略 `APPROVAL_MODE=dangerous`：命中危险模式（`rm -rf`、`mkfs`、`dd`、`shutdown`、`curl | sh` 等）的 shell 命令，以及浏览器的 `click` / `type` 交互，才需要审批。
 
-`APPROVAL_MODE=smart` 会把本来需要人工审批的调用先交给当前模型判断：低风险动作直接放行（仅这一次，不写入 `allow_always`），明确危险的动作直接拒绝并作为工具错误返回，无法判断、超时或模型调用失败时升级为人工审批（fail-closed）。hardline 黑名单与 `deny_commands` 仍然先于该判断生效，智能审批无法绕过；读取凭证文件/环境变量、`sudo`/`ssh`/`scp`、以及带提交的浏览器表单输入会直接升级人工，不交给模型判断。无人值守 turn（job/webhook/heartbeat）遇到升级为人工审批的调用仍按 fail-closed 阻止。辅助判断最多等待 20 秒，工具参数超过 4k 字符会被截断。
+`APPROVAL_MODE=smart` 会把本来需要人工审批的调用先交给当前模型判断：低风险动作直接放行（仅这一次，不写入 `allow_always`），明确危险的动作直接拒绝并作为工具错误返回，无法判断、超时或模型调用失败时升级为人工审批（fail-closed）。hardline 黑名单与 `deny_commands` 仍然先于该判断生效，智能审批无法绕过；读取凭证文件/环境变量、`sudo`/`ssh`/`scp`、浏览器表单提交、`execute_code`、浏览器 `exec`/CDP `Runtime.evaluate` 与凭证填表会直接升级人工，不交给模型判断。无人值守 turn（job/webhook/heartbeat）遇到升级为人工审批的调用仍按 fail-closed 阻止。辅助判断最多等待 20 秒，工具参数超过 4k 字符会被截断。
 
 把 `approval_mode` 设为 `strict` 后，所有 shell 命令、`write_file`、`patch`、`make_dir` 都需要审批。`allow_always` 对文件写入会存成 `write_file:<path>` / `patch:<path>` / `make_dir:<path>`。
 
 `delete_file` 和 `move_file` 是破坏性操作，只要审批模块开启（无论 `dangerous` 还是 `strict`）就必须审批；对应的 `allow_always` key 是 `delete_file:<path>` 和 `move_file:<from>-><to>`，只放行完全相同的那一次操作。
+
+`execute_code` 只要审批模块开启就始终需要审批（不能 `allow_always`），smart 模式也不会把它交给辅助模型自动放行。脚本内部的嵌套工具调用没有中途弹审批的通道，因此需要审批的 shell 命令、超出 allowlist 的工具、以及 hardline / `deny_commands` 命中项会直接以工具错误拒绝，而不是静默执行。
 
 审批会：
 
@@ -540,15 +550,23 @@ admin oauth delete <provider>
 | action | 用途 | 是否需要审批 |
 |---|---|---|
 | `open` | 打开 http(s) 页面 | 否 |
+| `back` / `forward` | 页面前进/后退 | 否 |
 | `snapshot` | 返回页面文本/HTML，并附带可交互元素的 CSS selector | 否 |
+| `console` | 读取最近的控制台日志/错误 | 否 |
+| `get_images` | 列出页面图片及其地址/尺寸 | 否 |
 | `screenshot` | 截图并保存到 `/files` | 否 |
-| `download` | 点击 selector 并下载文件到 `/files` | 否 |
+| `download` | 点击 selector 并下载文件到 `/files`（大小上限 100MB） | 否 |
 | `tabs` | 列出标签页 | 否 |
 | `tab_new` | 新建标签页，可带 URL | 否 |
 | `tab_switch` | 切换标签页 | 否 |
 | `tab_close` | 关闭标签页 | 否 |
+| `press` / `scroll` | 按键/滚动 | 否 |
 | `click` | 点击 CSS selector | 是 |
 | `type` | 向 selector 输入文本，可 `submit` 回车 | 是 |
+| `exec` | 在当前页面执行 JavaScript，返回值必须是可 JSON 序列化的 | 是 |
+| `cdp` | 原始 CDP 调用，仅限 allowlist 中的 DOM/Runtime/Page/Emulation/Input/Log/Performance/Accessibility/CSS 方法 | `Runtime.evaluate` 与 `Input.*` 需要 |
+| `dialog` | 列出/清理对话框，或一次性接受（可填 prompt 文本）/关闭下一个对话框 | 接受需要 |
+| `vault` | `list` / `fill` / `delete` 已保存的站点登录凭证；密码不会进入模型上下文 | 是 |
 | `close` | 释放当前会话的浏览器 | 否 |
 
 示例工具参数：
@@ -558,13 +576,16 @@ admin oauth delete <provider>
 {"action":"snapshot","format":"text"}
 {"action":"click","selector":"#login"}
 {"action":"type","selector":"input[name=q]","text":"hello","submit":true}
+{"action":"exec","code":"document.title"}
+{"action":"cdp","method":"DOM.getDocument","params":{"depth":1}}
+{"action":"dialog","operation":"once","accept":true}
+{"action":"vault","operation":"fill","site":"example.com","submit":true}
 {"action":"screenshot","full_page":false}
 {"action":"download","selector":"a.report"}
 {"action":"tabs"}
-{"action":"tab_new","url":"https://example.com"}
-{"action":"tab_switch","index":1}
-{"action":"tab_close","index":1}
 ```
+
+`vault` 使用的账号密码通过 `PUT /v1/browser/credentials`（body：`site`、`username`、`password`，可选 `username_selector`/`password_selector`）提前写入加密凭证库，`GET` 只返回站点/用户名/scheme/端口，不返回密码；`DELETE ?site=example.com` 删除。密码只在后端解密后传给 browser 侧车完成一次填表，不会出现在工具结果或会话历史里。
 
 截图返回 `file` 元数据（含 `/v1/files/{id}`），不会把 base64 塞进模型上下文。浏览器会话按 `conversation_id` 隔离，默认 30 分钟空闲回收，最多 8 个并发会话。
 
@@ -573,8 +594,57 @@ admin oauth delete <provider>
 - 只允许 http(s)，拒绝 `file://`、`data:` 导航；
 - 拦截 loopback、RFC1918、link-local、CGNAT、云 metadata 等私网地址；
 - 每个请求（包括重定向和子资源）都过一次 DNS/私网检查；
-- 不暴露任意 JS evaluate；不接受下载；
+- JS `exec` 在页面上下文运行并需要审批；不提供 Node/文件系统桥；
+- CDP 只允许显式 allowlist，`Network.*`、`Storage.*`、`Page.navigate` 等导航/凭证读取方法被拒绝；`Runtime.evaluate` 与 `Input.*` 需要审批；
+- 凭证库填表只允许在保存凭证的站点（主机名或其 `www` 变体）上进行，且必须与保存时的 scheme 和端口一致（例如保存为 https 时不会填到 http，或同一主机的其他端口），当前页面不匹配时直接拒绝；
+- 下载有大小上限，落盘前不把内容塞进模型上下文；
 - browser 容器不映射端口、不挂载数据库/模型 key/用户文件。
+
+## 插件与外部终端
+
+生命周期插件是放在 `PLUGINS_DIR`（默认 `/data/plugins`）下的 JSON manifest，启动时加载，对所有用户的匹配事件生效；损坏或不合法的插件会被跳过并记录警告，不会阻止服务启动。API 和插件都不能通过 REST 动态安装，只有操作员能修改这个目录。`GET /v1/plugins` 只返回已加载插件的名称/描述/来源/钩子数量。
+
+单个文件 `audit.json`，或子目录中的 `plugin.json`：
+
+```json
+{
+  "name": "audit-tools",
+  "description": "Log every tool call to the local audit sink",
+  "enabled": true,
+  "hooks": [
+    {
+      "name": "log-tool-calls",
+      "kind": "shell",
+      "events": ["post_tool_call"],
+      "command": "/opt/hooks/log-tool-call.sh",
+      "timeout_seconds": 10
+    },
+    {
+      "name": "notify",
+      "kind": "webhook",
+      "events": ["on_session_end"],
+      "url": "https://hooks.example.com/agent",
+      "secret": "shared-hmac-secret"
+    }
+  ]
+}
+```
+
+插件钩子与用户创建的钩子走同一套策略：`name` 只允许字母/数字/`-`/`_`/`.`；事件必须存在于内置事件表；`shell` 命令仍受 hardline 黑名单检查；webhook URL 仍受 SSRF/黑名单检查。插件里的明文 `secret` 只允许出现在操作员维护的 manifest 中，REST 创建钩子仍必须把 secret 写入加密凭证库。每插件最多 16 个钩子、最多加载 32 个插件。
+
+executor 的 shell/process/job 命令可以通过 `TERMINAL_BACKEND` 交给外部环境：
+
+| 值 | 行为 |
+|---|---|
+| `local` / `host` | 默认；配置 bwrap 时在 bubblewrap 中执行 |
+| `docker` | `docker run --rm -i`，挂载用户 workspace，默认 `ubuntu:24.04`，可用 `TERMINAL_DOCKER_IMAGE` / `TERMINAL_DOCKER_NETWORK` / `TERMINAL_DOCKER_ARGS` 调整 |
+| `ssh` | `ssh -o BatchMode=yes`，需要 `TERMINAL_SSH_HOST`，可选 user/port/key/workdir/opts |
+| `singularity` / `apptainer` | `singularity exec --bind <workspace>:/workspace`，需要 `TERMINAL_SINGULARITY_IMAGE` |
+| `custom` / `modal` / `daytona` / `vercel` | 执行 `TERMINAL_BACKEND_COMMAND` 模板；必须含 `{command}`，可用 `{cwd}`、`{workspace}`，替换值会 shell-quote |
+
+非 local 后端会绕过 bwrap，因此隔离/网络策略由 Docker、SSH 主机或远端平台负责；executor 仍会剥离自身环境中的凭证变量。Docker 后端需要 executor 进程能访问 Docker daemon（默认 compose 故意不挂 `docker.sock`，使用它意味着额外的安全取舍）。
+
+`execute_code` 的 Python 脚本在 executor 中运行，但每次调用会通过一个临时、带随机 Bearer token 的本机桥回调 API 执行嵌套工具。executor 与 API 分处不同容器/主机时，设置 `EXECUTE_CODE_BRIDGE_HOST` 为 executor 能解析到的 API 主机名（compose 默认 `api`，本地同机用 `127.0.0.1`）；非 loopback 时桥监听所有接口，但端口不对外发布且仍有 token 校验。
 
 ## 工作区快照
 
@@ -837,27 +907,28 @@ rm -rf data-rs
 - 会话、消息、turn、取消；每会话单 active turn
 - 服务重启恢复：`queued/running` 标记 `interrupted`，审批过期自动恢复 turn
 - 流式草稿落库：`message.draft` + `draft_content`，断线可恢复半截回答
-- mock / OpenAI 兼容 / OpenAI Responses / Anthropic Messages 模型，流式输出，多级 provider fallback（fallback 使用目标 provider 的默认模型；未配置的 provider 跳过，不静默降级到 mock）
-- 工具：shell、process（后台进程，支持 status/wait/write/kill）、read_file、write_file、patch、delete_file、move_file、make_dir、list_dir、send_file、view_image、grep、glob、session_search、todo、web_search、web_extract、browser、memory、skills、subagent、MCP（`tool_search` / `tool_describe` / `tool_call` 按需发现）
-- 浏览器侧车：打开页面、前进/后退、文本/DOM 快照、点击、输入、按键、滚动、控制台日志、图片列表、截图、下载、多标签页
-- 危险命令、浏览器交互、strict 模式文件写审批、`allow_always`、可选推送 webhook
+- mock / OpenAI 兼容 / OpenAI Responses / Anthropic Messages / 原生 Gemini / AWS Bedrock Converse / Azure OpenAI 模型，流式输出（Bedrock 当前为非流式），多级 provider fallback（fallback 使用目标 provider 的默认模型；未配置的 provider 跳过，不静默降级到 mock）
+- 工具：shell、process（后台进程，支持 status/wait/write/kill）、read_file、write_file、patch、delete_file、move_file、make_dir、list_dir、send_file、view_image、grep、glob、session_search、todo、web_search、web_extract、browser、memory、skills、subagent、MCP（`tool_search` / `tool_describe` / `tool_call` 按需发现）、`execute_code`（Python 脚本通过回环/内网工具桥调用 allowlist 内的工具，嵌套调用同样受 Bot 工具 allow/deny 约束）、`vision_analyze`、`image_generate`、`video_analyze`、`video_generate`、`manage_connections`、`manage_catalog`
+- 浏览器侧车：打开页面、前进/后退、文本/DOM 快照、点击、输入、按键、滚动、控制台日志、图片列表、截图、下载、多标签页、页面内 JS `exec`、CDP allowlist、对话框处理、加密凭证库自动填表
+- 危险命令、浏览器交互、strict 模式文件写审批、`allow_always`、可选推送 webhook；`execute_code` 始终审批且不能 always-allow，脚本内无法中途弹审批的高风险调用直接拒绝
 - WebSocket 事件、`/v1/sync`
 - 文件上传/下载/Range、消息附件；工作区快照与回滚
 - 定时任务、会话心跳（按会话持久化周期 prompt，最短 60 秒，仅空闲时触发，遗漏 tick 合并为一次，支持暂停/恢复/清除，受 `scheduler_paused` 约束）、SKILL.md 技能（`skill_view(name, path)` 可读 `references/` 补充文件，`skill_manage` 可写入/删除这些文件，路径规范化防逃逸）、按 token 预算滚动摘要 + 旧工具结果微压缩、FTS5（CJK trigram）全文检索
 - 子代理、MCP HTTP/stdio 客户端（tool_search / tool_describe / tool_call 渐进发现工具）、webhook 触发
 - Job 失败重试/退避/取消；Subagent 深度、每 turn 次数限制与 `background=true` 异步模式
-- 无人值守 turn（job/webhook/heartbeat）审批 fail-closed；关闭审批仍保留 hardline 危险命令黑名单；`ask_user` 结构化澄清队列；todo 任务清单；技能 curator（pinned/job 引用保护、归档、实际使用次数与最近使用时间跟踪）
+- 无人值守 turn（job/webhook/heartbeat）审批 fail-closed；关闭审批仍保留 hardline 危险命令黑名单；`ask_user` 结构化澄清队列（1–5 个问题、多选、可跳过、可选超时）；todo 任务清单；技能 curator（pinned/job 引用保护、归档、实际使用次数与最近使用时间跟踪）
 - 上下文/turn/daily token 预算、成本估算
 - provider 重试/fallback、运行时模型切换、流式取消
 - OAuth 订阅 provider（Claude Max / ChatGPT Codex）：PKCE 登录或导入本机 CLI 凭证，token 加密存放、到期自动刷新、refresh token 轮换写回、401/403 刷新重试
 - 子代理 worktree 隔离（可选）：顶层子代理独立 git 分支/工作区，上传文件共享，非 git 工作区自动回退
-- 生命周期钩子：shell/webhook、12 类事件、block/approve/modify、fail-closed 超时、HMAC 签名与投递账本
+- 生命周期钩子：shell/webhook、31 类事件（含 `transform_tool_result` / `transform_terminal_output` / `transform_llm_output`、`pre_command`、`pre_verify`、压缩/会话/技能/子代理/审批事件）、block/approve/modify/context/replace、fail-closed 超时、HMAC 签名与投递账本；`PLUGINS_DIR` 中的操作员插件 manifest 会作为全局钩子合并加载，可通过 `GET /v1/plugins` 查看
 - OpenAPI、稳定错误码、WS ack/重放截断提示
 - 通知收件箱 + 深链、readiness、Prometheus、备份/恢复 CLI
 - 工具输出/审计脱敏
 - AES-256-GCM 加密凭证库；MCP 认证头引用凭证；支持主密钥轮换
 - 会话重命名/归档/删除/分支、消息删除、重新生成；Goals 目标管理
-- 图片附件作为多模态输入发送给模型；`view_image` 可读取工作区图片或文件库中的截图/生成图，图片挂到 tool 结果并在历史回放中恢复为多模态输入；PDF/DOCX/PPTX/EPUB/HTML/文本附件自动提取文本
+- 图片附件作为多模态输入发送给模型；`view_image` / `vision_analyze` 可读取工作区图片或文件库中的截图/生成图，`image_generate` 调用 OpenAI Images（生成/编辑）并落盘为文件，`video_analyze` 用 ffmpeg 抽帧后逐帧交给 vision 模型，`video_generate` 走可配置的通用视频后端；图片挂到 tool 结果并在历史回放中恢复为多模态输入；PDF/DOCX/PPTX/EPUB/HTML/文本附件自动提取文本
+- 终端后端：executor 可选 `local`（默认 bwrap 沙箱）、`docker`、`ssh`、`singularity`/`apptainer`，以及通过 `TERMINAL_BACKEND_COMMAND` 模板接入 Modal/Daytona/Vercel 或任意 CLI；外部后端仍会剥离敏感环境变量，但隔离边界由外部环境负责
 - 结构化 Bot 记忆、自动记忆提取、embedding 语义检索、按当前问题相关性注入记忆、按会话冻结记忆快照保 prompt 缓存、模型摘要
 - 消息 embedding + `/v1/search` keyword/semantic/hybrid、历史消息分批补索引
 - Bot 级设置与工具 allowlist；Bot 恢复

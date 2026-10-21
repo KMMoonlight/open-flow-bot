@@ -3,6 +3,7 @@ use axum::extract::{Path, Query, State};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::agent::clarification;
 use crate::agent::runtime::ApprovalRow;
 use crate::auth::Device;
 use crate::db::now_iso;
@@ -114,9 +115,9 @@ pub async fn decide(
     device: Device,
     Json(body): Json<DecisionRequest>,
 ) -> ApiResult<Json<Value>> {
-    if !["allow_once", "allow_always", "deny"].contains(&body.decision.as_str()) {
+    if !["allow_once", "allow_always", "deny", "skip"].contains(&body.decision.as_str()) {
         return Err(ApiError::BadRequest(
-            "decision must be allow_once, allow_always or deny".into(),
+            "decision must be allow_once, allow_always, deny or skip".into(),
         ));
     }
     expire_pending(&state).await?;
@@ -136,21 +137,48 @@ pub async fn decide(
             row.status
         )));
     }
-    let status = if body.decision == "deny" {
-        "denied"
-    } else {
-        "allowed"
+    let is_clarification = row.tool_name == "ask_user";
+    if body.decision == "skip" && !is_clarification {
+        return Err(ApiError::BadRequest(
+            "skip is only valid for an ask_user clarification".into(),
+        ));
+    }
+    if is_clarification {
+        let action: Value = serde_json::from_str(&row.action_json).unwrap_or(Value::Null);
+        if body.decision == "skip"
+            && action
+                .get("allow_skip")
+                .and_then(Value::as_bool)
+                .is_some_and(|allow| !allow)
+        {
+            return Err(ApiError::BadRequest(
+                "this clarification does not allow skipping".into(),
+            ));
+        }
+        if !matches!(body.decision.as_str(), "deny" | "skip") {
+            let answer = body
+                .answer
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| {
+                    ApiError::BadRequest(
+                        "answer is required to resolve an ask_user clarification".into(),
+                    )
+                })?;
+            clarification::check_answer(&action, answer).map_err(ApiError::BadRequest)?;
+        }
+    }
+    let status = match body.decision.as_str() {
+        "deny" => "denied",
+        "skip" => "skipped",
+        _ => "allowed",
     };
     let answer = body
         .answer
         .as_deref()
         .map(str::trim)
         .filter(|value| !value.is_empty());
-    if row.tool_name == "ask_user" && body.decision != "deny" && answer.is_none() {
-        return Err(ApiError::BadRequest(
-            "answer is required to resolve an ask_user clarification".into(),
-        ));
-    }
     sqlx::query(
         "UPDATE approvals SET status = ?, decision = ?, answer = ?, decided_at = ? WHERE id = ? AND status = 'pending'",
     )

@@ -160,6 +160,20 @@ impl Provider for MockProvider {
                 let _ = tx.send(ProviderEvent::Done).await;
                 return Ok(());
             }
+            if let Some(rest) = prompt.strip_prefix("/direct-call ") {
+                let (name, raw) = rest.split_once(' ').unwrap_or((rest, "{}"));
+                let arguments =
+                    serde_json::from_str::<Value>(raw).unwrap_or_else(|_| serde_json::json!({}));
+                let call = ToolCall {
+                    id: format!("call_{}", uuid::Uuid::new_v4().simple()),
+                    name: name.trim().into(),
+                    raw_arguments: arguments.to_string(),
+                    arguments,
+                };
+                let _ = tx.send(ProviderEvent::ToolCalls(vec![call])).await;
+                let _ = tx.send(ProviderEvent::Done).await;
+                return Ok(());
+            }
             if let Some(rest) = prompt.strip_prefix("/tool-call ") {
                 let (name, raw) = rest.split_once(' ').unwrap_or((rest, "{}"));
                 let inner =
@@ -227,6 +241,19 @@ impl Provider for MockProvider {
                 return Ok(());
             }
 
+            if let Some(raw) = prompt.strip_prefix("/ask-multi ") {
+                let arguments = serde_json::from_str::<Value>(raw.trim())
+                    .unwrap_or_else(|_| serde_json::json!({"question": raw.trim()}));
+                let call = ToolCall {
+                    id: format!("call_{}", uuid::Uuid::new_v4().simple()),
+                    name: "ask_user".into(),
+                    raw_arguments: arguments.to_string(),
+                    arguments,
+                };
+                let _ = tx.send(ProviderEvent::ToolCalls(vec![call])).await;
+                let _ = tx.send(ProviderEvent::Done).await;
+                return Ok(());
+            }
             if let Some(rest) = prompt.strip_prefix("/ask ") {
                 let mut parts = rest.split('|').map(str::trim);
                 let question = parts.next().unwrap_or_default();
@@ -331,6 +358,57 @@ impl ProviderRouter {
                     .with_thinking_budget(config.anthropic_thinking_budget_tokens),
                 ),
                 Some(config.anthropic_model.clone()),
+            );
+        }
+        let gemini_keys = config.gemini_keys();
+        if !gemini_keys.is_empty() {
+            router.register(
+                "gemini",
+                Arc::new(super::gemini::GeminiProvider::with_keys(
+                    gemini_keys,
+                    config.gemini_base_url.clone(),
+                    std::time::Duration::from_secs(120),
+                )),
+                Some(config.gemini_model.clone()),
+            );
+        }
+        if let (Some(access_key), Some(secret_key)) = (
+            config.bedrock_access_key.clone(),
+            config.bedrock_secret_key.clone(),
+        ) {
+            router.register(
+                "bedrock",
+                Arc::new(super::bedrock::BedrockProvider::new(
+                    access_key,
+                    secret_key,
+                    config.bedrock_session_token.clone(),
+                    config.bedrock_region.clone(),
+                    std::time::Duration::from_secs(120),
+                )),
+                Some(config.bedrock_model.clone()),
+            );
+        }
+        let azure_keys = config.azure_openai_keys();
+        if let (false, Some(base_url)) = (azure_keys.is_empty(), &config.azure_openai_base_url) {
+            let deployment = config.azure_openai_model.clone();
+            router.register(
+                "azure_openai",
+                Arc::new(
+                    super::openai::OpenAIProvider::with_keys(
+                        azure_keys,
+                        format!(
+                            "{}/openai/deployments/{deployment}",
+                            base_url.trim_end_matches('/')
+                        ),
+                        std::time::Duration::from_secs(120),
+                        config.openai_stream_usage,
+                    )
+                    .with_azure_style(
+                        "api-key",
+                        format!("api-version={}", config.azure_openai_api_version),
+                    ),
+                ),
+                Some(deployment),
             );
         }
         Arc::new(router)

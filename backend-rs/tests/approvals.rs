@@ -578,6 +578,110 @@ async fn ask_user_waits_for_answer_and_resumes() {
 }
 
 #[tokio::test]
+async fn ask_user_answers_multiple_questions() {
+    let (_dir, state, token) = setup().await;
+    let conversation_id = create_conversation(&state, &token).await;
+    let turn = send_turn(
+        &state,
+        &token,
+        &conversation_id,
+        r#"/ask-multi {"questions":[{"question":"Pick tags","options":["a","b","c"],"multi_select":true},{"question":"Why?"}],"allow_skip":false,"timeout_seconds":60}"#,
+        "ask-multi-1",
+    )
+    .await;
+    assert_eq!(turn["status"], "waiting_approval", "{turn}");
+    let approvals = pending(&state, &token).await;
+    assert_eq!(approvals.len(), 1);
+    let action = &approvals[0]["action"];
+    assert_eq!(action["questions"].as_array().unwrap().len(), 2);
+    assert_eq!(action["questions"][0]["multi_select"], true);
+    assert_eq!(action["allow_skip"], false);
+    let approval_id = approvals[0]["id"].as_str().unwrap();
+
+    // skip is refused when the model disabled it.
+    let refused = decide(&state, &token, approval_id, "skip").await;
+    assert!(
+        refused["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("does not allow skipping"),
+        "{refused}"
+    );
+
+    let approval = decide_with_answer(
+        &state,
+        &token,
+        approval_id,
+        "allow_once",
+        r#"{"answers":[["a","c"],"because"]}"#,
+    )
+    .await;
+    assert_eq!(approval["status"], "allowed");
+
+    let app = routes::app(state.clone());
+    let response = app
+        .oneshot(
+            axum::http::Request::builder()
+                .uri(format!("/v1/turns/{}", turn["id"].as_str().unwrap()))
+                .header("authorization", format!("Bearer {token}"))
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let final_turn: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(final_turn["status"], "completed");
+    let tool = tool_messages(&state, &conversation_id).await;
+    let answer = tool
+        .iter()
+        .find(|message| message.get("answers").is_some())
+        .expect("answers should be returned to the model");
+    assert_eq!(answer["answers"][0], json!(["a", "c"]));
+    assert_eq!(answer["answers"][1], "because");
+}
+
+#[tokio::test]
+async fn ask_user_can_be_skipped() {
+    let (_dir, state, token) = setup().await;
+    let conversation_id = create_conversation(&state, &token).await;
+    let turn = send_turn(
+        &state,
+        &token,
+        &conversation_id,
+        "/ask Which city? | Tokyo | Paris",
+        "ask-skip-1",
+    )
+    .await;
+    assert_eq!(turn["status"], "waiting_approval");
+    let approvals = pending(&state, &token).await;
+    let approval_id = approvals[0]["id"].as_str().unwrap();
+    let approval = decide(&state, &token, approval_id, "skip").await;
+    assert_eq!(approval["status"], "skipped");
+
+    let app = routes::app(state.clone());
+    let response = app
+        .oneshot(
+            axum::http::Request::builder()
+                .uri(format!("/v1/turns/{}", turn["id"].as_str().unwrap()))
+                .header("authorization", format!("Bearer {token}"))
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let final_turn: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(final_turn["status"], "completed");
+    let tool = tool_messages(&state, &conversation_id).await;
+    let skipped = tool
+        .iter()
+        .find(|message| message.get("skipped").is_some())
+        .expect("a skipped result should be returned to the model");
+    assert_eq!(skipped["skipped"], true);
+}
+
+#[tokio::test]
 async fn expired_approval_resumes_turn_with_denial() {
     let (_dir, state, token) = setup().await;
     let conversation_id = create_conversation(&state, &token).await;

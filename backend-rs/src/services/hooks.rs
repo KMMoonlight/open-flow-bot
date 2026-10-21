@@ -35,8 +35,27 @@ pub const EVENTS: &[&str] = &[
     "post_tool_call",
     "pre_llm_call",
     "post_llm_call",
+    "pre_command",
+    "pre_verify",
+    "transform_tool_result",
+    "transform_terminal_output",
+    "transform_llm_output",
+    "transform_api_error_classification",
+    "pre_api_request",
+    "post_api_request",
+    "api_request_error",
+    "pre_auxiliary_call",
+    "post_auxiliary_call",
+    "on_stream_start",
+    "on_stream_end",
+    "post_compaction",
+    "agent_loop_stopped",
     "on_session_start",
     "on_session_end",
+    "on_session_finalize",
+    "on_session_reset",
+    "on_session_delete",
+    "on_skill_lifecycle",
     "pre_approval_request",
     "post_approval_response",
     "subagent_start",
@@ -130,7 +149,7 @@ fn valid_event_pattern(pattern: &str) -> bool {
     !prefix.is_empty() && EVENTS.iter().any(|event| event.starts_with(prefix))
 }
 
-fn matches_event(patterns: &[String], event: &str) -> bool {
+pub(super) fn matches_event(patterns: &[String], event: &str) -> bool {
     patterns.iter().any(|pattern| {
         pattern == "*"
             || pattern == event
@@ -202,10 +221,12 @@ async fn matching_hooks(
     .bind(bot_id.unwrap_or(""))
     .fetch_all(db)
     .await?;
-    Ok(hooks
+    let mut matched: Vec<HookRow> = hooks
         .into_iter()
         .filter(|hook| matches_event(&hook.event_patterns(), event))
-        .collect())
+        .collect();
+    matched.extend(super::plugins::hooks_for(event));
+    Ok(matched)
 }
 
 fn envelope(hook: &HookRow, event: &str, bot_id: Option<&str>, data: &Value) -> Value {
@@ -240,6 +261,8 @@ enum ShellOutcome {
     Approve(String),
     Modify(Value),
     Context(String),
+    /// A replacement value from a `transform_*` hook.
+    Replace(String),
 }
 
 struct ShellRun {
@@ -293,6 +316,25 @@ fn parse_decision(raw: &str) -> ShellOutcome {
             }
         }
         _ => ShellOutcome::None,
+    }
+}
+
+fn is_transform_event(event: &str) -> bool {
+    matches!(
+        event,
+        "transform_tool_result"
+            | "transform_terminal_output"
+            | "transform_llm_output"
+            | "transform_api_error_classification"
+    )
+}
+
+fn transform_output(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
     }
 }
 
@@ -475,6 +517,21 @@ async fn run_shell_hook(
                     truncate(stderr.trim(), 500)
                 );
                 fail("failed", message)
+            } else if is_transform_event(event) {
+                match transform_output(stdout) {
+                    Some(value) => ShellRun {
+                        outcome: ShellOutcome::Replace(value),
+                        status: "ok",
+                        error: None,
+                        duration_ms: started.elapsed().as_millis() as i64,
+                    },
+                    None => ShellRun {
+                        outcome: ShellOutcome::None,
+                        status: "ok",
+                        error: None,
+                        duration_ms: started.elapsed().as_millis() as i64,
+                    },
+                }
             } else if event == "pre_llm_call" {
                 match context_from_output(stdout) {
                     Some(context) => ShellRun {
@@ -570,10 +627,21 @@ pub async fn pre_tool_call(
     scope: &str,
     data: Value,
 ) -> PreToolResult {
-    let hooks = matching_hooks(db, user_id, bot_id, "pre_tool_call")
-        .await
-        .unwrap_or_default();
     let original_args = data.get("args").cloned().unwrap_or_else(|| json!({}));
+    let hooks = match matching_hooks(db, user_id, bot_id, "pre_tool_call").await {
+        Ok(hooks) => hooks,
+        // Control hooks must fail closed: if the hook table cannot be read we
+        // cannot know whether a policy hook was meant to block this call.
+        Err(error) => {
+            return PreToolResult {
+                block: Some(format!(
+                    "lifecycle hook lookup failed ({error}); refusing the tool call"
+                )),
+                approve: None,
+                args: original_args,
+            };
+        }
+    };
     let mut args = original_args.clone();
     let mut block: Option<String> = None;
     let mut approve: Option<String> = None;
@@ -606,7 +674,7 @@ pub async fn pre_tool_call(
                     ShellOutcome::Modify(patch) => {
                         merge_args(&mut args, &patch);
                     }
-                    ShellOutcome::None | ShellOutcome::Context(_) => {}
+                    ShellOutcome::None | ShellOutcome::Context(_) | ShellOutcome::Replace(_) => {}
                 }
             }
             "webhook" => webhooks.push(hook),
@@ -772,6 +840,164 @@ pub async fn emit_now(
     }
 }
 
+/// Whether any enabled hook matches this event. Used to avoid buffering
+/// streamed output when no transform hook needs the complete text.
+pub async fn has_hooks(db: &SqlitePool, user_id: &str, bot_id: Option<&str>, event: &str) -> bool {
+    matching_hooks(db, user_id, bot_id, event)
+        .await
+        .map(|hooks| !hooks.is_empty())
+        .unwrap_or(false)
+}
+
+/// Run `pre_command` control hooks before a shell or process-start call.
+/// Returning a message blocks execution; the denial is fed back to the model.
+pub async fn pre_command(
+    db: &SqlitePool,
+    config: Arc<Config>,
+    executor: &ExecutorClient,
+    user_id: &str,
+    bot_id: Option<&str>,
+    scope: &str,
+    data: Value,
+) -> Option<String> {
+    let hooks = match matching_hooks(db, user_id, bot_id, "pre_command").await {
+        Ok(hooks) => hooks,
+        Err(error) => {
+            return Some(format!(
+                "lifecycle hook lookup failed ({error}); refusing to run the command"
+            ));
+        }
+    };
+    for hook in hooks {
+        match hook.kind.as_str() {
+            "shell" => {
+                let run = run_shell_hook(
+                    db,
+                    executor,
+                    &hook,
+                    "pre_command",
+                    bot_id,
+                    scope,
+                    &data,
+                    true,
+                )
+                .await;
+                if let ShellOutcome::Block(message) = run.outcome {
+                    return Some(message);
+                }
+            }
+            "webhook" => spawn_webhook(
+                db.clone(),
+                config.clone(),
+                hook,
+                "pre_command".into(),
+                bot_id.map(str::to_string),
+                data.clone(),
+            ),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Run the `pre_verify` gate after file edits and before finishing a turn.
+/// A block message tells the model what still needs verification and the
+/// runtime continues the loop instead of completing the turn.
+pub async fn pre_verify(
+    db: &SqlitePool,
+    config: Arc<Config>,
+    executor: &ExecutorClient,
+    user_id: &str,
+    bot_id: Option<&str>,
+    scope: &str,
+    data: Value,
+) -> Option<String> {
+    let hooks = match matching_hooks(db, user_id, bot_id, "pre_verify").await {
+        Ok(hooks) => hooks,
+        Err(error) => {
+            return Some(format!(
+                "lifecycle hook lookup failed ({error}); the turn cannot be verified"
+            ));
+        }
+    };
+    for hook in hooks {
+        match hook.kind.as_str() {
+            "shell" => {
+                let run = run_shell_hook(
+                    db,
+                    executor,
+                    &hook,
+                    "pre_verify",
+                    bot_id,
+                    scope,
+                    &data,
+                    true,
+                )
+                .await;
+                if let ShellOutcome::Block(message) = run.outcome {
+                    return Some(message);
+                }
+            }
+            "webhook" => spawn_webhook(
+                db.clone(),
+                config.clone(),
+                hook,
+                "pre_verify".into(),
+                bot_id.map(str::to_string),
+                data.clone(),
+            ),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Run `transform_*` hooks in order. Each shell hook receives the original
+/// data plus an `input` field containing the previous hook's replacement.
+/// A non-empty stdout replaces the value; failures and timeouts keep the
+/// previous value so an observer-style transform can never break a turn.
+pub async fn transform(
+    db: &SqlitePool,
+    config: Arc<Config>,
+    executor: &ExecutorClient,
+    user_id: &str,
+    bot_id: Option<&str>,
+    scope: &str,
+    event: &'static str,
+    data: Value,
+) -> Option<String> {
+    let hooks = matching_hooks(db, user_id, bot_id, event)
+        .await
+        .unwrap_or_default();
+    let mut current: Option<String> = None;
+    for hook in hooks {
+        let mut payload = data.clone();
+        if let Some(value) = &current {
+            payload["input"] = Value::String(value.clone());
+        }
+        match hook.kind.as_str() {
+            "shell" => {
+                let run =
+                    run_shell_hook(db, executor, &hook, event, bot_id, scope, &payload, false)
+                        .await;
+                if let ShellOutcome::Replace(value) = run.outcome {
+                    current = Some(value);
+                }
+            }
+            "webhook" => spawn_webhook(
+                db.clone(),
+                config.clone(),
+                hook,
+                event.to_string(),
+                bot_id.map(str::to_string),
+                payload,
+            ),
+            _ => {}
+        }
+    }
+    current
+}
+
 /// Deliver one webhook and record the result. Exposed for tests and the
 /// `hooks test` endpoint.
 pub async fn deliver_webhook(
@@ -826,7 +1052,10 @@ pub async fn deliver_webhook(
                 }
             }
         }
-        None => None,
+        None => settings
+            .get("secret")
+            .and_then(Value::as_str)
+            .map(str::to_string),
     };
     let parsed = match reqwest::Url::parse(&url) {
         Ok(url) => url,
@@ -999,6 +1228,7 @@ pub async fn test_hook(
                 }
                 ShellOutcome::Modify(patch) => json!({"action": "modify", "args": patch}),
                 ShellOutcome::Context(context) => json!({"context": context}),
+                ShellOutcome::Replace(value) => json!({"replacement": value}),
             };
             json!({
                 "status": run.status,

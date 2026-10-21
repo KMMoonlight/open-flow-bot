@@ -1,5 +1,8 @@
 pub mod anthropic;
+pub mod bedrock;
+pub mod clarification;
 pub mod executor_client;
+pub mod gemini;
 pub mod keys;
 pub mod oauth_provider;
 pub mod openai;

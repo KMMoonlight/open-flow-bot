@@ -16,6 +16,7 @@ use crate::db::now_iso;
 use crate::error::{ApiError, ApiResult};
 use crate::events::record_event;
 use crate::services::audit;
+use crate::services::hooks;
 use crate::services::users;
 use crate::state::AppState;
 
@@ -514,15 +515,15 @@ pub async fn delete(
     Path(conversation_id): Path<String>,
     device: Device,
 ) -> ApiResult<axum::http::StatusCode> {
-    let exists: Option<(String,)> =
-        sqlx::query_as("SELECT id FROM conversations WHERE id = ? AND user_id = ?")
+    let exists: Option<(String, String)> =
+        sqlx::query_as("SELECT id, bot_id FROM conversations WHERE id = ? AND user_id = ?")
             .bind(&conversation_id)
             .bind(&device.user_id)
             .fetch_optional(&state.db)
             .await?;
-    if exists.is_none() {
+    let Some((_, bot_id)) = exists else {
         return Err(ApiError::NotFound("conversation not found".into()));
-    }
+    };
     let mut tx = state.db.begin().await?;
     sqlx::query(
         "DELETE FROM message_attachments WHERE message_seq IN (SELECT seq FROM messages WHERE conversation_id = ?)",
@@ -558,6 +559,21 @@ pub async fn delete(
         "conversation.deleted",
         Some(&conversation_id),
         json!({}),
+    )
+    .await;
+    hooks::emit_now(
+        &state.db,
+        state.config.clone(),
+        &state.executor,
+        &device.user_id,
+        Some(&bot_id),
+        &device.user_id,
+        "on_session_delete",
+        json!({
+            "session_id": conversation_id,
+            "turn_id": null,
+            "platform": "api",
+        }),
     )
     .await;
     Ok(axum::http::StatusCode::NO_CONTENT)
@@ -768,6 +784,30 @@ pub async fn regenerate(
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
+    let bot_id: Option<String> =
+        sqlx::query_scalar("SELECT bot_id FROM conversations WHERE id = ? AND user_id = ?")
+            .bind(&conversation_id)
+            .bind(&device.user_id)
+            .fetch_optional(&state.db)
+            .await?;
+    hooks::emit_now(
+        &state.db,
+        state.config.clone(),
+        &state.executor,
+        &device.user_id,
+        bot_id.as_deref(),
+        &device.user_id,
+        "on_session_reset",
+        json!({
+            "session_id": conversation_id,
+            "turn_id": turn_id,
+            "reason": "regenerate",
+            "from_seq": seq,
+            "removed_messages": removed,
+            "platform": "api",
+        }),
+    )
+    .await;
     let event = record_event(
         &state.db,
         "conversation.rewound",

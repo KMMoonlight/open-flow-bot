@@ -6,9 +6,16 @@ use anyhow::{Context, Result};
 pub struct Config {
     pub data_dir: PathBuf,
     pub files_dir: PathBuf,
+    /// Directory scanned at startup for JSON plugin manifests.
+    pub plugins_dir: PathBuf,
     pub database_url: String,
     pub executor_url: String,
     pub executor_token: String,
+    /// Hostname the executor uses to reach the local `execute_code` tool
+    /// bridge. Loopback means the bridge only listens on 127.0.0.1 (local
+    /// executor); any other value binds all interfaces so a separate
+    /// executor container/host can connect.
+    pub execute_code_bridge_host: String,
     pub model_provider: String,
     pub openai_api_key: Option<String>,
     /// Extra credentials from `OPENAI_API_KEYS` (comma/whitespace separated).
@@ -16,6 +23,14 @@ pub struct Config {
     pub openai_key_pool: Vec<String>,
     pub openai_base_url: String,
     pub openai_model: String,
+    /// OpenAI-compatible image generation model used by `image_generate`.
+    pub openai_image_model: String,
+    /// Optional generic text-to-video endpoint (plugin-style integration).
+    /// The endpoint receives `{"model": ..., "prompt": ..., "image_url": ...}`
+    /// and must return `{"url": ...}` or `{"data_base64": ...}`.
+    pub video_generation_url: Option<String>,
+    pub video_generation_api_key: Option<String>,
+    pub video_generation_model: String,
     pub openai_stream_usage: bool,
     pub openai_responses_api_key: Option<String>,
     pub openai_responses_key_pool: Vec<String>,
@@ -25,6 +40,23 @@ pub struct Config {
     pub anthropic_key_pool: Vec<String>,
     pub anthropic_base_url: String,
     pub anthropic_model: String,
+    /// Native Google Gemini API credentials.
+    pub gemini_api_key: Option<String>,
+    pub gemini_key_pool: Vec<String>,
+    pub gemini_base_url: String,
+    pub gemini_model: String,
+    /// AWS Bedrock Converse credentials.
+    pub bedrock_access_key: Option<String>,
+    pub bedrock_secret_key: Option<String>,
+    pub bedrock_session_token: Option<String>,
+    pub bedrock_region: String,
+    pub bedrock_model: String,
+    /// Azure OpenAI (deployment-scoped Chat Completions).
+    pub azure_openai_api_key: Option<String>,
+    pub azure_openai_key_pool: Vec<String>,
+    pub azure_openai_base_url: Option<String>,
+    pub azure_openai_model: String,
+    pub azure_openai_api_version: String,
     pub anthropic_max_tokens: u32,
     /// Extended-thinking budget for Anthropic models; 0 disables thinking.
     pub anthropic_thinking_budget_tokens: u32,
@@ -109,6 +141,11 @@ impl Config {
             .unwrap_or_else(|_| data_dir.join("files"));
         std::fs::create_dir_all(&files_dir)?;
         let files_dir = std::fs::canonicalize(&files_dir).unwrap_or(files_dir);
+        let plugins_dir = std::env::var("PLUGINS_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| data_dir.join("plugins"));
+        std::fs::create_dir_all(&plugins_dir)?;
+        let plugins_dir = std::fs::canonicalize(&plugins_dir).unwrap_or(plugins_dir);
         let openai_key_pool = key_list(std::env::var("OPENAI_API_KEYS").ok());
         let openai_api_key = std::env::var("OPENAI_API_KEY")
             .ok()
@@ -132,6 +169,26 @@ impl Config {
             .ok()
             .filter(|value| !value.trim().is_empty())
             .or_else(|| anthropic_key_pool.first().cloned());
+        let gemini_key_pool = key_list(
+            std::env::var("GEMINI_API_KEYS")
+                .ok()
+                .or_else(|| std::env::var("GOOGLE_API_KEYS").ok()),
+        );
+        let gemini_api_key = std::env::var("GEMINI_API_KEY")
+            .ok()
+            .or_else(|| std::env::var("GOOGLE_API_KEY").ok())
+            .filter(|value| !value.trim().is_empty())
+            .or_else(|| gemini_key_pool.first().cloned());
+        let azure_openai_key_pool = key_list(std::env::var("AZURE_OPENAI_API_KEYS").ok());
+        let azure_openai_api_key = std::env::var("AZURE_OPENAI_API_KEY")
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+            .or_else(|| azure_openai_key_pool.first().cloned());
+        let azure_openai_base_url = std::env::var("AZURE_OPENAI_BASE_URL")
+            .ok()
+            .or_else(|| std::env::var("AZURE_OPENAI_ENDPOINT").ok())
+            .filter(|value| !value.trim().is_empty())
+            .map(|value| value.trim_end_matches('/').to_string());
         let openai_responses_base_url =
             env_nonempty_or("OPENAI_RESPONSES_BASE_URL", &openai_base_url);
         let openai_responses_model = env_nonempty_or("OPENAI_RESPONSES_MODEL", &openai_model);
@@ -139,14 +196,24 @@ impl Config {
         Ok(Self {
             data_dir,
             files_dir,
+            plugins_dir,
             database_url,
             executor_url: env_or("EXECUTOR_URL", "http://127.0.0.1:8090"),
             executor_token: env_or("EXECUTOR_TOKEN", "dev-executor-token"),
+            execute_code_bridge_host: env_or("EXECUTE_CODE_BRIDGE_HOST", "127.0.0.1"),
             model_provider: env_or("MODEL_PROVIDER", "mock"),
             openai_api_key,
             openai_key_pool,
             openai_base_url: openai_base_url.clone(),
             openai_model: openai_model.clone(),
+            openai_image_model: env_nonempty_or("OPENAI_IMAGE_MODEL", "gpt-image-1"),
+            video_generation_url: std::env::var("VIDEO_GENERATION_URL")
+                .ok()
+                .filter(|value| !value.trim().is_empty()),
+            video_generation_api_key: std::env::var("VIDEO_GENERATION_API_KEY")
+                .ok()
+                .filter(|value| !value.trim().is_empty()),
+            video_generation_model: env_nonempty_or("VIDEO_GENERATION_MODEL", "video-1"),
             openai_stream_usage: env_bool_default("OPENAI_STREAM_USAGE", true),
             openai_responses_api_key,
             openai_responses_key_pool,
@@ -156,6 +223,29 @@ impl Config {
             anthropic_key_pool,
             anthropic_base_url: env_or("ANTHROPIC_BASE_URL", "https://api.anthropic.com/v1"),
             anthropic_model: env_or("ANTHROPIC_MODEL", "claude-sonnet-5-5"),
+            gemini_api_key,
+            gemini_key_pool,
+            gemini_base_url: env_or(
+                "GEMINI_BASE_URL",
+                "https://generativelanguage.googleapis.com/v1beta",
+            ),
+            gemini_model: env_or("GEMINI_MODEL", "gemini-2.5-pro"),
+            bedrock_access_key: std::env::var("AWS_ACCESS_KEY_ID")
+                .ok()
+                .filter(|value| !value.trim().is_empty()),
+            bedrock_secret_key: std::env::var("AWS_SECRET_ACCESS_KEY")
+                .ok()
+                .filter(|value| !value.trim().is_empty()),
+            bedrock_session_token: std::env::var("AWS_SESSION_TOKEN")
+                .ok()
+                .filter(|value| !value.trim().is_empty()),
+            bedrock_region: env_or("AWS_REGION", "us-east-1"),
+            bedrock_model: env_or("BEDROCK_MODEL", "anthropic.claude-3-5-sonnet-20241022-v2:0"),
+            azure_openai_api_key,
+            azure_openai_key_pool,
+            azure_openai_base_url,
+            azure_openai_model: env_or("AZURE_OPENAI_MODEL", "gpt-4o-mini"),
+            azure_openai_api_version: env_or("AZURE_OPENAI_API_VERSION", "2024-10-21"),
             anthropic_max_tokens: env_u64("ANTHROPIC_MAX_TOKENS", 8_192).clamp(256, 64_000) as u32,
             anthropic_thinking_budget_tokens: env_u64("ANTHROPIC_THINKING_BUDGET_TOKENS", 0)
                 .clamp(0, 48_000) as u32,
@@ -222,6 +312,10 @@ impl Config {
         self.files_dir.clone()
     }
 
+    pub fn plugins_dir(&self) -> PathBuf {
+        self.plugins_dir.clone()
+    }
+
     /// Credentials for the Chat Completions provider: the primary key first,
     /// followed by the pool from `OPENAI_API_KEYS`.
     pub fn openai_keys(&self) -> Vec<String> {
@@ -237,6 +331,17 @@ impl Config {
 
     pub fn anthropic_keys(&self) -> Vec<String> {
         merged_keys(self.anthropic_api_key.as_deref(), &self.anthropic_key_pool)
+    }
+
+    pub fn gemini_keys(&self) -> Vec<String> {
+        merged_keys(self.gemini_api_key.as_deref(), &self.gemini_key_pool)
+    }
+
+    pub fn azure_openai_keys(&self) -> Vec<String> {
+        merged_keys(
+            self.azure_openai_api_key.as_deref(),
+            &self.azure_openai_key_pool,
+        )
     }
 
     pub fn workspace_dir(&self) -> PathBuf {

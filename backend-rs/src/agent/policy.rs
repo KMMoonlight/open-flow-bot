@@ -3,6 +3,8 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::Value;
 
+use super::clarification;
+
 struct Pattern {
     regex: Regex,
     reason: &'static str,
@@ -102,14 +104,41 @@ pub fn hardline_violation(tool_name: &str, arguments: &Value) -> Option<String> 
 /// the auxiliary model answers. Matching calls escalate to the human instead,
 /// so an injected tool argument cannot talk its way past credential checks.
 pub fn smart_approval_blocker(tool_name: &str, arguments: &Value) -> Option<String> {
-    if tool_name == "browser"
-        && arguments.get("action").and_then(Value::as_str) == Some("type")
-        && arguments
-            .get("submit")
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
+    if tool_name == "execute_code" {
+        return Some("runs arbitrary Python that can call tools".into());
+    }
+    if tool_name == "manage_connections"
+        && arguments.get("action").and_then(Value::as_str) == Some("enable")
     {
-        return Some("submits a browser form".into());
+        return Some("enables a new MCP connection and its tools".into());
+    }
+    if tool_name == "browser" {
+        let action = arguments
+            .get("action")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if action == "exec" {
+            return Some("runs arbitrary JavaScript in the page".into());
+        }
+        if action == "cdp"
+            && arguments.get("method").and_then(Value::as_str) == Some("Runtime.evaluate")
+        {
+            return Some("runs arbitrary JavaScript through raw CDP".into());
+        }
+        if action == "vault"
+            && (arguments.get("submit").and_then(Value::as_bool) == Some(true)
+                || arguments.get("operation").and_then(Value::as_str) == Some("fill"))
+        {
+            return Some("fills saved browser credentials".into());
+        }
+        if action == "type"
+            && arguments
+                .get("submit")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+        {
+            return Some("submits a browser form".into());
+        }
     }
     let is_start = tool_name == "shell"
         || (tool_name == "process"
@@ -237,6 +266,7 @@ pub fn approval_allow_key(tool_name: &str, arguments: &Value) -> Option<String> 
             Some(format!("move_file:{from}->{to}"))
         }
         name if name.starts_with("mcp__") => Some(name.to_string()),
+        "execute_code" => None,
         "browser" => {
             let action = arguments
                 .get("action")
@@ -255,13 +285,65 @@ pub fn approval_allow_key(tool_name: &str, arguments: &Value) -> Option<String> 
                 .get("submit")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            if action == "type" && submit {
-                return Some(format!("browser:type:{selector}:submit"));
-            }
-            if selector.is_empty() {
-                Some(format!("browser:{action}"))
-            } else {
-                Some(format!("browser:{action}:{selector}"))
+            match action {
+                // Credential operations are keyed by operation and site so an
+                // always-allow on listing or deleting cannot silently cover a
+                // future fill on a different site.
+                "vault" => {
+                    let operation = arguments
+                        .get("operation")
+                        .and_then(Value::as_str)
+                        .unwrap_or("list")
+                        .trim()
+                        .to_ascii_lowercase();
+                    let site = arguments
+                        .get("site")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .trim()
+                        .to_ascii_lowercase();
+                    let mut key = format!("browser:vault:{operation}");
+                    if !site.is_empty() {
+                        key.push(':');
+                        key.push_str(&site);
+                    }
+                    if submit {
+                        key.push_str(":submit");
+                    }
+                    Some(key)
+                }
+                // Raw CDP is keyed by method; approving DOM inspection must
+                // not also approve Runtime.evaluate or synthetic input.
+                "cdp" => {
+                    let method = arguments
+                        .get("method")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .trim();
+                    if method.is_empty() {
+                        Some("browser:cdp".into())
+                    } else {
+                        Some(format!("browser:cdp:{method}"))
+                    }
+                }
+                // Dialog keys include the operation and whether a dialog is
+                // being accepted, so "list" cannot cover "once:accept".
+                "dialog" => {
+                    let operation = arguments
+                        .get("operation")
+                        .and_then(Value::as_str)
+                        .unwrap_or("list")
+                        .trim()
+                        .to_ascii_lowercase();
+                    let accept = arguments
+                        .get("accept")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    Some(format!("browser:dialog:{operation}:{accept}"))
+                }
+                "type" if submit => Some(format!("browser:type:{selector}:submit")),
+                _ if selector.is_empty() => Some(format!("browser:{action}")),
+                _ => Some(format!("browser:{action}:{selector}")),
             }
         }
         _ => None,
@@ -277,9 +359,14 @@ pub fn requires_approval(
     always_allow: &[String],
 ) -> (bool, Option<String>) {
     // Asking the user a question is a clarification, not an approval. It must
-    // work even when the approval module is disabled.
+    // work even when the approval module is disabled. Malformed calls are not
+    // queued, because they cannot be answered and would block the turn; they
+    // fall through to a normal tool error instead.
     if tool_name == "ask_user" {
-        return (true, Some("user input required".into()));
+        return (
+            clarification::normalize(arguments).is_ok(),
+            Some("user input required".into()),
+        );
     }
     if !approval_enabled || approval_mode == "off" {
         return (false, None);
@@ -289,6 +376,8 @@ pub fn requires_approval(
         && ![
             "shell",
             "process",
+            "execute_code",
+            "manage_connections",
             "browser",
             "write_file",
             "patch",
@@ -319,6 +408,25 @@ pub fn requires_approval(
         // is gated in every approval mode except "off".
         return (true, Some("delete_file removes workspace data".into()));
     }
+    if tool_name == "execute_code" {
+        // The script can call tools in a loop, so a human reviews the whole
+        // program instead of individual calls.
+        return (
+            true,
+            Some("execute_code runs Python that can call tools".into()),
+        );
+    }
+    if tool_name == "manage_connections" {
+        let enable = arguments.get("action").and_then(Value::as_str) == Some("enable");
+        return if enable {
+            (
+                true,
+                Some("enabling an MCP connection grants the agent new tools".into()),
+            )
+        } else {
+            (false, None)
+        };
+    }
     if tool_name == "move_file" {
         return (
             true,
@@ -348,6 +456,42 @@ pub fn requires_approval(
                 "browser interaction can change page state"
             };
             return (true, Some(reason.into()));
+        }
+        if action == "exec" {
+            return (
+                true,
+                Some("browser exec runs arbitrary JavaScript in the page".into()),
+            );
+        }
+        if action == "vault" {
+            return (
+                true,
+                Some("browser vault fills saved login credentials".into()),
+            );
+        }
+        if action == "cdp" {
+            let method = arguments
+                .get("method")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            if method == "Runtime.evaluate" {
+                return (
+                    true,
+                    Some("raw CDP Runtime.evaluate executes JavaScript in the page".into()),
+                );
+            }
+            if method.starts_with("Input.") {
+                return (true, Some("raw CDP input can change page state".into()));
+            }
+        }
+        if action == "dialog"
+            && arguments.get("operation").and_then(Value::as_str) == Some("once")
+            && arguments.get("accept").and_then(Value::as_bool) == Some(true)
+        {
+            return (
+                true,
+                Some("accepting a browser dialog can change state".into()),
+            );
         }
         return (false, None);
     }
@@ -424,12 +568,112 @@ mod tests {
     }
 
     #[test]
+    fn cdp_javascript_and_input_require_approval() {
+        for method in ["Runtime.evaluate", "Input.dispatchMouseEvent"] {
+            let (required, reason) = requires_approval(
+                "browser",
+                &json!({"action": "cdp", "method": method}),
+                true,
+                "dangerous",
+                false,
+                &[],
+            );
+            assert!(required, "{method}");
+            assert!(reason.unwrap().contains("CDP"));
+        }
+        let (required, _) = requires_approval(
+            "browser",
+            &json!({"action": "cdp", "method": "DOM.getDocument"}),
+            true,
+            "dangerous",
+            false,
+            &[],
+        );
+        assert!(!required);
+    }
+
+    #[test]
     fn browser_always_allow_uses_action_key() {
         let arguments = json!({"action": "click", "selector": "#submit"});
         let key = approval_allow_key("browser", &arguments).unwrap();
         let (required, _) =
             requires_approval("browser", &arguments, true, "dangerous", false, &[key]);
         assert!(!required);
+    }
+
+    #[test]
+    fn malformed_ask_user_is_not_queued_for_approval() {
+        assert!(
+            requires_approval(
+                "ask_user",
+                &json!({"question": "Which city?"}),
+                false,
+                "dangerous",
+                false,
+                &[]
+            )
+            .0
+        );
+        assert!(
+            !requires_approval(
+                "ask_user",
+                &json!({"questions": [{"multi_select": true}]}),
+                true,
+                "dangerous",
+                false,
+                &[]
+            )
+            .0
+        );
+    }
+
+    #[test]
+    fn execute_code_cannot_be_always_allowed() {
+        let arguments = json!({"code": "print('hi')"});
+        assert!(approval_allow_key("execute_code", &arguments).is_none());
+        let (required, reason) = requires_approval(
+            "execute_code",
+            &arguments,
+            true,
+            "dangerous",
+            false,
+            &["execute_code".to_string()],
+        );
+        assert!(required);
+        assert!(reason.unwrap().contains("execute_code"));
+    }
+
+    #[test]
+    fn browser_always_allow_keys_are_scoped() {
+        assert_eq!(
+            approval_allow_key(
+                "browser",
+                &json!({"action": "vault", "operation": "fill", "site": "Example.com"})
+            )
+            .unwrap(),
+            "browser:vault:fill:example.com"
+        );
+        assert_eq!(
+            approval_allow_key("browser", &json!({"action": "vault", "operation": "list"}))
+                .unwrap(),
+            "browser:vault:list"
+        );
+        assert_eq!(
+            approval_allow_key(
+                "browser",
+                &json!({"action": "cdp", "method": "Runtime.evaluate"})
+            )
+            .unwrap(),
+            "browser:cdp:Runtime.evaluate"
+        );
+        assert_eq!(
+            approval_allow_key(
+                "browser",
+                &json!({"action": "dialog", "operation": "once", "accept": true})
+            )
+            .unwrap(),
+            "browser:dialog:once:true"
+        );
     }
 
     #[test]
@@ -544,6 +788,13 @@ mod strict_tests {
             smart_approval_blocker(
                 "browser",
                 &json!({"action": "type", "selector": "#q", "value": "x", "submit": true})
+            )
+            .is_some()
+        );
+        assert!(
+            smart_approval_blocker(
+                "browser",
+                &json!({"action": "cdp", "method": "Runtime.evaluate"})
             )
             .is_some()
         );

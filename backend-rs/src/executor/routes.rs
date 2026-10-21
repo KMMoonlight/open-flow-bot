@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use crate::error::{ApiError, ApiResult};
 
 use super::guard::{GuardError, resolve_path};
-use super::runner::run_command;
+use super::runner::{run_command, run_command_with_env};
 use super::snapshots;
 use super::worktrees;
 use super::{ExecutorConfig, ExecutorState};
@@ -19,9 +19,15 @@ pub fn app(state: ExecutorState) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/exec", post(exec))
+        .route("/execute-code", post(execute_code))
         .route("/read", post(read_file))
+        .route("/resolve", post(resolve_handler))
         .route("/read_image", post(read_image))
         .route("/write", post(write_file))
+        .route(
+            "/write_base64",
+            post(write_base64).layer(axum::extract::DefaultBodyLimit::max(150 * 1024 * 1024)),
+        )
         .route("/patch", post(patch_file))
         .route("/delete", post(delete_path))
         .route("/move", post(move_path))
@@ -153,6 +159,81 @@ async fn exec(
     })))
 }
 
+const MAX_EXECUTE_CODE_CHARS: usize = 200_000;
+const MAX_EXECUTE_CODE_ENV_VARS: usize = 16;
+const MAX_EXECUTE_CODE_ENV_VALUE: usize = 8_192;
+
+#[derive(Deserialize)]
+struct ExecuteCodeRequest {
+    #[serde(default = "default_scope")]
+    scope: String,
+    code: String,
+    #[serde(default = "default_timeout")]
+    timeout: u64,
+    #[serde(default)]
+    env: std::collections::HashMap<String, String>,
+}
+
+async fn execute_code(
+    State(state): State<ExecutorState>,
+    headers: HeaderMap,
+    Json(body): Json<ExecuteCodeRequest>,
+) -> ApiResult<Json<Value>> {
+    check_token(&headers, &state)?;
+    if body.code.trim().is_empty() {
+        return Err(ApiError::BadRequest("code is required".into()));
+    }
+    if body.code.chars().count() > MAX_EXECUTE_CODE_CHARS {
+        return Err(ApiError::BadRequest("code is too large".into()));
+    }
+    if body.env.len() > MAX_EXECUTE_CODE_ENV_VARS {
+        return Err(ApiError::BadRequest(
+            "too many environment variables".into(),
+        ));
+    }
+    for (key, value) in &body.env {
+        let valid_key = !key.is_empty()
+            && key.len() <= 64
+            && key.chars().enumerate().all(|(index, ch)| {
+                ch == '_' || (ch.is_ascii_alphanumeric() && (index > 0 || !ch.is_ascii_digit()))
+            });
+        if !valid_key {
+            return Err(ApiError::BadRequest(format!(
+                "invalid environment variable name: {key}"
+            )));
+        }
+        if value.len() > MAX_EXECUTE_CODE_ENV_VALUE {
+            return Err(ApiError::BadRequest(format!(
+                "environment variable {key} is too large"
+            )));
+        }
+    }
+    let cwd = resolve_path(&state.config, &body.scope, ".", false, true).map_err(map_guard)?;
+    if !cwd.is_dir() {
+        return Err(ApiError::BadRequest("workspace is not a directory".into()));
+    }
+    let timeout_secs = body.timeout.clamp(1, 300);
+    let env: Vec<(String, String)> = body.env.into_iter().collect();
+    let result = run_command_with_env(
+        &state.config,
+        &body.scope,
+        "python3 -I -B -",
+        &cwd,
+        timeout_secs,
+        Some(&body.code),
+        &env,
+    )
+    .await
+    .map_err(ApiError::internal)?;
+    Ok(Json(json!({
+        "exit_code": result.exit_code,
+        "stdout": result.stdout,
+        "stderr": result.stderr,
+        "timed_out": result.timed_out,
+        "truncated": result.truncated,
+    })))
+}
+
 #[derive(Deserialize)]
 struct ReadRequest {
     #[serde(default = "default_scope")]
@@ -166,6 +247,35 @@ struct ReadRequest {
 
 fn default_limit() -> usize {
     20_000
+}
+
+#[derive(Deserialize)]
+struct ResolveRequest {
+    #[serde(default = "default_scope")]
+    scope: String,
+    path: String,
+    #[serde(default)]
+    allow_files: bool,
+}
+
+async fn resolve_handler(
+    State(state): State<ExecutorState>,
+    headers: HeaderMap,
+    Json(body): Json<ResolveRequest>,
+) -> ApiResult<Json<Value>> {
+    check_token(&headers, &state)?;
+    let path = resolve_path(
+        &state.config,
+        &body.scope,
+        &body.path,
+        body.allow_files,
+        true,
+    )
+    .map_err(map_guard)?;
+    if !path.is_file() {
+        return Err(ApiError::BadRequest("not a file".into()));
+    }
+    Ok(Json(json!({"path": path})))
 }
 
 async fn read_file(
@@ -278,6 +388,46 @@ async fn write_file(
         .await
         .map_err(|error| ApiError::BadRequest(error.to_string()))?;
     Ok(Json(json!({"path": path, "bytes": body.content.len()})))
+}
+
+#[derive(Deserialize)]
+struct WriteBase64Request {
+    #[serde(default = "default_scope")]
+    scope: String,
+    path: String,
+    data_base64: String,
+}
+
+const MAX_WRITE_BASE64_BYTES: usize = 100 * 1024 * 1024;
+
+async fn write_base64(
+    State(state): State<ExecutorState>,
+    headers: HeaderMap,
+    Json(body): Json<WriteBase64Request>,
+) -> ApiResult<Json<Value>> {
+    check_token(&headers, &state)?;
+    let path =
+        resolve_path(&state.config, &body.scope, &body.path, true, false).map_err(map_guard)?;
+    if path.is_dir() {
+        return Err(ApiError::BadRequest("path is a directory".into()));
+    }
+    let data = STANDARD
+        .decode(body.data_base64.as_bytes())
+        .map_err(|error| ApiError::BadRequest(format!("invalid base64: {error}")))?;
+    if data.len() > MAX_WRITE_BASE64_BYTES {
+        return Err(ApiError::BadRequest(
+            "binary payload is larger than 100MB".into(),
+        ));
+    }
+    if let Some(parent) = path.parent() {
+        tokio::fs::create_dir_all(parent)
+            .await
+            .map_err(|error| ApiError::BadRequest(error.to_string()))?;
+    }
+    tokio::fs::write(&path, &data)
+        .await
+        .map_err(|error| ApiError::BadRequest(error.to_string()))?;
+    Ok(Json(json!({"path": path, "bytes": data.len()})))
 }
 
 #[derive(Deserialize)]

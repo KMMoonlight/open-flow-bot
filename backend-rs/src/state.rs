@@ -42,6 +42,7 @@ pub async fn build_state(config: Config) -> Result<AppState> {
     config.ensure_dirs()?;
     let config = Arc::new(config);
     let db = db::connect(&config).await?;
+    crate::services::plugins::load(&config).await;
     let recovered = crate::agent::runtime::recover_turns(&db).await?;
     if recovered > 0 {
         tracing::warn!(recovered, "marked unfinished turns as interrupted");

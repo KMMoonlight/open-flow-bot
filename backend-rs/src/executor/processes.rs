@@ -91,7 +91,7 @@ impl ProcessRegistry {
                 }
             }
         }
-        let sandbox = sandbox_args(config, scope, command, cwd);
+        let sandbox = sandbox_args(config, scope, command, cwd, &[]);
         let mut process = if let Some(args) = &sandbox {
             let mut process = Command::new(&config.bwrap_bin);
             process.args(args);

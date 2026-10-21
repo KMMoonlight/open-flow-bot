@@ -2,6 +2,7 @@ pub mod approvals;
 pub mod audit;
 pub mod auth;
 pub mod bots;
+pub mod browser_credentials;
 pub mod compress;
 pub mod conversations;
 pub mod files;
@@ -15,6 +16,7 @@ pub mod memories;
 pub mod metrics;
 pub mod notifications;
 pub mod openapi;
+pub mod plugins;
 pub mod push;
 pub mod search;
 pub mod secrets;
@@ -81,6 +83,7 @@ pub fn app(state: AppState) -> Router {
             get(hooks::deliveries),
         )
         .route("/v1/lifecycle-hooks/{hook_id}/test", post(hooks::test))
+        .route("/v1/plugins", get(plugins::list))
         .route("/v1/webhooks", get(webhooks::list).post(webhooks::create))
         .route(
             "/v1/webhooks/{webhook_id}",
@@ -131,6 +134,12 @@ pub fn app(state: AppState) -> Router {
             post(compress::compress),
         )
         .route("/v1/settings", get(settings::get).put(settings::update))
+        .route(
+            "/v1/browser/credentials",
+            get(browser_credentials::list)
+                .put(browser_credentials::put)
+                .delete(browser_credentials::delete),
+        )
         .route("/v1/secrets", get(secrets::list))
         .route("/v1/secrets/rotate", post(secrets::rotate))
         .route(

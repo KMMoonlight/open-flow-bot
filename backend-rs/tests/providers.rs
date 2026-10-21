@@ -461,3 +461,213 @@ async fn openai_provider_does_not_rotate_after_a_bad_request() {
     assert!(error.contains("400"), "{error}");
     assert!(rx.try_recv().is_err());
 }
+
+const GEMINI_SSE: &str = concat!(
+    "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Hello\"}]}}],\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":5}}\n\n",
+    "data: {\"candidates\":[{\"content\":{\"parts\":[{\"functionCall\":{\"name\":\"shell\",\"args\":{\"command\":\"echo hi\"}}}]}}]}\n\n",
+    "data: {}\n\n",
+);
+
+async fn gemini_stream(headers: HeaderMap, Json(payload): Json<Value>) -> impl IntoResponse {
+    assert_eq!(headers.get("x-goog-api-key").unwrap(), "gemini-key");
+    assert_eq!(payload["systemInstruction"]["parts"][0]["text"], "sys");
+    ([(CONTENT_TYPE, "text/event-stream")], GEMINI_SSE)
+}
+
+#[tokio::test]
+async fn gemini_stream_parses_text_tools_and_usage() {
+    use personal_agent_backend::agent::gemini::GeminiProvider;
+
+    let app = Router::new().route(
+        "/models/gemini-test:streamGenerateContent",
+        post(gemini_stream),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    tokio::time::sleep(Duration::from_millis(20)).await;
+
+    let provider = Arc::new(GeminiProvider::with_keys(
+        vec!["gemini-key".into()],
+        format!("http://{addr}"),
+        Duration::from_secs(10),
+    ));
+    let (tx, mut rx) = mpsc::channel(32);
+    let handle = tokio::spawn(async move {
+        provider
+            .stream(
+                vec![Message::system("sys"), Message::user("hi")],
+                vec![json!({
+                    "type": "function",
+                    "function": {
+                        "name": "shell",
+                        "description": "run",
+                        "parameters": {"type": "object", "properties": {"command": {"type": "string"}}}
+                    }
+                })],
+                "gemini-test",
+                tx,
+            )
+            .await
+    });
+    let mut text = String::new();
+    let mut calls = vec![];
+    let mut usage = None;
+    while let Some(event) = rx.recv().await {
+        match event {
+            ProviderEvent::Text(delta) => text.push_str(&delta),
+            ProviderEvent::ToolCalls(items) => calls = items,
+            ProviderEvent::Reasoning(_) => {}
+            ProviderEvent::Usage {
+                input_tokens,
+                output_tokens,
+            } => usage = Some((input_tokens, output_tokens)),
+            ProviderEvent::Done => break,
+        }
+    }
+    handle.await.unwrap().unwrap();
+    assert_eq!(text, "Hello");
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].name, "shell");
+    assert_eq!(calls[0].arguments["command"], "echo hi");
+    assert_eq!(usage, Some((10, 5)));
+}
+
+async fn bedrock_converse(headers: HeaderMap, Json(payload): Json<Value>) -> impl IntoResponse {
+    assert!(
+        headers
+            .get("authorization")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .starts_with("AWS4-HMAC-SHA256"),
+        "missing SigV4 signature"
+    );
+    assert!(headers.get("x-amz-date").is_some());
+    assert_eq!(payload["messages"][0]["content"][0]["text"], "hi");
+    Json(json!({
+        "output": {"message": {"role": "assistant", "content": [
+            {"text": "Hello"},
+            {"toolUse": {"toolUseId": "bedrock-call", "name": "shell", "input": {"command": "echo hi"}}}
+        ]}},
+        "usage": {"inputTokens": 10, "outputTokens": 5}
+    }))
+}
+
+#[tokio::test]
+async fn bedrock_converse_signs_requests_and_parses_results() {
+    use personal_agent_backend::agent::bedrock::BedrockProvider;
+
+    let app = Router::new().route("/model/bedrock-test/converse", post(bedrock_converse));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    tokio::time::sleep(Duration::from_millis(20)).await;
+
+    let provider = Arc::new(
+        BedrockProvider::new(
+            "AKID".into(),
+            "SECRET".into(),
+            None,
+            "us-east-1".into(),
+            Duration::from_secs(10),
+        )
+        .with_base_url(format!("http://{addr}")),
+    );
+    let (tx, mut rx) = mpsc::channel(32);
+    let handle = tokio::spawn(async move {
+        provider
+            .stream(
+                vec![Message::system("sys"), Message::user("hi")],
+                vec![],
+                "bedrock-test",
+                tx,
+            )
+            .await
+    });
+    let mut text = String::new();
+    let mut calls = vec![];
+    let mut usage = None;
+    while let Some(event) = rx.recv().await {
+        match event {
+            ProviderEvent::Text(delta) => text.push_str(&delta),
+            ProviderEvent::ToolCalls(items) => calls = items,
+            ProviderEvent::Reasoning(_) => {}
+            ProviderEvent::Usage {
+                input_tokens,
+                output_tokens,
+            } => usage = Some((input_tokens, output_tokens)),
+            ProviderEvent::Done => break,
+        }
+    }
+    handle.await.unwrap().unwrap();
+    assert_eq!(text, "Hello");
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].id, "bedrock-call");
+    assert_eq!(calls[0].arguments["command"], "echo hi");
+    assert_eq!(usage, Some((10, 5)));
+}
+
+const AZURE_SSE: &str = concat!(
+    "data: {\"choices\":[{\"delta\":{\"content\":\"Hello\"}}]}\n\n",
+    "data: {\"choices\":[{\"delta\":{}}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5}}\n\n",
+    "data: [DONE]\n\n",
+);
+
+async fn azure_chat(headers: HeaderMap, uri: axum::http::Uri) -> impl IntoResponse {
+    assert_eq!(headers.get("api-key").unwrap(), "azure-key");
+    assert!(headers.get("authorization").is_none());
+    assert_eq!(
+        uri.query(),
+        Some("api-version=2024-10-21"),
+        "unexpected query"
+    );
+    ([(CONTENT_TYPE, "text/event-stream")], AZURE_SSE)
+}
+
+#[tokio::test]
+async fn azure_style_openai_uses_api_key_header_and_api_version() {
+    let app = Router::new().route("/chat/completions", post(azure_chat));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    tokio::time::sleep(Duration::from_millis(20)).await;
+
+    let provider = Arc::new(
+        OpenAIProvider::with_keys(
+            vec!["azure-key".into()],
+            format!("http://{addr}"),
+            Duration::from_secs(10),
+            false,
+        )
+        .with_azure_style("api-key", "api-version=2024-10-21".into()),
+    );
+    let (tx, mut rx) = mpsc::channel(32);
+    let handle = tokio::spawn(async move {
+        provider
+            .stream(vec![Message::user("hi")], vec![], "deployment", tx)
+            .await
+    });
+    let mut text = String::new();
+    let mut usage = None;
+    while let Some(event) = rx.recv().await {
+        match event {
+            ProviderEvent::Text(delta) => text.push_str(&delta),
+            ProviderEvent::Usage {
+                input_tokens,
+                output_tokens,
+            } => usage = Some((input_tokens, output_tokens)),
+            ProviderEvent::Done => break,
+            _ => {}
+        }
+    }
+    handle.await.unwrap().unwrap();
+    assert_eq!(text, "Hello");
+    assert_eq!(usage, Some((10, 5)));
+}

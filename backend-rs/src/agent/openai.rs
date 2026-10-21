@@ -15,6 +15,11 @@ pub struct OpenAIProvider {
     timeout: std::time::Duration,
     stream_usage: bool,
     extra_headers: Vec<(String, String)>,
+    /// When set, the key is sent in this header instead of `Authorization`.
+    /// Azure OpenAI uses `api-key`.
+    api_key_header: Option<String>,
+    /// Query string appended to the chat-completions URL (Azure api-version).
+    query_string: Option<String>,
 }
 
 impl OpenAIProvider {
@@ -39,7 +44,17 @@ impl OpenAIProvider {
             timeout,
             stream_usage,
             extra_headers: vec![],
+            api_key_header: None,
+            query_string: None,
         }
+    }
+
+    /// Send the key in a provider-specific header and append a query string.
+    /// Used for Azure's deployment-scoped Chat Completions endpoint.
+    pub fn with_azure_style(mut self, header: &str, query: String) -> Self {
+        self.api_key_header = Some(header.to_string());
+        self.query_string = Some(query);
+        self
     }
 
     /// Add static request headers, used by OAuth providers that need account
@@ -146,10 +161,16 @@ impl Provider for OpenAIProvider {
             payload["stream_options"] = json!({"include_usage": true});
         }
         let client = reqwest::Client::builder().timeout(self.timeout).build()?;
+        let url = match &self.query_string {
+            Some(query) => format!("{}/chat/completions?{}", self.base_url, query),
+            None => format!("{}/chat/completions", self.base_url),
+        };
         let response = send_with_keys(&self.api_keys, "model provider", |key| {
-            let mut request = client
-                .post(format!("{}/chat/completions", self.base_url))
-                .bearer_auth(key);
+            let mut request = client.post(&url);
+            request = match &self.api_key_header {
+                Some(header) => request.header(header, key),
+                None => request.bearer_auth(key),
+            };
             for (name, value) in &self.extra_headers {
                 request = request.header(name, value);
             }

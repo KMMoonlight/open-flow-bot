@@ -462,3 +462,75 @@ async fn notification_read_state_and_delete() {
     let (status, _) = call(&state, &token, "DELETE", "/v1/notifications/n1", None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
 }
+
+#[tokio::test]
+async fn browser_credentials_are_encrypted_and_listed_without_passwords() {
+    use base64::Engine as _;
+
+    let dir = TempDir::new().unwrap();
+    let mut config = Config::build(dir.path().to_path_buf()).unwrap();
+    config.secrets_key = Some(base64::engine::general_purpose::STANDARD.encode([3u8; 32]));
+    let state = build_state(config).await.unwrap();
+    let code = create_pairing_code(&state.db, 10).await.unwrap();
+    let app = routes::app(state.clone());
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/pair")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({"code": code, "device_name": "t", "platform": "macos"}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let paired: Value = serde_json::from_slice(&bytes).unwrap();
+    let token = paired["token"].as_str().unwrap();
+
+    let (status, saved) = call(
+        &state,
+        token,
+        "PUT",
+        "/v1/browser/credentials",
+        Some(json!({
+            "site": "https://Example.com/login",
+            "username": "alice",
+            "password": "hunter2",
+            "password_selector": "#password"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["site"], "example.com");
+    assert_eq!(saved["username"], "alice");
+    assert!(saved.get("password").is_none());
+
+    let (status, listed) = call(&state, token, "GET", "/v1/browser/credentials", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(listed["credentials"].as_array().unwrap().len(), 1);
+    assert_eq!(listed["credentials"][0]["site"], "example.com");
+    assert_eq!(listed["credentials"][0]["username"], "alice");
+    assert!(listed["credentials"][0].get("password").is_none());
+
+    let raw: (String,) = sqlx::query_as(
+        "SELECT value_ciphertext FROM secrets WHERE name LIKE 'browser_credential.%'",
+    )
+    .fetch_one(&state.db)
+    .await
+    .unwrap();
+    assert!(!raw.0.contains("hunter2"));
+
+    let (status, deleted) = call(
+        &state,
+        token,
+        "DELETE",
+        "/v1/browser/credentials?site=example.com",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{deleted}");
+    assert_eq!(deleted["deleted"], true);
+}
