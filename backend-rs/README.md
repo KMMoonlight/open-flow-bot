@@ -13,7 +13,7 @@
 - 每会话单 active turn；启动/停机恢复 `interrupted`；流式草稿 `draft_content`
 - SQLite 迁移、WAL、审计日志（`/v1/audit`）、事件表、上下限流
 - **executor**：shell/read/read_image/write/patch/list/search/glob/export/process、路径守卫、超时、token 鉴权；搜索跳过 `.git`/`node_modules`/`target` 等目录、二进制文件和符号链接；后台进程带 200KB 输出环形缓冲、每用户 32 个运行中进程上限和进程组 kill
-- **工具循环**：shell、process、文件、send_file、view_image、grep、glob、session_search、todo、web_search、web_extract、memory、skills、subagent、browser、MCP、cronjob（agent 可直接创建/查询/暂停/恢复/手动运行/删除自己名下的定时任务）
+- **工具循环**：shell、process、文件、send_file、view_image、grep、glob、session_search、todo、web_search、web_extract、memory、skills、subagent、browser、MCP、cronjob（agent 可直接创建/查询/暂停/恢复/手动运行/删除自己名下的定时任务）；同一轮内的多个工具调用并发执行（上限 4），结果按调用顺序落库，审批与 `ask_user` 仍保持串行；审批通过后的恢复批次同样并发执行
 - **审批**：危险命令/浏览器交互/strict 文件写策略、等待/恢复/过期、`allow_once` / `allow_always` / `deny`；job/webhook 等无人值守 turn 采用 fail-closed（不弹审批，直接阻止）；即使关闭审批也有不可绕过的 hardline 黑名单；`ask_user` 结构化澄清队列（问题 + 可选选项，答案存 `approvals.answer`）
 - **文件**：上传、下载、Range、消息附件；工作区 git 快照/回滚；**settings**；**sync**
 - **定时任务**：cron / `every 2h` / `in 30m` / `at`，调度器、运行账本、技能挂载；`MAX_CONCURRENT_JOBS` 控制并发，部分唯一索引防止同一 job 重复运行
@@ -40,7 +40,7 @@
 - **保留与并发**：事件/job/subagent/通知/快照保留清理；每用户并发 turn 上限
 - **推理内容**：持久化 provider 原生 reasoning（Anthropic `thinking`/`redacted_thinking`、Responses `reasoning` item、OpenAI Chat `reasoning_content`），随消息 API 以 `reasoning` 字段返回；回放时只发送当前 provider 可接受且带签名的块，跨 provider fallback 不会串格式。Anthropic 扩展思考用 `ANTHROPIC_THINKING_BUDGET_TOKENS` 开启（0 为关闭）
 - **命令执行环境**：未启用沙箱时，executor 在启动子进程前剥离含 `TOKEN`/`SECRET`/`PASSWORD`/`API_KEY` 等特征的环境变量（以及 `SSH_AUTH_SOCK`、`DATABASE_URL` 等精确项），显式 proxy 变量仍会注入
-- 测试：155 个，覆盖 API/WS/executor（含 grep/glob/process/read_image）/工具（含 todo、send_file、view_image、HTML title、cronjob）/审批（含 ask_user 与 fail-closed）/SSRF 与域名黑名单/文件/文档解析/设置/sync/jobs/技能 curator 与 references 路径校验/记忆语义去重与写入扫描/上下文文件注入告警/provider fallback 模型与可用性/推理内容解析与持久化/压缩（含工具结果微压缩）/子代理（含后台模式、批量委派与 output_schema 校验）/JSON Schema 子集/MCP/webhook/快照/限流/FTS（含 CJK trigram）/session_search/prompt 快照/Anthropic 与 Responses 流协议/预算/多用户-Bot 隔离
+- 测试：157 个，覆盖 API/WS/executor（含 grep/glob/process/read_image）/工具（含 todo、send_file、view_image、HTML title、cronjob、并发执行）/审批（含 ask_user 与 fail-closed、恢复批次并发）/SSRF 与域名黑名单/文件/文档解析/设置/sync/jobs/技能 curator 与 references 路径校验/记忆语义去重与写入扫描/上下文文件注入告警/provider fallback 模型与可用性/推理内容解析与持久化/压缩（含工具结果微压缩）/子代理（含后台模式、批量委派与 output_schema 校验）/JSON Schema 子集/MCP/webhook/快照/限流/FTS（含 CJK trigram）/session_search/prompt 快照/Anthropic 与 Responses 流协议/预算/多用户-Bot 隔离
 
 部署：
 

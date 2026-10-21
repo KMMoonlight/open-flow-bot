@@ -81,6 +81,44 @@ impl Provider for MockProvider {
                 let _ = tx.send(ProviderEvent::Done).await;
                 return Ok(());
             }
+            if let Some(command) = prompt.strip_prefix("/parallel-shell ") {
+                let calls = ["one", "two"]
+                    .into_iter()
+                    .map(|suffix| {
+                        let arguments = serde_json::json!({
+                            "command": format!("{} {suffix}", command.trim())
+                        });
+                        ToolCall {
+                            id: format!("call_{}", uuid::Uuid::new_v4().simple()),
+                            name: "shell".into(),
+                            raw_arguments: arguments.to_string(),
+                            arguments,
+                        }
+                    })
+                    .collect();
+                let _ = tx.send(ProviderEvent::ToolCalls(calls)).await;
+                let _ = tx.send(ProviderEvent::Done).await;
+                return Ok(());
+            }
+            if let Some(command) = prompt.strip_prefix("/parallel-approval ") {
+                let calls = ["one", "two"]
+                    .into_iter()
+                    .map(|suffix| {
+                        let arguments = serde_json::json!({
+                            "command": format!("rm -rf {} {suffix}", command.trim())
+                        });
+                        ToolCall {
+                            id: format!("call_{}", uuid::Uuid::new_v4().simple()),
+                            name: "shell".into(),
+                            raw_arguments: arguments.to_string(),
+                            arguments,
+                        }
+                    })
+                    .collect();
+                let _ = tx.send(ProviderEvent::ToolCalls(calls)).await;
+                let _ = tx.send(ProviderEvent::Done).await;
+                return Ok(());
+            }
             if let Some(command) = prompt.strip_prefix("/shell ") {
                 let call = ToolCall {
                     id: format!("call_{}", uuid::Uuid::new_v4().simple()),

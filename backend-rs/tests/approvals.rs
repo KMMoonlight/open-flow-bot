@@ -1,6 +1,10 @@
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::Duration;
 
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use http_body_util::BodyExt;
@@ -38,11 +42,54 @@ async fn mock_executor() -> SocketAddr {
     addr
 }
 
+/// Executor that only answers once two requests are in flight. Serialized
+/// tool execution therefore times out instead of silently passing.
+async fn concurrent_executor() -> SocketAddr {
+    async fn exec(
+        State(barrier): State<Arc<tokio::sync::Barrier>>,
+        Json(_body): Json<Value>,
+    ) -> impl IntoResponse {
+        match tokio::time::timeout(Duration::from_secs(2), barrier.wait()).await {
+            Ok(_) => (
+                StatusCode::OK,
+                Json(json!({
+                    "exit_code": 0,
+                    "stdout": "parallel-ok\n",
+                    "stderr": "",
+                    "timed_out": false,
+                    "truncated": false
+                })),
+            ),
+            Err(_) => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": "tool calls were serialized"})),
+            ),
+        }
+    }
+    async fn health() -> Json<Value> {
+        Json(json!({"status": "ok"}))
+    }
+    let app = Router::new()
+        .route("/exec", post(exec))
+        .route("/health", get(health))
+        .with_state(Arc::new(tokio::sync::Barrier::new(2)));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    addr
+}
+
 async fn setup() -> (TempDir, AppState, String) {
+    setup_with_executor(mock_executor().await).await
+}
+
+async fn setup_with_executor(executor: SocketAddr) -> (TempDir, AppState, String) {
     let dir = TempDir::new().unwrap();
-    let addr = mock_executor().await;
     let mut config = Config::build(dir.path().to_path_buf()).unwrap();
-    config.executor_url = format!("http://{addr}");
+    config.executor_url = format!("http://{executor}");
     config.turn_inline = true;
     let state = build_state(config).await.unwrap();
     let code = create_pairing_code(&state.db, 10).await.unwrap();
@@ -128,6 +175,19 @@ async fn pending(state: &AppState, token: &str) -> Vec<Value> {
     serde_json::from_slice(&bytes).unwrap()
 }
 
+async fn tool_messages(state: &AppState, conversation_id: &str) -> Vec<Value> {
+    let rows: Vec<(String,)> = sqlx::query_as(
+        "SELECT content FROM messages WHERE conversation_id = ? AND role = 'tool' ORDER BY seq",
+    )
+    .bind(conversation_id)
+    .fetch_all(&state.db)
+    .await
+    .unwrap();
+    rows.into_iter()
+        .map(|(content,)| serde_json::from_str(&content).unwrap())
+        .collect()
+}
+
 async fn decide(state: &AppState, token: &str, approval_id: &str, decision: &str) -> Value {
     let app = routes::app(state.clone());
     let response = app
@@ -192,6 +252,75 @@ async fn update_settings(state: &AppState, token: &str, values: Value) -> Value 
         .unwrap();
     let bytes = response.into_body().collect().await.unwrap().to_bytes();
     serde_json::from_slice(&bytes).unwrap()
+}
+
+#[tokio::test]
+async fn independent_tool_calls_execute_concurrently() {
+    let (_dir, state, token) = setup_with_executor(concurrent_executor().await).await;
+    let conversation_id = create_conversation(&state, &token).await;
+    let turn = send_turn(
+        &state,
+        &token,
+        &conversation_id,
+        "/parallel-shell echo",
+        "parallel-1",
+    )
+    .await;
+    assert_eq!(turn["status"], "completed");
+
+    let results = tool_messages(&state, &conversation_id).await;
+    assert_eq!(results.len(), 2);
+    for result in results {
+        assert_eq!(result["stdout"], "parallel-ok\n");
+    }
+}
+
+#[tokio::test]
+async fn approved_tool_calls_resume_concurrently() {
+    let (_dir, state, token) = setup_with_executor(concurrent_executor().await).await;
+    let conversation_id = create_conversation(&state, &token).await;
+    let turn = send_turn(
+        &state,
+        &token,
+        &conversation_id,
+        "/parallel-approval build",
+        "parallel-2",
+    )
+    .await;
+    assert_eq!(turn["status"], "waiting_approval");
+    let approvals = pending(&state, &token).await;
+    assert_eq!(approvals.len(), 2);
+    for approval in approvals {
+        let decided = decide(
+            &state,
+            &token,
+            approval["id"].as_str().unwrap(),
+            "allow_once",
+        )
+        .await;
+        assert_eq!(decided["status"], "allowed");
+    }
+
+    let app = routes::app(state.clone());
+    let response = app
+        .oneshot(
+            axum::http::Request::builder()
+                .uri(format!("/v1/turns/{}", turn["id"].as_str().unwrap()))
+                .header("authorization", format!("Bearer {token}"))
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let final_turn: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(final_turn["status"], "completed");
+
+    let results = tool_messages(&state, &conversation_id).await;
+    assert_eq!(results.len(), 2);
+    for result in results {
+        assert_eq!(result["stdout"], "parallel-ok\n");
+    }
 }
 
 #[tokio::test]

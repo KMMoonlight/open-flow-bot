@@ -294,7 +294,36 @@ impl AgentRuntime {
         )
         .await?;
 
-        for call in pending {
+        // Approved calls resume concurrently like fresh tool calls, while
+        // denials and ask_user answers stay serialized. Results are written
+        // back in call order.
+        let approved: Vec<(usize, ToolCall)> = pending
+            .iter()
+            .enumerate()
+            .filter(|(_, call)| {
+                let approval = approvals.iter().find(|row| row.tool_call_id == call.id);
+                let denied = approval
+                    .map(|row| ["denied", "expired", "cancelled"].contains(&row.status.as_str()))
+                    .unwrap_or(false);
+                !denied && call.name != "ask_user"
+            })
+            .map(|(index, call)| (index, call.clone()))
+            .collect();
+        let turn_ref = &turn;
+        let executions: Vec<(usize, ToolExecution)> =
+            futures_util::stream::iter(approved.into_iter().map(|(index, call)| async move {
+                (index, self.perform_call(turn_ref, &call).await)
+            }))
+            .buffer_unordered(4)
+            .collect()
+            .await;
+        let mut executions: HashMap<usize, ToolExecution> = executions.into_iter().collect();
+
+        for (index, call) in pending.into_iter().enumerate() {
+            if let Some(execution) = executions.remove(&index) {
+                self.finish_call(&turn, execution).await?;
+                continue;
+            }
             let approval = approvals.iter().find(|row| row.tool_call_id == call.id);
             if approval
                 .map(|row| ["denied", "expired", "cancelled"].contains(&row.status.as_str()))
@@ -328,10 +357,7 @@ impl AgentRuntime {
                     }),
                 )
                 .await?;
-                continue;
             }
-            let execution = self.perform_call(&turn, &call).await;
-            self.finish_call(&turn, execution).await?;
         }
         let start = otel::now_ns();
         let trace_id = turn.id.clone();
