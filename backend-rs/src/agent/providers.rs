@@ -42,6 +42,13 @@ impl Provider for MockProvider {
             }
 
             let prompt = message.content.trim();
+            if let Some(value) = prompt.strip_prefix("/reason ") {
+                let block = serde_json::json!({"type": "reasoning", "text": "mock reasoning"});
+                let _ = tx.send(ProviderEvent::Reasoning(block)).await;
+                send_text(&tx, value).await;
+                let _ = tx.send(ProviderEvent::Done).await;
+                return Ok(());
+            }
             if let Some(needle) = prompt.strip_prefix("/system-contains ") {
                 let found = messages
                     .iter()
@@ -163,12 +170,15 @@ impl ProviderRouter {
             )) as Arc<dyn Provider>
         });
         let anthropic = config.anthropic_api_key.as_ref().map(|key| {
-            Arc::new(super::anthropic::AnthropicProvider::new(
-                key.clone(),
-                config.anthropic_base_url.clone(),
-                std::time::Duration::from_secs(120),
-                config.anthropic_max_tokens,
-            )) as Arc<dyn Provider>
+            Arc::new(
+                super::anthropic::AnthropicProvider::new(
+                    key.clone(),
+                    config.anthropic_base_url.clone(),
+                    std::time::Duration::from_secs(120),
+                    config.anthropic_max_tokens,
+                )
+                .with_thinking_budget(config.anthropic_thinking_budget_tokens),
+            ) as Arc<dyn Provider>
         });
         let mut fallbacks = vec![];
         if let Some(raw) = &config.model_fallback {

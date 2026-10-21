@@ -33,7 +33,7 @@ impl OpenAIResponsesProvider {
         let mut instructions = String::new();
         let mut input = vec![];
         let mut pending_images: Vec<Value> = vec![];
-        for message in messages {
+        for (index, message) in messages.iter().enumerate() {
             match message.role.as_str() {
                 "system" => {
                     if !instructions.is_empty() {
@@ -43,6 +43,22 @@ impl OpenAIResponsesProvider {
                 }
                 "assistant" => {
                     input.append(&mut pending_images);
+                    // Reasoning items must be replayed with the function calls
+                    // they produced while a tool loop is in progress. Only
+                    // items carrying OpenAI's encrypted payload can be sent
+                    // back with store=false.
+                    let awaiting_tools = messages
+                        .get(index + 1)
+                        .is_some_and(|next| next.role == "tool");
+                    if awaiting_tools {
+                        for item in message
+                            .reasoning
+                            .iter()
+                            .filter(|item| replayable_reasoning(item))
+                        {
+                            input.push(item.clone());
+                        }
+                    }
                     if !message.content.is_empty() {
                         input.push(json!({
                             "role": "assistant",
@@ -135,6 +151,32 @@ struct PendingCall {
     arguments: String,
 }
 
+/// Responses API reasoning items can only be sent back when they carry the
+/// encrypted payload returned for `store=false` conversations. Anything else
+/// (for example reasoning saved by another provider) must be dropped.
+fn replayable_reasoning(item: &Value) -> bool {
+    item.get("type").and_then(Value::as_str) == Some("reasoning")
+        && item
+            .get("encrypted_content")
+            .and_then(Value::as_str)
+            .is_some_and(|content| !content.is_empty())
+}
+
+fn upsert_reasoning(items: &mut Vec<Value>, item: &Value) {
+    if item.get("type").and_then(Value::as_str) != Some("reasoning") {
+        return;
+    }
+    let id = item.get("id").and_then(Value::as_str);
+    if let Some(existing) = items
+        .iter_mut()
+        .find(|existing| id.is_some() && existing.get("id").and_then(Value::as_str) == id)
+    {
+        *existing = item.clone();
+    } else {
+        items.push(item.clone());
+    }
+}
+
 fn upsert_call(calls: &mut Vec<PendingCall>, item: &Value) {
     if item.get("type").and_then(Value::as_str) != Some("function_call") {
         return;
@@ -204,6 +246,7 @@ impl Provider for OpenAIResponsesProvider {
             "tool_choice": "auto",
             "stream": true,
             "store": false,
+            "include": ["reasoning.encrypted_content"],
         });
         if !instructions.trim().is_empty() {
             payload["instructions"] = Value::String(instructions);
@@ -227,6 +270,7 @@ impl Provider for OpenAIResponsesProvider {
         let mut buffer = String::new();
         let mut stream = response.bytes_stream();
         let mut calls: Vec<PendingCall> = vec![];
+        let mut reasoning: Vec<Value> = vec![];
         while let Some(chunk) = stream.next().await {
             let chunk = chunk?;
             buffer.push_str(&String::from_utf8_lossy(&chunk));
@@ -274,6 +318,11 @@ impl Provider for OpenAIResponsesProvider {
                     }
                     "response.output_item.added" | "response.output_item.done" => {
                         if let Some(item) = value.get("item") {
+                            if value.get("type").and_then(Value::as_str)
+                                == Some("response.output_item.done")
+                            {
+                                upsert_reasoning(&mut reasoning, item);
+                            }
                             upsert_call(&mut calls, item);
                         }
                     }
@@ -282,6 +331,7 @@ impl Provider for OpenAIResponsesProvider {
                             value.pointer("/response/output").and_then(Value::as_array)
                         {
                             for item in items {
+                                upsert_reasoning(&mut reasoning, item);
                                 upsert_call(&mut calls, item);
                             }
                         }
@@ -345,6 +395,11 @@ impl Provider for OpenAIResponsesProvider {
                 raw_arguments: raw,
             });
         }
+        for item in reasoning {
+            if tx.send(ProviderEvent::Reasoning(item)).await.is_err() {
+                return Ok(());
+            }
+        }
         if !tool_calls.is_empty() {
             let _ = tx.send(ProviderEvent::ToolCalls(tool_calls)).await;
         }
@@ -357,6 +412,31 @@ impl Provider for OpenAIResponsesProvider {
 mod tests {
     use super::*;
     use crate::agent::types::ImageInput;
+
+    #[test]
+    fn replays_only_encrypted_openai_reasoning() {
+        let mut assistant = Message::assistant("answer");
+        assistant.reasoning = vec![
+            json!({"id": "rs_1", "type": "reasoning", "encrypted_content": "cipher"}),
+            json!({"id": "rs_2", "type": "reasoning", "summary": []}),
+            json!({"type": "thinking", "thinking": "foreign", "signature": "sig"}),
+        ];
+        let tool = Message {
+            role: "tool".into(),
+            content: "done".into(),
+            images: vec![],
+            tool_calls: vec![],
+            tool_call_id: Some("call_1".into()),
+            reasoning: vec![],
+        };
+        let (_, input) = OpenAIResponsesProvider::convert_input(&[assistant, tool]);
+        let items: &[Value] = input.as_slice();
+        assert_eq!(items.len(), 3);
+        assert_eq!(items[0]["id"], "rs_1");
+        assert_eq!(items[1]["role"], "assistant");
+        assert_eq!(items[1]["content"][0]["type"], "output_text");
+        assert_eq!(items[2]["type"], "function_call_output");
+    }
 
     #[test]
     fn converts_history_to_responses_input_items() {
@@ -373,6 +453,7 @@ mod tests {
             images: vec![],
             tool_calls: vec![],
             tool_call_id: Some("call_1".into()),
+            reasoning: vec![],
         };
         let mut user = Message::user("look");
         user.images.push(ImageInput {

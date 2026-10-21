@@ -86,6 +86,7 @@ mod tests {
                 images: vec![],
                 tool_calls: vec![],
                 tool_call_id: Some("c1".into()),
+                reasoning: vec![],
             },
             Message::assistant("ok"),
             Message {
@@ -94,6 +95,7 @@ mod tests {
                 images: vec![],
                 tool_calls: vec![],
                 tool_call_id: Some("c2".into()),
+                reasoning: vec![],
             },
         ];
         compact_tool_results(&mut messages, 1, 100);

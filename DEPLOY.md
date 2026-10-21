@@ -56,6 +56,8 @@ OPENAI_MODEL=gpt-4o-mini
 # 也可以接 Anthropic Messages API
 ANTHROPIC_API_KEY=
 ANTHROPIC_MODEL=claude-sonnet-5-5
+# 扩展思考预算（tokens，0 关闭；开启时 max_tokens 会自动留出余量）
+ANTHROPIC_THINKING_BUDGET_TOKENS=0
 # 或 OpenAI Responses API（key/base/model 留空时回退到 OPENAI_*）
 OPENAI_RESPONSES_API_KEY=
 OPENAI_RESPONSES_MODEL=

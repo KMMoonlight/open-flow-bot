@@ -51,6 +51,7 @@ pub struct MessageRow {
     pub draft_content: Option<String>,
     pub tool_calls_json: Option<String>,
     pub tool_call_id: Option<String>,
+    pub reasoning_json: Option<String>,
     pub created_at: String,
 }
 
@@ -110,6 +111,10 @@ pub fn serialize_message(row: &MessageRow) -> Value {
         .tool_calls_json
         .as_deref()
         .and_then(|raw| serde_json::from_str::<Value>(raw).ok());
+    let reasoning = row
+        .reasoning_json
+        .as_deref()
+        .and_then(|raw| serde_json::from_str::<Value>(raw).ok());
     json!({
         "seq": row.seq,
         "id": row.id,
@@ -121,6 +126,7 @@ pub fn serialize_message(row: &MessageRow) -> Value {
         "is_draft": row.draft_content.is_some(),
         "tool_calls": tool_calls,
         "tool_call_id": row.tool_call_id,
+        "reasoning": reasoning,
         "created_at": row.created_at,
     })
 }
@@ -609,7 +615,7 @@ pub async fn branch(
     let mut copied = 0;
     for row in rows {
         let new_seq_result = sqlx::query(
-            "INSERT INTO messages(id, conversation_id, turn_id, role, content, draft_content, tool_calls_json, tool_call_id, created_at) VALUES(?, ?, NULL, ?, ?, NULL, ?, ?, ?)",
+            "INSERT INTO messages(id, conversation_id, turn_id, role, content, draft_content, tool_calls_json, tool_call_id, reasoning_json, created_at) VALUES(?, ?, NULL, ?, ?, NULL, ?, ?, ?, ?)",
         )
         .bind(uuid::Uuid::new_v4().simple().to_string())
         .bind(&new_id)
@@ -617,6 +623,7 @@ pub async fn branch(
         .bind(&row.content)
         .bind(&row.tool_calls_json)
         .bind(&row.tool_call_id)
+        .bind(&row.reasoning_json)
         .bind(&row.created_at)
         .execute(&mut *tx)
         .await?;

@@ -143,6 +143,7 @@ impl Provider for OpenAIProvider {
         }
 
         let mut buffers: HashMap<usize, (String, String, String)> = HashMap::new();
+        let mut reasoning = String::new();
         let mut buffer = String::new();
         let mut stream = response.bytes_stream();
         while let Some(chunk) = stream.next().await {
@@ -201,6 +202,15 @@ impl Provider for OpenAIProvider {
                         return Ok(());
                     }
                 }
+                // OpenAI-compatible reasoning models stream their trace on
+                // `reasoning_content` (or `reasoning`) alongside the answer.
+                if let Some(text) = delta
+                    .get("reasoning_content")
+                    .or_else(|| delta.get("reasoning"))
+                    .and_then(Value::as_str)
+                {
+                    reasoning.push_str(text);
+                }
                 if let Some(calls) = delta.get("tool_calls").and_then(Value::as_array) {
                     for call in calls {
                         let index = call.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
@@ -237,6 +247,12 @@ impl Provider for OpenAIProvider {
                 arguments,
                 raw_arguments: raw,
             });
+        }
+        if !reasoning.is_empty() {
+            let block = json!({"type": "reasoning", "text": reasoning});
+            if tx.send(ProviderEvent::Reasoning(block)).await.is_err() {
+                return Ok(());
+            }
         }
         if !calls.is_empty() {
             let _ = tx.send(ProviderEvent::ToolCalls(calls)).await;
@@ -288,6 +304,7 @@ mod tests {
             }],
             tool_calls: vec![],
             tool_call_id: Some("c1".into()),
+            reasoning: vec![],
         };
         let mut second = tool.clone();
         second.tool_call_id = Some("c2".into());

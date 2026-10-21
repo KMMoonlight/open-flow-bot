@@ -134,6 +134,56 @@ async fn conversation_and_echo_turn_work() {
 }
 
 #[tokio::test]
+async fn reasoning_is_persisted_and_returned_with_messages() {
+    let (_dir, state) = test_state().await;
+    let token = pair(&state).await;
+    let app = routes::app(state.clone());
+
+    let response = app
+        .clone()
+        .oneshot(request(
+            "POST",
+            "/v1/conversations",
+            Some(&token),
+            Some(serde_json::json!({})),
+        ))
+        .await
+        .unwrap();
+    let conversation_id = body_json(response).await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let response = app
+        .clone()
+        .oneshot(request(
+            "POST",
+            &format!("/v1/conversations/{conversation_id}/turns"),
+            Some(&token),
+            Some(serde_json::json!({"text": "/reason hello-rust", "client_msg_id": "r1"})),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+    assert_eq!(body_json(response).await["status"], "completed");
+
+    let response = app
+        .oneshot(request(
+            "GET",
+            &format!("/v1/conversations/{conversation_id}/messages"),
+            Some(&token),
+            None,
+        ))
+        .await
+        .unwrap();
+    let messages = body_json(response).await;
+    let assistant = &messages["messages"][1];
+    assert_eq!(assistant["content"], "hello-rust");
+    assert_eq!(assistant["reasoning"][0]["type"], "reasoning");
+    assert_eq!(assistant["reasoning"][0]["text"], "mock reasoning");
+}
+
+#[tokio::test]
 async fn auth_is_required() {
     let (_dir, state) = test_state().await;
     let app = routes::app(state);

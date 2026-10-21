@@ -84,6 +84,7 @@ struct MessageRow {
     content: String,
     tool_calls_json: Option<String>,
     tool_call_id: Option<String>,
+    reasoning_json: Option<String>,
 }
 
 /// Mark turns that cannot survive a process restart as interrupted and cancel
@@ -471,6 +472,7 @@ impl AgentRuntime {
             let message_seq = self.begin_assistant_draft(&turn, &message_id).await?;
             let mut text = String::new();
             let mut calls: Vec<ToolCall> = vec![];
+            let mut reasoning: Vec<Value> = vec![];
             let mut provider_error: Option<String> = None;
             'providers: for (provider_index, provider_name) in provider_names.iter().enumerate() {
                 let provider = self.providers.get(provider_name);
@@ -485,6 +487,7 @@ impl AgentRuntime {
                 for attempt in 1..=self.config.provider_retries.max(1) {
                     text.clear();
                     calls.clear();
+                    reasoning.clear();
                     let mut provider_usage: Option<(i64, i64)> = None;
                     let (tx, mut rx) = mpsc::channel::<ProviderEvent>(64);
                     let provider_task = provider.clone();
@@ -520,6 +523,7 @@ impl AgentRuntime {
                                         }
                                     }
                                     Some(ProviderEvent::ToolCalls(value)) => calls = value,
+                                    Some(ProviderEvent::Reasoning(value)) => reasoning.push(value),
                                     Some(ProviderEvent::Usage { input_tokens, output_tokens }) => {
                                         provider_usage = Some((input_tokens, output_tokens));
                                     }
@@ -590,6 +594,7 @@ impl AgentRuntime {
                     &message_id,
                     &text,
                     calls.clone(),
+                    &reasoning,
                 )
                 .await?;
             } else {
@@ -1059,18 +1064,25 @@ impl AgentRuntime {
         message_id: &str,
         text: &str,
         calls: Vec<ToolCall>,
+        reasoning: &[Value],
     ) -> Result<()> {
         let tool_calls_json = if calls.is_empty() {
             None
         } else {
             Some(serde_json::to_string(&calls)?)
         };
+        let reasoning_json = if reasoning.is_empty() {
+            None
+        } else {
+            Some(serde_json::to_string(reasoning)?)
+        };
         let finished = now_iso();
         sqlx::query(
-            "UPDATE messages SET content = ?, draft_content = NULL, tool_calls_json = ? WHERE seq = ?",
+            "UPDATE messages SET content = ?, draft_content = NULL, tool_calls_json = ?, reasoning_json = ? WHERE seq = ?",
         )
         .bind(text)
         .bind(tool_calls_json)
+        .bind(reasoning_json)
         .bind(seq)
         .execute(&self.db)
         .await?;
@@ -1353,7 +1365,7 @@ impl AgentRuntime {
         let summary = compression::get_summary(&self.db, conversation_id).await?;
         let through_seq = summary.as_ref().map(|row| row.through_seq).unwrap_or(0);
         let mut rows: Vec<MessageRow> = sqlx::query_as(
-            "SELECT seq, role, content, tool_calls_json, tool_call_id FROM messages WHERE conversation_id = ? AND seq > ? AND draft_content IS NULL ORDER BY seq DESC LIMIT 120",
+            "SELECT seq, role, content, tool_calls_json, tool_call_id, reasoning_json FROM messages WHERE conversation_id = ? AND seq > ? AND draft_content IS NULL ORDER BY seq DESC LIMIT 120",
         )
         .bind(conversation_id)
         .bind(through_seq)
@@ -1478,12 +1490,18 @@ impl AgentRuntime {
                 .as_deref()
                 .and_then(|raw| serde_json::from_str::<Vec<ToolCall>>(raw).ok())
                 .unwrap_or_default();
+            let reasoning = row
+                .reasoning_json
+                .as_deref()
+                .and_then(|raw| serde_json::from_str::<Vec<Value>>(raw).ok())
+                .unwrap_or_default();
             messages.push(Message {
                 role: row.role,
                 content: row.content,
                 images: images_by_seq.remove(&row.seq).unwrap_or_default(),
                 tool_calls,
                 tool_call_id: row.tool_call_id,
+                reasoning,
             });
         }
         tokens::compact_tool_results(&mut messages, 6, 2_000);

@@ -21,6 +21,8 @@ pub struct Config {
     pub anthropic_base_url: String,
     pub anthropic_model: String,
     pub anthropic_max_tokens: u32,
+    /// Extended-thinking budget for Anthropic models; 0 disables thinking.
+    pub anthropic_thinking_budget_tokens: u32,
     pub model_fallback: Option<String>,
     pub provider_retries: usize,
     pub secrets_key: Option<String>,
@@ -122,6 +124,8 @@ impl Config {
             anthropic_base_url: env_or("ANTHROPIC_BASE_URL", "https://api.anthropic.com/v1"),
             anthropic_model: env_or("ANTHROPIC_MODEL", "claude-sonnet-5-5"),
             anthropic_max_tokens: env_u64("ANTHROPIC_MAX_TOKENS", 8_192).clamp(256, 64_000) as u32,
+            anthropic_thinking_budget_tokens: env_u64("ANTHROPIC_THINKING_BUDGET_TOKENS", 0)
+                .clamp(0, 48_000) as u32,
             model_fallback: std::env::var("MODEL_FALLBACK")
                 .ok()
                 .filter(|value| !value.trim().is_empty()),

@@ -7,6 +7,7 @@ use axum::response::IntoResponse;
 use axum::routing::post;
 use axum::{Json, Router};
 use personal_agent_backend::agent::anthropic::AnthropicProvider;
+use personal_agent_backend::agent::openai::OpenAIProvider;
 use personal_agent_backend::agent::providers::Provider;
 use personal_agent_backend::agent::responses::OpenAIResponsesProvider;
 use personal_agent_backend::agent::types::{Message, ProviderEvent};
@@ -70,6 +71,7 @@ async fn anthropic_stream_parses_text_tools_and_usage() {
         match event {
             ProviderEvent::Text(delta) => text.push_str(&delta),
             ProviderEvent::ToolCalls(items) => calls = items,
+            ProviderEvent::Reasoning(_) => {}
             ProviderEvent::Usage {
                 input_tokens,
                 output_tokens,
@@ -156,6 +158,7 @@ async fn responses_stream_parses_text_tools_and_usage() {
         match event {
             ProviderEvent::Text(delta) => text.push_str(&delta),
             ProviderEvent::ToolCalls(items) => calls = items,
+            ProviderEvent::Reasoning(_) => {}
             ProviderEvent::Usage {
                 input_tokens,
                 output_tokens,
@@ -180,4 +183,188 @@ async fn responses_stream_parses_text_tools_and_usage() {
     assert_eq!(payload["tools"][0]["type"], "function");
     assert_eq!(payload["tools"][0]["name"], "shell");
     assert!(payload["tools"][0].get("function").is_none());
+}
+
+const THINKING_SSE: &str = concat!(
+    "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":10}}}\n\n",
+    "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}\n\n",
+    "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"plan first\"}}\n\n",
+    "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"sig-1\"}}\n\n",
+    "data: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+    "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+    "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"Hello\"}}\n\n",
+    "data: {\"type\":\"content_block_stop\",\"index\":1}\n\n",
+    "data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":5}}\n\n",
+    "data: {\"type\":\"message_stop\"}\n\n",
+);
+
+async fn messages_thinking(
+    State(captured): State<Arc<Mutex<Option<Value>>>>,
+    Json(payload): Json<Value>,
+) -> impl IntoResponse {
+    *captured.lock().unwrap() = Some(payload);
+    ([(CONTENT_TYPE, "text/event-stream")], THINKING_SSE)
+}
+
+#[tokio::test]
+async fn anthropic_stream_collects_signed_thinking_blocks() {
+    let captured = Arc::new(Mutex::new(None));
+    let app = Router::new()
+        .route("/messages", post(messages_thinking))
+        .with_state(captured.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    tokio::time::sleep(Duration::from_millis(20)).await;
+
+    let provider = Arc::new(
+        AnthropicProvider::new(
+            "test-key".into(),
+            format!("http://{addr}"),
+            Duration::from_secs(10),
+            1_024,
+        )
+        .with_thinking_budget(2_048),
+    );
+    let (tx, mut rx) = mpsc::channel(32);
+    let handle = tokio::spawn(async move {
+        provider
+            .stream(vec![Message::user("hi")], vec![], "claude-test", tx)
+            .await
+    });
+
+    let mut text = String::new();
+    let mut reasoning = vec![];
+    while let Some(event) = rx.recv().await {
+        match event {
+            ProviderEvent::Text(delta) => text.push_str(&delta),
+            ProviderEvent::Reasoning(value) => reasoning.push(value),
+            ProviderEvent::ToolCalls(_) => {}
+            ProviderEvent::Usage { .. } => {}
+            ProviderEvent::Done => break,
+        }
+    }
+    handle.await.unwrap().unwrap();
+    assert_eq!(text, "Hello");
+    assert_eq!(reasoning.len(), 1);
+    assert_eq!(reasoning[0]["type"], "thinking");
+    assert_eq!(reasoning[0]["thinking"], "plan first");
+    assert_eq!(reasoning[0]["signature"], "sig-1");
+
+    let payload = captured.lock().unwrap().clone().unwrap();
+    assert_eq!(payload["thinking"]["type"], "enabled");
+    assert_eq!(payload["thinking"]["budget_tokens"], 2_048);
+    assert_eq!(payload["max_tokens"], 3_072);
+}
+
+const REASONING_SSE: &str = concat!(
+    "data: {\"type\":\"response.output_item.done\",\"item\":{\"id\":\"rs_1\",\"type\":\"reasoning\",\"encrypted_content\":\"cipher\",\"summary\":[]}}\n\n",
+    "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Hello\"}\n\n",
+    "data: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":10,\"output_tokens\":5},\"output\":[{\"id\":\"rs_1\",\"type\":\"reasoning\",\"encrypted_content\":\"cipher\",\"summary\":[]}]}}\n\n",
+);
+
+async fn responses_reasoning(
+    State(captured): State<Arc<Mutex<Option<Value>>>>,
+    Json(payload): Json<Value>,
+) -> impl IntoResponse {
+    *captured.lock().unwrap() = Some(payload);
+    ([(CONTENT_TYPE, "text/event-stream")], REASONING_SSE)
+}
+
+#[tokio::test]
+async fn responses_stream_collects_reasoning_items_once() {
+    let captured = Arc::new(Mutex::new(None));
+    let app = Router::new()
+        .route("/responses", post(responses_reasoning))
+        .with_state(captured.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    tokio::time::sleep(Duration::from_millis(20)).await;
+
+    let provider = Arc::new(OpenAIResponsesProvider::new(
+        "test-key".into(),
+        format!("http://{addr}"),
+        Duration::from_secs(10),
+    ));
+    let (tx, mut rx) = mpsc::channel(32);
+    let handle = tokio::spawn(async move {
+        provider
+            .stream(vec![Message::user("hi")], vec![], "gpt-test", tx)
+            .await
+    });
+
+    let mut reasoning = vec![];
+    while let Some(event) = rx.recv().await {
+        match event {
+            ProviderEvent::Reasoning(value) => reasoning.push(value),
+            ProviderEvent::Text(_) | ProviderEvent::ToolCalls(_) => {}
+            ProviderEvent::Usage { .. } => {}
+            ProviderEvent::Done => break,
+        }
+    }
+    handle.await.unwrap().unwrap();
+    assert_eq!(reasoning.len(), 1);
+    assert_eq!(reasoning[0]["id"], "rs_1");
+    assert_eq!(reasoning[0]["encrypted_content"], "cipher");
+
+    let payload = captured.lock().unwrap().clone().unwrap();
+    assert_eq!(payload["include"][0], "reasoning.encrypted_content");
+}
+
+const OPENAI_REASONING_SSE: &str = concat!(
+    "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"think \"}}]}\n\n",
+    "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"more\"}}]}\n\n",
+    "data: {\"choices\":[{\"delta\":{\"content\":\"Hello\"}}]}\n\n",
+    "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5}}\n\n",
+    "data: [DONE]\n\n",
+);
+
+async fn chat_completions_reasoning(Json(_): Json<Value>) -> impl IntoResponse {
+    ([(CONTENT_TYPE, "text/event-stream")], OPENAI_REASONING_SSE)
+}
+
+#[tokio::test]
+async fn openai_stream_collects_reasoning_content() {
+    let app = Router::new().route("/chat/completions", post(chat_completions_reasoning));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    tokio::time::sleep(Duration::from_millis(20)).await;
+
+    let provider = Arc::new(OpenAIProvider::new(
+        "test-key".into(),
+        format!("http://{addr}"),
+        Duration::from_secs(10),
+        true,
+    ));
+    let (tx, mut rx) = mpsc::channel(32);
+    let handle = tokio::spawn(async move {
+        provider
+            .stream(vec![Message::user("hi")], vec![], "reasoning-test", tx)
+            .await
+    });
+
+    let mut text = String::new();
+    let mut reasoning = vec![];
+    while let Some(event) = rx.recv().await {
+        match event {
+            ProviderEvent::Text(delta) => text.push_str(&delta),
+            ProviderEvent::Reasoning(value) => reasoning.push(value),
+            ProviderEvent::ToolCalls(_) => {}
+            ProviderEvent::Usage { .. } => {}
+            ProviderEvent::Done => break,
+        }
+    }
+    handle.await.unwrap().unwrap();
+    assert_eq!(text, "Hello");
+    assert_eq!(reasoning.len(), 1);
+    assert_eq!(reasoning[0]["type"], "reasoning");
+    assert_eq!(reasoning[0]["text"], "think more");
 }
