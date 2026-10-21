@@ -11,13 +11,18 @@ pub struct Config {
     pub executor_token: String,
     pub model_provider: String,
     pub openai_api_key: Option<String>,
+    /// Extra credentials from `OPENAI_API_KEYS` (comma/whitespace separated).
+    /// The primary key is merged in by [`Config::openai_keys`].
+    pub openai_key_pool: Vec<String>,
     pub openai_base_url: String,
     pub openai_model: String,
     pub openai_stream_usage: bool,
     pub openai_responses_api_key: Option<String>,
+    pub openai_responses_key_pool: Vec<String>,
     pub openai_responses_base_url: String,
     pub openai_responses_model: String,
     pub anthropic_api_key: Option<String>,
+    pub anthropic_key_pool: Vec<String>,
     pub anthropic_base_url: String,
     pub anthropic_model: String,
     pub anthropic_max_tokens: u32,
@@ -93,15 +98,29 @@ impl Config {
             .unwrap_or_else(|_| data_dir.join("files"));
         std::fs::create_dir_all(&files_dir)?;
         let files_dir = std::fs::canonicalize(&files_dir).unwrap_or(files_dir);
+        let openai_key_pool = key_list(std::env::var("OPENAI_API_KEYS").ok());
         let openai_api_key = std::env::var("OPENAI_API_KEY")
             .ok()
-            .filter(|value| !value.is_empty());
+            .filter(|value| !value.trim().is_empty())
+            .or_else(|| openai_key_pool.first().cloned());
         let openai_base_url = env_or("OPENAI_BASE_URL", "https://api.openai.com/v1");
         let openai_model = env_or("OPENAI_MODEL", "gpt-4o-mini");
+        let responses_key_pool = key_list(std::env::var("OPENAI_RESPONSES_API_KEYS").ok());
         let openai_responses_api_key = std::env::var("OPENAI_RESPONSES_API_KEY")
             .ok()
-            .filter(|value| !value.is_empty())
+            .filter(|value| !value.trim().is_empty())
+            .or_else(|| responses_key_pool.first().cloned())
             .or_else(|| openai_api_key.clone());
+        let openai_responses_key_pool = if responses_key_pool.is_empty() {
+            openai_key_pool.clone()
+        } else {
+            responses_key_pool
+        };
+        let anthropic_key_pool = key_list(std::env::var("ANTHROPIC_API_KEYS").ok());
+        let anthropic_api_key = std::env::var("ANTHROPIC_API_KEY")
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+            .or_else(|| anthropic_key_pool.first().cloned());
         let openai_responses_base_url =
             env_nonempty_or("OPENAI_RESPONSES_BASE_URL", &openai_base_url);
         let openai_responses_model = env_nonempty_or("OPENAI_RESPONSES_MODEL", &openai_model);
@@ -114,15 +133,16 @@ impl Config {
             executor_token: env_or("EXECUTOR_TOKEN", "dev-executor-token"),
             model_provider: env_or("MODEL_PROVIDER", "mock"),
             openai_api_key,
+            openai_key_pool,
             openai_base_url: openai_base_url.clone(),
             openai_model: openai_model.clone(),
             openai_stream_usage: env_bool_default("OPENAI_STREAM_USAGE", true),
             openai_responses_api_key,
+            openai_responses_key_pool,
             openai_responses_base_url,
             openai_responses_model,
-            anthropic_api_key: std::env::var("ANTHROPIC_API_KEY")
-                .ok()
-                .filter(|value| !value.is_empty()),
+            anthropic_api_key,
+            anthropic_key_pool,
             anthropic_base_url: env_or("ANTHROPIC_BASE_URL", "https://api.anthropic.com/v1"),
             anthropic_model: env_or("ANTHROPIC_MODEL", "claude-sonnet-5-5"),
             anthropic_max_tokens: env_u64("ANTHROPIC_MAX_TOKENS", 8_192).clamp(256, 64_000) as u32,
@@ -186,6 +206,23 @@ impl Config {
 
     pub fn files_dir(&self) -> PathBuf {
         self.files_dir.clone()
+    }
+
+    /// Credentials for the Chat Completions provider: the primary key first,
+    /// followed by the pool from `OPENAI_API_KEYS`.
+    pub fn openai_keys(&self) -> Vec<String> {
+        merged_keys(self.openai_api_key.as_deref(), &self.openai_key_pool)
+    }
+
+    pub fn openai_responses_keys(&self) -> Vec<String> {
+        merged_keys(
+            self.openai_responses_api_key.as_deref(),
+            &self.openai_responses_key_pool,
+        )
+    }
+
+    pub fn anthropic_keys(&self) -> Vec<String> {
+        merged_keys(self.anthropic_api_key.as_deref(), &self.anthropic_key_pool)
     }
 
     pub fn workspace_dir(&self) -> PathBuf {
@@ -258,6 +295,29 @@ fn env_list(key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+fn key_list(raw: Option<String>) -> Vec<String> {
+    raw.map(|value| {
+        value
+            .split([',', ';', '\n'])
+            .map(str::trim)
+            .filter(|item| !item.is_empty())
+            .map(str::to_string)
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+fn merged_keys(primary: Option<&str>, pool: &[String]) -> Vec<String> {
+    let mut keys: Vec<String> = vec![];
+    for key in primary.into_iter().chain(pool.iter().map(String::as_str)) {
+        let key = key.trim();
+        if !key.is_empty() && !keys.iter().any(|existing| existing == key) {
+            keys.push(key.to_string());
+        }
+    }
+    keys
+}
+
 fn env_i64(key: &str, default: i64) -> i64 {
     std::env::var(key)
         .ok()
@@ -306,5 +366,28 @@ fn safe_scope(value: &str) -> String {
         "default".into()
     } else {
         cleaned
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn key_list_accepts_common_separators() {
+        assert_eq!(
+            key_list(Some("a, b\nc;d ,,".into())),
+            vec!["a", "b", "c", "d"]
+        );
+        assert!(key_list(None).is_empty());
+        assert!(key_list(Some(" , ".into())).is_empty());
+    }
+
+    #[test]
+    fn merged_keys_puts_the_primary_first_and_dedupes() {
+        let pool = vec!["second".to_string(), "first".to_string(), "second".into()];
+        assert_eq!(merged_keys(Some("first"), &pool), vec!["first", "second"]);
+        assert_eq!(merged_keys(None, &pool), vec!["second", "first"]);
+        assert!(merged_keys(None, &[]).is_empty());
     }
 }

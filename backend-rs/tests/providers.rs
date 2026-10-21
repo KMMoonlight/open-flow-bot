@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use axum::extract::State;
 use axum::http::header::CONTENT_TYPE;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use axum::routing::post;
 use axum::{Json, Router};
@@ -367,4 +368,96 @@ async fn openai_stream_collects_reasoning_content() {
     assert_eq!(reasoning.len(), 1);
     assert_eq!(reasoning[0]["type"], "reasoning");
     assert_eq!(reasoning[0]["text"], "think more");
+}
+
+async fn keyed_chat(
+    State(seen): State<Arc<Mutex<Vec<String>>>>,
+    headers: HeaderMap,
+    Json(_): Json<Value>,
+) -> impl IntoResponse {
+    let key = headers
+        .get("authorization")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default()
+        .to_string();
+    seen.lock().unwrap().push(key.clone());
+    if key == "Bearer rate-limited-key" {
+        return (StatusCode::TOO_MANY_REQUESTS, "slow down").into_response();
+    }
+    ([(CONTENT_TYPE, "text/event-stream")], OPENAI_REASONING_SSE).into_response()
+}
+
+#[tokio::test]
+async fn openai_provider_rotates_keys_after_a_rate_limit() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let app = Router::new()
+        .route("/chat/completions", post(keyed_chat))
+        .with_state(seen.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    tokio::time::sleep(Duration::from_millis(20)).await;
+
+    let provider = Arc::new(OpenAIProvider::with_keys(
+        vec!["rate-limited-key".into(), "healthy-key".into()],
+        format!("http://{addr}"),
+        Duration::from_secs(10),
+        true,
+    ));
+    let (tx, mut rx) = mpsc::channel(32);
+    let handle = tokio::spawn(async move {
+        provider
+            .stream(vec![Message::user("hi")], vec![], "key-pool", tx)
+            .await
+    });
+
+    let mut text = String::new();
+    while let Some(event) = rx.recv().await {
+        match event {
+            ProviderEvent::Text(delta) => text.push_str(&delta),
+            ProviderEvent::Done => break,
+            _ => {}
+        }
+    }
+    handle.await.unwrap().unwrap();
+    assert_eq!(text, "Hello");
+    assert_eq!(
+        *seen.lock().unwrap(),
+        vec![
+            "Bearer rate-limited-key".to_string(),
+            "Bearer healthy-key".to_string()
+        ]
+    );
+}
+
+async fn reject_chat(Json(_): Json<Value>) -> impl IntoResponse {
+    (StatusCode::BAD_REQUEST, "invalid payload")
+}
+
+#[tokio::test]
+async fn openai_provider_does_not_rotate_after_a_bad_request() {
+    let app = Router::new().route("/chat/completions", post(reject_chat));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    tokio::time::sleep(Duration::from_millis(20)).await;
+
+    let provider = Arc::new(OpenAIProvider::with_keys(
+        vec!["one".into(), "two".into()],
+        format!("http://{addr}"),
+        Duration::from_secs(10),
+        true,
+    ));
+    let (tx, mut rx) = mpsc::channel(32);
+    let error = provider
+        .stream(vec![Message::user("hi")], vec![], "key-pool", tx)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("400"), "{error}");
+    assert!(rx.try_recv().is_err());
 }

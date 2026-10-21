@@ -1,5 +1,6 @@
 pub mod anthropic;
 pub mod executor_client;
+pub mod keys;
 pub mod openai;
 pub mod policy;
 pub mod providers;

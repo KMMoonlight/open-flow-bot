@@ -5,6 +5,7 @@ use futures_util::StreamExt;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
+use super::keys::{ApiKeyRing, send_with_keys};
 use super::providers::Provider;
 use super::types::{Message, ProviderEvent, ToolCall};
 
@@ -14,7 +15,7 @@ const ANTHROPIC_VERSION: &str = "2023-06-01";
 /// an OpenAI-like shape, so this module converts messages and tools on the way
 /// out and normalizes Anthropic SSE events on the way back in.
 pub struct AnthropicProvider {
-    api_key: String,
+    api_keys: ApiKeyRing,
     base_url: String,
     timeout: std::time::Duration,
     max_tokens: u32,
@@ -28,8 +29,17 @@ impl AnthropicProvider {
         timeout: std::time::Duration,
         max_tokens: u32,
     ) -> Self {
+        Self::with_keys(vec![api_key], base_url, timeout, max_tokens)
+    }
+
+    pub fn with_keys(
+        api_keys: Vec<String>,
+        base_url: String,
+        timeout: std::time::Duration,
+        max_tokens: u32,
+    ) -> Self {
         Self {
-            api_key,
+            api_keys: ApiKeyRing::new(api_keys),
             base_url: base_url.trim_end_matches('/').to_string(),
             timeout,
             max_tokens: max_tokens.clamp(256, 64_000),
@@ -235,22 +245,15 @@ impl Provider for AnthropicProvider {
         }
 
         let client = reqwest::Client::builder().timeout(self.timeout).build()?;
-        let response = client
-            .post(format!("{}/messages", self.base_url))
-            .header("x-api-key", &self.api_key)
-            .header("anthropic-version", ANTHROPIC_VERSION)
-            .header("content-type", "application/json")
-            .json(&payload)
-            .send()
-            .await?;
-        if !response.status().is_success() {
-            let status = response.status();
-            let body = response.text().await.unwrap_or_default();
-            anyhow::bail!(
-                "anthropic returned {status}: {}",
-                body.chars().take(1000).collect::<String>()
-            );
-        }
+        let response = send_with_keys(&self.api_keys, "anthropic", |key| {
+            client
+                .post(format!("{}/messages", self.base_url))
+                .header("x-api-key", key)
+                .header("anthropic-version", ANTHROPIC_VERSION)
+                .header("content-type", "application/json")
+                .json(&payload)
+        })
+        .await?;
 
         let mut input_tokens: Option<i64> = None;
         let mut output_tokens: Option<i64> = None;

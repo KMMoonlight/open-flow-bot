@@ -177,7 +177,7 @@ OPENAI_MODEL=gpt-4o-mini
 docker compose up -d
 ```
 
-也支持任何 OpenAI 兼容端点（OpenRouter、vLLM、Ollama 的 `/v1` 等），改 `OPENAI_BASE_URL` 即可；或配置 `ANTHROPIC_API_KEY` / `ANTHROPIC_MODEL` 走 Anthropic Messages API（带 prompt cache 断点）；或配置 `OPENAI_RESPONSES_API_KEY` / `OPENAI_RESPONSES_MODEL` 并把 `MODEL_PROVIDER` 设为 `openai_responses`，走 `/v1/responses`（key/base/model 留空时回退到对应的 `OPENAI_*` 值）。不配置 key 时默认是 `mock`，可以用 `/shell echo hi` 验证工具链路。
+也支持任何 OpenAI 兼容端点（OpenRouter、vLLM、Ollama 的 `/v1` 等），改 `OPENAI_BASE_URL` 即可；或配置 `ANTHROPIC_API_KEY` / `ANTHROPIC_MODEL` 走 Anthropic Messages API（带 prompt cache 断点）；或配置 `OPENAI_RESPONSES_API_KEY` / `OPENAI_RESPONSES_MODEL` 并把 `MODEL_PROVIDER` 设为 `openai_responses`，走 `/v1/responses`（key/base/model 留空时回退到对应的 `OPENAI_*` 值）。不配置 key 时默认是 `mock`，可以用 `/shell echo hi` 验证工具链路。需要多 key 轮换时，设置 `OPENAI_API_KEYS` / `OPENAI_RESPONSES_API_KEYS` / `ANTHROPIC_API_KEYS`（逗号或换行分隔）：请求在 401/402/403/429 时会自动换下一个 key，主 key 与列表合并去重。
 
 用户可以在 settings 里切换 `model_provider`（`mock` / `openai` / `anthropic`），下一轮立即生效；`MODEL_FALLBACK` 可以配置逗号分隔的备用 provider 链，仅在主 provider **未产生任何输出前**失败时切换，`PROVIDER_RETRIES` 控制每个 provider 的重试次数。流式过程中取消 turn 会在 250ms 内中止 provider 任务。
 

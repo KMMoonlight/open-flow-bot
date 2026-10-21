@@ -234,32 +234,41 @@ pub struct ProviderRouter {
 
 impl ProviderRouter {
     pub fn new(config: &crate::config::Config) -> Arc<Self> {
-        let openai = config.openai_api_key.as_ref().map(|key| {
-            Arc::new(super::openai::OpenAIProvider::new(
-                key.clone(),
-                config.openai_base_url.clone(),
-                std::time::Duration::from_secs(120),
-                config.openai_stream_usage,
-            )) as Arc<dyn Provider>
-        });
-        let openai_responses = config.openai_responses_api_key.as_ref().map(|key| {
-            Arc::new(super::responses::OpenAIResponsesProvider::new(
-                key.clone(),
-                config.openai_responses_base_url.clone(),
-                std::time::Duration::from_secs(120),
-            )) as Arc<dyn Provider>
-        });
-        let anthropic = config.anthropic_api_key.as_ref().map(|key| {
-            Arc::new(
-                super::anthropic::AnthropicProvider::new(
-                    key.clone(),
-                    config.anthropic_base_url.clone(),
+        let openai = {
+            let keys = config.openai_keys();
+            (!keys.is_empty()).then(|| {
+                Arc::new(super::openai::OpenAIProvider::with_keys(
+                    keys,
+                    config.openai_base_url.clone(),
                     std::time::Duration::from_secs(120),
-                    config.anthropic_max_tokens,
-                )
-                .with_thinking_budget(config.anthropic_thinking_budget_tokens),
-            ) as Arc<dyn Provider>
-        });
+                    config.openai_stream_usage,
+                )) as Arc<dyn Provider>
+            })
+        };
+        let openai_responses = {
+            let keys = config.openai_responses_keys();
+            (!keys.is_empty()).then(|| {
+                Arc::new(super::responses::OpenAIResponsesProvider::with_keys(
+                    keys,
+                    config.openai_responses_base_url.clone(),
+                    std::time::Duration::from_secs(120),
+                )) as Arc<dyn Provider>
+            })
+        };
+        let anthropic = {
+            let keys = config.anthropic_keys();
+            (!keys.is_empty()).then(|| {
+                Arc::new(
+                    super::anthropic::AnthropicProvider::with_keys(
+                        keys,
+                        config.anthropic_base_url.clone(),
+                        std::time::Duration::from_secs(120),
+                        config.anthropic_max_tokens,
+                    )
+                    .with_thinking_budget(config.anthropic_thinking_budget_tokens),
+                ) as Arc<dyn Provider>
+            })
+        };
         let mut fallbacks = vec![];
         if let Some(raw) = &config.model_fallback {
             for name in raw.split(',') {
@@ -328,7 +337,9 @@ mod tests {
         let dir = tempfile::TempDir::new().unwrap();
         let mut config = crate::config::Config::build(dir.path().to_path_buf()).unwrap();
         config.openai_api_key = None;
+        config.openai_key_pool.clear();
         config.openai_responses_api_key = None;
+        config.openai_responses_key_pool.clear();
         config.anthropic_api_key = Some("test-key".into());
         let router = ProviderRouter::new(&config);
         assert!(!router.is_available("openai"));

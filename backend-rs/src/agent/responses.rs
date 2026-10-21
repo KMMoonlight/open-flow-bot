@@ -5,6 +5,7 @@ use futures_util::StreamExt;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
+use super::keys::{ApiKeyRing, send_with_keys};
 use super::providers::Provider;
 use super::types::{Message, ProviderEvent, ToolCall};
 
@@ -15,15 +16,19 @@ use super::types::{Message, ProviderEvent, ToolCall};
 /// `input` items, flattens tool schemas, and reassembles function calls from
 /// the Responses SSE stream.
 pub struct OpenAIResponsesProvider {
-    api_key: String,
+    api_keys: ApiKeyRing,
     base_url: String,
     timeout: Duration,
 }
 
 impl OpenAIResponsesProvider {
     pub fn new(api_key: String, base_url: String, timeout: Duration) -> Self {
+        Self::with_keys(vec![api_key], base_url, timeout)
+    }
+
+    pub fn with_keys(api_keys: Vec<String>, base_url: String, timeout: Duration) -> Self {
         Self {
-            api_key,
+            api_keys: ApiKeyRing::new(api_keys),
             base_url: base_url.trim_end_matches('/').to_string(),
             timeout,
         }
@@ -252,20 +257,13 @@ impl Provider for OpenAIResponsesProvider {
             payload["instructions"] = Value::String(instructions);
         }
         let client = reqwest::Client::builder().timeout(self.timeout).build()?;
-        let response = client
-            .post(format!("{}/responses", self.base_url))
-            .bearer_auth(&self.api_key)
-            .json(&payload)
-            .send()
-            .await?;
-        if !response.status().is_success() {
-            let status = response.status();
-            let body = response.text().await.unwrap_or_default();
-            anyhow::bail!(
-                "model provider returned {status}: {}",
-                body.chars().take(1000).collect::<String>()
-            );
-        }
+        let response = send_with_keys(&self.api_keys, "model provider", |key| {
+            client
+                .post(format!("{}/responses", self.base_url))
+                .bearer_auth(key)
+                .json(&payload)
+        })
+        .await?;
 
         let mut buffer = String::new();
         let mut stream = response.bytes_stream();

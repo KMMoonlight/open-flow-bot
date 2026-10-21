@@ -185,6 +185,8 @@ curl -sS -X PUT https://agent.example.com/v1/settings \
 
 服务端没有配置 `OPENAI_API_KEY` 时，切换会被拒绝（400），避免静默回退到 mock。
 
+同一个 provider 可以配置多个 key 轮换：`OPENAI_API_KEYS` / `OPENAI_RESPONSES_API_KEYS` / `ANTHROPIC_API_KEYS` 接受逗号、分号或换行分隔的列表，会与对应的单 key 变量合并去重。每次请求从轮换位置开始，只有 401/402/403/429 会自动换下一个 key；400 等其他错误不会触发换 key。只设置 `*_API_KEYS` 时，列表中的第一个 key 也会被视为该 provider 的主 key（因此 provider 可用性检查通过）。
+
 OpenAI Responses API（`/v1/responses`）用 `openai_responses`：
 
 ```ini

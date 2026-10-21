@@ -1,6 +1,7 @@
 use serde_json::{Value, json};
 use sqlx::{FromRow, SqlitePool};
 
+use crate::agent::keys::{ApiKeyRing, send_with_keys};
 use crate::config::Config;
 use crate::db::now_iso;
 use crate::services::injection;
@@ -46,11 +47,13 @@ pub struct MemoryRow {
 pub struct MemoryService {
     db: SqlitePool,
     config: std::sync::Arc<Config>,
+    keys: ApiKeyRing,
 }
 
 impl MemoryService {
     pub fn new(db: SqlitePool, config: std::sync::Arc<Config>) -> Self {
-        Self { db, config }
+        let keys = ApiKeyRing::new(config.openai_keys());
+        Self { db, config, keys }
     }
 
     pub async fn add(
@@ -310,27 +313,24 @@ impl MemoryService {
     }
 
     pub async fn embed(&self, text: &str) -> Result<Vec<f32>, String> {
-        let key = self
-            .config
-            .openai_api_key
-            .as_deref()
-            .ok_or("embeddings are not configured")?;
-        let response = reqwest::Client::new()
-            .post(format!(
-                "{}/embeddings",
-                self.config.openai_base_url.trim_end_matches('/')
-            ))
-            .bearer_auth(key)
-            .json(&json!({"model": self.config.embedding_model, "input": text}))
-            .timeout(std::time::Duration::from_secs(20))
-            .send()
-            .await
-            .map_err(|error| error.to_string())?;
-        let status = response.status();
-        let value: Value = response.json().await.map_err(|error| error.to_string())?;
-        if !status.is_success() {
-            return Err(format!("embeddings returned {status}"));
+        if self.keys.is_empty() {
+            return Err("embeddings are not configured".into());
         }
+        let client = reqwest::Client::new();
+        let payload = json!({"model": self.config.embedding_model, "input": text});
+        let response = send_with_keys(&self.keys, "embeddings", |key| {
+            client
+                .post(format!(
+                    "{}/embeddings",
+                    self.config.openai_base_url.trim_end_matches('/')
+                ))
+                .bearer_auth(key)
+                .json(&payload)
+                .timeout(std::time::Duration::from_secs(20))
+        })
+        .await
+        .map_err(|error| error.to_string())?;
+        let value: Value = response.json().await.map_err(|error| error.to_string())?;
         value
             .get("data")
             .and_then(Value::as_array)
