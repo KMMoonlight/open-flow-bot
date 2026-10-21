@@ -1,5 +1,8 @@
+use axum::Json;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -15,6 +18,49 @@ async fn test_state() -> (TempDir, AppState) {
     let mut config = Config::build(dir.path().to_path_buf()).unwrap();
     config.turn_inline = true;
     config.model_provider = "mock".into();
+    // Keep tests independent from the developer's environment.
+    config.openai_api_key = None;
+    config.openai_key_pool.clear();
+    let state = build_state(config).await.unwrap();
+    (dir, state)
+}
+
+async fn test_state_with_embeddings() -> (TempDir, AppState) {
+    async fn embed(Json(body): Json<Value>) -> Json<Value> {
+        let inputs = body["input"].as_array().cloned().unwrap_or_default();
+        let data: Vec<Value> = inputs
+            .iter()
+            .enumerate()
+            .map(|(index, _)| {
+                json!({
+                    "object": "embedding",
+                    "index": index,
+                    "embedding": [index as f64 + 0.25, 0.5],
+                })
+            })
+            .collect();
+        Json(json!({
+            "object": "list",
+            "data": data,
+            "usage": {"prompt_tokens": inputs.len() * 2, "total_tokens": inputs.len() * 2},
+        }))
+    }
+
+    let app = axum::Router::new().route("/embeddings", axum::routing::post(embed));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+
+    let dir = TempDir::new().unwrap();
+    let mut config = Config::build(dir.path().to_path_buf()).unwrap();
+    config.turn_inline = true;
+    config.model_provider = "mock".into();
+    config.openai_api_key = Some("test-key".into());
+    config.openai_key_pool.clear();
+    config.openai_base_url = format!("http://{addr}");
+    config.embedding_model = "test-embed".into();
     let state = build_state(config).await.unwrap();
     (dir, state)
 }
@@ -205,5 +251,221 @@ async fn invalid_requests_use_the_openai_error_envelope() {
             .as_str()
             .unwrap()
             .contains("role 'user'")
+    );
+}
+
+#[tokio::test]
+async fn client_tools_return_tool_calls_without_running_an_agent_turn() {
+    let (_dir, state) = test_state().await;
+    let token = pair(&state).await;
+    let app = routes::app(state.clone());
+    let response = app
+        .oneshot(request(
+            "POST",
+            "/v1/chat/completions",
+            Some(&token),
+            Some(json!({
+                "model": "mock",
+                "messages": [{"role": "user", "content": "/direct-call lookup {\"city\":\"Paris\"}"}],
+                "tools": [{
+                    "type": "function",
+                    "function": {
+                        "name": "lookup",
+                        "description": "Look up a city",
+                        "parameters": {
+                            "type": "object",
+                            "properties": {"city": {"type": "string"}},
+                            "required": ["city"]
+                        }
+                    }
+                }]
+            })),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = body_json(response).await;
+    let choice = &body["choices"][0];
+    assert_eq!(choice["finish_reason"], "tool_calls");
+    assert!(choice["message"]["content"].is_null());
+    let call = &choice["message"]["tool_calls"][0];
+    assert_eq!(call["type"], "function");
+    assert_eq!(call["function"]["name"], "lookup");
+    let arguments: Value =
+        serde_json::from_str(call["function"]["arguments"].as_str().unwrap()).unwrap();
+    assert_eq!(arguments["city"], "Paris");
+    // Direct mode is one provider call; it must not create a queued turn.
+    let turns: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM turns")
+        .fetch_one(&state.db)
+        .await
+        .unwrap();
+    assert_eq!(turns, 0);
+}
+
+#[tokio::test]
+async fn client_tools_stream_tool_call_deltas() {
+    let (_dir, state) = test_state().await;
+    let token = pair(&state).await;
+    let app = routes::app(state);
+    let response = app
+        .oneshot(request(
+            "POST",
+            "/v1/chat/completions",
+            Some(&token),
+            Some(json!({
+                "model": "mock",
+                "stream": true,
+                "stream_options": {"include_usage": true},
+                "messages": [{"role": "user", "content": "/direct-call lookup {\"city\":\"Paris\"}"}],
+                "tools": [{
+                    "type": "function",
+                    "function": {
+                        "name": "lookup",
+                        "parameters": {"type": "object"}
+                    }
+                }]
+            })),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let text = body_text(response).await;
+    assert!(text.contains("\"tool_calls\""), "{text}");
+    assert!(text.contains("\"name\":\"lookup\""), "{text}");
+    assert!(text.contains("\"finish_reason\":\"tool_calls\""), "{text}");
+    assert!(text.contains("\"usage\""), "{text}");
+    assert!(text.contains("data: [DONE]"), "{text}");
+}
+
+#[tokio::test]
+async fn tool_choice_none_hides_tools_without_agent_execution() {
+    let (_dir, state) = test_state().await;
+    let token = pair(&state).await;
+    let app = routes::app(state);
+    let response = app
+        .oneshot(request(
+            "POST",
+            "/v1/chat/completions",
+            Some(&token),
+            Some(json!({
+                "model": "mock",
+                "tool_choice": "none",
+                "messages": [{"role": "user", "content": "/echo plain answer"}],
+                "tools": [{
+                    "type": "function",
+                    "function": {"name": "lookup", "parameters": {"type": "object"}}
+                }]
+            })),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = body_json(response).await;
+    assert_eq!(body["choices"][0]["message"]["content"], "plain answer");
+    assert!(body["choices"][0]["message"]["tool_calls"].is_null());
+    assert_eq!(body["choices"][0]["finish_reason"], "stop");
+}
+
+#[tokio::test]
+async fn tool_choice_rejects_an_unknown_function() {
+    let (_dir, state) = test_state().await;
+    let token = pair(&state).await;
+    let app = routes::app(state);
+    let response = app
+        .oneshot(request(
+            "POST",
+            "/v1/chat/completions",
+            Some(&token),
+            Some(json!({
+                "model": "mock",
+                "tool_choice": {"type": "function", "function": {"name": "missing"}},
+                "messages": [{"role": "user", "content": "hello"}],
+                "tools": [{
+                    "type": "function",
+                    "function": {"name": "lookup", "parameters": {"type": "object"}}
+                }]
+            })),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let body = body_json(response).await;
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("unknown tool")
+    );
+}
+
+#[tokio::test]
+async fn embeddings_returns_openai_vectors_and_base64() {
+    let (_dir, state) = test_state_with_embeddings().await;
+    let token = pair(&state).await;
+    let app = routes::app(state);
+
+    let response = app
+        .clone()
+        .oneshot(request(
+            "POST",
+            "/v1/embeddings",
+            Some(&token),
+            Some(json!({"model": "test-embed", "input": ["one", "two"]})),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = body_json(response).await;
+    assert_eq!(body["object"], "list");
+    assert_eq!(body["model"], "test-embed");
+    assert_eq!(body["data"].as_array().unwrap().len(), 2);
+    assert_eq!(body["data"][0]["index"], 0);
+    assert_eq!(body["data"][0]["embedding"], json!([0.25, 0.5]));
+    assert_eq!(body["data"][1]["embedding"], json!([1.25, 0.5]));
+    assert_eq!(body["usage"]["prompt_tokens"], 4);
+
+    let response = app
+        .oneshot(request(
+            "POST",
+            "/v1/embeddings",
+            Some(&token),
+            Some(json!({
+                "model": "test-embed",
+                "input": "one",
+                "encoding_format": "base64"
+            })),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = body_json(response).await;
+    let encoded = body["data"][0]["embedding"].as_str().unwrap();
+    let bytes = STANDARD.decode(encoded).unwrap();
+    assert_eq!(bytes.len(), 8);
+    assert_eq!(f32::from_le_bytes(bytes[0..4].try_into().unwrap()), 0.25);
+    assert_eq!(f32::from_le_bytes(bytes[4..8].try_into().unwrap()), 0.5);
+}
+
+#[tokio::test]
+async fn embeddings_require_a_configured_key() {
+    let (_dir, state) = test_state().await;
+    let token = pair(&state).await;
+    let app = routes::app(state);
+    let response = app
+        .oneshot(request(
+            "POST",
+            "/v1/embeddings",
+            Some(&token),
+            Some(json!({"input": "hello"})),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let body = body_json(response).await;
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("not configured")
     );
 }

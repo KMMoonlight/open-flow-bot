@@ -253,6 +253,39 @@ async fn scheduler_fires_heartbeat_once_and_coalesces_missed_ticks() {
 }
 
 #[tokio::test]
+async fn heartbeat_prompt_expands_context_references() {
+    let (_dir, state, token) = setup().await;
+    let conversation = conversation(&state, &token).await;
+    let id = conversation["id"].as_str().unwrap();
+    let uri = format!("/v1/conversations/{id}/heartbeat");
+    let (status, _) = call(
+        &state,
+        &token,
+        "PUT",
+        &uri,
+        Some(json!({"prompt": "@notes.md summarize", "interval_seconds": 60})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    force_due(&state, id).await;
+
+    let runs = state.scheduler.tick().await.unwrap();
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    assert_eq!(runs[0]["status"], "completed");
+
+    let content: String = sqlx::query_scalar(
+        "SELECT content FROM messages WHERE conversation_id = ? AND role = 'user' ORDER BY seq DESC LIMIT 1",
+    )
+    .bind(id)
+    .fetch_one(&state.db)
+    .await
+    .unwrap();
+    assert!(content.starts_with("@notes.md summarize"), "{content}");
+    assert!(content.contains("<context-references"), "{content}");
+    assert!(content.contains("target=\"notes.md\""), "{content}");
+}
+
+#[tokio::test]
 async fn heartbeat_waits_for_an_idle_conversation() {
     let (_dir, state, token) = setup().await;
     let conversation = conversation(&state, &token).await;

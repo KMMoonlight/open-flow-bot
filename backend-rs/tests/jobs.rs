@@ -205,6 +205,53 @@ async fn run_job_creates_conversation_and_turn() {
 }
 
 #[tokio::test]
+async fn job_prompt_expands_context_references() {
+    let (_dir, state, token) = setup().await;
+    let (status, job) = call(
+        &state,
+        &token,
+        "POST",
+        "/v1/jobs",
+        Some(json!({
+            "name": "refs",
+            "schedule": "in 1h",
+            "prompt": "@notes.md summarize"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{job}");
+    let job_id = job["id"].as_str().unwrap();
+
+    let (status, run) = call(
+        &state,
+        &token,
+        "POST",
+        &format!("/v1/jobs/{job_id}/run"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{run}");
+    assert_eq!(run["run"]["status"], "completed", "{run}");
+
+    let conversation_id: String = sqlx::query_scalar(
+        "SELECT id FROM conversations WHERE title LIKE 'refs%' ORDER BY created_at DESC LIMIT 1",
+    )
+    .fetch_one(&state.db)
+    .await
+    .unwrap();
+    let content: String = sqlx::query_scalar(
+        "SELECT content FROM messages WHERE conversation_id = ? AND role = 'user' ORDER BY seq LIMIT 1",
+    )
+    .bind(&conversation_id)
+    .fetch_one(&state.db)
+    .await
+    .unwrap();
+    assert!(content.starts_with("@notes.md summarize"), "{content}");
+    assert!(content.contains("<context-references"), "{content}");
+    assert!(content.contains("target=\"notes.md\""), "{content}");
+}
+
+#[tokio::test]
 async fn no_agent_job_runs_command_without_a_turn() {
     let addr = mock_executor().await;
     let (_dir, state, token) = setup_with_executor(&format!("http://{addr}")).await;

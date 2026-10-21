@@ -255,8 +255,9 @@ cargo test
 | GET | `/v1/openapi.json` | OpenAPI 3.1 文档 |
 | POST | `/v1/pair` | 配对码换设备 token |
 | GET | `/v1/me` | 当前设备 + 当前用户 |
-| GET | `/v1/models` | OpenAI 兼容模型列表（`wency`、已注册 provider、`provider/model`） |
-| POST | `/v1/chat/completions` | OpenAI 兼容对话入口；支持 `stream`、`messages` 内联图片、`Idempotency-Key`（`user` 仅为客户端兼容字段，可忽略）；system/developer 消息作为本轮客户端指令，`model` 可写成 `provider/model` |
+| GET | `/v1/models` | OpenAI 兼容模型列表（`wency`、已注册 provider、`provider/model`；配置 embeddings 时含 embedding 模型） |
+| POST | `/v1/embeddings` | OpenAI 兼容 embeddings 代理；支持字符串/字符串数组、`encoding_format=float\|base64`，需要配置 `OPENAI_API_KEY` 与 `EMBEDDING_MODEL` |
+| POST | `/v1/chat/completions` | OpenAI 兼容对话入口；支持 `stream`、`tools`/`tool_choice` 客户端函数调用、`messages` 内联图片、`Idempotency-Key`（`user` 仅为客户端兼容字段，可忽略）；system/developer 消息作为本轮客户端指令，`model` 可写成 `provider/model` |
 | GET/POST | `/v1/bots` | 当前用户的 Bot 列表/新建 |
 | GET/POST | `/v1/goals` | 目标列表/新建；`?bot_id=&status=` |
 | GET/POST | `/v1/memories` | Bot 记忆列表/新增；`?bot_id=` |
@@ -273,7 +274,7 @@ cargo test
 | DELETE | `/v1/conversations/{id}/messages/{seq}` | 删除单条非 tool 消息 |
 | POST | `/v1/conversations/{id}/messages/{seq}/regenerate` | 删除该回答及其后内容并重新生成 |
 | POST | `/v1/conversations/{id}/turns` | 发起一轮；正文中的 `@path`、`@"path with spaces"`、`@https://…` 会展开为带 nonce 边界的只读上下文（最多 10 个，单条 20k 字符、总计 60k，外部页面经 SSRF 校验并按不可信数据处理） |
-| GET/PUT/DELETE | `/v1/conversations/{id}/heartbeat` | 会话心跳：周期性 prompt（最短 60 秒），仅在会话空闲时触发，遗漏 tick 合并为一次 |
+| GET/PUT/DELETE | `/v1/conversations/{id}/heartbeat` | 会话心跳：周期性 prompt（最短 60 秒），prompt 中的 `@` 引用会在触发时展开；仅在会话空闲时触发，遗漏 tick 合并为一次 |
 | POST | `/v1/conversations/{id}/heartbeat/pause`（或 `/resume`） | 暂停/恢复心跳；恢复后从当前时间重新计时 |
 | GET | `/v1/turns/{id}` | turn 状态、token/cost 用量 |
 | POST | `/v1/turns/{id}/cancel` | 取消 |
@@ -298,7 +299,7 @@ cargo test
 | PUT/DELETE | `/v1/secrets/{name}` | 创建/更新/删除加密凭证 |
 | POST | `/v1/secrets/rotate` | 用当前主密钥重加密当前用户的凭证 |
 | POST | `/v1/devices/{id}/rotate` | 轮换设备 token，旧 token 立即失效 |
-| GET/POST | `/v1/jobs` | 定时任务；`PATCH/DELETE /v1/jobs/{id}`，`POST /v1/jobs/{id}/run` / `cancel` |
+| GET/POST | `/v1/jobs` | 定时任务；prompt 中的 `@` 引用会在每次运行时展开；`PATCH/DELETE /v1/jobs/{id}`，`POST /v1/jobs/{id}/run` / `cancel` |
 | GET/POST | `/v1/skills` | SKILL.md 技能；`GET/DELETE /v1/skills/{name}`；`GET /v1/skills/curator`、`POST /v1/skills/{name}/archive` |
 | POST | `/v1/conversations/{id}/compress` | 生成/更新上下文摘要 |
 | GET | `/v1/search?q=` | 会话检索；`mode=keyword\|semantic\|hybrid`，支持 `bot_id`/`conversation_id`/`role`/`since`/`until` |
@@ -368,6 +369,9 @@ curl -sS https://agent.example.com/v1/chat/completions \
 - `model` 支持 `wency`（默认）、已注册 provider 名、或 `provider/model`；`provider/model` 会作为本轮的 provider/model 覆盖，下一轮恢复默认。
 - `content` 可以是字符串或 OpenAI 的多段数组；`image_url` 支持 `data:` URL 和公网 http(s)（经 SSRF 校验，单张 ≤ 5MB、最多 8 张），图片落盘为文件并作为多模态输入。
 - `stream=true` 时返回标准 `chat.completion.chunk` SSE，最后以 `data: [DONE]` 结束；非流式返回 `chat.completion`。
+- 传入非空 `tools` 时进入**客户端工具直连模式**：本轮只调用一次模型，服务端不执行任何工具、不创建 turn/会话，也不会等待审批；`Idempotency-Key` 在此模式下不参与 turn 重放。响应在 `message.tool_calls` 返回模型请求的调用并把 `finish_reason` 设为 `tool_calls`；流式响应以增量 `tool_calls` 片段返回。客户端执行完工具后，把 assistant 的 `tool_calls` 和对应的 `tool` 消息（带 `tool_call_id`）放回 `messages` 继续下一轮。
+- `tool_choice` 支持 `auto` / `required` / `none` 以及 `{"type":"function","function":{"name":"..."}}`；`none` 隐藏全部工具但仍走直连模式，指定未知函数或非法 schema 返回 400 错误信封。工具名、参数 schema 和总大小都会校验。
+- `POST /v1/embeddings` 代理到配置的 OpenAI 兼容 `/embeddings` 端点，复用 `OPENAI_API_KEY` / `OPENAI_API_KEYS` 轮换。`input` 接受字符串或字符串数组（最多 64 条、总计 20 万字符），`encoding_format` 支持 `float` 和 `base64`（小端 f32）；预分词的数字数组不支持，会返回错误信封。
 - `Idempotency-Key`（≤200 字符）映射到固定的会话与 `client_msg_id`：重试同一 key 会回放已完成 turn 的结果，不会重复执行；不带 key 时每次请求创建新会话。
 - 请求正文中的 `@` 引用同样会展开。该入口的 turn 记为无人值守（`openai_api`），需要人工审批的危险操作按 fail-closed 拒绝，不会无限等待。
 - 错误统一为 OpenAI 错误信封：`{"error":{"message":"...","type":"...","code":"..."}}`。
@@ -501,10 +505,11 @@ DELETE /v1/memories/{id}
 - 可用 `POST /v1/search/index?limit=50` 分批补索引历史消息
 - 旧 `MEMORY.md` 仍然会注入上下文，兼容已有数据
 - 上下文超过阈值时优先用模型生成摘要，失败回退到原来的截取式摘要
-- `MEMORY_PROVIDER=http`（或 `rest` / `external`）时同时使用外部长期记忆服务；`MEMORY_PROVIDER_URL` 是服务根地址，`MEMORY_PROVIDER_KEY` 作为 `Authorization: Bearer` 发送，超时由 `MEMORY_PROVIDER_TIMEOUT_SECONDS` 控制。服务需要实现两个 JSON 端点：
-  - `POST {base}/search`，body `{"query":"...","limit":N}`，返回数组，或 `{"results":[...]}` / `{"memories":[...]}`，每项至少包含 `content`；
-  - `POST {base}/memories`，body `{"content":"..."}`（另带 `bot_id`），用于 turn 后的写穿；返回任意 2xx。
-  外部结果会先经过与本地记忆相同的注入/凭证筛查，再以 `source: "external"` 与本地结果合并去重；写入同样先筛查。外部服务不可用时只记录警告，不影响本地记忆和当轮 turn。
+- `MEMORY_PROVIDER=http`（或 `rest` / `external`）时同时使用外部长期记忆服务；`MEMORY_PROVIDER_URL` 是服务根地址，`MEMORY_PROVIDER_KEY` 作为 `Authorization: Bearer` 发送，超时由 `MEMORY_PROVIDER_TIMEOUT_SECONDS` 控制。本地 SQLite 记忆始终是权威来源，服务需要实现三个 JSON 端点：
+  - `POST {base}/search`，body `{"user_id":"...","bot_id":"...","query":"...","limit":N}`，返回数组，或 `{"results":[...]}` / `{"memories":[...]}`，每项为字符串或至少包含 `content` 的对象；
+  - `POST {base}/memories`，body `{"id":"<本地记忆 id>","user_id":"...","bot_id":"...","content":"...","source":"...","timestamp":"..."}`，用于新增/upsert（不支持 update/delete 的服务可按 `id` 覆盖）；
+  - `POST {base}/memories/update` 和 `POST {base}/memories/delete`，body 同上（delete 只带 `id`/`user_id`/`bot_id`/`timestamp`），用于记忆编辑和删除的镜像。
+  写穿是后台 best-effort：网络错误、429 和 5xx 会退避重试最多 3 次，最终失败只记录警告；本地记忆、turn 和工具结果不受影响。外部结果会先经过与本地记忆相同的注入/凭证筛查，再以 `source: "external"` 与本地结果合并去重；写入同样先筛查。
 
 ### Goals
 
@@ -979,7 +984,7 @@ rm -rf data-rs
 - 危险命令、浏览器交互、strict 模式文件写审批、`allow_always`、可选推送 webhook；`execute_code` 始终审批且不能 always-allow，脚本内无法中途弹审批的高风险调用直接拒绝
 - WebSocket 事件、`/v1/sync`
 - 文件上传/下载/Range、消息附件；工作区快照与回滚
-- 定时任务、会话心跳（按会话持久化周期 prompt，最短 60 秒，仅空闲时触发，遗漏 tick 合并为一次，支持暂停/恢复/清除，受 `scheduler_paused` 约束）、SKILL.md 技能（`skill_view(name, path)` 可读 `references/` 补充文件，`skill_manage` 可写入/删除这些文件，路径规范化防逃逸）、按 token 预算滚动摘要 + 旧工具结果微压缩、FTS5（CJK trigram）全文检索
+- 定时任务、会话心跳（按会话持久化周期 prompt，最短 60 秒，仅空闲时触发，遗漏 tick 合并为一次，支持暂停/恢复/清除，受 `scheduler_paused` 约束；两者的 prompt 都在运行时展开 `@` 文件/URL 引用）、SKILL.md 技能（`skill_view(name, path)` 可读 `references/` 补充文件，`skill_manage` 可写入/删除这些文件，路径规范化防逃逸）、按 token 预算滚动摘要 + 旧工具结果微压缩、FTS5（CJK trigram）全文检索
 - 子代理、MCP HTTP/stdio 客户端（tool_search / tool_describe / tool_call 渐进发现工具）、webhook 触发
 - Job 失败重试/退避/取消；Subagent 深度、每 turn 次数限制与 `background=true` 异步模式
 - 无人值守 turn（job/webhook/heartbeat）审批 fail-closed；关闭审批仍保留 hardline 危险命令黑名单；`ask_user` 结构化澄清队列（1–5 个问题、多选、可跳过、可选超时）；todo 任务清单；技能 curator（pinned/job 引用保护、归档、实际使用次数与最近使用时间跟踪）

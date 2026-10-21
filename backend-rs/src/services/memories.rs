@@ -135,8 +135,26 @@ impl MemoryService {
             let bot_id = bot_id.to_string();
             let content = content.to_string();
             let source = source.to_string();
+            // The upsert may have matched an existing row, whose id differs
+            // from the freshly generated one; mirror the id the local store
+            // actually uses so later updates/deletes address the same entry.
+            let memory_id: String = sqlx::query_scalar(
+                "SELECT id FROM memories WHERE user_id = ? AND bot_id = ? AND content = ?",
+            )
+            .bind(&user_id)
+            .bind(&bot_id)
+            .bind(&content)
+            .fetch_optional(&self.db)
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| id.clone());
+            let id = memory_id;
             tokio::spawn(async move {
-                if let Err(error) = provider.add(&user_id, &bot_id, &content, &source).await {
+                if let Err(error) = provider
+                    .add(&user_id, &bot_id, &id, &content, &source)
+                    .await
+                {
                     tracing::warn!(%error, "external memory write-through failed");
                 }
             });
@@ -227,6 +245,18 @@ impl MemoryService {
                 .fetch_one(&self.db)
                 .await
                 .map_err(|error| error.to_string())?;
+        if self.provider.enabled() {
+            let provider = self.provider.clone();
+            let user_id = user_id.to_string();
+            let bot_id = bot_id.to_string();
+            let id = row.id.clone();
+            let content = content.to_string();
+            tokio::spawn(async move {
+                if let Err(error) = provider.update(&user_id, &bot_id, &id, &content).await {
+                    tracing::warn!(%error, "external memory update failed");
+                }
+            });
+        }
         Ok(Some(serialize(&row, None)))
     }
 
@@ -265,6 +295,15 @@ impl MemoryService {
         bot_id: &str,
         substring: &str,
     ) -> Result<u64, String> {
+        let rows: Vec<(String, String)> = sqlx::query_as(
+            "SELECT id, content FROM memories WHERE user_id = ? AND bot_id = ? AND content LIKE ?",
+        )
+        .bind(user_id)
+        .bind(bot_id)
+        .bind(format!("%{substring}%"))
+        .fetch_all(&self.db)
+        .await
+        .map_err(|error| error.to_string())?;
         let result =
             sqlx::query("DELETE FROM memories WHERE user_id = ? AND bot_id = ? AND content LIKE ?")
                 .bind(user_id)
@@ -273,6 +312,18 @@ impl MemoryService {
                 .execute(&self.db)
                 .await
                 .map_err(|error| error.to_string())?;
+        if self.provider.enabled() {
+            for (id, _) in rows {
+                let provider = self.provider.clone();
+                let user_id = user_id.to_string();
+                let bot_id = bot_id.to_string();
+                tokio::spawn(async move {
+                    if let Err(error) = provider.delete(&user_id, &bot_id, &id).await {
+                        tracing::warn!(%error, "external memory delete failed");
+                    }
+                });
+            }
+        }
         Ok(result.rows_affected())
     }
 
@@ -290,7 +341,19 @@ impl MemoryService {
                 .execute(&self.db)
                 .await
                 .map_err(|error| error.to_string())?;
-        Ok(result.rows_affected() == 1)
+        let deleted = result.rows_affected() == 1;
+        if deleted && self.provider.enabled() {
+            let provider = self.provider.clone();
+            let user_id = user_id.to_string();
+            let bot_id = bot_id.to_string();
+            let id = id.to_string();
+            tokio::spawn(async move {
+                if let Err(error) = provider.delete(&user_id, &bot_id, &id).await {
+                    tracing::warn!(%error, "external memory delete failed");
+                }
+            });
+        }
+        Ok(deleted)
     }
 
     /// Search local memories and merge screened results from the configured
@@ -382,12 +445,19 @@ impl MemoryService {
         Ok(rows.iter().map(|row| serialize(row, None)).collect())
     }
 
-    pub async fn embed(&self, text: &str) -> Result<Vec<f32>, String> {
+    pub fn embeddings_configured(&self) -> bool {
+        !self.keys.is_empty()
+    }
+
+    /// Call the configured OpenAI-compatible embeddings endpoint and return
+    /// its response body. Used by both memory embedding and the public
+    /// `/v1/embeddings` route.
+    pub async fn embed_request(&self, input: &[String], model: &str) -> Result<Value, String> {
         if self.keys.is_empty() {
             return Err("embeddings are not configured".into());
         }
         let client = reqwest::Client::new();
-        let payload = json!({"model": self.config.embedding_model, "input": text});
+        let payload = json!({"model": model, "input": input});
         let response = send_with_keys(&self.keys, "embeddings", |key| {
             client
                 .post(format!(
@@ -400,7 +470,13 @@ impl MemoryService {
         })
         .await
         .map_err(|error| error.to_string())?;
-        let value: Value = response.json().await.map_err(|error| error.to_string())?;
+        response.json().await.map_err(|error| error.to_string())
+    }
+
+    pub async fn embed(&self, text: &str) -> Result<Vec<f32>, String> {
+        let value = self
+            .embed_request(&[text.to_string()], &self.config.embedding_model)
+            .await?;
         value
             .get("data")
             .and_then(Value::as_array)
@@ -476,7 +552,16 @@ mod tests {
         async fn embed(
             axum::Json(body): axum::Json<serde_json::Value>,
         ) -> axum::Json<serde_json::Value> {
-            let text = body["input"].as_str().unwrap_or_default();
+            let input = &body["input"];
+            let text = input
+                .as_str()
+                .or_else(|| {
+                    input
+                        .as_array()
+                        .and_then(|values| values.first())
+                        .and_then(serde_json::Value::as_str)
+                })
+                .unwrap_or_default();
             let vector = if text.contains("concise") || text.contains("brief") {
                 vec![1.0, 0.0]
             } else {

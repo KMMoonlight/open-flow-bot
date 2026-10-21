@@ -2267,8 +2267,8 @@ impl ToolRegistry {
             .unwrap_or_else(|| ProviderRouter::new(&self.context.config))
     }
 
-    /// Resolve the provider/model a bot uses for auxiliary multimodal calls.
-    async fn tool_model(&self, context: &ToolCallContext) -> (String, String) {
+    /// Resolve the provider/model a bot uses for its main chat route.
+    async fn base_tool_model(&self, context: &ToolCallContext) -> (String, String) {
         let mut provider = self.context.config.model_provider.clone();
         let mut model: Option<String> = None;
         if let Ok(Some(raw)) = sqlx::query_scalar::<_, String>(
@@ -2305,16 +2305,28 @@ impl ToolRegistry {
                 }
             }
         }
-        if let Some(vision_provider) = self.context.config.vision_provider.as_deref() {
-            provider = vision_provider.to_string();
-            model = self.context.config.vision_model.clone();
-        } else if let Some(vision_model) = self.context.config.vision_model.as_deref() {
-            model = Some(vision_model.to_string());
-        }
         let providers = self.provider_router();
         let model = model
             .or_else(|| providers.default_model(&provider))
             .unwrap_or_else(|| "mock-1".into());
+        (provider, model)
+    }
+
+    /// Resolve the provider/model reported for auxiliary multimodal calls.
+    async fn tool_model(&self, context: &ToolCallContext) -> (String, String) {
+        let (mut provider, mut model) = self.base_tool_model(context).await;
+        if let Some(vision_provider) = self.context.config.vision_provider.as_deref() {
+            provider = vision_provider.to_string();
+            model = self
+                .context
+                .config
+                .vision_model
+                .clone()
+                .or_else(|| self.provider_router().default_model(&provider))
+                .unwrap_or_else(|| "mock-1".into());
+        } else if let Some(vision_model) = self.context.config.vision_model.as_deref() {
+            model = vision_model.to_string();
+        }
         (provider, model)
     }
 
@@ -2524,17 +2536,15 @@ impl ToolRegistry {
         image: ImageInput,
         prompt: &str,
     ) -> Result<String, String> {
-        let (provider_name, model) = self.tool_model(context).await;
-        let mut routes = vec![(provider_name.clone(), model)];
-        if let Some(fallback_model) = self.context.config.vision_fallback_model.clone() {
-            let fallback_provider = self
-                .context
-                .config
-                .vision_fallback_provider
-                .clone()
-                .unwrap_or(provider_name);
-            routes.push((fallback_provider, fallback_model));
-        }
+        let (primary_provider, primary_model) = self.base_tool_model(context).await;
+        let routes = crate::agent::runtime::auxiliary_route_list(
+            self.context.config.vision_provider.as_deref(),
+            self.context.config.vision_model.as_deref(),
+            self.context.config.vision_fallback_provider.as_deref(),
+            self.context.config.vision_fallback_model.as_deref(),
+            &primary_provider,
+            &primary_model,
+        );
         let providers = self.provider_router();
         let mut errors = vec![];
         for (provider_name, model) in routes {

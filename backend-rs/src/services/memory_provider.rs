@@ -11,6 +11,27 @@ const MAX_ENTRY_CHARS: usize = 4_000;
 const MAX_RESULTS: usize = 50;
 const MAX_ERROR_BODY_CHARS: usize = 500;
 
+enum RequestError {
+    /// Network failures, timeouts, 429 and 5xx responses are worth retrying.
+    Retryable(String),
+    /// Configuration, authentication and validation failures are not.
+    Permanent(String),
+}
+
+impl RequestError {
+    fn message(&self) -> &str {
+        match self {
+            Self::Retryable(message) | Self::Permanent(message) => message,
+        }
+    }
+}
+
+impl std::fmt::Display for RequestError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.message())
+    }
+}
+
 /// Client for an external long-term memory service.
 ///
 /// The built-in SQLite `memories` table remains the source of truth. When
@@ -49,9 +70,11 @@ impl MemoryProvider {
             .trim_end_matches('/')
     }
 
-    async fn request(&self, path: &str, body: Value) -> Result<Value, String> {
+    async fn request(&self, path: &str, body: Value) -> Result<Value, RequestError> {
         if !self.enabled() {
-            return Err("external memory provider is not configured".into());
+            return Err(RequestError::Permanent(
+                "external memory provider is not configured".into(),
+            ));
         }
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(
@@ -59,7 +82,9 @@ impl MemoryProvider {
             ))
             .redirect(reqwest::redirect::Policy::none())
             .build()
-            .map_err(|error| format!("build memory provider client: {error}"))?;
+            .map_err(|error| {
+                RequestError::Permanent(format!("build memory provider client: {error}"))
+            })?;
         let mut request = client
             .post(format!("{}{path}", self.base_url()))
             .header("user-agent", "wency-memory/1")
@@ -72,24 +97,47 @@ impl MemoryProvider {
         {
             request = request.bearer_auth(key);
         }
-        let response = request
-            .send()
-            .await
-            .map_err(|error| format!("memory provider request failed: {error}"))?;
+        let response = request.send().await.map_err(|error| {
+            RequestError::Retryable(format!("memory provider request failed: {error}"))
+        })?;
         let status = response.status();
-        let text = response
-            .text()
-            .await
-            .map_err(|error| format!("read memory provider response: {error}"))?;
+        let text = response.text().await.map_err(|error| {
+            RequestError::Retryable(format!("read memory provider response: {error}"))
+        })?;
         if !status.is_success() {
             let text: String = text.chars().take(MAX_ERROR_BODY_CHARS).collect();
-            return Err(format!("memory provider returned {status}: {text}"));
+            let message = format!("memory provider returned {status}: {text}");
+            return Err(
+                if status.is_server_error() || status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+                    RequestError::Retryable(message)
+                } else {
+                    RequestError::Permanent(message)
+                },
+            );
         }
         if text.trim().is_empty() {
             return Ok(Value::Null);
         }
-        serde_json::from_str(&text)
-            .map_err(|error| format!("memory provider returned invalid JSON: {error}"))
+        serde_json::from_str(&text).map_err(|error| {
+            RequestError::Permanent(format!("memory provider returned invalid JSON: {error}"))
+        })
+    }
+
+    /// Write with a small bounded retry so a transient outage does not lose
+    /// the mirror of an already-committed local memory.
+    async fn write(&self, path: &str, body: Value) -> Result<(), String> {
+        let mut last = String::new();
+        for attempt in 0..3u64 {
+            match self.request(path, body.clone()).await {
+                Ok(_) => return Ok(()),
+                Err(error @ RequestError::Retryable(_)) if attempt < 2 => {
+                    last = error.message().to_string();
+                    tokio::time::sleep(Duration::from_millis(200 * (attempt + 1))).await;
+                }
+                Err(error) => return Err(error.to_string()),
+            }
+        }
+        Err(last)
     }
 
     /// Search external memories. Entries that look like credentials or prompt
@@ -115,7 +163,8 @@ impl MemoryProvider {
                     "limit": limit,
                 }),
             )
-            .await?;
+            .await
+            .map_err(|error| error.to_string())?;
         let items = value
             .as_array()
             .cloned()
@@ -157,11 +206,13 @@ impl MemoryProvider {
     }
 
     /// Write a memory through to the external service. The local store has
-    /// already accepted it, so callers treat failures as best-effort.
+    /// already accepted it, so callers treat failures as best-effort. `id` is
+    /// the local memory id and stays stable across updates and deletes.
     pub async fn add(
         &self,
         user_id: &str,
         bot_id: &str,
+        id: &str,
         content: &str,
         source: &str,
     ) -> Result<(), String> {
@@ -169,9 +220,10 @@ impl MemoryProvider {
             return Ok(());
         }
         check_content(content)?;
-        self.request(
+        self.write(
             "/memories",
             json!({
+                "id": id,
                 "user_id": user_id,
                 "bot_id": bot_id,
                 "content": content,
@@ -180,7 +232,48 @@ impl MemoryProvider {
             }),
         )
         .await
-        .map(|_| ())
+    }
+
+    /// Mirror an update to the external service. Services that only implement
+    /// `/memories` can upsert by `id`.
+    pub async fn update(
+        &self,
+        user_id: &str,
+        bot_id: &str,
+        id: &str,
+        content: &str,
+    ) -> Result<(), String> {
+        if !self.enabled() {
+            return Ok(());
+        }
+        check_content(content)?;
+        self.write(
+            "/memories/update",
+            json!({
+                "id": id,
+                "user_id": user_id,
+                "bot_id": bot_id,
+                "content": content,
+                "timestamp": crate::db::now_iso(),
+            }),
+        )
+        .await
+    }
+
+    pub async fn delete(&self, user_id: &str, bot_id: &str, id: &str) -> Result<(), String> {
+        if !self.enabled() {
+            return Ok(());
+        }
+        self.write(
+            "/memories/delete",
+            json!({
+                "id": id,
+                "user_id": user_id,
+                "bot_id": bot_id,
+                "timestamp": crate::db::now_iso(),
+            }),
+        )
+        .await
     }
 }
 
@@ -260,20 +353,89 @@ mod tests {
         Arc::get_mut(&mut config).unwrap().memory_provider_key = Some("secret-key".into());
         let provider = MemoryProvider::new(config);
         provider
-            .add("u1", "b1", "Prefers Rust", "auto")
+            .add("u1", "b1", "m1", "Prefers Rust", "auto")
             .await
             .unwrap();
         let (auth, body) = seen.0.lock().unwrap().clone();
         assert_eq!(auth.as_deref(), Some("Bearer secret-key"));
         let body = body.unwrap();
+        assert_eq!(body["id"], "m1");
         assert_eq!(body["content"], "Prefers Rust");
         assert_eq!(body["source"], "auto");
         assert!(
             provider
-                .add("u1", "b1", "key sk-1234567890abcdefghij", "auto")
+                .add("u1", "b1", "m1", "key sk-1234567890abcdefghij", "auto")
                 .await
                 .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn writes_retry_transient_failures_and_mirror_updates_and_deletes() {
+        #[derive(Clone)]
+        struct Seen(Arc<Mutex<Vec<(String, Value)>>>);
+        #[derive(Clone)]
+        struct Flaky(Arc<Mutex<usize>>);
+        #[derive(Clone)]
+        struct Combined {
+            seen: Seen,
+            flaky: Flaky,
+        }
+
+        async fn flaky(
+            axum::extract::State(state): axum::extract::State<Combined>,
+            uri: axum::http::Uri,
+            Json(body): Json<Value>,
+        ) -> axum::http::StatusCode {
+            *state.flaky.0.lock().unwrap() += 1;
+            if *state.flaky.0.lock().unwrap() <= 2 {
+                return axum::http::StatusCode::SERVICE_UNAVAILABLE;
+            }
+            state
+                .seen
+                .0
+                .lock()
+                .unwrap()
+                .push((uri.path().to_string(), body));
+            axum::http::StatusCode::OK
+        }
+
+        let seen = Seen(Arc::new(Mutex::new(vec![])));
+        let counter = Flaky(Arc::new(Mutex::new(0)));
+        let app = axum::Router::new()
+            .route("/memories", post(flaky))
+            .route("/memories/update", post(flaky))
+            .route("/memories/delete", post(flaky))
+            .with_state(Combined {
+                seen: seen.clone(),
+                flaky: counter.clone(),
+            });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+
+        let provider = MemoryProvider::new(config_with_provider(format!("http://{addr}")));
+        provider
+            .add("u1", "b1", "m1", "Prefers Rust", "auto")
+            .await
+            .unwrap();
+        provider
+            .update("u1", "b1", "m1", "Prefers async Rust")
+            .await
+            .unwrap();
+        provider.delete("u1", "b1", "m1").await.unwrap();
+
+        let calls = seen.0.lock().unwrap().clone();
+        assert_eq!(calls.len(), 3);
+        assert_eq!(calls[0].0, "/memories");
+        assert_eq!(calls[0].1["id"], "m1");
+        assert_eq!(calls[1].0, "/memories/update");
+        assert_eq!(calls[1].1["content"], "Prefers async Rust");
+        assert_eq!(calls[2].0, "/memories/delete");
+        assert_eq!(calls[2].1["id"], "m1");
+        assert_eq!(*counter.0.lock().unwrap(), 5);
     }
 
     #[test]

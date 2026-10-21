@@ -2214,33 +2214,18 @@ impl AgentRuntime {
         Ok(seq)
     }
 
-    /// Ordered routes for an auxiliary task: explicit task route, task
-    /// fallback, then the main chat route (deduplicated).
-    fn auxiliary_routes(
+    /// Ordered routes for compression: explicit task route, task fallback,
+    /// then the main chat route (deduplicated).
+    fn compression_routes(
         &self,
-        purpose: &str,
         primary_provider: &str,
         primary_model: &str,
     ) -> Vec<(String, String)> {
-        let (provider, model, fallback_provider, fallback_model) = match purpose {
-            "compression" => (
-                &self.config.compression_provider,
-                &self.config.compression_model,
-                &self.config.compression_fallback_provider,
-                &self.config.compression_fallback_model,
-            ),
-            _ => (
-                &self.config.vision_provider,
-                &self.config.vision_model,
-                &self.config.vision_fallback_provider,
-                &self.config.vision_fallback_model,
-            ),
-        };
         auxiliary_route_list(
-            provider.as_deref(),
-            model.as_deref(),
-            fallback_provider.as_deref(),
-            fallback_model.as_deref(),
+            self.config.compression_provider.as_deref(),
+            self.config.compression_model.as_deref(),
+            self.config.compression_fallback_provider.as_deref(),
+            self.config.compression_fallback_model.as_deref(),
             primary_provider,
             primary_model,
         )
@@ -2289,9 +2274,7 @@ impl AgentRuntime {
             "Summarize the earlier part of this conversation. Keep durable facts, decisions, user preferences and open tasks. Plain text only, at most 4000 characters.\n\n{transcript}"
         );
         let mut summarized: Option<String> = None;
-        for (route_provider, route_model) in
-            self.auxiliary_routes("compression", &provider_name, model)
-        {
+        for (route_provider, route_model) in self.compression_routes(&provider_name, model) {
             if route_provider == "mock" {
                 continue;
             }
@@ -3170,7 +3153,7 @@ fn is_unattended_origin(origin: &str) -> bool {
 /// fallback model without a provider does the same. The primary chat route is
 /// always last and duplicates are removed, so a misconfigured route cannot
 /// make the caller retry the same endpoint.
-fn auxiliary_route_list(
+pub(crate) fn auxiliary_route_list(
     provider: Option<&str>,
     model: Option<&str>,
     fallback_provider: Option<&str>,

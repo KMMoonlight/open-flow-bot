@@ -413,10 +413,75 @@
         ]
       }
     },
+    "/v1/embeddings": {
+      "post": {
+        "summary": "OpenAI-compatible embeddings",
+        "description": "Proxies to the configured OpenAI-compatible `/embeddings` endpoint using the server's OpenAI key ring. `input` may be a string or an array of strings (up to 64 inputs and 200k characters total). Pre-tokenized integer arrays are not supported. Requires OPENAI_API_KEY (or OPENAI_API_KEYS) and EMBEDDING_MODEL.",
+        "tags": [
+          "openai"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "input"
+                ],
+                "properties": {
+                  "model": {
+                    "type": "string",
+                    "description": "Defaults to EMBEDDING_MODEL"
+                  },
+                  "input": {
+                    "oneOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        },
+                        "maxItems": 64
+                      }
+                    ]
+                  },
+                  "encoding_format": {
+                    "type": "string",
+                    "enum": [
+                      "float",
+                      "base64"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OpenAI-compatible embedding list; base64 values are little-endian float32"
+          },
+          "400": {
+            "description": "Invalid request or embeddings not configured"
+          },
+          "502": {
+            "description": "Upstream embeddings provider error"
+          }
+        }
+      }
+    },
     "/v1/chat/completions": {
       "post": {
         "summary": "OpenAI-compatible chat completion",
-        "description": "Runs one agent turn. The last message must have role `user`; prior user/assistant messages become history. system/developer messages are client instructions for this turn only. `model` may be `wency`, a registered provider name, or `provider/model`. With stream=true the response is an SSE stream of chat.completion.chunk ending in [DONE]. Send Idempotency-Key to map retries to the same turn and replay a completed result.",
+        "description": "Runs one agent turn when `tools` is absent or empty. The last message must have role `user` (or `tool` with client tools); prior user/assistant messages become history. system/developer messages are client instructions for this turn only. `model` may be `wency`, a registered provider name, or `provider/model`. With stream=true the response is an SSE stream of chat.completion.chunk ending in [DONE]. Send Idempotency-Key to map retries to the same turn and replay a completed result. When non-empty `tools` are supplied the request instead makes a single direct provider call: the server does not execute the tools or create a turn, and returns `tool_calls` with finish_reason `tool_calls` for the client to run. `tool_choice` supports auto, required, none, or a specific function.",
         "tags": [
           "openai"
         ],
@@ -452,6 +517,71 @@
                   "stream": {
                     "type": "boolean"
                   },
+                  "stream_options": {
+                    "type": "object",
+                    "properties": {
+                      "include_usage": {
+                        "type": "boolean"
+                      }
+                    }
+                  },
+                  "tools": {
+                    "type": "array",
+                    "description": "Client-executed function tools; non-empty enables direct mode",
+                    "maxItems": 128,
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "type",
+                        "function"
+                      ],
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "function"
+                          ]
+                        },
+                        "function": {
+                          "type": "object",
+                          "required": [
+                            "name"
+                          ],
+                          "properties": {
+                            "name": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                            },
+                            "description": {
+                              "type": "string"
+                            },
+                            "parameters": {
+                              "type": "object"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "tool_choice": {
+                    "description": "auto, required, none, or {\"type\":\"function\",\"function\":{\"name\":\"...\"}}",
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "auto",
+                          "required",
+                          "none"
+                        ]
+                      },
+                      {
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "parallel_tool_calls": {
+                    "type": "boolean"
+                  },
                   "user": {
                     "type": "string"
                   },
@@ -485,6 +615,20 @@
                               }
                             }
                           ]
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "tool_call_id": {
+                          "type": "string",
+                          "description": "Required for role=tool"
+                        },
+                        "tool_calls": {
+                          "type": "array",
+                          "description": "Assistant tool calls to replay to the provider",
+                          "items": {
+                            "type": "object"
+                          }
                         }
                       }
                     }

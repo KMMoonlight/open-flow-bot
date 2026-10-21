@@ -49,6 +49,7 @@ pub fn app(state: AppState) -> Router {
         // OpenAI-compatible surface for external clients. Inline images make
         // requests larger than Axum's 2MB default.
         .route("/v1/models", get(openai::models))
+        .route("/v1/embeddings", post(openai::embeddings))
         .route(
             "/v1/chat/completions",
             post(openai::chat_completions).layer(DefaultBodyLimit::max(24 * 1024 * 1024)),

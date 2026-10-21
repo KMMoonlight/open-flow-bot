@@ -1,22 +1,28 @@
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::convert::Infallible;
+use std::sync::Arc;
 
 use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use futures_util::stream;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, mpsc};
 
+use crate::agent::providers::Provider;
 use crate::agent::runtime::{TurnRow, active_turn_id, active_user_turn_count};
+use crate::agent::types::{ImageInput, Message, ProviderEvent, ToolCall};
 use crate::auth::Device;
 use crate::db::now_iso;
 use crate::events::WsFrame;
 use crate::services::audit;
+use crate::services::settings;
 use crate::services::users;
 use crate::state::AppState;
 
@@ -58,6 +64,15 @@ impl OpenAiError {
     fn internal(message: impl Into<String>) -> Self {
         Self {
             status: StatusCode::INTERNAL_SERVER_ERROR,
+            message: message.into(),
+            kind: "server_error",
+            code: None,
+        }
+    }
+
+    fn upstream(message: impl Into<String>) -> Self {
+        Self {
+            status: StatusCode::BAD_GATEWAY,
             message: message.into(),
             kind: "server_error",
             code: None,
@@ -113,6 +128,15 @@ pub struct ChatRequest {
     pub stream_options: Option<StreamOptions>,
     #[serde(default)]
     pub user: Option<String>,
+    /// Client-executed function tools. When present the request is handled as
+    /// a direct provider call instead of an agent turn: the caller owns the
+    /// tool loop and the server never executes these tools.
+    #[serde(default)]
+    pub tools: Vec<Value>,
+    #[serde(default)]
+    pub tool_choice: Option<Value>,
+    #[serde(default)]
+    pub parallel_tool_calls: Option<bool>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -126,6 +150,59 @@ pub struct ChatMessage {
     pub role: String,
     #[serde(default)]
     pub content: Option<MessageContent>,
+    #[serde(default)]
+    pub tool_calls: Vec<ChatToolCall>,
+    #[serde(default)]
+    pub tool_call_id: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ChatToolCall {
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(rename = "type", default)]
+    pub kind: Option<String>,
+    pub function: ChatFunctionCall,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ChatFunctionCall {
+    pub name: String,
+    #[serde(default)]
+    pub arguments: Option<Value>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct EmbeddingsRequest {
+    #[serde(default)]
+    pub model: Option<String>,
+    pub input: EmbeddingInput,
+    #[serde(default)]
+    pub encoding_format: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+pub enum EmbeddingInput {
+    Text(String),
+    Texts(Vec<String>),
+    /// OpenAI also accepts pre-tokenized arrays; this backend only supports
+    /// text, but decoding them lets us return a proper error envelope.
+    Tokens(Vec<Vec<i64>>),
+}
+
+impl EmbeddingInput {
+    fn into_texts(self) -> Result<Vec<String>, OpenAiError> {
+        match self {
+            Self::Text(text) => Ok(vec![text]),
+            Self::Texts(texts) => Ok(texts),
+            Self::Tokens(_) => Err(OpenAiError::invalid(
+                "pre-tokenized input is not supported; send strings",
+            )),
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -222,6 +299,579 @@ fn idempotent_conversation_id(device_id: &str, key: &str) -> String {
     hasher.update([0u8]);
     hasher.update(key.as_bytes());
     format!("oai_{:x}", hasher.finalize())
+}
+
+const MAX_TOOLS: usize = 128;
+const MAX_TOOL_SCHEMA_BYTES: usize = 256 * 1024;
+const MAX_TOOL_DESCRIPTION_CHARS: usize = 2_000;
+const MAX_EMBEDDING_INPUTS: usize = 64;
+const MAX_EMBEDDING_CHARS: usize = 200_000;
+
+fn valid_tool_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-'))
+}
+
+/// Validate client function tools. `Some` means the request must bypass the
+/// agent loop: the caller owns the tool loop and the server only performs one
+/// provider call. `tool_choice=none` keeps the bypass but sends no tools, so
+/// built-in server tools are never exposed by accident.
+fn prepare_direct_tools(request: &ChatRequest) -> Result<Option<Vec<Value>>, OpenAiError> {
+    if request.tools.is_empty() {
+        return Ok(None);
+    }
+    if matches!(request.tool_choice.as_ref(), Some(Value::String(mode)) if mode == "none") {
+        return Ok(Some(vec![]));
+    }
+    let forced = match request.tool_choice.as_ref() {
+        None => None,
+        Some(Value::String(mode)) if mode == "auto" || mode == "required" => None,
+        Some(Value::String(other)) => {
+            return Err(OpenAiError::invalid(format!(
+                "unsupported tool_choice '{other}'"
+            )));
+        }
+        Some(Value::Object(object)) => {
+            let name = object
+                .get("function")
+                .and_then(|function| function.get("name"))
+                .and_then(Value::as_str)
+                .or_else(|| object.get("name").and_then(Value::as_str))
+                .ok_or_else(|| OpenAiError::invalid("tool_choice function name is required"))?;
+            Some(name.to_string())
+        }
+        Some(_) => return Err(OpenAiError::invalid("invalid tool_choice")),
+    };
+    if request.tools.len() > MAX_TOOLS {
+        return Err(OpenAiError::invalid(format!(
+            "at most {MAX_TOOLS} tools are supported"
+        )));
+    }
+    let mut tools = Vec::with_capacity(request.tools.len());
+    let mut seen = HashSet::new();
+    let mut total_bytes = 0usize;
+    for tool in &request.tools {
+        let object = tool
+            .as_object()
+            .ok_or_else(|| OpenAiError::invalid("tools entries must be objects"))?;
+        let kind = object
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or("function");
+        if kind != "function" {
+            return Err(OpenAiError::invalid(format!(
+                "unsupported tool type '{kind}'"
+            )));
+        }
+        let function = object
+            .get("function")
+            .and_then(Value::as_object)
+            .ok_or_else(|| OpenAiError::invalid("tool.function must be an object"))?;
+        let name = function
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if !valid_tool_name(name) {
+            return Err(OpenAiError::invalid(format!(
+                "invalid tool name '{name}'; use letters, digits, '_' or '-'"
+            )));
+        }
+        if !seen.insert(name.to_string()) {
+            return Err(OpenAiError::invalid(format!(
+                "duplicate tool name '{name}'"
+            )));
+        }
+        let description = function
+            .get("description")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .chars()
+            .take(MAX_TOOL_DESCRIPTION_CHARS)
+            .collect::<String>();
+        let parameters = function
+            .get("parameters")
+            .cloned()
+            .unwrap_or_else(|| json!({"type": "object", "properties": {}}));
+        if !parameters.is_object() {
+            return Err(OpenAiError::invalid(format!(
+                "tool '{name}' parameters must be a JSON object"
+            )));
+        }
+        let schema = json!({
+            "type": "function",
+            "function": {
+                "name": name,
+                "description": description,
+                "parameters": parameters,
+            }
+        });
+        total_bytes += schema.to_string().len();
+        if total_bytes > MAX_TOOL_SCHEMA_BYTES {
+            return Err(OpenAiError::invalid("tool schemas are too large"));
+        }
+        tools.push(schema);
+    }
+    if let Some(name) = forced {
+        let Some(tool) = tools.iter().find(|tool| {
+            tool.pointer("/function/name").and_then(Value::as_str) == Some(name.as_str())
+        }) else {
+            return Err(OpenAiError::invalid(format!(
+                "tool_choice references unknown tool '{name}'"
+            )));
+        };
+        tools = vec![tool.clone()];
+    }
+    Ok(Some(tools))
+}
+
+fn tool_arguments(value: Option<&Value>) -> (Value, String) {
+    match value {
+        Some(Value::String(raw)) => {
+            let arguments =
+                serde_json::from_str::<Value>(raw).unwrap_or_else(|_| json!({"_raw": raw}));
+            if raw.trim().is_empty() {
+                (json!({}), "{}".into())
+            } else {
+                (arguments, raw.clone())
+            }
+        }
+        Some(other) => (other.clone(), other.to_string()),
+        None => (json!({}), "{}".into()),
+    }
+}
+
+fn history_tool_calls(message: &ChatMessage, index: usize) -> Vec<ToolCall> {
+    message
+        .tool_calls
+        .iter()
+        .enumerate()
+        .map(|(position, call)| {
+            let (arguments, raw_arguments) = tool_arguments(call.function.arguments.as_ref());
+            ToolCall {
+                id: call
+                    .id
+                    .clone()
+                    .filter(|id| !id.trim().is_empty())
+                    .unwrap_or_else(|| format!("call_{index}_{position}")),
+                name: call.function.name.clone(),
+                arguments,
+                raw_arguments,
+            }
+        })
+        .collect()
+}
+
+async fn direct_messages(
+    state: &AppState,
+    messages: &[ChatMessage],
+) -> Result<Vec<Message>, OpenAiError> {
+    let mut converted = Vec::with_capacity(messages.len());
+    let mut total_chars = 0usize;
+    for (index, message) in messages.iter().enumerate() {
+        let text = message.text();
+        total_chars += text.chars().count();
+        if total_chars > MAX_TRANSCRIPT_CHARS {
+            return Err(OpenAiError::invalid("messages are too large"));
+        }
+        match message.role.as_str() {
+            "system" | "developer" => {
+                if !message.images().is_empty() {
+                    return Err(OpenAiError::invalid(
+                        "system messages cannot contain images",
+                    ));
+                }
+                converted.push(Message::system(text));
+            }
+            "user" => {
+                let image_urls = message.images();
+                if image_urls.len() > MAX_IMAGES {
+                    return Err(OpenAiError::invalid(format!(
+                        "at most {MAX_IMAGES} images per message are supported"
+                    )));
+                }
+                let mut images = Vec::with_capacity(image_urls.len());
+                for url in image_urls {
+                    let (mime, data) = image_bytes(state, &url).await?;
+                    images.push(ImageInput {
+                        mime,
+                        data_base64: STANDARD.encode(data),
+                    });
+                }
+                converted.push(Message {
+                    role: "user".into(),
+                    content: text,
+                    images,
+                    tool_calls: vec![],
+                    tool_call_id: None,
+                    reasoning: vec![],
+                });
+            }
+            "assistant" => {
+                let tool_calls = history_tool_calls(message, index);
+                converted.push(Message {
+                    role: "assistant".into(),
+                    content: text,
+                    images: vec![],
+                    tool_calls,
+                    tool_call_id: None,
+                    reasoning: vec![],
+                });
+            }
+            "tool" => {
+                let Some(tool_call_id) = message
+                    .tool_call_id
+                    .clone()
+                    .filter(|id| !id.trim().is_empty())
+                else {
+                    return Err(OpenAiError::invalid("tool messages require tool_call_id"));
+                };
+                converted.push(Message {
+                    role: "tool".into(),
+                    content: text,
+                    images: vec![],
+                    tool_calls: vec![],
+                    tool_call_id: Some(tool_call_id),
+                    reasoning: vec![],
+                });
+            }
+            other => {
+                return Err(OpenAiError::invalid(format!(
+                    "unsupported message role '{other}'"
+                )));
+            }
+        }
+    }
+    match messages.last().map(|message| message.role.as_str()) {
+        Some("user") | Some("tool") => Ok(converted),
+        _ => Err(OpenAiError::invalid(
+            "the last message must have role 'user' or 'tool' when tools are provided",
+        )),
+    }
+}
+
+async fn direct_route(
+    state: &AppState,
+    user_id: &str,
+    requested_model: Option<&str>,
+) -> Result<(String, String), OpenAiError> {
+    let (provider_override, model_override) = parse_model_override(state, requested_model);
+    let user_settings = settings::raw_user_settings(&state.db, user_id)
+        .await
+        .unwrap_or_default();
+    let provider = provider_override
+        .or_else(|| user_settings.get("model_provider").cloned())
+        .unwrap_or_else(|| state.config.model_provider.clone());
+    if !state.runtime.providers.is_available(&provider) {
+        return Err(OpenAiError::invalid(format!(
+            "provider '{provider}' is not configured"
+        )));
+    }
+    let model = model_override
+        .filter(|model| !model.trim().is_empty() && model != "mock-1")
+        .or_else(|| {
+            user_settings
+                .get("model")
+                .filter(|model| !model.trim().is_empty() && model.as_str() != "mock-1")
+                .cloned()
+        })
+        .or_else(|| state.runtime.providers.default_model(&provider))
+        .ok_or_else(|| OpenAiError::invalid("no model is available for this provider"))?;
+    Ok((provider, model))
+}
+
+enum DirectEvent {
+    Event(ProviderEvent),
+    Error(String),
+    End,
+}
+
+/// Run a provider call and forward events. The caller either consumes them as
+/// SSE frames or collects them into one response.
+fn spawn_direct(
+    provider: Arc<dyn Provider>,
+    messages: Vec<Message>,
+    tools: Vec<Value>,
+    model: String,
+) -> mpsc::Receiver<DirectEvent> {
+    let (tx, rx) = mpsc::channel(64);
+    tokio::spawn(async move {
+        let (inner_tx, mut inner_rx) = mpsc::channel(64);
+        let forward_tx = tx.clone();
+        let forward = tokio::spawn(async move {
+            while let Some(event) = inner_rx.recv().await {
+                if forward_tx.send(DirectEvent::Event(event)).await.is_err() {
+                    return;
+                }
+            }
+        });
+        let result = provider.stream(messages, tools, &model, inner_tx).await;
+        let _ = forward.await;
+        if let Err(error) = result {
+            let _ = tx.send(DirectEvent::Error(error.to_string())).await;
+        }
+        let _ = tx.send(DirectEvent::End).await;
+    });
+    rx
+}
+
+struct DirectResult {
+    content: String,
+    tool_calls: Vec<ToolCall>,
+    input_tokens: i64,
+    output_tokens: i64,
+}
+
+async fn collect_direct(mut rx: mpsc::Receiver<DirectEvent>) -> Result<DirectResult, String> {
+    let mut result = DirectResult {
+        content: String::new(),
+        tool_calls: vec![],
+        input_tokens: 0,
+        output_tokens: 0,
+    };
+    while let Some(event) = rx.recv().await {
+        match event {
+            DirectEvent::Event(ProviderEvent::Text(text)) => result.content.push_str(&text),
+            DirectEvent::Event(ProviderEvent::ToolCalls(calls)) => result.tool_calls.extend(calls),
+            DirectEvent::Event(ProviderEvent::Usage {
+                input_tokens,
+                output_tokens,
+            }) => {
+                result.input_tokens = input_tokens;
+                result.output_tokens = output_tokens;
+            }
+            DirectEvent::Event(ProviderEvent::Reasoning(_))
+            | DirectEvent::Event(ProviderEvent::Done) => {}
+            DirectEvent::Error(error) => return Err(error),
+            DirectEvent::End => break,
+        }
+    }
+    Ok(result)
+}
+
+fn openai_tool_calls(calls: &[ToolCall]) -> Value {
+    Value::Array(
+        calls
+            .iter()
+            .map(|call| {
+                json!({
+                    "id": call.id,
+                    "type": "function",
+                    "function": {
+                        "name": call.name,
+                        "arguments": if call.raw_arguments.is_empty() {
+                            call.arguments.to_string()
+                        } else {
+                            call.raw_arguments.clone()
+                        },
+                    }
+                })
+            })
+            .collect(),
+    )
+}
+
+fn direct_completion(id: &str, created: i64, model: &str, result: DirectResult) -> Value {
+    let has_tools = !result.tool_calls.is_empty();
+    let mut message = json!({
+        "role": "assistant",
+        "content": if result.content.is_empty() && has_tools {
+            Value::Null
+        } else {
+            Value::String(result.content)
+        },
+    });
+    if has_tools {
+        message["tool_calls"] = openai_tool_calls(&result.tool_calls);
+    }
+    json!({
+        "id": id,
+        "object": "chat.completion",
+        "created": created,
+        "model": model,
+        "choices": [{
+            "index": 0,
+            "message": message,
+            "finish_reason": if has_tools { "tool_calls" } else { "stop" },
+        }],
+        "usage": {
+            "prompt_tokens": result.input_tokens,
+            "completion_tokens": result.output_tokens,
+            "total_tokens": result.input_tokens + result.output_tokens,
+        },
+    })
+}
+
+struct DirectStream {
+    rx: mpsc::Receiver<DirectEvent>,
+    id: String,
+    created: i64,
+    model: String,
+    include_usage: bool,
+    queue: VecDeque<String>,
+    tool_index: usize,
+    saw_tool_calls: bool,
+    input_tokens: i64,
+    output_tokens: i64,
+    finished: bool,
+}
+
+fn direct_usage_chunk(
+    id: &str,
+    created: i64,
+    model: &str,
+    input_tokens: i64,
+    output_tokens: i64,
+) -> String {
+    json!({
+        "id": id,
+        "object": "chat.completion.chunk",
+        "created": created,
+        "model": model,
+        "choices": [],
+        "usage": {
+            "prompt_tokens": input_tokens,
+            "completion_tokens": output_tokens,
+            "total_tokens": input_tokens + output_tokens,
+        },
+    })
+    .to_string()
+}
+
+fn direct_stream_response(
+    id: String,
+    created: i64,
+    model: String,
+    include_usage: bool,
+    rx: mpsc::Receiver<DirectEvent>,
+) -> Response {
+    let mut queue = VecDeque::new();
+    queue.push_back(chunk_payload(
+        &id,
+        created,
+        &model,
+        json!({"role": "assistant", "content": ""}),
+        None,
+    ));
+    let stream = stream::unfold(
+        DirectStream {
+            rx,
+            id,
+            created,
+            model,
+            include_usage,
+            queue,
+            tool_index: 0,
+            saw_tool_calls: false,
+            input_tokens: 0,
+            output_tokens: 0,
+            finished: false,
+        },
+        |mut state| async move {
+            loop {
+                if let Some(data) = state.queue.pop_front() {
+                    return Some((Ok::<_, Infallible>(SseEvent::default().data(data)), state));
+                }
+                if state.finished {
+                    return None;
+                }
+                match state.rx.recv().await {
+                    Some(DirectEvent::Event(ProviderEvent::Text(text))) => {
+                        let data = chunk_payload(
+                            &state.id,
+                            state.created,
+                            &state.model,
+                            json!({"content": text}),
+                            None,
+                        );
+                        return Some((Ok(SseEvent::default().data(data)), state));
+                    }
+                    Some(DirectEvent::Event(ProviderEvent::ToolCalls(calls))) => {
+                        for call in calls {
+                            let index = state.tool_index;
+                            state.tool_index += 1;
+                            state.saw_tool_calls = true;
+                            let data = chunk_payload(
+                                &state.id,
+                                state.created,
+                                &state.model,
+                                json!({
+                                    "tool_calls": [{
+                                        "index": index,
+                                        "id": call.id,
+                                        "type": "function",
+                                        "function": {
+                                            "name": call.name,
+                                            "arguments": if call.raw_arguments.is_empty() {
+                                                call.arguments.to_string()
+                                            } else {
+                                                call.raw_arguments
+                                            },
+                                        }
+                                    }]
+                                }),
+                                None,
+                            );
+                            state.queue.push_back(data);
+                        }
+                    }
+                    Some(DirectEvent::Event(ProviderEvent::Usage {
+                        input_tokens,
+                        output_tokens,
+                    })) => {
+                        state.input_tokens = input_tokens;
+                        state.output_tokens = output_tokens;
+                    }
+                    Some(DirectEvent::Event(ProviderEvent::Reasoning(_)))
+                    | Some(DirectEvent::Event(ProviderEvent::Done)) => {}
+                    Some(DirectEvent::Error(error)) => {
+                        state.queue.push_back(
+                            json!({
+                                "error": {
+                                    "message": error,
+                                    "type": "server_error",
+                                    "param": null,
+                                    "code": null,
+                                }
+                            })
+                            .to_string(),
+                        );
+                        state.queue.push_back("[DONE]".into());
+                        state.finished = true;
+                    }
+                    Some(DirectEvent::End) | None => {
+                        state.queue.push_back(chunk_payload(
+                            &state.id,
+                            state.created,
+                            &state.model,
+                            json!({}),
+                            Some(if state.saw_tool_calls {
+                                "tool_calls"
+                            } else {
+                                "stop"
+                            }),
+                        ));
+                        if state.include_usage {
+                            state.queue.push_back(direct_usage_chunk(
+                                &state.id,
+                                state.created,
+                                &state.model,
+                                state.input_tokens,
+                                state.output_tokens,
+                            ));
+                        }
+                        state.queue.push_back("[DONE]".into());
+                        state.finished = true;
+                    }
+                }
+            }
+        },
+    );
+    Sse::new(stream)
+        .keep_alive(KeepAlive::default())
+        .into_response()
 }
 
 fn image_extension(mime: &str) -> &'static str {
@@ -712,7 +1362,119 @@ pub async fn models(State(state): State<AppState>, _device: Device) -> Json<Valu
             }));
         }
     }
+    if state.memories.embeddings_configured() {
+        data.push(json!({
+            "id": state.config.embedding_model,
+            "object": "model",
+            "created": created,
+            "owned_by": "wency",
+        }));
+    }
     Json(json!({"object": "list", "data": data}))
+}
+
+fn encode_embedding(values: &[Value]) -> Result<String, OpenAiError> {
+    let mut bytes = Vec::with_capacity(values.len() * 4);
+    for value in values {
+        let number = value
+            .as_f64()
+            .ok_or_else(|| OpenAiError::upstream("embedding vector contains a non-number"))?;
+        bytes.extend_from_slice(&(number as f32).to_le_bytes());
+    }
+    Ok(STANDARD.encode(bytes))
+}
+
+pub async fn embeddings(
+    State(state): State<AppState>,
+    _device: Device,
+    Json(body): Json<EmbeddingsRequest>,
+) -> Result<Json<Value>, OpenAiError> {
+    let inputs = body.input.into_texts()?;
+    if inputs.is_empty() {
+        return Err(OpenAiError::invalid("input must not be empty"));
+    }
+    if inputs.len() > MAX_EMBEDDING_INPUTS {
+        return Err(OpenAiError::invalid(format!(
+            "at most {MAX_EMBEDDING_INPUTS} inputs are supported"
+        )));
+    }
+    let mut total_chars = 0usize;
+    for input in &inputs {
+        let chars = input.chars().count();
+        if chars == 0 {
+            return Err(OpenAiError::invalid("input strings must not be empty"));
+        }
+        total_chars += chars;
+    }
+    if total_chars > MAX_EMBEDDING_CHARS {
+        return Err(OpenAiError::invalid("input is too large"));
+    }
+    let model = body
+        .model
+        .as_deref()
+        .map(str::trim)
+        .filter(|model| !model.is_empty())
+        .unwrap_or(&state.config.embedding_model)
+        .to_string();
+    if model.len() > 200 {
+        return Err(OpenAiError::invalid("model name is too long"));
+    }
+    let encoding = body
+        .encoding_format
+        .as_deref()
+        .unwrap_or("float")
+        .to_ascii_lowercase();
+    if encoding != "float" && encoding != "base64" {
+        return Err(OpenAiError::invalid(
+            "encoding_format must be 'float' or 'base64'",
+        ));
+    }
+    if !state.memories.embeddings_configured() {
+        return Err(OpenAiError::invalid(
+            "embeddings are not configured; set OPENAI_API_KEY",
+        ));
+    }
+    let value = state
+        .memories
+        .embed_request(&inputs, &model)
+        .await
+        .map_err(OpenAiError::upstream)?;
+    let upstream = value
+        .get("data")
+        .and_then(Value::as_array)
+        .ok_or_else(|| OpenAiError::upstream("embeddings response is missing data"))?;
+    if upstream.len() != inputs.len() {
+        return Err(OpenAiError::upstream(
+            "embeddings response has the wrong number of vectors",
+        ));
+    }
+    let mut data = Vec::with_capacity(upstream.len());
+    for (index, item) in upstream.iter().enumerate() {
+        let vector = item
+            .get("embedding")
+            .and_then(Value::as_array)
+            .ok_or_else(|| OpenAiError::upstream("embeddings response has an invalid vector"))?;
+        let embedding = if encoding == "base64" {
+            Value::String(encode_embedding(vector)?)
+        } else {
+            Value::Array(vector.clone())
+        };
+        data.push(json!({
+            "object": "embedding",
+            "index": index,
+            "embedding": embedding,
+        }));
+    }
+    let usage = value
+        .get("usage")
+        .cloned()
+        .unwrap_or_else(|| json!({"prompt_tokens": 0, "total_tokens": 0}));
+    Ok(Json(json!({
+        "object": "list",
+        "data": data,
+        "model": model,
+        "usage": usage,
+    })))
 }
 
 pub async fn chat_completions(
@@ -728,6 +1490,36 @@ pub async fn chat_completions(
         return Err(OpenAiError::invalid(format!(
             "at most {MAX_MESSAGES} messages are supported"
         )));
+    }
+    // Client-supplied function tools use a single provider call; the caller
+    // executes the tools. Agent mode never exposes client tools and direct
+    // mode never exposes server tools, so the two loops cannot mix.
+    if let Some(tools) = prepare_direct_tools(&body)? {
+        let messages = direct_messages(&state, &body.messages).await?;
+        let (provider_name, model) =
+            direct_route(&state, &device.user_id, body.model.as_deref()).await?;
+        let provider = state.runtime.providers.get(&provider_name);
+        let id = format!("chatcmpl-{}", uuid::Uuid::new_v4().simple());
+        let created = chrono::Utc::now().timestamp();
+        if body.stream {
+            let include_usage = body
+                .stream_options
+                .as_ref()
+                .map(|options| options.include_usage)
+                .unwrap_or(false);
+            let rx = spawn_direct(provider, messages, tools, model.clone());
+            return Ok(direct_stream_response(
+                id,
+                created,
+                model,
+                include_usage,
+                rx,
+            ));
+        }
+        let result = collect_direct(spawn_direct(provider, messages, tools, model.clone()))
+            .await
+            .map_err(OpenAiError::internal)?;
+        return Ok(Json(direct_completion(&id, created, &model, result)).into_response());
     }
     let Some(last) = body.messages.last() else {
         return Err(OpenAiError::invalid("messages must not be empty"));

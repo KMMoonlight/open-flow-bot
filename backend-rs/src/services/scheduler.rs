@@ -288,12 +288,27 @@ impl Scheduler {
             return Ok(None);
         }
 
+        // Expand @ references before taking the creation lock: fetching a URL
+        // can take seconds and must not block other turn creation.
+        let expanded_prompt = crate::services::context_refs::expand(
+            &heartbeat.prompt,
+            &heartbeat.user_id,
+            self.runtime.registry.executor(),
+            &self.config,
+        )
+        .await;
+
         let create_guard = TURN_CREATE_LOCK.lock().await;
         // Re-read under the creation lock: another scheduler instance (or a
         // pause/resume request) may have changed the row while we waited.
         let Some(fresh) = heartbeats::get(&self.db, &heartbeat.conversation_id).await? else {
             return Ok(None);
         };
+        if fresh.prompt != heartbeat.prompt {
+            // The prompt changed while references were fetched. Skip this
+            // tick; the next one expands the new prompt.
+            return Ok(None);
+        }
         if fresh.enabled == 0 || fresh.next_run_at > now_iso() {
             return Ok(None);
         }
@@ -337,7 +352,11 @@ impl Scheduler {
             .bind(&turn_id)
             .fetch_one(&self.db)
             .await?;
-        if let Err(error) = self.runtime.append_user_message(&turn, &fresh.prompt).await {
+        if let Err(error) = self
+            .runtime
+            .append_user_message(&turn, &expanded_prompt)
+            .await
+        {
             let _ = sqlx::query("DELETE FROM messages WHERE turn_id = ?")
                 .bind(&turn_id)
                 .execute(&self.db)
@@ -795,11 +814,16 @@ impl Scheduler {
                 }
             }
         }
-        let mut prompt = if skill_context.trim().is_empty() {
-            job.prompt.clone()
-        } else {
-            format!("{}\n\n## Attached skills\n{skill_context}", job.prompt)
-        };
+        let mut prompt = crate::services::context_refs::expand(
+            &job.prompt,
+            &job.user_id,
+            self.runtime.registry.executor(),
+            &self.config,
+        )
+        .await;
+        if !skill_context.trim().is_empty() {
+            prompt = format!("{prompt}\n\n## Attached skills\n{skill_context}");
+        }
         if let Some(payload) = payload {
             let rendered = serde_json::to_string_pretty(payload)
                 .unwrap_or_else(|_| payload.to_string())
