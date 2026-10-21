@@ -23,7 +23,7 @@ use crate::services::notifications;
 use crate::services::otel::{self, OtelExporter};
 use crate::services::push;
 use crate::services::redact;
-use crate::services::settings::raw_user_settings;
+use crate::services::settings::{deny_commands, raw_user_settings};
 use crate::services::skills::SkillStore;
 use crate::services::tokens;
 use crate::services::users;
@@ -713,9 +713,22 @@ impl AgentRuntime {
             }
             let mut calls = permitted;
 
+            let deny_patterns = deny_commands(&settings);
             let decisions: Vec<(bool, Option<String>)> = calls
                 .iter()
                 .map(|call| {
+                    // Deny-listed commands are refused in perform_call; skip
+                    // the approval prompt so the user is never asked to
+                    // approve something that cannot run anyway.
+                    if super::policy::deny_list_violation(
+                        &call.name,
+                        &call.arguments,
+                        &deny_patterns,
+                    )
+                    .is_some()
+                    {
+                        return (false, None);
+                    }
                     requires_approval(
                         &call.name,
                         &call.arguments,
@@ -905,6 +918,38 @@ impl AgentRuntime {
                 duration_ms: 0,
                 is_error: true,
             };
+        }
+        if matches!(call.name.as_str(), "shell" | "process") {
+            let patterns = raw_user_settings(&self.db, &turn.user_id)
+                .await
+                .map(|settings| deny_commands(&settings))
+                .unwrap_or_default();
+            if let Some(reason) =
+                super::policy::deny_list_violation(&call.name, &call.arguments, &patterns)
+            {
+                let result = json!({
+                    "error": "blocked by command denylist",
+                    "reason": reason.clone(),
+                    "message": "This command matches a user-configured deny pattern."
+                })
+                .to_string();
+                let _ = audit::record_scoped(
+                    &self.db,
+                    None,
+                    Some(&turn.user_id),
+                    Some(&turn.bot_id),
+                    "tool.denylist_blocked",
+                    Some(&turn.id),
+                    json!({"tool": call.name, "reason": reason}),
+                )
+                .await;
+                return ToolExecution {
+                    call: call.clone(),
+                    result,
+                    duration_ms: 0,
+                    is_error: true,
+                };
+            }
         }
         let tool_context = ToolCallContext {
             conversation_id: turn.conversation_id.clone(),

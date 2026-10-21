@@ -590,6 +590,8 @@ POST /v1/snapshots/{id}/restore
 - **保留策略**：后台每小时清理过期数据，默认 `EVENT_RETENTION_DAYS=90`、`JOB_RUN_RETENTION_DAYS=90`、`SUBAGENT_RUN_RETENTION_DAYS=90`、`NOTIFICATION_RETENTION_DAYS=30`、`WEBHOOK_DELIVERY_RETENTION_DAYS=30`；设为 0 关闭。`SNAPSHOT_RETENTION_DAYS` 默认 0。
 - **存储配额**：`USER_STORAGE_QUOTA_BYTES` 默认 0（不限）；超过时上传返回 `413 payload_too_large`。
 - **并发**：`MAX_CONCURRENT_TURNS_PER_USER` 默认 4；也适用于定时任务和 webhook 触发。
+- **命令 denylist**：`deny_commands` 是 glob 列表（`*` / `?`），命中 `shell`、`process` start 或 `no_agent` job 的命令时直接拒绝，先于审批、`always_allow_commands` 和暂停设置生效。
+- **调度暂停**：`scheduler_paused=true` 停止该用户的新调度运行和 webhook→job 触发；不会打断 in-flight turn，手动 `POST /v1/jobs/{id}/run` 仍可用。全局 `settings` 表中的同名键为 true 时对所有用户生效。
 
 ```bash
 PUT /v1/settings
@@ -598,7 +600,9 @@ PUT /v1/settings
   "max_turn_tokens":50000,
   "daily_token_budget":0,
   "input_cost_per_million":0,
-  "output_cost_per_million":0
+  "output_cost_per_million":0,
+  "deny_commands":["*rm -rf /*","curl * | sh"],
+  "scheduler_paused":false
 }}
 ```
 

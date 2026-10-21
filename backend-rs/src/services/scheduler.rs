@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use chrono::{DateTime, Duration, Utc};
@@ -137,12 +138,39 @@ impl Scheduler {
 
     pub async fn tick(&self) -> anyhow::Result<Vec<serde_json::Value>> {
         self.runtime.expire_approvals().await?;
+        let global_paused: Option<String> =
+            sqlx::query_scalar("SELECT value FROM settings WHERE key = 'scheduler_paused'")
+                .fetch_optional(&self.db)
+                .await?;
+        let global_paused = global_paused
+            .as_deref()
+            .is_some_and(crate::services::settings::setting_truthy);
+        let paused_users: HashSet<String> = if global_paused {
+            HashSet::new()
+        } else {
+            sqlx::query_scalar(
+                "SELECT user_id FROM user_settings WHERE key = 'scheduler_paused' AND lower(trim(value)) IN ('1','true','yes','on')",
+            )
+            .fetch_all(&self.db)
+            .await?
+            .into_iter()
+            .collect()
+        };
         let due: Vec<JobRow> = sqlx::query_as(
             "SELECT * FROM jobs WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ? ORDER BY next_run_at ASC",
         )
         .bind(now_iso())
         .fetch_all(&self.db)
         .await?;
+        // A paused scheduler leaves due jobs untouched; they run (or catch up)
+        // after resume. In-flight runs are never interrupted.
+        let due: Vec<JobRow> = if global_paused {
+            vec![]
+        } else {
+            due.into_iter()
+                .filter(|job| !paused_users.contains(&job.user_id))
+                .collect()
+        };
         // Jobs are independent. Run a bounded number in parallel instead of
         // letting one long job block every other due job behind a global lock.
         let results: Vec<anyhow::Result<Vec<serde_json::Value>>> = futures_util::stream::iter(
@@ -485,6 +513,17 @@ impl Scheduler {
                 &serde_json::json!({"command": base_command}),
             ) {
                 anyhow::bail!("blocked by hardline policy: {reason}");
+            }
+            let patterns = crate::services::settings::raw_user_settings(&self.db, &job.user_id)
+                .await
+                .map(|settings| crate::services::settings::deny_commands(&settings))
+                .unwrap_or_default();
+            if let Some(reason) = crate::agent::policy::deny_list_violation(
+                "shell",
+                &serde_json::json!({"command": base_command}),
+                &patterns,
+            ) {
+                anyhow::bail!("blocked by command denylist: {reason}");
             }
             let command = match payload {
                 // Expose webhook input to scripts through the environment

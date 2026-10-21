@@ -498,6 +498,107 @@ async fn scheduler_stops_catch_up_after_a_failure() {
 }
 
 #[tokio::test]
+async fn scheduler_pause_skips_due_jobs_until_resumed() {
+    let (_dir, state, token) = setup().await;
+    let (_, job) = call(
+        &state,
+        &token,
+        "POST",
+        "/v1/jobs",
+        Some(json!({
+            "name": "pausable",
+            "schedule": "every 1h",
+            "prompt": "/echo tick"
+        })),
+    )
+    .await;
+    let job_id = job["id"].as_str().unwrap().to_string();
+    sqlx::query("UPDATE jobs SET next_run_at = '2000-01-01T00:00:00.000Z' WHERE id = ?")
+        .bind(&job_id)
+        .execute(&state.db)
+        .await
+        .unwrap();
+
+    let (status, settings) = call(
+        &state,
+        &token,
+        "PUT",
+        "/v1/settings",
+        Some(json!({"values": {"scheduler_paused": true}})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(settings["scheduler_paused"], true);
+
+    let runs = state.scheduler.tick().await.unwrap();
+    assert!(
+        runs.is_empty(),
+        "paused scheduler must not run jobs: {runs:?}"
+    );
+    let (_, fresh) = call(&state, &token, "GET", &format!("/v1/jobs/{job_id}"), None).await;
+    assert_eq!(fresh["enabled"], true);
+    assert_eq!(fresh["next_run_at"], "2000-01-01T00:00:00.000Z");
+
+    let (status, settings) = call(
+        &state,
+        &token,
+        "PUT",
+        "/v1/settings",
+        Some(json!({"values": {"scheduler_paused": false}})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(settings["scheduler_paused"], false);
+
+    let runs = state.scheduler.tick().await.unwrap();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0]["status"], "completed");
+}
+
+#[tokio::test]
+async fn no_agent_job_respects_command_denylist() {
+    let (_dir, state, token) = setup().await;
+    let (status, _) = call(
+        &state,
+        &token,
+        "PUT",
+        "/v1/settings",
+        Some(json!({"values": {"deny_commands": ["*echo cron*"]}})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (_, job) = call(
+        &state,
+        &token,
+        "POST",
+        "/v1/jobs",
+        Some(json!({
+            "name": "denied script",
+            "schedule": "every 1h",
+            "command": "echo cron"
+        })),
+    )
+    .await;
+    let (status, run) = call(
+        &state,
+        &token,
+        "POST",
+        &format!("/v1/jobs/{}/run", job["id"].as_str().unwrap()),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(run["run"]["status"], "failed");
+    assert!(
+        run["run"]["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("denylist")
+    );
+}
+
+#[tokio::test]
 async fn webhook_payload_reaches_no_agent_job_environment() {
     let addr = mock_executor().await;
     let (_dir, state, token) = setup_with_executor(&format!("http://{addr}")).await;

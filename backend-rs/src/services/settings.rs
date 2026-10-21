@@ -42,6 +42,39 @@ pub async fn set_user_settings(
     Ok(())
 }
 
+pub fn setting_truthy(value: &str) -> bool {
+    matches!(
+        value.trim().to_ascii_lowercase().as_str(),
+        "1" | "true" | "yes" | "on"
+    )
+}
+
+pub fn deny_commands(raw: &HashMap<String, String>) -> Vec<String> {
+    raw.get("deny_commands")
+        .and_then(|value| serde_json::from_str(value).ok())
+        .unwrap_or_default()
+}
+
+/// Global pause in the `settings` table wins; otherwise the user's own flag
+/// applies. Pausing stops new scheduled and webhook-triggered runs, while
+/// in-flight turns are left alone and manual runs remain available.
+pub async fn scheduler_paused(db: &SqlitePool, user_id: &str) -> Result<bool, sqlx::Error> {
+    let global: Option<String> =
+        sqlx::query_scalar("SELECT value FROM settings WHERE key = 'scheduler_paused'")
+            .fetch_optional(db)
+            .await?;
+    if global.as_deref().is_some_and(setting_truthy) {
+        return Ok(true);
+    }
+    let user: Option<String> = sqlx::query_scalar(
+        "SELECT value FROM user_settings WHERE user_id = ? AND key = 'scheduler_paused'",
+    )
+    .bind(user_id)
+    .fetch_optional(db)
+    .await?;
+    Ok(user.as_deref().is_some_and(setting_truthy))
+}
+
 pub fn serialize(raw: &HashMap<String, String>) -> Value {
     let always_allow: Vec<String> = raw
         .get("always_allow_commands")
@@ -89,6 +122,10 @@ pub fn serialize(raw: &HashMap<String, String>) -> Value {
             )
         })
         .unwrap_or(true);
+    let deny_commands = deny_commands(raw);
+    let scheduler_paused = raw
+        .get("scheduler_paused")
+        .is_some_and(|value| setting_truthy(value));
     json!({
         "model_provider": raw.get("model_provider").cloned().unwrap_or_else(|| "mock".into()),
         "model": raw.get("model").cloned().unwrap_or_else(|| "mock-1".into()),
@@ -103,5 +140,7 @@ pub fn serialize(raw: &HashMap<String, String>) -> Value {
         "output_cost_per_million": output_cost_per_million,
         "system_prompt": raw.get("system_prompt").cloned().unwrap_or_default(),
         "always_allow_commands": always_allow,
+        "deny_commands": deny_commands,
+        "scheduler_paused": scheduler_paused,
     })
 }

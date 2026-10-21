@@ -234,6 +234,125 @@ async fn settings_roundtrip_and_validation() {
 }
 
 #[tokio::test]
+async fn deny_commands_blocks_matching_shell_calls() {
+    let (_dir, state) = test_state().await;
+    let token = pair(&state).await;
+    let app = routes::app(state.clone());
+
+    let response = app
+        .clone()
+        .oneshot(request(
+            "PUT",
+            "/v1/settings",
+            Some(&token),
+            Some(serde_json::json!({"values": {"deny_commands": "nope"}})),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+
+    let response = app
+        .clone()
+        .oneshot(request(
+            "PUT",
+            "/v1/settings",
+            Some(&token),
+            Some(serde_json::json!({"values": {"deny_commands": ["  "]}})),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+
+    let response = app
+        .clone()
+        .oneshot(request(
+            "PUT",
+            "/v1/settings",
+            Some(&token),
+            Some(serde_json::json!({"values": {"deny_commands": ["*echo secret*", "*rm -rf*"]}})),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        body_json(response).await["deny_commands"][0],
+        "*echo secret*"
+    );
+
+    let response = app
+        .clone()
+        .oneshot(request(
+            "POST",
+            "/v1/conversations",
+            Some(&token),
+            Some(serde_json::json!({})),
+        ))
+        .await
+        .unwrap();
+    let conversation_id = body_json(response).await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let response = app
+        .clone()
+        .oneshot(request(
+            "POST",
+            &format!("/v1/conversations/{conversation_id}/turns"),
+            Some(&token),
+            Some(serde_json::json!({
+                "text": "/shell echo secret",
+                "client_msg_id": "deny-1"
+            })),
+        ))
+        .await
+        .unwrap();
+    assert!(response.status().is_success());
+
+    let content: Option<String> = sqlx::query_scalar(
+        "SELECT content FROM messages WHERE conversation_id = ? AND role = 'tool' ORDER BY seq DESC LIMIT 1",
+    )
+    .bind(&conversation_id)
+    .fetch_optional(&state.db)
+    .await
+    .unwrap();
+    let content = content.expect("expected a tool result message");
+    assert!(content.contains("denylist"), "{content}");
+    assert!(content.contains("*echo secret*"), "{content}");
+
+    // Deny-listed dangerous commands are refused without an approval prompt.
+    let response = app
+        .oneshot(request(
+            "POST",
+            &format!("/v1/conversations/{conversation_id}/turns"),
+            Some(&token),
+            Some(serde_json::json!({
+                "text": "/shell rm -rf /tmp/denied",
+                "client_msg_id": "deny-2"
+            })),
+        ))
+        .await
+        .unwrap();
+    assert!(response.status().is_success());
+
+    let pending: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM approvals a JOIN turns t ON t.id = a.turn_id WHERE t.user_id = ? AND a.status = 'pending'",
+    )
+    .bind("default")
+    .fetch_one(&state.db)
+    .await
+    .unwrap();
+    assert_eq!(pending, 0, "deny-listed commands must not ask for approval");
+    let content: Option<String> = sqlx::query_scalar(
+        "SELECT content FROM messages WHERE conversation_id = ? AND role = 'tool' ORDER BY seq DESC LIMIT 1",
+    )
+    .bind(&conversation_id)
+    .fetch_optional(&state.db)
+    .await
+    .unwrap();
+    assert!(content.unwrap_or_default().contains("denylist"));
+}
+
+#[tokio::test]
 async fn sync_returns_messages_and_cursor() {
     let (_dir, state) = test_state().await;
     let token = pair(&state).await;

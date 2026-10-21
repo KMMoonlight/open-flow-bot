@@ -40,6 +40,8 @@ pub async fn update(
         "output_cost_per_million",
         "system_prompt",
         "always_allow_commands",
+        "deny_commands",
+        "scheduler_paused",
     ];
     for key in body.values.keys() {
         if !allowed.contains(&key.as_str()) {
@@ -219,6 +221,42 @@ pub async fn update(
         normalized.push((
             "always_allow_commands".into(),
             serde_json::to_string(&values).unwrap_or_else(|_| "[]".into()),
+        ));
+    }
+    if let Some(value) = body.values.get("deny_commands") {
+        let commands = value
+            .as_array()
+            .ok_or("deny_commands must be a list of strings")?;
+        if commands.len() > 50 {
+            return Err(ApiError::BadRequest(
+                "deny_commands supports at most 50 patterns".into(),
+            ));
+        }
+        let mut values = vec![];
+        for command in commands {
+            let pattern = command
+                .as_str()
+                .ok_or("deny_commands must be a list of strings")?
+                .trim();
+            if pattern.is_empty() || pattern.chars().count() > 200 {
+                return Err(ApiError::BadRequest(
+                    "deny_commands entries must be 1-200 characters".into(),
+                ));
+            }
+            values.push(pattern.to_string());
+        }
+        normalized.push((
+            "deny_commands".into(),
+            serde_json::to_string(&values).unwrap_or_else(|_| "[]".into()),
+        ));
+    }
+    if let Some(value) = body.values.get("scheduler_paused") {
+        let paused = value
+            .as_bool()
+            .ok_or("scheduler_paused must be a boolean")?;
+        normalized.push((
+            "scheduler_paused".into(),
+            if paused { "true" } else { "false" }.into(),
         ));
     }
 

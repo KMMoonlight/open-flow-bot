@@ -481,6 +481,19 @@ pub async fn trigger(
         }
     };
     if let Some(job_id) = row.job_id.as_deref() {
+        if crate::services::settings::scheduler_paused(&state.db, &row.user_id).await? {
+            record_delivery(
+                &state,
+                &row.id,
+                &row.user_id,
+                "rejected",
+                None,
+                None,
+                Some("scheduler is paused"),
+            )
+            .await;
+            return Err(ApiError::Conflict("scheduler is paused".into()));
+        }
         let input = (!payload.is_null()).then_some(&payload);
         let run = match state
             .scheduler

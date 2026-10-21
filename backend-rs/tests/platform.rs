@@ -206,6 +206,92 @@ async fn metrics_and_heartbeat() {
 }
 
 #[tokio::test]
+async fn paused_scheduler_rejects_webhook_job_runs_but_allows_manual_runs() {
+    let (_dir, state, token) = setup().await;
+    let (status, job) = call(
+        &state,
+        Some(&token),
+        "POST",
+        "/v1/jobs",
+        Some(json!({
+            "name": "paused-hook",
+            "schedule": "every 1h",
+            "prompt": "/echo paused-ok"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let job_id = job["id"].as_str().unwrap();
+
+    let (status, hook) = call(
+        &state,
+        Some(&token),
+        "POST",
+        "/v1/webhooks",
+        Some(json!({"name": "paused-hook", "job_id": job_id})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let hook_id = hook["id"].as_str().unwrap().to_string();
+    let secret = hook["secret"].as_str().unwrap().to_string();
+
+    let (status, settings) = call(
+        &state,
+        Some(&token),
+        "PUT",
+        "/v1/settings",
+        Some(json!({"values": {"scheduler_paused": true}})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(settings["scheduler_paused"], true);
+
+    let (status, _) = call(
+        &state,
+        None,
+        "POST",
+        &format!("/v1/hooks/{secret}"),
+        Some(json!({"text": "go"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    let (status, deliveries) = call(
+        &state,
+        Some(&token),
+        "GET",
+        &format!("/v1/webhooks/{hook_id}/deliveries"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        deliveries["deliveries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|delivery| delivery["status"] == "rejected"
+                && delivery["error"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains("scheduler is paused")),
+        "expected a rejected delivery: {deliveries}"
+    );
+
+    // Manual runs are explicit user actions and stay available while paused.
+    let (status, run) = call(
+        &state,
+        Some(&token),
+        "POST",
+        &format!("/v1/jobs/{job_id}/run"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(run["status"], "completed");
+}
+
+#[tokio::test]
 async fn webhook_signature_is_required_when_enabled() {
     use hmac::{Hmac, Mac};
     use sha2::Sha256;

@@ -98,6 +98,57 @@ pub fn hardline_violation(tool_name: &str, arguments: &Value) -> Option<String> 
         .map(|pattern| pattern.reason.to_string())
 }
 
+/// User-configured glob denylist (Hermes-style). Matching commands are
+/// refused before any approval check, so disabling approvals or allowing a
+/// command once cannot bypass them. Supports `*` and `?` wildcards.
+pub fn deny_list_violation(
+    tool_name: &str,
+    arguments: &Value,
+    patterns: &[String],
+) -> Option<String> {
+    let is_command = tool_name == "shell"
+        || (tool_name == "process"
+            && arguments.get("action").and_then(Value::as_str) == Some("start"));
+    if !is_command {
+        return None;
+    }
+    let command = arguments.get("command").and_then(Value::as_str)?;
+    patterns
+        .iter()
+        .find(|pattern| glob_matches(pattern, command))
+        .map(|pattern| format!("command matches deny pattern '{pattern}'"))
+}
+
+/// Classic wildcard match: `*` matches any run of characters, `?` matches
+/// exactly one. Linear scan with backtracking to the last `*`.
+fn glob_matches(pattern: &str, text: &str) -> bool {
+    let pattern: Vec<char> = pattern.chars().collect();
+    let text: Vec<char> = text.chars().collect();
+    let (mut pi, mut ti) = (0usize, 0usize);
+    let mut star: Option<usize> = None;
+    let mut mark = 0usize;
+    while ti < text.len() {
+        if pi < pattern.len() && (pattern[pi] == '?' || pattern[pi] == text[ti]) {
+            pi += 1;
+            ti += 1;
+        } else if pi < pattern.len() && pattern[pi] == '*' {
+            star = Some(pi);
+            mark = ti;
+            pi += 1;
+        } else if let Some(star_index) = star {
+            pi = star_index + 1;
+            mark += 1;
+            ti = mark;
+        } else {
+            return false;
+        }
+    }
+    while pi < pattern.len() && pattern[pi] == '*' {
+        pi += 1;
+    }
+    pi == pattern.len()
+}
+
 pub fn approval_allow_key(tool_name: &str, arguments: &Value) -> Option<String> {
     match tool_name {
         "shell" => arguments
@@ -473,5 +524,35 @@ mod hardline_tests {
                 "unexpected hardline block for {command}"
             );
         }
+    }
+
+    #[test]
+    fn deny_list_matches_globs_for_commands_only() {
+        let patterns = vec!["*echo secret*".to_string(), "curl ?ttp://*".to_string()];
+        assert!(
+            deny_list_violation("shell", &json!({"command": "echo secret value"}), &patterns)
+                .is_some()
+        );
+        assert!(
+            deny_list_violation(
+                "process",
+                &json!({"action": "start", "command": "curl http://example.com"}),
+                &patterns
+            )
+            .is_some()
+        );
+        assert!(
+            deny_list_violation(
+                "process",
+                &json!({"action": "status", "id": "p"}),
+                &patterns
+            )
+            .is_none()
+        );
+        assert!(
+            deny_list_violation("web_search", &json!({"query": "echo secret"}), &patterns)
+                .is_none()
+        );
+        assert!(deny_list_violation("shell", &json!({"command": "ls -la"}), &patterns).is_none());
     }
 }
