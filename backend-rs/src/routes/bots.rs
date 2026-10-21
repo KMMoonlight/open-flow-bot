@@ -212,7 +212,10 @@ fn validate_tool_list(value: &Value, key: &str) -> Result<(), ApiError> {
     Ok(())
 }
 
-fn validate_bot_settings(value: &Value) -> Result<(), ApiError> {
+fn validate_bot_settings(
+    value: &Value,
+    providers: &crate::agent::providers::ProviderRouter,
+) -> Result<(), ApiError> {
     let object = value
         .as_object()
         .ok_or_else(|| ApiError::BadRequest("settings must be a JSON object".into()))?;
@@ -222,13 +225,12 @@ fn validate_bot_settings(value: &Value) -> Result<(), ApiError> {
         }
         match key.as_str() {
             "model_provider" => {
-                if !matches!(
-                    value.as_str(),
-                    Some("mock" | "openai" | "openai_responses" | "anthropic")
-                ) {
-                    return Err(ApiError::BadRequest(
-                        "model_provider must be mock, openai, openai_responses or anthropic".into(),
-                    ));
+                let name = value.as_str().unwrap_or_default();
+                if !providers.is_available(name) {
+                    return Err(ApiError::BadRequest(format!(
+                        "model_provider must be one of: {}",
+                        providers.names().join(", ")
+                    )));
                 }
             }
             "model" => {
@@ -336,28 +338,7 @@ pub async fn update_settings(
     users::bot_for_user(&state.db, &bot_id, &device.user_id)
         .await?
         .ok_or_else(|| ApiError::NotFound("bot not found".into()))?;
-    validate_bot_settings(&body)?;
-    if body.get("model_provider").and_then(Value::as_str) == Some("openai")
-        && state.config.openai_api_key.is_none()
-    {
-        return Err(ApiError::BadRequest(
-            "OPENAI_API_KEY is not configured on the server".into(),
-        ));
-    }
-    if body.get("model_provider").and_then(Value::as_str) == Some("openai_responses")
-        && state.config.openai_responses_api_key.is_none()
-    {
-        return Err(ApiError::BadRequest(
-            "OPENAI_RESPONSES_API_KEY (or OPENAI_API_KEY) is not configured on the server".into(),
-        ));
-    }
-    if body.get("model_provider").and_then(Value::as_str) == Some("anthropic")
-        && state.config.anthropic_api_key.is_none()
-    {
-        return Err(ApiError::BadRequest(
-            "ANTHROPIC_API_KEY is not configured on the server".into(),
-        ));
-    }
+    validate_bot_settings(&body, &state.runtime.providers)?;
     let serialized = serde_json::to_string(&body)
         .map_err(|error| ApiError::BadRequest(format!("invalid settings: {error}")))?;
     sqlx::query("UPDATE bots SET settings_json = ?, updated_at = ? WHERE id = ? AND user_id = ?")

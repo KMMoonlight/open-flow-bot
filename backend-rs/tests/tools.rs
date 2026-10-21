@@ -130,6 +130,7 @@ async fn browser_tool_uses_conversation_session() {
         turn_id: "turn-1".into(),
         user_id: "default".into(),
         bot_id: "default".into(),
+        workspace_subdir: None,
     };
     let opened: Value = serde_json::from_str(
         &registry
@@ -331,6 +332,7 @@ async fn todo_tool_manages_conversation_tasks() {
         turn_id: "t1".into(),
         user_id: "u1".into(),
         bot_id: "b1".into(),
+        workspace_subdir: None,
     };
 
     let added: Value = serde_json::from_str(
@@ -457,6 +459,7 @@ async fn send_file_registers_and_attaches_artifact() {
         turn_id: "t1".into(),
         user_id: "u1".into(),
         bot_id: "b1".into(),
+        workspace_subdir: None,
     };
     let result: Value = serde_json::from_str(
         &registry
@@ -512,6 +515,7 @@ async fn cronjob_tool_manages_scoped_jobs() {
         turn_id: "cron-turn".into(),
         user_id: "default".into(),
         bot_id: "default".into(),
+        workspace_subdir: None,
     };
 
     let created: Value = serde_json::from_str(
@@ -658,6 +662,7 @@ async fn goal_tool_manages_conversation_goals() {
         turn_id: "t1".into(),
         user_id: "u1".into(),
         bot_id: "b1".into(),
+        workspace_subdir: None,
     };
 
     let created: Value = serde_json::from_str(

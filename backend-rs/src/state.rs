@@ -15,6 +15,7 @@ use crate::services::mcp::McpHub;
 use crate::services::memories::MemoryService;
 use crate::services::memory::MemoryStore;
 use crate::services::otel::OtelExporter;
+use crate::services::provider_oauth;
 use crate::services::rate_limit::RateLimiter;
 use crate::services::scheduler::Scheduler;
 use crate::services::secrets::SecretStore;
@@ -46,14 +47,18 @@ pub async fn build_state(config: Config) -> Result<AppState> {
         tracing::warn!(recovered, "marked unfinished turns as interrupted");
     }
     let bus = EventBus::new();
-    let providers = ProviderRouter::new(&config);
-    let executor = ExecutorClient::new(&config);
-    let memory = MemoryStore::new(config.memory_path(), None);
     let secrets = SecretStore::new(
         db.clone(),
         config.secrets_key.as_deref(),
         config.secrets_key_previous.as_deref(),
     );
+    let providers = ProviderRouter::new(&config);
+    let registered = provider_oauth::register_providers(&providers, &db, &config, &secrets).await;
+    if registered > 0 {
+        tracing::info!(count = registered, "registered OAuth provider profiles");
+    }
+    let executor = ExecutorClient::new(&config);
+    let memory = MemoryStore::new(config.memory_path(), None);
     let otel = OtelExporter::new(&config);
     if config.secrets_key.is_some() && !secrets.enabled() {
         tracing::warn!("SECRETS_KEY is invalid; secret vault is disabled");

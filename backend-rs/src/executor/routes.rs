@@ -12,6 +12,7 @@ use crate::error::{ApiError, ApiResult};
 use super::guard::{GuardError, resolve_path};
 use super::runner::run_command;
 use super::snapshots;
+use super::worktrees;
 use super::{ExecutorConfig, ExecutorState};
 
 pub fn app(state: ExecutorState) -> Router {
@@ -37,6 +38,7 @@ pub fn app(state: ExecutorState) -> Router {
         .route("/snapshots/{snapshot_id}/restore", post(snapshot_restore))
         .route("/snapshots/prune", post(snapshot_prune))
         .route("/snapshots/purge", post(snapshot_purge))
+        .route("/worktree", post(worktree))
         .route("/mcp/action", post(mcp_action))
         .route("/browser/action", post(browser_action))
         .with_state(state)
@@ -82,6 +84,15 @@ struct ExecRequest {
     cwd: Option<String>,
     #[serde(default = "default_timeout")]
     timeout: u64,
+    /// Optional stdin for hook scripts. Bounded so a hook cannot feed the
+    /// executor an unbounded payload.
+    #[serde(default)]
+    stdin: Option<String>,
+    /// Take an automatic snapshot before risky commands. Lifecycle hooks opt
+    /// out so a hook that runs on every tool call does not create a snapshot
+    /// each time.
+    #[serde(default = "default_true")]
+    snapshot: bool,
 }
 
 fn default_timeout() -> u64 {
@@ -108,10 +119,17 @@ async fn exec(
     if !cwd.is_dir() {
         return Err(ApiError::BadRequest("cwd is not a directory".into()));
     }
-    if snapshots::is_risky_shell(&body.command) {
+    if body.snapshot && snapshots::is_risky_shell(&body.command) {
         snapshots::auto_snapshot(&state.config, &body.scope, "before risky shell")
             .await
             .map_err(ApiError::internal)?;
+    }
+    if body
+        .stdin
+        .as_ref()
+        .is_some_and(|value| value.len() > 65_536)
+    {
+        return Err(ApiError::BadRequest("stdin is larger than 64KB".into()));
     }
     let timeout_secs = body.timeout.clamp(1, 300);
     let result = run_command(
@@ -120,6 +138,7 @@ async fn exec(
         &body.command,
         &cwd,
         timeout_secs,
+        body.stdin.as_deref(),
     )
     .await
     .map_err(ApiError::internal)?;
@@ -506,6 +525,60 @@ async fn snapshot_prune(
         .await
         .map_err(|error| ApiError::BadRequest(format!("{error}")))?;
     Ok(Json(value))
+}
+
+#[derive(Deserialize)]
+struct WorktreeRequest {
+    #[serde(default = "default_scope")]
+    scope: String,
+    action: String,
+    name: String,
+    #[serde(default)]
+    base: Option<String>,
+}
+
+async fn worktree(
+    State(state): State<ExecutorState>,
+    headers: HeaderMap,
+    Json(body): Json<WorktreeRequest>,
+) -> ApiResult<Json<Value>> {
+    check_token(&headers, &state)?;
+    let map = |error: anyhow::Error| ApiError::BadRequest(error.to_string());
+    match body.action.as_str() {
+        "create" => {
+            let info = worktrees::create(&state.config, &body.scope, &body.name)
+                .await
+                .map_err(map)?;
+            Ok(Json(json!({
+                "created": true,
+                "path": info.path,
+                "branch": info.branch,
+                "base": info.base,
+            })))
+        }
+        "status" => {
+            let status =
+                worktrees::status(&state.config, &body.scope, &body.name, body.base.as_deref())
+                    .await
+                    .map_err(map)?;
+            Ok(Json(json!({
+                "exists": true,
+                "path": status.path,
+                "branch": status.branch,
+                "commits": status.commits,
+                "dirty": status.dirty,
+            })))
+        }
+        "remove" => {
+            let removed = worktrees::remove(&state.config, &body.scope, &body.name)
+                .await
+                .map_err(map)?;
+            Ok(Json(json!({"removed": removed})))
+        }
+        other => Err(ApiError::BadRequest(format!(
+            "unknown worktree action: {other}"
+        ))),
+    }
 }
 
 #[derive(Deserialize)]

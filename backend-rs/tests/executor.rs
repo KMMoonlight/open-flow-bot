@@ -911,3 +911,170 @@ async fn read_image_returns_base64_and_rejects_non_images() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
+
+fn git(dir: &std::path::Path, args: &[&str]) {
+    let status = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .status()
+        .unwrap();
+    assert!(status.success(), "git {args:?}");
+}
+
+fn git_repo(dir: &std::path::Path) {
+    std::fs::create_dir_all(dir).unwrap();
+    git(dir, &["init", "-q"]);
+    std::fs::write(dir.join("README.md"), "hello\n").unwrap();
+    git(dir, &["add", "."]);
+    git(
+        dir,
+        &[
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@localhost",
+            "commit",
+            "-q",
+            "-m",
+            "init",
+        ],
+    );
+}
+
+#[tokio::test]
+async fn worktree_route_creates_status_and_removes() {
+    let (workspace, _files, _snapshots, state) = state();
+    let user = workspace.path().join("alice");
+    git_repo(&user);
+    let app = routes::app(state);
+
+    let response = app
+        .clone()
+        .oneshot(request(
+            "/worktree",
+            Some("test-token"),
+            serde_json::json!({"scope": "alice", "action": "create", "name": "subagent-abc"}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let created = json(response).await;
+    assert_eq!(created["path"], ".worktrees/subagent-abc");
+    assert_eq!(created["branch"], "wency-subagent/subagent-abc");
+    assert!(created["base"].as_str().unwrap().len() >= 40);
+    let worktree = user.join(".worktrees/subagent-abc");
+    assert!(worktree.join("README.md").exists());
+
+    std::fs::write(worktree.join("work.txt"), "dirty\n").unwrap();
+    let response = app
+        .clone()
+        .oneshot(request(
+            "/worktree",
+            Some("test-token"),
+            serde_json::json!({
+                "scope": "alice",
+                "action": "status",
+                "name": "subagent-abc",
+                "base": created["base"],
+            }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let status = json(response).await;
+    assert_eq!(status["commits"], 0);
+    assert_eq!(status["dirty"], true);
+
+    git(&worktree, &["add", "."]);
+    git(
+        &worktree,
+        &[
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@localhost",
+            "commit",
+            "-q",
+            "-m",
+            "child work",
+        ],
+    );
+    let response = app
+        .clone()
+        .oneshot(request(
+            "/worktree",
+            Some("test-token"),
+            serde_json::json!({
+                "scope": "alice",
+                "action": "status",
+                "name": "subagent-abc",
+                "base": created["base"],
+            }),
+        ))
+        .await
+        .unwrap();
+    let status = json(response).await;
+    assert_eq!(status["commits"], 1);
+    assert_eq!(status["dirty"], false);
+
+    let response = app
+        .clone()
+        .oneshot(request(
+            "/worktree",
+            Some("test-token"),
+            serde_json::json!({"scope": "alice", "action": "remove", "name": "subagent-abc"}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(json(response).await["removed"], true);
+    assert!(!worktree.exists());
+
+    let response = app
+        .oneshot(request(
+            "/worktree",
+            Some("test-token"),
+            serde_json::json!({"scope": "bob", "action": "create", "name": "subagent-x"}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+}
+
+#[test]
+fn worktree_scope_isolates_workspace_but_shares_uploads() {
+    let workspace = TempDir::new().unwrap();
+    let files = TempDir::new().unwrap();
+    let snapshots = TempDir::new().unwrap();
+    let config = ExecutorConfig {
+        workspace_dir: std::fs::canonicalize(workspace.path()).unwrap(),
+        files_dir: std::fs::canonicalize(files.path()).unwrap(),
+        token: "t".into(),
+        max_output_bytes: 1000,
+        browser_url: None,
+        browser_token: String::new(),
+        browser_timeout_seconds: 5,
+        snapshots_enabled: false,
+        snapshots_dir: std::fs::canonicalize(snapshots.path()).unwrap(),
+        egress_proxy_url: None,
+        sandbox_mode: personal_agent_backend::executor::SandboxMode::None,
+        sandbox_network: true,
+        bwrap_bin: "bwrap".into(),
+    };
+    let scope = "alice/.worktrees/subagent-abc";
+    assert_eq!(
+        config.workspace_for(scope),
+        config.workspace_dir.join("alice/.worktrees/subagent-abc")
+    );
+    assert_eq!(config.files_for(scope), config.files_dir.join("alice"));
+    assert_eq!(
+        config.snapshots_for(scope),
+        config.snapshots_dir.join("alice/.worktrees/subagent-abc")
+    );
+    // Traversal components are dropped rather than escaping the root.
+    assert_eq!(
+        config.workspace_for("alice/../../etc"),
+        config.workspace_dir.join("alice/etc")
+    );
+}

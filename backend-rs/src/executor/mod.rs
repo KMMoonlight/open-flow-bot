@@ -6,6 +6,7 @@ pub mod routes;
 pub mod runner;
 pub mod search;
 pub mod snapshots;
+pub mod worktrees;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -48,8 +49,10 @@ impl ExecutorConfig {
         self.workspace_dir.join(safe_scope(scope))
     }
 
+    /// Uploads belong to the user, not to a subagent worktree, so only the
+    /// first scope component is used here.
     pub fn files_for(&self, scope: &str) -> PathBuf {
-        self.files_dir.join(safe_scope(scope))
+        self.files_dir.join(scope_root(scope))
     }
 
     pub fn snapshots_for(&self, scope: &str) -> PathBuf {
@@ -124,16 +127,40 @@ fn env_bool_default(key: &str, default: bool) -> bool {
     }
 }
 
-fn safe_scope(value: &str) -> String {
-    let cleaned: String = value
-        .chars()
-        .filter(|value| value.is_ascii_alphanumeric() || *value == '_' || *value == '-')
-        .collect();
-    if cleaned.is_empty() {
-        "default".into()
-    } else {
-        cleaned
+/// A scope is a `/`-separated relative path below the executor roots. The
+/// first component is the user; a subagent worktree appends
+/// `.worktrees/<name>`, so its workspace and snapshots resolve inside that
+/// worktree while uploads stay at the user level. Each component is reduced to
+/// a safe character set, `.`/`..` are dropped, and nesting is capped.
+fn scope_components(value: &str) -> Vec<String> {
+    let mut components = Vec::new();
+    for part in value.split('/') {
+        let cleaned: String = part
+            .chars()
+            .filter(|value| {
+                value.is_ascii_alphanumeric() || *value == '_' || *value == '-' || *value == '.'
+            })
+            .collect();
+        if cleaned.is_empty() || cleaned == "." || cleaned == ".." {
+            continue;
+        }
+        components.push(cleaned);
+        if components.len() >= 4 {
+            break;
+        }
     }
+    if components.is_empty() {
+        components.push("default".into());
+    }
+    components
+}
+
+fn safe_scope(value: &str) -> String {
+    scope_components(value).join("/")
+}
+
+fn scope_root(value: &str) -> String {
+    scope_components(value).remove(0)
 }
 
 fn bwrap_works(bin: &str) -> bool {

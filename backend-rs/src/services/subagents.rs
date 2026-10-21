@@ -7,7 +7,7 @@ use tokio::sync::Mutex;
 
 use crate::agent::runtime::{AgentRuntime, TurnRow};
 use crate::db::now_iso;
-use crate::services::{json_schema, notifications, push};
+use crate::services::{hooks, json_schema, notifications, push};
 
 #[derive(Debug, Error)]
 pub enum SubagentError {
@@ -29,6 +29,8 @@ pub struct SubagentResult {
     pub output_json: Option<Value>,
     /// Why structured output failed validation, when applicable.
     pub error: Option<String>,
+    /// Git worktree metadata when the run was isolated.
+    pub worktree: Option<Value>,
 }
 
 impl SubagentResult {
@@ -40,6 +42,26 @@ impl SubagentResult {
             "output": self.output,
             "output_json": self.output_json,
             "error": self.error,
+            "worktree": self.worktree,
+        })
+    }
+}
+
+#[derive(Clone, Debug)]
+struct WorktreeRef {
+    name: String,
+    path: String,
+    branch: String,
+    base: String,
+}
+
+impl WorktreeRef {
+    fn to_json(&self) -> Value {
+        json!({
+            "path": self.path,
+            "branch": self.branch,
+            "commits": 0,
+            "dirty": false,
         })
     }
 }
@@ -159,9 +181,12 @@ struct CreatedRun {
     child_conversation_id: String,
     child_turn_id: String,
     parent_turn_id: Option<String>,
+    parent_conversation_id: Option<String>,
     user_id: String,
     bot_id: String,
+    goal: String,
     output_schema: Option<Value>,
+    worktree: Option<WorktreeRef>,
 }
 
 /// Run a subagent and wait for its final answer. Used by the synchronous API
@@ -216,6 +241,7 @@ pub async fn start_background_subagent(
     .await?;
     let run_id = created.run_id.clone();
     let child_id = created.child_conversation_id.clone();
+    let worktree = created.worktree.as_ref().map(WorktreeRef::to_json);
     spawn_drive(runtime.clone(), db.clone(), created);
     Ok(SubagentResult {
         id: run_id,
@@ -224,6 +250,7 @@ pub async fn start_background_subagent(
         output: String::new(),
         output_json: None,
         error: None,
+        worktree,
     })
 }
 
@@ -361,6 +388,11 @@ async fn create_run(
     .execute(db)
     .await?;
     drop(create_guard);
+    let worktree = if runtime.config.subagent_worktree_isolation && depth == 0 {
+        create_worktree(runtime, db, &run_id, &turn_id, user_id).await
+    } else {
+        None
+    };
     let child_goal = match &output_schema {
         Some(schema) => format!(
             "{goal}\n\n## Required output\nReturn only a single JSON value that matches this JSON Schema. \
@@ -378,9 +410,84 @@ async fn create_run(
         child_conversation_id: child_id,
         child_turn_id: turn_id,
         parent_turn_id: parent_turn_id.map(str::to_string),
+        parent_conversation_id: parent_conversation_id.map(str::to_string),
         user_id: user_id.to_string(),
         bot_id: bot_id.to_string(),
+        goal: goal.to_string(),
         output_schema,
+        worktree,
+    })
+}
+
+/// Create a git worktree for a top-level subagent and point its child turn at
+/// it. Any failure (not a git repository, missing git, executor down) is a
+/// soft fallback to the shared workspace, matching Hermes' behavior.
+async fn create_worktree(
+    runtime: &Arc<AgentRuntime>,
+    db: &SqlitePool,
+    run_id: &str,
+    turn_id: &str,
+    user_id: &str,
+) -> Option<WorktreeRef> {
+    let name = format!("subagent-{run_id}");
+    let value = match runtime
+        .registry
+        .executor()
+        .worktree_create(user_id, &name)
+        .await
+    {
+        Ok(value) => value,
+        Err(error) => {
+            tracing::info!(%error, "subagent worktree unavailable; using shared workspace");
+            return None;
+        }
+    };
+    let path = value
+        .get("path")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let branch = value
+        .get("branch")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let base = value
+        .get("base")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    if path.is_empty() || branch.is_empty() || base.is_empty() {
+        return None;
+    }
+    let turn_update = sqlx::query("UPDATE turns SET workspace_subdir = ? WHERE id = ?")
+        .bind(&path)
+        .bind(turn_id)
+        .execute(db)
+        .await;
+    let run_update = sqlx::query(
+        "UPDATE subagent_runs SET worktree_path = ?, worktree_branch = ?, worktree_base = ? WHERE id = ?",
+    )
+    .bind(&path)
+    .bind(&branch)
+    .bind(&base)
+    .bind(run_id)
+    .execute(db)
+    .await;
+    if let Err(error) = turn_update.and(run_update) {
+        tracing::warn!(%error, "failed to persist subagent worktree; using shared workspace");
+        let _ = runtime
+            .registry
+            .executor()
+            .worktree_remove(user_id, &name)
+            .await;
+        return None;
+    }
+    Some(WorktreeRef {
+        name,
+        path,
+        branch,
+        base,
     })
 }
 
@@ -396,10 +503,34 @@ async fn drive_created(
         child_conversation_id: child_id,
         child_turn_id: turn_id,
         parent_turn_id,
+        parent_conversation_id,
         user_id,
         bot_id,
+        goal,
         output_schema,
+        worktree,
     } = created;
+    let started = std::time::Instant::now();
+    let scope = worktree
+        .as_ref()
+        .map(|worktree| format!("{user_id}/{}", worktree.path))
+        .unwrap_or_else(|| user_id.clone());
+    hooks::emit(
+        db.clone(),
+        runtime.config.clone(),
+        runtime.registry.executor().clone(),
+        user_id.clone(),
+        Some(bot_id.clone()),
+        scope.clone(),
+        "subagent_start",
+        json!({
+            "parent_session_id": parent_conversation_id,
+            "parent_turn_id": parent_turn_id,
+            "child_session_id": child_id,
+            "child_subagent_id": run_id,
+            "child_goal": goal,
+        }),
+    );
     let run_result = Box::pin(runtime.run_turn(&turn_id)).await;
     let mut final_turn: TurnRow = sqlx::query_as("SELECT * FROM turns WHERE id = ?")
         .bind(&turn_id)
@@ -496,14 +627,37 @@ async fn drive_created(
             }
         }
     }
+    let worktree_json = match &worktree {
+        Some(worktree) => Some(
+            match runtime
+                .registry
+                .executor()
+                .worktree_status(&user_id, &worktree.name, Some(&worktree.base))
+                .await
+            {
+                Ok(value) => json!({
+                    "path": value.get("path").cloned().unwrap_or_else(|| json!(worktree.path)),
+                    "branch": value.get("branch").cloned().unwrap_or_else(|| json!(worktree.branch)),
+                    "commits": value.get("commits").cloned().unwrap_or_else(|| json!(0)),
+                    "dirty": value.get("dirty").cloned().unwrap_or_else(|| json!(false)),
+                }),
+                Err(error) => {
+                    tracing::warn!(%error, "failed to read subagent worktree status");
+                    worktree.to_json()
+                }
+            },
+        ),
+        None => None,
+    };
     sqlx::query(
-        "UPDATE subagent_runs SET status = ?, result = ?, result_json = ?, error = ?, finished_at = ? WHERE id = ?",
+        "UPDATE subagent_runs SET status = ?, result = ?, result_json = ?, error = ?, finished_at = ?, worktree_json = ? WHERE id = ?",
     )
     .bind(&status)
     .bind(&output)
     .bind(output_json.as_ref().map(|value| value.to_string()))
     .bind(&validation_error)
     .bind(now_iso())
+    .bind(worktree_json.as_ref().map(|value| value.to_string()))
     .bind(&run_id)
     .execute(db)
     .await?;
@@ -521,6 +675,25 @@ async fn drive_created(
         )
         .await;
     }
+    hooks::emit(
+        db.clone(),
+        runtime.config.clone(),
+        runtime.registry.executor().clone(),
+        user_id.clone(),
+        Some(bot_id.clone()),
+        scope,
+        "subagent_stop",
+        json!({
+            "parent_session_id": parent_conversation_id,
+            "parent_turn_id": parent_turn_id,
+            "child_session_id": child_id,
+            "child_subagent_id": run_id,
+            "child_goal": goal,
+            "child_summary": output.chars().take(2_000).collect::<String>(),
+            "child_status": status,
+            "duration_ms": started.elapsed().as_millis() as i64,
+        }),
+    );
     Ok(SubagentResult {
         id: run_id,
         child_conversation_id: child_id,
@@ -528,6 +701,7 @@ async fn drive_created(
         output,
         output_json,
         error: validation_error,
+        worktree: worktree_json,
     })
 }
 
@@ -603,8 +777,9 @@ pub async fn run_status(
         Option<String>,
         Option<String>,
         Option<String>,
+        Option<String>,
     );
-    let select = "SELECT id, child_conversation_id, goal, status, created_at, result, finished_at, result_json, error FROM subagent_runs";
+    let select = "SELECT id, child_conversation_id, goal, status, created_at, result, finished_at, result_json, error, worktree_json FROM subagent_runs";
     let rows: Vec<Row> = if let Some(run_id) = run_id {
         sqlx::query_as(&format!(
             "{select} WHERE id = ? AND user_id = ? AND bot_id = ? LIMIT 1"
@@ -636,6 +811,7 @@ pub async fn run_status(
                 finished_at,
                 result_json,
                 error,
+                worktree_json,
             )| {
                 json!({
                     "id": id,
@@ -644,6 +820,7 @@ pub async fn run_status(
                     "status": status,
                     "result": result,
                     "result_json": result_json.and_then(|value| serde_json::from_str::<Value>(&value).ok()),
+                    "worktree": worktree_json.and_then(|value| serde_json::from_str::<Value>(&value).ok()),
                     "error": error,
                     "created_at": created_at,
                     "finished_at": finished_at,
@@ -710,8 +887,9 @@ pub async fn cancel_run(
         Option<String>,
         Option<String>,
         Option<String>,
+        Option<String>,
     )> = sqlx::query_as(
-        "SELECT id, child_conversation_id, goal, result, status, finished_at, result_json, error FROM subagent_runs WHERE id = ? AND user_id = ?",
+        "SELECT id, child_conversation_id, goal, result, status, finished_at, result_json, error, worktree_json FROM subagent_runs WHERE id = ? AND user_id = ?",
     )
     .bind(&id)
     .bind(user_id)
@@ -727,6 +905,7 @@ pub async fn cancel_run(
             finished_at,
             result_json,
             error,
+            worktree_json,
         )| {
             json!({
                 "id": id,
@@ -734,6 +913,7 @@ pub async fn cancel_run(
                 "goal": goal,
                 "result": result,
                 "result_json": result_json.and_then(|value| serde_json::from_str::<Value>(&value).ok()),
+                "worktree": worktree_json.and_then(|value| serde_json::from_str::<Value>(&value).ok()),
                 "error": error,
                 "status": status,
                 "finished_at": finished_at,

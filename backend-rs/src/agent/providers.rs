@@ -279,103 +279,144 @@ async fn send_text(tx: &mpsc::Sender<ProviderEvent>, text: &str) {
 }
 
 pub struct ProviderRouter {
-    mock: Arc<dyn Provider>,
-    openai: Option<Arc<dyn Provider>>,
-    openai_responses: Option<Arc<dyn Provider>>,
-    anthropic: Option<Arc<dyn Provider>>,
+    providers: std::sync::RwLock<std::collections::HashMap<String, Arc<dyn Provider>>>,
+    models: std::sync::RwLock<std::collections::HashMap<String, String>>,
     fallbacks: Vec<String>,
 }
 
 impl ProviderRouter {
     pub fn new(config: &crate::config::Config) -> Arc<Self> {
-        let openai = {
-            let keys = config.openai_keys();
-            (!keys.is_empty()).then(|| {
+        let router = Self {
+            providers: std::sync::RwLock::new(std::collections::HashMap::new()),
+            models: std::sync::RwLock::new(std::collections::HashMap::new()),
+            fallbacks: fallback_names(config),
+        };
+        router.register("mock", Arc::new(MockProvider), Some("mock-1".into()));
+        let openai_keys = config.openai_keys();
+        if !openai_keys.is_empty() {
+            router.register(
+                "openai",
                 Arc::new(super::openai::OpenAIProvider::with_keys(
-                    keys,
+                    openai_keys,
                     config.openai_base_url.clone(),
                     std::time::Duration::from_secs(120),
                     config.openai_stream_usage,
-                )) as Arc<dyn Provider>
-            })
-        };
-        let openai_responses = {
-            let keys = config.openai_responses_keys();
-            (!keys.is_empty()).then(|| {
+                )),
+                Some(config.openai_model.clone()),
+            );
+        }
+        let responses_keys = config.openai_responses_keys();
+        if !responses_keys.is_empty() {
+            router.register(
+                "openai_responses",
                 Arc::new(super::responses::OpenAIResponsesProvider::with_keys(
-                    keys,
+                    responses_keys,
                     config.openai_responses_base_url.clone(),
                     std::time::Duration::from_secs(120),
-                )) as Arc<dyn Provider>
-            })
-        };
-        let anthropic = {
-            let keys = config.anthropic_keys();
-            (!keys.is_empty()).then(|| {
+                )),
+                Some(config.openai_responses_model.clone()),
+            );
+        }
+        let anthropic_keys = config.anthropic_keys();
+        if !anthropic_keys.is_empty() {
+            router.register(
+                "anthropic",
                 Arc::new(
                     super::anthropic::AnthropicProvider::with_keys(
-                        keys,
+                        anthropic_keys,
                         config.anthropic_base_url.clone(),
                         std::time::Duration::from_secs(120),
                         config.anthropic_max_tokens,
                     )
                     .with_thinking_budget(config.anthropic_thinking_budget_tokens),
-                ) as Arc<dyn Provider>
-            })
-        };
-        let mut fallbacks = vec![];
-        if let Some(raw) = &config.model_fallback {
-            for name in raw.split(',') {
-                let name = name.trim();
-                if !name.is_empty() && !fallbacks.iter().any(|item: &String| item == name) {
-                    fallbacks.push(name.to_string());
-                }
+                ),
+                Some(config.anthropic_model.clone()),
+            );
+        }
+        Arc::new(router)
+    }
+
+    /// Add or replace a provider at runtime. OAuth subscription profiles use
+    /// this to register themselves after the static environment providers.
+    pub fn register(&self, name: &str, provider: Arc<dyn Provider>, default_model: Option<String>) {
+        self.providers
+            .write()
+            .unwrap_or_else(|error| error.into_inner())
+            .insert(name.to_string(), provider);
+        let mut models = self
+            .models
+            .write()
+            .unwrap_or_else(|error| error.into_inner());
+        match default_model {
+            Some(model) if !model.trim().is_empty() => {
+                models.insert(name.to_string(), model);
+            }
+            _ => {
+                models.remove(name);
             }
         }
-        Arc::new(Self {
-            mock: Arc::new(MockProvider),
-            openai,
-            openai_responses,
-            anthropic,
-            fallbacks,
-        })
     }
 
     /// Whether this provider has the credentials/configuration it needs.
     /// `get` still falls back to mock for compatibility, but the runtime must
     /// not silently answer with mock text when a real provider was requested.
     pub fn is_available(&self, name: &str) -> bool {
-        match name {
-            "openai" => self.openai.is_some(),
-            "openai_responses" => self.openai_responses.is_some(),
-            "anthropic" => self.anthropic.is_some(),
-            "mock" => true,
-            _ => false,
-        }
+        self.providers
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .contains_key(name)
     }
 
     pub fn get(&self, name: &str) -> Arc<dyn Provider> {
-        if name == "openai" {
-            if let Some(provider) = &self.openai {
-                return provider.clone();
-            }
-        }
-        if name == "openai_responses" {
-            if let Some(provider) = &self.openai_responses {
-                return provider.clone();
-            }
-        }
-        if name == "anthropic" {
-            if let Some(provider) = &self.anthropic {
-                return provider.clone();
-            }
-        }
-        self.mock.clone()
+        let providers = self
+            .providers
+            .read()
+            .unwrap_or_else(|error| error.into_inner());
+        providers
+            .get(name)
+            .or_else(|| providers.get("mock"))
+            .cloned()
+            .expect("mock provider is always registered")
+    }
+
+    /// Registered provider names, sorted for stable API error messages.
+    pub fn names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .providers
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .keys()
+            .cloned()
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// Model used when the user did not choose one for this provider.
+    pub fn default_model(&self, name: &str) -> Option<String> {
+        self.models
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .get(name)
+            .cloned()
     }
 
     pub fn fallback_names(&self) -> &[String] {
         &self.fallbacks
     }
+}
+
+fn fallback_names(config: &crate::config::Config) -> Vec<String> {
+    let mut fallbacks = vec![];
+    if let Some(raw) = &config.model_fallback {
+        for name in raw.split(',') {
+            let name = name.trim();
+            if !name.is_empty() && !fallbacks.iter().any(|item: &String| item == name) {
+                fallbacks.push(name.to_string());
+            }
+        }
+    }
+    fallbacks
 }
 
 pub fn build_provider(config: &crate::config::Config) -> std::sync::Arc<dyn Provider> {

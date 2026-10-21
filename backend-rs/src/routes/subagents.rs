@@ -73,6 +73,7 @@ struct RunRow {
     result_json: Option<String>,
     error: Option<String>,
     output_schema: Option<String>,
+    worktree_json: Option<String>,
     created_at: String,
     finished_at: Option<String>,
 }
@@ -93,6 +94,7 @@ fn serialize(row: &RunRow) -> Value {
         "depth": row.depth,
         "result": row.result,
         "result_json": parse_json(&row.result_json),
+        "worktree": parse_json(&row.worktree_json),
         "error": row.error,
         "output_schema": parse_json(&row.output_schema),
         "created_at": row.created_at,

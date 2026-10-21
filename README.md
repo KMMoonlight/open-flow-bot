@@ -179,7 +179,7 @@ docker compose up -d
 
 也支持任何 OpenAI 兼容端点（OpenRouter、vLLM、Ollama 的 `/v1` 等），改 `OPENAI_BASE_URL` 即可；或配置 `ANTHROPIC_API_KEY` / `ANTHROPIC_MODEL` 走 Anthropic Messages API（带 prompt cache 断点）；或配置 `OPENAI_RESPONSES_API_KEY` / `OPENAI_RESPONSES_MODEL` 并把 `MODEL_PROVIDER` 设为 `openai_responses`，走 `/v1/responses`（key/base/model 留空时回退到对应的 `OPENAI_*` 值）。不配置 key 时默认是 `mock`，可以用 `/shell echo hi` 验证工具链路。需要多 key 轮换时，设置 `OPENAI_API_KEYS` / `OPENAI_RESPONSES_API_KEYS` / `ANTHROPIC_API_KEYS`（逗号或换行分隔）：请求在 401/402/403/429 时会自动换下一个 key，主 key 与列表合并去重。
 
-用户可以在 settings 里切换 `model_provider`（`mock` / `openai` / `anthropic`），下一轮立即生效；`MODEL_FALLBACK` 可以配置逗号分隔的备用 provider 链，仅在主 provider **未产生任何输出前**失败时切换，`PROVIDER_RETRIES` 控制每个 provider 的重试次数。流式过程中取消 turn 会在 250ms 内中止 provider 任务。
+用户可以在 settings 里切换 `model_provider`（`mock` / `openai` / `openai_responses` / `anthropic`，或启动时注册的 OAuth 订阅 profile 名），下一轮立即生效；`MODEL_FALLBACK` 可以配置逗号分隔的备用 provider 链，仅在主 provider **未产生任何输出前**失败时切换，`PROVIDER_RETRIES` 控制每个 provider 的重试次数。流式过程中取消 turn 会在 250ms 内中止 provider 任务。
 
 ## 本地开发（不用 Docker）
 
@@ -290,6 +290,10 @@ cargo test
 | POST | `/v1/search/index?limit=` | 为最近消息补建 embedding（`MESSAGE_EMBEDDINGS_ENABLED=1` 时新消息自动索引） |
 | GET/POST | `/v1/subagents` | 子代理运行记录/新建；`{"background":true}` 立即返回 run id；`output_schema` 约束结构化输出（`result_json`）；`tasks` 批量并发委派（最多 10 个） |
 | POST | `/v1/subagents/{run_id}/cancel` | 取消子代理运行 |
+| GET/POST | `/v1/lifecycle-hooks` | Shell/webhook 生命周期钩子；`events` 支持精确名、`*` 与前缀通配 |
+| PATCH/DELETE | `/v1/lifecycle-hooks/{id}` | 更新/删除钩子（创建时 secret 写入加密凭证库） |
+| GET | `/v1/lifecycle-hooks/{id}/deliveries?limit=&offset=` | 钩子执行/投递记录 |
+| POST | `/v1/lifecycle-hooks/{id}/test` | 用样例事件试跑钩子（不创建 turn） |
 | GET/POST | `/v1/mcp/servers` | MCP HTTP/stdio server；`POST /v1/mcp/call` |
 | GET/POST | `/v1/webhooks` | Webhook 管理；`POST /v1/hooks/{secret}` 触发 |
 | | | Webhook 可开启 `signature_required`；需要 `x-webhook-timestamp` + `x-webhook-nonce` + `x-webhook-signature: sha256=<hex>`；绑定 `job_id` 时请求体注入任务（agent 追加 `## Trigger payload`，`no_agent` 通过 `WEBHOOK_PAYLOAD` 环境变量传入） |
@@ -510,6 +514,13 @@ ADMIN_DELETE_CONFIRM=1 admin user delete <user_id>   # 不可逆
 admin pair [--user <user_id>]
 admin devices
 admin revoke <device_id>
+
+admin oauth list
+admin oauth login anthropic|openai-codex [--model NAME] [--no-open]
+admin oauth import anthropic|openai-codex [--file PATH] [--model NAME]
+admin oauth set <provider> --base-url URL --token-url URL [--access-token TOKEN] [options]
+admin oauth refresh <provider>
+admin oauth delete <provider>
 ```
 
 ### 隔离边界
@@ -838,6 +849,9 @@ rm -rf data-rs
 - 无人值守 turn（job/webhook/heartbeat）审批 fail-closed；关闭审批仍保留 hardline 危险命令黑名单；`ask_user` 结构化澄清队列；todo 任务清单；技能 curator（pinned/job 引用保护、归档、实际使用次数与最近使用时间跟踪）
 - 上下文/turn/daily token 预算、成本估算
 - provider 重试/fallback、运行时模型切换、流式取消
+- OAuth 订阅 provider（Claude Max / ChatGPT Codex）：PKCE 登录或导入本机 CLI 凭证，token 加密存放、到期自动刷新、refresh token 轮换写回、401/403 刷新重试
+- 子代理 worktree 隔离（可选）：顶层子代理独立 git 分支/工作区，上传文件共享，非 git 工作区自动回退
+- 生命周期钩子：shell/webhook、12 类事件、block/approve/modify、fail-closed 超时、HMAC 签名与投递账本
 - OpenAPI、稳定错误码、WS ack/重放截断提示
 - 通知收件箱 + 深链、readiness、Prometheus、备份/恢复 CLI
 - 工具输出/审计脱敏

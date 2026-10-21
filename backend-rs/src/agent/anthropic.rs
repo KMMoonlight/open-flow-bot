@@ -20,6 +20,8 @@ pub struct AnthropicProvider {
     timeout: std::time::Duration,
     max_tokens: u32,
     thinking_budget: Option<u32>,
+    bearer_auth: bool,
+    extra_headers: Vec<(String, String)>,
 }
 
 impl AnthropicProvider {
@@ -44,7 +46,21 @@ impl AnthropicProvider {
             timeout,
             max_tokens: max_tokens.clamp(256, 64_000),
             thinking_budget: None,
+            bearer_auth: false,
+            extra_headers: vec![],
         }
+    }
+
+    /// OAuth subscription tokens use `Authorization: Bearer` instead of the
+    /// `x-api-key` header used by standard API keys.
+    pub fn with_bearer_auth(mut self) -> Self {
+        self.bearer_auth = true;
+        self
+    }
+
+    pub fn with_headers(mut self, headers: Vec<(String, String)>) -> Self {
+        self.extra_headers = headers;
+        self
     }
 
     /// Enable Anthropic extended thinking. The budget must leave room for the
@@ -246,12 +262,19 @@ impl Provider for AnthropicProvider {
 
         let client = reqwest::Client::builder().timeout(self.timeout).build()?;
         let response = send_with_keys(&self.api_keys, "anthropic", |key| {
-            client
+            let mut request = client
                 .post(format!("{}/messages", self.base_url))
-                .header("x-api-key", key)
                 .header("anthropic-version", ANTHROPIC_VERSION)
-                .header("content-type", "application/json")
-                .json(&payload)
+                .header("content-type", "application/json");
+            if self.bearer_auth {
+                request = request.bearer_auth(key);
+            } else {
+                request = request.header("x-api-key", key);
+            }
+            for (name, value) in &self.extra_headers {
+                request = request.header(name, value);
+            }
+            request.json(&payload)
         })
         .await?;
 

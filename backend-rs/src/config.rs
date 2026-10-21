@@ -43,6 +43,13 @@ pub struct Config {
     pub skill_snapshot_seconds: u64,
     pub max_subagent_depth: usize,
     pub max_subagent_runs_per_turn: usize,
+    /// Give each top-level subagent its own git worktree of the user's
+    /// workspace. Off by default; falls back to the shared workspace when the
+    /// workspace is not a git repository or git is unavailable.
+    pub subagent_worktree_isolation: bool,
+    /// Remove worktrees belonging to finished subagent runs after this many
+    /// days. 0 keeps them indefinitely.
+    pub subagent_worktree_cleanup_days: i64,
     pub max_steps: i64,
     pub scheduler_enabled: bool,
     pub scheduler_interval_seconds: u64,
@@ -173,6 +180,8 @@ impl Config {
             max_subagent_depth: env_u64("MAX_SUBAGENT_DEPTH", 2).clamp(0, 10) as usize,
             max_subagent_runs_per_turn: env_u64("MAX_SUBAGENT_RUNS_PER_TURN", 10).clamp(1, 50)
                 as usize,
+            subagent_worktree_isolation: env_bool("SUBAGENT_WORKTREE_ISOLATION"),
+            subagent_worktree_cleanup_days: env_i64("SUBAGENT_WORKTREE_CLEANUP_DAYS", 7).max(0),
             max_steps: env_i64("MAX_STEPS", 20),
             scheduler_enabled: env_bool_default("SCHEDULER_ENABLED", true),
             scheduler_interval_seconds: env_u64("SCHEDULER_INTERVAL_SECONDS", 15),

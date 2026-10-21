@@ -1,7 +1,7 @@
 use std::process::Stdio;
 
 use serde::Serialize;
-use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 use tokio::time::{Duration, timeout};
 
@@ -98,6 +98,7 @@ pub async fn run_command(
     command: &str,
     cwd: &std::path::Path,
     timeout_secs: u64,
+    stdin: Option<&str>,
 ) -> anyhow::Result<CommandResult> {
     let sandbox = sandbox_args(config, scope, command, cwd);
     let mut process = if let Some(args) = &sandbox {
@@ -114,6 +115,11 @@ pub async fn run_command(
             std::path::Path::new("/")
         } else {
             cwd
+        })
+        .stdin(if stdin.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
         })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -142,6 +148,14 @@ pub async fn run_command(
     }
 
     let mut child = process.spawn()?;
+    if let Some(input) = stdin {
+        if let Some(mut pipe) = child.stdin.take() {
+            // A hook script that exits without reading stdin will close the
+            // pipe; a failed write is not an execution failure.
+            let _ = pipe.write_all(input.as_bytes()).await;
+            let _ = pipe.shutdown().await;
+        }
+    }
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
     let cap = config.max_output_bytes;

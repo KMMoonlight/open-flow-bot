@@ -19,6 +19,7 @@ pub struct OpenAIResponsesProvider {
     api_keys: ApiKeyRing,
     base_url: String,
     timeout: Duration,
+    extra_headers: Vec<(String, String)>,
 }
 
 impl OpenAIResponsesProvider {
@@ -31,7 +32,13 @@ impl OpenAIResponsesProvider {
             api_keys: ApiKeyRing::new(api_keys),
             base_url: base_url.trim_end_matches('/').to_string(),
             timeout,
+            extra_headers: vec![],
         }
+    }
+
+    pub fn with_headers(mut self, headers: Vec<(String, String)>) -> Self {
+        self.extra_headers = headers;
+        self
     }
 
     fn convert_input(messages: &[Message]) -> (String, Vec<Value>) {
@@ -258,10 +265,13 @@ impl Provider for OpenAIResponsesProvider {
         }
         let client = reqwest::Client::builder().timeout(self.timeout).build()?;
         let response = send_with_keys(&self.api_keys, "model provider", |key| {
-            client
+            let mut request = client
                 .post(format!("{}/responses", self.base_url))
-                .bearer_auth(key)
-                .json(&payload)
+                .bearer_auth(key);
+            for (name, value) in &self.extra_headers {
+                request = request.header(name, value);
+            }
+            request.json(&payload)
         })
         .await?;
 

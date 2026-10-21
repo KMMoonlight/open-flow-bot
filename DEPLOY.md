@@ -76,6 +76,10 @@ API_RATE_WINDOW_SECONDS=60
 SNAPSHOTS_ENABLED=1
 # 延迟加载 MCP 工具 schema（auto/on）；设为 0 则一次性下发所有 schema
 TOOL_SEARCH_ENABLED=auto
+# 子代理独立 git worktree（默认关闭）；工作区不是 git 仓库时自动回退到共享工作区
+SUBAGENT_WORKTREE_ISOLATION=0
+# 已结束子代理的 worktree 保留天数；0 表示不自动清理
+SUBAGENT_WORKTREE_CLEANUP_DAYS=7
 
 # 可选：消息语义检索（会把消息内容发送到 embeddings 端点）
 MESSAGE_EMBEDDINGS_ENABLED=0
@@ -198,6 +202,36 @@ OPENAI_RESPONSES_MODEL=gpt-5
 ```
 
 Anthropic 用 `anthropic`，并设置 `ANTHROPIC_API_KEY` / `ANTHROPIC_MODEL`。`MODEL_FALLBACK` 可填逗号分隔的 provider 列表；每个 provider 使用自己的默认模型，未配置 key 的项会被跳过。
+
+### OAuth 订阅 provider（Claude Max / ChatGPT Codex）
+
+订阅账号可以用 OAuth 而不是 API key。token 存在加密凭证库中（必须先设置 `SECRETS_KEY`），默认 provider 名为 `anthropic_oauth` / `openai_codex`：
+
+```bash
+# 在服务器/容器内执行，确保和 api 使用同一个 DATA_DIR 与 SECRETS_KEY
+docker compose exec api admin oauth login anthropic
+# 打开输出的 URL 授权，然后把回调 code（或完整回调 URL）粘贴回来
+# 也支持导入本机 CLI 凭证（文件需在容器内可见）：
+docker compose exec api admin oauth import openai-codex --file /data/codex-auth.json
+
+# 查看/刷新/删除；list 不会打印 token
+docker compose exec api admin oauth list
+docker compose exec api admin oauth refresh anthropic_oauth
+docker compose exec api admin oauth delete anthropic_oauth
+
+# 新 profile 需要重启 api 才会注册到 provider 表
+docker compose up -d api
+```
+
+注册后用 settings 切换（或设 `MODEL_PROVIDER=anthropic_oauth` / `openai_codex`）：
+
+```bash
+curl -sS -X PUT https://agent.example.com/v1/settings \
+  -H "Authorization: Bearer <TOKEN>" -H 'Content-Type: application/json' \
+  -d '{"values":{"model_provider":"anthropic_oauth"}}'
+```
+
+access token 到期前 2 分钟自动刷新；provider 返回 401/403 时会强制刷新并重试一次。refresh token 轮换后会立即写回凭证库。`admin oauth set` 可配置任意 OAuth 端点（`--api-mode chat|responses|anthropic`、`--token-style form|json`、`--header 'Name: value'`、`--account-header chatgpt-account-id` 等），也支持用 `WENCY_OAUTH_ACCESS_TOKEN` / `WENCY_OAUTH_REFRESH_TOKEN` 环境变量避免把 token 写进 shell history。
 
 ## 8. 没有公网 IP 的两种做法
 

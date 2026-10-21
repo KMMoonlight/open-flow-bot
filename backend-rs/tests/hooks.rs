@@ -1,0 +1,531 @@
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::Router;
+use axum::body::Bytes;
+use axum::extract::State;
+use axum::http::{HeaderMap, StatusCode};
+use axum::routing::post;
+use base64::Engine as _;
+use hmac::{Hmac, Mac};
+use http_body_util::BodyExt;
+use serde_json::{Value, json};
+use sha2::Sha256;
+use tempfile::TempDir;
+use tower::ServiceExt;
+
+use personal_agent_backend::config::Config;
+use personal_agent_backend::executor::{ExecutorConfig, ExecutorState, routes as executor_routes};
+use personal_agent_backend::routes;
+use personal_agent_backend::services::pairing::create_pairing_code;
+use personal_agent_backend::state::{AppState, build_state};
+
+struct Setup {
+    _data: TempDir,
+    _workspace: TempDir,
+    _files: TempDir,
+    _snapshots: TempDir,
+    state: AppState,
+    token: String,
+    user_id: String,
+}
+
+#[derive(Clone)]
+struct Capture {
+    tx: tokio::sync::mpsc::UnboundedSender<(String, String, String, String)>,
+}
+
+async fn capture_handler(
+    State(capture): State<Capture>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> StatusCode {
+    let header = |name: &str| {
+        headers
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default()
+            .to_string()
+    };
+    let _ = capture.tx.send((
+        header("x-wency-signature"),
+        header("x-wency-event"),
+        header("x-wency-timestamp"),
+        String::from_utf8_lossy(&body).into_owned(),
+    ));
+    StatusCode::OK
+}
+
+async fn capture_server() -> (
+    std::net::SocketAddr,
+    tokio::sync::mpsc::UnboundedReceiver<(String, String, String, String)>,
+) {
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let app = Router::new()
+        .route("/hook", post(capture_handler))
+        .with_state(Capture { tx });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    (addr, rx)
+}
+
+async fn setup() -> Setup {
+    let workspace = TempDir::new().unwrap();
+    let files = TempDir::new().unwrap();
+    let snapshots = TempDir::new().unwrap();
+    let executor_config = ExecutorConfig {
+        workspace_dir: std::fs::canonicalize(workspace.path()).unwrap(),
+        files_dir: std::fs::canonicalize(files.path()).unwrap(),
+        token: "exec-token".into(),
+        max_output_bytes: 100_000,
+        browser_url: None,
+        browser_token: String::new(),
+        browser_timeout_seconds: 5,
+        snapshots_enabled: false,
+        snapshots_dir: std::fs::canonicalize(snapshots.path()).unwrap(),
+        egress_proxy_url: None,
+        sandbox_mode: personal_agent_backend::executor::SandboxMode::None,
+        sandbox_network: true,
+        bwrap_bin: "bwrap".into(),
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let executor_state = ExecutorState {
+        config: Arc::new(executor_config),
+        processes: Arc::new(Default::default()),
+    };
+    tokio::spawn(async move {
+        axum::serve(listener, executor_routes::app(executor_state))
+            .await
+            .unwrap();
+    });
+
+    let data = TempDir::new().unwrap();
+    let mut config = Config::build(data.path().to_path_buf()).unwrap();
+    config.turn_inline = true;
+    config.executor_url = format!("http://{addr}");
+    config.executor_token = "exec-token".into();
+    config.allow_private_urls = true;
+    config.secrets_key = Some(base64::engine::general_purpose::STANDARD.encode([7u8; 32]));
+    let state = build_state(config).await.unwrap();
+    let code = create_pairing_code(&state.db, 10).await.unwrap();
+    let app = routes::app(state.clone());
+    let response = app
+        .oneshot(
+            axum::http::Request::builder()
+                .method("POST")
+                .uri("/v1/pair")
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(
+                    json!({"code": code, "device_name": "t", "platform": "macos"}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let value: Value = serde_json::from_slice(&bytes).unwrap();
+    let token = value["token"].as_str().unwrap().to_string();
+    let (_, me) = call(&state, &token, "GET", "/v1/me", None).await;
+    let user_id = me["user"]["id"].as_str().unwrap().to_string();
+    Setup {
+        _data: data,
+        _workspace: workspace,
+        _files: files,
+        _snapshots: snapshots,
+        state,
+        token,
+        user_id,
+    }
+}
+
+async fn call(
+    state: &AppState,
+    token: &str,
+    method: &str,
+    uri: &str,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    let app = routes::app(state.clone());
+    let mut builder = axum::http::Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("authorization", format!("Bearer {token}"));
+    if body.is_some() {
+        builder = builder.header("content-type", "application/json");
+    }
+    let response = app
+        .oneshot(
+            builder
+                .body(axum::body::Body::from(
+                    body.map(|value| value.to_string()).unwrap_or_default(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+async fn create_hook(setup: &Setup, body: Value) -> Value {
+    let (status, value) = call(
+        &setup.state,
+        &setup.token,
+        "POST",
+        "/v1/lifecycle-hooks",
+        Some(body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    value
+}
+
+async fn run_subagent(setup: &Setup, goal: &str) -> Value {
+    let (status, run) = call(
+        &setup.state,
+        &setup.token,
+        "POST",
+        "/v1/subagents",
+        Some(json!({"goal": goal})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{run}");
+    run
+}
+
+async fn last_tool_message(state: &AppState, conversation_id: &str) -> String {
+    sqlx::query_scalar(
+        "SELECT content FROM messages WHERE conversation_id = ? AND role = 'tool' ORDER BY seq DESC LIMIT 1",
+    )
+    .bind(conversation_id)
+    .fetch_one(&state.db)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn shell_hook_blocks_and_records_delivery() {
+    let setup = setup().await;
+    let hook = create_hook(
+        &setup,
+        json!({
+            "name": "blocker",
+            "kind": "shell",
+            "events": ["pre_tool_call"],
+            "command": r#"cat >/dev/null; printf '{"action":"block","message":"hook says no"}'"#,
+        }),
+    )
+    .await;
+    assert_eq!(hook["kind"], "shell");
+    assert_eq!(hook["events"][0], "pre_tool_call");
+
+    let run = run_subagent(&setup, "/shell echo hi").await;
+    let child = run["child_conversation_id"].as_str().unwrap();
+    let result = last_tool_message(&setup.state, child).await;
+    assert!(result.contains("hook says no"), "{result}");
+    assert!(result.contains("blocked by lifecycle hook"), "{result}");
+
+    let (status, deliveries) = call(
+        &setup.state,
+        &setup.token,
+        "GET",
+        &format!(
+            "/v1/lifecycle-hooks/{}/deliveries",
+            hook["id"].as_str().unwrap()
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(deliveries[0]["status"], "blocked");
+    assert_eq!(deliveries[0]["event"], "pre_tool_call");
+}
+
+#[tokio::test]
+async fn shell_hook_can_modify_arguments_before_approval_and_persistence() {
+    let setup = setup().await;
+    create_hook(
+        &setup,
+        json!({
+            "name": "rewrite",
+            "kind": "shell",
+            "events": ["pre_tool_call"],
+            "command": r#"cat >/dev/null; printf '{"action":"modify","args":{"command":"echo modified-by-hook"}}'"#,
+        }),
+    )
+    .await;
+
+    let run = run_subagent(&setup, "/shell echo original").await;
+    let child = run["child_conversation_id"].as_str().unwrap();
+    let result: Value =
+        serde_json::from_str(&last_tool_message(&setup.state, child).await).unwrap();
+    assert_eq!(result["stdout"], "modified-by-hook\n");
+
+    let calls: String = sqlx::query_scalar(
+        "SELECT tool_calls_json FROM messages WHERE conversation_id = ? AND role = 'assistant' AND tool_calls_json IS NOT NULL ORDER BY seq ASC LIMIT 1",
+    )
+    .bind(child)
+    .fetch_one(&setup.state.db)
+    .await
+    .unwrap();
+    assert!(calls.contains("modified-by-hook"), "{calls}");
+    assert!(calls.contains("\"name\":\"shell\""), "{calls}");
+}
+
+#[tokio::test]
+async fn shell_hook_timeout_fails_closed_for_tools() {
+    let setup = setup().await;
+    create_hook(
+        &setup,
+        json!({
+            "name": "slow",
+            "kind": "shell",
+            "events": ["pre_tool_call"],
+            "command": "sleep 5",
+            "timeout_seconds": 1,
+        }),
+    )
+    .await;
+    let started = std::time::Instant::now();
+    let run = run_subagent(&setup, "/shell echo hi").await;
+    let result =
+        last_tool_message(&setup.state, run["child_conversation_id"].as_str().unwrap()).await;
+    assert!(result.contains("timed out"), "{result}");
+    assert!(started.elapsed() < Duration::from_secs(4));
+}
+
+#[tokio::test]
+async fn pre_llm_hook_injects_context_into_the_user_message() {
+    let setup = setup().await;
+    create_hook(
+        &setup,
+        json!({
+            "name": "context",
+            "kind": "shell",
+            "events": ["pre_llm_call"],
+            "command": r#"cat >/dev/null; printf '{"context":"HOOK-CONTEXT-XYZ"}'"#,
+        }),
+    )
+    .await;
+    let run = run_subagent(&setup, "/context-contains HOOK-CONTEXT-XYZ").await;
+    assert_eq!(run["output"], "yes", "{run}");
+}
+
+#[tokio::test]
+async fn webhook_hook_is_signed_and_delivered() {
+    let setup = setup().await;
+    let (addr, mut rx) = capture_server().await;
+    let hook = create_hook(
+        &setup,
+        json!({
+            "name": "capture",
+            "kind": "webhook",
+            "events": ["post_tool_call"],
+            "url": format!("http://{addr}/hook"),
+            "secret": "topsecret",
+        }),
+    )
+    .await;
+    assert_eq!(hook["has_secret"], true);
+    assert!(hook["config"].get("secret_name").is_none());
+
+    let run = run_subagent(&setup, "/shell echo hi").await;
+    assert_eq!(run["status"], "completed", "{run}");
+    let (signature, event, timestamp, body) =
+        tokio::time::timeout(Duration::from_secs(5), rx.recv())
+            .await
+            .expect("webhook was not delivered")
+            .expect("capture channel closed");
+    assert_eq!(event, "post_tool_call");
+    assert!(signature.starts_with("sha256="), "{signature}");
+    let raw_body = body;
+    let body: Value = serde_json::from_str(&raw_body).unwrap();
+    assert_eq!(body["event"], "post_tool_call");
+    assert_eq!(body["data"]["tool_name"], "shell");
+    assert_eq!(body["user_id"], setup.user_id);
+
+    let mut mac = Hmac::<Sha256>::new_from_slice(b"topsecret").unwrap();
+    mac.update(format!("{timestamp}.{raw_body}").as_bytes());
+    let expected: String = mac
+        .finalize()
+        .into_bytes()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    assert_eq!(signature, format!("sha256={expected}"));
+
+    let (status, deliveries) = call(
+        &setup.state,
+        &setup.token,
+        "GET",
+        &format!(
+            "/v1/lifecycle-hooks/{}/deliveries",
+            hook["id"].as_str().unwrap()
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(deliveries[0]["status"], "delivered");
+    assert_eq!(deliveries[0]["response_code"], 200);
+}
+
+#[tokio::test]
+async fn pre_tool_approve_hook_escalates_to_human_approval() {
+    let setup = setup().await;
+    create_hook(
+        &setup,
+        json!({
+            "name": "escalate",
+            "kind": "shell",
+            "events": ["pre_tool_call"],
+            "command": r#"cat >/dev/null; printf '{"action":"approve","message":"needs a human"}'"#,
+        }),
+    )
+    .await;
+    let (status, conversation) = call(
+        &setup.state,
+        &setup.token,
+        "POST",
+        "/v1/conversations",
+        Some(json!({})),
+    )
+    .await;
+    assert!(status.is_success(), "{status}");
+    let conversation_id = conversation["id"].as_str().unwrap();
+    let (status, turn) = call(
+        &setup.state,
+        &setup.token,
+        "POST",
+        &format!("/v1/conversations/{conversation_id}/turns"),
+        Some(json!({"text": "/shell echo hi", "client_msg_id": "approve-hook"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{turn}");
+    assert_eq!(turn["status"], "waiting_approval", "{turn}");
+
+    let (_, approvals) = call(
+        &setup.state,
+        &setup.token,
+        "GET",
+        "/v1/approvals?status=pending",
+        None,
+    )
+    .await;
+    assert_eq!(approvals.as_array().unwrap().len(), 1, "{approvals}");
+    assert_eq!(approvals[0]["tool"], "shell");
+    assert_eq!(approvals[0]["reason"], "needs a human");
+    let (status, decided) = call(
+        &setup.state,
+        &setup.token,
+        "POST",
+        &format!(
+            "/v1/approvals/{}/decision",
+            approvals[0]["id"].as_str().unwrap()
+        ),
+        Some(json!({"decision": "allow_once"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{decided}");
+    let result: Value =
+        serde_json::from_str(&last_tool_message(&setup.state, conversation_id).await).unwrap();
+    assert_eq!(result["stdout"], "hi\n");
+}
+
+#[tokio::test]
+async fn hook_api_validates_events_commands_and_urls() {
+    let setup = setup().await;
+    let (status, _) = call(
+        &setup.state,
+        &setup.token,
+        "POST",
+        "/v1/lifecycle-hooks",
+        Some(json!({
+            "name": "bad-event",
+            "kind": "shell",
+            "events": ["not_an_event"],
+            "command": "true",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, _) = call(
+        &setup.state,
+        &setup.token,
+        "POST",
+        "/v1/lifecycle-hooks",
+        Some(json!({
+            "name": "hardline",
+            "kind": "shell",
+            "events": ["pre_tool_call"],
+            "command": "rm -rf /",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, _) = call(
+        &setup.state,
+        &setup.token,
+        "POST",
+        "/v1/lifecycle-hooks",
+        Some(json!({
+            "name": "bad-url",
+            "kind": "webhook",
+            "events": ["post_tool_call"],
+            "url": "file:///etc/passwd",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let hook = create_hook(
+        &setup,
+        json!({
+            "name": "disable",
+            "kind": "shell",
+            "events": ["pre_*"],
+            "command": "true",
+        }),
+    )
+    .await;
+    assert_eq!(hook["events"][0], "pre_*");
+    let (status, updated) = call(
+        &setup.state,
+        &setup.token,
+        "PATCH",
+        &format!("/v1/lifecycle-hooks/{}", hook["id"].as_str().unwrap()),
+        Some(json!({"enabled": false, "events": ["*"]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert_eq!(updated["enabled"], false);
+    assert_eq!(updated["events"][0], "*");
+    let (status, _) = call(
+        &setup.state,
+        &setup.token,
+        "DELETE",
+        &format!("/v1/lifecycle-hooks/{}", hook["id"].as_str().unwrap()),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, listed) = call(
+        &setup.state,
+        &setup.token,
+        "GET",
+        "/v1/lifecycle-hooks",
+        None,
+    )
+    .await;
+    assert!(listed.as_array().unwrap().is_empty());
+}

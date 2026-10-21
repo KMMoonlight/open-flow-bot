@@ -8,6 +8,7 @@ pub mod files;
 pub mod goals;
 pub mod health;
 pub mod heartbeats;
+pub mod hooks;
 pub mod jobs;
 pub mod mcp;
 pub mod memories;
@@ -70,6 +71,16 @@ pub fn app(state: AppState) -> Router {
         .route("/v1/mcp/servers/{server_id}/refresh", post(mcp::refresh))
         .route("/v1/mcp/tools", get(mcp::tools))
         .route("/v1/mcp/call", post(mcp::call))
+        .route("/v1/lifecycle-hooks", get(hooks::list).post(hooks::create))
+        .route(
+            "/v1/lifecycle-hooks/{hook_id}",
+            patch(hooks::update).delete(hooks::delete),
+        )
+        .route(
+            "/v1/lifecycle-hooks/{hook_id}/deliveries",
+            get(hooks::deliveries),
+        )
+        .route("/v1/lifecycle-hooks/{hook_id}/test", post(hooks::test))
         .route("/v1/webhooks", get(webhooks::list).post(webhooks::create))
         .route(
             "/v1/webhooks/{webhook_id}",

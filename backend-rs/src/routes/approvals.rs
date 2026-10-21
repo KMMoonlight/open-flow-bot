@@ -199,6 +199,63 @@ pub async fn decide(
     .execute(&state.db)
     .await;
 
+    let turn_info: Option<(String, String, Option<String>)> =
+        sqlx::query_as("SELECT bot_id, conversation_id, workspace_subdir FROM turns WHERE id = ?")
+            .bind(&row.turn_id)
+            .fetch_optional(&state.db)
+            .await?;
+    if let Some((bot_id, conversation_id, subdir)) = turn_info {
+        let scope = match subdir
+            .as_deref()
+            .map(str::trim)
+            .map(|value| value.trim_matches('/'))
+            .filter(|value| !value.is_empty())
+        {
+            Some(subdir) => format!("{}/{}", device.user_id, subdir),
+            None => device.user_id.clone(),
+        };
+        let args: Value = serde_json::from_str(&row.action_json).unwrap_or(Value::Null);
+        crate::services::hooks::emit(
+            state.db.clone(),
+            state.config.clone(),
+            state.executor.clone(),
+            device.user_id.clone(),
+            Some(bot_id.clone()),
+            scope.clone(),
+            "post_approval_response",
+            json!({
+                "tool_name": row.tool_name,
+                "args": args,
+                "approval_id": approval_id,
+                "tool_call_id": row.tool_call_id,
+                "turn_id": row.turn_id,
+                "session_id": conversation_id,
+                "choice": body.decision,
+                "status": status,
+                "decided_by": "human",
+            }),
+        );
+        if row.tool_name == "ask_user" {
+            crate::services::hooks::emit(
+                state.db.clone(),
+                state.config.clone(),
+                state.executor.clone(),
+                device.user_id.clone(),
+                Some(bot_id),
+                scope,
+                "on_human_input_resolved",
+                json!({
+                    "kind": "clarification",
+                    "request_id": approval_id,
+                    "session_id": conversation_id,
+                    "turn_id": row.turn_id,
+                    "outcome": status,
+                    "answered": answer.is_some(),
+                }),
+            );
+        }
+    }
+
     let event = record_event(
         &state.db,
         "approval.decided",

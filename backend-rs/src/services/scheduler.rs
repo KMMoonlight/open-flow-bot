@@ -88,6 +88,11 @@ impl Scheduler {
                 self.config.webhook_delivery_retention_days,
                 "DELETE FROM webhook_deliveries WHERE created_at < ?",
             ),
+            (
+                "hook_deliveries",
+                self.config.webhook_delivery_retention_days,
+                "DELETE FROM hook_deliveries WHERE created_at < ?",
+            ),
         ];
         for (name, days, statement) in rules {
             if days <= 0 {
@@ -106,6 +111,38 @@ impl Scheduler {
                     "retention sweep removed old rows"
                 );
                 total += result.rows_affected();
+            }
+        }
+        if self.config.subagent_worktree_cleanup_days > 0 {
+            let cutoff = (now - Duration::days(self.config.subagent_worktree_cleanup_days))
+                .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+            let rows: Vec<(String, String, String)> = sqlx::query_as(
+                "SELECT id, user_id, worktree_path FROM subagent_runs WHERE worktree_path IS NOT NULL AND status IN ('completed','failed','cancelled','interrupted') AND finished_at IS NOT NULL AND finished_at < ?",
+            )
+            .bind(&cutoff)
+            .fetch_all(&self.db)
+            .await?;
+            if !rows.is_empty() {
+                let executor = ExecutorClient::new(&self.config);
+                for (id, user_id, path) in rows {
+                    let Some(name) = path.rsplit('/').next().filter(|name| !name.is_empty()) else {
+                        continue;
+                    };
+                    match executor.worktree_remove(&user_id, name).await {
+                        Ok(value) => {
+                            sqlx::query(
+                                "UPDATE subagent_runs SET worktree_path = NULL, worktree_json = NULL WHERE id = ?",
+                            )
+                            .bind(&id)
+                            .execute(&self.db)
+                            .await?;
+                            tracing::info!(run_id = %id, %value, "removed stale subagent worktree");
+                        }
+                        Err(error) => {
+                            tracing::warn!(run_id = %id, %error, "subagent worktree cleanup failed");
+                        }
+                    }
+                }
             }
         }
         if self.config.snapshot_retention_days > 0 {

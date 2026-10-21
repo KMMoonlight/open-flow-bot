@@ -53,56 +53,33 @@ pub async fn update(
 
     if let Some(value) = body.values.get("model_provider") {
         let provider = value.as_str().ok_or("model_provider must be a string")?;
-        if !["mock", "openai", "openai_responses", "anthropic"].contains(&provider) {
-            return Err(ApiError::BadRequest(
-                "model_provider must be mock, openai, openai_responses or anthropic".into(),
-            ));
-        }
-        if provider == "openai" && state.config.openai_api_key.is_none() {
-            return Err(ApiError::BadRequest(
-                "OPENAI_API_KEY is not configured on the server".into(),
-            ));
-        }
-        if provider == "openai_responses" && state.config.openai_responses_api_key.is_none() {
-            return Err(ApiError::BadRequest(
-                "OPENAI_RESPONSES_API_KEY (or OPENAI_API_KEY) is not configured on the server"
-                    .into(),
-            ));
-        }
-        if provider == "anthropic" && state.config.anthropic_api_key.is_none() {
-            return Err(ApiError::BadRequest(
-                "ANTHROPIC_API_KEY is not configured on the server".into(),
-            ));
+        if !state.runtime.providers.is_available(provider) {
+            let message = match provider {
+                "openai" => "OPENAI_API_KEY is not configured on the server".to_string(),
+                "openai_responses" => {
+                    "OPENAI_RESPONSES_API_KEY (or OPENAI_API_KEY) is not configured on the server"
+                        .to_string()
+                }
+                "anthropic" => "ANTHROPIC_API_KEY is not configured on the server".to_string(),
+                _ => format!(
+                    "model_provider must be one of: {}",
+                    state.runtime.providers.names().join(", ")
+                ),
+            };
+            return Err(ApiError::BadRequest(message));
         }
         normalized.push(("model_provider".into(), provider.into()));
         if !body.values.contains_key("model") {
             let current = raw.get("model").map(String::as_str).unwrap_or("");
             let unset = current.is_empty() || current == "mock-1";
-            if provider == "openai"
-                && (unset
-                    || current == state.config.anthropic_model
-                    || current == state.config.openai_responses_model)
-            {
-                normalized.push(("model".into(), state.config.openai_model.clone()));
-            }
-            if provider == "openai_responses"
-                && (unset
-                    || current == state.config.openai_model
-                    || current == state.config.anthropic_model)
-            {
-                normalized.push(("model".into(), state.config.openai_responses_model.clone()));
-            }
-            if provider == "anthropic"
-                && (unset
-                    || current == state.config.openai_model
-                    || current == state.config.openai_responses_model)
-            {
-                normalized.push(("model".into(), state.config.anthropic_model.clone()));
-            }
-            if provider == "mock"
-                && (current == state.config.openai_model || current == state.config.anthropic_model)
-            {
-                normalized.push(("model".into(), "mock-1".into()));
+            let belongs_to_other = state.runtime.providers.names().iter().any(|name| {
+                name != provider
+                    && state.runtime.providers.default_model(name).as_deref() == Some(current)
+            });
+            if unset || belongs_to_other {
+                if let Some(default) = state.runtime.providers.default_model(provider) {
+                    normalized.push(("model".into(), default));
+                }
             }
         }
     }

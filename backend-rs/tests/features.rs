@@ -131,6 +131,10 @@ fn openapi_documents_new_endpoints() {
         "/v1/notifications/{notification_id}/unread",
         "/v1/approvals/{approval_id}",
         "/v1/devices",
+        "/v1/lifecycle-hooks",
+        "/v1/lifecycle-hooks/{hook_id}",
+        "/v1/lifecycle-hooks/{hook_id}/deliveries",
+        "/v1/lifecycle-hooks/{hook_id}/test",
     ] {
         assert!(paths.contains_key(path), "OpenAPI is missing {path}");
     }

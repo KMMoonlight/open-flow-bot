@@ -14,6 +14,7 @@ pub struct OpenAIProvider {
     base_url: String,
     timeout: std::time::Duration,
     stream_usage: bool,
+    extra_headers: Vec<(String, String)>,
 }
 
 impl OpenAIProvider {
@@ -37,7 +38,15 @@ impl OpenAIProvider {
             base_url: base_url.trim_end_matches('/').to_string(),
             timeout,
             stream_usage,
+            extra_headers: vec![],
         }
+    }
+
+    /// Add static request headers, used by OAuth providers that need account
+    /// or protocol headers in addition to the bearer token.
+    pub fn with_headers(mut self, headers: Vec<(String, String)>) -> Self {
+        self.extra_headers = headers;
+        self
     }
 
     fn image_message(images: &[super::types::ImageInput]) -> Value {
@@ -138,10 +147,13 @@ impl Provider for OpenAIProvider {
         }
         let client = reqwest::Client::builder().timeout(self.timeout).build()?;
         let response = send_with_keys(&self.api_keys, "model provider", |key| {
-            client
+            let mut request = client
                 .post(format!("{}/chat/completions", self.base_url))
-                .bearer_auth(key)
-                .json(&payload)
+                .bearer_auth(key);
+            for (name, value) in &self.extra_headers {
+                request = request.header(name, value);
+            }
+            request.json(&payload)
         })
         .await?;
 

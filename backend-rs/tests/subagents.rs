@@ -11,10 +11,16 @@ use personal_agent_backend::services::pairing::create_pairing_code;
 use personal_agent_backend::state::{AppState, build_state};
 
 async fn setup() -> (TempDir, AppState, String) {
+    setup_with_executor("http://127.0.0.1:9".into()).await
+}
+
+async fn setup_with_executor(executor_url: String) -> (TempDir, AppState, String) {
     let dir = TempDir::new().unwrap();
     let mut config = Config::build(dir.path().to_path_buf()).unwrap();
     config.turn_inline = true;
-    config.executor_url = "http://127.0.0.1:9".into();
+    config.executor_url = executor_url;
+    config.executor_token = "exec-token".into();
+    config.subagent_worktree_isolation = true;
     let state = build_state(config).await.unwrap();
     let code = create_pairing_code(&state.db, 10).await.unwrap();
     let app = routes::app(state.clone());
@@ -326,4 +332,112 @@ async fn batch_subagents_run_and_validate_before_starting() {
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn worktree_isolation_gives_child_its_own_checkout() {
+    use personal_agent_backend::executor::{
+        ExecutorConfig, ExecutorState, routes as executor_routes,
+    };
+    use std::sync::Arc;
+
+    let executor_workspace = TempDir::new().unwrap();
+    let executor_files = TempDir::new().unwrap();
+    let executor_snapshots = TempDir::new().unwrap();
+    let executor_config = ExecutorConfig {
+        workspace_dir: std::fs::canonicalize(executor_workspace.path()).unwrap(),
+        files_dir: std::fs::canonicalize(executor_files.path()).unwrap(),
+        token: "exec-token".into(),
+        max_output_bytes: 100_000,
+        browser_url: None,
+        browser_token: String::new(),
+        browser_timeout_seconds: 5,
+        snapshots_enabled: false,
+        snapshots_dir: std::fs::canonicalize(executor_snapshots.path()).unwrap(),
+        egress_proxy_url: None,
+        sandbox_mode: personal_agent_backend::executor::SandboxMode::None,
+        sandbox_network: true,
+        bwrap_bin: "bwrap".into(),
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let executor_state = ExecutorState {
+        config: Arc::new(executor_config),
+        processes: Arc::new(Default::default()),
+    };
+    tokio::spawn(async move {
+        axum::serve(listener, executor_routes::app(executor_state))
+            .await
+            .unwrap();
+    });
+
+    let (_dir, state, token) = setup_with_executor(format!("http://{addr}")).await;
+    let (_, me) = call(&state, &token, "GET", "/v1/me", None).await;
+    let user_id = me["user"]["id"].as_str().unwrap().to_string();
+
+    let workspace = executor_workspace.path().join(&user_id);
+    std::fs::create_dir_all(&workspace).unwrap();
+    for args in [
+        vec!["init", "-q"],
+        vec!["add", "."],
+        vec![
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@localhost",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "init",
+        ],
+    ] {
+        let status = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&workspace)
+            .args(&args)
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?}");
+    }
+
+    let (status, run) = call(
+        &state,
+        &token,
+        "POST",
+        "/v1/subagents",
+        Some(json!({"goal": "/shell touch child-marker.txt"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{run}");
+    assert_eq!(run["status"], "completed", "{run}");
+    let worktree = &run["worktree"];
+    assert_eq!(
+        worktree["path"],
+        format!(".worktrees/subagent-{}", run["id"].as_str().unwrap())
+    );
+    assert_eq!(
+        worktree["branch"],
+        format!("wency-subagent/subagent-{}", run["id"].as_str().unwrap())
+    );
+    assert_eq!(worktree["commits"], 0);
+    assert_eq!(worktree["dirty"], true);
+    assert!(
+        workspace
+            .join(worktree["path"].as_str().unwrap())
+            .join("child-marker.txt")
+            .exists()
+    );
+    assert!(!workspace.join("child-marker.txt").exists());
+
+    let (_, listed) = call(&state, &token, "GET", "/v1/subagents", None).await;
+    assert_eq!(listed[0]["worktree"]["branch"], worktree["branch"]);
+    let child_turn: (Option<String>,) = sqlx::query_as(
+        "SELECT workspace_subdir FROM turns WHERE id = (SELECT child_turn_id FROM subagent_runs WHERE id = ?)",
+    )
+    .bind(run["id"].as_str().unwrap())
+    .fetch_one(&state.db)
+    .await
+    .unwrap();
+    assert_eq!(child_turn.0.as_deref(), worktree["path"].as_str());
 }

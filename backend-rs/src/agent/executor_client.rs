@@ -58,6 +58,50 @@ impl ExecutorClient {
         .await
     }
 
+    pub async fn exec_with_stdin(
+        &self,
+        scope: &str,
+        command: &str,
+        cwd: Option<&str>,
+        timeout: u64,
+        stdin: &str,
+    ) -> Result<Value, String> {
+        self.post(
+            "/exec",
+            json!({
+                "scope": scope,
+                "command": command,
+                "cwd": cwd,
+                "timeout": timeout,
+                "stdin": stdin,
+            }),
+        )
+        .await
+    }
+
+    /// Execute a trusted lifecycle hook command. Hook scripts are user
+    /// configuration, so they skip the automatic pre-risky-command snapshot;
+    /// they still run in the same sandbox and are bounded by the timeout.
+    pub async fn hook_exec(
+        &self,
+        scope: &str,
+        command: &str,
+        timeout: u64,
+        stdin: &str,
+    ) -> Result<Value, String> {
+        self.post(
+            "/exec",
+            json!({
+                "scope": scope,
+                "command": command,
+                "timeout": timeout,
+                "stdin": stdin,
+                "snapshot": false,
+            }),
+        )
+        .await
+    }
+
     pub async fn read(
         &self,
         scope: &str,
@@ -252,6 +296,35 @@ impl ExecutorClient {
 
     pub async fn snapshot_purge(&self, scope: &str) -> Result<Value, String> {
         self.post("/snapshots/purge", json!({"scope": scope})).await
+    }
+
+    pub async fn worktree_create(&self, scope: &str, name: &str) -> Result<Value, String> {
+        self.post(
+            "/worktree",
+            json!({"scope": scope, "action": "create", "name": name}),
+        )
+        .await
+    }
+
+    pub async fn worktree_status(
+        &self,
+        scope: &str,
+        name: &str,
+        base: Option<&str>,
+    ) -> Result<Value, String> {
+        self.post(
+            "/worktree",
+            json!({"scope": scope, "action": "status", "name": name, "base": base}),
+        )
+        .await
+    }
+
+    pub async fn worktree_remove(&self, scope: &str, name: &str) -> Result<Value, String> {
+        self.post(
+            "/worktree",
+            json!({"scope": scope, "action": "remove", "name": name}),
+        )
+        .await
     }
 
     pub async fn health_details(&self) -> Option<Value> {

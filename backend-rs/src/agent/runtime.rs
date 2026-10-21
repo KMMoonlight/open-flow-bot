@@ -18,6 +18,7 @@ use crate::db::now_iso;
 use crate::events::{EventBus, WsFrame, record_event};
 use crate::services::audit;
 use crate::services::compression;
+use crate::services::hooks;
 use crate::services::memories::{MemoryService, cosine};
 use crate::services::notifications;
 use crate::services::otel::{self, OtelExporter};
@@ -33,6 +34,21 @@ use super::providers::{Provider, ProviderRouter};
 use super::tools::{ToolCallContext, ToolRegistry};
 use super::types::{ImageInput, Message, ProviderEvent, ToolCall};
 
+/// Executor scope for lifecycle hooks: the user root, or the subagent's
+/// worktree when the turn runs in one.
+fn turn_scope(turn: &TurnRow) -> String {
+    match turn
+        .workspace_subdir
+        .as_deref()
+        .map(str::trim)
+        .map(|value| value.trim_matches('/'))
+        .filter(|value| !value.is_empty())
+    {
+        Some(subdir) => format!("{}/{}", turn.user_id, subdir),
+        None => turn.user_id.clone(),
+    }
+}
+
 #[derive(Clone, Debug, FromRow)]
 pub struct TurnRow {
     pub id: String,
@@ -45,6 +61,9 @@ pub struct TurnRow {
     pub pending_calls_json: Option<String>,
     pub cancel_requested: i64,
     pub error: Option<String>,
+    /// Workspace-relative directory for turns running in an isolated
+    /// subagent worktree.
+    pub workspace_subdir: Option<String>,
     pub created_at: String,
     pub started_at: Option<String>,
     pub finished_at: Option<String>,
@@ -294,6 +313,7 @@ impl AgentRuntime {
             )
             .await;
         });
+        self.emit_session_end(&turn_clone).await;
         result
     }
 
@@ -377,7 +397,7 @@ impl AgentRuntime {
         let turn_ref = &turn;
         let executions: Vec<(usize, ToolExecution)> =
             futures_util::stream::iter(approved.into_iter().map(|(index, call)| async move {
-                (index, self.perform_call(turn_ref, &call).await)
+                (index, self.perform_call(turn_ref, &call, None).await)
             }))
             .buffer_unordered(4)
             .collect()
@@ -451,6 +471,7 @@ impl AgentRuntime {
             )
             .await;
         });
+        self.emit_session_end(&turn_clone).await;
         result
     }
 
@@ -463,13 +484,12 @@ impl AgentRuntime {
                 serde_json::from_str::<serde_json::Map<String, Value>>(&bot.settings_json).ok()
             })
             .unwrap_or_default();
-        let model = bot_settings
+        let configured_model = bot_settings
             .get("model")
             .and_then(Value::as_str)
             .map(str::to_string)
             .or_else(|| bot.as_ref().and_then(|bot| bot.model.clone()))
-            .or_else(|| settings.get("model").cloned())
-            .unwrap_or_else(|| "mock-1".into());
+            .or_else(|| settings.get("model").cloned());
         for (key, value) in bot_settings {
             let value = match value {
                 Value::String(value) => value,
@@ -524,8 +544,65 @@ impl AgentRuntime {
             .await?;
             return Ok(());
         }
+        // "mock-1" is the seeded default, not a user choice. When the active
+        // provider is real, use its configured model instead of sending the
+        // mock name to a remote API.
+        let model = configured_model
+            .filter(|value| !(value == "mock-1" && primary_provider != "mock"))
+            .or_else(|| self.providers.default_model(&primary_provider))
+            .unwrap_or_else(|| "mock-1".into());
         let mut input_tokens_total = 0i64;
         let mut output_tokens_total = 0i64;
+        let user_turns: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM messages WHERE conversation_id = ? AND role = 'user' AND draft_content IS NULL",
+        )
+        .bind(&turn.conversation_id)
+        .fetch_one(&self.db)
+        .await?;
+        let user_message: String = sqlx::query_scalar(
+            "SELECT content FROM messages WHERE conversation_id = ? AND role = 'user' AND draft_content IS NULL ORDER BY seq DESC LIMIT 1",
+        )
+        .bind(&turn.conversation_id)
+        .fetch_optional(&self.db)
+        .await?
+        .unwrap_or_default();
+        let is_first_turn = user_turns <= 1;
+        if is_first_turn {
+            hooks::emit(
+                self.db.clone(),
+                self.config.clone(),
+                self.registry.executor().clone(),
+                turn.user_id.clone(),
+                Some(turn.bot_id.clone()),
+                turn_scope(&turn),
+                "on_session_start",
+                json!({
+                    "session_id": turn.conversation_id,
+                    "turn_id": turn.id,
+                    "model": model,
+                    "platform": "api",
+                }),
+            );
+        }
+        let hook_context = hooks::pre_llm_call(
+            &self.db,
+            self.config.clone(),
+            self.registry.executor(),
+            &turn.user_id,
+            Some(&turn.bot_id),
+            &turn_scope(&turn),
+            json!({
+                "session_id": turn.conversation_id,
+                "turn_id": turn.id,
+                "user_message": user_message,
+                "is_first_turn": is_first_turn,
+                "model": model,
+                "provider": primary_provider,
+                "platform": "api",
+            }),
+        )
+        .await
+        .join("\n\n");
 
         for _ in 0..max_steps {
             if self.cancel_if_requested(&turn).await? {
@@ -539,6 +616,7 @@ impl AgentRuntime {
                     max_context_tokens,
                     memory_vector.as_deref(),
                     &context_files,
+                    &hook_context,
                 )
                 .await?;
             let estimated_input_tokens = tokens::estimate_messages(&messages);
@@ -567,14 +645,22 @@ impl AgentRuntime {
             let mut provider_error: Option<String> = None;
             'providers: for (provider_index, provider_name) in provider_names.iter().enumerate() {
                 let provider = self.providers.get(provider_name);
-                let provider_model = model_for_provider(
-                    &primary_provider,
-                    provider_name,
-                    &model,
-                    &self.config.openai_model,
-                    &self.config.openai_responses_model,
-                    &self.config.anthropic_model,
-                );
+                let provider_model = if provider_name == &primary_provider {
+                    model.clone()
+                } else {
+                    self.providers
+                        .default_model(provider_name)
+                        .unwrap_or_else(|| {
+                            model_for_provider(
+                                &primary_provider,
+                                provider_name,
+                                &model,
+                                &self.config.openai_model,
+                                &self.config.openai_responses_model,
+                                &self.config.anthropic_model,
+                            )
+                        })
+                };
                 for attempt in 1..=self.config.provider_retries.max(1) {
                     text.clear();
                     calls.clear();
@@ -683,6 +769,47 @@ impl AgentRuntime {
             // decisions, allowlists, hardline checks and audit all see the
             // concrete MCP tool rather than an opaque wrapper.
             self.registry.expand_bridge_calls(&turn.user_id, &mut calls);
+            // Shell hooks run before the assistant message is persisted and
+            // before approval policy, so modified arguments are what the user
+            // approves and what the model's history shows. Hardline and the
+            // deny list are evaluated again on the final arguments below.
+            let mut hook_blocked: HashMap<String, String> = HashMap::new();
+            let mut hook_approved: HashMap<String, String> = HashMap::new();
+            if !calls.is_empty() {
+                let scope = turn_scope(&turn);
+                for call in calls.iter_mut() {
+                    if !tool_permitted(&call.name, &allowed_tools, &disabled_tools) {
+                        continue;
+                    }
+                    let outcome = hooks::pre_tool_call(
+                        &self.db,
+                        self.config.clone(),
+                        self.registry.executor(),
+                        &turn.user_id,
+                        Some(&turn.bot_id),
+                        &scope,
+                        json!({
+                            "tool_name": call.name,
+                            "args": call.arguments,
+                            "tool_call_id": call.id,
+                            "turn_id": turn.id,
+                            "conversation_id": turn.conversation_id,
+                        }),
+                    )
+                    .await;
+                    if let Some(message) = outcome.block {
+                        hook_blocked.insert(call.id.clone(), message);
+                        continue;
+                    }
+                    if outcome.args != call.arguments {
+                        call.arguments = outcome.args;
+                        call.raw_arguments = call.arguments.to_string();
+                    }
+                    if let Some(message) = outcome.approve {
+                        hook_approved.insert(call.id.clone(), message);
+                    }
+                }
+            }
             if !text.is_empty() || !calls.is_empty() {
                 self.finish_assistant_message(
                     &turn,
@@ -709,6 +836,23 @@ impl AgentRuntime {
                 return Ok(());
             }
             if calls.is_empty() {
+                hooks::emit(
+                    self.db.clone(),
+                    self.config.clone(),
+                    self.registry.executor().clone(),
+                    turn.user_id.clone(),
+                    Some(turn.bot_id.clone()),
+                    turn_scope(&turn),
+                    "post_llm_call",
+                    json!({
+                        "session_id": turn.conversation_id,
+                        "turn_id": turn.id,
+                        "user_message": user_message,
+                        "assistant_response": text.chars().take(10_000).collect::<String>(),
+                        "model": model,
+                        "platform": "api",
+                    }),
+                );
                 self.complete(&turn).await?;
                 self.maybe_extract_memories(&turn, &settings, &model)
                     .await?;
@@ -773,6 +917,17 @@ impl AgentRuntime {
                     )
                 })
                 .collect();
+            for (index, call) in calls.iter().enumerate() {
+                if hook_blocked.contains_key(&call.id) {
+                    // A blocked call is answered by a tool error; never ask
+                    // the user to approve it.
+                    decisions[index] = (false, None);
+                } else if let Some(message) = hook_approved.get(&call.id) {
+                    if !decisions[index].0 {
+                        decisions[index] = (true, Some(message.clone()));
+                    }
+                }
+            }
             if approval_enabled && approval_mode == "smart" {
                 // Smart mode replaces the human prompt for low-risk calls
                 // with an auxiliary model. Anything unclear still escalates
@@ -788,10 +943,54 @@ impl AgentRuntime {
                         reviewed_decisions.push(decision);
                         continue;
                     }
-                    match self
+                    hooks::emit(
+                        self.db.clone(),
+                        self.config.clone(),
+                        self.registry.executor().clone(),
+                        turn.user_id.clone(),
+                        Some(turn.bot_id.clone()),
+                        turn_scope(&turn),
+                        "pre_approval_request",
+                        json!({
+                            "tool_name": call.name,
+                            "args": call.arguments,
+                            "command": call.arguments.get("command"),
+                            "reason": decision.1,
+                            "mode": "smart",
+                            "tool_call_id": call.id,
+                            "turn_id": turn.id,
+                            "session_id": turn.conversation_id,
+                        }),
+                    );
+                    let verdict = self
                         .smart_review(&turn, &call, &primary_provider, &model)
-                        .await
-                    {
+                        .await;
+                    let choice = match verdict {
+                        SmartVerdict::Allow => Some("allow"),
+                        SmartVerdict::Deny => Some("deny"),
+                        SmartVerdict::Ask => None,
+                    };
+                    if let Some(choice) = choice {
+                        hooks::emit(
+                            self.db.clone(),
+                            self.config.clone(),
+                            self.registry.executor().clone(),
+                            turn.user_id.clone(),
+                            Some(turn.bot_id.clone()),
+                            turn_scope(&turn),
+                            "post_approval_response",
+                            json!({
+                                "tool_name": call.name,
+                                "args": call.arguments,
+                                "tool_call_id": call.id,
+                                "turn_id": turn.id,
+                                "session_id": turn.conversation_id,
+                                "choice": choice,
+                                "decided_by": "smart",
+                            }),
+                        );
+                    }
+                    match verdict {
                         SmartVerdict::Allow => {
                             let _ = audit::record_scoped(
                                 &self.db,
@@ -851,17 +1050,23 @@ impl AgentRuntime {
             // of shell calls cannot exhaust the host. Results are persisted
             // in call order to keep conversation history deterministic.
             let turn_ref = &turn;
-            let executions: Vec<(usize, ToolExecution)> = futures_util::stream::iter(
-                calls
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, call)| async move {
-                        (index, self.perform_call(turn_ref, &call).await)
-                    }),
-            )
-            .buffer_unordered(4)
-            .collect()
-            .await;
+            let planned: Vec<(usize, ToolCall, Option<String>)> = calls
+                .into_iter()
+                .enumerate()
+                .map(|(index, call)| {
+                    let blocked = hook_blocked.get(&call.id).cloned();
+                    (index, call, blocked)
+                })
+                .collect();
+            let executions: Vec<(usize, ToolExecution)> =
+                futures_util::stream::iter(planned.into_iter().map(
+                    |(index, call, blocked)| async move {
+                        (index, self.perform_call(turn_ref, &call, blocked).await)
+                    },
+                ))
+                .buffer_unordered(4)
+                .collect()
+                .await;
             let mut executions = executions;
             executions.sort_by_key(|(index, _)| *index);
             for (_, execution) in executions {
@@ -897,6 +1102,44 @@ impl AgentRuntime {
             }
             let approval_id = Uuid::new_v4().simple().to_string();
             let action_json = serde_json::to_string(&call.arguments)?;
+            hooks::emit(
+                self.db.clone(),
+                self.config.clone(),
+                self.registry.executor().clone(),
+                turn.user_id.clone(),
+                Some(turn.bot_id.clone()),
+                turn_scope(turn),
+                "pre_approval_request",
+                json!({
+                    "tool_name": call.name,
+                    "args": call.arguments,
+                    "command": call.arguments.get("command"),
+                    "pattern_key": super::policy::approval_allow_key(&call.name, &call.arguments),
+                    "reason": reason,
+                    "approval_id": approval_id,
+                    "tool_call_id": call.id,
+                    "turn_id": turn.id,
+                    "session_id": turn.conversation_id,
+                }),
+            );
+            if call.name == "ask_user" {
+                hooks::emit(
+                    self.db.clone(),
+                    self.config.clone(),
+                    self.registry.executor().clone(),
+                    turn.user_id.clone(),
+                    Some(turn.bot_id.clone()),
+                    turn_scope(turn),
+                    "on_human_input_request",
+                    json!({
+                        "kind": "clarification",
+                        "request_id": approval_id,
+                        "session_id": turn.conversation_id,
+                        "turn_id": turn.id,
+                        "prompt": call.arguments.get("question"),
+                    }),
+                );
+            }
             sqlx::query(
                 "INSERT INTO approvals(id, turn_id, tool_call_id, tool_name, action_json, reason, status, expires_at, created_at) VALUES(?, ?, ?, ?, ?, ?, 'pending', ?, ?)",
             )
@@ -966,7 +1209,12 @@ impl AgentRuntime {
         Ok(())
     }
 
-    async fn perform_call(&self, turn: &TurnRow, call: &ToolCall) -> ToolExecution {
+    async fn perform_call(
+        &self,
+        turn: &TurnRow,
+        call: &ToolCall,
+        pre_blocked: Option<String>,
+    ) -> ToolExecution {
         let _ = self
             .emit(
                 turn,
@@ -976,6 +1224,29 @@ impl AgentRuntime {
             .await;
         let started = Instant::now();
         let otel_start = otel::now_ns();
+        if let Some(message) = pre_blocked {
+            let result = json!({
+                "error": "blocked by lifecycle hook",
+                "message": message.clone(),
+            })
+            .to_string();
+            let _ = audit::record_scoped(
+                &self.db,
+                None,
+                Some(&turn.user_id),
+                Some(&turn.bot_id),
+                "tool.hook_blocked",
+                Some(&turn.id),
+                json!({"tool": call.name, "message": message}),
+            )
+            .await;
+            return ToolExecution {
+                call: call.clone(),
+                result,
+                duration_ms: started.elapsed().as_millis() as i64,
+                is_error: true,
+            };
+        }
         if let Some(reason) = hardline_violation(&call.name, &call.arguments) {
             let result = json!({
                 "error": "blocked by hardline policy",
@@ -1037,6 +1308,7 @@ impl AgentRuntime {
             turn_id: turn.id.clone(),
             user_id: turn.user_id.clone(),
             bot_id: turn.bot_id.clone(),
+            workspace_subdir: turn.workspace_subdir.clone(),
         };
         let result = redact::redact(
             &self
@@ -1079,6 +1351,71 @@ impl AgentRuntime {
             duration_ms,
             is_error,
         }
+    }
+
+    /// `on_session_end` fires once a turn reaches a terminal state. A turn
+    /// suspended for approval is not over yet; the resumed turn emits it.
+    async fn emit_session_end(&self, turn: &TurnRow) {
+        let status: Option<String> = sqlx::query_scalar("SELECT status FROM turns WHERE id = ?")
+            .bind(&turn.id)
+            .fetch_optional(&self.db)
+            .await
+            .ok()
+            .flatten();
+        let status = status.unwrap_or_default();
+        if !matches!(
+            status.as_str(),
+            "completed" | "failed" | "cancelled" | "interrupted"
+        ) {
+            return;
+        }
+        hooks::emit(
+            self.db.clone(),
+            self.config.clone(),
+            self.registry.executor().clone(),
+            turn.user_id.clone(),
+            Some(turn.bot_id.clone()),
+            turn_scope(turn),
+            "on_session_end",
+            json!({
+                "session_id": turn.conversation_id,
+                "turn_id": turn.id,
+                "status": status,
+                "completed": status == "completed",
+                "failed": status == "failed",
+                "interrupted": status == "interrupted",
+                "platform": "api",
+            }),
+        );
+    }
+
+    fn emit_post_tool(
+        &self,
+        turn: &TurnRow,
+        call: &ToolCall,
+        result: &str,
+        status: &str,
+        duration_ms: i64,
+    ) {
+        hooks::emit(
+            self.db.clone(),
+            self.config.clone(),
+            self.registry.executor().clone(),
+            turn.user_id.clone(),
+            Some(turn.bot_id.clone()),
+            turn_scope(turn),
+            "post_tool_call",
+            json!({
+                "tool_name": call.name,
+                "args": call.arguments,
+                "result": result.chars().take(10_000).collect::<String>(),
+                "tool_call_id": call.id,
+                "turn_id": turn.id,
+                "conversation_id": turn.conversation_id,
+                "duration_ms": duration_ms,
+                "status": status,
+            }),
+        );
     }
 
     async fn finish_call(&self, turn: &TurnRow, execution: ToolExecution) -> Result<()> {
@@ -1131,6 +1468,13 @@ impl AgentRuntime {
             }),
         )
         .await?;
+        self.emit_post_tool(
+            turn,
+            call,
+            &execution.result,
+            if execution.is_error { "error" } else { "ok" },
+            execution.duration_ms,
+        );
         Ok(())
     }
 
@@ -1154,6 +1498,7 @@ impl AgentRuntime {
             }),
         )
         .await?;
+        self.emit_post_tool(turn, call, &result, "denied", 0);
         Ok(())
     }
 
@@ -1279,6 +1624,7 @@ impl AgentRuntime {
             }),
         )
         .await?;
+        self.emit_post_tool(turn, call, &result, "blocked", 0);
         Ok(())
     }
 
@@ -1321,6 +1667,7 @@ impl AgentRuntime {
             }),
         )
         .await?;
+        self.emit_post_tool(turn, call, &result, "blocked", 0);
         Ok(())
     }
 
@@ -1673,6 +2020,7 @@ impl AgentRuntime {
         max_context_tokens: i64,
         memory_vector: Option<&[f32]>,
         context_files: &str,
+        hook_context: &str,
     ) -> Result<Vec<Message>> {
         let conversation_id = turn.conversation_id.as_str();
         let summary = compression::get_summary(&self.db, conversation_id).await?;
@@ -1849,6 +2197,19 @@ impl AgentRuntime {
                 message.content.push_str("\n\n<context-note>\n");
                 message.content.push_str(&note);
                 message.content.push_str("\n</context-note>");
+            }
+        }
+        if !hook_context.trim().is_empty() {
+            // pre_llm_call output goes on the user message, never the system
+            // prompt, to preserve the cached prefix.
+            if let Some(message) = messages
+                .iter_mut()
+                .rev()
+                .find(|message| message.role == "user")
+            {
+                message.content.push_str("\n\n<hook-context>\n");
+                message.content.push_str(hook_context.trim());
+                message.content.push_str("\n</hook-context>");
             }
         }
         Ok(messages)

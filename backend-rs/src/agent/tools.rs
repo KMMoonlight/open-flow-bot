@@ -45,6 +45,25 @@ pub struct ToolCallContext {
     pub turn_id: String,
     pub user_id: String,
     pub bot_id: String,
+    /// Workspace-relative directory for this turn. Subagents running in an
+    /// isolated git worktree set this to `.worktrees/<name>` so every
+    /// executor path resolves there instead of the shared workspace root.
+    pub workspace_subdir: Option<String>,
+}
+
+impl ToolCallContext {
+    pub fn executor_scope(&self) -> String {
+        match self
+            .workspace_subdir
+            .as_deref()
+            .map(str::trim)
+            .map(|value| value.trim_matches('/'))
+            .filter(|value| !value.is_empty())
+        {
+            Some(subdir) => format!("{}/{}", self.user_id, subdir),
+            None => self.user_id.clone(),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -65,6 +84,10 @@ impl ToolRegistry {
 
     pub fn attach_runtime(&self, runtime: Arc<AgentRuntime>) {
         let _ = self.runtime.set(runtime);
+    }
+
+    pub fn executor(&self) -> &ExecutorClient {
+        &self.context.executor
     }
 
     pub fn attach_scheduler(&self, scheduler: Arc<Scheduler>) {
@@ -1046,7 +1069,7 @@ impl ToolRegistry {
         let result = self
             .context
             .executor
-            .exec(&context.user_id, command, cwd, timeout)
+            .exec(&context.executor_scope(), command, cwd, timeout)
             .await?;
         Ok(json!({
             "exit_code": result.get("exit_code"),
@@ -1073,7 +1096,7 @@ impl ToolRegistry {
                 let cwd = arguments.get("cwd").and_then(Value::as_str);
                 self.context
                     .executor
-                    .process_start(&context.user_id, command, cwd)
+                    .process_start(&context.executor_scope(), command, cwd)
                     .await
             }
             "status" => {
@@ -1086,7 +1109,7 @@ impl ToolRegistry {
                 let mut value = self
                     .context
                     .executor
-                    .process_status(&context.user_id, id)
+                    .process_status(&context.executor_scope(), id)
                     .await?;
                 for (key, limit) in [("stdout", 20_000usize), ("stderr", 8_000)] {
                     if let Some(text) = value.get(key).and_then(Value::as_str) {
@@ -1098,7 +1121,12 @@ impl ToolRegistry {
                 }
                 Ok(value)
             }
-            "list" => self.context.executor.process_list(&context.user_id).await,
+            "list" => {
+                self.context
+                    .executor
+                    .process_list(&context.executor_scope())
+                    .await
+            }
             "kill" => {
                 let id = arguments
                     .get("id")
@@ -1108,7 +1136,7 @@ impl ToolRegistry {
                     .ok_or("id is required")?;
                 self.context
                     .executor
-                    .process_kill(&context.user_id, id)
+                    .process_kill(&context.executor_scope(), id)
                     .await
             }
             other => Err(format!("unknown process action: {other}")),
@@ -1136,7 +1164,7 @@ impl ToolRegistry {
             .clamp(1, 100_000) as usize;
         self.context
             .executor
-            .read(&context.user_id, path, offset, limit)
+            .read(&context.executor_scope(), path, offset, limit)
             .await
     }
 
@@ -1162,7 +1190,7 @@ impl ToolRegistry {
         }
         self.context
             .executor
-            .write(&context.user_id, path, content)
+            .write(&context.executor_scope(), path, content)
             .await
     }
 
@@ -1185,7 +1213,7 @@ impl ToolRegistry {
         }
         self.context
             .executor
-            .patch(&context.user_id, path, old, new)
+            .patch(&context.executor_scope(), path, old, new)
             .await
     }
 
@@ -1202,7 +1230,10 @@ impl ToolRegistry {
         if path.is_empty() {
             return Err("path is required".into());
         }
-        self.context.executor.delete(&context.user_id, path).await
+        self.context
+            .executor
+            .delete(&context.executor_scope(), path)
+            .await
     }
 
     async fn move_file(
@@ -1225,7 +1256,7 @@ impl ToolRegistry {
         }
         self.context
             .executor
-            .rename(&context.user_id, from, to)
+            .rename(&context.executor_scope(), from, to)
             .await
     }
 
@@ -1242,7 +1273,10 @@ impl ToolRegistry {
         if path.is_empty() {
             return Err("path is required".into());
         }
-        self.context.executor.make_dir(&context.user_id, path).await
+        self.context
+            .executor
+            .make_dir(&context.executor_scope(), path)
+            .await
     }
 
     async fn list_dir(
@@ -1251,7 +1285,10 @@ impl ToolRegistry {
         context: &ToolCallContext,
     ) -> Result<Value, String> {
         let path = arguments.get("path").and_then(Value::as_str).unwrap_or(".");
-        self.context.executor.list(&context.user_id, path).await
+        self.context
+            .executor
+            .list(&context.executor_scope(), path)
+            .await
     }
 
     async fn send_file(
@@ -1267,7 +1304,11 @@ impl ToolRegistry {
         if path.is_empty() {
             return Err("path is required".into());
         }
-        let exported = self.context.executor.export(&context.user_id, path).await?;
+        let exported = self
+            .context
+            .executor
+            .export(&context.executor_scope(), path)
+            .await?;
         let source = exported
             .get("path")
             .and_then(Value::as_str)
@@ -1431,7 +1472,7 @@ impl ToolRegistry {
         let image = self
             .context
             .executor
-            .read_image(&context.user_id, path)
+            .read_image(&context.executor_scope(), path)
             .await?;
         let mime = image
             .get("mime")
@@ -1526,7 +1567,7 @@ impl ToolRegistry {
         self.context
             .executor
             .search(
-                &context.user_id,
+                &context.executor_scope(),
                 pattern,
                 path,
                 regex,
@@ -1554,7 +1595,7 @@ impl ToolRegistry {
             .clamp(1, 1_000) as usize;
         self.context
             .executor
-            .glob(&context.user_id, pattern, path, max_results)
+            .glob(&context.executor_scope(), pattern, path, max_results)
             .await
     }
 
@@ -2712,7 +2753,7 @@ fn tool_search_score(tool: &McpTool, terms: &[String]) -> i64 {
     score
 }
 
-fn host_blocked(host: &str, blocklist: &[String]) -> bool {
+pub(crate) fn host_blocked(host: &str, blocklist: &[String]) -> bool {
     let host = host.trim_end_matches('.').to_ascii_lowercase();
     blocklist.iter().any(|entry| {
         let entry = entry
@@ -2724,7 +2765,7 @@ fn host_blocked(host: &str, blocklist: &[String]) -> bool {
     })
 }
 
-async fn ensure_public_url(
+pub(crate) async fn ensure_public_url(
     url: &reqwest::Url,
     allow_private: bool,
     blocklist: &[String],
@@ -2807,7 +2848,7 @@ fn search_snippet(content: &str, query: &str) -> String {
         .collect()
 }
 
-fn is_private_ip(ip: std::net::IpAddr) -> bool {
+pub(crate) fn is_private_ip(ip: std::net::IpAddr) -> bool {
     match ip {
         std::net::IpAddr::V4(v4) => {
             let octets = v4.octets();
