@@ -1188,7 +1188,7 @@ fn spawn_webhook(
     });
 }
 
-fn sign(secret: &str, timestamp: i64, body: &str) -> String {
+pub(crate) fn sign(secret: &str, timestamp: i64, body: &str) -> String {
     let mut mac =
         Hmac::<Sha256>::new_from_slice(secret.as_bytes()).expect("HMAC accepts keys of any length");
     mac.update(format!("{timestamp}.{body}").as_bytes());

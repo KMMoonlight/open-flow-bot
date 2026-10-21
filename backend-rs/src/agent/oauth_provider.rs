@@ -113,6 +113,7 @@ impl OAuthProvider {
                 )
                 .with_bearer_auth()
                 .with_thinking_budget(self.config.anthropic_thinking_budget_tokens)
+                .with_cache_ttl(&self.config.anthropic_cache_ttl)
                 .with_headers(headers),
             ),
             _ => Arc::new(

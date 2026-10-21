@@ -5,6 +5,21 @@ use serde_json::{Value, json};
 
 use crate::config::Config;
 
+/// Percent-encode a query value. Scopes contain `/`, so they cannot be
+/// interpolated into a URL without encoding.
+fn encode_query(value: &str) -> String {
+    let mut output = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                output.push(byte as char)
+            }
+            _ => output.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    output
+}
+
 #[derive(Clone)]
 pub struct ExecutorClient {
     base_url: String,
@@ -363,7 +378,8 @@ impl ExecutorClient {
 
     pub async fn snapshots(&self, scope: &str, limit: usize) -> Result<Value, String> {
         self.get(&format!(
-            "/snapshots?scope={scope}&limit={}",
+            "/snapshots?scope={}&limit={}",
+            encode_query(scope),
             limit.clamp(1, 200)
         ))
         .await
@@ -375,8 +391,24 @@ impl ExecutorClient {
     }
 
     pub async fn snapshot_restore(&self, scope: &str, id: &str) -> Result<Value, String> {
-        self.post(&format!("/snapshots/{id}/restore?scope={scope}"), json!({}))
-            .await
+        self.post(
+            &format!(
+                "/snapshots/{}/restore?scope={}",
+                encode_query(id),
+                encode_query(scope)
+            ),
+            json!({}),
+        )
+        .await
+    }
+
+    pub async fn snapshot_diff(&self, scope: &str, id: &str) -> Result<Value, String> {
+        self.get(&format!(
+            "/snapshots/{}/diff?scope={}",
+            encode_query(id),
+            encode_query(scope)
+        ))
+        .await
     }
 
     pub async fn snapshot_prune(&self, scope: &str, before: &str) -> Result<Value, String> {

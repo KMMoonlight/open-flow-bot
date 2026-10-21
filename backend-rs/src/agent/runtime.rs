@@ -20,6 +20,7 @@ use crate::services::audit;
 use crate::services::compression;
 use crate::services::hooks;
 use crate::services::memories::{MemoryService, cosine};
+use crate::services::memory_provider::MemoryProvider;
 use crate::services::notifications;
 use crate::services::otel::{self, OtelExporter};
 use crate::services::push;
@@ -65,6 +66,11 @@ pub struct TurnRow {
     /// Workspace-relative directory for turns running in an isolated
     /// subagent worktree.
     pub workspace_subdir: Option<String>,
+    /// Extra system instructions supplied by the OpenAI-compatible API.
+    pub system_prompt: Option<String>,
+    /// Per-turn model/provider overrides supplied by the API.
+    pub model_override: Option<String>,
+    pub provider_override: Option<String>,
     pub created_at: String,
     pub started_at: Option<String>,
     pub finished_at: Option<String>,
@@ -484,18 +490,45 @@ impl AgentRuntime {
                 serde_json::from_str::<serde_json::Map<String, Value>>(&bot.settings_json).ok()
             })
             .unwrap_or_default();
-        let configured_model = bot_settings
-            .get("model")
-            .and_then(Value::as_str)
+        let configured_model = turn
+            .model_override
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
             .map(str::to_string)
-            .or_else(|| bot.as_ref().and_then(|bot| bot.model.clone()))
-            .or_else(|| settings.get("model").cloned());
+            .or_else(|| {
+                bot_settings
+                    .get("model")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                    .or_else(|| bot.as_ref().and_then(|bot| bot.model.clone()))
+                    .or_else(|| settings.get("model").cloned())
+            });
         for (key, value) in bot_settings {
             let value = match value {
                 Value::String(value) => value,
                 other => other.to_string(),
             };
             settings.insert(key, value);
+        }
+        // OpenAI-compatible turns may pin a provider/model per request. Put
+        // the overrides in the merged settings so auxiliary calls (memory
+        // extraction, compression, smart approval) follow the same route.
+        if let Some(provider) = turn
+            .provider_override
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            settings.insert("model_provider".into(), provider.to_string());
+        }
+        if let Some(model) = turn
+            .model_override
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            settings.insert("model".into(), model.to_string());
         }
         let max_steps: usize = settings
             .get("max_steps")
@@ -2181,6 +2214,38 @@ impl AgentRuntime {
         Ok(seq)
     }
 
+    /// Ordered routes for an auxiliary task: explicit task route, task
+    /// fallback, then the main chat route (deduplicated).
+    fn auxiliary_routes(
+        &self,
+        purpose: &str,
+        primary_provider: &str,
+        primary_model: &str,
+    ) -> Vec<(String, String)> {
+        let (provider, model, fallback_provider, fallback_model) = match purpose {
+            "compression" => (
+                &self.config.compression_provider,
+                &self.config.compression_model,
+                &self.config.compression_fallback_provider,
+                &self.config.compression_fallback_model,
+            ),
+            _ => (
+                &self.config.vision_provider,
+                &self.config.vision_model,
+                &self.config.vision_fallback_provider,
+                &self.config.vision_fallback_model,
+            ),
+        };
+        auxiliary_route_list(
+            provider.as_deref(),
+            model.as_deref(),
+            fallback_provider.as_deref(),
+            fallback_model.as_deref(),
+            primary_provider,
+            primary_model,
+        )
+    }
+
     async fn maybe_compress(
         &self,
         turn: &TurnRow,
@@ -2205,54 +2270,58 @@ impl AgentRuntime {
             .get("model_provider")
             .cloned()
             .unwrap_or_else(|| self.config.model_provider.clone());
-        if provider_name != "mock" {
-            let mut transcript = String::new();
-            if let Some(previous) = &summary {
-                transcript.push_str("Previous summary:\n");
-                transcript.push_str(previous.summary.trim());
-                transcript.push_str("\n\n");
+        let mut transcript = String::new();
+        if let Some(previous) = &summary {
+            transcript.push_str("Previous summary:\n");
+            transcript.push_str(previous.summary.trim());
+            transcript.push_str("\n\n");
+        }
+        for (_, role, content) in &rows[..split] {
+            if transcript.len() >= 50_000 {
+                break;
             }
-            for (_, role, content) in &rows[..split] {
-                if transcript.len() >= 50_000 {
-                    break;
-                }
-                transcript.push_str(&format!(
-                    "{role}: {}\n",
-                    content.chars().take(1200).collect::<String>()
-                ));
+            transcript.push_str(&format!(
+                "{role}: {}\n",
+                content.chars().take(1200).collect::<String>()
+            ));
+        }
+        let prompt = format!(
+            "Summarize the earlier part of this conversation. Keep durable facts, decisions, user preferences and open tasks. Plain text only, at most 4000 characters.\n\n{transcript}"
+        );
+        let mut summarized: Option<String> = None;
+        for (route_provider, route_model) in
+            self.auxiliary_routes("compression", &provider_name, model)
+        {
+            if route_provider == "mock" {
+                continue;
             }
-            let prompt = format!(
-                "Summarize the earlier part of this conversation. Keep durable facts, decisions, user preferences and open tasks. Plain text only, at most 4000 characters.\n\n{transcript}"
-            );
             if let Ok(summary) = self
-                .complete_text(turn, "compression", &provider_name, model, &prompt)
+                .complete_text(turn, "compression", &route_provider, &route_model, &prompt)
                 .await
             {
                 let summary = summary.trim();
                 if !summary.is_empty() {
-                    let summary = summary.chars().take(12_000).collect::<String>();
-                    compression::store_summary(
-                        &self.db,
-                        &turn.conversation_id,
-                        through_seq,
-                        &summary,
-                    )
-                    .await?;
-                    self.emit_hook(
-                        turn,
-                        "post_compaction",
-                        json!({
-                            "session_id": turn.conversation_id,
-                            "turn_id": turn.id,
-                            "mode": "summary",
-                            "through_seq": through_seq,
-                            "messages_compacted": split,
-                            "summary_chars": summary.chars().count(),
-                        }),
-                    );
-                    return Ok(());
+                    summarized = Some(summary.chars().take(12_000).collect());
+                    break;
                 }
             }
+        }
+        if let Some(summary) = summarized {
+            compression::store_summary(&self.db, &turn.conversation_id, through_seq, &summary)
+                .await?;
+            self.emit_hook(
+                turn,
+                "post_compaction",
+                json!({
+                    "session_id": turn.conversation_id,
+                    "turn_id": turn.id,
+                    "mode": "summary",
+                    "through_seq": through_seq,
+                    "messages_compacted": split,
+                    "summary_chars": summary.chars().count(),
+                }),
+            );
+            return Ok(());
         }
         compression::compress(&self.db, &turn.conversation_id, keep_tail as i64, 12_000).await?;
         self.emit_hook(
@@ -2460,6 +2529,20 @@ impl AgentRuntime {
             .get("system_prompt")
             .cloned()
             .unwrap_or_else(|| "You are a personal agent running on the user's server.".into());
+        // System messages from the OpenAI-compatible API are authenticated
+        // operator/user instructions, unlike untrusted tool or web content.
+        let base = match turn
+            .system_prompt
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            Some(extra) => {
+                let extra: String = extra.chars().take(20_000).collect();
+                format!("{base}\n\n## Client instructions\n{extra}")
+            }
+            None => base,
+        };
         let memory = self.memory_for_prompt(turn, memory_vector).await?;
         let skill_index = self.skill_index_for_prompt(turn).await;
         let bot = users::get_bot(&self.db, &turn.bot_id).await?;
@@ -2661,6 +2744,42 @@ impl AgentRuntime {
         }
         if !db_memories.is_empty() {
             memory_parts.push(db_memories.join("\n"));
+        }
+        // External providers add recall beyond the local store. Their output
+        // is untrusted and already screened for credentials/injection by the
+        // provider client; failures must not break prompt construction.
+        let provider = MemoryProvider::new(self.config.clone());
+        if provider.enabled() {
+            let query: Option<String> = sqlx::query_scalar(
+                "SELECT content FROM messages WHERE conversation_id = ? AND role = 'user' AND draft_content IS NULL ORDER BY seq DESC LIMIT 1",
+            )
+            .bind(&turn.conversation_id)
+            .fetch_optional(&self.db)
+            .await
+            .ok()
+            .flatten()
+            .map(|content: String| content.chars().take(4_000).collect())
+            .filter(|content: &String| !content.trim().is_empty());
+            if let Some(query) = query {
+                match provider
+                    .search(&turn.user_id, &turn.bot_id, &query, 10)
+                    .await
+                {
+                    Ok(items) => {
+                        let external: Vec<String> = items
+                            .into_iter()
+                            .filter(|item| !db_memories.iter().any(|existing| existing == item))
+                            .filter(|item| !legacy_memory.contains(item))
+                            .collect();
+                        if !external.is_empty() {
+                            memory_parts.push(external.join("\n"));
+                        }
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "external memory recall failed");
+                    }
+                }
+            }
         }
         let mut memory = memory_parts.join("\n");
         if memory.chars().count() > MAX_MEMORY_INJECTION_CHARS {
@@ -3043,7 +3162,46 @@ impl AgentRuntime {
 }
 
 fn is_unattended_origin(origin: &str) -> bool {
-    matches!(origin, "job" | "webhook" | "heartbeat")
+    matches!(origin, "job" | "webhook" | "heartbeat" | "openai_api")
+}
+
+/// Ordered provider/model routes for an auxiliary task. An explicitly
+/// configured task provider defaults to the primary provider; a configured
+/// fallback model without a provider does the same. The primary chat route is
+/// always last and duplicates are removed, so a misconfigured route cannot
+/// make the caller retry the same endpoint.
+fn auxiliary_route_list(
+    provider: Option<&str>,
+    model: Option<&str>,
+    fallback_provider: Option<&str>,
+    fallback_model: Option<&str>,
+    primary_provider: &str,
+    primary_model: &str,
+) -> Vec<(String, String)> {
+    let mut routes: Vec<(String, String)> = vec![];
+    if let Some(model) = model {
+        routes.push((
+            provider.unwrap_or(primary_provider).to_string(),
+            model.to_string(),
+        ));
+    }
+    if let Some(model) = fallback_model {
+        routes.push((
+            fallback_provider.unwrap_or(primary_provider).to_string(),
+            model.to_string(),
+        ));
+    }
+    routes.push((primary_provider.to_string(), primary_model.to_string()));
+    let mut deduped = Vec::with_capacity(routes.len());
+    for route in routes {
+        if !deduped
+            .iter()
+            .any(|existing: &(String, String)| existing == &route)
+        {
+            deduped.push(route);
+        }
+    }
+    deduped
 }
 
 /// Decide how much of the active (not-yet-summarized) transcript to keep when
@@ -3459,6 +3617,7 @@ mod tests {
         assert!(is_unattended_origin("job"));
         assert!(is_unattended_origin("webhook"));
         assert!(is_unattended_origin("heartbeat"));
+        assert!(is_unattended_origin("openai_api"));
         assert!(!is_unattended_origin("interactive"));
         assert!(!is_unattended_origin("subagent"));
     }
@@ -3470,5 +3629,54 @@ mod tests {
         assert_eq!(parse_smart_verdict("DENY\n"), SmartVerdict::Deny);
         assert_eq!(parse_smart_verdict("I think allow"), SmartVerdict::Ask);
         assert_eq!(parse_smart_verdict(""), SmartVerdict::Ask);
+    }
+
+    #[test]
+    fn auxiliary_routes_try_task_then_fallback_then_primary() {
+        let routes = auxiliary_route_list(
+            Some("openai"),
+            Some("gpt-4o-mini"),
+            Some("anthropic"),
+            Some("claude-haiku-5-5"),
+            "anthropic",
+            "claude-sonnet-5-5",
+        );
+        assert_eq!(
+            routes,
+            vec![
+                ("openai".to_string(), "gpt-4o-mini".to_string()),
+                ("anthropic".to_string(), "claude-haiku-5-5".to_string()),
+                ("anthropic".to_string(), "claude-sonnet-5-5".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn auxiliary_routes_inherit_the_primary_provider_and_dedupe() {
+        // A model without a provider uses the chat provider.
+        let routes = auxiliary_route_list(
+            None,
+            Some("gpt-4o-mini"),
+            None,
+            Some("claude-sonnet-5-5"),
+            "anthropic",
+            "claude-sonnet-5-5",
+        );
+        assert_eq!(
+            routes,
+            vec![
+                ("anthropic".to_string(), "gpt-4o-mini".to_string()),
+                ("anthropic".to_string(), "claude-sonnet-5-5".to_string()),
+            ]
+        );
+
+        // An unconfigured task leaves only the primary route.
+        let routes = auxiliary_route_list(None, None, None, None, "openai", "gpt-5");
+        assert_eq!(routes, vec![("openai".to_string(), "gpt-5".to_string())]);
+
+        // A task route identical to the primary route is not retried.
+        let routes =
+            auxiliary_route_list(Some("openai"), Some("gpt-5"), None, None, "openai", "gpt-5");
+        assert_eq!(routes, vec![("openai".to_string(), "gpt-5".to_string())]);
     }
 }

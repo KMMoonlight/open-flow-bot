@@ -14,6 +14,13 @@ fn state() -> (TempDir, TempDir, TempDir, ExecutorState) {
 }
 
 fn state_with_browser(browser_url: Option<String>) -> (TempDir, TempDir, TempDir, ExecutorState) {
+    state_with_snapshot_limit(browser_url, 50)
+}
+
+fn state_with_snapshot_limit(
+    browser_url: Option<String>,
+    max_count: usize,
+) -> (TempDir, TempDir, TempDir, ExecutorState) {
     let workspace = TempDir::new().unwrap();
     let files = TempDir::new().unwrap();
     let snapshots = TempDir::new().unwrap();
@@ -27,6 +34,10 @@ fn state_with_browser(browser_url: Option<String>) -> (TempDir, TempDir, TempDir
         browser_timeout_seconds: 5,
         snapshots_enabled: true,
         snapshots_dir: std::fs::canonicalize(snapshots.path()).unwrap(),
+        snapshots_max_count: max_count,
+        snapshots_max_total_mb: 500,
+        snapshots_max_file_mb: 10,
+        snapshots_shell_always: true,
         egress_proxy_url: None,
         sandbox_mode: personal_agent_backend::executor::SandboxMode::None,
         sandbox_network: true,
@@ -723,6 +734,178 @@ async fn workspace_snapshot_and_restore() {
 }
 
 #[tokio::test]
+async fn snapshot_restore_removes_files_created_after_the_snapshot() {
+    let (_workspace, _files, _snapshots, state) = state();
+    let app = routes::app(state);
+
+    let response = app
+        .clone()
+        .oneshot(request(
+            "/write",
+            Some("test-token"),
+            serde_json::json!({"path": "a.txt", "content": "one"}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    // The first snapshot of an empty workspace has no changes and is not
+    // committed, so write twice before taking the reference point.
+    let response = app
+        .clone()
+        .oneshot(request(
+            "/write",
+            Some("test-token"),
+            serde_json::json!({"path": "a.txt", "content": "two"}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let response = app
+        .clone()
+        .oneshot(get("/snapshots", Some("test-token")))
+        .await
+        .unwrap();
+    let value = json(response).await;
+    let snapshot_id = value["snapshots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|snapshot| snapshot["label"] == "before write_file")
+        .expect("snapshot before the first write")["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let response = app
+        .clone()
+        .oneshot(request(
+            "/write",
+            Some("test-token"),
+            serde_json::json!({"path": "b.txt", "content": "two"}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let response = app
+        .clone()
+        .oneshot(request(
+            &format!("/snapshots/{snapshot_id}/restore"),
+            Some("test-token"),
+            serde_json::json!({}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let response = app
+        .clone()
+        .oneshot(request(
+            "/list",
+            Some("test-token"),
+            serde_json::json!({"path": "."}),
+        ))
+        .await
+        .unwrap();
+    let value = json(response).await;
+    let entries = value["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["name"], "a.txt");
+
+    let response = app
+        .clone()
+        .oneshot(request(
+            "/read",
+            Some("test-token"),
+            serde_json::json!({"path": "a.txt"}),
+        ))
+        .await
+        .unwrap();
+    let value = json(response).await;
+    assert_eq!(value["content"], "one");
+
+    let response = app
+        .oneshot(request(
+            "/read",
+            Some("test-token"),
+            serde_json::json!({"path": "b.txt"}),
+        ))
+        .await
+        .unwrap();
+    assert_ne!(response.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn snapshot_diff_shows_changes_since_the_snapshot() {
+    let (_workspace, _files, _snapshots, state) = state();
+    let app = routes::app(state);
+    for content in ["one", "two"] {
+        let response = app
+            .clone()
+            .oneshot(request(
+                "/write",
+                Some("test-token"),
+                serde_json::json!({"path": "a.txt", "content": content}),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+    let response = app
+        .clone()
+        .oneshot(get("/snapshots", Some("test-token")))
+        .await
+        .unwrap();
+    let value = json(response).await;
+    let snapshot_id = value["snapshots"]
+        .as_array()
+        .unwrap()
+        .last()
+        .expect("a snapshot exists")["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let response = app
+        .oneshot(get(
+            &format!("/snapshots/{snapshot_id}/diff"),
+            Some("test-token"),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let value = json(response).await;
+    let diff = value["diff"].as_str().unwrap();
+    assert!(diff.contains("a.txt"), "{diff}");
+    assert!(diff.contains("+two"), "{diff}");
+}
+
+#[tokio::test]
+async fn snapshot_count_limit_prunes_even_within_one_second() {
+    let (_workspace, _files, _snapshots, state) = state_with_snapshot_limit(None, 2);
+    let app = routes::app(state);
+    for index in 0..5 {
+        let response = app
+            .clone()
+            .oneshot(request(
+                "/write",
+                Some("test-token"),
+                serde_json::json!({"path": format!("f{index}.txt"), "content": "x"}),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+    let response = app
+        .oneshot(get("/snapshots", Some("test-token")))
+        .await
+        .unwrap();
+    let value = json(response).await;
+    assert!(value["snapshots"].as_array().unwrap().len() <= 2, "{value}");
+}
+
+#[tokio::test]
 async fn snapshot_prune_keeps_recent_and_removes_expired_repo() {
     let (_workspace, _files, _snapshots, state) = state();
     let app = routes::app(state);
@@ -863,6 +1046,10 @@ fn bubblewrap_args_scope_workspace_and_network() {
         browser_timeout_seconds: 5,
         snapshots_enabled: false,
         snapshots_dir: std::fs::canonicalize(snapshots.path()).unwrap(),
+        snapshots_max_count: 50,
+        snapshots_max_total_mb: 500,
+        snapshots_max_file_mb: 10,
+        snapshots_shell_always: true,
         egress_proxy_url: None,
         sandbox_mode: SandboxMode::Bwrap,
         sandbox_network: false,
@@ -1143,6 +1330,10 @@ fn worktree_scope_isolates_workspace_but_shares_uploads() {
         browser_timeout_seconds: 5,
         snapshots_enabled: false,
         snapshots_dir: std::fs::canonicalize(snapshots.path()).unwrap(),
+        snapshots_max_count: 50,
+        snapshots_max_total_mb: 500,
+        snapshots_max_file_mb: 10,
+        snapshots_shell_always: true,
         egress_proxy_url: None,
         sandbox_mode: personal_agent_backend::executor::SandboxMode::None,
         sandbox_network: true,

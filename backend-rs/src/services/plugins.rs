@@ -1,10 +1,12 @@
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::{OnceLock, RwLock};
+use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::agent::executor_client::ExecutorClient;
 use crate::config::Config;
 use crate::db::now_iso;
 
@@ -12,6 +14,11 @@ use super::hooks::{self, HookRow};
 
 const MAX_PLUGINS: usize = 32;
 const MAX_HOOKS_PER_PLUGIN: usize = 16;
+const MAX_TOOLS_PER_PLUGIN: usize = 32;
+const MAX_TOOLS_TOTAL: usize = 128;
+const MAX_TOOL_DESCRIPTION_CHARS: usize = 2_000;
+const MAX_TOOL_RESPONSE_CHARS: usize = 50_000;
+const MAX_TOOL_TIMEOUT_SECONDS: u64 = 120;
 
 #[derive(Debug, Clone)]
 pub struct PluginInfo {
@@ -19,12 +26,29 @@ pub struct PluginInfo {
     pub description: String,
     pub source: String,
     pub hooks: usize,
+    pub tools: usize,
+}
+
+/// A tool contributed by a plugin manifest. Shell tools receive the call as a
+/// JSON envelope on stdin; webhook tools receive it as a signed POST body.
+#[derive(Debug, Clone)]
+pub struct PluginTool {
+    pub plugin: String,
+    pub full_name: String,
+    pub description: String,
+    pub parameters: Value,
+    pub kind: String,
+    pub command: Option<String>,
+    pub url: Option<String>,
+    pub secret: Option<String>,
+    pub timeout_seconds: u64,
 }
 
 #[derive(Debug, Default)]
 struct PluginRegistry {
     hooks: Vec<HookRow>,
     plugins: Vec<PluginInfo>,
+    tools: Vec<PluginTool>,
 }
 
 fn registry() -> &'static RwLock<PluginRegistry> {
@@ -41,6 +65,32 @@ struct PluginManifest {
     enabled: bool,
     #[serde(default)]
     hooks: Vec<PluginHook>,
+    #[serde(default)]
+    tools: Vec<PluginToolManifest>,
+}
+
+#[derive(Debug, Deserialize)]
+struct PluginToolManifest {
+    name: String,
+    #[serde(default)]
+    description: String,
+    #[serde(default = "default_parameters")]
+    parameters: Value,
+    kind: String,
+    #[serde(default)]
+    command: Option<String>,
+    #[serde(default)]
+    url: Option<String>,
+    #[serde(default)]
+    secret: Option<String>,
+    #[serde(default)]
+    timeout_seconds: Option<u64>,
+    #[serde(default = "default_true")]
+    enabled: bool,
+}
+
+fn default_parameters() -> Value {
+    json!({"type": "object", "properties": {}, "additionalProperties": false})
 }
 
 #[derive(Debug, Deserialize)]
@@ -72,6 +122,19 @@ fn valid_name(value: &str) -> bool {
             .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.'))
 }
 
+/// Provider tool names are restricted to letters, digits, `_` and `-`.
+fn valid_tool_name(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 64
+        && value
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_'))
+}
+
+fn plugin_tool_name(plugin: &str, tool: &str) -> String {
+    format!("plugin__{plugin}__{tool}")
+}
+
 fn manifest_files(directory: &Path) -> Vec<std::path::PathBuf> {
     let mut files = Vec::new();
     let Ok(entries) = std::fs::read_dir(directory) else {
@@ -96,7 +159,8 @@ async fn compile_manifest(
     config: &Config,
     path: &std::path::Path,
     manifest: PluginManifest,
-) -> Result<(PluginInfo, Vec<HookRow>), String> {
+    seen_tools: &mut HashSet<String>,
+) -> Result<(PluginInfo, Vec<HookRow>, Vec<PluginTool>), String> {
     if !valid_name(&manifest.name) {
         return Err(format!(
             "plugin name '{}' must be 1-64 characters of letters, digits, -, _ or .",
@@ -167,13 +231,102 @@ async fn compile_manifest(
             updated_at: now,
         });
     }
+    let mut tools_out = Vec::new();
+    if manifest.tools.len() > MAX_TOOLS_PER_PLUGIN {
+        return Err(format!(
+            "plugin '{}' has more than {MAX_TOOLS_PER_PLUGIN} tools",
+            manifest.name
+        ));
+    }
+    let mut seen_tool_names = HashSet::new();
+    for tool in manifest.tools {
+        if !tool.enabled {
+            continue;
+        }
+        if !valid_tool_name(&tool.name) {
+            return Err(format!(
+                "plugin '{}' tool name '{}' must be 1-64 characters of letters, digits, _ or -",
+                manifest.name, tool.name
+            ));
+        }
+        if !seen_tool_names.insert(tool.name.clone()) {
+            return Err(format!(
+                "plugin '{}' has a duplicate tool name '{}'",
+                manifest.name, tool.name
+            ));
+        }
+        let full_name = plugin_tool_name(&manifest.name, &tool.name);
+        if !valid_tool_name(&full_name) {
+            return Err(format!(
+                "plugin '{}' tool name '{}' is too long once namespaced",
+                manifest.name, tool.name
+            ));
+        }
+        if !seen_tools.insert(full_name.clone()) {
+            return Err(format!(
+                "plugin '{}' tool '{}' collides with another plugin tool",
+                manifest.name, tool.name
+            ));
+        }
+        let description = tool.description.trim();
+        if description.is_empty() {
+            return Err(format!(
+                "plugin '{}' tool '{}' requires a description",
+                manifest.name, tool.name
+            ));
+        }
+        let description: String = description
+            .chars()
+            .take(MAX_TOOL_DESCRIPTION_CHARS)
+            .collect();
+        if !tool.parameters.is_object() {
+            return Err(format!(
+                "plugin '{}' tool '{}' parameters must be a JSON object schema",
+                manifest.name, tool.name
+            ));
+        }
+        let timeout_seconds = tool
+            .timeout_seconds
+            .unwrap_or(30)
+            .clamp(1, MAX_TOOL_TIMEOUT_SECONDS);
+        let (command, url) = match tool.kind.as_str() {
+            "shell" => {
+                let command = tool.command.unwrap_or_default();
+                hooks::check_shell_command(&command)?;
+                (Some(command), None)
+            }
+            "webhook" => {
+                let url = tool.url.unwrap_or_default();
+                hooks::check_webhook_url(config, &url).await?;
+                (None, Some(url))
+            }
+            other => {
+                return Err(format!(
+                    "plugin '{}' tool '{}' has unsupported kind '{other}'",
+                    manifest.name, tool.name
+                ));
+            }
+        };
+        tools_out.push(PluginTool {
+            plugin: manifest.name.clone(),
+            full_name,
+            description,
+            parameters: tool.parameters,
+            kind: tool.kind,
+            command,
+            url,
+            secret: tool.secret.filter(|value| !value.is_empty()),
+            timeout_seconds,
+        });
+    }
     let info = PluginInfo {
         name: manifest.name,
         description: manifest.description,
         source: path.to_string_lossy().to_string(),
         hooks: hooks_out.len(),
+        tools: tools_out.len(),
     };
-    Ok((info, hooks_out))
+    Ok((info, hooks_out, tools_out))
 }
 
 /// Load plugin manifests from `config.plugins_dir()`. Invalid plugins are
@@ -182,6 +335,8 @@ pub async fn load(config: &Config) -> usize {
     let directory = config.plugins_dir();
     let mut hooks_out = Vec::new();
     let mut plugins = Vec::new();
+    let mut tools_out = Vec::new();
+    let mut seen_tools = HashSet::new();
     for (index, path) in manifest_files(&directory).into_iter().enumerate() {
         if index >= MAX_PLUGINS {
             tracing::warn!(max = MAX_PLUGINS, "plugin limit reached; ignoring the rest");
@@ -201,10 +356,21 @@ pub async fn load(config: &Config) -> usize {
                 continue;
             }
         };
-        match compile_manifest(config, &path, manifest).await {
-            Ok((info, hooks)) => {
+        let mut next_seen = seen_tools.clone();
+        match compile_manifest(config, &path, manifest, &mut next_seen).await {
+            Ok((info, hooks, tools)) => {
+                if tools_out.len() + tools.len() > MAX_TOOLS_TOTAL {
+                    tracing::warn!(
+                        path = %path.display(),
+                        max = MAX_TOOLS_TOTAL,
+                        "plugin tool limit reached; plugin rejected"
+                    );
+                    continue;
+                }
+                seen_tools = next_seen;
                 plugins.push(info);
                 hooks_out.extend(hooks);
+                tools_out.extend(tools);
             }
             Err(error) => {
                 tracing::warn!(%error, path = %path.display(), "plugin rejected");
@@ -213,16 +379,19 @@ pub async fn load(config: &Config) -> usize {
     }
     let count = plugins.len();
     let hook_count = hooks_out.len();
+    let tool_count = tools_out.len();
     {
         let mut registry = registry()
             .write()
             .unwrap_or_else(|error| error.into_inner());
         registry.hooks = hooks_out;
         registry.plugins = plugins;
+        registry.tools = tools_out;
     }
     tracing::info!(
         plugins = count,
         hooks = hook_count,
+        tools = tool_count,
         "loaded lifecycle plugins"
     );
     count
@@ -239,9 +408,155 @@ pub fn infos() -> Vec<Value> {
                 "description": plugin.description,
                 "source": plugin.source,
                 "hooks": plugin.hooks,
+                "tools": plugin.tools,
             })
         })
         .collect()
+}
+
+/// Function schemas for every enabled plugin tool, ready to append to the
+/// provider tool list.
+pub fn tool_schemas() -> Vec<Value> {
+    let registry = registry().read().unwrap_or_else(|error| error.into_inner());
+    registry
+        .tools
+        .iter()
+        .map(|tool| {
+            json!({
+                "type": "function",
+                "function": {
+                    "name": tool.full_name,
+                    "description": tool.description,
+                    "parameters": tool.parameters,
+                }
+            })
+        })
+        .collect()
+}
+
+/// Execute a plugin tool. Shell tools run inside the caller's workspace scope
+/// with the call envelope on stdin; webhook tools receive a signed POST body.
+/// Both are re-validated at call time so a plugin file cannot widen policy
+/// after startup.
+pub async fn execute_tool(
+    name: &str,
+    arguments: &Value,
+    config: &Config,
+    executor: &ExecutorClient,
+    user_id: &str,
+    scope: &str,
+) -> Result<Value, String> {
+    let tool = {
+        let registry = registry().read().unwrap_or_else(|error| error.into_inner());
+        registry
+            .tools
+            .iter()
+            .find(|tool| tool.full_name == name)
+            .cloned()
+    };
+    let Some(tool) = tool else {
+        return Err(format!("unknown plugin tool '{name}'"));
+    };
+    if !arguments.is_object() {
+        return Err("arguments must be a JSON object".into());
+    }
+    match tool.kind.as_str() {
+        "shell" => {
+            let command = tool.command.as_deref().unwrap_or_default();
+            hooks::check_shell_command(command)?;
+            let envelope = json!({
+                "tool": tool.full_name,
+                "plugin": tool.plugin,
+                "user_id": user_id,
+                "timestamp": now_iso(),
+                "arguments": arguments,
+            });
+            let result = executor
+                .hook_exec(scope, command, tool.timeout_seconds, &envelope.to_string())
+                .await
+                .map_err(|error| format!("plugin tool '{name}' failed: {error}"))?;
+            let timed_out = result
+                .get("timed_out")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            if timed_out {
+                return Err(format!(
+                    "plugin tool '{name}' timed out after {}s",
+                    tool.timeout_seconds
+                ));
+            }
+            Ok(json!({
+                "exit_code": result.get("exit_code").cloned().unwrap_or(Value::Null),
+                "stdout": truncate_text(
+                    result.get("stdout").and_then(Value::as_str).unwrap_or_default(),
+                    MAX_TOOL_RESPONSE_CHARS,
+                ),
+                "stderr": truncate_text(
+                    result.get("stderr").and_then(Value::as_str).unwrap_or_default(),
+                    MAX_TOOL_RESPONSE_CHARS,
+                ),
+            }))
+        }
+        "webhook" => {
+            let url = tool.url.as_deref().unwrap_or_default();
+            // Re-check DNS and the SSRF guard at call time as well as load
+            // time; a hostname can be re-pointed after startup.
+            hooks::check_webhook_url(config, url).await?;
+            let timestamp = chrono::Utc::now().timestamp();
+            let body = json!({
+                "type": "plugin_tool",
+                "tool": tool.full_name,
+                "plugin": tool.plugin,
+                "user_id": user_id,
+                "timestamp": timestamp,
+                "arguments": arguments,
+            });
+            let body_text = body.to_string();
+            let client = reqwest::Client::builder()
+                .timeout(Duration::from_secs(tool.timeout_seconds))
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .map_err(|error| format!("build plugin webhook client: {error}"))?;
+            let mut request = client
+                .post(url)
+                .header("content-type", "application/json")
+                .header("x-wency-event", "plugin_tool")
+                .header("x-wency-tool", &tool.full_name)
+                .header("x-wency-timestamp", timestamp.to_string())
+                .header("user-agent", "wency-plugins/1");
+            if let Some(secret) = &tool.secret {
+                request = request.header(
+                    "x-wency-signature",
+                    format!("sha256={}", hooks::sign(secret, timestamp, &body_text)),
+                );
+            }
+            let response = request
+                .body(body_text)
+                .send()
+                .await
+                .map_err(|error| format!("plugin webhook '{name}' failed: {error}"))?;
+            let status = response.status();
+            let text = response
+                .text()
+                .await
+                .map_err(|error| format!("read plugin webhook response: {error}"))?;
+            let text = truncate_text(&text, MAX_TOOL_RESPONSE_CHARS);
+            if !status.is_success() {
+                return Err(format!("plugin webhook '{name}' returned {status}: {text}"));
+            }
+            Ok(match serde_json::from_str::<Value>(&text) {
+                Ok(value) => value,
+                Err(_) => json!({"status": status.as_u16(), "body": text}),
+            })
+        }
+        other => Err(format!(
+            "plugin tool '{name}' has unsupported kind '{other}'"
+        )),
+    }
+}
+
+fn truncate_text(value: &str, limit: usize) -> String {
+    value.chars().take(limit).collect()
 }
 
 /// Enabled plugin hooks matching an event. Called from `hooks::matching_hooks`
@@ -268,6 +583,10 @@ mod tests {
         assert!(!valid_name(""));
         assert!(!valid_name("../escape"));
         assert!(!valid_name("has space"));
+        assert!(valid_tool_name("plugin__audit__status"));
+        assert!(!valid_tool_name("has space"));
+        assert!(!valid_tool_name("dots.are.not.allowed"));
+        assert!(!valid_tool_name(""));
     }
 
     #[test]
@@ -297,6 +616,16 @@ mod tests {
                     "kind": "shell",
                     "events": ["post_tool_call"],
                     "command": "true"
+                }],
+                "tools": [{
+                    "name": "status",
+                    "description": "Report plugin status",
+                    "kind": "shell",
+                    "command": "true",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"verbose": {"type": "boolean"}}
+                    }
                 }]
             })
             .to_string(),
@@ -313,6 +642,16 @@ mod tests {
         assert_eq!(loaded.len(), 1);
         assert_eq!(loaded[0]["name"], "audit");
         assert_eq!(loaded[0]["hooks"], 1);
+        assert_eq!(loaded[0]["tools"], 1);
+
+        let schemas = tool_schemas();
+        assert_eq!(schemas.len(), 1);
+        assert_eq!(schemas[0]["function"]["name"], "plugin__audit__status");
+        assert_eq!(schemas[0]["function"]["parameters"]["type"], "object");
+        assert_eq!(
+            schemas[0]["function"]["parameters"]["properties"]["verbose"]["type"],
+            "boolean"
+        );
 
         let matched = hooks_for("post_tool_call");
         assert_eq!(matched.len(), 1);
@@ -325,5 +664,6 @@ mod tests {
         config.plugins_dir = empty.path().to_path_buf();
         assert_eq!(load(&config).await, 0);
         assert!(infos().is_empty());
+        assert!(tool_schemas().is_empty());
     }
 }

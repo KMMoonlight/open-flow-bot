@@ -31,6 +31,18 @@ pub struct Config {
     pub video_generation_url: Option<String>,
     pub video_generation_api_key: Option<String>,
     pub video_generation_model: String,
+    /// Image backend: `openai` (Chat Completions-compatible images API) or
+    /// `fal` (fal.ai queue-free `fal.run` endpoint).
+    pub image_provider: String,
+    pub fal_key: Option<String>,
+    pub fal_image_model: String,
+    pub fal_base_url: String,
+    /// Video backend: `auto` (xAI when configured, otherwise the generic
+    /// endpoint), `generic`, or `xai`.
+    pub video_provider: String,
+    pub xai_api_key: Option<String>,
+    pub xai_video_model: String,
+    pub xai_base_url: String,
     pub openai_stream_usage: bool,
     pub openai_responses_api_key: Option<String>,
     pub openai_responses_key_pool: Vec<String>,
@@ -60,6 +72,23 @@ pub struct Config {
     pub anthropic_max_tokens: u32,
     /// Extended-thinking budget for Anthropic models; 0 disables thinking.
     pub anthropic_thinking_budget_tokens: u32,
+    /// Anthropic cache breakpoint TTL: `5m` or `1h`. Extended TTL requires
+    /// the `extended-cache-ttl-2025-04-11` beta header.
+    pub anthropic_cache_ttl: String,
+    /// Optional dedicated provider/model for vision and compression. When a
+    /// model is unset the main chat route is used. Fallbacks are tried after
+    /// the configured route and before giving up.
+    pub vision_provider: Option<String>,
+    pub vision_model: Option<String>,
+    pub vision_fallback_provider: Option<String>,
+    pub vision_fallback_model: Option<String>,
+    pub compression_provider: Option<String>,
+    pub compression_model: Option<String>,
+    pub compression_fallback_provider: Option<String>,
+    pub compression_fallback_model: Option<String>,
+    /// OpenRouter provider-routing preferences, sent as the request
+    /// `provider` object. Ignored for direct (non-OpenRouter) endpoints.
+    pub provider_routing: Option<serde_json::Value>,
     pub model_fallback: Option<String>,
     pub provider_retries: usize,
     pub secrets_key: Option<String>,
@@ -68,6 +97,13 @@ pub struct Config {
     pub embedding_model: String,
     pub message_embeddings_enabled: bool,
     pub auto_memory: bool,
+    /// Long-term memory backend. `builtin` uses only the local SQLite store;
+    /// `http` adds write-through and recall against an external REST service
+    /// at `MEMORY_PROVIDER_URL`.
+    pub memory_provider: String,
+    pub memory_provider_url: Option<String>,
+    pub memory_provider_key: Option<String>,
+    pub memory_provider_timeout_seconds: u64,
     /// Freeze the rendered memory block for this many seconds so the prompt
     /// prefix stays byte-stable across turns. 0 disables freezing.
     pub memory_snapshot_seconds: u64,
@@ -214,6 +250,16 @@ impl Config {
                 .ok()
                 .filter(|value| !value.trim().is_empty()),
             video_generation_model: env_nonempty_or("VIDEO_GENERATION_MODEL", "video-1"),
+            image_provider: env_or("IMAGE_PROVIDER", "openai")
+                .trim()
+                .to_ascii_lowercase(),
+            fal_key: env_optional("FAL_KEY").or_else(|| env_optional("FAL_API_KEY")),
+            fal_image_model: env_nonempty_or("FAL_IMAGE_MODEL", "fal-ai/flux/schnell"),
+            fal_base_url: env_or("FAL_BASE_URL", "https://fal.run"),
+            video_provider: env_or("VIDEO_PROVIDER", "auto").trim().to_ascii_lowercase(),
+            xai_api_key: env_optional("XAI_API_KEY"),
+            xai_video_model: env_nonempty_or("XAI_VIDEO_MODEL", "grok-imagine-video"),
+            xai_base_url: env_or("XAI_BASE_URL", "https://api.x.ai/v1"),
             openai_stream_usage: env_bool_default("OPENAI_STREAM_USAGE", true),
             openai_responses_api_key,
             openai_responses_key_pool,
@@ -249,6 +295,24 @@ impl Config {
             anthropic_max_tokens: env_u64("ANTHROPIC_MAX_TOKENS", 8_192).clamp(256, 64_000) as u32,
             anthropic_thinking_budget_tokens: env_u64("ANTHROPIC_THINKING_BUDGET_TOKENS", 0)
                 .clamp(0, 48_000) as u32,
+            anthropic_cache_ttl: match env_nonempty_or("ANTHROPIC_CACHE_TTL", "1h")
+                .trim()
+                .to_ascii_lowercase()
+                .as_str()
+            {
+                "5m" => "5m".into(),
+                "off" | "none" | "0" => String::new(),
+                _ => "1h".into(),
+            },
+            vision_provider: env_optional("VISION_PROVIDER"),
+            vision_model: env_optional("VISION_MODEL"),
+            vision_fallback_provider: env_optional("VISION_FALLBACK_PROVIDER"),
+            vision_fallback_model: env_optional("VISION_FALLBACK_MODEL"),
+            compression_provider: env_optional("COMPRESSION_PROVIDER"),
+            compression_model: env_optional("COMPRESSION_MODEL"),
+            compression_fallback_provider: env_optional("COMPRESSION_FALLBACK_PROVIDER"),
+            compression_fallback_model: env_optional("COMPRESSION_FALLBACK_MODEL"),
+            provider_routing: provider_routing_from_env(),
             model_fallback: std::env::var("MODEL_FALLBACK")
                 .ok()
                 .filter(|value| !value.trim().is_empty()),
@@ -265,6 +329,13 @@ impl Config {
             embedding_model: env_or("EMBEDDING_MODEL", "text-embedding-3-small"),
             message_embeddings_enabled: env_bool_default("MESSAGE_EMBEDDINGS_ENABLED", false),
             auto_memory: env_bool_default("AUTO_MEMORY", false),
+            memory_provider: env_or("MEMORY_PROVIDER", "builtin")
+                .trim()
+                .to_ascii_lowercase(),
+            memory_provider_url: env_optional("MEMORY_PROVIDER_URL"),
+            memory_provider_key: env_optional("MEMORY_PROVIDER_KEY"),
+            memory_provider_timeout_seconds: env_u64("MEMORY_PROVIDER_TIMEOUT_SECONDS", 10)
+                .clamp(1, 60),
             memory_snapshot_seconds: env_u64("MEMORY_SNAPSHOT_SECONDS", 1_800).min(86_400),
             skill_snapshot_seconds: env_u64("SKILL_SNAPSHOT_SECONDS", 1_800).min(86_400),
             max_subagent_depth: env_u64("MAX_SUBAGENT_DEPTH", 2).clamp(0, 10) as usize,
@@ -392,6 +463,49 @@ impl Config {
 
 fn env_or(key: &str, default: &str) -> String {
     std::env::var(key).unwrap_or_else(|_| default.to_string())
+}
+
+fn env_optional(key: &str) -> Option<String> {
+    std::env::var(key)
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+}
+
+/// Build the OpenRouter `provider` preference object from environment.
+fn provider_routing_from_env() -> Option<serde_json::Value> {
+    let mut routing = serde_json::Map::new();
+    if let Some(sort) = env_optional("PROVIDER_ROUTING_SORT") {
+        let sort = sort.to_ascii_lowercase();
+        if matches!(sort.as_str(), "price" | "latency" | "throughput") {
+            routing.insert("sort".into(), sort.into());
+        }
+    }
+    for (key, env) in [
+        ("only", "PROVIDER_ROUTING_ONLY"),
+        ("ignore", "PROVIDER_ROUTING_IGNORE"),
+        ("order", "PROVIDER_ROUTING_ORDER"),
+    ] {
+        let values = env_list(env);
+        if !values.is_empty() {
+            routing.insert(key.into(), serde_json::json!(values));
+        }
+    }
+    if env_bool("PROVIDER_ROUTING_REQUIRE_PARAMETERS") {
+        routing.insert("require_parameters".into(), true.into());
+    }
+    if let Some(collection) = env_optional("PROVIDER_ROUTING_DATA_COLLECTION") {
+        let collection = collection.to_ascii_lowercase();
+        if matches!(collection.as_str(), "allow" | "deny") {
+            routing.insert("data_collection".into(), collection.into());
+        }
+    }
+    if let Some(raw) = env_optional("PROVIDER_ROUTING_MODELS") {
+        if let Ok(models @ serde_json::Value::Object(_)) = serde_json::from_str(&raw) {
+            routing.insert("models".into(), models);
+        }
+    }
+    (!routing.is_empty()).then_some(serde_json::Value::Object(routing))
 }
 
 fn env_nonempty_or(key: &str, default: &str) -> String {

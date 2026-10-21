@@ -20,6 +20,9 @@ pub struct OpenAIProvider {
     api_key_header: Option<String>,
     /// Query string appended to the chat-completions URL (Azure api-version).
     query_string: Option<String>,
+    /// OpenRouter provider preferences. Only sent when the endpoint is
+    /// OpenRouter's API.
+    provider_routing: Option<Value>,
 }
 
 impl OpenAIProvider {
@@ -46,7 +49,52 @@ impl OpenAIProvider {
             extra_headers: vec![],
             api_key_header: None,
             query_string: None,
+            provider_routing: None,
         }
+    }
+
+    pub fn with_provider_routing(mut self, routing: Option<Value>) -> Self {
+        self.provider_routing = routing;
+        self
+    }
+
+    fn routing_for(&self, model: &str) -> Option<Value> {
+        let routing = self.provider_routing.as_ref()?;
+        let host = reqwest::Url::parse(&self.base_url)
+            .ok()
+            .and_then(|url| url.host_str().map(str::to_string))?;
+        if host != "openrouter.ai" && !host.ends_with(".openrouter.ai") {
+            return None;
+        }
+        let value = routing.clone();
+        let Value::Object(mut map) = value else {
+            return None;
+        };
+        let overrides = map.remove("models");
+        if let Some(Value::Object(models)) = overrides {
+            // Hermes tolerates dots/hyphens and an optional openrouter/
+            // prefix; compare the normalized model id.
+            let normalize = |name: &str| {
+                name.rsplit('/')
+                    .next()
+                    .unwrap_or(name)
+                    .replace(['-', '.'], "")
+                    .to_ascii_lowercase()
+            };
+            let wanted = normalize(model);
+            for (name, override_value) in models {
+                if normalize(&name) != wanted {
+                    continue;
+                }
+                if let Value::Object(patch) = override_value {
+                    for (key, item) in patch {
+                        map.insert(key, item);
+                    }
+                }
+                break;
+            }
+        }
+        Some(Value::Object(map))
     }
 
     /// Send the key in a provider-specific header and append a query string.
@@ -159,6 +207,9 @@ impl Provider for OpenAIProvider {
         });
         if self.stream_usage {
             payload["stream_options"] = json!({"include_usage": true});
+        }
+        if let Some(routing) = self.routing_for(model) {
+            payload["provider"] = routing;
         }
         let client = reqwest::Client::builder().timeout(self.timeout).build()?;
         let url = match &self.query_string {
@@ -320,6 +371,58 @@ mod tests {
                 .unwrap()
                 .starts_with("data:image/png;base64,")
         );
+    }
+
+    #[test]
+    fn provider_routing_is_only_sent_to_openrouter() {
+        let routing = json!({"sort": "price", "data_collection": "deny"});
+        let provider = OpenAIProvider::new(
+            "key".into(),
+            "https://api.openai.com/v1".into(),
+            std::time::Duration::from_secs(1),
+            false,
+        )
+        .with_provider_routing(Some(routing.clone()));
+        assert!(provider.routing_for("gpt-test").is_none());
+    }
+
+    #[test]
+    fn provider_routing_merges_model_overrides() {
+        let routing = json!({
+            "sort": "latency",
+            "models": {
+                "anthropic/claude-sonnet-5-5": {"sort": "price"},
+                "google/gemini-x": {"allow_fallbacks": false}
+            }
+        });
+        let provider = OpenAIProvider::new(
+            "key".into(),
+            "https://openrouter.ai/api/v1".into(),
+            std::time::Duration::from_secs(1),
+            false,
+        )
+        .with_provider_routing(Some(routing));
+
+        let matched = provider
+            .routing_for("openrouter/anthropic/claude-sonnet-5.5")
+            .unwrap();
+        assert_eq!(matched["sort"], "price");
+        assert!(matched.get("models").is_none());
+
+        let unmatched = provider.routing_for("openai/gpt-test").unwrap();
+        assert_eq!(unmatched["sort"], "latency");
+        assert!(unmatched.get("models").is_none());
+    }
+
+    #[test]
+    fn provider_routing_is_absent_without_config() {
+        let provider = OpenAIProvider::new(
+            "key".into(),
+            "https://openrouter.ai/api/v1".into(),
+            std::time::Duration::from_secs(1),
+            false,
+        );
+        assert!(provider.routing_for("any").is_none());
     }
 
     #[test]

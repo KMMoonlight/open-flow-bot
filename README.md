@@ -179,6 +179,10 @@ docker compose up -d
 
 也支持任何 OpenAI 兼容端点（OpenRouter、vLLM、Ollama 的 `/v1` 等），改 `OPENAI_BASE_URL` 即可；或配置 `ANTHROPIC_API_KEY` / `ANTHROPIC_MODEL` 走 Anthropic Messages API（带 prompt cache 断点）；或配置 `OPENAI_RESPONSES_API_KEY` / `OPENAI_RESPONSES_MODEL` 并把 `MODEL_PROVIDER` 设为 `openai_responses`，走 `/v1/responses`（key/base/model 留空时回退到对应的 `OPENAI_*` 值）。不配置 key 时默认是 `mock`，可以用 `/shell echo hi` 验证工具链路。需要多 key 轮换时，设置 `OPENAI_API_KEYS` / `OPENAI_RESPONSES_API_KEYS` / `ANTHROPIC_API_KEYS`（逗号或换行分隔）：请求在 401/402/403/429 时会自动换下一个 key，主 key 与列表合并去重。
 
+Anthropic 的 prompt cache 断点默认使用 1 小时 TTL（`ANTHROPIC_CACHE_TTL=1h`，会同时发送 `extended-cache-ttl-2025-04-11` beta）；设为 `5m` 使用标准 5 分钟档，设为 `off`/其他值则不发送 `ttl` 字段。system、tools 和最后一条消息各有一个断点。
+
+使用 OpenRouter 时，可用 `PROVIDER_ROUTING_SORT=price|latency|throughput`、`PROVIDER_ROUTING_ONLY`、`PROVIDER_ROUTING_IGNORE`、`PROVIDER_ROUTING_ORDER`（逗号分隔 provider 名）、`PROVIDER_ROUTING_REQUIRE_PARAMETERS=1`、`PROVIDER_ROUTING_DATA_COLLECTION=allow|deny` 控制路由；`PROVIDER_ROUTING_MODELS` 接受一个 JSON 对象，按模型名覆盖上述字段（键名会忽略大小写、`-` 和 `.`），例如 `{"gpt-5":{"sort":"latency"}}`。这些偏好只会发送给 `openrouter.ai` 主机，直连其他 OpenAI 兼容端点时自动忽略。
+
 原生协议还支持：
 
 - `gemini`：Google Generative Language `streamGenerateContent`，`GEMINI_API_KEY` / `GEMINI_API_KEYS`、`GEMINI_BASE_URL`、`GEMINI_MODEL`。
@@ -186,6 +190,8 @@ docker compose up -d
 - `azure_openai`：Azure OpenAI Chat Completions，用 `api-key` 头和 `api-version` 查询参数；需要 `AZURE_OPENAI_BASE_URL`、`AZURE_OPENAI_API_KEY` / `AZURE_OPENAI_API_KEYS`、部署名 `AZURE_OPENAI_MODEL`、`AZURE_OPENAI_API_VERSION`。
 
 用户可以在 settings 里切换 `model_provider`（`mock` / `openai` / `openai_responses` / `anthropic` / `gemini` / `bedrock` / `azure_openai`，或启动时注册的 OAuth 订阅 profile 名），下一轮立即生效；`MODEL_FALLBACK` 可以配置逗号分隔的备用 provider 链，仅在主 provider **未产生任何输出前**失败时切换，`PROVIDER_RETRIES` 控制每个 provider 的重试次数。流式过程中取消 turn 会在 250ms 内中止 provider 任务。
+
+辅助任务可以独立选路，避免压缩/视觉消耗主对话模型：`COMPRESSION_PROVIDER` / `COMPRESSION_MODEL` 和 `VISION_PROVIDER` / `VISION_MODEL` 指定首选，`COMPRESSION_FALLBACK_PROVIDER` / `COMPRESSION_FALLBACK_MODEL`、`VISION_FALLBACK_PROVIDER` / `VISION_FALLBACK_MODEL` 指定第二选择。未写 provider 时沿用主对话 provider；辅助路由按“任务首选 → 任务 fallback → 主对话路由”去重后依次尝试，压缩不会把 `mock` 当作可用的摘要模型。
 
 ## 本地开发（不用 Docker）
 
@@ -249,6 +255,8 @@ cargo test
 | GET | `/v1/openapi.json` | OpenAPI 3.1 文档 |
 | POST | `/v1/pair` | 配对码换设备 token |
 | GET | `/v1/me` | 当前设备 + 当前用户 |
+| GET | `/v1/models` | OpenAI 兼容模型列表（`wency`、已注册 provider、`provider/model`） |
+| POST | `/v1/chat/completions` | OpenAI 兼容对话入口；支持 `stream`、`messages` 内联图片、`Idempotency-Key`（`user` 仅为客户端兼容字段，可忽略）；system/developer 消息作为本轮客户端指令，`model` 可写成 `provider/model` |
 | GET/POST | `/v1/bots` | 当前用户的 Bot 列表/新建 |
 | GET/POST | `/v1/goals` | 目标列表/新建；`?bot_id=&status=` |
 | GET/POST | `/v1/memories` | Bot 记忆列表/新增；`?bot_id=` |
@@ -264,13 +272,14 @@ cargo test
 | POST | `/v1/conversations/{id}/branch` | 从指定消息分支新会话 |
 | DELETE | `/v1/conversations/{id}/messages/{seq}` | 删除单条非 tool 消息 |
 | POST | `/v1/conversations/{id}/messages/{seq}/regenerate` | 删除该回答及其后内容并重新生成 |
-| POST | `/v1/conversations/{id}/turns` | 发起一轮 |
+| POST | `/v1/conversations/{id}/turns` | 发起一轮；正文中的 `@path`、`@"path with spaces"`、`@https://…` 会展开为带 nonce 边界的只读上下文（最多 10 个，单条 20k 字符、总计 60k，外部页面经 SSRF 校验并按不可信数据处理） |
 | GET/PUT/DELETE | `/v1/conversations/{id}/heartbeat` | 会话心跳：周期性 prompt（最短 60 秒），仅在会话空闲时触发，遗漏 tick 合并为一次 |
 | POST | `/v1/conversations/{id}/heartbeat/pause`（或 `/resume`） | 暂停/恢复心跳；恢复后从当前时间重新计时 |
 | GET | `/v1/turns/{id}` | turn 状态、token/cost 用量 |
 | POST | `/v1/turns/{id}/cancel` | 取消 |
 | GET/POST | `/v1/snapshots` | 工作区快照列表/创建 |
 | POST | `/v1/snapshots/{id}/restore` | 恢复工作区快照 |
+| GET | `/v1/snapshots/{id}/diff` | 查看快照与当前工作区的差异（stat、diff、未跟踪文件） |
 | GET | `/v1/notifications` | 通知收件箱；`?unread=true&bot_id=&limit=&offset=` |
 | POST | `/v1/notifications/{id}/read` | 标记已读 |
 | POST | `/v1/notifications/{id}/unread` | 标记未读 |
@@ -300,7 +309,7 @@ cargo test
 | PATCH/DELETE | `/v1/lifecycle-hooks/{id}` | 更新/删除钩子（创建时 secret 写入加密凭证库） |
 | GET | `/v1/lifecycle-hooks/{id}/deliveries?limit=&offset=` | 钩子执行/投递记录 |
 | POST | `/v1/lifecycle-hooks/{id}/test` | 用样例事件试跑钩子（不创建 turn） |
-| GET | `/v1/plugins` | 只读列出 `PLUGINS_DIR` 中加载的插件 manifest 与其钩子数量 |
+| GET | `/v1/plugins` | 只读列出 `PLUGINS_DIR` 中加载的插件 manifest、其钩子与工具数量；插件工具以 `plugin__<plugin>__<tool>` 暴露给模型 |
 | GET/PUT/DELETE | `/v1/browser/credentials` | 浏览器登录凭证库：列表（不返回密码）/按 `site` 保存/删除；密码只用于 `browser` 的 `vault` 填表 |
 | GET/POST | `/v1/mcp/servers` | MCP HTTP/stdio server；`POST /v1/mcp/call` |
 | GET/POST | `/v1/webhooks` | Webhook 管理；`POST /v1/hooks/{secret}` 触发 |
@@ -342,6 +351,26 @@ WebSocket 首帧：
 断线后先 `GET /v1/sync?since_seq=<最后 seq>`，再重连 WS。服务端重启时，`queued/running` 的 turn 会被标记为 `interrupted`，不会永久卡住。
 
 同一会话同时只允许一个 active turn（`queued/running/waiting_approval`）；第二个请求返回 `409`。同一用户默认最多 4 个并发 active turn，可用 `MAX_CONCURRENT_TURNS_PER_USER` 调整。
+
+### OpenAI 兼容入口
+
+设备 token 也可以直接作为 Bearer token 调用 OpenAI 兼容接口，方便现有客户端接入：
+
+```bash
+curl -sS https://agent.example.com/v1/chat/completions \
+  -H "Authorization: Bearer <TOKEN>" \
+  -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: chat-2026-10-21-001' \
+  -d '{"model":"wency","messages":[{"role":"user","content":"你好"}]}'
+```
+
+- `messages` 的最后一条必须是 `user`；此前的 user/assistant 消息会作为本轮历史注入。`system` / `developer` 消息合并为**本轮**客户端指令，不写入 Bot 的长期 system prompt。
+- `model` 支持 `wency`（默认）、已注册 provider 名、或 `provider/model`；`provider/model` 会作为本轮的 provider/model 覆盖，下一轮恢复默认。
+- `content` 可以是字符串或 OpenAI 的多段数组；`image_url` 支持 `data:` URL 和公网 http(s)（经 SSRF 校验，单张 ≤ 5MB、最多 8 张），图片落盘为文件并作为多模态输入。
+- `stream=true` 时返回标准 `chat.completion.chunk` SSE，最后以 `data: [DONE]` 结束；非流式返回 `chat.completion`。
+- `Idempotency-Key`（≤200 字符）映射到固定的会话与 `client_msg_id`：重试同一 key 会回放已完成 turn 的结果，不会重复执行；不带 key 时每次请求创建新会话。
+- 请求正文中的 `@` 引用同样会展开。该入口的 turn 记为无人值守（`openai_api`），需要人工审批的危险操作按 fail-closed 拒绝，不会无限等待。
+- 错误统一为 OpenAI 错误信封：`{"error":{"message":"...","type":"...","code":"..."}}`。
 
 ## 审批
 
@@ -472,6 +501,10 @@ DELETE /v1/memories/{id}
 - 可用 `POST /v1/search/index?limit=50` 分批补索引历史消息
 - 旧 `MEMORY.md` 仍然会注入上下文，兼容已有数据
 - 上下文超过阈值时优先用模型生成摘要，失败回退到原来的截取式摘要
+- `MEMORY_PROVIDER=http`（或 `rest` / `external`）时同时使用外部长期记忆服务；`MEMORY_PROVIDER_URL` 是服务根地址，`MEMORY_PROVIDER_KEY` 作为 `Authorization: Bearer` 发送，超时由 `MEMORY_PROVIDER_TIMEOUT_SECONDS` 控制。服务需要实现两个 JSON 端点：
+  - `POST {base}/search`，body `{"query":"...","limit":N}`，返回数组，或 `{"results":[...]}` / `{"memories":[...]}`，每项至少包含 `content`；
+  - `POST {base}/memories`，body `{"content":"..."}`（另带 `bot_id`），用于 turn 后的写穿；返回任意 2xx。
+  外部结果会先经过与本地记忆相同的注入/凭证筛查，再以 `source: "external"` 与本地结果合并去重；写入同样先筛查。外部服务不可用时只记录警告，不影响本地记忆和当轮 turn。
 
 ### Goals
 
@@ -589,6 +622,8 @@ admin oauth delete <provider>
 
 截图返回 `file` 元数据（含 `/v1/files/{id}`），不会把 base64 塞进模型上下文。浏览器会话按 `conversation_id` 隔离，默认 30 分钟空闲回收，最多 8 个并发会话。
 
+侧车支持三种浏览器来源，通过 `BROWSER_PROVIDER` 选择：`local`（默认，容器内 Chromium）、`cdp`（用 `BROWSER_CDP_URL` 连接已有 Chrome，适合自建远程浏览器）、`browserbase`（托管会话，需要 `BROWSERBASE_API_KEY` / `BROWSERBASE_PROJECT_ID`，可选 `BROWSERBASE_BASE_URL`）。`GET /health` 会返回当前 provider 和远程 session id；browserbase 会话在侧车关闭时释放。
+
 安全限制：
 
 - 只允许 http(s)，拒绝 `file://`、`data:` 导航；
@@ -626,11 +661,39 @@ admin oauth delete <provider>
       "url": "https://hooks.example.com/agent",
       "secret": "shared-hmac-secret"
     }
+  ],
+  "tools": [
+    {
+      "name": "release_status",
+      "description": "Read the current release status for a service",
+      "parameters": {
+        "type": "object",
+        "properties": {"service": {"type": "string"}},
+        "required": ["service"]
+      },
+      "kind": "shell",
+      "command": "/opt/plugins/release-status.sh",
+      "timeout_seconds": 20
+    },
+    {
+      "name": "page_oncall",
+      "description": "Page the on-call engineer",
+      "parameters": {
+        "type": "object",
+        "properties": {"reason": {"type": "string"}},
+        "required": ["reason"]
+      },
+      "kind": "webhook",
+      "url": "https://hooks.example.com/oncall",
+      "secret": "shared-hmac-secret"
+    }
   ]
 }
 ```
 
-插件钩子与用户创建的钩子走同一套策略：`name` 只允许字母/数字/`-`/`_`/`.`；事件必须存在于内置事件表；`shell` 命令仍受 hardline 黑名单检查；webhook URL 仍受 SSRF/黑名单检查。插件里的明文 `secret` 只允许出现在操作员维护的 manifest 中，REST 创建钩子仍必须把 secret 写入加密凭证库。每插件最多 16 个钩子、最多加载 32 个插件。
+插件可以贡献工具（`tools`）。工具以 `plugin__<plugin>__<tool>` 注册给模型，名称只允许字母/数字/`_`/`-`；`parameters` 必须是 JSON Schema 对象，描述最多 2000 字符。`kind: "shell"` 会通过 executor 执行 `command`，调用参数以 JSON envelope 从 stdin 传入；`kind: "webhook"` 会把同一 envelope 作为 JSON body POST 到 `url`，并用 `secret` 生成 `x-wency-signature: sha256=<hex>`。shell 命令仍受 hardline 黑名单、Bot 工具 allow/deny 和审批策略约束（插件工具不能被 allowlist 之外的调用绕过），webhook URL 仍受 SSRF/黑名单检查。结果超过 50k 字符会截断，`timeout_seconds` 限制在 1–120 秒。
+
+插件钩子与用户创建的钩子走同一套策略：`name` 只允许字母/数字/`-`/`_`/`.`；事件必须存在于内置事件表；`shell` 命令仍受 hardline 黑名单检查；webhook URL 仍受 SSRF/黑名单检查。插件里的明文 `secret` 只允许出现在操作员维护的 manifest 中，REST 创建钩子仍必须把 secret 写入加密凭证库。每插件最多 16 个钩子、32 个工具，最多加载 32 个插件，全局插件工具最多 128 个；工具调用始终经过审批（`APPROVAL_MODE=off` 时除外），smart 审批不会自动放行插件工具。
 
 executor 的 shell/process/job 命令可以通过 `TERMINAL_BACKEND` 交给外部环境：
 
@@ -662,9 +725,12 @@ executor 在写入前会用影子 git 仓库做快照，默认覆盖：
 GET  /v1/snapshots?limit=50
 POST /v1/snapshots              {"label":"before experiment"}
 POST /v1/snapshots/{id}/restore
+GET  /v1/snapshots/{id}/diff
 ```
 
-恢复会执行 `git checkout -f <id> -- .` 并 `git clean -fd`，删除快照中不存在的未跟踪文件；被 `.gitignore` 忽略的文件会保留。`SNAPSHOTS_ENABLED=0` 可关闭；关闭后写入不再受快照失败影响。
+恢复前会先自动创建一条 `before rollback` 快照，因此回滚本身也可撤销；随后用 `git read-tree --reset -u` + `git clean -fd` 把索引和工作区切换到目标快照，快照之后新增的未跟踪文件会被删除，被 `.gitignore` 忽略的文件保留。`GET /v1/snapshots/{id}/diff` 返回 `stat`、与当前工作区的 diff（最多 200k 字符，超出时 `truncated=true`）和未跟踪文件列表，便于回滚前确认。
+
+`SNAPSHOTS_ENABLED=0` 可关闭；关闭后写入不再受快照失败影响。保留策略：`SNAPSHOTS_MAX_COUNT`（默认 50，0 关闭）按**提交数**保留最新快照（同一秒内创建的多个快照也会正确裁剪），`SNAPSHOTS_MAX_TOTAL_MB`（默认 500，0 关闭）限制影子仓库大小，`SNAPSHOTS_MAX_FILE_MB`（默认 10）跳过超过该大小的文件，`SNAPSHOTS_SHELL_ALWAYS=0` 可只让命中危险模式的 shell 命令触发快照。
 
 `SNAPSHOT_RETENTION_DAYS=N`（默认 0，关闭）会由后台每小时清理 N 天前的快照；保留的最新快照 id 不变，旧历史通过 git shallow/prune 删除。
 
@@ -908,7 +974,7 @@ rm -rf data-rs
 - 服务重启恢复：`queued/running` 标记 `interrupted`，审批过期自动恢复 turn
 - 流式草稿落库：`message.draft` + `draft_content`，断线可恢复半截回答
 - mock / OpenAI 兼容 / OpenAI Responses / Anthropic Messages / 原生 Gemini / AWS Bedrock Converse / Azure OpenAI 模型，流式输出（Bedrock 当前为非流式），多级 provider fallback（fallback 使用目标 provider 的默认模型；未配置的 provider 跳过，不静默降级到 mock）
-- 工具：shell、process（后台进程，支持 status/wait/write/kill）、read_file、write_file、patch、delete_file、move_file、make_dir、list_dir、send_file、view_image、grep、glob、session_search、todo、web_search、web_extract、browser、memory、skills、subagent、MCP（`tool_search` / `tool_describe` / `tool_call` 按需发现）、`execute_code`（Python 脚本通过回环/内网工具桥调用 allowlist 内的工具，嵌套调用同样受 Bot 工具 allow/deny 约束）、`vision_analyze`、`image_generate`、`video_analyze`、`video_generate`、`manage_connections`、`manage_catalog`
+- 工具：shell、process（后台进程，支持 status/wait/write/kill）、read_file、write_file、patch、delete_file、move_file、make_dir、list_dir、send_file、view_image、grep、glob、session_search、todo、web_search、web_extract、browser、memory、skills、subagent、插件工具（`plugin__<plugin>__<tool>`，shell/webhook，始终审批）、MCP（`tool_search` / `tool_describe` / `tool_call` 按需发现）、`execute_code`（Python 脚本通过回环/内网工具桥调用 allowlist 内的工具，嵌套调用同样受 Bot 工具 allow/deny 约束）、`vision_analyze`、`image_generate`、`video_analyze`、`video_generate`、`manage_connections`、`manage_catalog`
 - 浏览器侧车：打开页面、前进/后退、文本/DOM 快照、点击、输入、按键、滚动、控制台日志、图片列表、截图、下载、多标签页、页面内 JS `exec`、CDP allowlist、对话框处理、加密凭证库自动填表
 - 危险命令、浏览器交互、strict 模式文件写审批、`allow_always`、可选推送 webhook；`execute_code` 始终审批且不能 always-allow，脚本内无法中途弹审批的高风险调用直接拒绝
 - WebSocket 事件、`/v1/sync`
@@ -927,7 +993,7 @@ rm -rf data-rs
 - 工具输出/审计脱敏
 - AES-256-GCM 加密凭证库；MCP 认证头引用凭证；支持主密钥轮换
 - 会话重命名/归档/删除/分支、消息删除、重新生成；Goals 目标管理
-- 图片附件作为多模态输入发送给模型；`view_image` / `vision_analyze` 可读取工作区图片或文件库中的截图/生成图，`image_generate` 调用 OpenAI Images（生成/编辑）并落盘为文件，`video_analyze` 用 ffmpeg 抽帧后逐帧交给 vision 模型，`video_generate` 走可配置的通用视频后端；图片挂到 tool 结果并在历史回放中恢复为多模态输入；PDF/DOCX/PPTX/EPUB/HTML/文本附件自动提取文本
+- 图片附件作为多模态输入发送给模型；`view_image` / `vision_analyze` 可读取工作区图片或文件库中的截图/生成图，`image_generate` 调用 OpenAI Images 或 FAL（`IMAGE_PROVIDER=openai|fal`，生成/编辑）并落盘为文件，`video_analyze` 用 ffmpeg 抽帧后逐帧交给 vision 模型，`video_generate` 支持通用后端或 xAI（`VIDEO_PROVIDER=auto|xai|generic`，生成/编辑/延长，异步轮询）；图片挂到 tool 结果并在历史回放中恢复为多模态输入；PDF/DOCX/PPTX/EPUB/HTML/文本附件自动提取文本
 - 终端后端：executor 可选 `local`（默认 bwrap 沙箱）、`docker`、`ssh`、`singularity`/`apptainer`，以及通过 `TERMINAL_BACKEND_COMMAND` 模板接入 Modal/Daytona/Vercel 或任意 CLI；外部后端仍会剥离敏感环境变量，但隔离边界由外部环境负责
 - 结构化 Bot 记忆、自动记忆提取、embedding 语义检索、按当前问题相关性注入记忆、按会话冻结记忆快照保 prompt 缓存、模型摘要
 - 消息 embedding + `/v1/search` keyword/semantic/hybrid、历史消息分批补索引

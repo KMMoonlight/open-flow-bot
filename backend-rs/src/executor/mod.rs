@@ -38,6 +38,16 @@ pub struct ExecutorConfig {
     pub browser_timeout_seconds: u64,
     pub snapshots_enabled: bool,
     pub snapshots_dir: PathBuf,
+    /// Retain at most this many checkpoints per scope; 0 disables the cap.
+    pub snapshots_max_count: usize,
+    /// Soft cap for the shadow store, in megabytes; 0 disables the cap.
+    pub snapshots_max_total_mb: u64,
+    /// Skip individual files larger than this, in megabytes; 0 tracks all.
+    pub snapshots_max_file_mb: u64,
+    /// Snapshot before every shell/process start instead of only commands
+    /// that look destructive. Defaults to true so unnoticed writes are still
+    /// recoverable.
+    pub snapshots_shell_always: bool,
     pub egress_proxy_url: Option<String>,
     pub sandbox_mode: SandboxMode,
     pub sandbox_network: bool,
@@ -101,6 +111,22 @@ impl ExecutorConfig {
                 .unwrap_or(90),
             snapshots_enabled: env_bool_default("SNAPSHOTS_ENABLED", true),
             snapshots_dir: std::fs::canonicalize(&snapshots_dir).unwrap_or(snapshots_dir),
+            snapshots_max_count: std::env::var("SNAPSHOTS_MAX_COUNT")
+                .ok()
+                .and_then(|value| value.parse().ok())
+                .unwrap_or(50)
+                .min(1_000),
+            snapshots_max_total_mb: std::env::var("SNAPSHOTS_MAX_TOTAL_MB")
+                .ok()
+                .and_then(|value| value.parse().ok())
+                .unwrap_or(500)
+                .min(100_000),
+            snapshots_max_file_mb: std::env::var("SNAPSHOTS_MAX_FILE_MB")
+                .ok()
+                .and_then(|value| value.parse().ok())
+                .unwrap_or(10)
+                .min(10_000),
+            snapshots_shell_always: env_bool_default("SNAPSHOTS_SHELL_ALWAYS", true),
             egress_proxy_url: std::env::var("EGRESS_PROXY_URL")
                 .ok()
                 .filter(|value| !value.trim().is_empty()),

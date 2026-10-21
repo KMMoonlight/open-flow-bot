@@ -19,6 +19,7 @@ use crate::services::jobs::{self, JobChanges};
 use crate::services::mcp::{McpHub, McpTool};
 use crate::services::memories::MemoryService;
 use crate::services::memory::MemoryStore;
+use crate::services::plugins;
 use crate::services::scheduler::Scheduler;
 use crate::services::secrets::SecretStore;
 use crate::services::skills::SkillStore;
@@ -390,12 +391,14 @@ impl ToolRegistry {
                 "type": "function",
                 "function": {
                     "name": "video_generate",
-                    "description": "Generate a video from a text prompt, or animate a still image by passing image_url. Requires VIDEO_GENERATION_URL to be configured on the server. Returns a stored video file.",
+                    "description": "Generate a video from a text prompt, animate a still image with image_url, or edit/extend an existing video with video_url (xAI). Uses the configured server-side video provider. Returns a stored video file.",
                     "parameters": {
                         "type": "object",
                         "properties": {
                             "prompt": {"type": "string"},
-                            "image_url": {"type": "string", "description": "Optional public image URL to animate."}
+                            "operation": {"type": "string", "enum": ["generate", "edit", "extend"], "description": "Defaults to generate. edit and extend require the xAI provider."},
+                            "image_url": {"type": "string", "description": "Optional public image URL to animate."},
+                            "video_url": {"type": "string", "description": "Public video URL to edit or extend (xAI only)."}
                         },
                         "required": ["prompt"],
                         "additionalProperties": false
@@ -879,6 +882,7 @@ impl ToolRegistry {
         } else {
             schemas.extend(mcp_schemas);
         }
+        schemas.extend(plugins::tool_schemas());
         schemas
     }
 
@@ -893,6 +897,21 @@ impl ToolRegistry {
         arguments: &Value,
         context: &ToolCallContext,
     ) -> String {
+        if name.starts_with("plugin__") {
+            return match plugins::execute_tool(
+                name,
+                arguments,
+                &self.context.config,
+                self.executor(),
+                &context.user_id,
+                &context.executor_scope(),
+            )
+            .await
+            {
+                Ok(value) => value.to_string(),
+                Err(error) => json!({"error": error}).to_string(),
+            };
+        }
         if name.starts_with("mcp__") {
             return match self
                 .context
@@ -2238,6 +2257,16 @@ impl ToolRegistry {
         }))
     }
 
+    /// Prefer the process-wide router so OAuth-registered providers are
+    /// visible to auxiliary calls; fall back to a config-only router in unit
+    /// tests and before the runtime is attached.
+    fn provider_router(&self) -> Arc<ProviderRouter> {
+        self.runtime
+            .get()
+            .map(|runtime| runtime.providers.clone())
+            .unwrap_or_else(|| ProviderRouter::new(&self.context.config))
+    }
+
     /// Resolve the provider/model a bot uses for auxiliary multimodal calls.
     async fn tool_model(&self, context: &ToolCallContext) -> (String, String) {
         let mut provider = self.context.config.model_provider.clone();
@@ -2276,7 +2305,13 @@ impl ToolRegistry {
                 }
             }
         }
-        let providers = ProviderRouter::new(&self.context.config);
+        if let Some(vision_provider) = self.context.config.vision_provider.as_deref() {
+            provider = vision_provider.to_string();
+            model = self.context.config.vision_model.clone();
+        } else if let Some(vision_model) = self.context.config.vision_model.as_deref() {
+            model = Some(vision_model.to_string());
+        }
+        let providers = self.provider_router();
         let model = model
             .or_else(|| providers.default_model(&provider))
             .unwrap_or_else(|| "mock-1".into());
@@ -2348,6 +2383,7 @@ impl ToolRegistry {
                 return Err(format!("media is larger than {} bytes", max_bytes));
             }
         }
+        let mut response = response;
         let content_type = response
             .headers()
             .get("content-type")
@@ -2358,13 +2394,19 @@ impl ToolRegistry {
             .unwrap_or_default()
             .trim()
             .to_string();
-        let data = response
-            .bytes()
+        // Stream the body and abort as soon as the cap is crossed. A missing
+        // or forged content-length must not let a model-supplied URL exhaust
+        // memory.
+        let mut data = Vec::new();
+        while let Some(chunk) = response
+            .chunk()
             .await
             .map_err(|error| format!("download failed: {error}"))?
-            .to_vec();
-        if data.len() > max_bytes {
-            return Err(format!("media is larger than {} bytes", max_bytes));
+        {
+            if data.len() + chunk.len() > max_bytes {
+                return Err(format!("media is larger than {} bytes", max_bytes));
+            }
+            data.extend_from_slice(&chunk);
         }
         let mime = if IMAGE_MIMES.contains(&content_type.as_str()) {
             content_type
@@ -2483,19 +2525,58 @@ impl ToolRegistry {
         prompt: &str,
     ) -> Result<String, String> {
         let (provider_name, model) = self.tool_model(context).await;
-        let providers = ProviderRouter::new(&self.context.config);
-        if !providers.is_available(&provider_name) {
-            return Err(format!(
-                "vision provider '{provider_name}' is not configured"
-            ));
+        let mut routes = vec![(provider_name.clone(), model)];
+        if let Some(fallback_model) = self.context.config.vision_fallback_model.clone() {
+            let fallback_provider = self
+                .context
+                .config
+                .vision_fallback_provider
+                .clone()
+                .unwrap_or(provider_name);
+            routes.push((fallback_provider, fallback_model));
         }
-        let provider = providers.get(&provider_name);
+        let providers = self.provider_router();
+        let mut errors = vec![];
+        for (provider_name, model) in routes {
+            if !providers.is_available(&provider_name) {
+                errors.push(format!(
+                    "vision provider '{provider_name}' is not configured"
+                ));
+                continue;
+            }
+            match Self::analyze_image_with(
+                &providers,
+                &provider_name,
+                &model,
+                image.clone(),
+                prompt,
+            )
+            .await
+            {
+                Ok(text) => return Ok(text),
+                Err(error) => errors.push(error),
+            }
+        }
+        Err(errors
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| "vision is not configured".into()))
+    }
+
+    async fn analyze_image_with(
+        providers: &ProviderRouter,
+        provider_name: &str,
+        model: &str,
+        image: ImageInput,
+        prompt: &str,
+    ) -> Result<String, String> {
+        let provider = providers.get(provider_name);
         let message = Message {
             images: vec![image],
             ..Message::user(prompt)
         };
         let (tx, mut rx) = mpsc::channel::<ProviderEvent>(32);
-        let model_for_task = model.clone();
+        let model_for_task = model.to_string();
         let task = tokio::spawn(async move {
             provider
                 .stream(vec![message], vec![], &model_for_task, tx)
@@ -2587,6 +2668,18 @@ impl ToolRegistry {
         if image_url.is_some() && !references.is_empty() {
             return Err("use image_url or reference_image_urls, not both".into());
         }
+        let mut uploads: Vec<(String, Vec<u8>)> = Vec::new();
+        if let Some(url) = image_url {
+            uploads.push(self.fetch_media(url, 10 * 1024 * 1024, false).await?);
+        }
+        for url in &references {
+            uploads.push(self.fetch_media(url, 10 * 1024 * 1024, false).await?);
+        }
+        if self.context.config.image_provider == "fal" {
+            return self
+                .image_generate_fal(prompt, size, uploads, context)
+                .await;
+        }
         let keys = self.context.config.openai_keys();
         if keys.is_empty() {
             return Err(
@@ -2605,13 +2698,6 @@ impl ToolRegistry {
                 self.context.config.openai_base_url.trim_end_matches('/')
             )
         };
-        let mut uploads: Vec<(String, Vec<u8>)> = Vec::new();
-        if let Some(url) = image_url {
-            uploads.push(self.fetch_media(url, 10 * 1024 * 1024, false).await?);
-        }
-        for url in &references {
-            uploads.push(self.fetch_media(url, 10 * 1024 * 1024, false).await?);
-        }
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(180))
             .build()
@@ -2685,8 +2771,94 @@ impl ToolRegistry {
         Ok(json!({
             "file": file,
             "prompt": prompt,
+            "provider": "openai",
             "model": model,
             "revised_prompt": item.get("revised_prompt").cloned().unwrap_or(Value::Null),
+        }))
+    }
+
+    /// fal.ai image generation and editing. The sync `fal.run` endpoint is
+    /// used instead of the queue API so the tool can return within one call.
+    async fn image_generate_fal(
+        &self,
+        prompt: &str,
+        size: &str,
+        uploads: Vec<(String, Vec<u8>)>,
+        context: &ToolCallContext,
+    ) -> Result<Value, String> {
+        let key = self
+            .context
+            .config
+            .fal_key
+            .as_deref()
+            .filter(|key| !key.trim().is_empty())
+            .ok_or("image provider 'fal' requires FAL_KEY")?;
+        let model = self.context.config.fal_image_model.clone();
+        let image_size = match size {
+            "1536x1024" => "landscape_4_3",
+            "1024x1536" => "portrait_4_3",
+            _ => "square_hd",
+        };
+        let mut payload = json!({
+            "prompt": prompt,
+            "num_images": 1,
+            "image_size": image_size,
+        });
+        if !uploads.is_empty() {
+            let urls: Vec<String> = uploads
+                .iter()
+                .map(|(mime, data)| format!("data:{mime};base64,{}", STANDARD.encode(data)))
+                .collect();
+            payload["image_urls"] = json!(urls);
+        }
+        let endpoint = format!(
+            "{}/{}",
+            self.context.config.fal_base_url.trim_end_matches('/'),
+            model.trim_start_matches('/')
+        );
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(180))
+            .build()
+            .map_err(|error| error.to_string())?;
+        let response = client
+            .post(&endpoint)
+            .header("authorization", format!("Key {key}"))
+            .json(&payload)
+            .send()
+            .await
+            .map_err(|error| format!("fal request failed: {error}"))?;
+        let status = response.status();
+        let body: Value = response
+            .json()
+            .await
+            .unwrap_or_else(|_| json!({"error": "invalid fal response"}));
+        if !status.is_success() {
+            let text: String = body.to_string().chars().take(2_000).collect();
+            return Err(format!("fal returned {status}: {text}"));
+        }
+        let image = body
+            .get("images")
+            .and_then(Value::as_array)
+            .and_then(|items| items.first())
+            .or_else(|| body.get("image"))
+            .ok_or("fal returned no image")?;
+        let (mime, data) = if let Some(url) = image.get("url").and_then(Value::as_str) {
+            self.fetch_media(url, 10 * 1024 * 1024, false).await?
+        } else if let Some(encoded) = image.get("b64_json").and_then(Value::as_str) {
+            let data = STANDARD
+                .decode(encoded)
+                .map_err(|error| format!("invalid fal image data: {error}"))?;
+            ("image/png".to_string(), data)
+        } else {
+            return Err("fal returned neither url nor b64_json".into());
+        };
+        let name = format!("generated-{}.png", uuid::Uuid::new_v4().simple());
+        let file = self.store_file(context, &name, &mime, &data).await?;
+        Ok(json!({
+            "file": file,
+            "prompt": prompt,
+            "provider": "fal",
+            "model": model,
         }))
     }
 
@@ -2931,12 +3103,46 @@ impl ToolRegistry {
         if prompt.chars().count() > 4_000 {
             return Err("prompt is too large (max 4000 chars)".into());
         }
+        let operation = arguments
+            .get("operation")
+            .and_then(Value::as_str)
+            .unwrap_or("generate");
+        if !["generate", "edit", "extend"].contains(&operation) {
+            return Err("operation must be generate, edit or extend".into());
+        }
+        let video_url = arguments
+            .get("video_url")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        if operation != "generate" && video_url.is_none() {
+            return Err("video_url is required for edit or extend".into());
+        }
+        let image_url = arguments.get("image_url").and_then(Value::as_str);
+        let use_xai = match self.context.config.video_provider.as_str() {
+            "xai" => true,
+            "generic" => false,
+            _ => {
+                self.context.config.xai_api_key.is_some()
+                    && self.context.config.video_generation_url.is_none()
+            }
+        };
+        if use_xai {
+            return self
+                .video_generate_xai(prompt, operation, video_url, image_url, context)
+                .await;
+        }
+        if operation != "generate" {
+            return Err(
+                "video edit/extend requires the xAI provider; set VIDEO_PROVIDER=xai and XAI_API_KEY"
+                    .into(),
+            );
+        }
         let Some(endpoint) = self.context.config.video_generation_url.clone() else {
             return Err(
-                "video_generate is not configured; set VIDEO_GENERATION_URL (and optionally VIDEO_GENERATION_API_KEY)".into(),
+                "video_generate is not configured; set VIDEO_GENERATION_URL, or XAI_API_KEY with VIDEO_PROVIDER=xai".into(),
             );
         };
-        let image_url = arguments.get("image_url").and_then(Value::as_str);
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(300))
             .build()
@@ -2982,7 +3188,145 @@ impl ToolRegistry {
         Ok(json!({
             "file": file,
             "prompt": prompt,
+            "provider": "generic",
             "model": self.context.config.video_generation_model,
+        }))
+    }
+
+    /// xAI video generation, editing and extension. The API is asynchronous:
+    /// submit a job, poll `/videos/{request_id}` and download the result.
+    async fn video_generate_xai(
+        &self,
+        prompt: &str,
+        operation: &str,
+        video_url: Option<&str>,
+        image_url: Option<&str>,
+        context: &ToolCallContext,
+    ) -> Result<Value, String> {
+        let key = self
+            .context
+            .config
+            .xai_api_key
+            .as_deref()
+            .filter(|key| !key.trim().is_empty())
+            .ok_or("video provider 'xai' requires XAI_API_KEY")?;
+        for url in [video_url, image_url].into_iter().flatten() {
+            let parsed =
+                reqwest::Url::parse(url).map_err(|error| format!("invalid media URL: {error}"))?;
+            ensure_public_url(
+                &parsed,
+                self.context.config.allow_private_urls,
+                &self.context.config.web_blocklist,
+            )
+            .await?;
+        }
+        let base = self.context.config.xai_base_url.trim_end_matches('/');
+        let path = match operation {
+            "edit" => "/videos/edits",
+            "extend" => "/videos/extensions",
+            _ => "/videos/generations",
+        };
+        let mut body = json!({
+            "model": self.context.config.xai_video_model,
+            "prompt": prompt,
+        });
+        if let Some(url) = image_url {
+            body["image_url"] = json!(url);
+        }
+        if let Some(url) = video_url {
+            body["video_url"] = json!(url);
+        }
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(60))
+            .build()
+            .map_err(|error| error.to_string())?;
+        let response = client
+            .post(format!("{base}{path}"))
+            .bearer_auth(key)
+            .json(&body)
+            .send()
+            .await
+            .map_err(|error| format!("xAI video request failed: {error}"))?;
+        let status = response.status();
+        let submitted: Value = response
+            .json()
+            .await
+            .unwrap_or_else(|_| json!({"error": "invalid xAI response"}));
+        if !status.is_success() {
+            let text: String = submitted.to_string().chars().take(2_000).collect();
+            return Err(format!("xAI video API returned {status}: {text}"));
+        }
+        let request_id = submitted
+            .get("request_id")
+            .or_else(|| submitted.get("id"))
+            .and_then(Value::as_str)
+            .ok_or("xAI video API returned no request_id")?;
+        let deadline = std::time::Instant::now() + Duration::from_secs(300);
+        let result = loop {
+            if std::time::Instant::now() >= deadline {
+                return Err("xAI video generation timed out after 300s".into());
+            }
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            let response = client
+                .get(format!("{base}/videos/{request_id}"))
+                .bearer_auth(key)
+                .send()
+                .await
+                .map_err(|error| format!("xAI video poll failed: {error}"))?;
+            let status = response.status();
+            let payload: Value = response
+                .json()
+                .await
+                .unwrap_or_else(|_| json!({"error": "invalid xAI response"}));
+            if !status.is_success() {
+                let text: String = payload.to_string().chars().take(2_000).collect();
+                return Err(format!("xAI video poll returned {status}: {text}"));
+            }
+            let state = payload
+                .get("status")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            match state.as_str() {
+                "done" | "completed" | "succeeded" | "success" => {
+                    break payload;
+                }
+                "failed" | "error" | "cancelled" | "canceled" => {
+                    let text: String = payload.to_string().chars().take(2_000).collect();
+                    return Err(format!("xAI video generation failed: {text}"));
+                }
+                _ => continue,
+            }
+        };
+        let url = result
+            .get("video_url")
+            .or_else(|| result.get("url"))
+            .or_else(|| result.get("output").and_then(|value| value.get("url")))
+            .or_else(|| result.get("video").and_then(|value| value.get("url")))
+            .or_else(|| {
+                result
+                    .get("data")
+                    .and_then(Value::as_array)
+                    .and_then(|items| items.first())
+                    .and_then(|item| item.get("url"))
+            })
+            .and_then(Value::as_str)
+            .ok_or("xAI video result contained no URL")?;
+        let (mime, data) = self.fetch_media(url, 128 * 1024 * 1024, true).await?;
+        let extension = match mime.as_str() {
+            "video/webm" => "webm",
+            "video/quicktime" => "mov",
+            _ => "mp4",
+        };
+        let name = format!("generated-{}.{}", uuid::Uuid::new_v4().simple(), extension);
+        let file = self.store_file(context, &name, &mime, &data).await?;
+        Ok(json!({
+            "file": file,
+            "prompt": prompt,
+            "provider": "xai",
+            "operation": operation,
+            "model": self.context.config.xai_video_model,
+            "request_id": request_id,
         }))
     }
 

@@ -394,6 +394,119 @@
         ]
       }
     },
+    "/v1/models": {
+      "get": {
+        "summary": "List models in OpenAI format",
+        "description": "Returns the default `wency` model, each registered provider, and `provider/model` combinations.",
+        "tags": [
+          "openai"
+        ],
+        "responses": {
+          "200": {
+            "description": "OpenAI-compatible model list"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/chat/completions": {
+      "post": {
+        "summary": "OpenAI-compatible chat completion",
+        "description": "Runs one agent turn. The last message must have role `user`; prior user/assistant messages become history. system/developer messages are client instructions for this turn only. `model` may be `wency`, a registered provider name, or `provider/model`. With stream=true the response is an SSE stream of chat.completion.chunk ending in [DONE]. Send Idempotency-Key to map retries to the same turn and replay a completed result.",
+        "tags": [
+          "openai"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "messages"
+                ],
+                "properties": {
+                  "model": {
+                    "type": "string"
+                  },
+                  "stream": {
+                    "type": "boolean"
+                  },
+                  "user": {
+                    "type": "string"
+                  },
+                  "messages": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "role"
+                      ],
+                      "properties": {
+                        "role": {
+                          "type": "string",
+                          "enum": [
+                            "system",
+                            "developer",
+                            "user",
+                            "assistant",
+                            "tool"
+                          ]
+                        },
+                        "content": {
+                          "oneOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "array",
+                              "items": {
+                                "type": "object"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "chat.completion, or SSE chat.completion.chunk events when stream=true"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "409": {
+            "description": "Conversation already has an active turn"
+          }
+        }
+      }
+    },
     "/v1/bots": {
       "get": {
         "summary": "List bots",
@@ -1273,12 +1386,42 @@
     "/v1/snapshots/{snapshot_id}/restore": {
       "post": {
         "summary": "Restore snapshot",
+        "description": "Creates a `before rollback` snapshot first, then resets the index and working tree to the target snapshot and removes untracked files that did not exist in it. Ignored files are kept.",
         "tags": [
           "snapshots"
         ],
         "responses": {
           "200": {
             "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "snapshot_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/v1/snapshots/{snapshot_id}/diff": {
+      "get": {
+        "summary": "Diff a snapshot against the working tree",
+        "description": "Returns `stat`, a unified diff (truncated at 200k characters with `truncated=true`), and the current untracked files.",
+        "tags": [
+          "snapshots"
+        ],
+        "responses": {
+          "200": {
+            "description": "Snapshot diff"
           }
         },
         "security": [
@@ -2283,8 +2426,8 @@
     },
     "/v1/plugins": {
       "get": {
-        "summary": "List operator-installed lifecycle plugins",
-        "description": "Read-only view of plugin manifests loaded from PLUGINS_DIR at startup. Plugins contribute system-wide lifecycle hooks.",
+        "summary": "List operator-installed plugins",
+        "description": "Read-only view of plugin manifests loaded from PLUGINS_DIR at startup. Plugins contribute system-wide lifecycle hooks and tools exposed to the model as plugin__<plugin>__<tool>. Plugin tool calls go through the normal approval flow.",
         "tags": [
           "hooks"
         ],

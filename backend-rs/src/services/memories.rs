@@ -5,6 +5,7 @@ use crate::agent::keys::{ApiKeyRing, send_with_keys};
 use crate::config::Config;
 use crate::db::now_iso;
 use crate::services::injection;
+use crate::services::memory_provider::MemoryProvider;
 
 /// Memories are injected into every future prompt, so treat them as a
 /// persistent instruction channel: refuse credentials and imperative
@@ -48,12 +49,19 @@ pub struct MemoryService {
     db: SqlitePool,
     config: std::sync::Arc<Config>,
     keys: ApiKeyRing,
+    provider: MemoryProvider,
 }
 
 impl MemoryService {
     pub fn new(db: SqlitePool, config: std::sync::Arc<Config>) -> Self {
         let keys = ApiKeyRing::new(config.openai_keys());
-        Self { db, config, keys }
+        let provider = MemoryProvider::new(config.clone());
+        Self {
+            db,
+            config,
+            keys,
+            provider,
+        }
     }
 
     pub async fn add(
@@ -118,6 +126,21 @@ impl MemoryService {
         .execute(&self.db)
         .await
         .map_err(|error| error.to_string())?;
+        // The local store is authoritative; mirror the fact to the external
+        // provider in the background so a slow or unavailable service cannot
+        // delay a tool call or fail the local write.
+        if self.provider.enabled() {
+            let provider = self.provider.clone();
+            let user_id = user_id.to_string();
+            let bot_id = bot_id.to_string();
+            let content = content.to_string();
+            let source = source.to_string();
+            tokio::spawn(async move {
+                if let Err(error) = provider.add(&user_id, &bot_id, &content, &source).await {
+                    tracing::warn!(%error, "external memory write-through failed");
+                }
+            });
+        }
         Ok(json!({"content": content, "source": source, "updated_at": now}))
     }
 
@@ -270,7 +293,54 @@ impl MemoryService {
         Ok(result.rows_affected() == 1)
     }
 
+    /// Search local memories and merge screened results from the configured
+    /// external provider. External failures degrade to local-only recall.
     pub async fn search(
+        &self,
+        user_id: &str,
+        bot_id: &str,
+        query: &str,
+        limit: i64,
+    ) -> Result<Vec<Value>, String> {
+        let limit = limit.clamp(1, 50) as usize;
+        let mut results = self
+            .search_local(user_id, bot_id, query, limit as i64)
+            .await?;
+        if self.provider.enabled() {
+            match self.provider.search(user_id, bot_id, query, limit).await {
+                Ok(external) => {
+                    for content in external {
+                        if results.len() >= limit {
+                            break;
+                        }
+                        if results.iter().any(|row| {
+                            row.get("content").and_then(Value::as_str) == Some(content.as_str())
+                        }) {
+                            continue;
+                        }
+                        results.push(json!({
+                            "id": null,
+                            "content": content,
+                            "source": "external",
+                            "source_conversation_id": null,
+                            "has_embedding": false,
+                            "embedding_model": null,
+                            "score": null,
+                            "created_at": null,
+                            "updated_at": null,
+                        }));
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "external memory search failed; using local memories");
+                }
+            }
+        }
+        results.truncate(limit);
+        Ok(results)
+    }
+
+    async fn search_local(
         &self,
         user_id: &str,
         bot_id: &str,

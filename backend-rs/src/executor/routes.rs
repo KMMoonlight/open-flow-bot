@@ -44,6 +44,7 @@ pub fn app(state: ExecutorState) -> Router {
         .route("/process/write", post(process_write))
         .route("/snapshots", get(snapshot_list).post(snapshot_create))
         .route("/snapshots/{snapshot_id}/restore", post(snapshot_restore))
+        .route("/snapshots/{snapshot_id}/diff", get(snapshot_diff))
         .route("/snapshots/prune", post(snapshot_prune))
         .route("/snapshots/purge", post(snapshot_purge))
         .route("/worktree", post(worktree))
@@ -127,8 +128,15 @@ async fn exec(
     if !cwd.is_dir() {
         return Err(ApiError::BadRequest("cwd is not a directory".into()));
     }
-    if body.snapshot && snapshots::is_risky_shell(&body.command) {
-        snapshots::auto_snapshot(&state.config, &body.scope, "before risky shell")
+    if body.snapshot
+        && (state.config.snapshots_shell_always || snapshots::is_risky_shell(&body.command))
+    {
+        let label = if snapshots::is_risky_shell(&body.command) {
+            "before risky shell"
+        } else {
+            "before shell"
+        };
+        snapshots::auto_snapshot(&state.config, &body.scope, label)
             .await
             .map_err(ApiError::internal)?;
     }
@@ -214,6 +222,11 @@ async fn execute_code(
     }
     let timeout_secs = body.timeout.clamp(1, 300);
     let env: Vec<(String, String)> = body.env.into_iter().collect();
+    // The script can write files without going through /write, so checkpoint
+    // before every execution.
+    snapshots::auto_snapshot(&state.config, &body.scope, "before execute_code")
+        .await
+        .map_err(ApiError::internal)?;
     let result = run_command_with_env(
         &state.config,
         &body.scope,
@@ -424,6 +437,9 @@ async fn write_base64(
             .await
             .map_err(|error| ApiError::BadRequest(error.to_string()))?;
     }
+    snapshots::auto_snapshot(&state.config, &body.scope, "before binary write")
+        .await
+        .map_err(ApiError::internal)?;
     tokio::fs::write(&path, &data)
         .await
         .map_err(|error| ApiError::BadRequest(error.to_string()))?;
@@ -583,6 +599,9 @@ async fn make_dir(
     check_token(&headers, &state)?;
     let path =
         resolve_path(&state.config, &body.scope, &body.path, true, false).map_err(map_guard)?;
+    snapshots::auto_snapshot(&state.config, &body.scope, "before mkdir")
+        .await
+        .map_err(ApiError::internal)?;
     tokio::fs::create_dir_all(&path)
         .await
         .map_err(|error| ApiError::BadRequest(error.to_string()))?;
@@ -763,12 +782,37 @@ async fn snapshot_restore(
     Ok(Json(json!({"restored": true, "snapshot": snapshot})))
 }
 
+async fn snapshot_diff(
+    State(state): State<ExecutorState>,
+    headers: HeaderMap,
+    Path(snapshot_id): Path<String>,
+    Query(query): Query<SnapshotScopeQuery>,
+) -> ApiResult<Json<Value>> {
+    check_token(&headers, &state)?;
+    let value = snapshots::diff(&state.config, &query.scope, &snapshot_id)
+        .await
+        .map_err(|error| ApiError::BadRequest(error.to_string()))?;
+    Ok(Json(value))
+}
+
 async fn mcp_action(
     State(state): State<ExecutorState>,
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> ApiResult<Json<Value>> {
     check_token(&headers, &state)?;
+    let scope = body
+        .get("scope")
+        .and_then(Value::as_str)
+        .unwrap_or("default")
+        .to_string();
+    // MCP tool calls can run arbitrary stdio processes with workspace access;
+    // discovery requests cannot mutate the workspace.
+    if body.get("action").and_then(Value::as_str) == Some("call") {
+        snapshots::auto_snapshot(&state.config, &scope, "before MCP tool call")
+            .await
+            .map_err(ApiError::internal)?;
+    }
     let value = super::mcp_stdio::action(&state.config, body)
         .await
         .map_err(ApiError::BadRequest)?;
@@ -948,6 +992,8 @@ struct ProcessStartRequest {
     scope: String,
     command: String,
     cwd: Option<String>,
+    #[serde(default = "default_true")]
+    snapshot: bool,
 }
 
 async fn process_start(
@@ -970,8 +1016,15 @@ async fn process_start(
     if !cwd.is_dir() {
         return Err(ApiError::BadRequest("cwd is not a directory".into()));
     }
-    if snapshots::is_risky_shell(&body.command) {
-        snapshots::auto_snapshot(&state.config, &body.scope, "before risky process")
+    if body.snapshot
+        && (state.config.snapshots_shell_always || snapshots::is_risky_shell(&body.command))
+    {
+        let label = if snapshots::is_risky_shell(&body.command) {
+            "before risky process"
+        } else {
+            "before process"
+        };
+        snapshots::auto_snapshot(&state.config, &body.scope, label)
             .await
             .map_err(ApiError::internal)?;
     }
@@ -1081,6 +1134,9 @@ async fn process_write(
     Json(body): Json<ProcessWriteRequest>,
 ) -> ApiResult<Json<Value>> {
     check_token(&headers, &state)?;
+    snapshots::auto_snapshot(&state.config, &body.scope, "before process input")
+        .await
+        .map_err(ApiError::internal)?;
     state
         .processes
         .write(&body.scope, &body.id, &body.data)

@@ -181,6 +181,9 @@ pub async fn remove(config: &ExecutorConfig, scope: &str, name: &str) -> Result<
     validate_name(name)?;
     let root = config.workspace_for(scope);
     let path = worktree_path(&root, name);
+    // Stale checkpoints for a removed worktree are useless and can be large.
+    let worktree_scope = format!("{scope}/.worktrees/{name}");
+    let _ = super::snapshots::purge(config, &worktree_scope).await;
     if !tokio::fs::try_exists(&path).await.unwrap_or(false) {
         return Ok(false);
     }

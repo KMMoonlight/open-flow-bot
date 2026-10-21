@@ -127,7 +127,13 @@ pub async fn create(
         .fetch_one(&state.db)
         .await?;
     drop(create_guard);
-    let mut text = body.text.clone();
+    let mut text = crate::services::context_refs::expand(
+        &body.text,
+        &device.user_id,
+        &state.executor,
+        &state.config,
+    )
+    .await;
     if !attachments.is_empty() {
         text.push_str("\n\nAttached files:\n");
         let mut preview_budget = 24_000usize;

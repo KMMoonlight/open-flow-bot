@@ -323,12 +323,15 @@ impl ProviderRouter {
         if !openai_keys.is_empty() {
             router.register(
                 "openai",
-                Arc::new(super::openai::OpenAIProvider::with_keys(
-                    openai_keys,
-                    config.openai_base_url.clone(),
-                    std::time::Duration::from_secs(120),
-                    config.openai_stream_usage,
-                )),
+                Arc::new(
+                    super::openai::OpenAIProvider::with_keys(
+                        openai_keys,
+                        config.openai_base_url.clone(),
+                        std::time::Duration::from_secs(120),
+                        config.openai_stream_usage,
+                    )
+                    .with_provider_routing(config.provider_routing.clone()),
+                ),
                 Some(config.openai_model.clone()),
             );
         }
@@ -355,7 +358,8 @@ impl ProviderRouter {
                         std::time::Duration::from_secs(120),
                         config.anthropic_max_tokens,
                     )
-                    .with_thinking_budget(config.anthropic_thinking_budget_tokens),
+                    .with_thinking_budget(config.anthropic_thinking_budget_tokens)
+                    .with_cache_ttl(&config.anthropic_cache_ttl),
                 ),
                 Some(config.anthropic_model.clone()),
             );

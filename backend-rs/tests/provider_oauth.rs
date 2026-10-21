@@ -412,10 +412,14 @@ async fn anthropic_oauth_uses_bearer_auth_and_beta_header() {
         Some("Bearer claude-token")
     );
     assert!(requests[0].get("x-api-key").is_none());
-    assert_eq!(
-        requests[0].get("anthropic-beta").map(String::as_str),
-        Some("oauth-2025-04-20")
-    );
+    let betas = requests[0]
+        .get("anthropic-beta")
+        .map(String::as_str)
+        .unwrap_or_default();
+    let betas: Vec<&str> = betas.split(',').collect();
+    assert!(betas.contains(&"oauth-2025-04-20"));
+    // The default 1h cache tier adds the extended TTL beta to the same header.
+    assert!(betas.contains(&"extended-cache-ttl-2025-04-11"));
     assert_eq!(
         requests[0].get(":path").map(String::as_str),
         Some("/messages")

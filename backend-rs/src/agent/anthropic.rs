@@ -22,6 +22,7 @@ pub struct AnthropicProvider {
     thinking_budget: Option<u32>,
     bearer_auth: bool,
     extra_headers: Vec<(String, String)>,
+    cache_ttl: Option<String>,
 }
 
 impl AnthropicProvider {
@@ -48,7 +49,19 @@ impl AnthropicProvider {
             thinking_budget: None,
             bearer_auth: false,
             extra_headers: vec![],
+            cache_ttl: None,
         }
+    }
+
+    /// Cache breakpoint TTL (`5m` or `1h`). The 1-hour tier also adds the
+    /// extended-cache-ttl beta header at request time.
+    pub fn with_cache_ttl(mut self, ttl: &str) -> Self {
+        self.cache_ttl = match ttl.trim().to_ascii_lowercase().as_str() {
+            "5m" => Some("5m".into()),
+            "1h" => Some("1h".into()),
+            _ => None,
+        };
+        self
     }
 
     /// OAuth subscription tokens use `Authorization: Bearer` instead of the
@@ -61,6 +74,22 @@ impl AnthropicProvider {
     pub fn with_headers(mut self, headers: Vec<(String, String)>) -> Self {
         self.extra_headers = headers;
         self
+    }
+
+    /// Beta features requested for this provider, including caller-supplied
+    /// `anthropic-beta` headers. The 1-hour cache tier is only valid with the
+    /// extended-cache-ttl beta.
+    fn request_betas(&self) -> Vec<String> {
+        let mut betas = Vec::new();
+        if self.cache_ttl.as_deref() == Some("1h") {
+            betas.push("extended-cache-ttl-2025-04-11".to_string());
+        }
+        for (name, value) in &self.extra_headers {
+            if name.eq_ignore_ascii_case("anthropic-beta") {
+                betas.push(value.clone());
+            }
+        }
+        betas
     }
 
     /// Enable Anthropic extended thinking. The budget must leave room for the
@@ -233,8 +262,9 @@ impl Provider for AnthropicProvider {
         tx: mpsc::Sender<ProviderEvent>,
     ) -> anyhow::Result<()> {
         let (system, mut messages) = Self::convert_messages(&messages);
+        let cache_ttl = self.cache_ttl.as_deref();
         if let Some(last) = messages.last_mut() {
-            mark_cached(last);
+            mark_cached(last, cache_ttl);
         }
         let mut payload = json!({
             "model": model,
@@ -246,7 +276,7 @@ impl Provider for AnthropicProvider {
             payload["system"] = json!([{
                 "type": "text",
                 "text": system,
-                "cache_control": {"type": "ephemeral"},
+                "cache_control": cache_control(cache_ttl),
             }]);
         }
         if let Some(budget) = self.thinking_budget {
@@ -254,7 +284,7 @@ impl Provider for AnthropicProvider {
         }
         let mut tools = Self::convert_tools(&tools);
         if let Some(last) = tools.last_mut() {
-            last["cache_control"] = json!({"type": "ephemeral"});
+            last["cache_control"] = cache_control(cache_ttl);
         }
         if !tools.is_empty() {
             payload["tools"] = Value::Array(tools);
@@ -272,7 +302,13 @@ impl Provider for AnthropicProvider {
                 request = request.header("x-api-key", key);
             }
             for (name, value) in &self.extra_headers {
-                request = request.header(name, value);
+                if !name.eq_ignore_ascii_case("anthropic-beta") {
+                    request = request.header(name, value);
+                }
+            }
+            let betas = self.request_betas();
+            if !betas.is_empty() {
+                request = request.header("anthropic-beta", betas.join(","));
             }
             request.json(&payload)
         })
@@ -459,10 +495,17 @@ fn replayable_reasoning(block: &Value) -> bool {
     }
 }
 
+fn cache_control(ttl: Option<&str>) -> Value {
+    match ttl {
+        Some(ttl) => json!({"type": "ephemeral", "ttl": ttl}),
+        None => json!({"type": "ephemeral"}),
+    }
+}
+
 /// Put an Anthropic cache breakpoint on the final content block so the entire
 /// conversation prefix is cached, not just system and tools.
-fn mark_cached(message: &mut Value) {
-    let cached = json!({"type": "ephemeral"});
+fn mark_cached(message: &mut Value, ttl: Option<&str>) {
+    let cached = cache_control(ttl);
     match message.get_mut("content") {
         Some(Value::String(text)) => {
             let text = text.clone();
@@ -608,5 +651,89 @@ mod tests {
         })]);
         assert_eq!(tools[0]["name"], "shell");
         assert!(tools[0]["input_schema"]["properties"]["command"].is_object());
+    }
+
+    #[test]
+    fn cache_ttl_normalizes_to_supported_tiers() {
+        let provider = AnthropicProvider::new(
+            "key".into(),
+            "http://localhost".into(),
+            std::time::Duration::from_secs(1),
+            1_024,
+        )
+        .with_cache_ttl("1H");
+        assert_eq!(provider.cache_ttl.as_deref(), Some("1h"));
+        let provider = provider.with_cache_ttl(" 5m ");
+        assert_eq!(provider.cache_ttl.as_deref(), Some("5m"));
+        // Unknown tiers fall back to the API default (no ttl field).
+        let provider = provider.with_cache_ttl("24h");
+        assert_eq!(provider.cache_ttl, None);
+    }
+
+    #[test]
+    fn cache_control_carries_the_selected_ttl() {
+        assert_eq!(
+            cache_control(Some("1h")),
+            json!({"type": "ephemeral", "ttl": "1h"})
+        );
+        assert_eq!(
+            cache_control(Some("5m")),
+            json!({"type": "ephemeral", "ttl": "5m"})
+        );
+        assert_eq!(cache_control(None), json!({"type": "ephemeral"}));
+    }
+
+    #[test]
+    fn mark_cached_marks_the_last_block_with_the_ttl() {
+        let mut message = json!({"role": "user", "content": "hello"});
+        mark_cached(&mut message, Some("1h"));
+        assert_eq!(message["content"][0]["type"], "text");
+        assert_eq!(message["content"][0]["text"], "hello");
+        assert_eq!(message["content"][0]["cache_control"]["ttl"], "1h");
+
+        let mut message = json!({
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "one"},
+                {"type": "text", "text": "two"}
+            ]
+        });
+        mark_cached(&mut message, None);
+        assert!(message["content"][0].get("cache_control").is_none());
+        assert_eq!(
+            message["content"][1]["cache_control"],
+            json!({"type": "ephemeral"})
+        );
+    }
+
+    #[test]
+    fn one_hour_cache_requests_the_extended_ttl_beta() {
+        let provider = AnthropicProvider::new(
+            "key".into(),
+            "http://localhost".into(),
+            std::time::Duration::from_secs(1),
+            1_024,
+        )
+        .with_cache_ttl("1h")
+        .with_headers(vec![
+            ("anthropic-beta".into(), "prompt-caching-2024-07-31".into()),
+            ("x-extra".into(), "value".into()),
+        ]);
+        let betas = provider.request_betas();
+        assert!(
+            betas
+                .iter()
+                .any(|beta| beta == "extended-cache-ttl-2025-04-11")
+        );
+        assert!(betas.iter().any(|beta| beta == "prompt-caching-2024-07-31"));
+
+        let default_ttl = provider.with_cache_ttl("5m");
+        let betas = default_ttl.request_betas();
+        assert!(
+            !betas
+                .iter()
+                .any(|beta| beta == "extended-cache-ttl-2025-04-11")
+        );
+        assert!(betas.iter().any(|beta| beta == "prompt-caching-2024-07-31"));
     }
 }

@@ -1,11 +1,13 @@
-use std::path::PathBuf;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::process::Output;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 
 use anyhow::{Context, Result, bail};
 use regex::Regex;
 use serde::Serialize;
 use tokio::process::Command;
+use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 
 use super::ExecutorConfig;
 
@@ -38,6 +40,93 @@ static RISKY_SHELL: LazyLock<Vec<Regex>> = LazyLock::new(|| {
 
 pub fn is_risky_shell(command: &str) -> bool {
     RISKY_SHELL.iter().any(|pattern| pattern.is_match(command))
+}
+
+/// Serialize git operations per scope. Concurrent writes in one workspace
+/// would otherwise race on `index.lock` and fail the mutation.
+pub async fn lock(scope: &str) -> OwnedMutexGuard<()> {
+    let lock = {
+        let map = SNAPSHOT_LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+        let mut map = map.lock().unwrap_or_else(|error| error.into_inner());
+        map.entry(scope.to_string())
+            .or_insert_with(|| Arc::new(AsyncMutex::new(())))
+            .clone()
+    };
+    lock.lock_owned().await
+}
+
+static SNAPSHOT_LOCKS: OnceLock<Mutex<HashMap<String, Arc<AsyncMutex<()>>>>> = OnceLock::new();
+
+fn info_exclude(config: &ExecutorConfig, scope: &str) -> PathBuf {
+    repo_dir(config, scope).join("info").join("exclude")
+}
+
+/// Build the shadow repo's exclude file. `.worktrees` nests other checkouts
+/// and must never be captured by the parent scope; files above the configured
+/// per-file limit are skipped so one large artifact cannot fill the store.
+async fn write_exclude(config: &ExecutorConfig, scope: &str, workspace: &Path) -> Result<()> {
+    let mut patterns = String::from(".worktrees/\n");
+    if config.snapshots_max_file_mb > 0 {
+        let limit = config.snapshots_max_file_mb.saturating_mul(1024 * 1024);
+        let mut stack = vec![workspace.to_path_buf()];
+        let mut seen = 0usize;
+        while let Some(directory) = stack.pop() {
+            let mut entries = match tokio::fs::read_dir(&directory).await {
+                Ok(entries) => entries,
+                Err(_) => continue,
+            };
+            while let Ok(Some(entry)) = entries.next_entry().await {
+                if seen >= 50_000 {
+                    break;
+                }
+                seen += 1;
+                let name = entry.file_name();
+                if name == ".git" || name == ".worktrees" {
+                    continue;
+                }
+                let Ok(file_type) = entry.file_type().await else {
+                    continue;
+                };
+                if file_type.is_dir() {
+                    stack.push(entry.path());
+                    continue;
+                }
+                if !file_type.is_file() {
+                    continue;
+                }
+                let Ok(metadata) = entry.metadata().await else {
+                    continue;
+                };
+                if metadata.len() <= limit {
+                    continue;
+                }
+                let entry_path = entry.path();
+                let Ok(relative) = entry_path.strip_prefix(workspace) else {
+                    continue;
+                };
+                let relative = relative.to_string_lossy().replace('\\', "/");
+                if relative.contains('\n') || relative.is_empty() {
+                    continue;
+                }
+                // A leading `!` or `#` would change the meaning of an exclude
+                // pattern; escape it.
+                if relative.starts_with('!') || relative.starts_with('#') {
+                    patterns.push('\\');
+                }
+                patterns.push_str(&relative);
+                patterns.push('\n');
+            }
+            if seen >= 50_000 {
+                break;
+            }
+        }
+    }
+    let path = info_exclude(config, scope);
+    if let Some(parent) = path.parent() {
+        tokio::fs::create_dir_all(parent).await?;
+    }
+    tokio::fs::write(path, patterns).await?;
+    Ok(())
 }
 
 fn repo_dir(config: &ExecutorConfig, scope: &str) -> PathBuf {
@@ -102,7 +191,18 @@ pub async fn create(
     if !config.snapshots_enabled {
         return Ok(None);
     }
+    let _guard = lock(scope).await;
+    create_inner(config, scope, label, allow_empty).await
+}
+
+async fn create_inner(
+    config: &ExecutorConfig,
+    scope: &str,
+    label: &str,
+    allow_empty: bool,
+) -> Result<Option<Snapshot>> {
     ensure_repo(config, scope).await?;
+    write_exclude(config, scope, &config.workspace_for(scope)).await?;
     git(config, scope, &["add", "-A"]).await?;
 
     let diff = Command::new("git")
@@ -138,6 +238,7 @@ pub async fn create(
     } else {
         git(config, scope, &["commit", "--no-gpg-sign", "-m", label]).await?;
     }
+    enforce_limits(config, scope).await?;
     let id = String::from_utf8_lossy(&git(config, scope, &["rev-parse", "HEAD"]).await?.stdout)
         .trim()
         .to_string();
@@ -148,10 +249,74 @@ pub async fn create(
     }))
 }
 
+async fn commit_count(config: &ExecutorConfig, scope: &str) -> Result<usize> {
+    let output = git(config, scope, &["rev-list", "--count", "HEAD"]).await?;
+    Ok(String::from_utf8_lossy(&output.stdout)
+        .trim()
+        .parse()
+        .unwrap_or(0))
+}
+
+/// Approximate on-disk size of the shadow store, including packed objects.
+async fn store_bytes(config: &ExecutorConfig, scope: &str) -> Result<u64> {
+    let output = git(config, scope, &["count-objects", "-v"]).await?;
+    let mut kib = 0u64;
+    for line in String::from_utf8_lossy(&output.stdout).lines() {
+        let Some((key, value)) = line.split_once(':') else {
+            continue;
+        };
+        if matches!(key.trim(), "size" | "size-pack") {
+            kib += value.trim().parse::<u64>().unwrap_or(0);
+        }
+    }
+    Ok(kib.saturating_mul(1024))
+}
+
+/// Keep the newest `SNAPSHOTS_MAX_COUNT` checkpoints and enforce the store
+/// size cap by making old commits shallow (the same mechanism as prune).
+/// Retained commit ids stay stable.
+async fn enforce_limits(config: &ExecutorConfig, scope: &str) -> Result<()> {
+    if !config.snapshots_enabled {
+        return Ok(());
+    }
+    let count = commit_count(config, scope).await?;
+    if config.snapshots_max_count > 0 && count > config.snapshots_max_count {
+        // Count-based pruning must not rely on timestamps: several snapshots
+        // taken within the same second would otherwise all survive.
+        prune_keep_inner(config, scope, config.snapshots_max_count).await?;
+    }
+    let cap = config.snapshots_max_total_mb.saturating_mul(1024 * 1024);
+    if cap == 0 {
+        return Ok(());
+    }
+    loop {
+        if store_bytes(config, scope).await? <= cap {
+            return Ok(());
+        }
+        let count = commit_count(config, scope).await?;
+        if count <= 1 {
+            return Ok(());
+        }
+        let remaining = prune_keep_inner(config, scope, count - 1).await?;
+        let remaining = remaining
+            .get("remaining")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0) as usize;
+        if remaining >= count {
+            return Ok(());
+        }
+    }
+}
+
 pub async fn list(config: &ExecutorConfig, scope: &str, limit: usize) -> Result<Vec<Snapshot>> {
     if !config.snapshots_enabled {
         return Ok(vec![]);
     }
+    let _guard = lock(scope).await;
+    list_inner(config, scope, limit).await
+}
+
+async fn list_inner(config: &ExecutorConfig, scope: &str, limit: usize) -> Result<Vec<Snapshot>> {
     ensure_repo(config, scope).await?;
     let limit = limit.clamp(1, 200).to_string();
     let output = git(
@@ -186,6 +351,7 @@ pub async fn restore(config: &ExecutorConfig, scope: &str, id: &str) -> Result<S
     if id.len() < 7 || id.len() > 64 || !id.chars().all(|value| value.is_ascii_hexdigit()) {
         bail!("invalid snapshot id");
     }
+    let _guard = lock(scope).await;
     ensure_repo(config, scope).await?;
     let verify = format!("{id}^{{commit}}");
     let resolved = String::from_utf8_lossy(
@@ -210,7 +376,12 @@ pub async fn restore(config: &ExecutorConfig, scope: &str, id: &str) -> Result<S
     .trim()
     .to_string();
 
-    git(config, scope, &["checkout", "-f", &resolved, "--", "."]).await?;
+    // Make the restore itself undoable. This also captures any uncommitted
+    // work that the rollback is about to discard.
+    create_inner(config, scope, "before rollback", false).await?;
+    // `read-tree --reset -u` moves the index and worktree to the snapshot;
+    // unlike `checkout -- .`, it removes files that were added after it.
+    git(config, scope, &["read-tree", "--reset", "-u", &resolved]).await?;
     // Remove files that did not exist in the snapshot, but keep ignored files.
     git(config, scope, &["clean", "-fd"]).await?;
     Ok(Snapshot {
@@ -218,6 +389,76 @@ pub async fn restore(config: &ExecutorConfig, scope: &str, id: &str) -> Result<S
         label,
         created_at,
     })
+}
+
+/// Compare a snapshot to the current working tree. Used by the client-facing
+/// diff endpoint so a rollback is not blind.
+pub async fn diff(config: &ExecutorConfig, scope: &str, id: &str) -> Result<serde_json::Value> {
+    if !config.snapshots_enabled {
+        bail!("snapshots are disabled");
+    }
+    let id = id.trim();
+    if id.len() < 7 || id.len() > 64 || !id.chars().all(|value| value.is_ascii_hexdigit()) {
+        bail!("invalid snapshot id");
+    }
+    let _guard = lock(scope).await;
+    ensure_repo(config, scope).await?;
+    let verify = format!("{id}^{{commit}}");
+    let resolved = String::from_utf8_lossy(
+        &git(config, scope, &["rev-parse", "--verify", verify.as_str()])
+            .await?
+            .stdout,
+    )
+    .trim()
+    .to_string();
+    let stat = String::from_utf8_lossy(
+        &git(
+            config,
+            scope,
+            &[
+                "show",
+                "--stat",
+                "--oneline",
+                "--no-renames",
+                "--no-color",
+                &resolved,
+            ],
+        )
+        .await?
+        .stdout,
+    )
+    .to_string();
+    let raw = git(
+        config,
+        scope,
+        &["diff", "--no-color", "--no-ext-diff", &resolved, "--"],
+    )
+    .await?;
+    let mut diff = String::from_utf8_lossy(&raw.stdout).to_string();
+    let truncated = diff.chars().count() > 200_000;
+    if truncated {
+        diff = diff.chars().take(200_000).collect();
+    }
+    let untracked = String::from_utf8_lossy(
+        &git(
+            config,
+            scope,
+            &["status", "--porcelain", "--untracked-files=all"],
+        )
+        .await?
+        .stdout,
+    )
+    .lines()
+    .filter_map(|line| line.strip_prefix("?? ").map(str::to_string))
+    .take(200)
+    .collect::<Vec<_>>();
+    Ok(serde_json::json!({
+        "id": resolved,
+        "stat": stat.chars().take(20_000).collect::<String>(),
+        "diff": diff,
+        "truncated": truncated,
+        "untracked": untracked,
+    }))
 }
 
 /// Drop snapshots older than `before` (RFC3339). Git can only forget older
@@ -231,18 +472,22 @@ pub async fn prune(
     if !config.snapshots_enabled {
         return Ok(serde_json::json!({"scope": scope, "pruned": 0, "remaining": 0}));
     }
+    let _guard = lock(scope).await;
+    prune_inner(config, scope, before).await
+}
+
+async fn snapshot_commits(config: &ExecutorConfig, scope: &str) -> Result<Vec<(i64, String)>> {
     let repo = repo_dir(config, scope);
     if !repo.join("HEAD").exists() {
-        return Ok(serde_json::json!({"scope": scope, "pruned": 0, "remaining": 0}));
+        return Ok(vec![]);
     }
-    let cutoff = before.timestamp();
     let output = git(
         config,
         scope,
         &["rev-list", "--reverse", "--timestamp", "HEAD"],
     )
     .await?;
-    let commits: Vec<(i64, String)> = String::from_utf8_lossy(&output.stdout)
+    Ok(String::from_utf8_lossy(&output.stdout)
         .lines()
         .filter_map(|line| {
             let mut parts = line.split_whitespace();
@@ -250,11 +495,49 @@ pub async fn prune(
             let id = parts.next()?.to_string();
             Some((timestamp, id))
         })
-        .collect();
-    let total = commits.len();
+        .collect())
+}
+
+async fn prune_inner(
+    config: &ExecutorConfig,
+    scope: &str,
+    before: &chrono::DateTime<chrono::Utc>,
+) -> Result<serde_json::Value> {
+    let commits = snapshot_commits(config, scope).await?;
+    if commits.is_empty() {
+        return Ok(serde_json::json!({"scope": scope, "pruned": 0, "remaining": 0}));
+    }
+    let cutoff = before.timestamp();
     let keep_from = commits
         .iter()
         .position(|(timestamp, _)| *timestamp >= cutoff);
+    prune_from(config, scope, &commits, keep_from).await
+}
+
+/// Keep only the newest `keep` snapshots. Counting commits rather than
+/// timestamps is essential: tools often create several snapshots within the
+/// same second.
+async fn prune_keep_inner(
+    config: &ExecutorConfig,
+    scope: &str,
+    keep: usize,
+) -> Result<serde_json::Value> {
+    let commits = snapshot_commits(config, scope).await?;
+    if commits.is_empty() {
+        return Ok(serde_json::json!({"scope": scope, "pruned": 0, "remaining": 0}));
+    }
+    let keep_from = commits.len().checked_sub(keep);
+    prune_from(config, scope, &commits, keep_from).await
+}
+
+async fn prune_from(
+    config: &ExecutorConfig,
+    scope: &str,
+    commits: &[(i64, String)],
+    keep_from: Option<usize>,
+) -> Result<serde_json::Value> {
+    let repo = repo_dir(config, scope);
+    let total = commits.len();
     match keep_from {
         None => {
             tokio::fs::remove_dir_all(config.snapshots_for(scope))
@@ -307,6 +590,7 @@ pub async fn prune(
 }
 
 pub async fn purge(config: &ExecutorConfig, scope: &str) -> Result<bool> {
+    let _guard = lock(scope).await;
     let dir = config.snapshots_for(scope);
     if !dir.exists() {
         return Ok(false);

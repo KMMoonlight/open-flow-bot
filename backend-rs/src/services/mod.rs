@@ -1,6 +1,7 @@
 pub mod audit;
 pub mod browser_credentials;
 pub mod compression;
+pub mod context_refs;
 pub mod documents;
 pub mod heartbeats;
 pub mod hooks;
@@ -10,6 +11,7 @@ pub mod json_schema;
 pub mod mcp;
 pub mod memories;
 pub mod memory;
+pub mod memory_provider;
 pub mod notifications;
 pub mod otel;
 pub mod pairing;

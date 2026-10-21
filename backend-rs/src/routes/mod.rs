@@ -15,6 +15,7 @@ pub mod mcp;
 pub mod memories;
 pub mod metrics;
 pub mod notifications;
+pub mod openai;
 pub mod openapi;
 pub mod plugins;
 pub mod push;
@@ -30,6 +31,7 @@ pub mod webhooks;
 pub mod ws;
 
 use axum::Router;
+use axum::extract::DefaultBodyLimit;
 use axum::routing::{get, patch, post, put};
 use tower_http::trace::TraceLayer;
 
@@ -44,6 +46,13 @@ pub fn app(state: AppState) -> Router {
         .route("/v1/setup/status", get(auth::setup_status))
         .route("/v1/pair", post(auth::pair))
         .route("/v1/me", get(auth::me))
+        // OpenAI-compatible surface for external clients. Inline images make
+        // requests larger than Axum's 2MB default.
+        .route("/v1/models", get(openai::models))
+        .route(
+            "/v1/chat/completions",
+            post(openai::chat_completions).layer(DefaultBodyLimit::max(24 * 1024 * 1024)),
+        )
         .route("/v1/bots", get(bots::list).post(bots::create))
         .route("/v1/goals", get(goals::list).post(goals::create))
         .route("/v1/memories", get(memories::list).post(memories::add))
@@ -154,6 +163,7 @@ pub fn app(state: AppState) -> Router {
             "/v1/snapshots/{snapshot_id}/restore",
             post(snapshots::restore),
         )
+        .route("/v1/snapshots/{snapshot_id}/diff", get(snapshots::diff))
         .route("/v1/sync", get(sync::sync))
         .route("/v1/audit", get(audit::list))
         .route("/v1/notifications", get(notifications::list))

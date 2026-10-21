@@ -107,6 +107,9 @@ pub fn smart_approval_blocker(tool_name: &str, arguments: &Value) -> Option<Stri
     if tool_name == "execute_code" {
         return Some("runs arbitrary Python that can call tools".into());
     }
+    if tool_name.starts_with("plugin__") {
+        return Some("runs a plugin-provided shell or webhook tool".into());
+    }
     if tool_name == "manage_connections"
         && arguments.get("action").and_then(Value::as_str) == Some("enable")
     {
@@ -266,6 +269,7 @@ pub fn approval_allow_key(tool_name: &str, arguments: &Value) -> Option<String> 
             Some(format!("move_file:{from}->{to}"))
         }
         name if name.starts_with("mcp__") => Some(name.to_string()),
+        name if name.starts_with("plugin__") => Some(name.to_string()),
         "execute_code" => None,
         "browser" => {
             let action = arguments
@@ -372,7 +376,9 @@ pub fn requires_approval(
         return (false, None);
     }
     let is_mcp = tool_name.starts_with("mcp__");
+    let is_plugin = tool_name.starts_with("plugin__");
     if !is_mcp
+        && !is_plugin
         && ![
             "shell",
             "process",
@@ -401,6 +407,14 @@ pub fn requires_approval(
         return (
             true,
             Some("MCP tool calls can change external state".into()),
+        );
+    }
+    if is_plugin {
+        // Plugin tools run shell commands or call webhooks with model-chosen
+        // arguments. The manifest is operator-controlled, but the call is not.
+        return (
+            true,
+            Some("plugin tools run commands or call external services".into()),
         );
     }
     if tool_name == "delete_file" {
@@ -599,6 +613,33 @@ mod tests {
         let (required, _) =
             requires_approval("browser", &arguments, true, "dangerous", false, &[key]);
         assert!(!required);
+    }
+
+    #[test]
+    fn plugin_tools_always_require_approval() {
+        let arguments = json!({"verbose": true});
+        let (required, reason) = requires_approval(
+            "plugin__audit__status",
+            &arguments,
+            true,
+            "dangerous",
+            false,
+            &[],
+        );
+        assert!(required);
+        assert!(reason.unwrap().contains("plugin"));
+        let key = approval_allow_key("plugin__audit__status", &arguments).unwrap();
+        assert_eq!(key, "plugin__audit__status");
+        let (required, _) = requires_approval(
+            "plugin__audit__status",
+            &arguments,
+            true,
+            "dangerous",
+            false,
+            &[key],
+        );
+        assert!(!required);
+        assert!(smart_approval_blocker("plugin__audit__status", &arguments).is_some());
     }
 
     #[test]
