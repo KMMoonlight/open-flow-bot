@@ -8,6 +8,7 @@ use crate::auth::Device;
 use crate::db::now_iso;
 use crate::error::{ApiError, ApiResult};
 use crate::services::audit;
+use crate::services::injection;
 use crate::state::AppState;
 
 #[derive(FromRow)]
@@ -109,6 +110,11 @@ pub async fn create(
             "objective must be 1-4000 characters".into(),
         ));
     }
+    if injection::looks_suspicious(&body.objective) {
+        return Err(ApiError::BadRequest(
+            "objective contains injection-like instructions".into(),
+        ));
+    }
     if !valid_status(&body.status) {
         return Err(ApiError::BadRequest("invalid goal status".into()));
     }
@@ -160,6 +166,11 @@ pub async fn update(
     if objective.trim().is_empty() || objective.chars().count() > 4_000 {
         return Err(ApiError::BadRequest(
             "objective must be 1-4000 characters".into(),
+        ));
+    }
+    if injection::looks_suspicious(&objective) {
+        return Err(ApiError::BadRequest(
+            "objective contains injection-like instructions".into(),
         ));
     }
     if !valid_status(&status) {
