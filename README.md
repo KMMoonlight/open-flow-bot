@@ -290,7 +290,7 @@ cargo test
 | POST | `/v1/subagents/{run_id}/cancel` | 取消子代理运行 |
 | GET/POST | `/v1/mcp/servers` | MCP HTTP/stdio server；`POST /v1/mcp/call` |
 | GET/POST | `/v1/webhooks` | Webhook 管理；`POST /v1/hooks/{secret}` 触发 |
-| | | Webhook 可开启 `signature_required`；需要 `x-webhook-timestamp` + `x-webhook-nonce` + `x-webhook-signature: sha256=<hex>` |
+| | | Webhook 可开启 `signature_required`；需要 `x-webhook-timestamp` + `x-webhook-nonce` + `x-webhook-signature: sha256=<hex>`；绑定 `job_id` 时请求体注入任务（agent 追加 `## Trigger payload`，`no_agent` 通过 `WEBHOOK_PAYLOAD` 环境变量传入） |
 | POST | `/v1/webhooks/{id}/rotate-secret` | 轮换签名密钥；旧密钥立即失效 |
 | GET | `/v1/webhooks/{id}/deliveries?limit=&offset=` | 投递记录（accepted/rejected 及错误） |
 | GET | `/v1/audit?limit=&action=&since_id=` | 审计日志 |
@@ -421,11 +421,14 @@ Job 支持：
   "schedule": "every 1d",
   "prompt": "...",
   "max_retries": 2,
-  "retry_backoff_seconds": 60
+  "retry_backoff_seconds": 60,
+  "catch_up_max": 3
 }
 ```
 
 - 失败后按 `retry_backoff_seconds * 2^retry_count` 退避重试
+- `catch_up_max`（0–20，默认 0）控制停机后的遗漏补跑：按遗漏的调度槽逐个执行，达到上限后跳到下一个未来槽位；任一次失败立即停止补跑
+- 带 `command` 的 job 进入 `no_agent` 模式，由 executor 直接执行脚本，不创建 turn/会话（仍受 hardline 黑名单约束）；webhook 触发时 payload 通过 `WEBHOOK_PAYLOAD` 环境变量传给脚本
 - `POST /v1/jobs/{id}/cancel` 会取消运行中的 turn、停用 job、清空下次运行时间
 - `retry_count` / `last_status` / `next_run_at` 在 job 详情里可见
 
@@ -459,7 +462,7 @@ PATCH  /v1/goals/{id}             {"objective":"...","status":"completed"}
 DELETE /v1/goals/{id}
 ```
 
-状态：`active` / `paused` / `completed` / `cancelled`。当前会话的 active goals 会注入 system prompt。
+状态：`active` / `paused` / `completed` / `cancelled`。当前会话的 active goals 变化时以一次性 note 附在当轮 user message 上（不修改 system prompt，避免击穿 prompt 前缀缓存）。
 
 ### Bot API
 

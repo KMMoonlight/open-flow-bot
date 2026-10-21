@@ -338,7 +338,8 @@ impl ToolRegistry {
                             "skills": {"type": "array", "items": {"type": "string"}, "description": "Skill names attached to each run."},
                             "enabled": {"type": "boolean"},
                             "max_retries": {"type": "integer"},
-                            "retry_backoff_seconds": {"type": "integer"}
+                            "retry_backoff_seconds": {"type": "integer"},
+                            "catch_up_max": {"type": "integer", "description": "Run up to this many missed occurrences after downtime; 0 disables catch-up."}
                         },
                         "required": ["action"],
                         "additionalProperties": false
@@ -431,7 +432,7 @@ impl ToolRegistry {
                 "type": "function",
                 "function": {
                     "name": "goal",
-                    "description": "Create and manage persistent goals for this conversation. Active goals are injected into the system prompt every turn, so keep them short and outcome-oriented.",
+                    "description": "Create and manage persistent goals for this conversation. Goals are announced to the agent once when the active set changes, so keep them short and outcome-oriented.",
                     "parameters": {
                         "type": "object",
                         "properties": {
@@ -1566,6 +1567,10 @@ impl ToolRegistry {
                     .get("retry_backoff_seconds")
                     .and_then(Value::as_i64)
                     .unwrap_or(60);
+                let catch_up_max = arguments
+                    .get("catch_up_max")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0);
                 let row = jobs::create_job(
                     &self.context.db,
                     &context.user_id,
@@ -1580,6 +1585,7 @@ impl ToolRegistry {
                     enabled,
                     max_retries,
                     retry_backoff_seconds,
+                    catch_up_max,
                 )
                 .await
                 .map_err(|error| error.to_string())?;
@@ -1649,6 +1655,7 @@ impl ToolRegistry {
                     retry_backoff_seconds: arguments
                         .get("retry_backoff_seconds")
                         .and_then(Value::as_i64),
+                    catch_up_max: arguments.get("catch_up_max").and_then(Value::as_i64),
                 };
                 let job = jobs::update_job(&self.context.db, &job.id, changes)
                     .await
@@ -1682,6 +1689,7 @@ impl ToolRegistry {
                         enabled: Some(enabled),
                         max_retries: None,
                         retry_backoff_seconds: None,
+                        catch_up_max: None,
                     },
                 )
                 .await

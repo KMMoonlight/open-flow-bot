@@ -186,11 +186,10 @@ async fn webhook_triggers_a_scheduled_job() {
     .fetch_all(&state.db)
     .await
     .unwrap();
-    assert!(
-        messages
-            .iter()
-            .any(|(role, content)| role == "assistant" && content == "job-hook-ok")
-    );
+    assert!(messages.iter().any(|(role, content)| role == "assistant"
+        && content.starts_with("job-hook-ok")
+        && content.contains("Trigger payload")
+        && content.contains("\"text\": \"go\"")));
 }
 
 #[tokio::test]

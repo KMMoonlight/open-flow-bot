@@ -87,12 +87,23 @@ async fn ask_system_needle(
     id: &str,
     needle: &str,
 ) -> String {
+    ask(
+        state,
+        token,
+        conversation_id,
+        id,
+        &format!("/system-contains {needle}"),
+    )
+    .await
+}
+
+async fn ask(state: &AppState, token: &str, conversation_id: &str, id: &str, text: &str) -> String {
     let (status, turn) = call(
         state,
         token,
         "POST",
         &format!("/v1/conversations/{conversation_id}/turns"),
-        Some(json!({"text": format!("/system-contains {needle}"), "client_msg_id": id})),
+        Some(json!({"text": text, "client_msg_id": id})),
     )
     .await;
     assert!(status.is_success(), "{turn}");
@@ -216,6 +227,155 @@ async fn skill_index_is_frozen_per_conversation() {
     assert_eq!(
         ask_system_needle(&state, &token, &second, "skill-3", "alpha-skill").await,
         "yes"
+    );
+}
+
+#[tokio::test]
+async fn goal_changes_use_a_one_time_note_without_touching_the_system_prefix() {
+    let (_dir, state, token) = setup().await;
+    let conversation = conversation(&state, &token).await;
+
+    let hash_before = ask(&state, &token, &conversation, "goal-1", "/system-hash").await;
+    assert_eq!(
+        ask(
+            &state,
+            &token,
+            &conversation,
+            "goal-2",
+            "/system-contains alpha-goal-objective"
+        )
+        .await,
+        "no"
+    );
+
+    let (status, goal) = call(
+        &state,
+        &token,
+        "POST",
+        "/v1/goals",
+        Some(json!({
+            "conversation_id": conversation.clone(),
+            "objective": "alpha-goal-objective"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(goal["status"], "active");
+
+    // The changed goal is announced on the current turn's user message...
+    assert_eq!(
+        ask(
+            &state,
+            &token,
+            &conversation,
+            "goal-3",
+            "/note-contains alpha-goal-objective"
+        )
+        .await,
+        "yes"
+    );
+    // ...while the cached system prefix keeps the exact same bytes.
+    assert_eq!(
+        ask(&state, &token, &conversation, "goal-4", "/system-hash").await,
+        hash_before
+    );
+
+    // The note is one-time: an unchanged goal set is not announced again.
+    assert_eq!(
+        ask(
+            &state,
+            &token,
+            &conversation,
+            "goal-5",
+            "/note-contains alpha-goal-objective"
+        )
+        .await,
+        "no"
+    );
+    assert_eq!(
+        ask(&state, &token, &conversation, "goal-6", "/system-hash").await,
+        hash_before
+    );
+}
+
+#[tokio::test]
+async fn compressed_summary_is_history_context_not_system_prompt() {
+    let (_dir, state, token) = setup().await;
+    let conversation = conversation(&state, &token).await;
+    assert_eq!(
+        ask(
+            &state,
+            &token,
+            &conversation,
+            "summary-1",
+            "/echo needle-alpha"
+        )
+        .await,
+        "needle-alpha"
+    );
+    for index in 2..6 {
+        ask(
+            &state,
+            &token,
+            &conversation,
+            &format!("summary-{index}"),
+            &format!("/echo filler-{index}"),
+        )
+        .await;
+    }
+    let hash_before = ask(
+        &state,
+        &token,
+        &conversation,
+        "summary-hash-1",
+        "/system-hash",
+    )
+    .await;
+    let (status, result) = call(
+        &state,
+        &token,
+        "POST",
+        &format!("/v1/conversations/{conversation}/compress"),
+        Some(json!({"keep_tail": 2})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(result["compressed"], true);
+
+    // The summary replaces compressed messages as a conversation message...
+    assert_eq!(
+        ask(
+            &state,
+            &token,
+            &conversation,
+            "summary-6",
+            "/summary-contains needle-alpha"
+        )
+        .await,
+        "yes"
+    );
+    // ...and never leaks into the cached system prefix.
+    assert_eq!(
+        ask(
+            &state,
+            &token,
+            &conversation,
+            "summary-7",
+            "/system-contains needle-alpha"
+        )
+        .await,
+        "no"
+    );
+    assert_eq!(
+        ask(
+            &state,
+            &token,
+            &conversation,
+            "summary-hash-2",
+            "/system-hash"
+        )
+        .await,
+        hash_before
     );
 }
 

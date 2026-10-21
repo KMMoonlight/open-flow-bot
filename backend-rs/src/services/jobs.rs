@@ -34,6 +34,9 @@ pub struct JobRow {
     pub max_retries: i64,
     pub retry_backoff_seconds: i64,
     pub retry_count: i64,
+    /// Maximum missed occurrences to run when the scheduler comes back.
+    /// 0 disables catch-up (the job runs once and skips to the next future slot).
+    pub catch_up_max: i64,
     pub next_run_at: Option<String>,
     pub last_run_at: Option<String>,
     pub last_status: Option<String>,
@@ -59,6 +62,7 @@ pub fn serialize_job(row: &JobRow) -> Value {
         "max_retries": row.max_retries,
         "retry_backoff_seconds": row.retry_backoff_seconds,
         "retry_count": row.retry_count,
+        "catch_up_max": row.catch_up_max,
         "next_run_at": row.next_run_at,
         "last_run_at": row.last_run_at,
         "last_status": row.last_status,
@@ -81,6 +85,7 @@ pub async fn create_job(
     enabled: bool,
     max_retries: i64,
     retry_backoff_seconds: i64,
+    catch_up_max: i64,
 ) -> Result<JobRow, JobError> {
     let name = name.trim();
     let prompt = prompt.trim();
@@ -108,7 +113,7 @@ pub async fn create_job(
     let id = uuid::Uuid::new_v4().simple().to_string();
     let created = now_iso();
     sqlx::query(
-        "INSERT INTO jobs(id, user_id, bot_id, name, schedule, kind, timezone, prompt, command, conversation_id, skills_json, enabled, max_retries, retry_backoff_seconds, next_run_at, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO jobs(id, user_id, bot_id, name, schedule, kind, timezone, prompt, command, conversation_id, skills_json, enabled, max_retries, retry_backoff_seconds, catch_up_max, next_run_at, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
     .bind(user_id)
@@ -124,6 +129,7 @@ pub async fn create_job(
     .bind(if enabled { 1 } else { 0 })
     .bind(max_retries.clamp(0, 10))
     .bind(retry_backoff_seconds.clamp(1, 86_400))
+    .bind(catch_up_max.clamp(0, 20))
     .bind(next.map(|value| value.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)))
     .bind(&created)
     .bind(&created)
@@ -171,6 +177,7 @@ pub struct JobChanges {
     pub enabled: Option<bool>,
     pub max_retries: Option<i64>,
     pub retry_backoff_seconds: Option<i64>,
+    pub catch_up_max: Option<i64>,
 }
 
 pub async fn update_job(
@@ -205,6 +212,10 @@ pub async fn update_job(
         .retry_backoff_seconds
         .unwrap_or(row.retry_backoff_seconds)
         .clamp(1, 86_400);
+    let catch_up_max = changes
+        .catch_up_max
+        .unwrap_or(row.catch_up_max)
+        .clamp(0, 20);
     let conversation_id = changes.conversation_id.unwrap_or(row.conversation_id);
     let skills = changes
         .skills
@@ -250,7 +261,7 @@ pub async fn update_job(
     };
 
     sqlx::query(
-        "UPDATE jobs SET name = ?, schedule = ?, kind = ?, timezone = ?, prompt = ?, command = ?, conversation_id = ?, skills_json = ?, enabled = ?, max_retries = ?, retry_backoff_seconds = ?, next_run_at = ?, updated_at = ? WHERE id = ?",
+        "UPDATE jobs SET name = ?, schedule = ?, kind = ?, timezone = ?, prompt = ?, command = ?, conversation_id = ?, skills_json = ?, enabled = ?, max_retries = ?, retry_backoff_seconds = ?, catch_up_max = ?, next_run_at = ?, updated_at = ? WHERE id = ?",
     )
     .bind(name.trim())
     .bind(schedule.trim())
@@ -263,6 +274,7 @@ pub async fn update_job(
     .bind(if enabled { 1 } else { 0 })
     .bind(max_retries)
     .bind(retry_backoff_seconds)
+    .bind(catch_up_max)
     .bind(next_at.map(|value| value.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)))
     .bind(now_iso())
     .bind(id)

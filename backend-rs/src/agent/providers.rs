@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use tokio::sync::mpsc;
 use tokio::time::{Duration, sleep};
 
@@ -50,9 +51,50 @@ impl Provider for MockProvider {
                 return Ok(());
             }
             if let Some(needle) = prompt.strip_prefix("/system-contains ") {
+                let needle = needle.lines().next().unwrap_or_default().trim();
                 let found = messages
                     .iter()
                     .any(|message| message.role == "system" && message.content.contains(needle));
+                send_text(&tx, if found { "yes" } else { "no" }).await;
+                let _ = tx.send(ProviderEvent::Done).await;
+                return Ok(());
+            }
+            if prompt.starts_with("/system-hash") {
+                let mut hasher = Sha256::new();
+                for message in messages.iter().filter(|message| message.role == "system") {
+                    hasher.update(message.content.as_bytes());
+                }
+                let digest = format!("{:x}", hasher.finalize());
+                send_text(&tx, &digest).await;
+                let _ = tx.send(ProviderEvent::Done).await;
+                return Ok(());
+            }
+            if let Some(needle) = prompt.strip_prefix("/context-contains ") {
+                let needle = needle.lines().next().unwrap_or_default().trim();
+                let found = messages
+                    .iter()
+                    .any(|message| message.content.contains(needle));
+                send_text(&tx, if found { "yes" } else { "no" }).await;
+                let _ = tx.send(ProviderEvent::Done).await;
+                return Ok(());
+            }
+            if let Some(needle) = prompt.strip_prefix("/summary-contains ") {
+                let needle = needle.lines().next().unwrap_or_default().trim();
+                let found = messages.iter().any(|message| {
+                    message
+                        .content
+                        .starts_with(crate::services::tokens::CONTEXT_SUMMARY_PREFIX)
+                        && message.content.contains(needle)
+                });
+                send_text(&tx, if found { "yes" } else { "no" }).await;
+                let _ = tx.send(ProviderEvent::Done).await;
+                return Ok(());
+            }
+            if let Some(needle) = prompt.strip_prefix("/note-contains ") {
+                let needle = needle.lines().next().unwrap_or_default().trim();
+                let found = messages.iter().any(|message| {
+                    message.content.contains("<context-note>") && message.content.contains(needle)
+                });
                 send_text(&tx, if found { "yes" } else { "no" }).await;
                 let _ = tx.send(ProviderEvent::Done).await;
                 return Ok(());

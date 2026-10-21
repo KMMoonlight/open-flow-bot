@@ -481,7 +481,12 @@ pub async fn trigger(
         }
     };
     if let Some(job_id) = row.job_id.as_deref() {
-        let run = match state.scheduler.run_job(job_id, "webhook").await {
+        let input = (!payload.is_null()).then_some(&payload);
+        let run = match state
+            .scheduler
+            .run_job_with_payload(job_id, "webhook", input)
+            .await
+        {
             Ok(Some(run)) => run,
             Ok(None) => {
                 record_delivery(

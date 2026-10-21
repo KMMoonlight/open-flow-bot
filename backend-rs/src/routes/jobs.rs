@@ -37,6 +37,9 @@ pub struct JobCreate {
     pub max_retries: i64,
     #[serde(default = "default_backoff")]
     pub retry_backoff_seconds: i64,
+    /// Run up to this many missed occurrences after downtime (0 disables).
+    #[serde(default)]
+    pub catch_up_max: i64,
 }
 
 fn default_backoff() -> i64 {
@@ -64,6 +67,7 @@ pub struct JobUpdate {
     pub enabled: Option<bool>,
     pub max_retries: Option<i64>,
     pub retry_backoff_seconds: Option<i64>,
+    pub catch_up_max: Option<i64>,
 }
 
 pub async fn list(State(state): State<AppState>, device: Device) -> ApiResult<Json<Value>> {
@@ -120,6 +124,7 @@ pub async fn create(
         body.enabled,
         body.max_retries,
         body.retry_backoff_seconds,
+        body.catch_up_max,
     )
     .await
     .map_err(map_error)?;
@@ -193,6 +198,7 @@ pub async fn update(
             enabled: body.enabled,
             max_retries: body.max_retries,
             retry_backoff_seconds: body.retry_backoff_seconds,
+            catch_up_max: body.catch_up_max,
         },
     )
     .await

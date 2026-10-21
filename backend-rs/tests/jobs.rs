@@ -16,10 +16,11 @@ use personal_agent_backend::services::pairing::create_pairing_code;
 use personal_agent_backend::state::{AppState, build_state};
 
 async fn mock_executor() -> SocketAddr {
-    async fn exec(Json(_body): Json<Value>) -> Json<Value> {
+    async fn exec(Json(body): Json<Value>) -> Json<Value> {
+        let command = body["command"].as_str().unwrap_or_default();
         Json(json!({
             "exit_code": 0,
-            "stdout": "cron-ok\n",
+            "stdout": format!("cron-ok\ncommand:{command}\n"),
             "stderr": "",
             "timed_out": false,
             "truncated": false
@@ -371,6 +372,176 @@ async fn scheduler_tick_runs_due_job() {
     let (_, fresh) = call(&state, &token, "GET", &format!("/v1/jobs/{job_id}"), None).await;
     assert_eq!(fresh["last_status"], "completed");
     assert!(fresh["next_run_at"].is_string());
+}
+
+#[tokio::test]
+async fn scheduler_catches_up_missed_runs_within_budget() {
+    let addr = mock_executor().await;
+    let (_dir, state, token) = setup_with_executor(&format!("http://{addr}")).await;
+    let (status, job) = call(
+        &state,
+        &token,
+        "POST",
+        "/v1/jobs",
+        Some(json!({
+            "name": "catch up",
+            "schedule": "every 1m",
+            "command": "echo cron",
+            "catch_up_max": 2
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(job["catch_up_max"], 2);
+    let job_id = job["id"].as_str().unwrap().to_string();
+    let missed = (chrono::Utc::now() - chrono::Duration::minutes(10))
+        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    sqlx::query("UPDATE jobs SET next_run_at = ? WHERE id = ?")
+        .bind(&missed)
+        .bind(&job_id)
+        .execute(&state.db)
+        .await
+        .unwrap();
+
+    let runs = state.scheduler.tick().await.unwrap();
+    assert_eq!(runs.len(), 2, "budget should cap catch-up runs: {runs:?}");
+    assert!(runs.iter().all(|run| run["status"] == "completed"));
+
+    let (_, fresh) = call(&state, &token, "GET", &format!("/v1/jobs/{job_id}"), None).await;
+    assert_eq!(fresh["retry_count"], 0);
+    let next = chrono::DateTime::parse_from_rfc3339(fresh["next_run_at"].as_str().unwrap())
+        .unwrap()
+        .with_timezone(&chrono::Utc);
+    assert!(
+        next > chrono::Utc::now(),
+        "remaining missed slots should be skipped, next_run_at={}",
+        fresh["next_run_at"]
+    );
+
+    let (_, ledger) = call(
+        &state,
+        &token,
+        "GET",
+        &format!("/v1/jobs/{job_id}/runs"),
+        None,
+    )
+    .await;
+    assert_eq!(ledger.as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn scheduler_runs_once_without_catch_up_budget() {
+    let (_dir, state, token) = setup().await;
+    let (_, job) = call(
+        &state,
+        &token,
+        "POST",
+        "/v1/jobs",
+        Some(json!({
+            "name": "no catch up",
+            "schedule": "every 1h",
+            "prompt": "/echo tick"
+        })),
+    )
+    .await;
+    let job_id = job["id"].as_str().unwrap().to_string();
+    let missed = (chrono::Utc::now() - chrono::Duration::days(3))
+        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    sqlx::query("UPDATE jobs SET next_run_at = ? WHERE id = ?")
+        .bind(&missed)
+        .bind(&job_id)
+        .execute(&state.db)
+        .await
+        .unwrap();
+
+    let runs = state.scheduler.tick().await.unwrap();
+    assert_eq!(runs.len(), 1, "catch_up_max=0 keeps a single run: {runs:?}");
+    assert_eq!(runs[0]["status"], "completed");
+
+    let (_, fresh) = call(&state, &token, "GET", &format!("/v1/jobs/{job_id}"), None).await;
+    let next = chrono::DateTime::parse_from_rfc3339(fresh["next_run_at"].as_str().unwrap())
+        .unwrap()
+        .with_timezone(&chrono::Utc);
+    assert!(next > chrono::Utc::now());
+}
+
+#[tokio::test]
+async fn scheduler_stops_catch_up_after_a_failure() {
+    let addr = mock_executor().await;
+    let (_dir, state, token) = setup_with_executor(&format!("http://{addr}")).await;
+    let (_, job) = call(
+        &state,
+        &token,
+        "POST",
+        "/v1/jobs",
+        Some(json!({
+            "name": "catch up fails",
+            "schedule": "every 1m",
+            "command": "rm -rf /",
+            "catch_up_max": 3
+        })),
+    )
+    .await;
+    let job_id = job["id"].as_str().unwrap().to_string();
+    let missed = (chrono::Utc::now() - chrono::Duration::minutes(10))
+        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    sqlx::query("UPDATE jobs SET next_run_at = ? WHERE id = ?")
+        .bind(&missed)
+        .bind(&job_id)
+        .execute(&state.db)
+        .await
+        .unwrap();
+
+    let runs = state.scheduler.tick().await.unwrap();
+    assert_eq!(runs.len(), 1, "failure should stop catch-up: {runs:?}");
+    assert_eq!(runs[0]["status"], "failed");
+}
+
+#[tokio::test]
+async fn webhook_payload_reaches_no_agent_job_environment() {
+    let addr = mock_executor().await;
+    let (_dir, state, token) = setup_with_executor(&format!("http://{addr}")).await;
+    let (status, job) = call(
+        &state,
+        &token,
+        "POST",
+        "/v1/jobs",
+        Some(json!({
+            "name": "hooked script",
+            "schedule": "every 1h",
+            "command": "echo cron"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let job_id = job["id"].as_str().unwrap();
+
+    let (status, hook) = call(
+        &state,
+        &token,
+        "POST",
+        "/v1/webhooks",
+        Some(json!({"name": "script-hook", "job_id": job_id})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let secret = hook["secret"].as_str().unwrap();
+
+    let (status, result) = call(
+        &state,
+        &token,
+        "POST",
+        &format!("/v1/hooks/{secret}"),
+        Some(json!({"text": "go", "count": 2})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(result["run"]["status"], "completed");
+    let output = result["run"]["output"].as_str().unwrap_or_default();
+    assert!(
+        output.contains("WEBHOOK_PAYLOAD=") && output.contains("\"text\":\"go\""),
+        "payload should be exported to the command: {output}"
+    );
 }
 
 #[tokio::test]
