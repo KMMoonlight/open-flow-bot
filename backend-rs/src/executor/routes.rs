@@ -34,6 +34,8 @@ pub fn app(state: ExecutorState) -> Router {
         .route("/process/status", post(process_status))
         .route("/process/list", post(process_list))
         .route("/process/kill", post(process_kill))
+        .route("/process/wait", post(process_wait))
+        .route("/process/write", post(process_write))
         .route("/snapshots", get(snapshot_list).post(snapshot_create))
         .route("/snapshots/{snapshot_id}/restore", post(snapshot_restore))
         .route("/snapshots/prune", post(snapshot_prune))
@@ -876,6 +878,62 @@ async fn process_kill(
     state
         .processes
         .kill(&body.scope, &body.id)
+        .await
+        .map_err(ApiError::BadRequest)?
+        .map(Json)
+        .ok_or_else(|| ApiError::NotFound("process not found".into()))
+}
+
+#[derive(Deserialize)]
+struct ProcessWaitRequest {
+    #[serde(default = "default_scope")]
+    scope: String,
+    id: String,
+    #[serde(default = "default_process_wait_seconds")]
+    timeout_seconds: u64,
+}
+
+fn default_process_wait_seconds() -> u64 {
+    30
+}
+
+async fn process_wait(
+    State(state): State<ExecutorState>,
+    headers: HeaderMap,
+    Json(body): Json<ProcessWaitRequest>,
+) -> ApiResult<Json<Value>> {
+    check_token(&headers, &state)?;
+    let timeout = body.timeout_seconds.clamp(1, 300);
+    state
+        .processes
+        .wait(
+            &body.scope,
+            &body.id,
+            std::time::Duration::from_secs(timeout),
+        )
+        .await
+        .map_err(ApiError::BadRequest)?
+        .map(Json)
+        .ok_or_else(|| ApiError::NotFound("process not found".into()))
+}
+
+#[derive(Deserialize)]
+struct ProcessWriteRequest {
+    #[serde(default = "default_scope")]
+    scope: String,
+    id: String,
+    data: String,
+}
+
+async fn process_write(
+    State(state): State<ExecutorState>,
+    headers: HeaderMap,
+    Json(body): Json<ProcessWriteRequest>,
+) -> ApiResult<Json<Value>> {
+    check_token(&headers, &state)?;
+    state
+        .processes
+        .write(&body.scope, &body.id, &body.data)
         .await
         .map_err(ApiError::BadRequest)?
         .map(Json)

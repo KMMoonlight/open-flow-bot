@@ -50,7 +50,12 @@ async fn mock_executor() -> SocketAddr {
             Json(json!({
                 "url": body["url"].clone(),
                 "title": "Example",
-                "text": "hello from browser"
+                "text": "hello from browser",
+                "action": body["action"].clone(),
+                "key": body["key"].clone(),
+                "direction": body["direction"].clone(),
+                "amount": body["amount"].clone(),
+                "index": body["index"].clone()
             }))
         }
     }
@@ -158,6 +163,82 @@ async fn browser_tool_uses_conversation_session() {
             .as_str()
             .unwrap()
             .starts_with("/v1/files/")
+    );
+
+    let pressed: Value = serde_json::from_str(
+        &registry
+            .execute_in_context(
+                "browser",
+                &json!({"action": "press", "key": "Enter"}),
+                &context,
+            )
+            .await,
+    )
+    .unwrap();
+    assert_eq!(pressed["action"], "press");
+    assert_eq!(pressed["key"], "Enter");
+
+    let scrolled: Value = serde_json::from_str(
+        &registry
+            .execute_in_context(
+                "browser",
+                &json!({"action": "scroll", "direction": "down", "amount": 500}),
+                &context,
+            )
+            .await,
+    )
+    .unwrap();
+    assert_eq!(scrolled["action"], "scroll");
+    assert_eq!(scrolled["direction"], "down");
+    assert_eq!(scrolled["amount"], 500);
+
+    for arguments in [
+        json!({"action": "back"}),
+        json!({"action": "forward"}),
+        json!({"action": "tabs"}),
+        json!({"action": "console", "limit": 10}),
+        json!({"action": "get_images", "limit": 10}),
+        json!({"action": "tab_new", "url": "https://example.com"}),
+        json!({"action": "tab_switch", "index": 1}),
+        json!({"action": "tab_close", "index": 0}),
+    ] {
+        let result: Value = serde_json::from_str(
+            &registry
+                .execute_in_context("browser", &arguments, &context)
+                .await,
+        )
+        .unwrap();
+        assert_eq!(result["action"], arguments["action"], "{result}");
+    }
+
+    let download: Value = serde_json::from_str(
+        &registry
+            .execute_in_context(
+                "browser",
+                &json!({"action": "download", "selector": "a.export"}),
+                &context,
+            )
+            .await,
+    )
+    .unwrap();
+    assert_eq!(download["bytes"], 5);
+    assert_eq!(download["file"]["name"], "report.txt");
+
+    let invalid: Value = serde_json::from_str(
+        &registry
+            .execute_in_context(
+                "browser",
+                &json!({"action": "scroll", "direction": "sideways"}),
+                &context,
+            )
+            .await,
+    )
+    .unwrap();
+    assert!(
+        invalid["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("direction")
     );
 }
 

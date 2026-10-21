@@ -453,6 +453,91 @@ async fn background_processes_capture_output_and_can_be_killed() {
 }
 
 #[tokio::test]
+async fn process_wait_and_write_drive_stdin() {
+    let (_workspace, _files, _snapshots, state) = state();
+    let app = routes::app(state);
+    let response = app
+        .clone()
+        .oneshot(request(
+            "/process/start",
+            Some("test-token"),
+            serde_json::json!({"command": "read line; echo got:$line"}),
+        ))
+        .await
+        .unwrap();
+    let started = json(response).await;
+    let id = started["id"].as_str().unwrap().to_string();
+
+    let response = app
+        .clone()
+        .oneshot(request(
+            "/process/write",
+            Some("test-token"),
+            serde_json::json!({"id": id, "data": "hello\n"}),
+        ))
+        .await
+        .unwrap();
+    let written = json(response).await;
+    assert_eq!(written["status"], "running");
+
+    let response = app
+        .clone()
+        .oneshot(request(
+            "/process/wait",
+            Some("test-token"),
+            serde_json::json!({"id": id, "timeout_seconds": 5}),
+        ))
+        .await
+        .unwrap();
+    let waited = json(response).await;
+    assert_eq!(waited["status"], "exited", "{waited}");
+    assert_eq!(waited["timed_out"], false);
+    assert_eq!(waited["exit_code"], 0);
+    assert!(
+        waited["stdout"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("got:hello"),
+        "{waited}"
+    );
+
+    let response = app
+        .clone()
+        .oneshot(request(
+            "/process/start",
+            Some("test-token"),
+            serde_json::json!({"command": "sleep 30"}),
+        ))
+        .await
+        .unwrap();
+    let started = json(response).await;
+    let id = started["id"].as_str().unwrap().to_string();
+    let response = app
+        .clone()
+        .oneshot(request(
+            "/process/wait",
+            Some("test-token"),
+            serde_json::json!({"id": id, "timeout_seconds": 1}),
+        ))
+        .await
+        .unwrap();
+    let waited = json(response).await;
+    assert_eq!(waited["status"], "running");
+    assert_eq!(waited["timed_out"], true);
+
+    let response = app
+        .oneshot(request(
+            "/process/kill",
+            Some("test-token"),
+            serde_json::json!({"id": id}),
+        ))
+        .await
+        .unwrap();
+    let killed = json(response).await;
+    assert_eq!(killed["status"], "killed");
+}
+
+#[tokio::test]
 async fn traversal_is_rejected() {
     let (_workspace, _files, _snapshots, state) = state();
     let app = routes::app(state);

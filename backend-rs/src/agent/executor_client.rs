@@ -240,6 +240,27 @@ impl ExecutorClient {
             .await
     }
 
+    pub async fn process_wait(
+        &self,
+        scope: &str,
+        id: &str,
+        timeout_seconds: u64,
+    ) -> Result<Value, String> {
+        self.post(
+            "/process/wait",
+            json!({"scope": scope, "id": id, "timeout_seconds": timeout_seconds}),
+        )
+        .await
+    }
+
+    pub async fn process_write(&self, scope: &str, id: &str, data: &str) -> Result<Value, String> {
+        self.post(
+            "/process/write",
+            json!({"scope": scope, "id": id, "data": data}),
+        )
+        .await
+    }
+
     pub async fn browser(&self, payload: Value) -> Result<Value, String> {
         self.post("/browser/action", payload).await
     }

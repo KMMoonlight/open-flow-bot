@@ -15,7 +15,17 @@ The action body is JSON:
 {"action":"snapshot","session":"<conversation_id>","format":"text"}
 {"action":"click","session":"<conversation_id>","selector":"#login"}
 {"action":"type","session":"<conversation_id>","selector":"input[name=q]","text":"hello","submit":true}
+{"action":"press","session":"<conversation_id>","key":"Enter"}
+{"action":"scroll","session":"<conversation_id>","direction":"down","amount":600}
+{"action":"back","session":"<conversation_id>"}
+{"action":"console","session":"<conversation_id>","limit":100}
+{"action":"get_images","session":"<conversation_id>","limit":50}
 {"action":"screenshot","session":"<conversation_id>","full_page":false}
+{"action":"download","session":"<conversation_id>","selector":"a.export"}
+{"action":"tabs","session":"<conversation_id>"}
+{"action":"tab_new","session":"<conversation_id>","url":"https://example.com"}
+{"action":"tab_switch","session":"<conversation_id>","index":1}
+{"action":"tab_close","session":"<conversation_id>","index":1}
 {"action":"close","session":"<conversation_id>"}
 ```
 
@@ -24,7 +34,8 @@ cookie jar; actions for the same session are serialized.
 
 Text snapshots include `interactive`, a list of visible links, buttons and form
 controls with stable CSS selectors, so the model can click/type without guessing
-selectors from raw HTML.
+selectors from raw HTML. Console logs and uncaught page errors are buffered per
+session (last 1000 entries) and returned by the `console` action.
 
 ## Environment
 
@@ -46,6 +57,8 @@ selectors from raw HTML.
 - DNS is resolved and checked on every request, including redirects and
   subresources. Loopback, RFC1918, link-local, CGNAT, cloud metadata, IPv4
   mapped and other non-public ranges are rejected.
-- Downloads are disabled and dialogs are dismissed.
+- Native dialogs are dismissed automatically. Downloads are accepted only
+  through the explicit `download` action, capped by `BROWSER_MAX_SCREENSHOT_BYTES`
+  and deleted after being returned.
 - Chromium runs with `--no-sandbox` inside the container; the container is the
   security boundary. Do not mount host directories into it.

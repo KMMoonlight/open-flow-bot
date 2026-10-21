@@ -162,6 +162,35 @@ async function guardRoute(route) {
   }
 }
 
+// Keep a bounded per-session console buffer so the model can diagnose page
+// errors without opening a separate DevTools connection. Entries are capped in
+// both count and size to keep API responses and memory predictable.
+function attachDiagnostics(session, page) {
+  const record = (type, text) => {
+    if (session.consoleLogs.length >= 1000) session.consoleLogs.shift();
+    session.consoleLogs.push({
+      type,
+      text: String(text).slice(0, 4000),
+      url: page.url(),
+      at: new Date().toISOString(),
+    });
+  };
+  page.on('console', (message) => {
+    try {
+      record(message.type(), message.text());
+    } catch {
+      // A logging handler must never break navigation.
+    }
+  });
+  page.on('pageerror', (error) => {
+    try {
+      record('pageerror', error && error.message ? error.message : error);
+    } catch {
+      // Ignore.
+    }
+  });
+}
+
 async function createSession(id) {
   if (sessions.size >= MAX_SESSIONS) {
     let oldestId = null;
@@ -198,7 +227,9 @@ async function createSession(id) {
     active: 0,
     lastUsed: Date.now(),
     queue: Promise.resolve(),
+    consoleLogs: [],
   };
+  attachDiagnostics(session, page);
   sessions.set(id, session);
   return session;
 }
@@ -379,6 +410,88 @@ async function runAction(session, action, body) {
       }
       return snapshot(page, 'text');
     }
+    case 'back':
+    case 'forward': {
+      let response;
+      try {
+        response =
+          action === 'back'
+            ? await page.goBack({ waitUntil: 'domcontentloaded', timeout: NAV_TIMEOUT_MS })
+            : await page.goForward({ waitUntil: 'domcontentloaded', timeout: NAV_TIMEOUT_MS });
+      } catch (error) {
+        throw badRequest(`${action} failed: ${error.message || error}`);
+      }
+      if (!response) throw badRequest(`no ${action} history entry`);
+      const result = await snapshot(page, 'text');
+      result.status = response.status();
+      return result;
+    }
+    case 'press': {
+      const key = requireString(body.key, 'key');
+      if (key.length > 64) throw badRequest('key is too long');
+      try {
+        await page.keyboard.press(key, { timeout: ACTION_TIMEOUT_MS });
+      } catch (error) {
+        throw badRequest(`press failed: ${error.message || error}`);
+      }
+      await settle(page);
+      return snapshot(page, 'text');
+    }
+    case 'scroll': {
+      const direction = body.direction === 'up' ? 'up' : 'down';
+      const amount = clampNumber(body.amount, 1, 20_000, 600);
+      const delta = direction === 'up' ? -amount : amount;
+      const position = await page
+        .evaluate((dy) => {
+          window.scrollBy(0, dy);
+          return {
+            x: Math.round(window.scrollX),
+            y: Math.round(window.scrollY),
+            height: Math.round(document.documentElement.scrollHeight),
+          };
+        }, delta)
+        .catch(() => ({ x: 0, y: 0, height: 0 }));
+      return {
+        url: page.url(),
+        title: await page.title().catch(() => ''),
+        direction,
+        amount,
+        scroll_x: position.x,
+        scroll_y: position.y,
+        scroll_height: position.height,
+      };
+    }
+    case 'console': {
+      const limit = clampNumber(body.limit, 1, 500, 100);
+      return {
+        url: page.url(),
+        title: await page.title().catch(() => ''),
+        count: session.consoleLogs.length,
+        logs: session.consoleLogs.slice(-limit),
+      };
+    }
+    case 'get_images': {
+      const limit = clampNumber(body.limit, 1, 100, 50);
+      const images = await page
+        .evaluate((max) => {
+          return Array.from(document.images)
+            .slice(0, max)
+            .map((image) => ({
+              src: image.currentSrc || image.src || '',
+              alt: (image.alt || '').slice(0, 500),
+              width: image.naturalWidth || 0,
+              height: image.naturalHeight || 0,
+            }))
+            .filter((image) => image.src);
+        }, limit)
+        .catch(() => []);
+      return {
+        url: page.url(),
+        title: await page.title().catch(() => ''),
+        count: images.length,
+        images,
+      };
+    }
     case 'tabs': {
       const tabs = [];
       for (let index = 0; index < session.pages.length; index += 1) {
@@ -397,6 +510,7 @@ async function runAction(session, action, body) {
       newPage.setDefaultTimeout(ACTION_TIMEOUT_MS);
       newPage.setDefaultNavigationTimeout(NAV_TIMEOUT_MS);
       newPage.on('dialog', (dialog) => dialog.dismiss().catch(() => {}));
+      attachDiagnostics(session, newPage);
       session.pages.push(newPage);
       session.active = session.pages.length - 1;
       if (body.url) {
@@ -500,9 +614,15 @@ async function handleAction(body) {
   if (
     ![
       'open',
+      'back',
+      'forward',
       'snapshot',
       'click',
       'type',
+      'press',
+      'scroll',
+      'console',
+      'get_images',
       'screenshot',
       'tabs',
       'tab_new',

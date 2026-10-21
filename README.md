@@ -838,8 +838,8 @@ rm -rf data-rs
 - 服务重启恢复：`queued/running` 标记 `interrupted`，审批过期自动恢复 turn
 - 流式草稿落库：`message.draft` + `draft_content`，断线可恢复半截回答
 - mock / OpenAI 兼容 / OpenAI Responses / Anthropic Messages 模型，流式输出，多级 provider fallback（fallback 使用目标 provider 的默认模型；未配置的 provider 跳过，不静默降级到 mock）
-- 工具：shell、process（后台进程）、read_file、write_file、patch、delete_file、move_file、make_dir、list_dir、send_file、view_image、grep、glob、session_search、todo、web_search、web_extract、browser、memory、skills、subagent、MCP（`tool_search` / `tool_describe` / `tool_call` 按需发现）
-- 浏览器侧车：打开页面、文本/DOM 快照、点击、输入、提交、截图、下载、多标签页
+- 工具：shell、process（后台进程，支持 status/wait/write/kill）、read_file、write_file、patch、delete_file、move_file、make_dir、list_dir、send_file、view_image、grep、glob、session_search、todo、web_search、web_extract、browser、memory、skills、subagent、MCP（`tool_search` / `tool_describe` / `tool_call` 按需发现）
+- 浏览器侧车：打开页面、前进/后退、文本/DOM 快照、点击、输入、按键、滚动、控制台日志、图片列表、截图、下载、多标签页
 - 危险命令、浏览器交互、strict 模式文件写审批、`allow_always`、可选推送 webhook
 - WebSocket 事件、`/v1/sync`
 - 文件上传/下载/Range、消息附件；工作区快照与回滚

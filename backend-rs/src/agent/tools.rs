@@ -117,14 +117,16 @@ impl ToolRegistry {
                 "type": "function",
                 "function": {
                     "name": "process",
-                    "description": "Start and manage background processes in the workspace, for example a dev server or a long build. start returns an id; use status to read the last 200KB of output and kill to stop it.",
+                    "description": "Start and manage background processes in the workspace, for example a dev server or a long build. start returns an id; status reads the last 200KB of output, wait blocks until exit (or timeout), write sends text to stdin, and kill stops it.",
                     "parameters": {
                         "type": "object",
                         "properties": {
-                            "action": {"type": "string", "enum": ["start", "status", "list", "kill"]},
+                            "action": {"type": "string", "enum": ["start", "status", "list", "wait", "write", "kill"]},
                             "command": {"type": "string", "description": "Shell command for start."},
                             "cwd": {"type": "string", "description": "Working directory for start, relative to /workspace."},
-                            "id": {"type": "string", "description": "Process id for status or kill."}
+                            "id": {"type": "string", "description": "Process id for status, wait, write or kill."},
+                            "timeout": {"type": "integer", "description": "Seconds to wait for wait (1-300, default 30)."},
+                            "data": {"type": "string", "description": "Raw text to write to the process stdin (max 64KB)."}
                         },
                         "required": ["action"],
                         "additionalProperties": false
@@ -542,15 +544,19 @@ impl ToolRegistry {
                 "type": "function",
                 "function": {
                     "name": "browser",
-                    "description": "Control a persistent headless browser for this conversation. State (cookies, tabs and the current page) persists across calls. Use open/snapshot/click/type/screenshot/download and the tab actions.",
+                    "description": "Control a persistent headless browser for this conversation. State (cookies, tabs and the current page) persists across calls. Navigate with open/back/forward, inspect with snapshot/console/get_images, interact with click/type/press/scroll, capture with screenshot/download, and manage tabs.",
                     "parameters": {
                         "type": "object",
                         "properties": {
-                            "action": {"type": "string", "enum": ["open", "snapshot", "click", "type", "screenshot", "download", "tabs", "tab_new", "tab_switch", "tab_close", "close"]},
+                            "action": {"type": "string", "enum": ["open", "back", "forward", "snapshot", "click", "type", "press", "scroll", "console", "get_images", "screenshot", "download", "tabs", "tab_new", "tab_switch", "tab_close", "close"]},
                             "url": {"type": "string", "description": "http(s) URL for open or tab_new."},
                             "selector": {"type": "string", "description": "CSS selector for click, type or download."},
                             "text": {"type": "string", "description": "Text to fill for type."},
                             "submit": {"type": "boolean", "description": "Press Enter after typing."},
+                            "key": {"type": "string", "description": "Keyboard key for press, e.g. Enter, Tab or Control+A."},
+                            "direction": {"type": "string", "enum": ["up", "down"], "description": "Scroll direction."},
+                            "amount": {"type": "integer", "description": "Scroll distance in pixels (1-20000, default 600)."},
+                            "limit": {"type": "integer", "description": "Maximum console entries or images to return."},
                             "full_page": {"type": "boolean", "description": "Capture the full page for screenshot."},
                             "format": {"type": "string", "enum": ["text", "html"], "description": "Snapshot format; defaults to text."},
                             "index": {"type": "integer", "description": "Tab index for tab_switch/tab_close."},
@@ -945,6 +951,50 @@ impl ToolRegistry {
                         .unwrap_or(false)
                 );
             }
+            "back" | "forward" | "tabs" => {}
+            "press" => {
+                let key = arguments
+                    .get("key")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .trim();
+                if key.is_empty() || key.len() > 64 {
+                    return Err("key is required (max 64 characters)".into());
+                }
+                payload["key"] = json!(key);
+            }
+            "scroll" => {
+                let direction = arguments
+                    .get("direction")
+                    .and_then(Value::as_str)
+                    .unwrap_or("down");
+                if !["up", "down"].contains(&direction) {
+                    return Err("direction must be up or down".into());
+                }
+                let amount = arguments
+                    .get("amount")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(600)
+                    .clamp(1, 20_000);
+                payload["direction"] = json!(direction);
+                payload["amount"] = json!(amount);
+            }
+            "console" => {
+                let limit = arguments
+                    .get("limit")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(100)
+                    .clamp(1, 500);
+                payload["limit"] = json!(limit);
+            }
+            "get_images" => {
+                let limit = arguments
+                    .get("limit")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(50)
+                    .clamp(1, 100);
+                payload["limit"] = json!(limit);
+            }
             "screenshot" => {
                 payload["full_page"] = json!(
                     arguments
@@ -953,10 +1003,55 @@ impl ToolRegistry {
                         .unwrap_or(false)
                 );
             }
+            "download" => {
+                let selector = arguments
+                    .get("selector")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .trim();
+                if selector.is_empty() {
+                    return Err("selector is required".into());
+                }
+                payload["selector"] = json!(selector);
+            }
+            "tab_new" => {
+                if let Some(url) = arguments
+                    .get("url")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                {
+                    let parsed =
+                        reqwest::Url::parse(url).map_err(|_| "url must be http(s)".to_string())?;
+                    ensure_public_url(
+                        &parsed,
+                        self.context.config.allow_private_urls,
+                        &self.context.config.web_blocklist,
+                    )
+                    .await?;
+                    payload["url"] = json!(url);
+                }
+                if let Some(format) = arguments.get("format").and_then(Value::as_str) {
+                    if !["text", "html"].contains(&format) {
+                        return Err("format must be text or html".into());
+                    }
+                    payload["format"] = json!(format);
+                }
+            }
+            "tab_switch" | "tab_close" => {
+                let index = arguments
+                    .get("index")
+                    .and_then(Value::as_u64)
+                    .ok_or("index is required")?;
+                if index > 64 {
+                    return Err("index is out of range".into());
+                }
+                payload["index"] = json!(index);
+            }
             "close" => {}
             _ => {
                 return Err(
-                    "action must be open, snapshot, click, type, screenshot or close".into(),
+                    "action must be open, back, forward, snapshot, click, type, press, scroll, console, get_images, screenshot, download, tabs, tab_new, tab_switch, tab_close or close".into(),
                 );
             }
         }
@@ -1111,15 +1206,47 @@ impl ToolRegistry {
                     .executor
                     .process_status(&context.executor_scope(), id)
                     .await?;
-                for (key, limit) in [("stdout", 20_000usize), ("stderr", 8_000)] {
-                    if let Some(text) = value.get(key).and_then(Value::as_str) {
-                        let total = text.chars().count();
-                        if total > limit {
-                            value[key] = Value::String(text.chars().skip(total - limit).collect());
-                        }
-                    }
-                }
+                truncate_process_output(&mut value);
                 Ok(value)
+            }
+            "wait" => {
+                let id = arguments
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .ok_or("id is required")?;
+                let timeout = arguments
+                    .get("timeout")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(30)
+                    .clamp(1, 300);
+                let mut value = self
+                    .context
+                    .executor
+                    .process_wait(&context.executor_scope(), id, timeout)
+                    .await?;
+                truncate_process_output(&mut value);
+                Ok(value)
+            }
+            "write" => {
+                let id = arguments
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .ok_or("id is required")?;
+                let data = arguments
+                    .get("data")
+                    .and_then(Value::as_str)
+                    .ok_or("data is required")?;
+                if data.len() > 64 * 1024 {
+                    return Err("data is too long (max 64KB)".into());
+                }
+                self.context
+                    .executor
+                    .process_write(&context.executor_scope(), id, data)
+                    .await
             }
             "list" => {
                 self.context
@@ -2868,6 +2995,17 @@ pub(crate) fn is_private_ip(ip: std::net::IpAddr) -> bool {
                 || v6
                     .to_ipv4_mapped()
                     .is_some_and(|v4| is_private_ip(std::net::IpAddr::V4(v4)))
+        }
+    }
+}
+
+fn truncate_process_output(value: &mut Value) {
+    for (key, limit) in [("stdout", 20_000usize), ("stderr", 8_000)] {
+        if let Some(text) = value.get(key).and_then(Value::as_str) {
+            let total = text.chars().count();
+            if total > limit {
+                value[key] = Value::String(text.chars().skip(total - limit).collect());
+            }
         }
     }
 }

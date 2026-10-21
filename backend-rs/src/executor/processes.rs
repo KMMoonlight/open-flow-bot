@@ -4,8 +4,8 @@ use std::process::Stdio;
 use std::sync::Arc;
 
 use serde_json::{Value, json};
-use tokio::io::{AsyncRead, AsyncReadExt};
-use tokio::process::Command;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+use tokio::process::{ChildStdin, Command};
 use tokio::sync::Mutex;
 
 use super::ExecutorConfig;
@@ -29,6 +29,7 @@ struct ProcessEntry {
     pid: Option<u32>,
     stdout: RingBuffer,
     stderr: RingBuffer,
+    stdin: Option<ChildStdin>,
 }
 
 #[derive(Default)]
@@ -106,7 +107,7 @@ impl ProcessRegistry {
             } else {
                 cwd
             })
-            .stdin(Stdio::null())
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(false);
@@ -137,6 +138,7 @@ impl ProcessRegistry {
         let pid = child.id();
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
+        let stdin = child.stdin.take();
         let id = uuid::Uuid::new_v4().simple().to_string();
         let entry = Arc::new(Mutex::new(ProcessEntry {
             id: id.clone(),
@@ -149,6 +151,7 @@ impl ProcessRegistry {
             pid,
             stdout: RingBuffer::default(),
             stderr: RingBuffer::default(),
+            stdin,
         }));
         self.entries.lock().await.insert(id.clone(), entry.clone());
 
@@ -169,6 +172,9 @@ impl ProcessRegistry {
             if let Ok(status) = status {
                 entry.exit_code = status.code();
             }
+            // Release the pipe so a process waiting on stdin can exit during
+            // shutdown and no descriptor is leaked with the registry entry.
+            entry.stdin.take();
         });
         Ok(json!({"id": id, "pid": pid, "status": "running"}))
     }
@@ -183,6 +189,80 @@ impl ProcessRegistry {
             return None;
         }
         Some(entry_json(&entry, true))
+    }
+
+    /// Write raw bytes to a running process's stdin. This is how the model
+    /// drives interactive tools (REPLs, prompts, passwordless logins started
+    /// by the user) without exposing a host TTY.
+    pub async fn write(&self, scope: &str, id: &str, data: &str) -> Result<Option<Value>, String> {
+        if data.len() > 64 * 1024 {
+            return Err("process input is too large (max 64KB)".into());
+        }
+        let entry = {
+            let entries = self.entries.lock().await;
+            entries.get(id).cloned()
+        };
+        let Some(entry) = entry else {
+            return Ok(None);
+        };
+        let mut entry = entry.lock().await;
+        if entry.scope != scope {
+            return Ok(None);
+        }
+        if entry.status != "running" {
+            return Err("process is not running".into());
+        }
+        let Some(stdin) = entry.stdin.as_mut() else {
+            return Err("process stdin is not available".into());
+        };
+        stdin
+            .write_all(data.as_bytes())
+            .await
+            .map_err(|error| format!("write to process stdin failed: {error}"))?;
+        stdin
+            .flush()
+            .await
+            .map_err(|error| format!("flush process stdin failed: {error}"))?;
+        Ok(Some(entry_json(&entry, false)))
+    }
+
+    /// Wait for a process to exit, up to `timeout`. The returned object has a
+    /// `timed_out` flag so the model can distinguish "still running" from
+    /// "failed to exit".
+    pub async fn wait(
+        &self,
+        scope: &str,
+        id: &str,
+        timeout: std::time::Duration,
+    ) -> Result<Option<Value>, String> {
+        let entry = {
+            let entries = self.entries.lock().await;
+            entries.get(id).cloned()
+        };
+        let Some(entry) = entry else {
+            return Ok(None);
+        };
+        let started = std::time::Instant::now();
+        loop {
+            let (value, running) = {
+                let entry = entry.lock().await;
+                if entry.scope != scope {
+                    return Ok(None);
+                }
+                (entry_json(&entry, true), entry.status == "running")
+            };
+            if !running {
+                let mut value = value;
+                value["timed_out"] = json!(false);
+                return Ok(Some(value));
+            }
+            if started.elapsed() >= timeout {
+                let mut value = value;
+                value["timed_out"] = json!(true);
+                return Ok(Some(value));
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
     }
 
     pub async fn list(&self, scope: &str) -> Value {
@@ -224,6 +304,7 @@ impl ProcessRegistry {
             }
         }
         entry.status = "killed".into();
+        entry.stdin.take();
         Ok(Some(entry_json(&entry, true)))
     }
 }
