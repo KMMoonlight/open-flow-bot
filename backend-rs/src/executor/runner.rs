@@ -119,6 +119,9 @@ pub async fn run_command(
         .stderr(Stdio::piped())
         .kill_on_drop(true);
     if sandbox.is_none() {
+        // The unsandboxed fallback would otherwise inherit the executor's
+        // process environment, including EXECUTOR_TOKEN / BROWSER_TOKEN.
+        strip_sensitive_env(&mut process);
         if let Some(proxy) = &config.egress_proxy_url {
             for key in [
                 "HTTP_PROXY",
@@ -176,6 +179,52 @@ pub async fn run_command(
     })
 }
 
+/// Environment names that commonly carry credentials. Matching is
+/// case-insensitive and intentionally broad: leaking a token to a model-run
+/// command is worse than removing a harmless variable.
+fn sensitive_env_key(key: &str) -> bool {
+    let upper = key.to_ascii_uppercase();
+    const EXACT: [&str; 9] = [
+        "SSH_AUTH_SOCK",
+        "KRB5CCNAME",
+        "GIT_ASKPASS",
+        "DOCKER_CONFIG",
+        "PGPASSFILE",
+        "MYSQL_PWD",
+        "NPM_CONFIG__AUTH",
+        "PUSH_WEBHOOK_URL",
+        "DATABASE_URL",
+    ];
+    if EXACT.contains(&upper.as_str()) {
+        return true;
+    }
+    [
+        "TOKEN",
+        "SECRET",
+        "PASSWORD",
+        "PASSWD",
+        "API_KEY",
+        "APIKEY",
+        "CREDENTIAL",
+        "PRIVATE_KEY",
+        "ACCESS_KEY",
+        "AUTH_SOCK",
+        "COOKIE",
+    ]
+    .iter()
+    .any(|needle| upper.contains(needle))
+}
+
+fn strip_sensitive_env(process: &mut Command) {
+    let keys: Vec<String> = std::env::vars_os()
+        .filter_map(|(key, _)| key.into_string().ok())
+        .filter(|key| sensitive_env_key(key))
+        .collect();
+    for key in keys {
+        process.env_remove(key);
+    }
+}
+
 async fn read_capped<R: AsyncRead + Unpin>(reader: Option<R>, cap: usize) -> (Vec<u8>, bool) {
     let Some(mut reader) = reader else {
         return (vec![], false);
@@ -199,4 +248,40 @@ async fn read_capped<R: AsyncRead + Unpin>(reader: Option<R>, cap: usize) -> (Ve
         }
     }
     (output, truncated)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strips_credential_environment_names() {
+        for key in [
+            "EXECUTOR_TOKEN",
+            "BROWSER_TOKEN",
+            "OPENAI_API_KEY",
+            "ANTHROPIC_API_KEY",
+            "SECRETS_KEY",
+            "SEARXNG_SECRET",
+            "AWS_SECRET_ACCESS_KEY",
+            "GITHUB_TOKEN",
+            "SSH_AUTH_SOCK",
+            "NPM_CONFIG__AUTH",
+            "MYSQL_PWD",
+            "SESSION_COOKIE",
+        ] {
+            assert!(sensitive_env_key(key), "{key} should be stripped");
+        }
+        for key in [
+            "PATH",
+            "HOME",
+            "LANG",
+            "TMPDIR",
+            "PWD",
+            "TERM",
+            "BROWSER_URL",
+        ] {
+            assert!(!sensitive_env_key(key), "{key} should be kept");
+        }
+    }
 }
