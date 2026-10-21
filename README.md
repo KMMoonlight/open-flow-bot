@@ -644,6 +644,25 @@ POST /v1/mcp/servers
 
 调用 MCP 时，后端会解密当前用户的 `mcp_token`，并把它作为 `Authorization` 头的原始值发送；如果要发 `Bearer`，secret 里存 `Bearer <token>`。
 
+需要 OAuth 的 HTTP server 可以用 refresh token 或 client credentials 自动换取并刷新 access token：
+
+```bash
+POST /v1/mcp/servers
+{
+  "name": "oauth-mcp",
+  "url": "https://mcp.example.com",
+  "auth_type": "oauth",
+  "oauth_token_url": "https://auth.example.com/oauth/token",
+  "oauth_client_id": "client-id",
+  "oauth_client_secret": "mcp_oauth_client",
+  "oauth_refresh_token": "mcp_oauth_refresh",
+  "oauth_scope": "mcp.read",
+  "oauth_token_auth": "basic"
+}
+```
+
+`oauth_client_secret` / `oauth_refresh_token` 填的是加密凭证库里的 secret 名称（通过 `PUT /v1/secrets/{name}` 写入），不是明文。`oauth_token_auth` 默认 `body`（client_secret_post），也可设为 `basic`（client_secret_basic）。access token 缓存在内存中，到期前 60 秒自动刷新；MCP 端点返回 401 时会清掉缓存、重新取 token 并重试一次。若 token endpoint 返回新的 `refresh_token`，后端会写回同一个 secret，支持刷新令牌轮换。`auth_type=oauth` 时至少需要 refresh token 或 client secret 之一，且必须提供 `oauth_token_url` 与 `oauth_client_id`。
+
 ### MCP transport
 
 HTTP：

@@ -1,5 +1,10 @@
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
 use axum::body::Body;
-use axum::http::{Request, StatusCode};
+use axum::extract::{Form, State};
+use axum::http::{HeaderMap, Request, StatusCode};
+use axum::response::IntoResponse;
 use axum::routing::post;
 use axum::{Json, Router};
 use base64::Engine as _;
@@ -13,39 +18,43 @@ use personal_agent_backend::routes;
 use personal_agent_backend::services::pairing::create_pairing_code;
 use personal_agent_backend::state::{AppState, build_state};
 
+fn mcp_result(body: &Value) -> Value {
+    let method = body
+        .get("method")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let result = match method {
+        "initialize" => json!({
+            "protocolVersion": "2024-11-05",
+            "capabilities": {},
+            "serverInfo": {"name": "fake", "version": "0.1"}
+        }),
+        "tools/list" => json!({
+            "tools": [{
+                "name": "echo",
+                "description": "Echo text",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {"text": {"type": "string"}},
+                    "required": ["text"]
+                }
+            }]
+        }),
+        "tools/call" => {
+            let text = body
+                .pointer("/params/arguments/text")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            json!({"content": [{"type": "text", "text": format!("mcp-echo:{text}")}], "isError": false})
+        }
+        _ => json!({}),
+    };
+    json!({"jsonrpc": "2.0", "id": 1, "result": result})
+}
+
 async fn fake_mcp() -> String {
     async fn handler(Json(body): Json<Value>) -> Json<Value> {
-        let method = body
-            .get("method")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        let result = match method {
-            "initialize" => json!({
-                "protocolVersion": "2024-11-05",
-                "capabilities": {},
-                "serverInfo": {"name": "fake", "version": "0.1"}
-            }),
-            "tools/list" => json!({
-                "tools": [{
-                    "name": "echo",
-                    "description": "Echo text",
-                    "inputSchema": {
-                        "type": "object",
-                        "properties": {"text": {"type": "string"}},
-                        "required": ["text"]
-                    }
-                }]
-            }),
-            "tools/call" => {
-                let text = body
-                    .pointer("/params/arguments/text")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                json!({"content": [{"type": "text", "text": format!("mcp-echo:{text}")}], "isError": false})
-            }
-            _ => json!({}),
-        };
-        Json(json!({"jsonrpc": "2.0", "id": 1, "result": result}))
+        Json(mcp_result(&body))
     }
     let app = Router::new().route("/", post(handler));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -57,10 +66,21 @@ async fn fake_mcp() -> String {
 }
 
 async fn setup() -> (TempDir, AppState, String) {
+    setup_inner(false).await
+}
+
+async fn setup_with_vault() -> (TempDir, AppState, String) {
+    setup_inner(true).await
+}
+
+async fn setup_inner(vault: bool) -> (TempDir, AppState, String) {
     let dir = TempDir::new().unwrap();
     let mut config = Config::build(dir.path().to_path_buf()).unwrap();
     config.turn_inline = true;
     config.executor_url = "http://127.0.0.1:9".into();
+    if vault {
+        config.secrets_key = Some("00".repeat(32));
+    }
     let state = build_state(config).await.unwrap();
     let code = create_pairing_code(&state.db, 10).await.unwrap();
     let app = routes::app(state.clone());
@@ -274,4 +294,228 @@ for line in sys.stdin:
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(result["content"], "stdio:hello:secret-value");
+}
+
+#[derive(Clone, Default)]
+struct OAuthMock {
+    tokens: Arc<Mutex<Vec<String>>>,
+    issued: Arc<Mutex<usize>>,
+    grants: Arc<Mutex<Vec<(HashMap<String, String>, Option<String>)>>>,
+    accepted: Arc<Mutex<Vec<String>>>,
+}
+
+async fn issue_oauth_token(
+    State(mock): State<OAuthMock>,
+    headers: HeaderMap,
+    Form(form): Form<HashMap<String, String>>,
+) -> Json<Value> {
+    let basic = headers
+        .get("authorization")
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_string);
+    mock.grants.lock().unwrap().push((form, basic));
+    let token = {
+        let mut issued = mock.issued.lock().unwrap();
+        let index = *issued;
+        *issued += 1;
+        let tokens = mock.tokens.lock().unwrap();
+        tokens
+            .get(index)
+            .or_else(|| tokens.last())
+            .cloned()
+            .unwrap_or_default()
+    };
+    Json(json!({
+        "access_token": token,
+        "expires_in": 3600,
+        "refresh_token": "rotated-refresh"
+    }))
+}
+
+async fn oauth_mcp(
+    State(mock): State<OAuthMock>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> axum::response::Response {
+    let authorized = headers
+        .get("authorization")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .is_some_and(|token| {
+            mock.accepted
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|item| item == token)
+        });
+    if !authorized {
+        return (StatusCode::UNAUTHORIZED, "unauthorized").into_response();
+    }
+    Json(mcp_result(&body)).into_response()
+}
+
+async fn oauth_mock() -> (String, OAuthMock) {
+    let mock = OAuthMock::default();
+    let app = Router::new()
+        .route("/token", post(issue_oauth_token))
+        .route("/mcp", post(oauth_mcp))
+        .with_state(mock.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    (format!("http://{addr}"), mock)
+}
+
+#[tokio::test]
+async fn mcp_oauth_client_credentials_and_unauthorized_retry() {
+    let (_dir, state, token) = setup_with_vault().await;
+    let (base, mock) = oauth_mock().await;
+    *mock.tokens.lock().unwrap() = vec!["first-token".into(), "second-token".into()];
+    *mock.accepted.lock().unwrap() = vec!["second-token".into()];
+
+    let (status, _) = call(
+        &state,
+        &token,
+        "PUT",
+        "/v1/secrets/oauth-client",
+        Some(json!({"value": "s3cret"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, server) = call(
+        &state,
+        &token,
+        "POST",
+        "/v1/mcp/servers",
+        Some(json!({
+            "name": "oauth",
+            "url": format!("{base}/mcp"),
+            "auth_type": "oauth",
+            "oauth_token_url": format!("{base}/token"),
+            "oauth_client_id": "client-1",
+            "oauth_client_secret": "oauth-client"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{server}");
+    assert_eq!(server["tool_count"], 1, "{server}");
+    assert_eq!(server["auth_type"], "oauth");
+
+    {
+        let grants = mock.grants.lock().unwrap();
+        assert_eq!(grants.len(), 2, "the 401 should force one token refresh");
+        assert_eq!(grants[0].0["grant_type"], "client_credentials");
+        assert_eq!(grants[0].0["client_id"], "client-1");
+        assert_eq!(grants[0].0["client_secret"], "s3cret");
+        assert!(grants[0].1.is_none());
+    }
+
+    let (status, tools) = call(&state, &token, "GET", "/v1/mcp/tools", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let exposed = tools[0]["exposed_name"].as_str().unwrap();
+    let (status, result) = call(
+        &state,
+        &token,
+        "POST",
+        "/v1/mcp/call",
+        Some(json!({"name": exposed, "arguments": {"text": "hello"}})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert_eq!(result["content"], "mcp-echo:hello");
+}
+
+#[tokio::test]
+async fn mcp_oauth_refresh_token_rotation_is_persisted_and_sent_with_basic_auth() {
+    let (_dir, state, token) = setup_with_vault().await;
+    let (base, mock) = oauth_mock().await;
+    *mock.tokens.lock().unwrap() = vec!["first-token".into(), "second-token".into()];
+    *mock.accepted.lock().unwrap() = vec!["second-token".into()];
+
+    for (name, value) in [
+        ("oauth-refresh", "seed-refresh"),
+        ("oauth-client", "s3cret"),
+    ] {
+        let (status, _) = call(
+            &state,
+            &token,
+            "PUT",
+            &format!("/v1/secrets/{name}"),
+            Some(json!({"value": value})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+    }
+
+    let (status, server) = call(
+        &state,
+        &token,
+        "POST",
+        "/v1/mcp/servers",
+        Some(json!({
+            "name": "oauth-refresh",
+            "url": format!("{base}/mcp"),
+            "auth_type": "oauth",
+            "oauth_token_url": format!("{base}/token"),
+            "oauth_client_id": "client-1",
+            "oauth_client_secret": "oauth-client",
+            "oauth_refresh_token": "oauth-refresh",
+            "oauth_token_auth": "basic",
+            "oauth_scope": "mcp.read"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{server}");
+    assert_eq!(server["tool_count"], 1, "{server}");
+
+    {
+        let grants = mock.grants.lock().unwrap();
+        assert_eq!(grants.len(), 2, "{grants:?}");
+        assert_eq!(grants[0].0["grant_type"], "refresh_token");
+        assert_eq!(grants[0].0["refresh_token"], "seed-refresh");
+        assert_eq!(grants[0].0["scope"], "mcp.read");
+        assert_eq!(
+            grants[1].0["refresh_token"], "rotated-refresh",
+            "a rotated refresh token must be used on the retry"
+        );
+        assert!(!grants[0].0.contains_key("client_secret"));
+        let basic = grants[0].1.as_deref().expect("basic authorization header");
+        let encoded = basic.strip_prefix("Basic ").expect("basic scheme");
+        let decoded = base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .unwrap();
+        assert_eq!(String::from_utf8(decoded).unwrap(), "client-1:s3cret");
+    }
+
+    let user_id = server["user_id"].as_str().unwrap();
+    let stored = state.secrets.get(user_id, "oauth-refresh").await.unwrap();
+    assert_eq!(stored.as_deref(), Some("rotated-refresh"));
+}
+
+#[tokio::test]
+async fn mcp_oauth_requires_a_token_url_and_client_id() {
+    let (_dir, state, token) = setup().await;
+    let (status, body) = call(
+        &state,
+        &token,
+        "POST",
+        "/v1/mcp/servers",
+        Some(json!({
+            "name": "broken",
+            "url": "http://127.0.0.1:9/mcp",
+            "auth_type": "oauth"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(
+        body["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("oauth"),
+        "{body}"
+    );
 }

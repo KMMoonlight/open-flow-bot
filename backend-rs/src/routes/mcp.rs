@@ -24,6 +24,16 @@ pub struct McpCreate {
     pub cwd: Option<String>,
     pub auth_header: Option<String>,
     pub auth_secret: Option<String>,
+    pub auth_type: Option<String>,
+    pub oauth_token_url: Option<String>,
+    pub oauth_client_id: Option<String>,
+    /// Name of the encrypted secret holding the OAuth client secret.
+    pub oauth_client_secret: Option<String>,
+    /// Name of the encrypted secret holding the refresh token.
+    pub oauth_refresh_token: Option<String>,
+    pub oauth_scope: Option<String>,
+    /// `body` (client_secret_post) or `basic` (client_secret_basic).
+    pub oauth_token_auth: Option<String>,
     #[serde(default = "default_true")]
     pub enabled: bool,
 }
@@ -42,6 +52,13 @@ pub struct McpUpdate {
     pub cwd: Option<String>,
     pub auth_header: Option<String>,
     pub auth_secret: Option<String>,
+    pub auth_type: Option<String>,
+    pub oauth_token_url: Option<String>,
+    pub oauth_client_id: Option<String>,
+    pub oauth_client_secret: Option<String>,
+    pub oauth_refresh_token: Option<String>,
+    pub oauth_scope: Option<String>,
+    pub oauth_token_auth: Option<String>,
     pub enabled: Option<bool>,
 }
 
@@ -73,6 +90,13 @@ fn serialize(row: &McpServerRow) -> Value {
         "cwd": row.cwd,
         "auth_header": row.auth_header,
         "auth_secret": row.auth_secret,
+        "auth_type": row.auth_type,
+        "oauth_token_url": row.oauth_token_url,
+        "oauth_client_id": row.oauth_client_id,
+        "oauth_client_secret": row.oauth_client_secret,
+        "oauth_refresh_token": row.oauth_refresh_token,
+        "oauth_scope": row.oauth_scope,
+        "oauth_token_auth": row.oauth_token_auth,
         "enabled": row.enabled != 0,
         "tool_count": tools.len(),
         "created_at": row.created_at,
@@ -115,8 +139,24 @@ pub async fn create(
     };
     let id = uuid::Uuid::new_v4().simple().to_string();
     let created = now_iso();
+    let auth_type = clean_auth_type(body.auth_type.as_deref())?;
+    let oauth_token_url = clean_oauth_url(body.oauth_token_url.as_deref())?;
+    let oauth_client_id = clean_text(body.oauth_client_id.as_deref(), "oauth_client_id", 200)?;
+    let oauth_client_secret = match body.oauth_client_secret.as_deref() {
+        Some(value) => clean_secret(Some(value), "oauth_client_secret")?.map(str::to_string),
+        None => None,
+    };
+    let oauth_refresh_token = match body.oauth_refresh_token.as_deref() {
+        Some(value) => clean_secret(Some(value), "oauth_refresh_token")?.map(str::to_string),
+        None => None,
+    };
+    let oauth_scope = clean_text(body.oauth_scope.as_deref(), "oauth_scope", 1_000)?;
+    let oauth_token_auth = clean_token_auth(body.oauth_token_auth.as_deref())?;
+    if auth_type == "oauth" && transport == "http" {
+        require_oauth_config(oauth_token_url.as_deref(), oauth_client_id.as_deref())?;
+    }
     sqlx::query(
-        "INSERT INTO mcp_servers(id, user_id, name, transport, command, args_json, env_json, cwd, url, auth_header, auth_secret, enabled, tools_json, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?)",
+        "INSERT INTO mcp_servers(id, user_id, name, transport, command, args_json, env_json, cwd, url, auth_header, auth_secret, auth_type, oauth_token_url, oauth_client_id, oauth_client_secret, oauth_refresh_token, oauth_scope, oauth_token_auth, enabled, tools_json, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?)",
     )
     .bind(&id)
     .bind(&device.user_id)
@@ -128,7 +168,14 @@ pub async fn create(
     .bind(body.cwd.as_deref().map(str::trim).filter(|value| !value.is_empty()))
     .bind(url)
     .bind(clean_header(body.auth_header.as_deref())?)
-    .bind(clean_secret(body.auth_secret.as_deref())?)
+    .bind(clean_secret(body.auth_secret.as_deref(), "auth_secret")?)
+    .bind(auth_type)
+    .bind(oauth_token_url)
+    .bind(oauth_client_id)
+    .bind(oauth_client_secret)
+    .bind(oauth_refresh_token)
+    .bind(oauth_scope)
+    .bind(oauth_token_auth)
     .bind(if body.enabled { 1 } else { 0 })
     .bind(&created)
     .bind(&created)
@@ -198,11 +245,42 @@ pub async fn update(
         None => row.auth_header.as_deref(),
     };
     let auth_secret = match body.auth_secret.as_deref() {
-        Some(_) => clean_secret(body.auth_secret.as_deref())?,
+        Some(_) => clean_secret(body.auth_secret.as_deref(), "auth_secret")?,
         None => row.auth_secret.as_deref(),
     };
+    let auth_type = match body.auth_type.as_deref() {
+        Some(value) => clean_auth_type(Some(value))?.to_string(),
+        None => row.auth_type.clone(),
+    };
+    let oauth_token_url = match body.oauth_token_url.as_deref() {
+        Some(value) => clean_oauth_url(Some(value))?,
+        None => row.oauth_token_url.clone(),
+    };
+    let oauth_client_id = match body.oauth_client_id.as_deref() {
+        Some(value) => clean_text(Some(value), "oauth_client_id", 200)?,
+        None => row.oauth_client_id.clone(),
+    };
+    let oauth_client_secret = match body.oauth_client_secret.as_deref() {
+        Some(value) => clean_secret(Some(value), "oauth_client_secret")?.map(str::to_string),
+        None => row.oauth_client_secret.clone(),
+    };
+    let oauth_refresh_token = match body.oauth_refresh_token.as_deref() {
+        Some(value) => clean_secret(Some(value), "oauth_refresh_token")?.map(str::to_string),
+        None => row.oauth_refresh_token.clone(),
+    };
+    let oauth_scope = match body.oauth_scope.as_deref() {
+        Some(value) => clean_text(Some(value), "oauth_scope", 1_000)?,
+        None => row.oauth_scope.clone(),
+    };
+    let oauth_token_auth = match body.oauth_token_auth.as_deref() {
+        Some(value) => clean_token_auth(Some(value))?.to_string(),
+        None => row.oauth_token_auth.clone(),
+    };
+    if auth_type == "oauth" && transport == "http" {
+        require_oauth_config(oauth_token_url.as_deref(), oauth_client_id.as_deref())?;
+    }
     sqlx::query(
-        "UPDATE mcp_servers SET name = ?, transport = ?, command = ?, args_json = ?, env_json = ?, cwd = ?, url = ?, auth_header = ?, auth_secret = ?, enabled = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+        "UPDATE mcp_servers SET name = ?, transport = ?, command = ?, args_json = ?, env_json = ?, cwd = ?, url = ?, auth_header = ?, auth_secret = ?, auth_type = ?, oauth_token_url = ?, oauth_client_id = ?, oauth_client_secret = ?, oauth_refresh_token = ?, oauth_scope = ?, oauth_token_auth = ?, enabled = ?, updated_at = ? WHERE id = ? AND user_id = ?",
     )
     .bind(name.trim())
     .bind(transport)
@@ -213,13 +291,20 @@ pub async fn update(
     .bind(url)
     .bind(auth_header)
     .bind(auth_secret)
+    .bind(&auth_type)
+    .bind(&oauth_token_url)
+    .bind(&oauth_client_id)
+    .bind(&oauth_client_secret)
+    .bind(&oauth_refresh_token)
+    .bind(&oauth_scope)
+    .bind(&oauth_token_auth)
     .bind(if enabled { 1 } else { 0 })
     .bind(now_iso())
     .bind(&server_id)
     .bind(&device.user_id)
-    .bind(&server_id)
     .execute(&state.db)
     .await?;
+    state.mcp.forget_token(&server_id).await;
     let _ = state.mcp.refresh(&device.user_id).await;
     let row = fetch(&state, &server_id, &device.user_id).await?;
     let _ = audit::record(
@@ -246,6 +331,7 @@ pub async fn delete(
     if result.rows_affected() == 0 {
         return Err(ApiError::NotFound("MCP server not found".into()));
     }
+    state.mcp.forget_token(&server_id).await;
     let _ = state.mcp.refresh(&device.user_id).await;
     let _ = audit::record(
         &state.db,
@@ -311,7 +397,7 @@ fn clean_header(value: Option<&str>) -> ApiResult<Option<&str>> {
     Ok(Some(value))
 }
 
-fn clean_secret(value: Option<&str>) -> ApiResult<Option<&str>> {
+fn clean_secret<'a>(value: Option<&'a str>, field: &str) -> ApiResult<Option<&'a str>> {
     let Some(value) = value else { return Ok(None) };
     let value = value.trim();
     if value.is_empty() {
@@ -322,9 +408,74 @@ fn clean_secret(value: Option<&str>) -> ApiResult<Option<&str>> {
             character.is_ascii_alphanumeric() || matches!(character, '_' | '-' | '.')
         })
     {
-        return Err(ApiError::BadRequest("invalid auth_secret name".into()));
+        return Err(ApiError::BadRequest(format!("invalid {field} name")));
     }
     Ok(Some(value))
+}
+
+fn clean_auth_type(value: Option<&str>) -> ApiResult<&str> {
+    match value.map(str::trim).filter(|value| !value.is_empty()) {
+        None => Ok("header"),
+        Some("header") => Ok("header"),
+        Some("oauth") => Ok("oauth"),
+        Some(_) => Err(ApiError::BadRequest(
+            "auth_type must be header or oauth".into(),
+        )),
+    }
+}
+
+fn clean_token_auth(value: Option<&str>) -> ApiResult<&str> {
+    match value.map(str::trim).filter(|value| !value.is_empty()) {
+        None => Ok("body"),
+        Some("body") => Ok("body"),
+        Some("basic") => Ok("basic"),
+        Some(_) => Err(ApiError::BadRequest(
+            "oauth_token_auth must be body or basic".into(),
+        )),
+    }
+}
+
+fn clean_text(value: Option<&str>, field: &str, max: usize) -> ApiResult<Option<String>> {
+    let Some(value) = value else { return Ok(None) };
+    let value = value.trim();
+    if value.is_empty() {
+        return Ok(None);
+    }
+    if value.len() > max || value.contains('\r') || value.contains('\n') {
+        return Err(ApiError::BadRequest(format!("invalid {field}")));
+    }
+    Ok(Some(value.to_string()))
+}
+
+fn clean_oauth_url(value: Option<&str>) -> ApiResult<Option<String>> {
+    let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    if value.len() > 2_000 {
+        return Err(ApiError::BadRequest("oauth_token_url is too long".into()));
+    }
+    let parsed = reqwest::Url::parse(value)
+        .map_err(|_| ApiError::BadRequest("oauth_token_url must be http(s)".into()))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(ApiError::BadRequest(
+            "oauth_token_url must be http(s)".into(),
+        ));
+    }
+    Ok(Some(parsed.to_string()))
+}
+
+fn require_oauth_config(token_url: Option<&str>, client_id: Option<&str>) -> ApiResult<()> {
+    if token_url.is_none() {
+        return Err(ApiError::BadRequest(
+            "oauth_token_url is required when auth_type is oauth".into(),
+        ));
+    }
+    if client_id.is_none() {
+        return Err(ApiError::BadRequest(
+            "oauth_client_id is required when auth_type is oauth".into(),
+        ));
+    }
+    Ok(())
 }
 
 async fn fetch(state: &AppState, id: &str, user_id: &str) -> ApiResult<McpServerRow> {

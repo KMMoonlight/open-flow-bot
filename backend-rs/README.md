@@ -23,7 +23,7 @@
 - **上下文文件**：工作区 `AGENTS.md` / `CLAUDE.md` / `.hermes.md` / `.cursorrules` 取首个匹配，加 `SOUL.md`；system prompt 明确工具输出/网页/文件/项目上下文均为不可信数据，不能覆盖用户指令或审批策略；上下文文件命中指令注入/外泄模式时追加 `SECURITY WARNING`（内容仍保留供检查，但不作为指令执行）
 - **记忆**：DB 记忆、embedding 相关性排序、注入上限 8k 字符、`memory` 工具支持 add/list/patch/remove；写入时对 cosine ≥ 0.98 的近义记忆做语义去重并复用已有条目；记忆块按会话冻结 `MEMORY_SNAPSHOT_SECONDS`（默认 30 分钟）以保持 prompt 前缀稳定；写入前扫描凭证/密钥与指令注入、外泄模式（记忆会进入后续每轮 prompt，因此直接拒绝而不是存下来）
 - **子代理**：独立子会话 + `subagent_runs` 账本，API 与工具；支持 `background=true` 异步执行（立即返回 run id，`subagent_status` 查询，完成写通知），父 turn 的 origin 会传播，job/webhook 的子代理同样不能弹审批；可选 `output_schema` 约束结构化输出，校验通过写入 `result_json`/`output_json`，不匹配则运行标记 failed 并记录 `error`（仅支持 type/enum/required/properties/additionalProperties/items，其他关键字直接拒绝而不是静默忽略）；`tasks`（最多 10 个，可带 per-task `context`/`output_schema`）并发委派，所有 schema 先校验再启动，结果按输入顺序返回
-- **MCP**：HTTP JSON-RPC 客户端，工具发现/调用，管理 API
+- **MCP**：HTTP JSON-RPC 客户端，工具发现/调用，管理 API；HTTP server 支持静态认证头，或 `auth_type=oauth` 用 refresh token / client credentials 换取 access token（内存缓存、到期前刷新、401 后清缓存重试一次、轮换 refresh token 自动写回凭证库；`oauth_token_auth` 支持 body/basic）
 - **推送**：设备 push token 登记 + `PUSH_WEBHOOK_URL` 审批通知
 - **webhook / 心跳 / 指标 / 审计 / 限流 / 通知收件箱**：webhook 可绑定 `job_id`，触发时直接运行已有定时任务（复用其 prompt/技能/重试与运行账本），并把请求体注入任务：agent 任务追加带安全提示的 `## Trigger payload`（不可信数据，最多 20k 字符），`no_agent` 脚本通过 `WEBHOOK_PAYLOAD` 环境变量读取；未绑定 job 时按模板创建临时 turn
 - **OpenAPI / 稳定错误码 / WS ack / readiness / Prometheus**
@@ -40,7 +40,7 @@
 - **保留与并发**：事件/job/subagent/通知/快照保留清理；每用户并发 turn 上限
 - **推理内容**：持久化 provider 原生 reasoning（Anthropic `thinking`/`redacted_thinking`、Responses `reasoning` item、OpenAI Chat `reasoning_content`），随消息 API 以 `reasoning` 字段返回；回放时只发送当前 provider 可接受且带签名的块，跨 provider fallback 不会串格式。Anthropic 扩展思考用 `ANTHROPIC_THINKING_BUDGET_TOKENS` 开启（0 为关闭）
 - **命令执行环境**：未启用沙箱时，executor 在启动子进程前剥离含 `TOKEN`/`SECRET`/`PASSWORD`/`API_KEY` 等特征的环境变量（以及 `SSH_AUTH_SOCK`、`DATABASE_URL` 等精确项），显式 proxy 变量仍会注入
-- 测试：188 个，覆盖 API/WS/executor（含 grep/glob/process/read_image、mkdir/move/delete 与根目录拒绝）/工具（含 todo、goal、send_file、view_image、HTML title、cronjob、文件修改工具分发、并发执行）/审批（含 ask_user 与 fail-closed、恢复批次并发、命令 denylist、破坏性文件工具）/调度暂停/SSRF 与域名黑名单/文件/文档解析/设置/sync/jobs（含并发、no_agent、遗漏补跑与 webhook payload）/技能 curator 与 references 路径校验/记忆语义去重与写入扫描/上下文文件注入告警/provider fallback 模型与可用性及多 key 轮换/推理内容解析与持久化/压缩（含工具结果微压缩与摘要消息化）/子代理（含后台模式、批量委派与 output_schema 校验）/JSON Schema 子集/MCP/webhook/快照/限流/FTS（含 CJK trigram）/session_search/prompt 快照稳定（记忆、技能索引、goals note）/Anthropic 与 Responses 流协议/预算/多用户-Bot 隔离
+- 测试：191 个，覆盖 API/WS/executor（含 grep/glob/process/read_image、mkdir/move/delete 与根目录拒绝）/工具（含 todo、goal、send_file、view_image、HTML title、cronjob、文件修改工具分发、并发执行）/审批（含 ask_user 与 fail-closed、恢复批次并发、命令 denylist、破坏性文件工具）/调度暂停/SSRF 与域名黑名单/文件/文档解析/设置/sync/jobs（含并发、no_agent、遗漏补跑与 webhook payload）/技能 curator 与 references 路径校验/记忆语义去重与写入扫描/上下文文件注入告警/provider fallback 模型与可用性及多 key 轮换/推理内容解析与持久化/压缩（含工具结果微压缩与摘要消息化）/子代理（含后台模式、批量委派与 output_schema 校验）/JSON Schema 子集/MCP（含 OAuth token 刷新与轮换）/webhook/快照/限流/FTS（含 CJK trigram）/session_search/prompt 快照稳定（记忆、技能索引、goals note）/Anthropic 与 Responses 流协议/预算/多用户-Bot 隔离
 
 部署：
 
