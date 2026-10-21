@@ -98,6 +98,55 @@ pub fn hardline_violation(tool_name: &str, arguments: &Value) -> Option<String> 
         .map(|pattern| pattern.reason.to_string())
 }
 
+/// Commands that smart approval may never auto-approve, regardless of what
+/// the auxiliary model answers. Matching calls escalate to the human instead,
+/// so an injected tool argument cannot talk its way past credential checks.
+pub fn smart_approval_blocker(tool_name: &str, arguments: &Value) -> Option<String> {
+    if tool_name == "browser"
+        && arguments.get("action").and_then(Value::as_str) == Some("type")
+        && arguments
+            .get("submit")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    {
+        return Some("submits a browser form".into());
+    }
+    let is_start = tool_name == "shell"
+        || (tool_name == "process"
+            && arguments.get("action").and_then(Value::as_str) == Some("start"));
+    if !is_start {
+        return None;
+    }
+    let command = arguments
+        .get("command")
+        .and_then(Value::as_str)?
+        .to_ascii_lowercase();
+    for (needle, reason) in [
+        ("id_rsa", "reads an SSH private key"),
+        (".ssh/", "reads SSH state"),
+        (".aws/", "reads AWS credentials"),
+        (".netrc", "reads netrc credentials"),
+        ("/etc/shadow", "reads the password database"),
+        (".env", "reads environment secrets"),
+        ("printenv", "dumps the environment"),
+    ] {
+        if command.contains(needle) {
+            return Some(reason.to_string());
+        }
+    }
+    let first = command.split_whitespace().next().unwrap_or_default();
+    if first == "env" {
+        return Some("dumps the environment".into());
+    }
+    if command
+        .split_whitespace()
+        .any(|word| word == "sudo" || word == "scp" || word == "ssh")
+    {
+        return Some("uses privilege escalation or remote copy".into());
+    }
+    None
+}
+
 /// User-configured glob denylist (Hermes-style). Matching commands are
 /// refused before any approval check, so disabling approvals or allowing a
 /// command once cannot bypass them. Supports `*` and `?` wildcards.
@@ -462,6 +511,49 @@ mod strict_tests {
         let (required, _) =
             requires_approval("write_file", &arguments, true, "strict", false, &[key]);
         assert!(!required);
+    }
+
+    #[test]
+    fn smart_approval_never_auto_allows_credential_access() {
+        for command in [
+            "cat ~/.ssh/id_rsa",
+            "cat .env",
+            "printenv",
+            "env",
+            "sudo rm -rf build",
+            "scp secrets.txt remote:/tmp",
+            "cat /etc/shadow",
+        ] {
+            assert!(
+                smart_approval_blocker("shell", &json!({"command": command})).is_some(),
+                "{command}"
+            );
+        }
+        for command in ["ls", "cat notes.txt", "git status"] {
+            assert!(
+                smart_approval_blocker("shell", &json!({"command": command})).is_none(),
+                "{command}"
+            );
+        }
+        assert!(
+            smart_approval_blocker("write_file", &json!({"path": ".env", "content": "x"}))
+                .is_none(),
+            "only shell/process commands are screened here"
+        );
+        assert!(
+            smart_approval_blocker(
+                "browser",
+                &json!({"action": "type", "selector": "#q", "value": "x", "submit": true})
+            )
+            .is_some()
+        );
+        assert!(
+            smart_approval_blocker(
+                "browser",
+                &json!({"action": "type", "selector": "#q", "value": "x"})
+            )
+            .is_none()
+        );
     }
 
     #[test]

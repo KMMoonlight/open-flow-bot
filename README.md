@@ -346,6 +346,8 @@ curl -sS -X PUT https://agent.example.com/v1/settings \
 
 开启时默认策略 `APPROVAL_MODE=dangerous`：命中危险模式（`rm -rf`、`mkfs`、`dd`、`shutdown`、`curl | sh` 等）的 shell 命令，以及浏览器的 `click` / `type` 交互，才需要审批。
 
+`APPROVAL_MODE=smart` 会把本来需要人工审批的调用先交给当前模型判断：低风险动作直接放行（仅这一次，不写入 `allow_always`），明确危险的动作直接拒绝并作为工具错误返回，无法判断、超时或模型调用失败时升级为人工审批（fail-closed）。hardline 黑名单与 `deny_commands` 仍然先于该判断生效，智能审批无法绕过；读取凭证文件/环境变量、`sudo`/`ssh`/`scp`、以及带提交的浏览器表单输入会直接升级人工，不交给模型判断。无人值守 turn 遇到升级为人工审批的调用仍按 fail-closed 阻止。辅助判断最多等待 20 秒，工具参数超过 4k 字符会被截断。
+
 把 `approval_mode` 设为 `strict` 后，所有 shell 命令、`write_file`、`patch`、`make_dir` 都需要审批。`allow_always` 对文件写入会存成 `write_file:<path>` / `patch:<path>` / `make_dir:<path>`。
 
 `delete_file` 和 `move_file` 是破坏性操作，只要审批模块开启（无论 `dangerous` 还是 `strict`）就必须审批；对应的 `allow_always` key 是 `delete_file:<path>` 和 `move_file:<from>-><to>`，只放行完全相同的那一次操作。
@@ -786,7 +788,7 @@ rm -rf data-rs
 - `EXECUTOR_TOKEN` 是 api 与 executor 之间的共享密钥，必须改。
 - `BROWSER_TOKEN` 是 executor 与 browser 之间的共享密钥，必须改，且不能与 `EXECUTOR_TOKEN` 相同。
 - 设备 token 只存 SHA-256，可随时撤销。
-- 审批默认拒绝无人值守的危险命令和浏览器交互；需要更严格时用 `APPROVAL_MODE=strict`。
+- 审批默认拒绝无人值守的危险命令和浏览器交互；需要更严格时用 `APPROVAL_MODE=strict`，需要辅助模型分流危险/安全命令时用 `APPROVAL_MODE=smart`。
 - executor 只挂 `/workspace` 和 `/files`，不挂数据库、不挂 `.env`、不挂 `docker.sock`。
 - browser 容器无持久卷、无端口映射；浏览器进程即使被页面逃逸，也只能看到容器内部。
 - `web_extract` 与 `browser open` 默认阻止 localhost、私网、link-local 和云 metadata 地址；`web_extract` 手动跟随重定向并逐跳校验。需要在局域网/本机调试时设 `ALLOW_PRIVATE_URLS=1`；`WEB_BLOCKLIST=example.com,...` 可按域名（含子域）屏蔽站点。

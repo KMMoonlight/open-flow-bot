@@ -115,9 +115,9 @@ pub async fn update(
     }
     if let Some(value) = body.values.get("approval_mode") {
         let mode = value.as_str().ok_or("approval_mode must be a string")?;
-        if !["dangerous", "strict", "off"].contains(&mode) {
+        if !["dangerous", "strict", "off", "smart"].contains(&mode) {
             return Err(ApiError::BadRequest(
-                "approval_mode must be dangerous, strict or off".into(),
+                "approval_mode must be dangerous, strict, off or smart".into(),
             ));
         }
         normalized.push(("approval_mode".into(), mode.into()));

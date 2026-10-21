@@ -43,6 +43,18 @@ impl Provider for MockProvider {
             }
 
             let prompt = message.content.trim();
+            if prompt.starts_with("[smart-approval]") {
+                let verdict = if prompt.contains("smart-approval:allow") {
+                    "ALLOW"
+                } else if prompt.contains("smart-approval:deny") {
+                    "DENY"
+                } else {
+                    "ASK"
+                };
+                send_text(&tx, verdict).await;
+                let _ = tx.send(ProviderEvent::Done).await;
+                return Ok(());
+            }
             if let Some(value) = prompt.strip_prefix("/reason ") {
                 let block = serde_json::json!({"type": "reasoning", "text": "mock reasoning"});
                 let _ = tx.send(ProviderEvent::Reasoning(block)).await;

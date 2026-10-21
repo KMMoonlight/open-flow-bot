@@ -617,3 +617,123 @@ async fn expired_approval_resumes_turn_with_denial() {
     let final_turn: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(final_turn["status"], "completed");
 }
+
+#[tokio::test]
+async fn smart_approval_allows_low_risk_calls_without_a_prompt() {
+    let (_dir, state, token) = setup().await;
+    update_settings(&state, &token, json!({"approval_mode": "smart"})).await;
+    let conversation_id = create_conversation(&state, &token).await;
+    let turn = send_turn(
+        &state,
+        &token,
+        &conversation_id,
+        "/shell rm -rf /tmp/x # smart-approval:allow",
+        "smart-1",
+    )
+    .await;
+    assert_eq!(turn["status"], "completed", "{turn}");
+    assert!(pending(&state, &token).await.is_empty());
+
+    let results = tool_messages(&state, &conversation_id).await;
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0]["stdout"], "ok\n");
+}
+
+#[tokio::test]
+async fn smart_approval_escalates_uncertain_calls_to_the_user() {
+    let (_dir, state, token) = setup().await;
+    update_settings(&state, &token, json!({"approval_mode": "smart"})).await;
+    let conversation_id = create_conversation(&state, &token).await;
+    let turn = send_turn(
+        &state,
+        &token,
+        &conversation_id,
+        "/shell rm -rf /tmp/x",
+        "smart-2",
+    )
+    .await;
+    assert_eq!(turn["status"], "waiting_approval", "{turn}");
+    let approvals = pending(&state, &token).await;
+    assert_eq!(approvals.len(), 1);
+
+    let approval = decide(
+        &state,
+        &token,
+        approvals[0]["id"].as_str().unwrap(),
+        "allow_once",
+    )
+    .await;
+    assert_eq!(approval["status"], "allowed");
+}
+
+#[tokio::test]
+async fn smart_approval_denies_flagged_calls() {
+    let (_dir, state, token) = setup().await;
+    update_settings(&state, &token, json!({"approval_mode": "smart"})).await;
+    let conversation_id = create_conversation(&state, &token).await;
+    let turn = send_turn(
+        &state,
+        &token,
+        &conversation_id,
+        "/shell rm -rf /tmp/x # smart-approval:deny",
+        "smart-3",
+    )
+    .await;
+    assert_eq!(turn["status"], "completed", "{turn}");
+    assert!(pending(&state, &token).await.is_empty());
+
+    let results = tool_messages(&state, &conversation_id).await;
+    assert_eq!(results.len(), 1);
+    assert!(
+        results[0]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Smart approval denied"),
+        "{results:?}"
+    );
+}
+
+#[tokio::test]
+async fn smart_approval_cannot_bypass_the_hardline_blocklist() {
+    let (_dir, state, token) = setup().await;
+    update_settings(&state, &token, json!({"approval_mode": "smart"})).await;
+    let conversation_id = create_conversation(&state, &token).await;
+    let turn = send_turn(
+        &state,
+        &token,
+        &conversation_id,
+        "/shell rm -rf / # smart-approval:allow",
+        "smart-4",
+    )
+    .await;
+    assert_eq!(turn["status"], "completed", "{turn}");
+
+    let results = tool_messages(&state, &conversation_id).await;
+    assert_eq!(results.len(), 1);
+    assert!(
+        results[0]["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("hardline"),
+        "{results:?}"
+    );
+}
+
+#[tokio::test]
+async fn smart_approval_never_answers_ask_user() {
+    let (_dir, state, token) = setup().await;
+    update_settings(&state, &token, json!({"approval_mode": "smart"})).await;
+    let conversation_id = create_conversation(&state, &token).await;
+    let turn = send_turn(
+        &state,
+        &token,
+        &conversation_id,
+        "/ask Which city? smart-approval:allow | Tokyo | Paris",
+        "smart-5",
+    )
+    .await;
+    assert_eq!(turn["status"], "waiting_approval", "{turn}");
+    let approvals = pending(&state, &token).await;
+    assert_eq!(approvals.len(), 1);
+    assert_eq!(approvals[0]["tool"], "ask_user");
+}
