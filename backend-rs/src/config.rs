@@ -34,6 +34,8 @@ pub struct Config {
     /// Freeze the rendered memory block for this many seconds so the prompt
     /// prefix stays byte-stable across turns. 0 disables freezing.
     pub memory_snapshot_seconds: u64,
+    /// Freeze the skill index for this many seconds for the same reason.
+    pub skill_snapshot_seconds: u64,
     pub max_subagent_depth: usize,
     pub max_subagent_runs_per_turn: usize,
     pub max_steps: i64,
@@ -143,6 +145,7 @@ impl Config {
             message_embeddings_enabled: env_bool_default("MESSAGE_EMBEDDINGS_ENABLED", false),
             auto_memory: env_bool_default("AUTO_MEMORY", false),
             memory_snapshot_seconds: env_u64("MEMORY_SNAPSHOT_SECONDS", 1_800).min(86_400),
+            skill_snapshot_seconds: env_u64("SKILL_SNAPSHOT_SECONDS", 1_800).min(86_400),
             max_subagent_depth: env_u64("MAX_SUBAGENT_DEPTH", 2).clamp(0, 10) as usize,
             max_subagent_runs_per_turn: env_u64("MAX_SUBAGENT_RUNS_PER_TURN", 10).clamp(1, 50)
                 as usize,

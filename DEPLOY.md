@@ -80,6 +80,8 @@ MESSAGE_EMBEDDINGS_ENABLED=0
 EMBEDDING_MODEL=text-embedding-3-small
 # 记忆块按会话冻结的秒数；保 prompt 前缀稳定、提高缓存命中。0 表示每轮重算
 MEMORY_SNAPSHOT_SECONDS=1800
+# 技能索引同样按会话冻结，避免中途增删技能导致 prompt 缓存失效
+SKILL_SNAPSHOT_SECONDS=1800
 
 # 每用户并发 turn、后台 job 并发与存储配额；0 表示不限
 MAX_CONCURRENT_TURNS_PER_USER=4

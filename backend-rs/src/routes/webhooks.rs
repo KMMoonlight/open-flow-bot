@@ -13,6 +13,7 @@ use crate::auth::Device;
 use crate::db::now_iso;
 use crate::error::{ApiError, ApiResult};
 use crate::services::audit;
+use crate::services::jobs;
 use crate::services::users;
 use crate::state::AppState;
 
@@ -25,6 +26,8 @@ struct WebhookRow {
     secret: String,
     prompt_template: String,
     conversation_id: Option<String>,
+    /// When set, triggers this scheduled job instead of creating a turn.
+    job_id: Option<String>,
     enabled: i64,
     signature_required: i64,
     created_at: String,
@@ -34,8 +37,10 @@ struct WebhookRow {
 pub struct WebhookCreate {
     pub bot_id: Option<String>,
     pub name: String,
+    #[serde(default)]
     pub prompt_template: String,
     pub conversation_id: Option<String>,
+    pub job_id: Option<String>,
     #[serde(default = "default_true")]
     pub enabled: bool,
     #[serde(default)]
@@ -46,6 +51,8 @@ pub struct WebhookCreate {
 pub struct WebhookUpdate {
     pub name: Option<String>,
     pub prompt_template: Option<String>,
+    /// Empty string clears the job binding.
+    pub job_id: Option<String>,
     pub enabled: Option<bool>,
     pub signature_required: Option<bool>,
 }
@@ -69,6 +76,7 @@ fn serialize(row: &WebhookRow) -> Value {
         "secret": row.secret,
         "prompt_template": row.prompt_template,
         "conversation_id": row.conversation_id,
+        "job_id": row.job_id,
         "enabled": row.enabled != 0,
         "signature_required": row.signature_required != 0,
         "created_at": row.created_at,
@@ -89,10 +97,23 @@ pub async fn create(
     device: Device,
     Json(body): Json<WebhookCreate>,
 ) -> ApiResult<(axum::http::StatusCode, Json<Value>)> {
-    if body.name.trim().is_empty() || body.prompt_template.trim().is_empty() {
+    let job_id = body
+        .job_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    if body.name.trim().is_empty() || (job_id.is_none() && body.prompt_template.trim().is_empty()) {
         return Err(ApiError::BadRequest(
-            "name and prompt_template are required".into(),
+            "name and prompt_template (or job_id) are required".into(),
         ));
+    }
+    if let Some(job_id) = job_id {
+        let job = jobs::get_job(&state.db, job_id)
+            .await
+            .map_err(|error| ApiError::Internal(error.to_string()))?;
+        if job.is_none_or(|job| job.user_id != device.user_id) {
+            return Err(ApiError::NotFound("job not found".into()));
+        }
     }
     let mut bot_id = body.bot_id.clone();
     if let Some(conversation_id) = &body.conversation_id {
@@ -122,7 +143,7 @@ pub async fn create(
     let id = uuid::Uuid::new_v4().simple().to_string();
     let secret = uuid::Uuid::new_v4().simple().to_string();
     sqlx::query(
-        "INSERT INTO webhooks(id, user_id, bot_id, name, secret, prompt_template, conversation_id, enabled, signature_required, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO webhooks(id, user_id, bot_id, name, secret, prompt_template, conversation_id, job_id, enabled, signature_required, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
     .bind(&device.user_id)
@@ -131,6 +152,7 @@ pub async fn create(
     .bind(&secret)
     .bind(body.prompt_template.trim())
     .bind(&body.conversation_id)
+    .bind(job_id)
     .bind(if body.enabled { 1 } else { 0 })
     .bind(if body.signature_required { 1 } else { 0 })
     .bind(now_iso())
@@ -169,20 +191,36 @@ pub async fn update(
     };
     let name = body.name.unwrap_or(row.name);
     let prompt = body.prompt_template.unwrap_or(row.prompt_template);
+    let job_id = match body.job_id {
+        Some(value) => {
+            let value = value.trim().to_string();
+            if value.is_empty() { None } else { Some(value) }
+        }
+        None => row.job_id,
+    };
     let enabled = body.enabled.unwrap_or(row.enabled != 0);
     let signature_required = body
         .signature_required
         .unwrap_or(row.signature_required != 0);
-    if name.trim().is_empty() || prompt.trim().is_empty() {
+    if name.trim().is_empty() || (job_id.is_none() && prompt.trim().is_empty()) {
         return Err(ApiError::BadRequest(
-            "name and prompt_template are required".into(),
+            "name and prompt_template (or job_id) are required".into(),
         ));
     }
+    if let Some(job_id) = job_id.as_deref() {
+        let job = jobs::get_job(&state.db, job_id)
+            .await
+            .map_err(|error| ApiError::Internal(error.to_string()))?;
+        if job.is_none_or(|job| job.user_id != device.user_id) {
+            return Err(ApiError::NotFound("job not found".into()));
+        }
+    }
     sqlx::query(
-        "UPDATE webhooks SET name = ?, prompt_template = ?, enabled = ?, signature_required = ? WHERE id = ?",
+        "UPDATE webhooks SET name = ?, prompt_template = ?, job_id = ?, enabled = ?, signature_required = ? WHERE id = ?",
     )
         .bind(name.trim())
         .bind(prompt.trim())
+        .bind(&job_id)
         .bind(if enabled { 1 } else { 0 })
         .bind(if signature_required { 1 } else { 0 })
         .bind(&webhook_id)
@@ -442,6 +480,83 @@ pub async fn trigger(
             }
         }
     };
+    if let Some(job_id) = row.job_id.as_deref() {
+        let run = match state.scheduler.run_job(job_id, "webhook").await {
+            Ok(Some(run)) => run,
+            Ok(None) => {
+                record_delivery(
+                    &state,
+                    &row.id,
+                    &row.user_id,
+                    "rejected",
+                    None,
+                    None,
+                    Some("job is disabled or already running"),
+                )
+                .await;
+                return Err(ApiError::Conflict(
+                    "job is disabled or already running".into(),
+                ));
+            }
+            Err(error) => {
+                record_delivery(
+                    &state,
+                    &row.id,
+                    &row.user_id,
+                    "failed",
+                    None,
+                    None,
+                    Some(&error.to_string()),
+                )
+                .await;
+                return Err(ApiError::Internal(error.to_string()));
+            }
+        };
+        let turn_id = run
+            .get("turn_id")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let conversation_id: Option<String> = match turn_id.as_deref() {
+            Some(turn_id) => {
+                sqlx::query_scalar("SELECT conversation_id FROM turns WHERE id = ?")
+                    .bind(turn_id)
+                    .fetch_optional(&state.db)
+                    .await?
+            }
+            None => None,
+        };
+        let _ = audit::record(
+            &state.db,
+            None,
+            "webhook.triggered",
+            Some(&row.id),
+            json!({
+                "job_id": job_id,
+                "run_id": run.get("id"),
+                "user_id": row.user_id,
+                "bot_id": row.bot_id,
+            }),
+        )
+        .await;
+        record_delivery(
+            &state,
+            &row.id,
+            &row.user_id,
+            "accepted",
+            turn_id.as_deref(),
+            conversation_id.as_deref(),
+            None,
+        )
+        .await;
+        return Ok(Json(json!({
+            "status": "accepted",
+            "job_id": job_id,
+            "run": run,
+            "turn_id": turn_id,
+            "conversation_id": conversation_id,
+        })));
+    }
+
     let text = payload
         .get("text")
         .and_then(Value::as_str)

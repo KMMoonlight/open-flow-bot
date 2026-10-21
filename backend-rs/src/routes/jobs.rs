@@ -22,7 +22,10 @@ pub struct JobCreate {
     pub bot_id: Option<String>,
     pub name: String,
     pub schedule: String,
+    #[serde(default)]
     pub prompt: String,
+    /// Run this shell command directly instead of starting an agent turn.
+    pub command: Option<String>,
     #[serde(default = "default_timezone")]
     pub timezone: String,
     pub conversation_id: Option<String>,
@@ -53,6 +56,8 @@ pub struct JobUpdate {
     pub name: Option<String>,
     pub schedule: Option<String>,
     pub prompt: Option<String>,
+    /// Empty string clears the command and restores agent mode.
+    pub command: Option<String>,
     pub timezone: Option<String>,
     pub conversation_id: Option<String>,
     pub skills: Option<Vec<String>>,
@@ -108,6 +113,7 @@ pub async fn create(
         &body.name,
         &body.schedule,
         &body.prompt,
+        body.command.as_deref(),
         &body.timezone,
         body.conversation_id.as_deref(),
         &body.skills,
@@ -177,6 +183,10 @@ pub async fn update(
             name: body.name,
             schedule: body.schedule,
             prompt: body.prompt,
+            command: body.command.map(|value| {
+                let value = value.trim().to_string();
+                if value.is_empty() { None } else { Some(value) }
+            }),
             timezone: body.timezone,
             conversation_id: body.conversation_id.map(Some),
             skills: body.skills,

@@ -185,6 +185,41 @@ async fn memory_prompt_snapshot_is_frozen_per_conversation() {
 }
 
 #[tokio::test]
+async fn skill_index_is_frozen_per_conversation() {
+    let (_dir, state, token) = setup().await;
+    let first = conversation(&state, &token).await;
+    assert_eq!(
+        ask_system_needle(&state, &token, &first, "skill-1", "alpha-skill").await,
+        "no"
+    );
+
+    let (status, _) = call(
+        &state,
+        &token,
+        "POST",
+        "/v1/skills",
+        Some(json!({
+            "name": "alpha-skill",
+            "description": "frozen skill",
+            "content": "# Alpha\n\nUse this skill carefully."
+        })),
+    )
+    .await;
+    assert!(status.is_success());
+
+    assert_eq!(
+        ask_system_needle(&state, &token, &first, "skill-2", "alpha-skill").await,
+        "no"
+    );
+
+    let second = conversation(&state, &token).await;
+    assert_eq!(
+        ask_system_needle(&state, &token, &second, "skill-3", "alpha-skill").await,
+        "yes"
+    );
+}
+
+#[tokio::test]
 async fn flags_injection_in_project_context() {
     let (_dir, state, token) = setup().await;
     let workspace = state.config.workspace_dir_for_user("default");

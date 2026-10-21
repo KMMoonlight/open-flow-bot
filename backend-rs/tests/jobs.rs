@@ -1,7 +1,10 @@
+use std::net::SocketAddr;
 use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use axum::routing::{get, post};
+use axum::{Json, Router};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -12,11 +15,40 @@ use personal_agent_backend::routes;
 use personal_agent_backend::services::pairing::create_pairing_code;
 use personal_agent_backend::state::{AppState, build_state};
 
+async fn mock_executor() -> SocketAddr {
+    async fn exec(Json(_body): Json<Value>) -> Json<Value> {
+        Json(json!({
+            "exit_code": 0,
+            "stdout": "cron-ok\n",
+            "stderr": "",
+            "timed_out": false,
+            "truncated": false
+        }))
+    }
+    async fn health() -> Json<Value> {
+        Json(json!({"status": "ok"}))
+    }
+    let app = Router::new()
+        .route("/exec", post(exec))
+        .route("/health", get(health));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    addr
+}
+
 async fn setup() -> (TempDir, AppState, String) {
+    setup_with_executor("http://127.0.0.1:9").await
+}
+
+async fn setup_with_executor(executor_url: &str) -> (TempDir, AppState, String) {
     let dir = TempDir::new().unwrap();
     let mut config = Config::build(dir.path().to_path_buf()).unwrap();
     config.turn_inline = true;
-    config.executor_url = "http://127.0.0.1:9".into();
+    config.executor_url = executor_url.into();
     let state = build_state(config).await.unwrap();
     let code = create_pairing_code(&state.db, 10).await.unwrap();
     let app = routes::app(state.clone());
@@ -169,6 +201,91 @@ async fn run_job_creates_conversation_and_turn() {
     let (_, fresh) = call(&state, &token, "GET", &format!("/v1/jobs/{job_id}"), None).await;
     assert_eq!(fresh["enabled"], false);
     assert!(fresh["next_run_at"].is_null());
+}
+
+#[tokio::test]
+async fn no_agent_job_runs_command_without_a_turn() {
+    let addr = mock_executor().await;
+    let (_dir, state, token) = setup_with_executor(&format!("http://{addr}")).await;
+    let (status, job) = call(
+        &state,
+        &token,
+        "POST",
+        "/v1/jobs",
+        Some(json!({
+            "name": "script only",
+            "schedule": "every 1h",
+            "command": "echo cron"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(job["command"], "echo cron");
+    let job_id = job["id"].as_str().unwrap();
+
+    let (status, run) = call(
+        &state,
+        &token,
+        "POST",
+        &format!("/v1/jobs/{job_id}/run"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(run["status"], "completed");
+    assert_eq!(run["run"]["status"], "completed");
+    assert!(run["run"]["turn_id"].is_null());
+    assert!(run["run"]["output"].as_str().unwrap().contains("cron-ok"));
+    let (_, conversations) = call(&state, &token, "GET", "/v1/conversations", None).await;
+    assert_eq!(conversations.as_array().unwrap().len(), 0);
+
+    // Empty command clears no_agent mode and requires a prompt again.
+    let (status, _) = call(
+        &state,
+        &token,
+        "PATCH",
+        &format!("/v1/jobs/{job_id}"),
+        Some(json!({"command": "", "prompt": "/echo back"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, fresh) = call(&state, &token, "GET", &format!("/v1/jobs/{job_id}"), None).await;
+    assert!(fresh["command"].is_null());
+}
+
+#[tokio::test]
+async fn no_agent_job_blocks_hardline_commands() {
+    let addr = mock_executor().await;
+    let (_dir, state, token) = setup_with_executor(&format!("http://{addr}")).await;
+    let (status, job) = call(
+        &state,
+        &token,
+        "POST",
+        "/v1/jobs",
+        Some(json!({
+            "name": "unsafe",
+            "schedule": "every 1h",
+            "command": "rm -rf /"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, run) = call(
+        &state,
+        &token,
+        "POST",
+        &format!("/v1/jobs/{}/run", job["id"].as_str().unwrap()),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(run["run"]["status"], "failed");
+    assert!(
+        run["run"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("hardline policy")
+    );
 }
 
 #[tokio::test]

@@ -25,6 +25,9 @@ pub struct JobRow {
     pub kind: String,
     pub timezone: String,
     pub prompt: String,
+    /// When set, the scheduler executes this shell command directly instead of
+    /// starting an agent turn (`no_agent` cron mode).
+    pub command: Option<String>,
     pub conversation_id: Option<String>,
     pub skills_json: String,
     pub enabled: i64,
@@ -49,6 +52,7 @@ pub fn serialize_job(row: &JobRow) -> Value {
         "kind": row.kind,
         "timezone": row.timezone,
         "prompt": row.prompt,
+        "command": row.command,
         "conversation_id": row.conversation_id,
         "skills": skills,
         "enabled": row.enabled != 0,
@@ -70,6 +74,7 @@ pub async fn create_job(
     name: &str,
     schedule: &str,
     prompt: &str,
+    command: Option<&str>,
     timezone: &str,
     conversation_id: Option<&str>,
     skills: &[String],
@@ -79,11 +84,21 @@ pub async fn create_job(
 ) -> Result<JobRow, JobError> {
     let name = name.trim();
     let prompt = prompt.trim();
+    let command = command.map(str::trim).filter(|value| !value.is_empty());
     if name.is_empty() || name.chars().count() > 100 {
         return Err(ScheduleError::Invalid("name must be 1-100 characters".into()).into());
     }
-    if prompt.is_empty() || prompt.chars().count() > 20_000 {
+    if command.is_none() && (prompt.is_empty() || prompt.chars().count() > 20_000) {
         return Err(ScheduleError::Invalid("prompt must be 1-20000 characters".into()).into());
+    }
+    if command.is_some_and(|value| value.chars().count() > 20_000) {
+        return Err(ScheduleError::Invalid("command must be 1-20000 characters".into()).into());
+    }
+    if command.is_some() && !skills.is_empty() {
+        return Err(ScheduleError::Invalid(
+            "skills cannot be attached to a no_agent command".into(),
+        )
+        .into());
     }
     let parsed = parse_schedule(schedule, timezone)?;
     let next = next_run(&parsed, timezone, Utc::now())?;
@@ -93,7 +108,7 @@ pub async fn create_job(
     let id = uuid::Uuid::new_v4().simple().to_string();
     let created = now_iso();
     sqlx::query(
-        "INSERT INTO jobs(id, user_id, bot_id, name, schedule, kind, timezone, prompt, conversation_id, skills_json, enabled, max_retries, retry_backoff_seconds, next_run_at, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO jobs(id, user_id, bot_id, name, schedule, kind, timezone, prompt, command, conversation_id, skills_json, enabled, max_retries, retry_backoff_seconds, next_run_at, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
     .bind(user_id)
@@ -103,6 +118,7 @@ pub async fn create_job(
     .bind(parsed.kind.as_str())
     .bind(timezone.trim())
     .bind(prompt)
+    .bind(command)
     .bind(conversation_id)
     .bind(serde_json::to_string(skills).unwrap_or_else(|_| "[]".into()))
     .bind(if enabled { 1 } else { 0 })
@@ -146,6 +162,9 @@ pub struct JobChanges {
     pub name: Option<String>,
     pub schedule: Option<String>,
     pub prompt: Option<String>,
+    /// `Some(None)` clears the command and turns the job back into an agent
+    /// job; `Some(Some(command))` switches it to `no_agent` mode.
+    pub command: Option<Option<String>>,
     pub timezone: Option<String>,
     pub conversation_id: Option<Option<String>>,
     pub skills: Option<Vec<String>>,
@@ -167,6 +186,18 @@ pub async fn update_job(
     let name = changes.name.unwrap_or(row.name);
     let schedule = changes.schedule.unwrap_or(row.schedule);
     let prompt = changes.prompt.unwrap_or(row.prompt);
+    let command = match changes.command {
+        Some(Some(value)) => {
+            let value = value.trim();
+            if value.is_empty() {
+                None
+            } else {
+                Some(value.to_string())
+            }
+        }
+        Some(None) => None,
+        None => row.command,
+    };
     let timezone = changes.timezone.unwrap_or(row.timezone);
     let enabled = changes.enabled.unwrap_or(row.enabled != 0);
     let max_retries = changes.max_retries.unwrap_or(row.max_retries).clamp(0, 10);
@@ -182,8 +213,20 @@ pub async fn update_job(
     if name.trim().is_empty() || name.chars().count() > 100 {
         return Err(ScheduleError::Invalid("name must be 1-100 characters".into()).into());
     }
-    if prompt.trim().is_empty() || prompt.chars().count() > 20_000 {
+    if command.is_none() && (prompt.trim().is_empty() || prompt.chars().count() > 20_000) {
         return Err(ScheduleError::Invalid("prompt must be 1-20000 characters".into()).into());
+    }
+    if command
+        .as_deref()
+        .is_some_and(|value| value.chars().count() > 20_000)
+    {
+        return Err(ScheduleError::Invalid("command must be 1-20000 characters".into()).into());
+    }
+    if command.is_some() && !skills.is_empty() {
+        return Err(ScheduleError::Invalid(
+            "skills cannot be attached to a no_agent command".into(),
+        )
+        .into());
     }
     let parsed = parse_schedule(&schedule, &timezone)?;
     let next_at: Option<DateTime<Utc>> = if enabled {
@@ -207,13 +250,14 @@ pub async fn update_job(
     };
 
     sqlx::query(
-        "UPDATE jobs SET name = ?, schedule = ?, kind = ?, timezone = ?, prompt = ?, conversation_id = ?, skills_json = ?, enabled = ?, max_retries = ?, retry_backoff_seconds = ?, next_run_at = ?, updated_at = ? WHERE id = ?",
+        "UPDATE jobs SET name = ?, schedule = ?, kind = ?, timezone = ?, prompt = ?, command = ?, conversation_id = ?, skills_json = ?, enabled = ?, max_retries = ?, retry_backoff_seconds = ?, next_run_at = ?, updated_at = ? WHERE id = ?",
     )
     .bind(name.trim())
     .bind(schedule.trim())
     .bind(parsed.kind.as_str())
     .bind(timezone.trim())
     .bind(prompt.trim())
+    .bind(command)
     .bind(conversation_id)
     .bind(serde_json::to_string(&skills).unwrap_or_else(|_| "[]".into()))
     .bind(if enabled { 1 } else { 0 })

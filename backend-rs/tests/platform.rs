@@ -137,6 +137,63 @@ async fn webhook_triggers_turn() {
 }
 
 #[tokio::test]
+async fn webhook_triggers_a_scheduled_job() {
+    let (_dir, state, token) = setup().await;
+    let (status, job) = call(
+        &state,
+        Some(&token),
+        "POST",
+        "/v1/jobs",
+        Some(json!({
+            "name": "hooked",
+            "schedule": "every 1h",
+            "prompt": "/echo job-hook-ok"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let job_id = job["id"].as_str().unwrap();
+
+    let (status, hook) = call(
+        &state,
+        Some(&token),
+        "POST",
+        "/v1/webhooks",
+        Some(json!({"name": "job-hook", "job_id": job_id})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(hook["job_id"], job_id);
+    let secret = hook["secret"].as_str().unwrap();
+
+    let (status, result) = call(
+        &state,
+        None,
+        "POST",
+        &format!("/v1/hooks/{secret}"),
+        Some(json!({"text": "go"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(result["status"], "accepted");
+    assert_eq!(result["job_id"], job_id);
+    assert_eq!(result["run"]["status"], "completed");
+    let conversation_id = result["conversation_id"].as_str().unwrap();
+    let messages: Vec<(String, String)> = sqlx::query_as(
+        "SELECT role, content FROM messages WHERE conversation_id = ? ORDER BY seq ASC",
+    )
+    .bind(conversation_id)
+    .fetch_all(&state.db)
+    .await
+    .unwrap();
+    assert!(
+        messages
+            .iter()
+            .any(|(role, content)| role == "assistant" && content == "job-hook-ok")
+    );
+}
+
+#[tokio::test]
 async fn metrics_and_heartbeat() {
     let (_dir, state, token) = setup().await;
     let (status, metrics) = call(&state, Some(&token), "GET", "/v1/metrics", None).await;

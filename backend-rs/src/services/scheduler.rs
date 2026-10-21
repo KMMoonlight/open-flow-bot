@@ -260,7 +260,7 @@ impl Scheduler {
                     "UPDATE job_runs SET status = ?, turn_id = ?, finished_at = ?, output = ? WHERE id = ?",
                 )
                 .bind(&status)
-                .bind(&turn_id)
+                .bind(turn_id.as_deref())
                 .bind(now_iso())
                 .bind(output.chars().take(20_000).collect::<String>())
                 .bind(&run_id)
@@ -356,7 +356,53 @@ impl Scheduler {
         job: &JobRow,
         run_id: &str,
         started: &str,
-    ) -> anyhow::Result<(String, String, String)> {
+    ) -> anyhow::Result<(String, String, Option<String>)> {
+        if let Some(command) = job
+            .command
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            // no_agent mode: the command runs directly, so there is no turn
+            // to approve. Still enforce the non-bypassable hardline policy.
+            if let Some(reason) = crate::agent::policy::hardline_violation(
+                "shell",
+                &serde_json::json!({"command": command}),
+            ) {
+                anyhow::bail!("blocked by hardline policy: {reason}");
+            }
+            let value = ExecutorClient::new(&self.config)
+                .exec(&job.user_id, command, None, 300)
+                .await
+                .map_err(|error| anyhow::anyhow!(error))?;
+            let stdout = value
+                .get("stdout")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let stderr = value
+                .get("stderr")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let exit_code = value
+                .get("exit_code")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(0);
+            let timed_out = value
+                .get("timed_out")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            let output = if stderr.trim().is_empty() {
+                stdout.to_string()
+            } else {
+                format!("{stdout}\n{stderr}")
+            };
+            let status = if exit_code == 0 && !timed_out {
+                "completed"
+            } else {
+                "failed"
+            };
+            return Ok((status.to_string(), output, None));
+        }
         let conversation_id = self.conversation_for(job).await?;
         let skills: Vec<String> = serde_json::from_str(&job.skills_json).unwrap_or_default();
         let store = SkillStore::new(self.config.skills_dir_for_user(&job.user_id));
@@ -419,7 +465,7 @@ impl Scheduler {
         .bind(&conversation_id)
         .fetch_optional(&self.db)
         .await?;
-        Ok((final_turn.status, output.unwrap_or_default(), turn_id))
+        Ok((final_turn.status, output.unwrap_or_default(), Some(turn_id)))
     }
 
     async fn conversation_for(&self, job: &JobRow) -> anyhow::Result<String> {

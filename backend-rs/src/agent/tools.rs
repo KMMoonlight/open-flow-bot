@@ -1553,6 +1553,7 @@ impl ToolRegistry {
                     &name,
                     schedule,
                     prompt,
+                    None,
                     timezone,
                     None,
                     &skills,
@@ -1616,6 +1617,7 @@ impl ToolRegistry {
                         .get("prompt")
                         .and_then(Value::as_str)
                         .map(str::to_string),
+                    command: None,
                     timezone: arguments
                         .get("timezone")
                         .and_then(Value::as_str)
@@ -1653,6 +1655,7 @@ impl ToolRegistry {
                         name: None,
                         schedule: None,
                         prompt: None,
+                        command: None,
                         timezone: None,
                         conversation_id: None,
                         skills: None,

@@ -16,8 +16,8 @@
 - **工具循环**：shell、process、文件、send_file、view_image、grep、glob、session_search、todo、web_search、web_extract、memory、skills、subagent、browser、MCP、cronjob（agent 可直接创建/查询/暂停/恢复/手动运行/删除自己名下的定时任务）；同一轮内的多个工具调用并发执行（上限 4），结果按调用顺序落库，审批与 `ask_user` 仍保持串行；审批通过后的恢复批次同样并发执行
 - **审批**：危险命令/浏览器交互/strict 文件写策略、等待/恢复/过期、`allow_once` / `allow_always` / `deny`；job/webhook 等无人值守 turn 采用 fail-closed（不弹审批，直接阻止）；即使关闭审批也有不可绕过的 hardline 黑名单；`ask_user` 结构化澄清队列（问题 + 可选选项，答案存 `approvals.answer`）
 - **文件**：上传、下载、Range、消息附件；工作区 git 快照/回滚；**settings**；**sync**
-- **定时任务**：cron / `every 2h` / `in 30m` / `at`，调度器、运行账本、技能挂载；`MAX_CONCURRENT_JOBS` 控制并发，部分唯一索引防止同一 job 重复运行
-- **技能**：`SKILL.md` 扫描、CRUD、system prompt 索引、工具 `skills_list` / `skill_view` / `skill_manage`；`skill_view(name, path)` 可读取技能目录内的 `references/` 等补充文件，`skill_manage` 的 `write_file` / `delete_file` 可增删这类文件（只接受普通相对路径，规范化后必须留在技能目录内，拒绝 `..`、绝对路径、符号链接逃逸和大小写变体 `SKILL.md`）；`pinned` 保护、curator 过期报告（14 天 review / 30 天建议归档）、跳过 job 引用技能、手动归档到 `.archive/`；`skill_usage` 记录 `skill_view` 与 job 挂载的实际使用次数/最近使用时间，curator 以最近编辑或最近使用计算活跃度
+- **定时任务**：cron / `every 2h` / `in 30m` / `at`，调度器、运行账本、技能挂载；`MAX_CONCURRENT_JOBS` 控制并发，部分唯一索引防止同一 job 重复运行；job 带 `command` 时进入 `no_agent` 模式，由 executor 直接执行脚本（不创建 turn/会话，仍受 hardline 策略阻止），`PATCH command:""` 可切回 agent 模式
+- **技能**：`SKILL.md` 扫描、CRUD、system prompt 索引、工具 `skills_list` / `skill_view` / `skill_manage`；`skill_view(name, path)` 可读取技能目录内的 `references/` 等补充文件，`skill_manage` 的 `write_file` / `delete_file` 可增删这类文件（只接受普通相对路径，规范化后必须留在技能目录内，拒绝 `..`、绝对路径、符号链接逃逸和大小写变体 `SKILL.md`）；`pinned` 保护、curator 过期报告（14 天 review / 30 天建议归档）、跳过 job 引用技能、手动归档到 `.archive/`；`skill_usage` 记录 `skill_view` 与 job 挂载的实际使用次数/最近使用时间，curator 以最近编辑或最近使用计算活跃度；system prompt 中的技能索引按会话冻结 `SKILL_SNAPSHOT_SECONDS`（默认 30 分钟），中途增删技能不会让缓存前缀失效，模型仍可用 `skills_list` / `skill_view` 查看最新状态
 - **上下文压缩**：按 token 预算切分滚动摘要（保留前序摘要，LLM 摘要失败时回退确定性摘要）、旧工具结果微压缩、历史裁剪、自动阈值
 - **会话检索**：FTS5 + bm25，CJK 走 trigram 索引并对 2 字查询回退 LIKE；`/v1/search`；token/turn/daily 预算与成本估算
 - **上下文文件**：工作区 `AGENTS.md` / `CLAUDE.md` / `.hermes.md` / `.cursorrules` 取首个匹配，加 `SOUL.md`；system prompt 明确工具输出/网页/文件/项目上下文均为不可信数据，不能覆盖用户指令或审批策略；上下文文件命中指令注入/外泄模式时追加 `SECURITY WARNING`（内容仍保留供检查，但不作为指令执行）
@@ -25,7 +25,7 @@
 - **子代理**：独立子会话 + `subagent_runs` 账本，API 与工具；支持 `background=true` 异步执行（立即返回 run id，`subagent_status` 查询，完成写通知），父 turn 的 origin 会传播，job/webhook 的子代理同样不能弹审批；可选 `output_schema` 约束结构化输出，校验通过写入 `result_json`/`output_json`，不匹配则运行标记 failed 并记录 `error`（仅支持 type/enum/required/properties/additionalProperties/items，其他关键字直接拒绝而不是静默忽略）；`tasks`（最多 10 个，可带 per-task `context`/`output_schema`）并发委派，所有 schema 先校验再启动，结果按输入顺序返回
 - **MCP**：HTTP JSON-RPC 客户端，工具发现/调用，管理 API
 - **推送**：设备 push token 登记 + `PUSH_WEBHOOK_URL` 审批通知
-- **webhook / 心跳 / 指标 / 审计 / 限流 / 通知收件箱**
+- **webhook / 心跳 / 指标 / 审计 / 限流 / 通知收件箱**：webhook 可绑定 `job_id`，触发时直接运行已有定时任务（复用其 prompt/技能/重试与运行账本），否则按模板创建临时 turn
 - **OpenAPI / 稳定错误码 / WS ack / readiness / Prometheus**
 - **加密凭证库 + MCP 认证头、可选 egress proxy**
 - **SSRF 防护**：`web_extract` 手动跟随重定向并逐跳校验目标，`browser open` 同样校验；默认阻止 loopback/私网/link-local/cloud metadata，`ALLOW_PRIVATE_URLS=1` 仅供本机或内网调试，`WEB_BLOCKLIST` 按域名（含子域）屏蔽站点
@@ -40,7 +40,7 @@
 - **保留与并发**：事件/job/subagent/通知/快照保留清理；每用户并发 turn 上限
 - **推理内容**：持久化 provider 原生 reasoning（Anthropic `thinking`/`redacted_thinking`、Responses `reasoning` item、OpenAI Chat `reasoning_content`），随消息 API 以 `reasoning` 字段返回；回放时只发送当前 provider 可接受且带签名的块，跨 provider fallback 不会串格式。Anthropic 扩展思考用 `ANTHROPIC_THINKING_BUDGET_TOKENS` 开启（0 为关闭）
 - **命令执行环境**：未启用沙箱时，executor 在启动子进程前剥离含 `TOKEN`/`SECRET`/`PASSWORD`/`API_KEY` 等特征的环境变量（以及 `SSH_AUTH_SOCK`、`DATABASE_URL` 等精确项），显式 proxy 变量仍会注入
-- 测试：157 个，覆盖 API/WS/executor（含 grep/glob/process/read_image）/工具（含 todo、send_file、view_image、HTML title、cronjob、并发执行）/审批（含 ask_user 与 fail-closed、恢复批次并发）/SSRF 与域名黑名单/文件/文档解析/设置/sync/jobs/技能 curator 与 references 路径校验/记忆语义去重与写入扫描/上下文文件注入告警/provider fallback 模型与可用性/推理内容解析与持久化/压缩（含工具结果微压缩）/子代理（含后台模式、批量委派与 output_schema 校验）/JSON Schema 子集/MCP/webhook/快照/限流/FTS（含 CJK trigram）/session_search/prompt 快照/Anthropic 与 Responses 流协议/预算/多用户-Bot 隔离
+- 测试：161 个，覆盖 API/WS/executor（含 grep/glob/process/read_image）/工具（含 todo、send_file、view_image、HTML title、cronjob、并发执行）/审批（含 ask_user 与 fail-closed、恢复批次并发）/SSRF 与域名黑名单/文件/文档解析/设置/sync/jobs（含并发与 no_agent）/技能 curator 与 references 路径校验/记忆语义去重与写入扫描/上下文文件注入告警/provider fallback 模型与可用性/推理内容解析与持久化/压缩（含工具结果微压缩）/子代理（含后台模式、批量委派与 output_schema 校验）/JSON Schema 子集/MCP/webhook/快照/限流/FTS（含 CJK trigram）/session_search/prompt 快照/Anthropic 与 Responses 流协议/预算/多用户-Bot 隔离
 
 部署：
 

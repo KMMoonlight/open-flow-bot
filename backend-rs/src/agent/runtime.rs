@@ -129,6 +129,21 @@ struct MemorySnapshot {
     created: Instant,
 }
 
+/// Expired entries are cheap to keep until the map grows; above the cap drop
+/// anything past its TTL and then evict one more entry to bound memory.
+fn prune_snapshots(snapshots: &mut HashMap<String, MemorySnapshot>, ttl: u64) {
+    if snapshots.len() < 1_000 {
+        return;
+    }
+    snapshots
+        .retain(|_, snapshot| snapshot.created.elapsed() < std::time::Duration::from_secs(ttl));
+    if snapshots.len() >= 1_000 {
+        if let Some(key) = snapshots.keys().next().cloned() {
+            snapshots.remove(&key);
+        }
+    }
+}
+
 pub async fn active_user_turn_count(db: &SqlitePool, user_id: &str) -> Result<i64> {
     Ok(sqlx::query_scalar(
         "SELECT COUNT(*) FROM turns WHERE user_id = ? AND status IN ('queued', 'running', 'waiting_approval')",
@@ -155,6 +170,7 @@ pub struct AgentRuntime {
     pub otel: OtelExporter,
     pub registry: Arc<ToolRegistry>,
     memory_snapshots: tokio::sync::Mutex<HashMap<String, MemorySnapshot>>,
+    skill_snapshots: tokio::sync::Mutex<HashMap<String, MemorySnapshot>>,
 }
 
 impl AgentRuntime {
@@ -174,6 +190,7 @@ impl AgentRuntime {
             otel,
             registry,
             memory_snapshots: tokio::sync::Mutex::new(HashMap::new()),
+            skill_snapshots: tokio::sync::Mutex::new(HashMap::new()),
         })
     }
 
@@ -1449,8 +1466,7 @@ impl AgentRuntime {
             .cloned()
             .unwrap_or_else(|| "You are a personal agent running on the user's server.".into());
         let memory = self.memory_for_prompt(turn, memory_vector).await?;
-        let skill_index =
-            SkillStore::new(self.config.skills_dir_for_user(&turn.user_id)).index_text();
+        let skill_index = self.skill_index_for_prompt(turn).await;
         let bot = users::get_bot(&self.db, &turn.bot_id).await?;
         let identity = bot
             .as_ref()
@@ -1552,16 +1568,7 @@ impl AgentRuntime {
         let memory = self.build_memory(turn, memory_vector).await?;
         if ttl > 0 {
             let mut snapshots = self.memory_snapshots.lock().await;
-            if snapshots.len() >= 1_000 {
-                snapshots.retain(|_, snapshot| {
-                    snapshot.created.elapsed() < std::time::Duration::from_secs(ttl)
-                });
-                if snapshots.len() >= 1_000 {
-                    if let Some(key) = snapshots.keys().next().cloned() {
-                        snapshots.remove(&key);
-                    }
-                }
-            }
+            prune_snapshots(&mut snapshots, ttl);
             snapshots.insert(
                 turn.conversation_id.clone(),
                 MemorySnapshot {
@@ -1571,6 +1578,34 @@ impl AgentRuntime {
             );
         }
         Ok(memory)
+    }
+
+    /// The skill index is part of the cached prompt prefix. Freeze it per
+    /// conversation (like memory) so `skill_manage` writes do not invalidate
+    /// the provider cache; the agent can still call `skills_list` for changes.
+    async fn skill_index_for_prompt(&self, turn: &TurnRow) -> String {
+        let ttl = self.config.skill_snapshot_seconds;
+        if ttl > 0 {
+            let snapshots = self.skill_snapshots.lock().await;
+            if let Some(snapshot) = snapshots.get(&turn.conversation_id) {
+                if snapshot.created.elapsed() < std::time::Duration::from_secs(ttl) {
+                    return snapshot.content.clone();
+                }
+            }
+        }
+        let index = SkillStore::new(self.config.skills_dir_for_user(&turn.user_id)).index_text();
+        if ttl > 0 {
+            let mut snapshots = self.skill_snapshots.lock().await;
+            prune_snapshots(&mut snapshots, ttl);
+            snapshots.insert(
+                turn.conversation_id.clone(),
+                MemorySnapshot {
+                    content: index.clone(),
+                    created: Instant::now(),
+                },
+            );
+        }
+        index
     }
 
     async fn build_memory(&self, turn: &TurnRow, memory_vector: Option<&[f32]>) -> Result<String> {
