@@ -14,8 +14,31 @@ services:
       - caddy_data_rs:/data
       - caddy_config_rs:/config
     depends_on:
+      admin:
+        condition: service_healthy
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  admin:
+    build:
+      context: ./admin
+    restart: unless-stopped
+    expose:
+      - "80"
+    depends_on:
       api:
         condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
     logging:
       driver: json-file
       options:

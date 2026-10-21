@@ -74,13 +74,24 @@ pub async fn get_bot(db: &SqlitePool, id: &str) -> Result<Option<BotRow>, sqlx::
         .await
 }
 
-pub async fn list_bots(db: &SqlitePool, user_id: &str) -> Result<Vec<BotRow>, sqlx::Error> {
-    sqlx::query_as(
-        "SELECT * FROM bots WHERE user_id = ? AND archived_at IS NULL ORDER BY created_at ASC",
-    )
-    .bind(user_id)
-    .fetch_all(db)
-    .await
+pub async fn list_bots(
+    db: &SqlitePool,
+    user_id: &str,
+    include_archived: bool,
+) -> Result<Vec<BotRow>, sqlx::Error> {
+    if include_archived {
+        sqlx::query_as("SELECT * FROM bots WHERE user_id = ? ORDER BY created_at ASC")
+            .bind(user_id)
+            .fetch_all(db)
+            .await
+    } else {
+        sqlx::query_as(
+            "SELECT * FROM bots WHERE user_id = ? AND archived_at IS NULL ORDER BY created_at ASC",
+        )
+        .bind(user_id)
+        .fetch_all(db)
+        .await
+    }
 }
 
 pub async fn bot_for_user(

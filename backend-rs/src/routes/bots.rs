@@ -1,5 +1,5 @@
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -8,6 +8,12 @@ use crate::error::{ApiError, ApiResult};
 use crate::services::audit;
 use crate::services::users::{self, BotChanges};
 use crate::state::AppState;
+
+#[derive(Deserialize, Default)]
+pub struct BotListQuery {
+    #[serde(default)]
+    pub include_archived: bool,
+}
 
 #[derive(Deserialize)]
 pub struct BotCreate {
@@ -62,8 +68,12 @@ fn validate_name(name: &str) -> Result<(), ApiError> {
     Ok(())
 }
 
-pub async fn list(State(state): State<AppState>, device: Device) -> ApiResult<Json<Value>> {
-    let rows = users::list_bots(&state.db, &device.user_id).await?;
+pub async fn list(
+    State(state): State<AppState>,
+    Query(query): Query<BotListQuery>,
+    device: Device,
+) -> ApiResult<Json<Value>> {
+    let rows = users::list_bots(&state.db, &device.user_id, query.include_archived).await?;
     Ok(Json(Value::Array(rows.iter().map(serialize).collect())))
 }
 
@@ -391,7 +401,7 @@ pub async fn archive(
     Path(bot_id): Path<String>,
     device: Device,
 ) -> ApiResult<axum::http::StatusCode> {
-    let bots = users::list_bots(&state.db, &device.user_id).await?;
+    let bots = users::list_bots(&state.db, &device.user_id, false).await?;
     if !bots.iter().any(|bot| bot.id == bot_id) {
         return Err(ApiError::NotFound("bot not found".into()));
     }

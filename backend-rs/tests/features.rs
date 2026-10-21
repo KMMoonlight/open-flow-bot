@@ -197,6 +197,69 @@ async fn bot_settings_and_tool_allowlist_roundtrip() {
 }
 
 #[tokio::test]
+async fn bot_list_can_include_archived_bots() {
+    let (_dir, state, token) = setup().await;
+    let (status, bot) = call(
+        &state,
+        &token,
+        "POST",
+        "/v1/bots",
+        Some(json!({"name": "Temporary"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let bot_id = bot["id"].as_str().unwrap();
+
+    let (status, _) = call(
+        &state,
+        &token,
+        "DELETE",
+        &format!("/v1/bots/{bot_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let (status, active) = call(&state, &token, "GET", "/v1/bots", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        !active
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|bot| bot["id"] == bot_id)
+    );
+
+    let (status, all) = call(
+        &state,
+        &token,
+        "GET",
+        "/v1/bots?include_archived=true",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let archived = all
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|bot| bot["id"] == bot_id)
+        .expect("archived bot is listed");
+    assert!(archived["archived_at"].is_string());
+
+    let (status, restored) = call(
+        &state,
+        &token,
+        "POST",
+        &format!("/v1/bots/{bot_id}/restore"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{restored}");
+    assert!(restored["archived_at"].is_null());
+}
+
+#[tokio::test]
 async fn uploaded_documents_are_extracted_and_readable() {
     let (_dir, state, token) = setup().await;
     let (status, file) = upload(

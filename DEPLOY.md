@@ -149,7 +149,9 @@ docker compose up -d --build
 docker compose ps
 ```
 
-预期四个服务都是 `running`，`api`、`executor` 和 `browser` 显示 `healthy`。
+预期 `caddy`、`admin`、`api`、`executor`、`browser`、`searxng` 都是 `running`，其中 `admin`、`api`、`executor` 和 `browser` 显示 `healthy`。
+
+Web 控制台和 API 同源：`caddy → admin:80 → api:8080`。浏览器打开 `https://agent.example.com/` 即可；本地测试用 `http://localhost/`。
 
 健康检查：
 
@@ -172,7 +174,11 @@ docker compose exec api admin user create Alice alice@example.com
 docker compose exec api admin pair --user <USER_ID>
 ```
 
-记下 6 位配对码，10 分钟内有效。客户端调用：
+记下 6 位配对码，10 分钟内有效。
+
+Web 控制台：打开 `https://agent.example.com/`，在登录页选择“配对码”并输入它。控制台会自动完成 `/v1/pair` 并把返回的 token 存进浏览器 `localStorage`；也可以在“设备 Token”标签直接粘贴已配对设备的 token。
+
+原生客户端/curl：
 
 ```bash
 curl -sS -X POST https://agent.example.com/v1/pair \
@@ -390,6 +396,24 @@ ADMIN_DELETE_CONFIRM=1 docker compose exec api admin user delete <user_id>
 - 确认 `.env` 里的 `BROWSER_TOKEN` 在 executor 和 browser 两边一致。
 - 首次启动需要拉 Playwright 镜像，体积较大；`docker compose ps` 在健康检查通过前会显示 `starting`。
 
+**控制台空白 / 刷新子路由 404**
+
+- `docker compose logs admin` 看 nginx 是否启动。
+- 确认镜像里有 `dist/index.html`：`docker compose exec admin wget -qO- http://127.0.0.1/ | head`。
+- SPA 路由依赖 nginx 的 `try_files ... /index.html`；如果自定义了 nginx 配置，不要删掉这条回退。
+
+**控制台能打开但接口 502**
+
+- nginx 的 `/v1/` 反代目标是 `api:8080`；确认 `api` 健康、和 `admin` 在同一个 compose 网络。
+- `docker compose exec admin wget -qO- http://api:8080/v1/setup/status`。
+- 如果通过其它反向代理再套一层，需要放行 SSE（关闭缓冲）和 WebSocket upgrade。
+
+**控制台一直回到登录页**
+
+- 设备 token 已被撤销/轮换，或浏览器清除了 `localStorage`。
+- 重新 `admin pair`，或在设备页用新 token 登录。
+- 检查浏览器控制台是否有 401；控制台收到 401 会主动清除 token。
+
 **配对码无效**
 
 - 过期（10 分钟）或已使用；重新 `pair`。
@@ -397,7 +421,8 @@ ADMIN_DELETE_CONFIRM=1 docker compose exec api admin user delete <user_id>
 
 ## 12. 安全清单
 
-- 公网只开 80/443；不要映射 8080/8090/8091。
+- 公网只开 80/443；不要映射 8080/8090/8091，也不要给 `admin` 加端口映射。
+- Web 控制台没有独立的账号体系，持有设备 token 即拥有该用户的全部权限；公网部署时建议在 Caddy 或上游再加 VPN、Tailscale、Basic Auth 或 IP allowlist。
 - `EXECUTOR_TOKEN` 和 `BROWSER_TOKEN` 必须换成两个不同的随机值。
 - 定期查看 `GET /v1/audit`，确认没有异常配对、设备撤销和工具执行。
 - `SECRETS_KEY` 只放在服务器环境里，不要交给客户端；轮换密钥前需要先重新写入所有凭证。

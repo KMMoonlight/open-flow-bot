@@ -1,5 +1,6 @@
 use std::path::{Component, Path, PathBuf};
 
+use chrono::{DateTime, Utc};
 use serde::Serialize;
 use sqlx::SqlitePool;
 
@@ -312,9 +313,7 @@ fn read_skill(directory: &Path) -> Option<SkillMeta> {
     }
     let updated_at = std::fs::metadata(&path)
         .and_then(|meta| meta.modified())
-        .ok()
-        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|duration| duration.as_secs().to_string())
+        .map(|time| DateTime::<Utc>::from(time).to_rfc3339())
         .unwrap_or_default();
     Some(SkillMeta {
         name,

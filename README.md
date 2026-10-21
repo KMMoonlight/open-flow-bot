@@ -4,16 +4,20 @@
 >
 一个自托管的多用户 personal agent 后端。每个用户可以拥有多个 Bot：Bot 有独立身份、人格、会话和记忆，但共享该用户的 workspace、文件、技能和 MCP 配置。
 
-前端（Flutter）还没开始；这份后端的协议就是给后续 iOS/Android/macOS/Windows/Linux 客户端用的。
+仓库自带一个 React + Tailwind 的 Web 管理控制台（[admin](admin/README.md)），用于日常管理 Bot、会话、Job、记忆、审批、设备与设置。原生客户端（Flutter）仍待开发；这份后端的协议就是给后续 iOS/Android/macOS/Windows/Linux 客户端用的。
 
 ## 架构
 
 ```
-Flutter app (待开发)
-      │ HTTPS / WSS
-   ┌──▼───┐
-   │caddy │  TLS、反向代理
-   └──┬───┘
+Web console (React)            Flutter app (待开发)
+      │ HTTPS                     │ HTTPS / WSS
+   ┌──▼────────────────────────────▼──┐
+   │ caddy                           │  TLS、反向代理
+   └──┬───────────────────────────────┘
+   ┌──▼─────────────┐
+   │ admin (nginx)  │  静态 SPA；/v1 同源反代
+   └──┬─────────────┘
+      │ 内网 HTTP
    ┌──▼─────────────┐
    │ api            │  状态、模型、审批、事件、文件
    │ Axum/SQLite    │  不执行 shell
@@ -30,7 +34,8 @@ Flutter app (待开发)
    └────────────────┘
 ```
 
-- `api`、`executor`、`browser` 只通过 compose 内网通信，均不映射端口。
+- `admin`、`api`、`executor`、`browser` 只通过 compose 内网通信，均不映射端口。
+- 控制台与 API 同源：Caddy → `admin:80`，nginx 把 `/v1/` 反代到 `api:8080`，因此后端不需要开放 CORS。
 - 模型 key 只在 `api`；shell 只在 `executor`；浏览器进程只在 `browser`。
 - 浏览器侧车不挂载数据库、模型 key 或用户文件，截图通过 executor 转交 api 落盘。
 - 所有客户端状态以服务端为准；WS 只是加速器，断线走 `/v1/sync`。
@@ -39,6 +44,7 @@ Flutter app (待开发)
 
 ```
 backend-rs/       Rust API、agent loop、工具、executor 服务
+admin/            Web 管理控制台（React + Vite + Tailwind）
 browser/          Playwright 浏览器侧车（Node.js）
 backend/          Python 参考原型（不部署）
 executor/         Python 参考执行器（不部署）
@@ -103,6 +109,14 @@ docker compose ps
 curl -sS https://agent.example.com/v1/health
 ```
 
+Web 控制台与 API 同源，直接访问根地址即可：
+
+```bash
+open https://agent.example.com/        # 纯本地测试用 http://localhost/
+```
+
+首次访问会显示登录页，需要先完成下一步的用户创建与配对。
+
 如果你还没有域名：
 
 ```ini
@@ -152,6 +166,8 @@ curl -sS -X POST https://agent.example.com/v1/pair \
 ```
 Authorization: Bearer <token>
 ```
+
+Web 控制台登录页支持两种方式：输入一次性配对码（控制台会自动调用 `/v1/pair`，默认设备名 `Admin Console`、平台 `web`），或直接粘贴已配对设备的 token。控制台把 token 存在浏览器 `localStorage` 的 `wency.console.token`，收到 401 时立即清除并返回登录页。
 
 查看/撤销设备：
 

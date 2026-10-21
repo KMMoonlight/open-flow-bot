@@ -130,7 +130,7 @@ pub async fn curator(State(state): State<AppState>, device: Device) -> ApiResult
         .list()
         .into_iter()
         .map(|skill| {
-            let updated: i64 = skill.updated_at.parse().unwrap_or(0);
+            let updated = epoch_from_iso(&skill.updated_at);
             let (use_count, last_used_at) = usage
                 .get(&skill.name)
                 .cloned()

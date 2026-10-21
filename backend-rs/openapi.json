@@ -654,8 +654,20 @@
     "/v1/bots": {
       "get": {
         "summary": "List bots",
+        "description": "Returns active bots by default. Pass include_archived=true to also return archived bots (for restore flows).",
         "tags": [
           "bots"
+        ],
+        "parameters": [
+          {
+            "name": "include_archived",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          }
         ],
         "responses": {
           "200": {
