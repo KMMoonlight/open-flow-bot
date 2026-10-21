@@ -2230,7 +2230,7 @@ impl AgentRuntime {
 }
 
 fn is_unattended_origin(origin: &str) -> bool {
-    matches!(origin, "job" | "webhook")
+    matches!(origin, "job" | "webhook" | "heartbeat")
 }
 
 /// Decide how much of the active (not-yet-summarized) transcript to keep when
@@ -2460,9 +2460,10 @@ mod tests {
     }
 
     #[test]
-    fn unattended_origins_are_job_and_webhook() {
+    fn unattended_origins_include_jobs_webhooks_and_heartbeats() {
         assert!(is_unattended_origin("job"));
         assert!(is_unattended_origin("webhook"));
+        assert!(is_unattended_origin("heartbeat"));
         assert!(!is_unattended_origin("interactive"));
         assert!(!is_unattended_origin("subagent"));
     }

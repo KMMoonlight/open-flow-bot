@@ -7,6 +7,7 @@ pub mod conversations;
 pub mod files;
 pub mod goals;
 pub mod health;
+pub mod heartbeats;
 pub mod jobs;
 pub mod mcp;
 pub mod memories;
@@ -202,6 +203,20 @@ pub fn app(state: AppState) -> Router {
         .route(
             "/v1/conversations/{conversation_id}/turns",
             post(turns::create),
+        )
+        .route(
+            "/v1/conversations/{conversation_id}/heartbeat",
+            get(heartbeats::get)
+                .put(heartbeats::set)
+                .delete(heartbeats::delete),
+        )
+        .route(
+            "/v1/conversations/{conversation_id}/heartbeat/pause",
+            post(heartbeats::pause),
+        )
+        .route(
+            "/v1/conversations/{conversation_id}/heartbeat/resume",
+            post(heartbeats::resume),
         )
         .route("/v1/turns/{turn_id}", get(turns::get_one))
         .route("/v1/turns/{turn_id}/cancel", post(turns::cancel))

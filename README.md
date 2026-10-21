@@ -259,6 +259,8 @@ cargo test
 | DELETE | `/v1/conversations/{id}/messages/{seq}` | 删除单条非 tool 消息 |
 | POST | `/v1/conversations/{id}/messages/{seq}/regenerate` | 删除该回答及其后内容并重新生成 |
 | POST | `/v1/conversations/{id}/turns` | 发起一轮 |
+| GET/PUT/DELETE | `/v1/conversations/{id}/heartbeat` | 会话心跳：周期性 prompt（最短 60 秒），仅在会话空闲时触发，遗漏 tick 合并为一次 |
+| POST | `/v1/conversations/{id}/heartbeat/pause`（或 `/resume`） | 暂停/恢复心跳；恢复后从当前时间重新计时 |
 | GET | `/v1/turns/{id}` | turn 状态、token/cost 用量 |
 | POST | `/v1/turns/{id}/cancel` | 取消 |
 | GET/POST | `/v1/snapshots` | 工作区快照列表/创建 |
@@ -346,7 +348,7 @@ curl -sS -X PUT https://agent.example.com/v1/settings \
 
 开启时默认策略 `APPROVAL_MODE=dangerous`：命中危险模式（`rm -rf`、`mkfs`、`dd`、`shutdown`、`curl | sh` 等）的 shell 命令，以及浏览器的 `click` / `type` 交互，才需要审批。
 
-`APPROVAL_MODE=smart` 会把本来需要人工审批的调用先交给当前模型判断：低风险动作直接放行（仅这一次，不写入 `allow_always`），明确危险的动作直接拒绝并作为工具错误返回，无法判断、超时或模型调用失败时升级为人工审批（fail-closed）。hardline 黑名单与 `deny_commands` 仍然先于该判断生效，智能审批无法绕过；读取凭证文件/环境变量、`sudo`/`ssh`/`scp`、以及带提交的浏览器表单输入会直接升级人工，不交给模型判断。无人值守 turn 遇到升级为人工审批的调用仍按 fail-closed 阻止。辅助判断最多等待 20 秒，工具参数超过 4k 字符会被截断。
+`APPROVAL_MODE=smart` 会把本来需要人工审批的调用先交给当前模型判断：低风险动作直接放行（仅这一次，不写入 `allow_always`），明确危险的动作直接拒绝并作为工具错误返回，无法判断、超时或模型调用失败时升级为人工审批（fail-closed）。hardline 黑名单与 `deny_commands` 仍然先于该判断生效，智能审批无法绕过；读取凭证文件/环境变量、`sudo`/`ssh`/`scp`、以及带提交的浏览器表单输入会直接升级人工，不交给模型判断。无人值守 turn（job/webhook/heartbeat）遇到升级为人工审批的调用仍按 fail-closed 阻止。辅助判断最多等待 20 秒，工具参数超过 4k 字符会被截断。
 
 把 `approval_mode` 设为 `strict` 后，所有 shell 命令、`write_file`、`patch`、`make_dir` 都需要审批。`allow_always` 对文件写入会存成 `write_file:<path>` / `patch:<path>` / `make_dir:<path>`。
 
@@ -820,10 +822,10 @@ rm -rf data-rs
 - 危险命令、浏览器交互、strict 模式文件写审批、`allow_always`、可选推送 webhook
 - WebSocket 事件、`/v1/sync`
 - 文件上传/下载/Range、消息附件；工作区快照与回滚
-- 定时任务、SKILL.md 技能（`skill_view(name, path)` 可读 `references/` 补充文件，`skill_manage` 可写入/删除这些文件，路径规范化防逃逸）、按 token 预算滚动摘要 + 旧工具结果微压缩、FTS5（CJK trigram）全文检索
+- 定时任务、会话心跳（按会话持久化周期 prompt，最短 60 秒，仅空闲时触发，遗漏 tick 合并为一次，支持暂停/恢复/清除，受 `scheduler_paused` 约束）、SKILL.md 技能（`skill_view(name, path)` 可读 `references/` 补充文件，`skill_manage` 可写入/删除这些文件，路径规范化防逃逸）、按 token 预算滚动摘要 + 旧工具结果微压缩、FTS5（CJK trigram）全文检索
 - 子代理、MCP HTTP/stdio 客户端、webhook 触发
 - Job 失败重试/退避/取消；Subagent 深度、每 turn 次数限制与 `background=true` 异步模式
-- 无人值守 turn（job/webhook）审批 fail-closed；关闭审批仍保留 hardline 危险命令黑名单；`ask_user` 结构化澄清队列；todo 任务清单；技能 curator（pinned/job 引用保护、归档、实际使用次数与最近使用时间跟踪）
+- 无人值守 turn（job/webhook/heartbeat）审批 fail-closed；关闭审批仍保留 hardline 危险命令黑名单；`ask_user` 结构化澄清队列；todo 任务清单；技能 curator（pinned/job 引用保护、归档、实际使用次数与最近使用时间跟踪）
 - 上下文/turn/daily token 预算、成本估算
 - provider 重试/fallback、运行时模型切换、流式取消
 - OpenAPI、稳定错误码、WS ack/重放截断提示

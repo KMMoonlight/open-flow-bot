@@ -310,6 +310,7 @@ ADMIN_DELETE_CONFIRM=1 docker compose exec api admin user delete <user_id>
 - `SECRETS_KEY` 只放在服务器环境里，不要交给客户端；轮换密钥前需要先重新写入所有凭证。
 - 工作区快照在 `data-rs/snapshots`，恢复前先确认目标快照；恢复会删除快照中不存在的未跟踪文件。
 - 不要把 `APPROVAL_MODE` 设成 `off`，也不要把 `APPROVAL_ENABLED` 关掉。
+- 会话心跳（`/v1/conversations/{id}/heartbeat`）会按周期自动发起 turn；它与 job/webhook 一样属于无人值守，需要审批的调用会直接 fail-closed。不需要时用 `pause` 或 `DELETE` 清除。
 - 不要给 executor 挂 `docker.sock`、`.env`、数据库目录。
 - browser 容器不要挂载宿主机目录；它不需要任何持久卷。
 - 服务器磁盘加密；备份加密。

@@ -263,6 +263,12 @@ async fn export_user(pool: &sqlx::SqlitePool, user_id: &str, target: &Path) -> a
     .bind(user_id)
     .fetch_all(pool)
     .await?;
+    let heartbeats: Vec<(String, String, i64, i64, String, Option<String>)> = sqlx::query_as(
+        "SELECT conversation_id, prompt, interval_seconds, enabled, next_run_at, last_run_at FROM conversation_heartbeats WHERE user_id = ? ORDER BY created_at",
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await?;
     let goals: Vec<(String, String, String, String, String)> = sqlx::query_as(
         "SELECT bot_id, conversation_id, objective, status, created_at FROM goals WHERE user_id = ? ORDER BY created_at",
     )
@@ -325,6 +331,7 @@ async fn export_user(pool: &sqlx::SqlitePool, user_id: &str, target: &Path) -> a
         "conversations": conversations,
         "messages": messages,
         "memories": memories,
+        "heartbeats": heartbeats,
         "goals": goals,
         "jobs": jobs,
         "webhooks": webhooks,
@@ -360,6 +367,7 @@ async fn delete_user(
         "DELETE FROM turns WHERE user_id = ?",
         "DELETE FROM messages WHERE conversation_id IN (SELECT id FROM conversations WHERE user_id = ?)",
         "DELETE FROM conversation_summaries WHERE conversation_id IN (SELECT id FROM conversations WHERE user_id = ?)",
+        "DELETE FROM conversation_heartbeats WHERE user_id = ?",
         "DELETE FROM conversations WHERE user_id = ?",
         "DELETE FROM job_runs WHERE job_id IN (SELECT id FROM jobs WHERE user_id = ?)",
         "DELETE FROM jobs WHERE user_id = ?",

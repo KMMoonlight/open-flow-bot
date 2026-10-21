@@ -542,6 +542,10 @@ pub async fn delete(
         .bind(&conversation_id)
         .execute(&mut *tx)
         .await?;
+    sqlx::query("DELETE FROM conversation_heartbeats WHERE conversation_id = ?")
+        .bind(&conversation_id)
+        .execute(&mut *tx)
+        .await?;
     sqlx::query("DELETE FROM conversations WHERE id = ? AND user_id = ?")
         .bind(&conversation_id)
         .bind(&device.user_id)

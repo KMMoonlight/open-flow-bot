@@ -6,11 +6,14 @@ use futures_util::StreamExt;
 use sqlx::SqlitePool;
 
 use crate::agent::executor_client::ExecutorClient;
-use crate::agent::runtime::{AgentRuntime, TurnRow};
+use crate::agent::runtime::{
+    AgentRuntime, TURN_CREATE_LOCK, TurnRow, active_turn_id, active_user_turn_count,
+};
 use crate::config::Config;
 use crate::db::now_iso;
 use crate::events::record_event;
 use crate::services::audit;
+use crate::services::heartbeats::{self, HeartbeatRow};
 use crate::services::schedules::{next_run, parse_schedule};
 use crate::services::skills::SkillStore;
 
@@ -184,7 +187,182 @@ impl Scheduler {
         for result in results {
             runs.extend(result?);
         }
+        if !global_paused {
+            runs.extend(self.run_due_heartbeats(&paused_users).await?);
+        }
         Ok(runs)
+    }
+
+    async fn run_due_heartbeats(
+        &self,
+        paused_users: &HashSet<String>,
+    ) -> anyhow::Result<Vec<serde_json::Value>> {
+        let due: Vec<HeartbeatRow> = heartbeats::due(&self.db, &now_iso())
+            .await?
+            .into_iter()
+            .filter(|heartbeat| !paused_users.contains(&heartbeat.user_id))
+            .collect();
+        let results: Vec<anyhow::Result<Option<serde_json::Value>>> = futures_util::stream::iter(
+            due.into_iter()
+                .map(|heartbeat| async move { self.run_heartbeat(&heartbeat).await }),
+        )
+        .buffer_unordered(4)
+        .collect()
+        .await;
+        let mut runs = vec![];
+        for result in results {
+            if let Some(run) = result? {
+                runs.push(run);
+            }
+        }
+        Ok(runs)
+    }
+
+    /// Fire one due heartbeat as a turn in its conversation.
+    ///
+    /// A heartbeat never interrupts an active turn: it stays due and is
+    /// retried on later ticks, so a busy session receives one catch-up turn
+    /// instead of one turn per missed interval. Once fired, the next run is
+    /// scheduled from the current time, which also coalesces missed ticks
+    /// accumulated while the scheduler was down.
+    async fn run_heartbeat(
+        &self,
+        heartbeat: &HeartbeatRow,
+    ) -> anyhow::Result<Option<serde_json::Value>> {
+        let conversation: Option<(String, String)> =
+            sqlx::query_as("SELECT user_id, bot_id FROM conversations WHERE id = ?")
+                .bind(&heartbeat.conversation_id)
+                .fetch_optional(&self.db)
+                .await?;
+        let Some((user_id, bot_id)) = conversation else {
+            // The conversation was removed outside the normal delete path.
+            heartbeats::delete(&self.db, &heartbeat.conversation_id).await?;
+            return Ok(None);
+        };
+        if user_id != heartbeat.user_id {
+            // Ownership changed; never run a stored prompt for a new owner.
+            heartbeats::delete(&self.db, &heartbeat.conversation_id).await?;
+            return Ok(None);
+        }
+        if active_turn_id(&self.db, &heartbeat.conversation_id)
+            .await?
+            .is_some()
+        {
+            return Ok(None);
+        }
+
+        let create_guard = TURN_CREATE_LOCK.lock().await;
+        // Re-read under the creation lock: another scheduler instance (or a
+        // pause/resume request) may have changed the row while we waited.
+        let Some(fresh) = heartbeats::get(&self.db, &heartbeat.conversation_id).await? else {
+            return Ok(None);
+        };
+        if fresh.enabled == 0 || fresh.next_run_at > now_iso() {
+            return Ok(None);
+        }
+        if active_turn_id(&self.db, &fresh.conversation_id)
+            .await?
+            .is_some()
+        {
+            return Ok(None);
+        }
+        let limit = self.config.max_concurrent_turns_per_user;
+        if limit > 0 && active_user_turn_count(&self.db, &fresh.user_id).await? >= limit as i64 {
+            return Ok(None);
+        }
+
+        let turn_id = uuid::Uuid::new_v4().simple().to_string();
+        let created = now_iso();
+        let slot = fresh.next_run_at.clone();
+        let inserted = sqlx::query(
+            "INSERT INTO turns(id, conversation_id, user_id, bot_id, status, client_msg_id, origin, created_at) VALUES(?, ?, ?, ?, 'queued', ?, 'heartbeat', ?)",
+        )
+        .bind(&turn_id)
+        .bind(&fresh.conversation_id)
+        .bind(&fresh.user_id)
+        .bind(&bot_id)
+        .bind(format!("heartbeat:{slot}"))
+        .bind(&created)
+        .execute(&self.db)
+        .await;
+        if let Err(error) = inserted {
+            if error.to_string().contains("UNIQUE constraint failed") {
+                // This schedule slot was already consumed (for example by a
+                // previous process before it restarted). Move on instead of
+                // retrying the slot forever.
+                heartbeats::mark_fired(&self.db, &fresh.conversation_id, fresh.interval_seconds)
+                    .await?;
+                return Ok(None);
+            }
+            return Err(error.into());
+        }
+        let turn: TurnRow = sqlx::query_as("SELECT * FROM turns WHERE id = ?")
+            .bind(&turn_id)
+            .fetch_one(&self.db)
+            .await?;
+        if let Err(error) = self.runtime.append_user_message(&turn, &fresh.prompt).await {
+            let _ = sqlx::query("DELETE FROM messages WHERE turn_id = ?")
+                .bind(&turn_id)
+                .execute(&self.db)
+                .await;
+            let _ = sqlx::query("DELETE FROM turns WHERE id = ? AND status = 'queued'")
+                .bind(&turn_id)
+                .execute(&self.db)
+                .await;
+            return Err(error);
+        }
+        if let Err(error) =
+            heartbeats::mark_fired(&self.db, &fresh.conversation_id, fresh.interval_seconds).await
+        {
+            // Leave no orphaned queued turn; the heartbeat stays due and will
+            // be retried on the next tick.
+            let _ = sqlx::query("DELETE FROM messages WHERE turn_id = ?")
+                .bind(&turn_id)
+                .execute(&self.db)
+                .await;
+            let _ = sqlx::query("DELETE FROM turns WHERE id = ? AND status = 'queued'")
+                .bind(&turn_id)
+                .execute(&self.db)
+                .await;
+            return Err(error.into());
+        }
+        drop(create_guard);
+
+        let _ = audit::record_scoped(
+            &self.db,
+            None,
+            Some(&fresh.user_id),
+            Some(&bot_id),
+            "heartbeat.fired",
+            Some(&fresh.conversation_id),
+            serde_json::json!({
+                "turn_id": turn_id,
+                "interval_seconds": fresh.interval_seconds,
+            }),
+        )
+        .await;
+
+        if self.config.turn_inline {
+            self.runtime.run_turn(&turn_id).await?;
+            let status: Option<String> =
+                sqlx::query_scalar("SELECT status FROM turns WHERE id = ?")
+                    .bind(&turn_id)
+                    .fetch_optional(&self.db)
+                    .await?;
+            return Ok(Some(serde_json::json!({
+                "kind": "heartbeat",
+                "conversation_id": fresh.conversation_id,
+                "turn_id": turn_id,
+                "status": status.unwrap_or_else(|| "unknown".into()),
+            })));
+        }
+        self.runtime.start_turn(turn_id.clone());
+        Ok(Some(serde_json::json!({
+            "kind": "heartbeat",
+            "conversation_id": fresh.conversation_id,
+            "turn_id": turn_id,
+            "status": "started",
+        })))
     }
 
     /// Execute one due job, replaying a bounded number of missed occurrences.
