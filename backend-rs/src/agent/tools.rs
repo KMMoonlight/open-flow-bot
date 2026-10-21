@@ -157,6 +157,52 @@ impl ToolRegistry {
             json!({
                 "type": "function",
                 "function": {
+                    "name": "delete_file",
+                    "description": "Permanently delete a file or directory tree inside the workspace. A snapshot is taken first so the change can be restored. Requires approval.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "path": {"type": "string", "description": "Path relative to /workspace. Scope roots cannot be deleted."}
+                        },
+                        "required": ["path"],
+                        "additionalProperties": false
+                    }
+                }
+            }),
+            json!({
+                "type": "function",
+                "function": {
+                    "name": "move_file",
+                    "description": "Move or rename a workspace file or directory. Missing parent directories are created. Requires approval.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "from": {"type": "string", "description": "Existing path relative to /workspace."},
+                            "to": {"type": "string", "description": "Destination path relative to /workspace; overwrites an existing file."}
+                        },
+                        "required": ["from", "to"],
+                        "additionalProperties": false
+                    }
+                }
+            }),
+            json!({
+                "type": "function",
+                "function": {
+                    "name": "make_dir",
+                    "description": "Create a directory (and any missing parents) in the workspace.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "path": {"type": "string", "description": "Directory path relative to /workspace."}
+                        },
+                        "required": ["path"],
+                        "additionalProperties": false
+                    }
+                }
+            }),
+            json!({
+                "type": "function",
+                "function": {
                     "name": "send_file",
                     "description": "Deliver a workspace file to the user as a chat attachment. Use this for reports, images and other generated artifacts instead of only printing a path.",
                     "parameters": {
@@ -524,6 +570,9 @@ impl ToolRegistry {
             "read_file" => self.read_file(arguments, context).await,
             "write_file" => self.write_file(arguments, context).await,
             "patch" => self.patch(arguments, context).await,
+            "delete_file" => self.delete_file(arguments, context).await,
+            "move_file" => self.move_file(arguments, context).await,
+            "make_dir" => self.make_dir(arguments, context).await,
             "list_dir" => self.list_dir(arguments, context).await,
             "send_file" => self.send_file(arguments, context).await,
             "view_image" => self.view_image(arguments, context).await,
@@ -900,6 +949,62 @@ impl ToolRegistry {
             .executor
             .patch(&context.user_id, path, old, new)
             .await
+    }
+
+    async fn delete_file(
+        &self,
+        arguments: &Value,
+        context: &ToolCallContext,
+    ) -> Result<Value, String> {
+        let path = arguments
+            .get("path")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim();
+        if path.is_empty() {
+            return Err("path is required".into());
+        }
+        self.context.executor.delete(&context.user_id, path).await
+    }
+
+    async fn move_file(
+        &self,
+        arguments: &Value,
+        context: &ToolCallContext,
+    ) -> Result<Value, String> {
+        let from = arguments
+            .get("from")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim();
+        let to = arguments
+            .get("to")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim();
+        if from.is_empty() || to.is_empty() {
+            return Err("from and to are required".into());
+        }
+        self.context
+            .executor
+            .rename(&context.user_id, from, to)
+            .await
+    }
+
+    async fn make_dir(
+        &self,
+        arguments: &Value,
+        context: &ToolCallContext,
+    ) -> Result<Value, String> {
+        let path = arguments
+            .get("path")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim();
+        if path.is_empty() {
+            return Err("path is required".into());
+        }
+        self.context.executor.make_dir(&context.user_id, path).await
     }
 
     async fn list_dir(

@@ -20,7 +20,7 @@ Flutter app (待开发)
    └──┬─────────────┘
       │ 内网 HTTP
    ┌──▼─────────────┐
-   │ executor       │  shell / 读 / 写 / patch / list
+   │ executor       │  shell / 读 / 写 / patch / move / delete
    │ /workspace     │  不拿模型 key、不拿数据库
    └──┬─────────────┘
       │ 内网 HTTP
@@ -346,7 +346,9 @@ curl -sS -X PUT https://agent.example.com/v1/settings \
 
 开启时默认策略 `APPROVAL_MODE=dangerous`：命中危险模式（`rm -rf`、`mkfs`、`dd`、`shutdown`、`curl | sh` 等）的 shell 命令，以及浏览器的 `click` / `type` 交互，才需要审批。
 
-把 `approval_mode` 设为 `strict` 后，所有 shell 命令、`write_file`、`patch` 都需要审批。`allow_always` 对文件写入会存成 `write_file:<path>` / `patch:<path>`。
+把 `approval_mode` 设为 `strict` 后，所有 shell 命令、`write_file`、`patch`、`make_dir` 都需要审批。`allow_always` 对文件写入会存成 `write_file:<path>` / `patch:<path>` / `make_dir:<path>`。
+
+`delete_file` 和 `move_file` 是破坏性操作，只要审批模块开启（无论 `dangerous` 还是 `strict`）就必须审批；对应的 `allow_always` key 是 `delete_file:<path>` 和 `move_file:<from>-><to>`，只放行完全相同的那一次操作。
 
 审批会：
 
@@ -565,6 +567,8 @@ executor 在写入前会用影子 git 仓库做快照，默认覆盖：
 
 - `write_file`
 - `patch`
+- `delete_file`
+- `move_file`
 - 命中危险模式的 shell 命令（`rm`、`mv`、`dd`、`sed -i`、`git reset --hard` 等）
 
 快照存放在 `data-rs/snapshots`，不污染 `/workspace`。API：
@@ -790,7 +794,7 @@ rm -rf data-rs
 - 服务重启恢复：`queued/running` 标记 `interrupted`，审批过期自动恢复 turn
 - 流式草稿落库：`message.draft` + `draft_content`，断线可恢复半截回答
 - mock / OpenAI 兼容 / OpenAI Responses / Anthropic Messages 模型，流式输出，多级 provider fallback（fallback 使用目标 provider 的默认模型；未配置的 provider 跳过，不静默降级到 mock）
-- 工具：shell、process（后台进程）、read_file、write_file、patch、list_dir、send_file、view_image、grep、glob、session_search、todo、web_search、web_extract、browser、memory、skills、subagent、MCP
+- 工具：shell、process（后台进程）、read_file、write_file、patch、delete_file、move_file、make_dir、list_dir、send_file、view_image、grep、glob、session_search、todo、web_search、web_extract、browser、memory、skills、subagent、MCP
 - 浏览器侧车：打开页面、文本/DOM 快照、点击、输入、提交、截图、下载、多标签页
 - 危险命令、浏览器交互、strict 模式文件写审批、`allow_always`、可选推送 webhook
 - WebSocket 事件、`/v1/sync`

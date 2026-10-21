@@ -158,6 +158,149 @@ async fn exec_and_files() {
 }
 
 #[tokio::test]
+async fn mkdir_move_and_delete_files() {
+    let (workspace, _files, _snapshots, state) = state();
+    let app = routes::app(state);
+
+    let response = app
+        .clone()
+        .oneshot(request(
+            "/mkdir",
+            Some("test-token"),
+            serde_json::json!({"path": "projects/app/src"}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(workspace.path().join("default/projects/app/src").is_dir());
+
+    let response = app
+        .clone()
+        .oneshot(request(
+            "/write",
+            Some("test-token"),
+            serde_json::json!({"path": "projects/app/src/a.txt", "content": "hello"}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let response = app
+        .clone()
+        .oneshot(request(
+            "/move",
+            Some("test-token"),
+            serde_json::json!({"from": "projects/app/src/a.txt", "to": "archive/2026/a.txt"}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let value = json(response).await;
+    assert_eq!(value["moved"], true, "{value}");
+    assert!(
+        workspace
+            .path()
+            .join("default/archive/2026/a.txt")
+            .is_file()
+    );
+    assert!(
+        !workspace
+            .path()
+            .join("default/projects/app/src/a.txt")
+            .exists()
+    );
+
+    let response = app
+        .clone()
+        .oneshot(request(
+            "/delete",
+            Some("test-token"),
+            serde_json::json!({"path": "archive/2026/a.txt"}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let value = json(response).await;
+    assert_eq!(value["directory"], false, "{value}");
+    assert!(!workspace.path().join("default/archive/2026/a.txt").exists());
+
+    let response = app
+        .clone()
+        .oneshot(request(
+            "/delete",
+            Some("test-token"),
+            serde_json::json!({"path": "archive"}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(json(response).await["directory"], true);
+    assert!(!workspace.path().join("default/archive").exists());
+}
+
+#[tokio::test]
+async fn file_mutation_routes_reject_roots_and_escapes() {
+    let (workspace, _files, _snapshots, state) = state();
+    let app = routes::app(state);
+
+    for body in [
+        serde_json::json!({"path": "."}),
+        serde_json::json!({"path": ""}),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(request("/delete", Some("test-token"), body))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert!(workspace.path().is_dir());
+    }
+
+    let response = app
+        .clone()
+        .oneshot(request(
+            "/move",
+            Some("test-token"),
+            serde_json::json!({"from": ".", "to": "moved"}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+
+    let response = app
+        .clone()
+        .oneshot(request(
+            "/mkdir",
+            Some("test-token"),
+            serde_json::json!({"path": "../escape"}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+
+    let response = app
+        .clone()
+        .oneshot(request(
+            "/delete",
+            Some("test-token"),
+            serde_json::json!({"path": "missing.txt"}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+
+    let response = app
+        .oneshot(request(
+            "/delete",
+            None,
+            serde_json::json!({"path": "notes/a.txt"}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
 async fn search_and_glob_find_workspace_files() {
     let (_workspace, _files, _snapshots, state) = state();
     let app = routes::app(state);

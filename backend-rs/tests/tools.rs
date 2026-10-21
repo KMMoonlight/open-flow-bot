@@ -725,3 +725,106 @@ async fn goal_tool_manages_conversation_goals() {
         .await;
     assert!(blocked.contains("injection-like"), "{blocked}");
 }
+
+#[tokio::test]
+async fn file_mutation_tools_dispatch_to_executor() {
+    type Calls = Arc<std::sync::Mutex<Vec<(String, Value)>>>;
+
+    async fn delete(
+        axum::extract::State(calls): axum::extract::State<Calls>,
+        Json(body): Json<Value>,
+    ) -> Json<Value> {
+        calls.lock().unwrap().push(("delete".into(), body));
+        Json(json!({"deleted": true}))
+    }
+    async fn rename(
+        axum::extract::State(calls): axum::extract::State<Calls>,
+        Json(body): Json<Value>,
+    ) -> Json<Value> {
+        calls.lock().unwrap().push(("move".into(), body));
+        Json(json!({"moved": true}))
+    }
+    async fn make_dir(
+        axum::extract::State(calls): axum::extract::State<Calls>,
+        Json(body): Json<Value>,
+    ) -> Json<Value> {
+        calls.lock().unwrap().push(("mkdir".into(), body));
+        Json(json!({"created": true}))
+    }
+
+    let calls: Calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let app = Router::new()
+        .route("/delete", post(delete))
+        .route("/move", post(rename))
+        .route("/mkdir", post(make_dir))
+        .with_state(calls.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    tokio::time::sleep(Duration::from_millis(20)).await;
+
+    let dir = TempDir::new().unwrap();
+    let mut config = Config::build(dir.path().to_path_buf()).unwrap();
+    config.executor_url = format!("http://{addr}");
+    let pool = db::connect(&config).await.unwrap();
+    let executor = ExecutorClient::new(&config);
+    let memory = MemoryStore::new(config.memory_path(), None);
+    let skills = SkillStore::new(config.skills_dir());
+    let mcp = McpHub::new(
+        pool.clone(),
+        personal_agent_backend::services::secrets::SecretStore::new(pool.clone(), None, None),
+        executor.clone(),
+    );
+    let registry = ToolRegistry::new(ToolContext {
+        config: Arc::new(config),
+        db: pool,
+        executor,
+        memory,
+        skills,
+        mcp,
+    });
+
+    let deleted: Value = serde_json::from_str(
+        &registry
+            .execute("delete_file", &json!({"path": "notes/a.txt"}))
+            .await,
+    )
+    .unwrap();
+    assert_eq!(deleted["deleted"], true);
+
+    let moved: Value = serde_json::from_str(
+        &registry
+            .execute(
+                "move_file",
+                &json!({"from": "notes/a.txt", "to": "archive/a.txt"}),
+            )
+            .await,
+    )
+    .unwrap();
+    assert_eq!(moved["moved"], true);
+
+    let created: Value = serde_json::from_str(
+        &registry
+            .execute("make_dir", &json!({"path": "archive/2026"}))
+            .await,
+    )
+    .unwrap();
+    assert_eq!(created["created"], true);
+
+    let missing = registry.execute("delete_file", &json!({})).await;
+    assert!(missing.contains("path is required"), "{missing}");
+    let missing = registry.execute("move_file", &json!({"from": "a"})).await;
+    assert!(missing.contains("from and to are required"), "{missing}");
+
+    let calls = calls.lock().unwrap();
+    assert_eq!(calls.len(), 3, "{calls:?}");
+    assert_eq!(calls[0].0, "delete");
+    assert_eq!(calls[0].1["path"], "notes/a.txt");
+    assert_eq!(calls[1].0, "move");
+    assert_eq!(calls[1].1["from"], "notes/a.txt");
+    assert_eq!(calls[1].1["to"], "archive/a.txt");
+    assert_eq!(calls[2].0, "mkdir");
+    assert_eq!(calls[2].1["path"], "archive/2026");
+}

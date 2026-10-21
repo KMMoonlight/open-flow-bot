@@ -99,6 +99,21 @@ impl ExecutorClient {
         .await
     }
 
+    pub async fn delete(&self, scope: &str, path: &str) -> Result<Value, String> {
+        self.post("/delete", json!({"scope": scope, "path": path}))
+            .await
+    }
+
+    pub async fn rename(&self, scope: &str, from: &str, to: &str) -> Result<Value, String> {
+        self.post("/move", json!({"scope": scope, "from": from, "to": to}))
+            .await
+    }
+
+    pub async fn make_dir(&self, scope: &str, path: &str) -> Result<Value, String> {
+        self.post("/mkdir", json!({"scope": scope, "path": path}))
+            .await
+    }
+
     pub async fn list(&self, scope: &str, path: &str) -> Result<Value, String> {
         self.post("/list", json!({"scope": scope, "path": path}))
             .await

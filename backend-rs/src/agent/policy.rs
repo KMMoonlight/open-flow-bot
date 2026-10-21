@@ -168,12 +168,25 @@ pub fn approval_allow_key(tool_name: &str, arguments: &Value) -> Option<String> 
                 .filter(|value| !value.is_empty())
                 .map(str::to_string)
         }
-        "write_file" | "patch" => arguments
+        "write_file" | "patch" | "delete_file" | "make_dir" => arguments
             .get("path")
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .map(|path| format!("{tool_name}:{path}")),
+        "move_file" => {
+            let from = arguments
+                .get("from")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())?;
+            let to = arguments
+                .get("to")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())?;
+            Some(format!("move_file:{from}->{to}"))
+        }
         name if name.starts_with("mcp__") => Some(name.to_string()),
         "browser" => {
             let action = arguments
@@ -223,7 +236,19 @@ pub fn requires_approval(
         return (false, None);
     }
     let is_mcp = tool_name.starts_with("mcp__");
-    if !is_mcp && !["shell", "process", "browser", "write_file", "patch"].contains(&tool_name) {
+    if !is_mcp
+        && ![
+            "shell",
+            "process",
+            "browser",
+            "write_file",
+            "patch",
+            "delete_file",
+            "move_file",
+            "make_dir",
+        ]
+        .contains(&tool_name)
+    {
         return (false, None);
     }
     if let Some(key) = approval_allow_key(tool_name, arguments) {
@@ -240,7 +265,18 @@ pub fn requires_approval(
             Some("MCP tool calls can change external state".into()),
         );
     }
-    if tool_name == "write_file" || tool_name == "patch" {
+    if tool_name == "delete_file" {
+        // Deleting data is irreversible in spirit even with snapshots, so it
+        // is gated in every approval mode except "off".
+        return (true, Some("delete_file removes workspace data".into()));
+    }
+    if tool_name == "move_file" {
+        return (
+            true,
+            Some("move_file can relocate or overwrite workspace files".into()),
+        );
+    }
+    if tool_name == "write_file" || tool_name == "patch" || tool_name == "make_dir" {
         if approval_mode == "strict" {
             return (true, Some(format!("{tool_name} changes workspace files")));
         }
@@ -426,6 +462,55 @@ mod strict_tests {
         let (required, _) =
             requires_approval("write_file", &arguments, true, "strict", false, &[key]);
         assert!(!required);
+    }
+
+    #[test]
+    fn destructive_file_tools_are_gated_in_every_mode() {
+        for mode in ["dangerous", "strict"] {
+            let delete = json!({"path": "notes/a.txt"});
+            let (required, reason) =
+                requires_approval("delete_file", &delete, true, mode, false, &[]);
+            assert!(required, "delete_file in {mode}");
+            assert!(reason.unwrap().contains("delete"));
+            let (required, _) = requires_approval("delete_file", &delete, false, mode, false, &[]);
+            assert!(!required, "approvals disabled in {mode}");
+
+            let rename = json!({"from": "notes/a.txt", "to": "archive/a.txt"});
+            let (required, _) = requires_approval("move_file", &rename, true, mode, false, &[]);
+            assert!(required, "move_file in {mode}");
+        }
+
+        let mkdir = json!({"path": "notes/sub"});
+        let (required, _) = requires_approval("make_dir", &mkdir, true, "strict", false, &[]);
+        assert!(required);
+        let (required, _) = requires_approval("make_dir", &mkdir, true, "dangerous", false, &[]);
+        assert!(!required);
+    }
+
+    #[test]
+    fn file_tool_always_allow_keys_cover_the_exact_operation() {
+        let delete = json!({"path": "notes/a.txt"});
+        let key = approval_allow_key("delete_file", &delete).unwrap();
+        assert_eq!(key, "delete_file:notes/a.txt");
+        let (required, _) =
+            requires_approval("delete_file", &delete, true, "dangerous", false, &[key]);
+        assert!(!required);
+
+        let rename = json!({"from": "notes/a.txt", "to": "archive/a.txt"});
+        let key = approval_allow_key("move_file", &rename).unwrap();
+        assert_eq!(key, "move_file:notes/a.txt->archive/a.txt");
+        let (required, _) =
+            requires_approval("move_file", &rename, true, "dangerous", false, &[key]);
+        assert!(!required);
+        let (required, _) = requires_approval(
+            "move_file",
+            &json!({"from": "notes/a.txt", "to": "elsewhere.txt"}),
+            true,
+            "dangerous",
+            false,
+            &["move_file:notes/a.txt->archive/a.txt".to_string()],
+        );
+        assert!(required);
     }
 }
 

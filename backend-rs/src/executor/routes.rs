@@ -9,10 +9,10 @@ use serde_json::{Value, json};
 
 use crate::error::{ApiError, ApiResult};
 
-use super::ExecutorState;
 use super::guard::{GuardError, resolve_path};
 use super::runner::run_command;
 use super::snapshots;
+use super::{ExecutorConfig, ExecutorState};
 
 pub fn app(state: ExecutorState) -> Router {
     Router::new()
@@ -22,6 +22,9 @@ pub fn app(state: ExecutorState) -> Router {
         .route("/read_image", post(read_image))
         .route("/write", post(write_file))
         .route("/patch", post(patch_file))
+        .route("/delete", post(delete_path))
+        .route("/move", post(move_path))
+        .route("/mkdir", post(make_dir))
         .route("/list", post(list_dir))
         .route("/search", post(search_files))
         .route("/glob", post(glob_files))
@@ -296,6 +299,123 @@ async fn patch_file(
         .await
         .map_err(|error| ApiError::BadRequest(error.to_string()))?;
     Ok(Json(json!({"path": path, "replaced": 1})))
+}
+
+#[derive(Deserialize)]
+struct DeleteRequest {
+    #[serde(default = "default_scope")]
+    scope: String,
+    path: String,
+}
+
+fn is_scope_root(config: &ExecutorConfig, scope: &str, path: &std::path::Path) -> bool {
+    [config.workspace_for(scope), config.files_for(scope)]
+        .iter()
+        .filter_map(|root| std::fs::canonicalize(root).ok())
+        .any(|root| root == path)
+}
+
+async fn delete_path(
+    State(state): State<ExecutorState>,
+    headers: HeaderMap,
+    Json(body): Json<DeleteRequest>,
+) -> ApiResult<Json<Value>> {
+    check_token(&headers, &state)?;
+    let path =
+        resolve_path(&state.config, &body.scope, &body.path, true, true).map_err(map_guard)?;
+    if is_scope_root(&state.config, &body.scope, &path) {
+        return Err(ApiError::BadRequest(
+            "refusing to delete a workspace root".into(),
+        ));
+    }
+    let metadata = tokio::fs::metadata(&path)
+        .await
+        .map_err(|error| ApiError::BadRequest(error.to_string()))?;
+    snapshots::auto_snapshot(&state.config, &body.scope, "before delete")
+        .await
+        .map_err(ApiError::internal)?;
+    if metadata.is_dir() {
+        tokio::fs::remove_dir_all(&path)
+            .await
+            .map_err(|error| ApiError::BadRequest(error.to_string()))?;
+    } else {
+        tokio::fs::remove_file(&path)
+            .await
+            .map_err(|error| ApiError::BadRequest(error.to_string()))?;
+    }
+    Ok(Json(
+        json!({"path": path, "deleted": true, "directory": metadata.is_dir()}),
+    ))
+}
+
+#[derive(Deserialize)]
+struct MoveRequest {
+    #[serde(default = "default_scope")]
+    scope: String,
+    from: String,
+    to: String,
+}
+
+async fn move_path(
+    State(state): State<ExecutorState>,
+    headers: HeaderMap,
+    Json(body): Json<MoveRequest>,
+) -> ApiResult<Json<Value>> {
+    check_token(&headers, &state)?;
+    let from =
+        resolve_path(&state.config, &body.scope, &body.from, true, true).map_err(map_guard)?;
+    if is_scope_root(&state.config, &body.scope, &from) {
+        return Err(ApiError::BadRequest(
+            "refusing to move a workspace root".into(),
+        ));
+    }
+    let to = resolve_path(&state.config, &body.scope, &body.to, true, false).map_err(map_guard)?;
+    if is_scope_root(&state.config, &body.scope, &to) {
+        return Err(ApiError::BadRequest(
+            "refusing to overwrite a workspace root".into(),
+        ));
+    }
+    if to.is_dir() {
+        return Err(ApiError::BadRequest(
+            "destination is a directory; pass a new file path".into(),
+        ));
+    }
+    if from == to {
+        return Ok(Json(json!({"from": from, "to": to, "moved": false})));
+    }
+    snapshots::auto_snapshot(&state.config, &body.scope, "before move")
+        .await
+        .map_err(ApiError::internal)?;
+    if let Some(parent) = to.parent() {
+        tokio::fs::create_dir_all(parent)
+            .await
+            .map_err(|error| ApiError::BadRequest(error.to_string()))?;
+    }
+    tokio::fs::rename(&from, &to)
+        .await
+        .map_err(|error| ApiError::BadRequest(error.to_string()))?;
+    Ok(Json(json!({"from": from, "to": to, "moved": true})))
+}
+
+#[derive(Deserialize)]
+struct MkdirRequest {
+    #[serde(default = "default_scope")]
+    scope: String,
+    path: String,
+}
+
+async fn make_dir(
+    State(state): State<ExecutorState>,
+    headers: HeaderMap,
+    Json(body): Json<MkdirRequest>,
+) -> ApiResult<Json<Value>> {
+    check_token(&headers, &state)?;
+    let path =
+        resolve_path(&state.config, &body.scope, &body.path, true, false).map_err(map_guard)?;
+    tokio::fs::create_dir_all(&path)
+        .await
+        .map_err(|error| ApiError::BadRequest(error.to_string()))?;
+    Ok(Json(json!({"path": path, "created": true})))
 }
 
 #[derive(Deserialize)]
