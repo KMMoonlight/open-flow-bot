@@ -694,6 +694,16 @@ stdio：
 - stdio 只适合可信的用户配置；它等价于执行本地命令
 - 迁移：`0015_mcp_stdio.sql`
 
+### MCP tool search
+
+配置了 MCP server 后，工具 schema 默认不全部塞进模型上下文，而是提供三个桥接工具：
+
+- `tool_search(query, limit?)`：按名称/服务器/描述搜索延迟加载的 MCP 工具（最多 25 条结果）
+- `tool_describe(names)`：返回指定工具的完整 JSON schema
+- `tool_call(calls)`：批量调用（最多 10 个）；每次调用在执行前展开成真实的 `mcp__server__tool`，审批、Bot allowlist、hardline 与审计都作用于展开后的调用
+
+桥接只能调用当前用户缓存中的 MCP 工具，不能借它调用 shell 等核心工具。`TOOL_SEARCH_ENABLED=0` 可关闭延迟加载，恢复为一次性下发所有 MCP schema；默认 `auto`（等同开启，仅在存在 MCP 工具时生效）。
+
 密钥轮换：
 
 1. 新密钥写入 `SECRETS_KEY`，旧密钥写入 `SECRETS_KEY_PREVIOUS`
@@ -817,13 +827,13 @@ rm -rf data-rs
 - 服务重启恢复：`queued/running` 标记 `interrupted`，审批过期自动恢复 turn
 - 流式草稿落库：`message.draft` + `draft_content`，断线可恢复半截回答
 - mock / OpenAI 兼容 / OpenAI Responses / Anthropic Messages 模型，流式输出，多级 provider fallback（fallback 使用目标 provider 的默认模型；未配置的 provider 跳过，不静默降级到 mock）
-- 工具：shell、process（后台进程）、read_file、write_file、patch、delete_file、move_file、make_dir、list_dir、send_file、view_image、grep、glob、session_search、todo、web_search、web_extract、browser、memory、skills、subagent、MCP
+- 工具：shell、process（后台进程）、read_file、write_file、patch、delete_file、move_file、make_dir、list_dir、send_file、view_image、grep、glob、session_search、todo、web_search、web_extract、browser、memory、skills、subagent、MCP（`tool_search` / `tool_describe` / `tool_call` 按需发现）
 - 浏览器侧车：打开页面、文本/DOM 快照、点击、输入、提交、截图、下载、多标签页
 - 危险命令、浏览器交互、strict 模式文件写审批、`allow_always`、可选推送 webhook
 - WebSocket 事件、`/v1/sync`
 - 文件上传/下载/Range、消息附件；工作区快照与回滚
 - 定时任务、会话心跳（按会话持久化周期 prompt，最短 60 秒，仅空闲时触发，遗漏 tick 合并为一次，支持暂停/恢复/清除，受 `scheduler_paused` 约束）、SKILL.md 技能（`skill_view(name, path)` 可读 `references/` 补充文件，`skill_manage` 可写入/删除这些文件，路径规范化防逃逸）、按 token 预算滚动摘要 + 旧工具结果微压缩、FTS5（CJK trigram）全文检索
-- 子代理、MCP HTTP/stdio 客户端、webhook 触发
+- 子代理、MCP HTTP/stdio 客户端（tool_search / tool_describe / tool_call 渐进发现工具）、webhook 触发
 - Job 失败重试/退避/取消；Subagent 深度、每 turn 次数限制与 `background=true` 异步模式
 - 无人值守 turn（job/webhook/heartbeat）审批 fail-closed；关闭审批仍保留 hardline 危险命令黑名单；`ask_user` 结构化澄清队列；todo 任务清单；技能 curator（pinned/job 引用保护、归档、实际使用次数与最近使用时间跟踪）
 - 上下文/turn/daily token 预算、成本估算

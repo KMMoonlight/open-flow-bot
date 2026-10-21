@@ -126,14 +126,19 @@ impl McpHub {
             .unwrap_or_default()
     }
 
-    pub fn schemas(&self, user_id: &str) -> Vec<Value> {
-        // Called from sync contexts; use a blocking read only when uncontended.
-        let tools = self
-            .cache
+    /// Non-blocking view of the cached tool list, used from synchronous
+    /// schema construction and bridge-call expansion. Returns an empty list
+    /// only while a refresh is holding the write lock.
+    pub fn cached_tools(&self, user_id: &str) -> Vec<McpTool> {
+        self.cache
             .try_read()
             .map(|guard| guard.get(user_id).cloned().unwrap_or_default())
-            .unwrap_or_default();
-        tools
+            .unwrap_or_default()
+    }
+
+    pub fn schemas(&self, user_id: &str) -> Vec<Value> {
+        // Called from sync contexts; use a blocking read only when uncontended.
+        self.cached_tools(user_id)
             .into_iter()
             .map(|tool| {
                 json!({

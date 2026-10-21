@@ -135,6 +135,48 @@ impl Provider for MockProvider {
                 let _ = tx.send(ProviderEvent::Done).await;
                 return Ok(());
             }
+            if let Some(query) = prompt.strip_prefix("/tool-search ") {
+                let arguments = serde_json::json!({"query": query.trim(), "limit": 5});
+                let call = ToolCall {
+                    id: format!("call_{}", uuid::Uuid::new_v4().simple()),
+                    name: "tool_search".into(),
+                    raw_arguments: arguments.to_string(),
+                    arguments,
+                };
+                let _ = tx.send(ProviderEvent::ToolCalls(vec![call])).await;
+                let _ = tx.send(ProviderEvent::Done).await;
+                return Ok(());
+            }
+            if let Some(names) = prompt.strip_prefix("/tool-describe ") {
+                let names: Vec<&str> = names.split_whitespace().collect();
+                let arguments = serde_json::json!({"names": names});
+                let call = ToolCall {
+                    id: format!("call_{}", uuid::Uuid::new_v4().simple()),
+                    name: "tool_describe".into(),
+                    raw_arguments: arguments.to_string(),
+                    arguments,
+                };
+                let _ = tx.send(ProviderEvent::ToolCalls(vec![call])).await;
+                let _ = tx.send(ProviderEvent::Done).await;
+                return Ok(());
+            }
+            if let Some(rest) = prompt.strip_prefix("/tool-call ") {
+                let (name, raw) = rest.split_once(' ').unwrap_or((rest, "{}"));
+                let inner =
+                    serde_json::from_str::<Value>(raw).unwrap_or_else(|_| serde_json::json!({}));
+                let arguments = serde_json::json!({
+                    "calls": [{"name": name.trim(), "arguments": inner}]
+                });
+                let call = ToolCall {
+                    id: format!("call_{}", uuid::Uuid::new_v4().simple()),
+                    name: "tool_call".into(),
+                    raw_arguments: arguments.to_string(),
+                    arguments,
+                };
+                let _ = tx.send(ProviderEvent::ToolCalls(vec![call])).await;
+                let _ = tx.send(ProviderEvent::Done).await;
+                return Ok(());
+            }
             if let Some(command) = prompt.strip_prefix("/parallel-shell ") {
                 let calls = ["one", "two"]
                     .into_iter()

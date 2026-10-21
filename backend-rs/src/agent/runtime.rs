@@ -678,6 +678,11 @@ impl AgentRuntime {
                 self.fail(&turn, &error).await?;
                 return Ok(());
             }
+            // Deferred MCP schemas are invoked through the tool_call bridge.
+            // Expand it before the assistant message is persisted so approval
+            // decisions, allowlists, hardline checks and audit all see the
+            // concrete MCP tool rather than an opaque wrapper.
+            self.registry.expand_bridge_calls(&turn.user_id, &mut calls);
             if !text.is_empty() || !calls.is_empty() {
                 self.finish_assistant_message(
                     &turn,
@@ -2314,10 +2319,20 @@ fn tool_permitted(name: &str, allowed: &[String], disabled: &[String]) -> bool {
     {
         return false;
     }
-    allowed.is_empty()
+    if allowed.is_empty()
         || allowed
             .iter()
             .any(|pattern| tool_pattern_matches(pattern, name))
+    {
+        return true;
+    }
+    // The tool-search bridge exposes deferred MCP tools. Keep it available
+    // when the bot allowlist mentions any MCP tool; the concrete call is
+    // checked again after expansion, so this cannot broaden what executes.
+    matches!(name, "tool_search" | "tool_describe" | "tool_call")
+        && allowed
+            .iter()
+            .any(|pattern| pattern.trim_start().starts_with("mcp__"))
 }
 
 /// The requested model belongs to the primary provider. Fallback providers

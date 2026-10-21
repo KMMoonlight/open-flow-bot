@@ -519,3 +519,202 @@ async fn mcp_oauth_requires_a_token_url_and_client_id() {
         "{body}"
     );
 }
+
+async fn create_conversation(state: &AppState, token: &str) -> String {
+    let (status, conversation) = call(
+        state,
+        token,
+        "POST",
+        "/v1/conversations",
+        Some(json!({"title": "mcp tools"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{conversation}");
+    conversation["id"].as_str().unwrap().to_string()
+}
+
+async fn latest_tool_message(state: &AppState, conversation_id: &str) -> String {
+    sqlx::query_scalar(
+        "SELECT content FROM messages WHERE conversation_id = ? AND role = 'tool' ORDER BY seq DESC LIMIT 1",
+    )
+    .bind(conversation_id)
+    .fetch_one(&state.db)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn deferred_mcp_tools_use_search_describe_and_call_bridge() {
+    let (_dir, state, token) = setup().await;
+    let url = fake_mcp().await;
+    let (status, server) = call(
+        &state,
+        &token,
+        "POST",
+        "/v1/mcp/servers",
+        Some(json!({"name": "fake", "url": url})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{server}");
+    assert_eq!(server["tool_count"], 1);
+    let user_id = server["user_id"].as_str().unwrap();
+
+    // Deferred means the provider sees the bridge, not every MCP schema.
+    let schemas = state.runtime.registry.schemas(user_id);
+    let names: Vec<&str> = schemas
+        .iter()
+        .filter_map(|schema| schema.pointer("/function/name").and_then(Value::as_str))
+        .collect();
+    for bridge in ["tool_search", "tool_describe", "tool_call"] {
+        assert!(names.contains(&bridge), "missing {bridge}: {names:?}");
+    }
+    assert!(
+        !names.iter().any(|name| name.starts_with("mcp__")),
+        "MCP schemas should be deferred: {names:?}"
+    );
+
+    let conversation_id = create_conversation(&state, &token).await;
+    let (status, _) = call(
+        &state,
+        &token,
+        "PUT",
+        "/v1/settings",
+        Some(json!({"values": {"approval_enabled": false}})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, tools) = call(&state, &token, "GET", "/v1/mcp/tools", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let exposed = tools[0]["exposed_name"].as_str().unwrap();
+
+    let (status, turn) = call(
+        &state,
+        &token,
+        "POST",
+        &format!("/v1/conversations/{conversation_id}/turns"),
+        Some(json!({"text": "/tool-search echo", "client_msg_id": "search"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{turn}");
+    assert_eq!(turn["status"], "completed");
+    let found = latest_tool_message(&state, &conversation_id).await;
+    assert!(
+        found.contains(exposed) && found.contains("\"total\":1"),
+        "{found}"
+    );
+
+    let (status, turn) = call(
+        &state,
+        &token,
+        "POST",
+        &format!("/v1/conversations/{conversation_id}/turns"),
+        Some(json!({"text": format!("/tool-describe {exposed}"), "client_msg_id": "describe"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{turn}");
+    assert_eq!(turn["status"], "completed");
+    let described = latest_tool_message(&state, &conversation_id).await;
+    assert!(
+        described.contains("parameters") && described.contains("\"text\""),
+        "{described}"
+    );
+
+    let (status, turn) = call(
+        &state,
+        &token,
+        "POST",
+        &format!("/v1/conversations/{conversation_id}/turns"),
+        Some(json!({
+            "text": format!(r#"/tool-call {exposed} {{"text":"hello"}}"#),
+            "client_msg_id": "bridge"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{turn}");
+    assert_eq!(turn["status"], "completed");
+    let called = latest_tool_message(&state, &conversation_id).await;
+    assert!(called.contains("mcp-echo:hello"), "{called}");
+
+    // The bridge may only name cached MCP tools. It must not become a way to
+    // invoke a core tool (or an unknown tool) without normal policy checks.
+    let (status, turn) = call(
+        &state,
+        &token,
+        "POST",
+        &format!("/v1/conversations/{conversation_id}/turns"),
+        Some(json!({
+            "text": r#"/tool-call shell {"command":"echo bypassed"}"#,
+            "client_msg_id": "bridge-core"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{turn}");
+    assert_eq!(turn["status"], "completed");
+    let rejected = latest_tool_message(&state, &conversation_id).await;
+    assert!(
+        rejected.contains("tool_call must contain a valid calls list"),
+        "{rejected}"
+    );
+}
+
+#[tokio::test]
+async fn deferred_mcp_bridge_calls_still_require_approval() {
+    let (_dir, state, token) = setup().await;
+    let url = fake_mcp().await;
+    let (status, server) = call(
+        &state,
+        &token,
+        "POST",
+        "/v1/mcp/servers",
+        Some(json!({"name": "fake", "url": url})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{server}");
+    let conversation_id = create_conversation(&state, &token).await;
+    let (_, tools) = call(&state, &token, "GET", "/v1/mcp/tools", None).await;
+    let exposed = tools[0]["exposed_name"].as_str().unwrap();
+
+    let (status, turn) = call(
+        &state,
+        &token,
+        "POST",
+        &format!("/v1/conversations/{conversation_id}/turns"),
+        Some(json!({
+            "text": format!(r#"/tool-call {exposed} {{"text":"approved"}}"#),
+            "client_msg_id": "bridge-approval"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{turn}");
+    assert_eq!(turn["status"], "waiting_approval", "{turn}");
+
+    // The approval names the concrete MCP tool, not the tool_call wrapper.
+    let (status, approvals) =
+        call(&state, &token, "GET", "/v1/approvals?status=pending", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let approvals = approvals.as_array().unwrap();
+    assert_eq!(approvals.len(), 1, "{approvals:?}");
+    assert_eq!(approvals[0]["tool"], exposed);
+    assert_eq!(approvals[0]["action"]["text"], "approved");
+
+    let approval_id = approvals[0]["id"].as_str().unwrap();
+    let (status, decision) = call(
+        &state,
+        &token,
+        "POST",
+        &format!("/v1/approvals/{approval_id}/decision"),
+        Some(json!({"decision": "allow_once"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{decision}");
+
+    let status: String = sqlx::query_scalar("SELECT status FROM turns WHERE id = ?")
+        .bind(turn["id"].as_str().unwrap())
+        .fetch_one(&state.db)
+        .await
+        .unwrap();
+    assert_eq!(status, "completed");
+    let called = latest_tool_message(&state, &conversation_id).await;
+    assert!(called.contains("mcp-echo:approved"), "{called}");
+}

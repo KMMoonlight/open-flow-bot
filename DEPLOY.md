@@ -74,6 +74,8 @@ PAIR_RATE_WINDOW_SECONDS=600
 API_RATE_LIMIT=240
 API_RATE_WINDOW_SECONDS=60
 SNAPSHOTS_ENABLED=1
+# 延迟加载 MCP 工具 schema（auto/on）；设为 0 则一次性下发所有 schema
+TOOL_SEARCH_ENABLED=auto
 
 # 可选：消息语义检索（会把消息内容发送到 embeddings 端点）
 MESSAGE_EMBEDDINGS_ENABLED=0

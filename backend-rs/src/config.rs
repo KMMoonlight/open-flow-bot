@@ -66,6 +66,10 @@ pub struct Config {
     pub turn_inline: bool,
     pub searxng_url: Option<String>,
     pub browser_enabled: bool,
+    /// Defer MCP tool schemas and expose tool_search/tool_describe/tool_call
+    /// instead. Keeps the provider request small when many MCP servers are
+    /// configured; set TOOL_SEARCH_ENABLED=0 to load every schema up front.
+    pub tool_search_enabled: bool,
     /// Allow web_extract/browser to reach loopback and private network
     /// addresses. Off by default to prevent SSRF into the host or metadata
     /// services.
@@ -193,6 +197,7 @@ impl Config {
             turn_inline: env_bool("TURN_INLINE"),
             searxng_url: std::env::var("SEARXNG_URL").ok().filter(|s| !s.is_empty()),
             browser_enabled: env_bool_default("BROWSER_ENABLED", false),
+            tool_search_enabled: env_tool_search_enabled("TOOL_SEARCH_ENABLED", true),
             allow_private_urls: env_bool("ALLOW_PRIVATE_URLS"),
             web_blocklist: env_list("WEB_BLOCKLIST"),
             public_base_url: std::env::var("PUBLIC_BASE_URL")
@@ -337,6 +342,19 @@ fn env_bool_default(key: &str, default: bool) -> bool {
         Ok(value) => matches!(
             value.to_ascii_lowercase().as_str(),
             "1" | "true" | "yes" | "on"
+        ),
+        Err(_) => default,
+    }
+}
+
+/// Tool search accepts Hermes-style `auto`/`on`/`off` as well as booleans.
+/// Unknown non-empty values stay enabled so `auto` (the documented default)
+/// does the right thing.
+fn env_tool_search_enabled(key: &str, default: bool) -> bool {
+    match std::env::var(key) {
+        Ok(value) => !matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "0" | "false" | "no" | "off"
         ),
         Err(_) => default,
     }
