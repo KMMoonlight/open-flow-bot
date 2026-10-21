@@ -79,6 +79,7 @@ pub async fn build_state(config: Config) -> Result<AppState> {
     );
     registry.attach_runtime(runtime.clone());
     let scheduler = Scheduler::new(db.clone(), runtime.clone(), config.clone());
+    registry.attach_scheduler(scheduler.clone());
     let rate_limiter = Arc::new(RateLimiter::new(
         config.rate_limit_enabled,
         config.pair_rate_limit,

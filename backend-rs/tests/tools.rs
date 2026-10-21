@@ -484,3 +484,142 @@ async fn send_file_registers_and_attaches_artifact() {
     .unwrap();
     assert_eq!(attached, 1);
 }
+
+#[tokio::test]
+async fn cronjob_tool_manages_scoped_jobs() {
+    let dir = TempDir::new().unwrap();
+    let mut config = Config::build(dir.path().to_path_buf()).unwrap();
+    config.executor_url = "http://127.0.0.1:9".into();
+    let pool = db::connect(&config).await.unwrap();
+    let executor = ExecutorClient::new(&config);
+    let memory = MemoryStore::new(config.memory_path(), None);
+    let skills = SkillStore::new(config.skills_dir());
+    let mcp = McpHub::new(
+        pool.clone(),
+        personal_agent_backend::services::secrets::SecretStore::new(pool.clone(), None, None),
+        executor.clone(),
+    );
+    let registry = ToolRegistry::new(ToolContext {
+        config: Arc::new(config),
+        db: pool.clone(),
+        executor,
+        memory,
+        skills,
+        mcp,
+    });
+    let context = ToolCallContext {
+        conversation_id: "cron-conversation".into(),
+        turn_id: "cron-turn".into(),
+        user_id: "default".into(),
+        bot_id: "default".into(),
+    };
+
+    let created: Value = serde_json::from_str(
+        &registry
+            .execute_in_context(
+                "cronjob",
+                &json!({
+                    "action": "create",
+                    "name": "inbox check",
+                    "schedule": "every 2h",
+                    "prompt": "check the inbox"
+                }),
+                &context,
+            )
+            .await,
+    )
+    .unwrap();
+    let job_id = created["id"].as_str().unwrap().to_string();
+    assert_eq!(created["name"], "inbox check");
+    assert_eq!(created["enabled"], true);
+
+    let listed: Value = serde_json::from_str(
+        &registry
+            .execute_in_context("cronjob", &json!({"action": "list"}), &context)
+            .await,
+    )
+    .unwrap();
+    assert_eq!(listed["jobs"].as_array().unwrap().len(), 1);
+
+    let paused: Value = serde_json::from_str(
+        &registry
+            .execute_in_context(
+                "cronjob",
+                &json!({"action": "pause", "job_id": job_id}),
+                &context,
+            )
+            .await,
+    )
+    .unwrap();
+    assert_eq!(paused["enabled"], false);
+
+    let resumed: Value = serde_json::from_str(
+        &registry
+            .execute_in_context(
+                "cronjob",
+                &json!({"action": "resume", "job_id": job_id}),
+                &context,
+            )
+            .await,
+    )
+    .unwrap();
+    assert_eq!(resumed["enabled"], true);
+
+    let updated: Value = serde_json::from_str(
+        &registry
+            .execute_in_context(
+                "cronjob",
+                &json!({"action": "update", "job_id": job_id, "schedule": "every 6h"}),
+                &context,
+            )
+            .await,
+    )
+    .unwrap();
+    assert_eq!(updated["schedule"], "every 6h");
+
+    let runs: Value = serde_json::from_str(
+        &registry
+            .execute_in_context(
+                "cronjob",
+                &json!({"action": "runs", "job_id": job_id}),
+                &context,
+            )
+            .await,
+    )
+    .unwrap();
+    assert!(runs["runs"].as_array().unwrap().is_empty());
+
+    let other_bot = ToolCallContext {
+        bot_id: "other-bot".into(),
+        ..context.clone()
+    };
+    let denied: Value = serde_json::from_str(
+        &registry
+            .execute_in_context(
+                "cronjob",
+                &json!({"action": "get", "job_id": job_id}),
+                &other_bot,
+            )
+            .await,
+    )
+    .unwrap();
+    assert_eq!(denied["error"], "job not found");
+
+    let removed: Value = serde_json::from_str(
+        &registry
+            .execute_in_context(
+                "cronjob",
+                &json!({"action": "remove", "job_id": job_id}),
+                &context,
+            )
+            .await,
+    )
+    .unwrap();
+    assert_eq!(removed["deleted"], true);
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM jobs WHERE id = ?")
+        .bind(&job_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+}

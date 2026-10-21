@@ -10,10 +10,13 @@ use sqlx::SqlitePool;
 
 use crate::config::Config;
 use crate::db::now_iso;
+use crate::services::audit;
 use crate::services::documents;
+use crate::services::jobs::{self, JobChanges};
 use crate::services::mcp::McpHub;
 use crate::services::memories::MemoryService;
 use crate::services::memory::MemoryStore;
+use crate::services::scheduler::Scheduler;
 use crate::services::skills::SkillStore;
 use crate::services::subagents;
 
@@ -46,6 +49,7 @@ pub struct ToolCallContext {
 pub struct ToolRegistry {
     context: ToolContext,
     runtime: Arc<OnceCell<Arc<AgentRuntime>>>,
+    scheduler: Arc<OnceCell<Arc<Scheduler>>>,
 }
 
 impl ToolRegistry {
@@ -53,11 +57,16 @@ impl ToolRegistry {
         Self {
             context,
             runtime: Arc::new(OnceCell::new()),
+            scheduler: Arc::new(OnceCell::new()),
         }
     }
 
     pub fn attach_runtime(&self, runtime: Arc<AgentRuntime>) {
         let _ = self.runtime.set(runtime);
+    }
+
+    pub fn attach_scheduler(&self, scheduler: Arc<Scheduler>) {
+        let _ = self.scheduler.set(scheduler);
     }
 
     pub fn schemas(&self, user_id: &str) -> Vec<Value> {
@@ -314,6 +323,30 @@ impl ToolRegistry {
             json!({
                 "type": "function",
                 "function": {
+                    "name": "cronjob",
+                    "description": "Create and manage scheduled tasks for this bot. Jobs run a prompt in a fresh conversation, can attach skills, and support cron expressions, 'every 2h', 'in 30m' or 'at <ISO time>'. Actions: create, list, get, update, pause, resume, run, runs, remove.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "action": {"type": "string", "enum": ["create", "list", "get", "update", "pause", "resume", "run", "runs", "remove"]},
+                            "job_id": {"type": "string"},
+                            "name": {"type": "string", "description": "Job name; defaults to the first line of prompt."},
+                            "schedule": {"type": "string", "description": "Cron expression, 'every 2h', 'in 30m' or 'at 2026-11-01T09:00'."},
+                            "prompt": {"type": "string"},
+                            "timezone": {"type": "string", "description": "IANA timezone for schedules; defaults to UTC."},
+                            "skills": {"type": "array", "items": {"type": "string"}, "description": "Skill names attached to each run."},
+                            "enabled": {"type": "boolean"},
+                            "max_retries": {"type": "integer"},
+                            "retry_backoff_seconds": {"type": "integer"}
+                        },
+                        "required": ["action"],
+                        "additionalProperties": false
+                    }
+                }
+            }),
+            json!({
+                "type": "function",
+                "function": {
                     "name": "subagent",
                     "description": "Delegate a self-contained goal to a child agent with its own conversation. By default the call waits and returns the child's final answer. Set background=true to return immediately with a run id that can be checked with subagent_status. Pass output_schema to require a validated JSON result. Pass `tasks` (max 10) to delegate a batch concurrently; omit `goal` in that case.",
                     "parameters": {
@@ -482,6 +515,7 @@ impl ToolRegistry {
             "skills_list" => self.skills_list(context).await,
             "skill_view" => self.skill_view(arguments, context).await,
             "skill_manage" => self.skill_manage(arguments, context).await,
+            "cronjob" => self.cronjob(arguments, context).await,
             "subagent" => self.subagent(arguments, context).await,
             "subagent_status" => self.subagent_status(arguments, context).await,
             "memory" => self.memory(arguments, context).await,
@@ -1457,6 +1491,288 @@ impl ToolRegistry {
             }
             _ => Err("action must be create, update, delete, write_file or delete_file".into()),
         }
+    }
+
+    async fn cronjob(&self, arguments: &Value, context: &ToolCallContext) -> Result<Value, String> {
+        let action = arguments
+            .get("action")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        match action {
+            "create" => {
+                let schedule = arguments
+                    .get("schedule")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .ok_or("schedule is required for create")?;
+                let prompt = arguments
+                    .get("prompt")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .ok_or("prompt is required for create")?;
+                let timezone = arguments
+                    .get("timezone")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .unwrap_or("UTC");
+                let name = arguments
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| {
+                        prompt
+                            .lines()
+                            .next()
+                            .unwrap_or("Scheduled task")
+                            .chars()
+                            .take(80)
+                            .collect()
+                    });
+                let skills = self.cron_skills(arguments, context)?;
+                let enabled = arguments
+                    .get("enabled")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true);
+                let max_retries = arguments
+                    .get("max_retries")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0);
+                let retry_backoff_seconds = arguments
+                    .get("retry_backoff_seconds")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(60);
+                let row = jobs::create_job(
+                    &self.context.db,
+                    &context.user_id,
+                    &context.bot_id,
+                    &name,
+                    schedule,
+                    prompt,
+                    timezone,
+                    None,
+                    &skills,
+                    enabled,
+                    max_retries,
+                    retry_backoff_seconds,
+                )
+                .await
+                .map_err(|error| error.to_string())?;
+                self.audit_job(
+                    context,
+                    "job.created",
+                    &row.id,
+                    json!({
+                        "name": row.name,
+                        "schedule": row.schedule,
+                    }),
+                )
+                .await;
+                Ok(jobs::serialize_job(&row))
+            }
+            "list" => {
+                let rows = jobs::list_jobs(&self.context.db, &context.user_id)
+                    .await
+                    .map_err(|error| error.to_string())?;
+                let items: Vec<Value> = rows
+                    .iter()
+                    .filter(|row| row.bot_id == context.bot_id)
+                    .map(jobs::serialize_job)
+                    .collect();
+                Ok(json!({"jobs": items}))
+            }
+            "get" => {
+                let job = self.scoped_job(arguments, context).await?;
+                Ok(jobs::serialize_job(&job))
+            }
+            "runs" => {
+                let job = self.scoped_job(arguments, context).await?;
+                let runs = jobs::list_runs(&self.context.db, &job.id, 20)
+                    .await
+                    .map_err(|error| error.to_string())?;
+                Ok(json!({"job_id": job.id, "runs": runs}))
+            }
+            "update" => {
+                let job = self.scoped_job(arguments, context).await?;
+                let skills = if arguments.get("skills").is_some() {
+                    Some(self.cron_skills(arguments, context)?)
+                } else {
+                    None
+                };
+                let changes = JobChanges {
+                    name: arguments
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
+                    schedule: arguments
+                        .get("schedule")
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
+                    prompt: arguments
+                        .get("prompt")
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
+                    timezone: arguments
+                        .get("timezone")
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
+                    conversation_id: None,
+                    skills,
+                    enabled: arguments.get("enabled").and_then(Value::as_bool),
+                    max_retries: arguments.get("max_retries").and_then(Value::as_i64),
+                    retry_backoff_seconds: arguments
+                        .get("retry_backoff_seconds")
+                        .and_then(Value::as_i64),
+                };
+                let job = jobs::update_job(&self.context.db, &job.id, changes)
+                    .await
+                    .map_err(|error| error.to_string())?
+                    .ok_or("job not found")?;
+                self.audit_job(
+                    context,
+                    "job.updated",
+                    &job.id,
+                    json!({
+                        "enabled": job.enabled != 0,
+                    }),
+                )
+                .await;
+                Ok(jobs::serialize_job(&job))
+            }
+            "pause" | "resume" => {
+                let job = self.scoped_job(arguments, context).await?;
+                let enabled = action == "resume";
+                let job = jobs::update_job(
+                    &self.context.db,
+                    &job.id,
+                    JobChanges {
+                        name: None,
+                        schedule: None,
+                        prompt: None,
+                        timezone: None,
+                        conversation_id: None,
+                        skills: None,
+                        enabled: Some(enabled),
+                        max_retries: None,
+                        retry_backoff_seconds: None,
+                    },
+                )
+                .await
+                .map_err(|error| error.to_string())?
+                .ok_or("job not found")?;
+                let verb = if enabled { "job.resumed" } else { "job.paused" };
+                self.audit_job(context, verb, &job.id, json!({})).await;
+                Ok(jobs::serialize_job(&job))
+            }
+            "run" => {
+                let job = self.scoped_job(arguments, context).await?;
+                let scheduler = self
+                    .scheduler
+                    .get()
+                    .ok_or("scheduler is not ready")?
+                    .clone();
+                self.audit_job(
+                    context,
+                    "job.triggered",
+                    &job.id,
+                    json!({
+                        "trigger": "manual",
+                    }),
+                )
+                .await;
+                // Run inline (rather than tokio::spawn) so the tool future
+                // stays non-Send like the rest of the recursive turn loop.
+                let run = scheduler
+                    .run_job(&job.id, "manual")
+                    .await
+                    .map_err(|error| error.to_string())?;
+                let status = run
+                    .as_ref()
+                    .and_then(|value| value.get("status"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("triggered");
+                Ok(json!({"status": status, "run": run}))
+            }
+            "remove" => {
+                let job = self.scoped_job(arguments, context).await?;
+                jobs::delete_job(&self.context.db, &job.id)
+                    .await
+                    .map_err(|error| error.to_string())?;
+                self.audit_job(context, "job.deleted", &job.id, json!({}))
+                    .await;
+                Ok(json!({"deleted": true}))
+            }
+            _ => Err(
+                "action must be create, list, get, update, pause, resume, run, runs or remove"
+                    .into(),
+            ),
+        }
+    }
+
+    fn cron_skills(
+        &self,
+        arguments: &Value,
+        context: &ToolCallContext,
+    ) -> Result<Vec<String>, String> {
+        let skills: Vec<String> = match arguments.get("skills") {
+            None => Vec::new(),
+            Some(Value::Array(items)) => items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string)
+                .collect(),
+            Some(_) => return Err("skills must be an array of skill names".into()),
+        };
+        let store = SkillStore::new(self.context.config.skills_dir_for_user(&context.user_id));
+        for skill in &skills {
+            if store.get(skill).is_none() {
+                return Err(format!("skill not found: {skill}"));
+            }
+        }
+        Ok(skills)
+    }
+
+    async fn scoped_job(
+        &self,
+        arguments: &Value,
+        context: &ToolCallContext,
+    ) -> Result<jobs::JobRow, String> {
+        let job_id = arguments
+            .get("job_id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or("job_id is required")?;
+        jobs::get_job(&self.context.db, job_id)
+            .await
+            .map_err(|error| error.to_string())?
+            .filter(|row| row.user_id == context.user_id && row.bot_id == context.bot_id)
+            .ok_or_else(|| "job not found".to_string())
+    }
+
+    async fn audit_job(
+        &self,
+        context: &ToolCallContext,
+        action: &str,
+        job_id: &str,
+        detail: Value,
+    ) {
+        let _ = audit::record_scoped(
+            &self.context.db,
+            None,
+            Some(&context.user_id),
+            Some(&context.bot_id),
+            action,
+            Some(job_id),
+            detail,
+        )
+        .await;
     }
 
     async fn subagent(
