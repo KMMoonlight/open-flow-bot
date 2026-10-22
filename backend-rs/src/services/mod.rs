@@ -16,6 +16,7 @@ pub mod notifications;
 pub mod otel;
 pub mod pairing;
 pub mod plugins;
+pub mod provider_connections;
 pub mod provider_oauth;
 pub mod push;
 pub mod rate_limit;

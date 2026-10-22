@@ -20,7 +20,7 @@
 | 通知 | `/notifications` | 未读过滤、标记已读/未读、删除、批量已读 |
 | 审计 | `/audit` | 按 action 精确过滤，展开 JSON 详情 |
 | 设备 | `/devices` | 查看、轮换、撤销设备 token |
-| 配置 | `/config` | Provider 凭证/端点、路由、Agent、限流、网络、留存等运行时配置 |
+| 配置 | `/config` | Provider 列表与增删改、端点/密钥、路由、Agent、限流、网络、留存等运行时配置 |
 | 模型 | `/models` | 查看 Provider/模型目录，设置默认模型 |
 | 设置 | `/settings` | 审批策略、guardrails、预算与成本 |
 
@@ -100,7 +100,7 @@ src/
   hooks.ts            useAsync / useDebounced / useDocumentTitle
   types.ts            与后端 API 对应的 TypeScript 类型
   components/
-    AppShell.tsx      侧边栏、移动端抽屉、顶栏
+    AppShell.tsx      侧边栏、移动端抽屉
     ui.tsx            按钮、卡片、表单、Modal、Toast 等基础组件
   pages/              各功能页面
   index.css           Tailwind v4 主题 token 与组件类

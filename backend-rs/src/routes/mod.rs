@@ -19,6 +19,7 @@ pub mod notifications;
 pub mod openai;
 pub mod openapi;
 pub mod plugins;
+pub mod providers;
 pub mod push;
 pub mod search;
 pub mod secrets;
@@ -147,6 +148,14 @@ pub fn app(state: AppState) -> Router {
         .route("/v1/settings", get(settings::get).put(settings::update))
         .route("/v1/config", get(config::get).put(config::update))
         .route("/v1/config/restart", post(config::restart))
+        .route(
+            "/v1/providers",
+            get(providers::list).post(providers::create),
+        )
+        .route(
+            "/v1/providers/{name}",
+            put(providers::update).delete(providers::delete),
+        )
         .route(
             "/v1/browser/credentials",
             get(browser_credentials::list)

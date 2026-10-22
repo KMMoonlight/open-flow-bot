@@ -451,3 +451,28 @@ export interface ConfigResponse {
   restart_pending: boolean;
   vault_enabled: boolean;
 }
+
+export interface ProviderKind {
+  value: string;
+  label: string;
+  default_base_url: string;
+  needs_api_version: boolean;
+}
+
+export interface ProviderConnection {
+  name: string;
+  kind: string;
+  base_url: string;
+  model: string;
+  api_version: string;
+  enabled: boolean;
+  configured: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProvidersResponse {
+  connections: ProviderConnection[];
+  kinds: ProviderKind[];
+  vault_enabled: boolean;
+}

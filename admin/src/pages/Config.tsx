@@ -1,8 +1,9 @@
 import { useMemo, useState } from "react";
-import { RotateCw, Save } from "lucide-react";
+import { ArrowLeft, RotateCw, Save } from "lucide-react";
 import { useAuth } from "@/auth";
 import { api, errorMessage } from "@/api";
 import { useAsync, useDocumentTitle } from "@/hooks";
+import { ProviderManager } from "@/components/ProviderManager";
 import {
   Button,
   Card,
@@ -29,6 +30,15 @@ function compactValue(field: ConfigField, draft: string | undefined): string {
   return field.value ?? "";
 }
 
+const PROVIDER_GROUP_IDS = new Set([
+  "openai",
+  "responses",
+  "anthropic",
+  "gemini",
+  "bedrock",
+  "azure",
+]);
+
 export function ConfigPage() {
   const token = useAuth().token!;
   const toast = useToast();
@@ -43,12 +53,26 @@ export function ConfigPage() {
   const [busy, setBusy] = useState(false);
   const [restarting, setRestarting] = useState(false);
   const [confirmRestart, setConfirmRestart] = useState(false);
+  const [editingStatic, setEditingStatic] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   useDocumentTitle("配置");
 
   const active = useMemo(
     () => config.data?.sections.find((item) => item.id === section),
     [config.data, section],
+  );
+  const providerGroups = useMemo(
+    () =>
+      active?.groups.filter((group) => PROVIDER_GROUP_IDS.has(group.id)) ?? [],
+    [active],
+  );
+  const otherGroups = useMemo(
+    () =>
+      active?.groups.filter((group) => !PROVIDER_GROUP_IDS.has(group.id)) ?? [],
+    [active],
+  );
+  const staticProvider = providerGroups.find(
+    (group) => group.id === editingStatic,
   );
   const fields = useMemo(
     () =>
@@ -261,7 +285,10 @@ export function ConfigPage() {
           <button
             key={item.id}
             type="button"
-            onClick={() => setSection(item.id)}
+            onClick={() => {
+              setSection(item.id);
+              setEditingStatic(null);
+            }}
             className={
               section === item.id
                 ? "rounded bg-primary-wash px-2.5 py-1 text-[12px] font-medium text-primary-active"
@@ -275,19 +302,67 @@ export function ConfigPage() {
 
       {active ? (
         <div className="space-y-3">
-          {active.groups.map((group) => (
-            <GroupCard
-              key={group.id}
-              group={group}
-              drafts={drafts}
-              cleared={cleared}
-              reverts={reverts}
-              onEdit={edit}
-              onClear={clearSecret}
-              onUndoClear={undoClear}
-              onRevert={revert}
-            />
-          ))}
+          {section === "providers" ? (
+            staticProvider ? (
+              <>
+                <div>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    icon={ArrowLeft}
+                    onClick={() => setEditingStatic(null)}
+                  >
+                    返回 Provider 列表
+                  </Button>
+                </div>
+                <GroupCard
+                  group={staticProvider}
+                  drafts={drafts}
+                  cleared={cleared}
+                  reverts={reverts}
+                  onEdit={edit}
+                  onClear={clearSecret}
+                  onUndoClear={undoClear}
+                  onRevert={revert}
+                />
+              </>
+            ) : (
+              <>
+                <ProviderManager
+                  groups={providerGroups}
+                  vaultEnabled={config.data.vault_enabled}
+                  onConfigureStatic={setEditingStatic}
+                />
+                {otherGroups.map((group) => (
+                  <GroupCard
+                    key={group.id}
+                    group={group}
+                    drafts={drafts}
+                    cleared={cleared}
+                    reverts={reverts}
+                    onEdit={edit}
+                    onClear={clearSecret}
+                    onUndoClear={undoClear}
+                    onRevert={revert}
+                  />
+                ))}
+              </>
+            )
+          ) : (
+            active.groups.map((group) => (
+              <GroupCard
+                key={group.id}
+                group={group}
+                drafts={drafts}
+                cleared={cleared}
+                reverts={reverts}
+                onEdit={edit}
+                onClear={clearSecret}
+                onUndoClear={undoClear}
+                onRevert={revert}
+              />
+            ))
+          )}
         </div>
       ) : (
         <Card>

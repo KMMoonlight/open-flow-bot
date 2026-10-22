@@ -11,6 +11,7 @@ use crate::config::Config;
 use crate::config_center;
 use crate::error::{ApiError, ApiResult};
 use crate::services::audit;
+use crate::services::provider_connections;
 use crate::state::AppState;
 
 #[derive(Deserialize)]
@@ -62,6 +63,15 @@ pub async fn update(
     // Provider credentials and routing rebuild immediately; everything else
     // is picked up by the next process start.
     state.runtime.providers.reload_static(&config);
+    if state.secrets.enabled() {
+        provider_connections::register_all(
+            &state.runtime.providers,
+            &state.db,
+            &state.secrets,
+            &config,
+        )
+        .await;
+    }
     if !config_center::all_hot(&changed) {
         state
             .config_restart_pending

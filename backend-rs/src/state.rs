@@ -63,6 +63,15 @@ pub async fn build_state(config: Config) -> Result<AppState> {
     if registered > 0 {
         tracing::info!(count = registered, "registered OAuth provider profiles");
     }
+    let connections =
+        crate::services::provider_connections::register_all(&providers, &db, &secrets, &config)
+            .await;
+    if connections > 0 {
+        tracing::info!(
+            count = connections,
+            "registered console provider connections"
+        );
+    }
     let executor = ExecutorClient::new(&config);
     let memory = MemoryStore::new(config.memory_path(), None);
     let otel = OtelExporter::new(&config);

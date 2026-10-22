@@ -1727,6 +1727,206 @@
         }
       }
     },
+    "/v1/providers": {
+      "get": {
+        "summary": "List provider connections",
+        "description": "Returns dynamic provider connections plus the provider kinds that can be added. Credentials are never returned; `configured` only reports whether a credential is stored.",
+        "tags": [
+          "providers"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "post": {
+        "summary": "Add a provider connection",
+        "description": "Stores the connection and its API key in the encrypted vault, then registers it for runtime routing and `/v1/models`. Names are 2-40 lowercase `[a-z0-9_-]` characters and cannot reuse a built-in provider or OAuth profile name.",
+        "tags": [
+          "providers"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "name",
+                  "kind",
+                  "model",
+                  "api_key"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "openai",
+                      "openai_responses",
+                      "anthropic",
+                      "gemini",
+                      "openrouter",
+                      "azure_openai"
+                    ]
+                  },
+                  "model": {
+                    "type": "string",
+                    "description": "Default model used when this provider is selected without a model suffix"
+                  },
+                  "base_url": {
+                    "type": "string",
+                    "description": "Defaults to the provider kind's public endpoint; required for Azure OpenAI"
+                  },
+                  "api_key": {
+                    "type": "string",
+                    "description": "One key, or multiple comma/newline separated keys for rotation"
+                  },
+                  "api_version": {
+                    "type": "string",
+                    "description": "Azure OpenAI only; defaults to 2024-10-21"
+                  },
+                  "enabled": {
+                    "type": "boolean",
+                    "default": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Created connection"
+          },
+          "400": {
+            "description": "Validation failed or the name is already in use"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/providers/{name}": {
+      "put": {
+        "summary": "Update a provider connection",
+        "description": "Leaving `api_key` empty keeps the stored credential. Disabling a connection unregisters it from `/v1/models` without deleting it.",
+        "tags": [
+          "providers"
+        ],
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "kind",
+                  "model"
+                ],
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "openai",
+                      "openai_responses",
+                      "anthropic",
+                      "gemini",
+                      "openrouter",
+                      "azure_openai"
+                    ]
+                  },
+                  "model": {
+                    "type": "string"
+                  },
+                  "base_url": {
+                    "type": "string"
+                  },
+                  "api_key": {
+                    "type": "string",
+                    "description": "Empty keeps the existing credential"
+                  },
+                  "api_version": {
+                    "type": "string"
+                  },
+                  "enabled": {
+                    "type": "boolean",
+                    "default": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated connection"
+          },
+          "400": {
+            "description": "Validation failed"
+          },
+          "404": {
+            "description": "Provider not found"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "delete": {
+        "summary": "Delete a provider connection",
+        "description": "Removes the connection, its stored credential, and its models from runtime routing.",
+        "tags": [
+          "providers"
+        ],
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted"
+          },
+          "404": {
+            "description": "Provider not found"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/v1/sync": {
       "get": {
         "summary": "Incremental sync",

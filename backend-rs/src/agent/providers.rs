@@ -311,9 +311,9 @@ pub struct ProviderRouter {
     fallbacks: std::sync::RwLock<Vec<String>>,
 }
 
-/// Providers built from the base config. OAuth profiles use other names and
-/// survive a reload.
-const STATIC_PROVIDERS: &[&str] = &[
+/// Providers built from the base config. OAuth profiles and console-added
+/// provider connections use other names and survive a reload.
+pub(crate) const STATIC_PROVIDERS: &[&str] = &[
     "mock",
     "openai",
     "openai_responses",
@@ -474,6 +474,19 @@ impl ProviderRouter {
                 models.remove(name);
             }
         }
+    }
+
+    /// Remove a runtime provider, used when a console-managed connection is
+    /// deleted or disabled.
+    pub fn unregister(&self, name: &str) {
+        self.providers
+            .write()
+            .unwrap_or_else(|error| error.into_inner())
+            .remove(name);
+        self.models
+            .write()
+            .unwrap_or_else(|error| error.into_inner())
+            .remove(name);
     }
 
     /// Whether this provider has the credentials/configuration it needs.
