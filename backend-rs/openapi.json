@@ -1769,14 +1769,7 @@
                   },
                   "kind": {
                     "type": "string",
-                    "enum": [
-                      "openai",
-                      "openai_responses",
-                      "anthropic",
-                      "gemini",
-                      "openrouter",
-                      "azure_openai"
-                    ]
+                    "description": "Provider preset id from GET /v1/providers (openai, anthropic, gemini, azure_openai, deepseek, groq, openrouter, ollama, custom, and others)"
                   },
                   "model": {
                     "type": "string",
@@ -1848,14 +1841,7 @@
                 "properties": {
                   "kind": {
                     "type": "string",
-                    "enum": [
-                      "openai",
-                      "openai_responses",
-                      "anthropic",
-                      "gemini",
-                      "openrouter",
-                      "azure_openai"
-                    ]
+                    "description": "Provider preset id from GET /v1/providers (openai, anthropic, gemini, azure_openai, deepseek, groq, openrouter, ollama, custom, and others)"
                   },
                   "model": {
                     "type": "string"

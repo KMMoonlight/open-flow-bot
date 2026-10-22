@@ -458,6 +458,7 @@ export interface ProviderKind {
   label: string;
   default_base_url: string;
   needs_api_version: boolean;
+  group: string;
 }
 
 export interface ProviderConnection {

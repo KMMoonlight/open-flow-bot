@@ -33,12 +33,36 @@ const STATIC_NAMES: Record<string, string> = {
   azure: "azure_openai",
 };
 
+const RESERVED_NAMES = new Set([...Object.values(STATIC_NAMES), "wency"]);
+
 const FALLBACK_KIND: ProviderKind = {
   value: "openai",
-  label: "OpenAI 兼容",
+  label: "OpenAI",
   default_base_url: "https://api.openai.com/v1",
   needs_api_version: false,
+  group: "common",
 };
+
+const KIND_GROUP_LABELS: Record<string, string> = {
+  common: "常用",
+  hosted: "托管服务",
+  local: "本地与自定义",
+};
+
+function groupedKinds(kinds: ProviderKind[]) {
+  const groups = new Map<string, ProviderKind[]>();
+  for (const kind of kinds) {
+    const key = kind.group || "hosted";
+    const items = groups.get(key) ?? [];
+    items.push(kind);
+    groups.set(key, items);
+  }
+  return [...groups.entries()].map(([key, items]) => ({
+    key,
+    label: KIND_GROUP_LABELS[key] ?? "其他",
+    items,
+  }));
+}
 
 interface FormState {
   name: string;
@@ -151,8 +175,17 @@ export function ProviderManager({
       const keepBase =
         current.base_url.trim() &&
         current.base_url !== previous?.default_base_url;
+      const nameIsAuto =
+        !current.name.trim() || current.name === current.kind;
+      const nextName =
+        creating && nameIsAuto
+          ? RESERVED_NAMES.has(value)
+            ? ""
+            : value
+          : current.name;
       return {
         ...current,
+        name: nextName,
         kind: value,
         base_url: keepBase ? current.base_url : next.default_base_url,
         api_version: next.needs_api_version
@@ -393,10 +426,14 @@ export function ProviderManager({
                 value={form.kind}
                 onChange={(event) => chooseKind(event.target.value)}
               >
-                {kinds.map((kind) => (
-                  <option key={kind.value} value={kind.value}>
-                    {kind.label}
-                  </option>
+                {groupedKinds(kinds).map((group) => (
+                  <optgroup key={group.key} label={group.label}>
+                    {group.items.map((kind) => (
+                      <option key={kind.value} value={kind.value}>
+                        {kind.label}
+                      </option>
+                    ))}
+                  </optgroup>
                 ))}
               </Select>
             </Field>

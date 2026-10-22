@@ -178,7 +178,7 @@ docker compose exec api admin revoke <device_id>
 
 ## 接真实模型
 
-推荐直接打开控制台的 **配置 → Provider**，点 **添加 Provider** 选择类型并填写 API Key、Base URL 和默认模型；也可以继续配置环境变量里的内置 Provider。添加的 Provider 会出现在列表中，可随时编辑、停用或删除，凭证加密入库并即时生效，随后在 **模型** 页面设为默认即可。
+推荐直接打开控制台的 **配置 → Provider**，点 **添加 Provider** 选择类型并填写 API Key、Base URL 和默认模型。内置 OpenAI、Anthropic、Gemini、DeepSeek、Groq、OpenRouter、Ollama 等 40 多个预设，也可以用「OpenAI 兼容（自定义）」接入任意兼容端点；添加的 Provider 会出现在列表中，可随时编辑、停用或删除，凭证加密入库并即时生效，随后在 **模型** 页面设为默认即可。
 
 也可以继续用 `.env` 作为启动默认值：
 

@@ -25,44 +25,387 @@ pub struct KindSpec {
     pub label: &'static str,
     pub default_base_url: &'static str,
     pub needs_api_version: bool,
+    /// Wire protocol used by the adapter: `openai`, `responses`, `anthropic`,
+    /// `gemini` or `azure`.
+    pub protocol: &'static str,
+    pub group: &'static str,
 }
 
+const COMMON: &str = "common";
+const HOSTED: &str = "hosted";
+const LOCAL: &str = "local";
+
+/// Provider presets. Most hosted providers expose an OpenAI-compatible API,
+/// so adding a provider mostly means choosing its default endpoint. `custom`
+/// covers any other OpenAI-compatible gateway and requires a base URL.
 pub const KINDS: &[KindSpec] = &[
     KindSpec {
         value: "openai",
-        label: "OpenAI 兼容",
+        label: "OpenAI",
         default_base_url: "https://api.openai.com/v1",
         needs_api_version: false,
+        protocol: "openai",
+        group: COMMON,
     },
     KindSpec {
         value: "openai_responses",
         label: "OpenAI Responses",
         default_base_url: "https://api.openai.com/v1",
         needs_api_version: false,
+        protocol: "responses",
+        group: COMMON,
     },
     KindSpec {
         value: "anthropic",
         label: "Anthropic",
         default_base_url: "https://api.anthropic.com/v1",
         needs_api_version: false,
+        protocol: "anthropic",
+        group: COMMON,
     },
     KindSpec {
         value: "gemini",
-        label: "Gemini",
+        label: "Google Gemini",
         default_base_url: "https://generativelanguage.googleapis.com/v1beta",
         needs_api_version: false,
-    },
-    KindSpec {
-        value: "openrouter",
-        label: "OpenRouter",
-        default_base_url: "https://openrouter.ai/api/v1",
-        needs_api_version: false,
+        protocol: "gemini",
+        group: COMMON,
     },
     KindSpec {
         value: "azure_openai",
         label: "Azure OpenAI",
         default_base_url: "",
         needs_api_version: true,
+        protocol: "azure",
+        group: COMMON,
+    },
+    KindSpec {
+        value: "openrouter",
+        label: "OpenRouter",
+        default_base_url: "https://openrouter.ai/api/v1",
+        needs_api_version: false,
+        protocol: "openai",
+        group: COMMON,
+    },
+    KindSpec {
+        value: "deepseek",
+        label: "DeepSeek",
+        default_base_url: "https://api.deepseek.com/v1",
+        needs_api_version: false,
+        protocol: "openai",
+        group: COMMON,
+    },
+    KindSpec {
+        value: "groq",
+        label: "Groq",
+        default_base_url: "https://api.groq.com/openai/v1",
+        needs_api_version: false,
+        protocol: "openai",
+        group: COMMON,
+    },
+    KindSpec {
+        value: "mistral",
+        label: "Mistral",
+        default_base_url: "https://api.mistral.ai/v1",
+        needs_api_version: false,
+        protocol: "openai",
+        group: COMMON,
+    },
+    KindSpec {
+        value: "xai",
+        label: "xAI",
+        default_base_url: "https://api.x.ai/v1",
+        needs_api_version: false,
+        protocol: "openai",
+        group: COMMON,
+    },
+    KindSpec {
+        value: "together",
+        label: "Together AI",
+        default_base_url: "https://api.together.xyz/v1",
+        needs_api_version: false,
+        protocol: "openai",
+        group: HOSTED,
+    },
+    KindSpec {
+        value: "fireworks",
+        label: "Fireworks AI",
+        default_base_url: "https://api.fireworks.ai/inference/v1",
+        needs_api_version: false,
+        protocol: "openai",
+        group: HOSTED,
+    },
+    KindSpec {
+        value: "perplexity",
+        label: "Perplexity",
+        default_base_url: "https://api.perplexity.ai",
+        needs_api_version: false,
+        protocol: "openai",
+        group: HOSTED,
+    },
+    KindSpec {
+        value: "cohere",
+        label: "Cohere",
+        default_base_url: "https://api.cohere.ai/compatibility/v1",
+        needs_api_version: false,
+        protocol: "openai",
+        group: HOSTED,
+    },
+    KindSpec {
+        value: "cerebras",
+        label: "Cerebras",
+        default_base_url: "https://api.cerebras.ai/v1",
+        needs_api_version: false,
+        protocol: "openai",
+        group: HOSTED,
+    },
+    KindSpec {
+        value: "sambanova",
+        label: "SambaNova",
+        default_base_url: "https://api.sambanova.ai/v1",
+        needs_api_version: false,
+        protocol: "openai",
+        group: HOSTED,
+    },
+    KindSpec {
+        value: "nebius",
+        label: "Nebius",
+        default_base_url: "https://api.studio.nebius.ai/v1",
+        needs_api_version: false,
+        protocol: "openai",
+        group: HOSTED,
+    },
+    KindSpec {
+        value: "nvidia_nim",
+        label: "NVIDIA NIM",
+        default_base_url: "https://integrate.api.nvidia.com/v1",
+        needs_api_version: false,
+        protocol: "openai",
+        group: HOSTED,
+    },
+    KindSpec {
+        value: "deepinfra",
+        label: "DeepInfra",
+        default_base_url: "https://api.deepinfra.com/v1/openai",
+        needs_api_version: false,
+        protocol: "openai",
+        group: HOSTED,
+    },
+    KindSpec {
+        value: "hyperbolic",
+        label: "Hyperbolic",
+        default_base_url: "https://api.hyperbolic.xyz/v1",
+        needs_api_version: false,
+        protocol: "openai",
+        group: HOSTED,
+    },
+    KindSpec {
+        value: "novita",
+        label: "Novita AI",
+        default_base_url: "https://api.novita.ai/v3/openai",
+        needs_api_version: false,
+        protocol: "openai",
+        group: HOSTED,
+    },
+    KindSpec {
+        value: "lambda",
+        label: "Lambda",
+        default_base_url: "https://api.lambda.ai/v1",
+        needs_api_version: false,
+        protocol: "openai",
+        group: HOSTED,
+    },
+    KindSpec {
+        value: "featherless",
+        label: "Featherless",
+        default_base_url: "https://api.featherless.ai/v1",
+        needs_api_version: false,
+        protocol: "openai",
+        group: HOSTED,
+    },
+    KindSpec {
+        value: "chutes",
+        label: "Chutes",
+        default_base_url: "https://llm.chutes.ai/v1",
+        needs_api_version: false,
+        protocol: "openai",
+        group: HOSTED,
+    },
+    KindSpec {
+        value: "ai21",
+        label: "AI21",
+        default_base_url: "https://api.ai21.com/studio/v1",
+        needs_api_version: false,
+        protocol: "openai",
+        group: HOSTED,
+    },
+    KindSpec {
+        value: "friendli",
+        label: "FriendliAI",
+        default_base_url: "https://api.friendli.ai/serverless/v1",
+        needs_api_version: false,
+        protocol: "openai",
+        group: HOSTED,
+    },
+    KindSpec {
+        value: "poe",
+        label: "Poe",
+        default_base_url: "https://api.poe.com/v1",
+        needs_api_version: false,
+        protocol: "openai",
+        group: HOSTED,
+    },
+    KindSpec {
+        value: "huggingface",
+        label: "Hugging Face",
+        default_base_url: "https://router.huggingface.co/v1",
+        needs_api_version: false,
+        protocol: "openai",
+        group: HOSTED,
+    },
+    KindSpec {
+        value: "meta_llama",
+        label: "Meta Llama API",
+        default_base_url: "https://api.llama.com/compat/v1",
+        needs_api_version: false,
+        protocol: "openai",
+        group: HOSTED,
+    },
+    KindSpec {
+        value: "vercel_ai_gateway",
+        label: "Vercel AI Gateway",
+        default_base_url: "https://ai-gateway.vercel.sh/v1",
+        needs_api_version: false,
+        protocol: "openai",
+        group: HOSTED,
+    },
+    KindSpec {
+        value: "moonshot",
+        label: "Moonshot / Kimi",
+        default_base_url: "https://api.moonshot.ai/v1",
+        needs_api_version: false,
+        protocol: "openai",
+        group: HOSTED,
+    },
+    KindSpec {
+        value: "dashscope",
+        label: "DashScope / Qwen",
+        default_base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        needs_api_version: false,
+        protocol: "openai",
+        group: HOSTED,
+    },
+    KindSpec {
+        value: "zhipu",
+        label: "Zhipu / GLM",
+        default_base_url: "https://open.bigmodel.cn/api/paas/v4",
+        needs_api_version: false,
+        protocol: "openai",
+        group: HOSTED,
+    },
+    KindSpec {
+        value: "minimax",
+        label: "MiniMax",
+        default_base_url: "https://api.minimax.io/v1",
+        needs_api_version: false,
+        protocol: "openai",
+        group: HOSTED,
+    },
+    KindSpec {
+        value: "siliconflow",
+        label: "SiliconFlow",
+        default_base_url: "https://api.siliconflow.cn/v1",
+        needs_api_version: false,
+        protocol: "openai",
+        group: HOSTED,
+    },
+    KindSpec {
+        value: "volcengine",
+        label: "Volcengine Ark",
+        default_base_url: "https://ark.cn-beijing.volces.com/api/v3",
+        needs_api_version: false,
+        protocol: "openai",
+        group: HOSTED,
+    },
+    KindSpec {
+        value: "baichuan",
+        label: "Baichuan",
+        default_base_url: "https://api.baichuan-ai.com/v1",
+        needs_api_version: false,
+        protocol: "openai",
+        group: HOSTED,
+    },
+    KindSpec {
+        value: "yi",
+        label: "01.AI / Yi",
+        default_base_url: "https://api.lingyiwanwu.com/v1",
+        needs_api_version: false,
+        protocol: "openai",
+        group: HOSTED,
+    },
+    KindSpec {
+        value: "stepfun",
+        label: "StepFun",
+        default_base_url: "https://api.stepfun.com/v1",
+        needs_api_version: false,
+        protocol: "openai",
+        group: HOSTED,
+    },
+    KindSpec {
+        value: "hunyuan",
+        label: "Tencent Hunyuan",
+        default_base_url: "https://api.hunyuan.cloud.tencent.com/v1",
+        needs_api_version: false,
+        protocol: "openai",
+        group: HOSTED,
+    },
+    KindSpec {
+        value: "qianfan",
+        label: "Baidu Qianfan",
+        default_base_url: "https://qianfan.baidubce.com/v2",
+        needs_api_version: false,
+        protocol: "openai",
+        group: HOSTED,
+    },
+    KindSpec {
+        value: "ollama",
+        label: "Ollama",
+        default_base_url: "",
+        needs_api_version: false,
+        protocol: "openai",
+        group: LOCAL,
+    },
+    KindSpec {
+        value: "vllm",
+        label: "vLLM",
+        default_base_url: "",
+        needs_api_version: false,
+        protocol: "openai",
+        group: LOCAL,
+    },
+    KindSpec {
+        value: "lmstudio",
+        label: "LM Studio",
+        default_base_url: "",
+        needs_api_version: false,
+        protocol: "openai",
+        group: LOCAL,
+    },
+    KindSpec {
+        value: "llamacpp",
+        label: "llama.cpp",
+        default_base_url: "",
+        needs_api_version: false,
+        protocol: "openai",
+        group: LOCAL,
+    },
+    KindSpec {
+        value: "custom",
+        label: "OpenAI 兼容（自定义）",
+        default_base_url: "",
+        needs_api_version: false,
+        protocol: "openai",
+        group: LOCAL,
     },
 ];
 
@@ -80,6 +423,7 @@ pub fn kinds_json() -> Value {
                     "label": spec.label,
                     "default_base_url": spec.default_base_url,
                     "needs_api_version": spec.needs_api_version,
+                    "group": spec.group,
                 })
             })
             .collect(),
@@ -442,9 +786,11 @@ fn build_provider(
     if keys.is_empty() {
         return Err("provider API key is empty".into());
     }
+    let spec =
+        kind_spec(&row.kind).ok_or_else(|| format!("unknown provider kind '{}'", row.kind))?;
     let timeout = Duration::from_secs(120);
-    let provider: Arc<dyn Provider> = match row.kind.as_str() {
-        "openai" | "openrouter" => Arc::new(
+    let provider: Arc<dyn Provider> = match spec.protocol {
+        "openai" => Arc::new(
             crate::agent::openai::OpenAIProvider::with_keys(
                 keys,
                 row.base_url.clone(),
@@ -453,13 +799,11 @@ fn build_provider(
             )
             .with_provider_routing(config.provider_routing.clone()),
         ),
-        "openai_responses" => {
-            Arc::new(crate::agent::responses::OpenAIResponsesProvider::with_keys(
-                keys,
-                row.base_url.clone(),
-                timeout,
-            ))
-        }
+        "responses" => Arc::new(crate::agent::responses::OpenAIResponsesProvider::with_keys(
+            keys,
+            row.base_url.clone(),
+            timeout,
+        )),
         "anthropic" => Arc::new(
             crate::agent::anthropic::AnthropicProvider::with_keys(
                 keys,
@@ -475,7 +819,7 @@ fn build_provider(
             row.base_url.clone(),
             timeout,
         )),
-        "azure_openai" => Arc::new(
+        "azure" => Arc::new(
             crate::agent::openai::OpenAIProvider::with_keys(
                 keys,
                 format!(
@@ -488,7 +832,7 @@ fn build_provider(
             )
             .with_azure_style("api-key", format!("api-version={}", row.api_version)),
         ),
-        other => return Err(format!("unknown provider kind '{other}'")),
+        other => return Err(format!("unknown provider protocol '{other}'")),
     };
     Ok(provider)
 }
@@ -555,5 +899,27 @@ mod tests {
         )
         .unwrap();
         assert_eq!(azure.api_version, DEFAULT_AZURE_API_VERSION);
+
+        let deepseek = normalize(
+            Input {
+                kind: "deepseek".into(),
+                ..input("openai")
+            },
+            true,
+        )
+        .unwrap();
+        assert_eq!(deepseek.base_url, "https://api.deepseek.com/v1");
+        assert!(
+            normalize(
+                Input {
+                    kind: "custom".into(),
+                    ..input("openai")
+                },
+                true
+            )
+            .is_err(),
+            "custom providers need an explicit base URL"
+        );
+        assert!(KINDS.len() >= 40);
     }
 }
