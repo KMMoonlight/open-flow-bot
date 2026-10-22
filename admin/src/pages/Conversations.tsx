@@ -95,9 +95,7 @@ export function ConversationsPage() {
   return (
     <div className="animate-fade-up">
       <PageHeader
-        eyebrow="Workspace"
         title="会话"
-        description="浏览所有 Bot 的对话记录，查看消息上下文与工具调用。"
         actions={
           <Button
             variant="primary"
@@ -112,7 +110,7 @@ export function ConversationsPage() {
         }
       />
 
-      <div className="mb-4 flex flex-wrap items-center gap-2">
+      <div className="mb-2 flex flex-wrap items-center gap-2">
         <div className="relative min-w-[220px] flex-1 sm:max-w-xs">
           <Search
             size={15}
@@ -137,7 +135,7 @@ export function ConversationsPage() {
             </option>
           ))}
         </Select>
-        <label className="flex cursor-pointer items-center gap-2 rounded-md border border-hairline bg-surface px-3 py-1.5 text-[13px] text-ink-muted">
+        <label className="flex cursor-pointer items-center gap-1.5 rounded border border-hairline bg-surface px-2 py-1 text-[12px] text-ink-muted">
           <input
             type="checkbox"
             checked={includeArchived}
@@ -146,7 +144,7 @@ export function ConversationsPage() {
           />
           含已归档
         </label>
-        <span className="ml-auto text-[12px] text-ink-faint">
+        <span className="ml-auto text-[11px] text-ink-faint">
           {visible.length} 个会话
         </span>
       </div>
@@ -162,11 +160,6 @@ export function ConversationsPage() {
               icon={MessagesSquare}
               title={
                 conversations.data?.length ? "没有匹配的会话" : "还没有会话"
-              }
-              description={
-                conversations.data?.length
-                  ? "尝试调整搜索或 Bot 筛选。"
-                  : "新建一个会话，或从 Bot 客户端发起第一轮对话。"
               }
               action={
                 !conversations.data?.length ? (
@@ -242,7 +235,6 @@ export function ConversationsPage() {
         open={creating}
         onClose={() => setCreating(false)}
         title="新建会话"
-        description="会话会绑定到一个 Bot，并继承其模型与工具策略。"
         footer={
           <>
             <Button variant="ghost" onClick={() => setCreating(false)} disabled={busy}>
@@ -254,8 +246,8 @@ export function ConversationsPage() {
           </>
         }
       >
-        <form onSubmit={create} className="space-y-4">
-          <Field label="标题" hint="留空会使用默认标题。">
+        <form onSubmit={create} className="space-y-3">
+          <Field label="标题">
             <Input
               value={title}
               onChange={(event) => setTitle(event.target.value)}

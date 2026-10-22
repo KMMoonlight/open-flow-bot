@@ -99,9 +99,7 @@ export function DevicesPage() {
   return (
     <div className="animate-fade-up">
       <PageHeader
-        eyebrow="System"
         title="设备与访问"
-        description="每个设备持有独立的 Bearer token。撤销或轮换会立即生效。"
         actions={
           <Button
             variant="utility"
@@ -121,11 +119,7 @@ export function DevicesPage() {
           {devices.loading ? (
             <LoadingRows rows={4} columns={4} />
           ) : !devices.data?.length ? (
-            <EmptyState
-              icon={Smartphone}
-              title="还没有配对设备"
-              description="在服务器运行 admin pair 生成配对码，然后从登录页完成配对。"
-            />
+            <EmptyState icon={Smartphone} title="还没有配对设备" />
           ) : (
             <div className="overflow-x-auto">
               <table className="table-shell">
@@ -146,8 +140,8 @@ export function DevicesPage() {
                       <tr key={device.id}>
                         <td>
                           <div className="flex items-center gap-2.5">
-                            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-canvas">
-                              <Laptop size={14} className="text-ink-muted" />
+                            <span className="flex h-6 w-6 items-center justify-center rounded bg-canvas">
+                              <Laptop size={12} className="text-ink-muted" />
                             </span>
                             <div>
                               <div className="flex items-center gap-1.5 font-semibold text-ink">
@@ -188,7 +182,7 @@ export function DevicesPage() {
                               type="button"
                               onClick={() => setRotateTarget(device)}
                               disabled={Boolean(device.revoked_at)}
-                              className="btn btn-ghost h-8 gap-1 px-2 text-[12px] disabled:opacity-40"
+                              className="btn btn-ghost h-7 gap-1 px-1.5 text-[11px] disabled:opacity-40"
                               title="轮换 token"
                             >
                               <KeyRound size={13} />
@@ -198,7 +192,7 @@ export function DevicesPage() {
                               type="button"
                               onClick={() => setRevokeTarget(device)}
                               disabled={Boolean(device.revoked_at)}
-                              className="btn btn-ghost h-8 gap-1 px-2 text-[12px] text-[#b42318] disabled:opacity-40"
+                              className="btn btn-ghost h-7 gap-1 px-1.5 text-[11px] text-[#b42318] disabled:opacity-40"
                               title="撤销设备"
                             >
                               <ShieldOff size={13} />
@@ -215,12 +209,6 @@ export function DevicesPage() {
           )}
         </Card>
       )}
-
-      <div className="mt-4 rounded-lg border border-hairline bg-surface px-4 py-3 text-[12px] leading-relaxed text-ink-muted">
-        新增设备：在服务器运行{" "}
-        <code className="code">docker compose exec api admin pair --user {me?.user.id ?? "<id>"}</code>
-        ，然后在登录页使用配对码。
-      </div>
 
       <ConfirmDialog
         open={Boolean(rotateTarget)}
@@ -262,7 +250,6 @@ export function DevicesPage() {
           setCopied(false);
         }}
         title="新的设备 token"
-        description="请立即保存；关闭后无法再次查看。"
         width="max-w-lg"
         footer={
           <Button

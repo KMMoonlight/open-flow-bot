@@ -155,9 +155,7 @@ export function SkillsPage() {
   return (
     <div className="animate-fade-up">
       <PageHeader
-        eyebrow="Knowledge & tools"
         title="技能"
-        description="SKILL.md 技能会进入 system prompt 索引，模型可按需读取 references。"
         actions={
           <Button variant="primary" icon={Plus} onClick={openCreate}>
             新建技能
@@ -165,21 +163,18 @@ export function SkillsPage() {
         }
       />
 
-      <div className="mb-4 flex flex-wrap items-center gap-2 text-[12px] text-ink-faint">
+      <div className="mb-2 flex flex-wrap items-center gap-1.5">
         <Badge tone="neutral">{skills.data?.length ?? 0} 个技能</Badge>
         <Badge tone="orange">
           {curator.data?.skills.filter((skill) => skill.suggested_action === "review")
             .length ?? 0}{" "}
-          个待复查
+          待复查
         </Badge>
         <Badge tone="red">
           {curator.data?.skills.filter((skill) => skill.suggested_action === "archive")
             .length ?? 0}{" "}
-          个建议归档
+          建议归档
         </Badge>
-        <span className="ml-auto">
-          14 天复查 · 30 天建议归档（curator）
-        </span>
       </div>
 
       {skills.error ? (
@@ -193,7 +188,6 @@ export function SkillsPage() {
           <EmptyState
             icon={Puzzle}
             title="还没有技能"
-            description="创建一个 SKILL.md，让模型获得可复用的领域知识与流程。"
             action={
               <Button variant="primary" icon={Plus} onClick={openCreate}>
                 新建技能
@@ -202,124 +196,112 @@ export function SkillsPage() {
           />
         </Card>
       ) : (
-        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-          {skills.data.map((skill, index) => {
-            const stats = curatorByName.get(skill.name);
-            const suggested = stats?.suggested_action;
-            return (
-              <Card
-                key={skill.name}
-                className="flex flex-col p-4 transition-shadow hover:shadow-soft"
-              >
-                <div className="flex items-start gap-2.5">
-                  <span
-                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg"
-                    style={{
-                      background:
-                        index % 3 === 0
-                          ? "#f5edfd"
-                          : index % 3 === 1
-                            ? "#e9f7ec"
-                            : "#eaf4fd",
-                    }}
-                  >
-                    <Puzzle
-                      size={15}
-                      className={
-                        index % 3 === 0
-                          ? "text-[#5b2c86]"
-                          : index % 3 === 1
-                            ? "text-[#14752a]"
-                            : "text-primary"
-                      }
-                    />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="truncate font-semibold text-ink">
-                        {skill.name}
-                      </span>
-                      {skill.pinned ? (
-                        <Pin size={12} className="shrink-0 text-ink-faint" />
-                      ) : null}
-                      {suggested === "review" ? (
-                        <Badge tone="orange">review</Badge>
-                      ) : suggested === "archive" ? (
-                        <Badge tone="red">archive</Badge>
-                      ) : null}
-                    </div>
-                    <p className="mt-1 line-clamp-2 min-h-[2.4em] text-[12.5px] leading-relaxed text-ink-muted">
-                      {skill.description || "没有描述"}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[11px] text-ink-faint">
-                  <span>更新于 {formatDate(skill.updated_at)}</span>
-                  {stats ? (
-                    <>
-                      <span>·</span>
-                      <span>使用 {stats.use_count} 次</span>
-                      {stats.last_used_at ? (
-                        <>
-                          <span>·</span>
-                          <span>{formatRelative(stats.last_used_at)}</span>
-                        </>
-                      ) : null}
-                    </>
-                  ) : null}
-                </div>
-
-                <div className="mt-3 flex items-center justify-between border-t border-hairline pt-2.5">
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      try {
-                        const skillDetail = await api.get<Skill>(
-                          `/v1/skills/${encodeURIComponent(skill.name)}`,
-                          token,
-                        );
-                        setViewing(skillDetail);
-                      } catch (caught) {
-                        toast.push(errorMessage(caught), "error");
-                      }
-                    }}
-                    className="btn btn-ghost h-8 gap-1 px-2 text-[12px]"
-                  >
-                    <Eye size={13} />
-                    查看
-                  </button>
-                  <div className="flex items-center gap-0.5">
-                    <button
-                      type="button"
-                      onClick={() => loadForEdit(skill.name)}
-                      className="btn btn-ghost h-8 w-8 p-0"
-                      title="编辑"
-                    >
-                      <Pencil size={13} />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => archive(skill)}
-                      className="btn btn-ghost h-8 w-8 p-0"
-                      title="归档"
-                    >
-                      <Archive size={13} />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setDeleteTarget(skill)}
-                      className="btn btn-ghost h-8 w-8 p-0 text-ink-faint"
-                      title="删除"
-                    >
-                      <Trash2 size={13} />
-                    </button>
-                  </div>
-                </div>
-              </Card>
-            );
-          })}
-        </div>
+        <Card className="overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="table-shell">
+              <thead>
+                <tr>
+                  <th>技能</th>
+                  <th className="hidden md:table-cell">使用</th>
+                  <th className="hidden lg:table-cell">更新时间</th>
+                  <th className="w-[170px] text-right">操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                {skills.data.map((skill) => {
+                  const stats = curatorByName.get(skill.name);
+                  const suggested = stats?.suggested_action;
+                  return (
+                    <tr key={skill.name}>
+                      <td>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-medium text-ink">{skill.name}</span>
+                          {skill.pinned ? (
+                            <Pin size={11} className="text-ink-faint" />
+                          ) : null}
+                          {suggested === "review" ? (
+                            <Badge tone="orange">review</Badge>
+                          ) : suggested === "archive" ? (
+                            <Badge tone="red">archive</Badge>
+                          ) : null}
+                        </div>
+                        {skill.description ? (
+                          <div className="line-clamp-1 text-[11px] text-ink-faint">
+                            {skill.description}
+                          </div>
+                        ) : null}
+                      </td>
+                      <td className="hidden whitespace-nowrap text-[11px] text-ink-muted md:table-cell">
+                        {stats ? (
+                          <>
+                            {stats.use_count} 次
+                            {stats.last_used_at ? (
+                              <span className="text-ink-faint">
+                                {" "}
+                                · {formatRelative(stats.last_used_at)}
+                              </span>
+                            ) : null}
+                          </>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
+                      <td className="hidden whitespace-nowrap text-[11px] text-ink-faint lg:table-cell">
+                        {formatDate(skill.updated_at)}
+                      </td>
+                      <td>
+                        <div className="flex items-center justify-end gap-0.5">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                const skillDetail = await api.get<Skill>(
+                                  `/v1/skills/${encodeURIComponent(skill.name)}`,
+                                  token,
+                                );
+                                setViewing(skillDetail);
+                              } catch (caught) {
+                                toast.push(errorMessage(caught), "error");
+                              }
+                            }}
+                            className="btn btn-ghost h-7 gap-1 px-1.5 text-[11px]"
+                          >
+                            <Eye size={12} />
+                            查看
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => loadForEdit(skill.name)}
+                            className="btn btn-ghost h-7 w-7 p-0"
+                            title="编辑"
+                          >
+                            <Pencil size={12} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => archive(skill)}
+                            className="btn btn-ghost h-7 w-7 p-0"
+                            title="归档"
+                          >
+                            <Archive size={12} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTarget(skill)}
+                            className="btn btn-ghost h-7 w-7 p-0 text-ink-faint"
+                            title="删除"
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </Card>
       )}
 
       <Modal
@@ -329,7 +311,6 @@ export function SkillsPage() {
           setEditingName(null);
         }}
         title={editingName ? "编辑技能" : "新建技能"}
-        description="内容会写成 SKILL.md；可以用 Markdown 描述流程与约束。"
         width="max-w-3xl"
         footer={
           <>
@@ -349,8 +330,8 @@ export function SkillsPage() {
           </>
         }
       >
-        <form onSubmit={save} className="space-y-4">
-          <Field label="名称" hint="用作目录名，保存后不可重命名。">
+        <form onSubmit={save} className="space-y-3">
+          <Field label="名称">
             <Input
               value={form.name}
               onChange={(event) => setForm({ ...form, name: event.target.value })}
@@ -376,11 +357,11 @@ export function SkillsPage() {
                 setForm({ ...form, content: event.target.value })
               }
               placeholder={"# Research digest\n\n1. 搜索最近更新…\n2. 汇总为要点…"}
-              className="min-h-[320px] font-mono text-[12.5px]"
+              className="min-h-[320px] font-mono text-[12px]"
               required
             />
           </Field>
-          <label className="flex items-center gap-2 text-[13px] text-ink-muted">
+          <label className="flex items-center gap-2 text-[12px] text-ink-muted">
             <input
               type="checkbox"
               checked={form.pinned}
@@ -389,7 +370,7 @@ export function SkillsPage() {
               }
               className="accent-[var(--color-primary)]"
             />
-            固定此技能（curator 不会建议归档）
+            固定此技能
           </label>
           {formError ? <ErrorBanner message={formError} /> : null}
         </form>
@@ -399,7 +380,6 @@ export function SkillsPage() {
         open={Boolean(viewing)}
         onClose={() => setViewing(null)}
         title={viewing?.name ?? "技能"}
-        description={viewing?.description}
         width="max-w-3xl"
         footer={
           <Button variant="utility" onClick={() => setViewing(null)}>
@@ -407,16 +387,15 @@ export function SkillsPage() {
           </Button>
         }
       >
-        <div className="mb-3 flex flex-wrap items-center gap-2">
+        <div className="mb-2 flex flex-wrap items-center gap-2">
           {viewing?.pinned ? <Badge tone="blue">pinned</Badge> : null}
-          <Badge tone="neutral">SKILL.md</Badge>
           {viewing?.updated_at ? (
             <span className="text-[11px] text-ink-faint">
               更新于 {formatDate(viewing.updated_at)}
             </span>
           ) : null}
         </div>
-        <pre className="max-h-[55vh] overflow-auto whitespace-pre-wrap rounded-lg border border-hairline bg-canvas p-4 text-[12.5px] leading-relaxed text-ink-secondary">
+        <pre className="max-h-[55vh] overflow-auto whitespace-pre-wrap rounded border border-hairline bg-canvas p-3 text-[12px] leading-relaxed text-ink-secondary">
           {viewing?.content}
         </pre>
       </Modal>
@@ -429,7 +408,7 @@ export function SkillsPage() {
         message={
           <>
             技能 <strong className="font-semibold text-ink">{deleteTarget?.name}</strong>{" "}
-            的 SKILL.md 会被永久删除。归档会保留文件但移出技能索引。
+            的 SKILL.md 会被永久删除。
           </>
         }
         confirmLabel="删除"

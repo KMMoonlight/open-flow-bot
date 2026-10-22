@@ -94,8 +94,7 @@ function RunsModal({
     <Modal
       open={Boolean(job)}
       onClose={onClose}
-      title="运行记录"
-      description={job ? `${job.name} · 最近 20 次运行` : undefined}
+      title={job ? `运行记录 · ${job.name}` : "运行记录"}
       width="max-w-2xl"
     >
       {runs.loading ? (
@@ -306,9 +305,7 @@ export function JobsPage() {
   return (
     <div className="animate-fade-up">
       <PageHeader
-        eyebrow="Automation"
         title="定时任务"
-        description="按 cron 或自然语言周期运行 prompt，或直接执行脚本。任务属于无人值守 turn，危险操作会 fail-closed。"
         actions={
           <Button variant="primary" icon={Plus} onClick={openCreate}>
             新建任务
@@ -316,7 +313,7 @@ export function JobsPage() {
         }
       />
 
-      <div className="mb-4 flex flex-wrap items-center gap-2">
+      <div className="mb-2 flex flex-wrap items-center gap-2">
         <div className="relative min-w-[220px] flex-1 sm:max-w-xs">
           <Search
             size={15}
@@ -329,7 +326,7 @@ export function JobsPage() {
             className="pl-9"
           />
         </div>
-        <span className="ml-auto text-[12px] text-ink-faint">
+        <span className="ml-auto text-[11px] text-ink-faint">
           {jobs.data?.filter((job) => job.enabled).length ?? 0} 个已启用
         </span>
       </div>
@@ -344,7 +341,6 @@ export function JobsPage() {
             <EmptyState
               icon={Clock3}
               title={jobs.data?.length ? "没有匹配的任务" : "还没有定时任务"}
-              description="任务可以按 cron、every 2h、in 30m 或 at 时间运行。"
               action={
                 !jobs.data?.length ? (
                   <Button variant="primary" icon={Plus} onClick={openCreate}>
@@ -415,7 +411,7 @@ export function JobsPage() {
                           <button
                             type="button"
                             onClick={() => runNow(job)}
-                            className="btn btn-ghost h-8 gap-1 px-2 text-[12px]"
+                            className="btn btn-ghost h-7 w-7 p-0"
                             title="立即运行"
                           >
                             <Play size={13} />
@@ -423,7 +419,7 @@ export function JobsPage() {
                           <button
                             type="button"
                             onClick={() => toggle(job)}
-                            className="btn btn-ghost h-8 gap-1 px-2 text-[12px]"
+                            className="btn btn-ghost h-7 w-7 p-0"
                             title={job.enabled ? "暂停" : "启用"}
                           >
                             {job.enabled ? <Pause size={13} /> : <Zap size={13} />}
@@ -431,7 +427,7 @@ export function JobsPage() {
                           <button
                             type="button"
                             onClick={() => setRunsJob(job)}
-                            className="btn btn-ghost h-8 gap-1 px-2 text-[12px]"
+                            className="btn btn-ghost h-7 w-7 p-0"
                             title="运行记录"
                           >
                             <History size={13} />
@@ -440,7 +436,7 @@ export function JobsPage() {
                             <button
                               type="button"
                               onClick={() => cancel(job)}
-                              className="btn btn-ghost h-8 gap-1 px-2 text-[12px]"
+                              className="btn btn-ghost h-7 w-7 p-0"
                               title="取消"
                             >
                               <Square size={12} />
@@ -449,7 +445,7 @@ export function JobsPage() {
                           <button
                             type="button"
                             onClick={() => setDeleteTarget(job)}
-                            className="btn btn-ghost h-8 w-8 p-0 text-ink-faint"
+                            className="btn btn-ghost h-7 w-7 p-0 text-ink-faint"
                             title="删除"
                           >
                             <Trash2 size={13} />
@@ -472,7 +468,6 @@ export function JobsPage() {
           setEditing(null);
         }}
         title={editing ? "编辑任务" : "新建任务"}
-        description="schedule 支持 cron、`every 2h`、`in 30m`、`at 2026-10-22T09:00:00Z`。"
         width="max-w-2xl"
         footer={
           <>
@@ -523,10 +518,7 @@ export function JobsPage() {
               placeholder="UTC"
             />
           </Field>
-          <Field
-            label="Bot"
-            hint={editing ? "任务创建后不能更改所属 Bot。" : undefined}
-          >
+          <Field label="Bot">
             <Select
               value={form.bot_id}
               onChange={(event) =>
@@ -542,14 +534,7 @@ export function JobsPage() {
               ))}
             </Select>
           </Field>
-          <Field
-            label="技能"
-            hint={
-              form.command.trim()
-                ? "脚本模式不执行 agent，技能会被忽略。"
-                : "逗号分隔，运行时挂到任务 prompt 后。"
-            }
-          >
+          <Field label="技能">
             <Input
               value={form.skills}
               onChange={(event) =>
@@ -559,11 +544,7 @@ export function JobsPage() {
               disabled={Boolean(form.command.trim())}
             />
           </Field>
-          <Field
-            label="Prompt"
-            hint="agent 模式。留空则使用脚本模式。"
-            className="sm:col-span-2"
-          >
+          <Field label="Prompt" className="sm:col-span-2">
             <Textarea
               value={form.prompt}
               onChange={(event) =>
@@ -573,11 +554,7 @@ export function JobsPage() {
               disabled={Boolean(form.command.trim())}
             />
           </Field>
-          <Field
-            label="Command"
-            hint="填写后进入 no_agent 模式，由 executor 直接执行。"
-            className="sm:col-span-2"
-          >
+          <Field label="Command" className="sm:col-span-2">
             <Input
               value={form.command}
               onChange={(event) =>
@@ -598,7 +575,7 @@ export function JobsPage() {
               }
             />
           </Field>
-          <Field label="补跑上限" hint="停机后最多补跑多少个遗漏槽位（0-20）。">
+          <Field label="补跑上限">
             <Input
               type="number"
               min={0}

@@ -1,12 +1,10 @@
 import { useMemo, useState } from "react";
 import {
   Check,
-  ChevronDown,
-  Clock,
+  RefreshCw,
   ShieldCheck,
   ShieldX,
   SkipForward,
-  Terminal,
 } from "lucide-react";
 import { useAuth } from "@/auth";
 import { api, errorMessage, formatDate, formatRelative } from "@/api";
@@ -40,7 +38,6 @@ export function ApprovalsPage() {
   const [filter, setFilter] = useState<Filter>("pending");
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   useDocumentTitle("审批");
 
   const approvals = useAsync(
@@ -97,13 +94,11 @@ export function ApprovalsPage() {
   return (
     <div className="animate-fade-up">
       <PageHeader
-        eyebrow="Automation"
         title="审批队列"
-        description="危险命令、浏览器交互和需要澄清的请求会停在这里。无人值守任务遇到审批会直接 fail-closed。"
         actions={
           <Button
             variant="utility"
-            icon={Clock}
+            icon={RefreshCw}
             onClick={approvals.reload}
             loading={approvals.loading}
           >
@@ -112,8 +107,8 @@ export function ApprovalsPage() {
         }
       />
 
-      <div className="mb-4 flex items-center gap-2">
-        <div className="inline-flex rounded-lg border border-hairline bg-surface p-1">
+      <div className="mb-2 flex items-center gap-2">
+        <div className="inline-flex overflow-hidden rounded border border-hairline bg-surface">
           {(
             [
               ["pending", "待处理"],
@@ -125,23 +120,23 @@ export function ApprovalsPage() {
               type="button"
               onClick={() => setFilter(value)}
               className={cn(
-                "rounded-md px-3 py-1.5 text-[13px] font-medium transition-colors",
+                "px-2.5 py-1 text-[12px] font-medium transition-colors",
                 filter === value
-                  ? "bg-canvas text-ink shadow-sm"
+                  ? "bg-canvas text-ink"
                   : "text-ink-muted hover:text-ink",
               )}
             >
               {label}
               {value === "pending" && pendingCount ? (
-                <span className="ml-1.5 rounded-full bg-[#fff1e5] px-1.5 py-0.5 text-[10px] font-semibold text-[#9a3d00]">
+                <span className="ml-1 text-[10px] font-semibold text-[#9a3d00]">
                   {pendingCount}
                 </span>
               ) : null}
             </button>
           ))}
         </div>
-        <span className="ml-auto text-[12px] text-ink-faint">
-          {approvals.data?.length ?? 0} 条记录
+        <span className="ml-auto text-[11px] text-ink-faint">
+          {approvals.data?.length ?? 0} 条
         </span>
       </div>
 
@@ -156,111 +151,97 @@ export function ApprovalsPage() {
           <EmptyState
             icon={ShieldCheck}
             title={filter === "pending" ? "审批队列为空" : "还没有审批记录"}
-            description="当工具调用需要人工确认或用户澄清时，会出现在这里。"
           />
         </Card>
       ) : (
-        <div className="space-y-3">
-          {approvals.data.map((approval) => {
-            const isAskUser = approval.tool === "ask_user";
-            const isPending = approval.status === "pending";
-            const open = expanded[approval.id];
-            return (
-              <Card key={approval.id} className="overflow-hidden">
-                <div className="flex flex-wrap items-start gap-3 p-4">
-                  <span
-                    className={cn(
-                      "flex h-9 w-9 shrink-0 items-center justify-center rounded-lg",
-                      isAskUser
-                        ? "bg-[#eaf4fd] text-primary"
-                        : "bg-[#fff1e5] text-[#9a3d00]",
-                    )}
-                  >
-                    {isAskUser ? (
-                      <Terminal size={16} />
-                    ) : (
-                      <ShieldX size={16} />
-                    )}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-[14px] font-semibold text-ink">
-                        {approval.tool}
-                      </span>
-                      <Badge tone={decisionTone(approval)}>{approval.status}</Badge>
-                      <span className="text-[11px] text-ink-faint">
-                        {formatRelative(approval.created_at)}
-                      </span>
-                    </div>
-                    {approval.reason ? (
-                      <p className="mt-1 text-[13px] leading-relaxed text-ink-muted">
-                        {approval.reason}
-                      </p>
+        <Card className="overflow-hidden">
+          <div className="divide-y divide-hairline">
+            {approvals.data.map((approval) => {
+              const isAskUser = approval.tool === "ask_user";
+              const isPending = approval.status === "pending";
+              return (
+                <div key={approval.id} className="px-3.5 py-2.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[13px] font-semibold text-ink">
+                      {approval.tool}
+                    </span>
+                    <Badge tone={decisionTone(approval)}>{approval.status}</Badge>
+                    <span className="text-[10px] text-ink-faint">
+                      {formatRelative(approval.created_at)}
+                    </span>
+                    <span className="code hidden text-[10px] sm:inline">
+                      {approval.id}
+                    </span>
+                    {isPending ? (
+                      <div className="ml-auto flex flex-wrap items-center gap-1">
+                        {isAskUser ? (
+                          <>
+                            <Button
+                              variant="primary"
+                              icon={Check}
+                              loading={busyId === approval.id}
+                              onClick={() => decide(approval, "allow_once", true)}
+                            >
+                              提交回答
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              icon={SkipForward}
+                              disabled={busyId === approval.id}
+                              onClick={() => decide(approval, "skip")}
+                            >
+                              跳过
+                            </Button>
+                          </>
+                        ) : (
+                          <>
+                            <Button
+                              variant="primary"
+                              icon={Check}
+                              loading={busyId === approval.id}
+                              onClick={() => decide(approval, "allow_once")}
+                            >
+                              允许一次
+                            </Button>
+                            <Button
+                              variant="utility"
+                              disabled={busyId === approval.id}
+                              onClick={() => decide(approval, "allow_always")}
+                            >
+                              始终允许
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              icon={ShieldX}
+                              disabled={busyId === approval.id}
+                              onClick={() => decide(approval, "deny")}
+                            >
+                              拒绝
+                            </Button>
+                          </>
+                        )}
+                      </div>
                     ) : null}
-                    <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-ink-faint">
-                      <span className="code">{approval.id}</span>
+                  </div>
+
+                  {approval.reason ? (
+                    <p className="mt-0.5 line-clamp-2 text-[12px] text-ink-muted">
+                      {approval.reason}
+                    </p>
+                  ) : null}
+
+                  {approval.expires_at || approval.decided_at ? (
+                    <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[10px] text-ink-faint">
                       {approval.expires_at ? (
-                        <span>过期于 {formatDate(approval.expires_at)}</span>
+                        <span>过期 {formatDate(approval.expires_at)}</span>
                       ) : null}
                       {approval.decided_at ? (
-                        <span>处理于 {formatDate(approval.decided_at)}</span>
+                        <span>处理 {formatDate(approval.decided_at)}</span>
                       ) : null}
                     </div>
-                  </div>
-                  {isPending ? (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {isAskUser ? (
-                        <>
-                          <Button
-                            variant="primary"
-                            icon={Check}
-                            loading={busyId === approval.id}
-                            onClick={() => decide(approval, "allow_once", true)}
-                          >
-                            提交回答
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            icon={SkipForward}
-                            disabled={busyId === approval.id}
-                            onClick={() => decide(approval, "skip")}
-                          >
-                            跳过
-                          </Button>
-                        </>
-                      ) : (
-                        <>
-                          <Button
-                            variant="primary"
-                            icon={Check}
-                            loading={busyId === approval.id}
-                            onClick={() => decide(approval, "allow_once")}
-                          >
-                            允许一次
-                          </Button>
-                          <Button
-                            variant="utility"
-                            disabled={busyId === approval.id}
-                            onClick={() => decide(approval, "allow_always")}
-                          >
-                            始终允许
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            icon={ShieldX}
-                            disabled={busyId === approval.id}
-                            onClick={() => decide(approval, "deny")}
-                          >
-                            拒绝
-                          </Button>
-                        </>
-                      )}
-                    </div>
                   ) : null}
-                </div>
 
-                {isAskUser && isPending ? (
-                  <div className="border-t border-hairline bg-[#fbfdff] px-4 py-3">
+                  {isAskUser && isPending ? (
                     <Textarea
                       value={answers[approval.id] ?? ""}
                       onChange={(event) =>
@@ -270,40 +251,25 @@ export function ApprovalsPage() {
                         })
                       }
                       placeholder="输入澄清回答…"
-                      className="min-h-20 bg-surface"
+                      className="mt-1.5 min-h-14"
                     />
-                  </div>
-                ) : null}
+                  ) : null}
 
-                {approval.action !== null && approval.action !== undefined ? (
-                  <div className="border-t border-hairline">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setExpanded({
-                          ...expanded,
-                          [approval.id]: !open,
-                        })
-                      }
-                      className="flex w-full items-center gap-1.5 px-4 py-2.5 text-left text-[12px] font-medium text-ink-muted hover:bg-canvas/60"
-                    >
-                      <ChevronDown
-                        size={13}
-                        className={cn("transition-transform", open && "rotate-180")}
-                      />
-                      查看调用参数
-                    </button>
-                    {open ? (
-                      <pre className="max-h-80 overflow-auto border-t border-hairline bg-[#fbfaf9] px-4 py-3 text-[11px] leading-relaxed text-ink-secondary">
+                  {approval.action !== null && approval.action !== undefined ? (
+                    <details className="mt-1">
+                      <summary className="cursor-pointer text-[11px] text-ink-faint hover:text-ink-muted">
+                        调用参数
+                      </summary>
+                      <pre className="mt-1 max-h-64 overflow-auto rounded border border-hairline bg-[#fbfaf9] p-2 text-[10px] leading-relaxed text-ink-secondary">
                         {JSON.stringify(approval.action, null, 2)}
                       </pre>
-                    ) : null}
-                  </div>
-                ) : null}
-              </Card>
-            );
-          })}
-        </div>
+                    </details>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        </Card>
       )}
     </div>
   );

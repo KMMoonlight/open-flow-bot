@@ -10,7 +10,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { useAuth } from "@/auth";
-import { api, errorMessage, formatDate } from "@/api";
+import { api, errorMessage } from "@/api";
 import { useAsync, useDocumentTitle } from "@/hooks";
 import {
   Badge,
@@ -212,9 +212,7 @@ export function McpPage() {
   return (
     <div className="animate-fade-up">
       <PageHeader
-        eyebrow="Knowledge & tools"
         title="MCP 服务"
-        description="连接 HTTP 或 stdio MCP server。工具默认延迟加载，模型通过 tool_search / tool_describe 发现。"
         actions={
           <Button
             variant="primary"
@@ -230,11 +228,10 @@ export function McpPage() {
         }
       />
 
-      <div className="grid gap-5 xl:grid-cols-[1.15fr_1fr]">
+      <div className="grid gap-3 xl:grid-cols-[1.15fr_1fr]">
         <Card className="overflow-hidden">
           <CardHeader
-            title="已连接的服务"
-            description={`${servers.data?.length ?? 0} 个 server · ${tools.data?.length ?? 0} 个工具`}
+            title={`已连接的服务 · ${servers.data?.length ?? 0}`}
           />
           {servers.error ? (
             <div className="p-4">
@@ -246,7 +243,6 @@ export function McpPage() {
             <EmptyState
               icon={Server}
               title="还没有 MCP server"
-              description="添加一个 HTTP 端点或 stdio 命令，让模型可以调用外部工具。"
               action={
                 <Button
                   variant="primary"
@@ -260,13 +256,13 @@ export function McpPage() {
           ) : (
             <div className="divide-y divide-hairline">
               {servers.data.map((server) => (
-                <div key={server.id} className="p-4">
-                  <div className="flex items-start gap-3">
-                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-canvas">
+                <div key={server.id} className="px-3 py-2">
+                  <div className="flex items-start gap-2">
+                    <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded bg-canvas">
                       {server.transport === "stdio" ? (
-                        <Terminal size={15} className="text-ink-muted" />
+                        <Terminal size={12} className="text-ink-muted" />
                       ) : (
-                        <Cable size={15} className="text-ink-muted" />
+                        <Cable size={12} className="text-ink-muted" />
                       )}
                     </span>
                     <div className="min-w-0 flex-1">
@@ -293,16 +289,13 @@ export function McpPage() {
                           ? [server.command, ...server.args].filter(Boolean).join(" ")
                           : server.url}
                       </div>
-                      <div className="mt-0.5 text-[10px] text-ink-faint">
-                        更新于 {formatDate(server.updated_at)}
-                      </div>
                     </div>
                     <div className="flex shrink-0 items-center gap-1">
                       <button
                         type="button"
                         onClick={() => refreshServer(server)}
                         disabled={!server.enabled || refreshingId === server.id}
-                        className="btn btn-ghost h-8 w-8 p-0 disabled:opacity-40"
+                        className="btn btn-ghost h-7 w-7 p-0 disabled:opacity-40"
                         title="刷新工具"
                       >
                         <RefreshCw
@@ -315,14 +308,14 @@ export function McpPage() {
                       <button
                         type="button"
                         onClick={() => toggle(server)}
-                        className="btn btn-ghost h-8 px-2 text-[12px]"
+                        className="btn btn-ghost h-7 px-1.5 text-[11px]"
                       >
                         {server.enabled ? "停用" : "启用"}
                       </button>
                       <button
                         type="button"
                         onClick={() => setDeleteTarget(server)}
-                        className="btn btn-ghost h-8 w-8 p-0 text-ink-faint"
+                        className="btn btn-ghost h-7 w-7 p-0 text-ink-faint"
                         title="删除"
                       >
                         <Trash2 size={13} />
@@ -337,8 +330,7 @@ export function McpPage() {
 
         <Card className="overflow-hidden">
           <CardHeader
-            title="工具目录"
-            description="模型通过渐进发现加载 schema"
+            title={`工具目录 · ${tools.data?.length ?? 0}`}
             action={
               <Button
                 variant="ghost"
@@ -346,7 +338,7 @@ export function McpPage() {
                 onClick={tools.reload}
                 loading={tools.loading}
               >
-                重新加载
+                刷新
               </Button>
             }
           />
@@ -357,22 +349,20 @@ export function McpPage() {
           ) : tools.loading ? (
             <LoadingRows rows={5} columns={2} />
           ) : !tools.data?.length ? (
-            <EmptyState
-              icon={Boxes}
-              title="没有发现工具"
-              description="启用 server 后，在左侧服务行点击刷新图标拉取工具 schema。"
-            />
+            <EmptyState icon={Boxes} title="没有发现工具" />
           ) : (
             <div className="max-h-[640px] divide-y divide-hairline overflow-y-auto">
               {tools.data.map((tool) => (
-                <div key={`${tool.server_id}-${tool.name}`} className="px-4 py-3">
-                  <div className="flex flex-wrap items-center gap-2">
+                <div key={`${tool.server_id}-${tool.name}`} className="px-3 py-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <span className="code">{tool.exposed_name}</span>
                     <Badge tone="neutral">{tool.server_name}</Badge>
+                    {tool.description ? (
+                      <span className="line-clamp-1 text-[11px] text-ink-faint">
+                        {tool.description}
+                      </span>
+                    ) : null}
                   </div>
-                  <p className="mt-1 line-clamp-2 text-[12px] leading-relaxed text-ink-muted">
-                    {tool.description || "没有描述"}
-                  </p>
                 </div>
               ))}
             </div>
@@ -384,7 +374,6 @@ export function McpPage() {
         open={creating}
         onClose={() => setCreating(false)}
         title="添加 MCP server"
-        description="HTTP server 使用 URL；stdio server 使用命令与参数。"
         width="max-w-xl"
         footer={
           <>
@@ -397,7 +386,7 @@ export function McpPage() {
           </>
         }
       >
-        <form onSubmit={create} className="space-y-4">
+        <form onSubmit={create} className="space-y-3">
           <Field label="名称">
             <Input
               value={form.name}
@@ -445,7 +434,7 @@ export function McpPage() {
                   required
                 />
               </Field>
-              <Field label="Args" hint="以空格分隔；含空格的值请使用 JSON 配置方式。">
+              <Field label="Args">
                 <Input
                   value={form.args}
                   onChange={(event) => setForm({ ...form, args: event.target.value })}
@@ -501,10 +490,7 @@ export function McpPage() {
                 )}
               </div>
               {form.auth_type === "header" ? (
-                <Field
-                  label="凭证名称"
-                  hint="服务器加密凭证库中的 secret 名称，不是明文。"
-                >
+                <Field label="凭证名称">
                   <Input
                     value={form.auth_secret}
                     onChange={(event) =>
@@ -516,7 +502,7 @@ export function McpPage() {
               ) : (
                 <>
                   <div className="grid gap-3 sm:grid-cols-2">
-                    <Field label="OAuth Token URL" hint="必须是 http(s) 地址。">
+                    <Field label="OAuth Token URL">
                       <Input
                         value={form.oauth_token_url}
                         onChange={(event) =>
@@ -544,10 +530,7 @@ export function McpPage() {
                     </Field>
                   </div>
                   <div className="grid gap-3 sm:grid-cols-2">
-                    <Field
-                      label="Client Secret 名称"
-                      hint="加密凭证库中的 secret 名称。"
-                    >
+                    <Field label="Client Secret 名称">
                       <Input
                         value={form.oauth_client_secret}
                         onChange={(event) =>
@@ -559,10 +542,7 @@ export function McpPage() {
                         placeholder="mcp_oauth_client_secret"
                       />
                     </Field>
-                    <Field
-                      label="Refresh Token 名称"
-                      hint="留空时由 OAuth 流程写入。"
-                    >
+                    <Field label="Refresh Token 名称">
                       <Input
                         value={form.oauth_refresh_token}
                         onChange={(event) =>
@@ -588,7 +568,7 @@ export function McpPage() {
               )}
             </>
           ) : null}
-          <label className="flex items-center gap-2 text-[13px] text-ink-muted">
+          <label className="flex items-center gap-2 text-[12px] text-ink-muted">
             <input
               type="checkbox"
               checked={form.enabled}

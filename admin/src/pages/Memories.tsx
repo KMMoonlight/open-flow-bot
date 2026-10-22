@@ -165,9 +165,7 @@ export function MemoriesPage() {
   return (
     <div className="animate-fade-up">
       <PageHeader
-        eyebrow="Knowledge"
         title="长期记忆"
-        description="记忆会注入后续对话的上下文。写入前会拒绝凭证与指令注入内容；语义相近的记忆会自动合并。"
         actions={
           <Button variant="primary" icon={Plus} onClick={openAdd}>
             新增记忆
@@ -175,11 +173,11 @@ export function MemoriesPage() {
         }
       />
 
-      <div className="mb-4 flex flex-wrap items-center gap-2">
+      <div className="mb-2 flex flex-wrap items-center gap-2">
         <Select
           value={botId}
           onChange={(event) => setBotId(event.target.value)}
-          className="w-auto min-w-[160px]"
+          className="w-auto min-w-[140px]"
         >
           <option value="">默认 Bot</option>
           {(bots.data ?? []).map((bot) => (
@@ -188,32 +186,32 @@ export function MemoriesPage() {
             </option>
           ))}
         </Select>
-        <div className="relative min-w-[240px] flex-1 sm:max-w-md">
+        <div className="relative min-w-[200px] flex-1 sm:max-w-md">
           <Search
-            size={15}
-            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-faint"
+            size={14}
+            className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-faint"
           />
           <Input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="语义搜索记忆…"
-            className="pl-9 pr-9"
+            className="pl-8 pr-8"
           />
           {query ? (
             <button
               type="button"
               onClick={() => setQuery("")}
-              className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-ink-faint hover:text-ink"
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-ink-faint hover:text-ink"
               aria-label="清除搜索"
             >
-              <X size={14} />
+              <X size={13} />
             </button>
           ) : null}
         </div>
-        <div className="ml-auto flex items-center gap-2 text-[12px] text-ink-faint">
+        <div className="ml-auto flex items-center gap-2 text-[11px] text-ink-faint">
           {searching ? (
             <Badge tone="blue">
-              <Sparkles size={11} />
+              <Sparkles size={10} />
               语义搜索
             </Badge>
           ) : null}
@@ -232,8 +230,6 @@ export function MemoriesPage() {
           <EmptyState
             icon={Brain}
             title={searching ? "没有匹配的记忆" : "还没有记忆"}
-            description={
-              emptyMemoryHint(searching, names.get(effectiveBotId))            }
             action={
               !searching ? (
                 <Button variant="primary" icon={Plus} onClick={openAdd}>
@@ -244,87 +240,77 @@ export function MemoriesPage() {
           />
         </Card>
       ) : (
-        <div className="grid gap-3 md:grid-cols-2">
-          {entries.map((entry, index) => (
-            <Card
-              key={entry.id ?? `external-${index}`}
-              className="flex flex-col p-4"
-            >
-              <div className="flex items-start gap-2">
-                <span
-                  className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full"
-                  style={{
-                    background:
-                      index % 3 === 0
-                        ? "#f5edfd"
-                        : index % 3 === 1
-                          ? "#eaf4fd"
-                          : "#e9f7ec",
-                  }}
-                >
-                  <Brain
-                    size={13}
-                    className={
-                      index % 3 === 0
-                        ? "text-[#5b2c86]"
-                        : index % 3 === 1
-                          ? "text-primary"
-                          : "text-[#14752a]"
-                    }
-                  />
-                </span>
-                <p className="min-w-0 flex-1 whitespace-pre-wrap break-words text-[13.5px] leading-relaxed text-ink-secondary">
-                  {entry.content}
-                </p>
-                {entry.id ? (
-                  <div className="flex shrink-0 items-center gap-0.5">
-                    <button
-                      type="button"
-                      onClick={() => setEditing(entry)}
-                      className="btn btn-ghost h-7 w-7 p-0"
-                      title="编辑"
-                    >
-                      <Pencil size={13} />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setDeleteTarget(entry)}
-                      className="btn btn-ghost h-7 w-7 p-0 text-ink-faint"
-                      title="删除"
-                    >
-                      <Trash2 size={13} />
-                    </button>
-                  </div>
-                ) : null}
-              </div>
-
-              <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-hairline pt-3">
-                <Badge
-                  tone={
-                    entry.source === "external"
-                      ? "purple"
-                      : entry.source === "auto"
-                        ? "blue"
-                        : "neutral"
-                  }
-                >
-                  {entry.source}
-                </Badge>
-                {entry.has_embedding ? (
-                  <Badge tone="green">embedding</Badge>
-                ) : (
-                  <Badge tone="neutral">无向量</Badge>
-                )}
-                {entry.score !== null && entry.score !== undefined ? (
-                  <Badge tone="blue">score {entry.score.toFixed(3)}</Badge>
-                ) : null}
-                <span className="ml-auto text-[11px] text-ink-faint">
-                  {formatDate(entry.updated_at ?? entry.created_at)}
-                </span>
-              </div>
-            </Card>
-          ))}
-        </div>
+        <Card className="overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="table-shell">
+              <thead>
+                <tr>
+                  <th>内容</th>
+                  <th className="hidden md:table-cell">来源</th>
+                  <th className="hidden lg:table-cell">更新时间</th>
+                  <th className="w-[80px] text-right">操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                {entries.map((entry, index) => (
+                  <tr key={entry.id ?? `external-${index}`}>
+                    <td>
+                      <div className="line-clamp-2 min-w-[220px] max-w-[680px] whitespace-pre-wrap break-words text-[12px]">
+                        {entry.content}
+                      </div>
+                      <div className="mt-0.5 text-[10px] text-ink-faint md:hidden">
+                        {entry.source}
+                      </div>
+                    </td>
+                    <td className="hidden md:table-cell">
+                      <div className="flex flex-wrap items-center gap-1">
+                        <Badge
+                          tone={
+                            entry.source === "external"
+                              ? "purple"
+                              : entry.source === "auto"
+                                ? "blue"
+                                : "neutral"
+                          }
+                        >
+                          {entry.source}
+                        </Badge>
+                        {entry.score !== null && entry.score !== undefined ? (
+                          <Badge tone="blue">{entry.score.toFixed(3)}</Badge>
+                        ) : null}
+                      </div>
+                    </td>
+                    <td className="hidden whitespace-nowrap text-[11px] text-ink-faint lg:table-cell">
+                      {formatDate(entry.updated_at ?? entry.created_at)}
+                    </td>
+                    <td>
+                      {entry.id ? (
+                        <div className="flex items-center justify-end gap-0.5">
+                          <button
+                            type="button"
+                            onClick={() => setEditing(entry)}
+                            className="btn btn-ghost h-7 w-7 p-0"
+                            title="编辑"
+                          >
+                            <Pencil size={12} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTarget(entry)}
+                            className="btn btn-ghost h-7 w-7 p-0 text-ink-faint"
+                            title="删除"
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        </div>
+                      ) : null}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
       )}
 
       <Modal
@@ -335,7 +321,6 @@ export function MemoriesPage() {
           setFormError(null);
         }}
         title={editing ? "编辑记忆" : "新增记忆"}
-        description="用一句完整的事实描述，避免临时对话内容。"
         footer={
           <>
             <Button
@@ -359,14 +344,8 @@ export function MemoriesPage() {
           </>
         }
       >
-        <form
-          onSubmit={editing ? update : add}
-          className="space-y-4"
-        >
-          <Field
-            label="内容"
-            hint={`${content.length} / 4000 字符 · 保存到 ${names.get(effectiveBotId) ?? "默认 Bot"}`}
-          >
+        <form onSubmit={editing ? update : add} className="space-y-3">
+          <Field label="内容">
             <Textarea
               value={content}
               onChange={(event) => setContent(event.target.value)}
@@ -385,20 +364,11 @@ export function MemoriesPage() {
         onClose={() => setDeleteTarget(null)}
         onConfirm={remove}
         title="删除这条记忆？"
-        message={
-          <span className="line-clamp-4">{deleteTarget?.content}</span>
-        }
+        message={<span className="line-clamp-4">{deleteTarget?.content}</span>}
         confirmLabel="删除"
         danger
         loading={busy}
       />
     </div>
   );
-}
-
-function emptyMemoryHint(searching: boolean, botName?: string) {
-  if (searching) {
-    return "尝试更短的关键词，或切换到列表模式浏览全部记忆。";
-  }
-  return `为 ${botName ?? "默认 Bot"} 添加第一条长期记忆。`;
 }

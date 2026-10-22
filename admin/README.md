@@ -1,6 +1,6 @@
 # Wency Console
 
-后端的管理控制台。React 19 + TypeScript + Vite + Tailwind CSS v4，视觉规范取自仓库根目录的 [DESIGN.md](../DESIGN.md)：暖色画布、白色卡片、细发丝线、单一结构蓝，以及只用于装饰的贴纸色。
+后端的管理控制台。React 19 + TypeScript + Vite + Tailwind CSS v4，沿用仓库根目录 [DESIGN.md](../DESIGN.md) 的暖色画布、发丝线与单一结构蓝；控制台采用紧凑字号、密集表格和平面分割，不使用大标题、说明性文案或大面积卡片。
 
 控制台与 API 同源部署：Caddy 把流量交给控制台的 nginx，nginx 再把 `/v1/` 反代到 `api:8080`。因此后端不需要开放 CORS。
 

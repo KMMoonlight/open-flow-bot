@@ -31,7 +31,6 @@ import {
   ErrorBanner,
   IconButton,
   LoadingRows,
-  Spinner,
   Textarea,
   cn,
   useToast,
@@ -84,26 +83,15 @@ function MessageCard({ message }: { message: Message }) {
   const content = message.content || message.draft_content || "";
 
   return (
-    <div className="flex gap-3">
-      <div className="hidden w-8 shrink-0 pt-1 sm:block">
-        <span
-          className={cn(
-            "flex h-8 w-8 items-center justify-center rounded-full",
-            style.tone,
-          )}
-        >
-          <style.icon size={14} strokeWidth={1.9} />
-        </span>
-      </div>
-      <div className={cn("min-w-0 flex-1 rounded-xl border p-4", style.card)}>
-        <div className="mb-2 flex flex-wrap items-center gap-2">
-          <span className="text-[12px] font-semibold text-ink">{style.label}</span>
+    <div className={cn("min-w-0 rounded-md border px-2.5 py-2", style.card)}>
+        <div className="mb-1.5 flex flex-wrap items-center gap-2">
+          <span className="text-[11px] font-semibold text-ink">{style.label}</span>
           <span className="text-[10px] text-ink-faint">#{message.seq}</span>
           {message.is_draft ? <Badge tone="orange">草稿</Badge> : null}
           {message.tool_call_id ? (
             <span className="code">call {message.tool_call_id}</span>
           ) : null}
-          <span className="ml-auto text-[11px] text-ink-faint">
+          <span className="ml-auto text-[10px] text-ink-faint">
             {formatDate(message.created_at)}
           </span>
         </div>
@@ -123,7 +111,7 @@ function MessageCard({ message }: { message: Message }) {
               </ReactMarkdown>
             </div>
           ) : (
-            <div className="whitespace-pre-wrap break-words text-[14px] leading-relaxed text-ink-secondary">
+            <div className="whitespace-pre-wrap break-words text-[13px] leading-relaxed text-ink-secondary">
               {content}
             </div>
           )
@@ -132,7 +120,7 @@ function MessageCard({ message }: { message: Message }) {
         )}
 
         {message.attachments?.length ? (
-          <div className="mt-3 flex flex-wrap gap-2">
+          <div className="mt-2 flex flex-wrap gap-1.5">
             {message.attachments.map((attachment) => (
               <span
                 key={attachment.id}
@@ -146,7 +134,7 @@ function MessageCard({ message }: { message: Message }) {
         ) : null}
 
         {hasToolCalls ? (
-          <details className="mt-3 rounded-lg border border-hairline bg-surface/80">
+          <details className="mt-2 rounded border border-hairline bg-surface/80">
             <summary className="cursor-pointer px-3 py-2 text-[12px] font-medium text-ink-muted">
               工具调用参数
             </summary>
@@ -155,7 +143,6 @@ function MessageCard({ message }: { message: Message }) {
             </pre>
           </details>
         ) : null}
-      </div>
     </div>
   );
 }
@@ -345,20 +332,20 @@ export function ConversationDetailPage() {
 
   return (
     <div className="animate-fade-up">
-      <div className="mb-5">
+      <div className="mb-3">
         <Link
           to="/conversations"
-          className="mb-3 inline-flex items-center gap-1 text-[12px] text-ink-muted hover:text-ink"
+          className="mb-2 inline-flex items-center gap-1 text-[11px] text-ink-muted hover:text-ink"
         >
           <ArrowLeft size={13} />
           全部会话
         </Link>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
-            <h1 className="heading-2 text-balance text-ink">
+            <h1 className="text-[18px] font-semibold leading-7 tracking-[-0.35px] text-ink">
               {conversation.data.title}
             </h1>
-            <div className="mt-2 flex flex-wrap items-center gap-2 text-[12px] text-ink-faint">
+            <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-ink-faint">
               <Badge tone="neutral">
                 <BotIcon size={11} />
                 {botName}
@@ -406,7 +393,7 @@ export function ConversationDetailPage() {
           <LoadingRows rows={7} columns={2} />
         ) : allMessages.length ? (
           <div ref={transcriptRef} className="max-h-[60vh] overflow-y-auto">
-            <div className="space-y-4 p-4 sm:p-5">
+            <div className="space-y-2 p-2.5">
               {hasEarlier ? (
                 <div className="flex justify-center pb-1">
                   <Button
@@ -430,16 +417,12 @@ export function ConversationDetailPage() {
             </div>
           </div>
         ) : (
-          <EmptyState
-            icon={MessagesSquare}
-            title="还没有消息"
-            description="在下方输入第一条消息，开始这轮对话。"
-          />
+          <EmptyState icon={MessagesSquare} title="还没有消息" />
         )}
 
         <form
           onSubmit={send}
-          className="border-t border-hairline bg-[#fbfaf9] p-3 sm:p-4"
+          className="border-t border-hairline bg-[#fbfaf9] p-2.5"
         >
           <Textarea
             value={text}
@@ -451,13 +434,10 @@ export function ConversationDetailPage() {
               }
             }}
             placeholder="发送一条消息…（⌘/Ctrl + Enter 发送）"
-            className="min-h-20 bg-surface"
+            className="min-h-16 bg-surface"
             disabled={sending}
           />
-          <div className="mt-2 flex items-center justify-between gap-3">
-            <span className="text-[11px] text-ink-faint">
-              消息会作为当前设备发起的一轮对话执行。
-            </span>
+          <div className="mt-1.5 flex items-center justify-end gap-3">
             <Button
               type="submit"
               variant="primary"
@@ -470,11 +450,6 @@ export function ConversationDetailPage() {
           </div>
         </form>
       </Card>
-
-      <div className="mt-4 flex items-center gap-2 text-[11px] text-ink-faint">
-        <Spinner className={messages.loading ? "" : "hidden"} />
-        会话 ID：<span className="code">{conversation.data.id}</span>
-      </div>
 
       <ConfirmDialog
         open={confirmDelete}

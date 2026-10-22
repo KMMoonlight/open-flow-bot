@@ -33,13 +33,9 @@ export function AuditPage() {
 
   return (
     <div className="animate-fade-up">
-      <PageHeader
-        eyebrow="System"
-        title="审计日志"
-        description="设备、用户、审批与安全相关操作的时间线。action 使用精确匹配。"
-      />
+      <PageHeader title="审计日志" />
 
-      <div className="mb-4 flex flex-wrap items-center gap-2">
+      <div className="mb-2 flex flex-wrap items-center gap-2">
         <div className="relative min-w-[240px] flex-1 sm:max-w-sm">
           <Search
             size={15}
@@ -52,7 +48,7 @@ export function AuditPage() {
             className="pl-9"
           />
         </div>
-        <span className="ml-auto text-[12px] text-ink-faint">
+        <span className="ml-auto text-[11px] text-ink-faint">
           {audit.data?.entries.length ?? 0} 条记录
         </span>
       </div>
@@ -64,15 +60,7 @@ export function AuditPage() {
           {audit.loading ? (
             <LoadingRows rows={8} columns={4} />
           ) : !audit.data?.entries.length ? (
-            <EmptyState
-              icon={ScrollText}
-              title="没有审计记录"
-              description={
-                action
-                  ? "没有匹配该 action 的事件，检查拼写或清空过滤。"
-                  : "设备、用户与安全操作会写入审计日志。"
-              }
-            />
+            <EmptyState icon={ScrollText} title="没有审计记录" />
           ) : (
             <div className="overflow-x-auto">
               <table className="table-shell">

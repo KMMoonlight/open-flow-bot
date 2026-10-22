@@ -1,20 +1,11 @@
 import { useEffect, useState, type FormEvent } from "react";
-import {
-  BrainCircuit,
-  Gauge,
-  Save,
-  ShieldCheck,
-  SlidersHorizontal,
-  Sparkles,
-} from "lucide-react";
+import { Save } from "lucide-react";
 import { useAuth } from "@/auth";
 import { api, errorMessage } from "@/api";
 import { useAsync, useDocumentTitle } from "@/hooks";
 import {
-  Badge,
   Button,
   Card,
-  CardHeader,
   ErrorBanner,
   Field,
   Input,
@@ -118,7 +109,7 @@ export function SettingsPage() {
   if (settings.loading) {
     return (
       <div className="animate-fade-up">
-        <PageHeader title="设置" eyebrow="System" />
+        <PageHeader title="设置" />
         <Card>
           <LoadingRows rows={8} columns={2} />
         </Card>
@@ -129,7 +120,7 @@ export function SettingsPage() {
   if (settings.error || !form) {
     return (
       <div className="animate-fade-up">
-        <PageHeader title="设置" eyebrow="System" />
+        <PageHeader title="设置" />
         <ErrorBanner
           message={settings.error ?? "无法加载设置"}
           onRetry={settings.reload}
@@ -141,9 +132,7 @@ export function SettingsPage() {
   return (
     <div className="animate-fade-up">
       <PageHeader
-        eyebrow="System"
-        title="运行设置"
-        description="这些设置作用于当前用户下的所有 Bot。Bot 级设置可以单独覆盖模型与工具策略。"
+        title="设置"
         actions={
           <Button
             variant="primary"
@@ -157,18 +146,18 @@ export function SettingsPage() {
         }
       />
 
-      <form onSubmit={save} className="grid gap-5 xl:grid-cols-[1.4fr_1fr]">
-        <div className="space-y-5">
-          <Card>
-            <CardHeader
-              title="模型路由"
-              description="主对话使用的 provider 与模型。"
-            />
-            <div className="grid gap-4 p-5 sm:grid-cols-2">
-              <Field
-                label="Provider"
-                hint="必须是服务器已配置凭证的 provider。"
-              >
+      {error ? (
+        <div className="mb-2">
+          <ErrorBanner message={error} />
+        </div>
+      ) : null}
+
+      <form onSubmit={save}>
+        <Card className="overflow-hidden">
+          <section className="border-b border-hairline p-3.5">
+            <h2 className="text-[12px] font-semibold text-ink-secondary">模型</h2>
+            <div className="mt-2 grid gap-2.5 sm:grid-cols-2">
+              <Field label="Provider">
                 <Input
                   value={form.model_provider}
                   onChange={(event) => set("model_provider", event.target.value)}
@@ -190,117 +179,93 @@ export function SettingsPage() {
                   ))}
                 </datalist>
               </Field>
-              <Field
-                label="模型"
-                hint="留空保持当前模型；切换 provider 时留空则使用该 provider 的默认模型。"
-              >
+              <Field label="模型">
                 <Input
                   value={form.model}
                   onChange={(event) => set("model", event.target.value)}
                   placeholder="mock-1"
                 />
               </Field>
-              <div className="sm:col-span-2 flex items-center gap-2 rounded-md bg-canvas px-3 py-2 text-[12px] text-ink-muted">
-                <Sparkles size={13} className="text-primary" />
-                辅助任务（压缩/视觉）的选路由服务器环境变量管理，不在此页修改。
-              </div>
             </div>
-          </Card>
+          </section>
 
-          <Card>
-            <CardHeader
-              title="审批与自主性"
-              description="决定工具调用是否需要人工确认。"
-            />
-            <div className="space-y-3 p-5">
+          <section className="border-b border-hairline p-3.5">
+            <h2 className="text-[12px] font-semibold text-ink-secondary">
+              审批与自主性
+            </h2>
+            <div className="mt-2 max-w-sm">
               <Field label="审批模式">
                 <Select
                   value={form.approval_mode}
                   onChange={(event) => set("approval_mode", event.target.value)}
                 >
-                  <option value="dangerous">dangerous — 只拦截危险操作</option>
-                  <option value="strict">strict — 文件写入也需要审批</option>
-                  <option value="smart">smart — 辅助模型先判断</option>
-                  <option value="off">off — 关闭审批（保留 hardline）</option>
+                  <option value="dangerous">dangerous</option>
+                  <option value="strict">strict</option>
+                  <option value="smart">smart</option>
+                  <option value="off">off</option>
                 </Select>
               </Field>
-              <div className="divide-y divide-hairline rounded-lg border border-hairline px-3">
-                <Toggle
-                  checked={form.approval_enabled}
-                  onChange={(value) => set("approval_enabled", value)}
-                  label="启用审批"
-                  description="关闭后所有工具调用直接执行，但 hardline 黑名单仍然生效。"
-                />
-                <Toggle
-                  checked={form.auto_memory}
-                  onChange={(value) => set("auto_memory", value)}
-                  label="自动记忆"
-                  description="每个成功 turn 后提取 0–3 条长期事实。"
-                />
-                <Toggle
-                  checked={form.scheduler_paused}
-                  onChange={(value) => set("scheduler_paused", value)}
-                  label="暂停调度器"
-                  description="暂停新的定时任务、webhook→job 与心跳触发，不打断进行中的 turn。"
-                />
-              </div>
             </div>
-          </Card>
+            <div className="mt-2 grid gap-x-6 divide-y divide-hairline sm:grid-cols-3 sm:divide-y-0">
+              <Toggle
+                checked={form.approval_enabled}
+                onChange={(value) => set("approval_enabled", value)}
+                label="启用审批"
+              />
+              <Toggle
+                checked={form.auto_memory}
+                onChange={(value) => set("auto_memory", value)}
+                label="自动记忆"
+              />
+              <Toggle
+                checked={form.scheduler_paused}
+                onChange={(value) => set("scheduler_paused", value)}
+                label="暂停调度器"
+              />
+            </div>
+          </section>
 
-          <Card>
-            <CardHeader
-              title="Guardrails"
-              description="命令白名单/黑名单与用户级 system prompt。"
-            />
-            <div className="space-y-4 p-5">
-              <Field
-                label="System prompt"
-                hint="会附加到所有 Bot 的系统提示后。"
-              >
+          <section className="border-b border-hairline p-3.5">
+            <h2 className="text-[12px] font-semibold text-ink-secondary">
+              Guardrails
+            </h2>
+            <div className="mt-2 space-y-2.5">
+              <Field label="System prompt">
                 <Textarea
                   value={form.system_prompt}
                   onChange={(event) => set("system_prompt", event.target.value)}
                   placeholder="You are a careful, concise assistant…"
-                  className="min-h-32"
+                  className="min-h-24"
                 />
               </Field>
-              <div className="grid gap-4 sm:grid-cols-2">
-                <Field
-                  label="Always allow commands"
-                  hint="每行一个 glob；审批开启时自动放行。"
-                >
+              <div className="grid gap-2.5 sm:grid-cols-2">
+                <Field label="Always allow commands">
                   <Textarea
                     value={form.always_allow_commands}
                     onChange={(event) =>
                       set("always_allow_commands", event.target.value)
                     }
                     placeholder={"git status\nls *"}
-                    className="min-h-28 font-mono text-[12px]"
+                    className="min-h-20 font-mono text-[11px]"
                   />
                 </Field>
-                <Field
-                  label="Deny commands"
-                  hint="每行一个 glob；优先于审批与 allow_always。"
-                >
+                <Field label="Deny commands">
                   <Textarea
                     value={form.deny_commands}
                     onChange={(event) => set("deny_commands", event.target.value)}
                     placeholder={"rm -rf *\ncurl * | sh"}
-                    className="min-h-28 font-mono text-[12px]"
+                    className="min-h-20 font-mono text-[11px]"
                   />
                 </Field>
               </div>
             </div>
-          </Card>
-        </div>
+          </section>
 
-        <div className="space-y-5">
-          <Card>
-            <CardHeader
-              title="预算与限制"
-              description="单轮与每日资源上限。"
-            />
-            <div className="space-y-4 p-5">
+          <section className="p-3.5">
+            <h2 className="text-[12px] font-semibold text-ink-secondary">
+              预算与限制
+            </h2>
+            <div className="mt-2 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
               <Field label="最大工具步数">
                 <Input
                   type="number"
@@ -332,7 +297,7 @@ export function SettingsPage() {
                   }
                 />
               </Field>
-              <Field label="每日 token 预算" hint="0 表示不限制。">
+              <Field label="每日 token 预算">
                 <Input
                   type="number"
                   min={0}
@@ -342,69 +307,30 @@ export function SettingsPage() {
                   }
                 />
               </Field>
-              <div className="grid grid-cols-2 gap-3">
-                <Field label="输入 $/1M">
-                  <Input
-                    type="number"
-                    min={0}
-                    step="0.01"
-                    value={form.input_cost_per_million}
-                    onChange={(event) =>
-                      set(
-                        "input_cost_per_million",
-                        Number(event.target.value),
-                      )
-                    }
-                  />
-                </Field>
-                <Field label="输出 $/1M">
-                  <Input
-                    type="number"
-                    min={0}
-                    step="0.01"
-                    value={form.output_cost_per_million}
-                    onChange={(event) =>
-                      set(
-                        "output_cost_per_million",
-                        Number(event.target.value),
-                      )
-                    }
-                  />
-                </Field>
-              </div>
+              <Field label="输入 $/1M">
+                <Input
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  value={form.input_cost_per_million}
+                  onChange={(event) =>
+                    set("input_cost_per_million", Number(event.target.value))
+                  }
+                />
+              </Field>
+              <Field label="输出 $/1M">
+                <Input
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  value={form.output_cost_per_million}
+                  onChange={(event) =>
+                    set("output_cost_per_million", Number(event.target.value))
+                  }
+                />
+              </Field>
             </div>
-          </Card>
-
-          <Card>
-            <CardHeader title="运行时提示" />
-            <div className="space-y-3 p-5 text-[12px] leading-relaxed text-ink-muted">
-              <div className="flex items-start gap-2">
-                <ShieldCheck size={14} className="mt-0.5 shrink-0 text-[#14752a]" />
-                审批关闭也不会绕过 hardline 危险命令黑名单。
-              </div>
-              <div className="flex items-start gap-2">
-                <Gauge size={14} className="mt-0.5 shrink-0 text-primary" />
-                预算为 0 表示不限制；超过每日预算后新的 turn 会被拒绝。
-              </div>
-              <div className="flex items-start gap-2">
-                <BrainCircuit size={14} className="mt-0.5 shrink-0 text-[#5b2c86]" />
-                自动记忆写入前会过滤凭证与 prompt injection。
-              </div>
-              <div className="flex items-start gap-2">
-                <SlidersHorizontal size={14} className="mt-0.5 shrink-0 text-ink-faint" />
-                Bot 级工具 allow/deny 需要通过 Bot API 或后续设置页管理。
-              </div>
-            </div>
-          </Card>
-
-          <Card className="p-5">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <div className="text-[13px] font-semibold text-ink">保存更改</div>
-                <div className="mt-0.5 text-[11px] text-ink-faint">
-                  立即作用于后续 turn
-                </div>
-              </div>
+            <div className="mt-3 flex justify-end border-t border-hairline pt-2.5">
               <Button
                 variant="primary"
                 icon={Save}
@@ -414,17 +340,8 @@ export function SettingsPage() {
                 保存
               </Button>
             </div>
-            {error ? (
-              <div className="mt-3">
-                <ErrorBanner message={error} />
-              </div>
-            ) : null}
-            <div className="mt-3 flex items-center gap-2">
-              <Badge tone="green">当前 provider</Badge>
-              <span className="code">{form.model_provider}</span>
-            </div>
-          </Card>
-        </div>
+          </section>
+        </Card>
       </form>
     </div>
   );

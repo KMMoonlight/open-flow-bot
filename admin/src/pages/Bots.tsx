@@ -6,7 +6,6 @@ import {
   Pencil,
   Plus,
   Search,
-  Settings2,
 } from "lucide-react";
 import { useAuth } from "@/auth";
 import { api, errorMessage, formatDate } from "@/api";
@@ -167,9 +166,7 @@ export function BotsPage() {
   return (
     <div className="animate-fade-up">
       <PageHeader
-        eyebrow="Workspace"
-        title="Bot 管理"
-        description="每个 Bot 拥有独立的身份、会话与记忆。归档不会删除历史数据。"
+        title="Bot"
         actions={
           <Button variant="primary" icon={Plus} onClick={openCreate}>
             新建 Bot
@@ -177,20 +174,20 @@ export function BotsPage() {
         }
       />
 
-      <div className="mb-4 flex flex-wrap items-center gap-2">
-        <div className="relative min-w-[220px] flex-1 sm:max-w-xs">
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        <div className="relative min-w-[200px] flex-1 sm:max-w-xs">
           <Search
-            size={15}
-            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-faint"
+            size={14}
+            className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-faint"
           />
           <Input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="搜索名称、描述或模型"
-            className="pl-9"
+            className="pl-8"
           />
         </div>
-        <label className="flex cursor-pointer items-center gap-2 rounded-md border border-hairline bg-surface px-3 py-1.5 text-[13px] text-ink-muted">
+        <label className="flex cursor-pointer items-center gap-1.5 rounded border border-hairline bg-surface px-2 py-1 text-[12px] text-ink-muted">
           <input
             type="checkbox"
             checked={showArchived}
@@ -199,8 +196,8 @@ export function BotsPage() {
           />
           显示已归档
         </label>
-        <span className="ml-auto text-[12px] text-ink-faint">
-          {activeCount} 个活跃 Bot
+        <span className="ml-auto text-[11px] text-ink-faint">
+          {activeCount} 个活跃
         </span>
       </div>
 
@@ -215,11 +212,6 @@ export function BotsPage() {
           <EmptyState
             icon={BotIcon}
             title={bots.data?.length ? "没有匹配的 Bot" : "还没有 Bot"}
-            description={
-              bots.data?.length
-                ? "换一个关键词，或显示已归档的 Bot。"
-                : "创建第一个 Bot，为它设置名称、模型与 system prompt。"
-            }
             action={
               !bots.data?.length ? (
                 <Button variant="primary" icon={Plus} onClick={openCreate}>
@@ -230,79 +222,88 @@ export function BotsPage() {
           />
         </Card>
       ) : (
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {visible.map((bot, index) => (
-            <Card
-              key={bot.id}
-              className="group flex flex-col p-5 transition-shadow hover:shadow-soft"
-            >
-              <div className="flex items-start gap-3">
-                <div
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-[15px] font-bold text-white"
-                  style={{ background: avatarColors[index % avatarColors.length] }}
-                >
-                  {bot.name.slice(0, 1).toUpperCase()}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <h2 className="truncate text-[16px] font-bold tracking-[-0.2px] text-ink">
-                      {bot.name}
-                    </h2>
-                    {bot.archived_at ? <Badge tone="neutral">已归档</Badge> : null}
-                  </div>
-                  <p className="mt-0.5 line-clamp-2 min-h-[2.4em] text-[13px] leading-relaxed text-ink-muted">
-                    {bot.description || "还没有描述。"}
-                  </p>
-                </div>
-              </div>
-
-              <div className="mt-4 flex flex-wrap gap-1.5">
-                <Badge tone="blue">{bot.model || "默认模型"}</Badge>
-                {Array.isArray(bot.settings?.allowed_tools) ? (
-                  <Badge tone="neutral">
-                    <Settings2 size={11} />
-                    工具策略
-                  </Badge>
-                ) : null}
-              </div>
-
-              <div className="mt-4 flex items-center justify-between border-t border-hairline pt-3">
-                <span className="text-[11px] text-ink-faint">
-                  更新于 {formatDate(bot.updated_at)}
-                </span>
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => openEdit(bot)}
-                    className="btn btn-ghost h-8 gap-1 px-2 text-[12px]"
-                  >
-                    <Pencil size={13} />
-                    编辑
-                  </button>
-                  {bot.archived_at ? (
-                    <button
-                      type="button"
-                      onClick={() => restore(bot)}
-                      className="btn btn-ghost h-8 gap-1 px-2 text-[12px]"
-                    >
-                      <ArchiveRestore size={13} />
-                      恢复
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setArchiveTarget(bot)}
-                      className="btn btn-ghost h-8 gap-1 px-2 text-[12px]"
-                    >
-                      <Archive size={13} />
-                      归档
-                    </button>
-                  )}
-                </div>
-              </div>
-            </Card>
-          ))}
-        </div>
+        <Card className="overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="table-shell">
+              <thead>
+                <tr>
+                  <th>Bot</th>
+                  <th className="hidden md:table-cell">模型</th>
+                  <th className="hidden lg:table-cell">更新时间</th>
+                  <th className="w-[150px] text-right">操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                {visible.map((bot, index) => (
+                  <tr key={bot.id} className="group">
+                    <td>
+                      <div className="flex items-center gap-2">
+                        <span
+                          className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-[11px] font-semibold text-white"
+                          style={{
+                            background: avatarColors[index % avatarColors.length],
+                          }}
+                        >
+                          {bot.name.slice(0, 1).toUpperCase()}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-medium text-ink">{bot.name}</span>
+                            {bot.archived_at ? (
+                              <Badge tone="neutral">已归档</Badge>
+                            ) : null}
+                          </div>
+                          {bot.description ? (
+                            <div className="line-clamp-1 text-[11px] text-ink-faint">
+                              {bot.description}
+                            </div>
+                          ) : null}
+                        </div>
+                      </div>
+                    </td>
+                    <td className="hidden md:table-cell">
+                      <span className="code">{bot.model || "默认模型"}</span>
+                    </td>
+                    <td className="hidden whitespace-nowrap text-[11px] text-ink-faint lg:table-cell">
+                      {formatDate(bot.updated_at)}
+                    </td>
+                    <td>
+                      <div className="flex items-center justify-end gap-0.5">
+                        <button
+                          type="button"
+                          onClick={() => openEdit(bot)}
+                          className="btn btn-ghost h-7 gap-1 px-1.5 text-[11px]"
+                        >
+                          <Pencil size={12} />
+                          编辑
+                        </button>
+                        {bot.archived_at ? (
+                          <button
+                            type="button"
+                            onClick={() => restore(bot)}
+                            className="btn btn-ghost h-7 gap-1 px-1.5 text-[11px]"
+                          >
+                            <ArchiveRestore size={12} />
+                            恢复
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setArchiveTarget(bot)}
+                            className="btn btn-ghost h-7 gap-1 px-1.5 text-[11px]"
+                          >
+                            <Archive size={12} />
+                            归档
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
       )}
 
       <Modal
@@ -312,7 +313,6 @@ export function BotsPage() {
           setEditing(null);
         }}
         title={editing ? "编辑 Bot" : "新建 Bot"}
-        description="名称与 system prompt 会进入每一轮对话的上下文。"
         footer={
           <>
             <Button
@@ -331,7 +331,7 @@ export function BotsPage() {
           </>
         }
       >
-        <form onSubmit={save} className="space-y-4">
+        <form onSubmit={save} className="space-y-3">
           <Field label="名称">
             <Input
               value={form.name}
@@ -342,7 +342,7 @@ export function BotsPage() {
               required
             />
           </Field>
-          <Field label="描述" hint="一句话说明这个 Bot 的职责。">
+          <Field label="描述">
             <Input
               value={form.description}
               onChange={(event) =>
@@ -351,7 +351,7 @@ export function BotsPage() {
               placeholder="负责资料检索与整理"
             />
           </Field>
-          <Field label="模型" hint="留空使用全局默认模型；可写 provider/model。">
+          <Field label="模型">
             <Input
               value={form.model}
               onChange={(event) => setForm({ ...form, model: event.target.value })}

@@ -89,9 +89,7 @@ export function NotificationsPage() {
   return (
     <div className="animate-fade-up">
       <PageHeader
-        eyebrow="Automation"
         title="通知"
-        description="任务完成、审批、系统事件会进入通知收件箱。"
         actions={
           <Button
             variant="utility"
@@ -104,8 +102,8 @@ export function NotificationsPage() {
         }
       />
 
-      <div className="mb-4 flex flex-wrap items-center gap-2">
-        <label className="flex cursor-pointer items-center gap-2 rounded-md border border-hairline bg-surface px-3 py-1.5 text-[13px] text-ink-muted">
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        <label className="flex cursor-pointer items-center gap-1.5 rounded border border-hairline bg-surface px-2 py-1 text-[12px] text-ink-muted">
           <input
             type="checkbox"
             checked={unreadOnly}
@@ -117,7 +115,7 @@ export function NotificationsPage() {
         <Select
           value={botId}
           onChange={(event) => setBotId(event.target.value)}
-          className="w-auto min-w-[150px]"
+          className="w-auto min-w-[130px]"
         >
           <option value="">全部 Bot</option>
           {(bots.data ?? []).map((bot) => (
@@ -126,7 +124,7 @@ export function NotificationsPage() {
             </option>
           ))}
         </Select>
-        <span className="ml-auto text-[12px] text-ink-faint">
+        <span className="ml-auto text-[11px] text-ink-faint">
           {unread} 条未读
         </span>
       </div>
@@ -144,7 +142,6 @@ export function NotificationsPage() {
             <EmptyState
               icon={unreadOnly ? BellOff : Bell}
               title={unreadOnly ? "没有未读通知" : "收件箱为空"}
-              description="任务或审批产生的事件会出现在这里。"
             />
           ) : (
             <div className="divide-y divide-hairline">
@@ -152,29 +149,29 @@ export function NotificationsPage() {
                 <div
                   key={notification.id}
                   className={cn(
-                    "group flex items-start gap-3 px-4 py-3.5 sm:px-5",
+                    "group flex items-start gap-2.5 px-3.5 py-2",
                     !notification.read_at && "bg-[#fbfdff]",
                   )}
                 >
                   <span
                     className={cn(
-                      "mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full",
+                      "mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full",
                       notification.read_at
                         ? "bg-canvas text-ink-faint"
                         : "bg-primary-wash text-primary",
                     )}
                   >
                     {notification.read_at ? (
-                      <MailOpen size={15} />
+                      <MailOpen size={12} />
                     ) : (
-                      <Mail size={15} />
+                      <Mail size={12} />
                     )}
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span
                         className={cn(
-                          "text-[13.5px] text-ink",
+                          "text-[12px] text-ink",
                           notification.read_at ? "font-medium" : "font-semibold",
                         )}
                       >
@@ -187,18 +184,18 @@ export function NotificationsPage() {
                             notification.bot_id.slice(0, 8)}
                         </Badge>
                       ) : null}
-                      <span className="text-[11px] text-ink-faint">
+                      <span className="text-[10px] text-ink-faint">
                         {formatRelative(notification.created_at)}
                       </span>
                     </div>
                     {notification.body ? (
-                      <p className="mt-1 whitespace-pre-wrap break-words text-[13px] leading-relaxed text-ink-muted">
+                      <p className="mt-0.5 whitespace-pre-wrap break-words text-[12px] leading-relaxed text-ink-muted">
                         {notification.body}
                       </p>
                     ) : null}
                     {notification.data ? (
-                      <details className="mt-1.5">
-                        <summary className="cursor-pointer text-[11px] text-ink-faint">
+                      <details className="mt-0.5">
+                        <summary className="cursor-pointer text-[10px] text-ink-faint">
                           查看数据 · {formatDate(notification.created_at)}
                         </summary>
                         <pre className="mt-1 max-h-56 overflow-auto rounded-md border border-hairline bg-canvas p-2 text-[11px] text-ink-secondary">
@@ -211,7 +208,7 @@ export function NotificationsPage() {
                     <button
                       type="button"
                       onClick={() => toggleRead(notification)}
-                      className="btn btn-ghost h-8 w-8 p-0"
+                      className="btn btn-ghost h-7 w-7 p-0"
                       title={notification.read_at ? "标记未读" : "标记已读"}
                     >
                       {notification.read_at ? (
@@ -223,7 +220,7 @@ export function NotificationsPage() {
                     <button
                       type="button"
                       onClick={() => remove(notification)}
-                      className="btn btn-ghost h-8 w-8 p-0 text-ink-faint"
+                      className="btn btn-ghost h-7 w-7 p-0 text-ink-faint"
                       title="删除"
                     >
                       <Trash2 size={14} />

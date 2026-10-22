@@ -110,29 +110,22 @@ export function Card({
 
 export function CardHeader({
   title,
-  description,
   action,
   className,
 }: {
   title: ReactNode;
-  description?: ReactNode;
   action?: ReactNode;
   className?: string;
 }) {
   return (
     <div
       className={cn(
-        "flex flex-wrap items-start justify-between gap-3 border-b border-hairline px-5 py-4",
+        "flex min-h-9 flex-wrap items-center justify-between gap-2 border-b border-hairline px-3.5 py-2",
         className,
       )}
     >
-      <div className="min-w-0">
-        <h2 className="title text-ink">{title}</h2>
-        {description ? (
-          <p className="caption mt-1 text-ink-muted">{description}</p>
-        ) : null}
-      </div>
-      {action ? <div className="flex shrink-0 items-center gap-2">{action}</div> : null}
+      <h2 className="title min-w-0 text-ink">{title}</h2>
+      {action ? <div className="flex shrink-0 items-center gap-1.5">{action}</div> : null}
     </div>
   );
 }
@@ -160,21 +153,18 @@ export function Badge({
 
 interface FieldProps {
   label: string;
-  hint?: ReactNode;
   error?: string;
   children: ReactNode;
   className?: string;
 }
 
-export function Field({ label, hint, error, children, className }: FieldProps) {
+export function Field({ label, error, children, className }: FieldProps) {
   return (
     <label className={cn("block", className)}>
       <span className="label">{label}</span>
       {children}
       {error ? (
-        <span className="mt-1 block text-xs text-[#b42318]">{error}</span>
-      ) : hint ? (
-        <span className="hint block">{hint}</span>
+        <span className="mt-1 block text-[11px] text-[#b42318]">{error}</span>
       ) : null}
     </label>
   );
@@ -215,23 +205,16 @@ export function Toggle({
   checked,
   onChange,
   label,
-  description,
   disabled,
 }: {
   checked: boolean;
   onChange: (checked: boolean) => void;
   label: string;
-  description?: string;
   disabled?: boolean;
 }) {
   return (
-    <div className="flex items-start justify-between gap-4 py-2">
-      <div>
-        <div className="body-sm font-medium text-ink">{label}</div>
-        {description ? (
-          <div className="caption mt-0.5 text-ink-muted">{description}</div>
-        ) : null}
-      </div>
+    <div className="flex items-center justify-between gap-4 py-1.5">
+      <div className="text-[13px] font-medium text-ink">{label}</div>
       <button
         type="button"
         role="switch"
@@ -259,30 +242,18 @@ export function Toggle({
 }
 
 export function PageHeader({
-  eyebrow,
   title,
-  description,
   actions,
 }: {
-  eyebrow?: string;
   title: string;
-  description?: ReactNode;
   actions?: ReactNode;
 }) {
   return (
-    <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
-      <div className="min-w-0">
-        {eyebrow ? (
-          <div className="eyebrow mb-1.5 uppercase tracking-[0.08em] text-ink-faint">
-            {eyebrow}
-          </div>
-        ) : null}
-        <h1 className="heading-1 text-balance text-ink">{title}</h1>
-        {description ? (
-          <p className="body-sm mt-2 max-w-2xl text-ink-muted">{description}</p>
-        ) : null}
-      </div>
-      {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
+    <div className="mb-3 flex min-h-8 flex-wrap items-center justify-between gap-2">
+      <h1 className="text-[18px] font-semibold leading-7 tracking-[-0.35px] text-ink">
+        {title}
+      </h1>
+      {actions ? <div className="flex flex-wrap items-center gap-1.5">{actions}</div> : null}
     </div>
   );
 }
@@ -291,7 +262,6 @@ export function StatTile({
   label,
   value,
   detail,
-  accent,
   icon: Icon,
 }: {
   label: string;
@@ -301,22 +271,15 @@ export function StatTile({
   icon?: LucideIcon;
 }) {
   return (
-    <Card className="p-4">
-      <div className="flex items-start justify-between gap-3">
-        <div className="text-[13px] font-medium text-ink-muted">{label}</div>
-        {Icon ? (
-          <span
-            className="flex h-8 w-8 items-center justify-center rounded-full"
-            style={{ background: accent ?? "var(--color-canvas)" }}
-          >
-            <Icon size={15} strokeWidth={1.8} className="text-ink-secondary" />
-          </span>
-        ) : null}
+    <Card className="p-3">
+      <div className="flex items-center gap-1.5 text-[11px] font-medium text-ink-muted">
+        {Icon ? <Icon size={12} strokeWidth={1.8} /> : null}
+        {label}
       </div>
-      <div className="mt-2 text-[30px] font-bold leading-none tracking-[-0.8px] text-ink">
+      <div className="mt-1 text-[20px] font-semibold leading-tight tracking-[-0.4px] text-ink">
         {value}
       </div>
-      {detail ? <div className="caption mt-2 text-ink-faint">{detail}</div> : null}
+      {detail ? <div className="mt-0.5 text-[10px] text-ink-faint">{detail}</div> : null}
     </Card>
   );
 }
@@ -334,7 +297,7 @@ export function LoadingRows({ rows = 5, columns = 4 }: { rows?: number; columns?
   return (
     <div className="divide-y divide-hairline">
       {Array.from({ length: rows }).map((_, row) => (
-        <div key={row} className="flex items-center gap-4 px-4 py-3.5">
+        <div key={row} className="flex items-center gap-4 px-3.5 py-2.5">
           {Array.from({ length: columns }).map((_, column) => (
             <div
               key={column}
@@ -353,26 +316,21 @@ export function LoadingRows({ rows = 5, columns = 4 }: { rows?: number; columns?
 export function EmptyState({
   icon: Icon,
   title,
-  description,
   action,
 }: {
   icon?: LucideIcon;
   title: string;
-  description?: ReactNode;
   action?: ReactNode;
 }) {
   return (
-    <div className="flex flex-col items-center justify-center px-6 py-14 text-center">
+    <div className="flex flex-col items-center justify-center px-4 py-8 text-center">
       {Icon ? (
-        <span className="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-canvas">
-          <Icon size={22} strokeWidth={1.5} className="text-ink-faint" />
+        <span className="mb-2 flex h-8 w-8 items-center justify-center rounded-full bg-canvas">
+          <Icon size={16} strokeWidth={1.5} className="text-ink-faint" />
         </span>
       ) : null}
-      <div className="body-sm font-semibold text-ink">{title}</div>
-      {description ? (
-        <p className="caption mt-1 max-w-sm text-ink-muted">{description}</p>
-      ) : null}
-      {action ? <div className="mt-4">{action}</div> : null}
+      <div className="text-[13px] font-semibold text-ink">{title}</div>
+      {action ? <div className="mt-3">{action}</div> : null}
     </div>
   );
 }
@@ -385,11 +343,10 @@ export function ErrorBanner({
   onRetry?: () => void;
 }) {
   return (
-    <div className="flex items-start gap-3 rounded-lg border border-[#f0c7c2] bg-[#fff7f5] px-4 py-3">
-      <AlertCircle size={17} className="mt-0.5 shrink-0 text-[#b42318]" />
-      <div className="min-w-0 flex-1">
-        <div className="text-sm font-medium text-[#7a1a12]">请求失败</div>
-        <div className="mt-0.5 break-words text-[13px] text-[#9b3a2f]">{message}</div>
+    <div className="flex items-start gap-2 rounded-md border border-[#f0c7c2] bg-[#fff7f5] px-3 py-2">
+      <AlertCircle size={14} className="mt-0.5 shrink-0 text-[#b42318]" />
+      <div className="min-w-0 flex-1 break-words text-[12px] text-[#9b3a2f]">
+        {message}
       </div>
       {onRetry ? (
         <button
@@ -408,7 +365,6 @@ export function Modal({
   open,
   onClose,
   title,
-  description,
   children,
   footer,
   width = "max-w-xl",
@@ -416,7 +372,6 @@ export function Modal({
   open: boolean;
   onClose: () => void;
   title: string;
-  description?: ReactNode;
   children: ReactNode;
   footer?: ReactNode;
   width?: string;
@@ -450,24 +405,19 @@ export function Modal({
         aria-modal="true"
         aria-labelledby={titleId}
         className={cn(
-          "animate-fade-up relative flex max-h-[88vh] w-full flex-col rounded-xl border border-hairline bg-surface shadow-[0_24px_70px_rgba(0,0,0,0.16)]",
+          "animate-fade-up relative flex max-h-[88vh] w-full flex-col rounded-lg border border-hairline bg-surface shadow-[0_16px_48px_rgba(0,0,0,0.14)]",
           width,
         )}
       >
-        <div className="flex items-start justify-between gap-4 border-b border-hairline px-5 py-4">
-          <div>
-            <h2 id={titleId} className="title text-ink">
-              {title}
-            </h2>
-            {description ? (
-              <p className="caption mt-1 text-ink-muted">{description}</p>
-            ) : null}
-          </div>
+        <div className="flex items-center justify-between gap-4 border-b border-hairline px-4 py-2.5">
+          <h2 id={titleId} className="text-[14px] font-semibold text-ink">
+            {title}
+          </h2>
           <IconButton icon={X} label="关闭" onClick={onClose} />
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5">{children}</div>
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3.5">{children}</div>
         {footer ? (
-          <div className="flex flex-wrap items-center justify-end gap-2 border-t border-hairline bg-[#fbfaf9] px-5 py-3.5">
+          <div className="flex flex-wrap items-center justify-end gap-1.5 border-t border-hairline bg-[#fbfaf9] px-4 py-2.5">
             {footer}
           </div>
         ) : null}
@@ -517,7 +467,7 @@ export function ConfirmDialog({
         </>
       }
     >
-      <div className="body-sm text-ink-muted">{message}</div>
+      <div className="text-[13px] leading-relaxed text-ink-muted">{message}</div>
     </Modal>
   );
 }
@@ -531,7 +481,7 @@ export function ErrorState({
 }) {
   return (
     <Card>
-      <div className="p-4">
+      <div className="p-3">
         <ErrorBanner message={message} onRetry={onRetry} />
       </div>
     </Card>
