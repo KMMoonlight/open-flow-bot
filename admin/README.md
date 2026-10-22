@@ -20,6 +20,7 @@
 | 通知 | `/notifications` | 未读过滤、标记已读/未读、删除、批量已读 |
 | 审计 | `/audit` | 按 action 精确过滤，展开 JSON 详情 |
 | 设备 | `/devices` | 查看、轮换、撤销设备 token |
+| 配置 | `/config` | Provider 凭证/端点、路由、Agent、限流、网络、留存等运行时配置 |
 | 模型 | `/models` | 查看 Provider/模型目录，设置默认模型 |
 | 设置 | `/settings` | 审批策略、guardrails、预算与成本 |
 
@@ -109,7 +110,8 @@ src/
 
 ## 安全说明
 
-- 控制台不保存模型 key、执行器 token 等服务器密钥，只持有当前设备的 Bearer token。
+- 控制台可以保存模型 key、执行器 token 等服务器密钥；密钥使用 AES-256-GCM 加密写入后端的 `secrets` 表，接口只返回是否已配置，不回显明文。浏览器只持有当前设备的 Bearer token。
+- Provider 凭证保存后即时重建路由；Agent、限流、网络和留存等配置在重启 API 后生效，可在配置页直接重启容器。
 - 所有写操作都走后端既有的审批、guardrail、凭证筛查与审计链路；控制台不会绕过这些策略。
 - 反向代理只暴露 `/v1/` 与 `/openapi.json`；执行器与浏览器侧车仍然不对外映射端口。
 - 如果通过公网域名访问，建议在 Caddy 或上游再加一层访问控制（VPN、Tailscale、Basic Auth 或 IP allowlist）。

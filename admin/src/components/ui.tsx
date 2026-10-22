@@ -152,7 +152,7 @@ export function Badge({
 }
 
 interface FieldProps {
-  label: string;
+  label: ReactNode;
   error?: string;
   children: ReactNode;
   className?: string;

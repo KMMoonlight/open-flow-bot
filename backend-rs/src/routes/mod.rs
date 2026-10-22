@@ -4,6 +4,7 @@ pub mod auth;
 pub mod bots;
 pub mod browser_credentials;
 pub mod compress;
+pub mod config;
 pub mod conversations;
 pub mod files;
 pub mod goals;
@@ -144,6 +145,8 @@ pub fn app(state: AppState) -> Router {
             post(compress::compress),
         )
         .route("/v1/settings", get(settings::get).put(settings::update))
+        .route("/v1/config", get(config::get).put(config::update))
+        .route("/v1/config/restart", post(config::restart))
         .route(
             "/v1/browser/credentials",
             get(browser_credentials::list)

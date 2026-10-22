@@ -308,20 +308,58 @@ async fn send_text(tx: &mpsc::Sender<ProviderEvent>, text: &str) {
 pub struct ProviderRouter {
     providers: std::sync::RwLock<std::collections::HashMap<String, Arc<dyn Provider>>>,
     models: std::sync::RwLock<std::collections::HashMap<String, String>>,
-    fallbacks: Vec<String>,
+    fallbacks: std::sync::RwLock<Vec<String>>,
 }
+
+/// Providers built from the base config. OAuth profiles use other names and
+/// survive a reload.
+const STATIC_PROVIDERS: &[&str] = &[
+    "mock",
+    "openai",
+    "openai_responses",
+    "anthropic",
+    "gemini",
+    "bedrock",
+    "azure_openai",
+];
 
 impl ProviderRouter {
     pub fn new(config: &crate::config::Config) -> Arc<Self> {
         let router = Self {
             providers: std::sync::RwLock::new(std::collections::HashMap::new()),
             models: std::sync::RwLock::new(std::collections::HashMap::new()),
-            fallbacks: fallback_names(config),
+            fallbacks: std::sync::RwLock::new(Vec::new()),
         };
-        router.register("mock", Arc::new(MockProvider), Some("mock-1".into()));
+        router.reload_static(config);
+        Arc::new(router)
+    }
+
+    /// Rebuild the environment-configured providers after a console change.
+    /// OAuth subscription providers registered separately are left untouched.
+    pub fn reload_static(&self, config: &crate::config::Config) {
+        {
+            let mut providers = self
+                .providers
+                .write()
+                .unwrap_or_else(|error| error.into_inner());
+            let mut models = self
+                .models
+                .write()
+                .unwrap_or_else(|error| error.into_inner());
+            for name in STATIC_PROVIDERS {
+                providers.remove(*name);
+                models.remove(*name);
+            }
+        }
+        *self
+            .fallbacks
+            .write()
+            .unwrap_or_else(|error| error.into_inner()) = fallback_names(config);
+
+        self.register("mock", Arc::new(MockProvider), Some("mock-1".into()));
         let openai_keys = config.openai_keys();
         if !openai_keys.is_empty() {
-            router.register(
+            self.register(
                 "openai",
                 Arc::new(
                     super::openai::OpenAIProvider::with_keys(
@@ -337,7 +375,7 @@ impl ProviderRouter {
         }
         let responses_keys = config.openai_responses_keys();
         if !responses_keys.is_empty() {
-            router.register(
+            self.register(
                 "openai_responses",
                 Arc::new(super::responses::OpenAIResponsesProvider::with_keys(
                     responses_keys,
@@ -349,7 +387,7 @@ impl ProviderRouter {
         }
         let anthropic_keys = config.anthropic_keys();
         if !anthropic_keys.is_empty() {
-            router.register(
+            self.register(
                 "anthropic",
                 Arc::new(
                     super::anthropic::AnthropicProvider::with_keys(
@@ -366,7 +404,7 @@ impl ProviderRouter {
         }
         let gemini_keys = config.gemini_keys();
         if !gemini_keys.is_empty() {
-            router.register(
+            self.register(
                 "gemini",
                 Arc::new(super::gemini::GeminiProvider::with_keys(
                     gemini_keys,
@@ -380,7 +418,7 @@ impl ProviderRouter {
             config.bedrock_access_key.clone(),
             config.bedrock_secret_key.clone(),
         ) {
-            router.register(
+            self.register(
                 "bedrock",
                 Arc::new(super::bedrock::BedrockProvider::new(
                     access_key,
@@ -395,7 +433,7 @@ impl ProviderRouter {
         let azure_keys = config.azure_openai_keys();
         if let (false, Some(base_url)) = (azure_keys.is_empty(), &config.azure_openai_base_url) {
             let deployment = config.azure_openai_model.clone();
-            router.register(
+            self.register(
                 "azure_openai",
                 Arc::new(
                     super::openai::OpenAIProvider::with_keys(
@@ -415,7 +453,6 @@ impl ProviderRouter {
                 Some(deployment),
             );
         }
-        Arc::new(router)
     }
 
     /// Add or replace a provider at runtime. OAuth subscription profiles use
@@ -483,8 +520,11 @@ impl ProviderRouter {
             .cloned()
     }
 
-    pub fn fallback_names(&self) -> &[String] {
-        &self.fallbacks
+    pub fn fallback_names(&self) -> Vec<String> {
+        self.fallbacks
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone()
     }
 }
 

@@ -1,6 +1,9 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
+use base64::Engine as _;
+use rand::RngCore;
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -228,6 +231,7 @@ impl Config {
         let openai_responses_base_url =
             env_nonempty_or("OPENAI_RESPONSES_BASE_URL", &openai_base_url);
         let openai_responses_model = env_nonempty_or("OPENAI_RESPONSES_MODEL", &openai_model);
+        let secrets_key = load_or_create_secrets_key(&data_dir)?;
 
         Ok(Self {
             data_dir,
@@ -317,9 +321,7 @@ impl Config {
                 .ok()
                 .filter(|value| !value.trim().is_empty()),
             provider_retries: env_u64("PROVIDER_RETRIES", 2).clamp(1, 5) as usize,
-            secrets_key: std::env::var("SECRETS_KEY")
-                .ok()
-                .filter(|value| !value.trim().is_empty()),
+            secrets_key,
             secrets_key_previous: std::env::var("SECRETS_KEY_PREVIOUS")
                 .ok()
                 .filter(|value| !value.trim().is_empty()),
@@ -377,6 +379,15 @@ impl Config {
                 .ok()
                 .filter(|s| !s.is_empty()),
         })
+    }
+
+    /// Build a config from environment variables with console-managed
+    /// overrides applied on top. Secret overrides are already decrypted by the
+    /// caller and travel as plain strings only in memory.
+    pub fn build_with(data_dir: PathBuf, overrides: &HashMap<String, String>) -> Result<Self> {
+        let mut config = Self::build(data_dir)?;
+        crate::config_center::apply_overrides(&mut config, overrides);
+        Ok(config)
     }
 
     pub fn files_dir(&self) -> PathBuf {
@@ -459,6 +470,53 @@ impl Config {
         }
         Ok(())
     }
+}
+
+/// Secret vault key. `SECRETS_KEY` wins; otherwise a key is generated once in
+/// the data directory so console-managed credentials work without extra setup.
+fn load_or_create_secrets_key(data_dir: &Path) -> Result<Option<String>> {
+    if let Ok(value) = std::env::var("SECRETS_KEY") {
+        let value = value.trim();
+        if !value.is_empty() {
+            return Ok(Some(value.to_string()));
+        }
+    }
+    let path = data_dir.join("secrets.key");
+    for _ in 0..3 {
+        if let Ok(contents) = std::fs::read_to_string(&path) {
+            let value = contents.trim();
+            if !value.is_empty() {
+                return Ok(Some(value.to_string()));
+            }
+        }
+        let mut bytes = [0u8; 32];
+        rand::rngs::OsRng.fill_bytes(&mut bytes);
+        let key = base64::engine::general_purpose::STANDARD.encode(bytes);
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut file) => {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+                }
+                use std::io::Write as _;
+                writeln!(file, "{key}")?;
+                return Ok(Some(key));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => {
+                return Err(error).with_context(|| format!("create secret key {}", path.display()));
+            }
+        }
+    }
+    Ok(std::fs::read_to_string(&path)
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty()))
 }
 
 fn env_or(key: &str, default: &str) -> String {

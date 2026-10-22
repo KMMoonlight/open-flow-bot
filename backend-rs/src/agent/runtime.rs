@@ -666,11 +666,11 @@ impl AgentRuntime {
             .await;
             let mut provider_names = vec![primary_provider.clone()];
             for fallback in self.providers.fallback_names() {
-                if !self.providers.is_available(fallback) {
+                if !self.providers.is_available(&fallback) {
                     tracing::warn!(provider = %fallback, "skipping unconfigured fallback provider");
                     continue;
                 }
-                if !provider_names.iter().any(|name| name == fallback) {
+                if !provider_names.iter().any(|name| name == &fallback) {
                     provider_names.push(fallback.clone());
                 }
             }

@@ -403,3 +403,51 @@ export interface Turn {
     cost_usd: number;
   };
 }
+
+export type ConfigFieldKind =
+  | "text"
+  | "secret"
+  | "bool"
+  | "int"
+  | "enum"
+  | "list"
+  | "json";
+
+export interface ConfigOption {
+  value: string;
+  label: string;
+}
+
+export interface ConfigField {
+  key: string;
+  label: string;
+  kind: ConfigFieldKind;
+  hot: boolean;
+  overridden: boolean;
+  source: "env" | "console";
+  value: string | null;
+  configured: boolean | null;
+  placeholder: string;
+  min: number | null;
+  max: number | null;
+  options: ConfigOption[];
+}
+
+export interface ConfigGroup {
+  id: string;
+  label: string;
+  hot: boolean;
+  fields: ConfigField[];
+}
+
+export interface ConfigSection {
+  id: string;
+  label: string;
+  groups: ConfigGroup[];
+}
+
+export interface ConfigResponse {
+  sections: ConfigSection[];
+  restart_pending: boolean;
+  vault_enabled: boolean;
+}

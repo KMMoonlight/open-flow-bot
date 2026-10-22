@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { Cpu, RefreshCw, Save } from "lucide-react";
 import { useAuth } from "@/auth";
 import { api, errorMessage } from "@/api";
@@ -207,7 +208,12 @@ export function ModelsPage() {
           <EmptyState
             icon={Cpu}
             title="尚未配置模型 Provider"
-            description="在服务器 .env 配置 Provider 凭证并重启 API 后刷新。"
+            description="在「配置」中添加 Provider 凭证，保存后即时生效。"
+            action={
+              <Link to="/config" className="btn btn-primary">
+                配置 Provider
+              </Link>
+            }
           />
         </Card>
       ) : (

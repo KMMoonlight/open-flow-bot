@@ -1,7 +1,9 @@
 use std::net::SocketAddr;
 
 use personal_agent_backend::config::Config;
+use personal_agent_backend::config_center;
 use personal_agent_backend::routes;
+use personal_agent_backend::services::secrets::SecretStore;
 use personal_agent_backend::state::build_state;
 use tracing_subscriber::EnvFilter;
 
@@ -12,8 +14,23 @@ async fn main() -> anyhow::Result<()> {
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .init();
 
-    let config = Config::from_env()?;
+    let mut config = Config::from_env()?;
     config.ensure_dirs()?;
+
+    // Console-managed overrides are applied before the runtime is built so a
+    // restart is enough to activate every setting, without editing .env.
+    let pool = personal_agent_backend::db::connect(&config).await?;
+    let secrets = SecretStore::new(
+        pool.clone(),
+        config.secrets_key.as_deref(),
+        config.secrets_key_previous.as_deref(),
+    );
+    let overrides = config_center::load_overrides(&pool, &secrets)
+        .await
+        .map_err(anyhow::Error::msg)?;
+    if !overrides.is_empty() {
+        config = Config::build_with(config.data_dir.clone(), &overrides)?;
+    }
     let state = build_state(config).await?;
     if state.config.scheduler_enabled {
         state.scheduler.start().await;

@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use anyhow::Result;
@@ -34,6 +35,10 @@ pub struct AppState {
     pub secrets: SecretStore,
     pub otel: OtelExporter,
     pub memories: MemoryService,
+    /// Set when a console config change cannot be applied without a restart.
+    pub config_restart_pending: Arc<AtomicBool>,
+    /// Serializes config writes so concurrent saves cannot interleave.
+    pub config_save_lock: Arc<tokio::sync::Mutex<()>>,
     pub version: &'static str,
     pub started_at: Instant,
 }
@@ -105,6 +110,8 @@ pub async fn build_state(config: Config) -> Result<AppState> {
         secrets,
         otel,
         memories,
+        config_restart_pending: Arc::new(AtomicBool::new(false)),
+        config_save_lock: Arc::new(tokio::sync::Mutex::new(())),
         version: env!("CARGO_PKG_VERSION"),
         started_at: Instant::now(),
     })

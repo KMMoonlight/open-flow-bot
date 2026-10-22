@@ -15,6 +15,7 @@ import {
   ScrollText,
   Server,
   Settings,
+  Settings2,
   ShieldCheck,
   Smartphone,
   X,
@@ -68,6 +69,7 @@ const groups: NavGroup[] = [
     items: [
       { to: "/audit", label: "审计日志", icon: ScrollText },
       { to: "/devices", label: "设备", icon: Smartphone },
+      { to: "/config", label: "配置", icon: Settings2 },
       { to: "/models", label: "模型", icon: Cpu },
       { to: "/settings", label: "设置", icon: Settings },
     ],

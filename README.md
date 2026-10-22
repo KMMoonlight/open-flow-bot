@@ -178,7 +178,9 @@ docker compose exec api admin revoke <device_id>
 
 ## 接真实模型
 
-编辑 `.env`：
+推荐直接打开控制台的 **配置 → Provider**，填写 API Key、Base URL 和默认模型并保存；Provider 凭证会加密入库并即时生效，随后在 **模型** 页面设为默认即可。
+
+也可以继续用 `.env` 作为启动默认值：
 
 ```ini
 MODEL_PROVIDER=openai
@@ -187,7 +189,7 @@ OPENAI_BASE_URL=https://api.openai.com/v1
 OPENAI_MODEL=gpt-4o-mini
 ```
 
-然后重建容器：
+修改 `.env` 后重建容器：
 
 ```bash
 docker compose up -d
@@ -311,6 +313,7 @@ cargo test
 | GET | `/v1/files/{id}/text` | 读取提取后的文档文本（分页） |
 | GET | `/v1/sync?since_seq=` | 断线增量同步 |
 | GET/PUT | `/v1/settings` | 模型、审批、上下文/token 预算、成本单价 |
+| GET/PUT | `/v1/config` | 服务端运行时配置；密钥只返回是否已配置；`POST /v1/config/restart` 重启容器内 API |
 | GET | `/v1/secrets` | 凭证名称列表（不返回值） |
 | PUT/DELETE | `/v1/secrets/{name}` | 创建/更新/删除加密凭证 |
 | POST | `/v1/secrets/rotate` | 用当前主密钥重加密当前用户的凭证 |
@@ -786,7 +789,7 @@ PUT /v1/settings
 
 ## 凭证库
 
-凭证使用 AES-256-GCM 加密存储在 `secrets` 表，`SECRETS_KEY` 必须是 32 字节 base64：
+凭证使用 AES-256-GCM 加密存储在 `secrets` 表。未设置 `SECRETS_KEY` 时，API 首次启动会在数据目录生成 `secrets.key`（权限 `0600`）并复用；需要自带密钥时再设置 32 字节 base64：
 
 ```bash
 openssl rand -base64 32
@@ -800,7 +803,7 @@ PUT    /v1/secrets/{name}       {"value":"..."}
 DELETE /v1/secrets/{name}
 ```
 
-凭证值不会通过 API 返回。未配置 `SECRETS_KEY` 时凭证接口返回 `503`。
+凭证值不会通过 API 返回。自动生成的 `secrets.key` 与数据库同在数据目录，备份/迁移时两者要一起保留；如果显式设置 `SECRETS_KEY`，则以环境变量为准。
 
 MCP server 可以引用凭证作为认证头：
 
