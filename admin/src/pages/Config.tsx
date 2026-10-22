@@ -499,22 +499,25 @@ function ConfigInput({
   if (field.kind === "bool") {
     return (
       <div className={wide ? "sm:col-span-2 xl:col-span-3" : ""}>
-        <Toggle
-          checked={(draft ?? field.value ?? "false") === "true"}
-          onChange={(checked) => onEdit(field.key, checked ? "true" : "false")}
-          label={field.label}
-        />
-        {reverted ? (
-          <span className="text-[10px] text-ink-faint">将恢复默认</span>
-        ) : field.overridden ? (
-          <button
-            type="button"
-            onClick={() => onRevert(field.key)}
-            className="text-[10px] text-ink-faint hover:text-ink"
-          >
-            恢复默认
-          </button>
-        ) : null}
+        <span className="label">{field.label}</span>
+        <div className="flex min-h-9 items-center gap-2">
+          <Toggle
+            checked={(draft ?? field.value ?? "false") === "true"}
+            onChange={(checked) => onEdit(field.key, checked ? "true" : "false")}
+            ariaLabel={field.label}
+          />
+          {reverted ? (
+            <span className="text-[10px] text-ink-faint">将恢复默认</span>
+          ) : field.overridden ? (
+            <button
+              type="button"
+              onClick={() => onRevert(field.key)}
+              className="text-[10px] text-ink-faint hover:text-ink"
+            >
+              恢复默认
+            </button>
+          ) : null}
+        </div>
       </div>
     );
   }

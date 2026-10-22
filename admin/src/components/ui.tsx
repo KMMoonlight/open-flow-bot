@@ -205,20 +205,33 @@ export function Toggle({
   checked,
   onChange,
   label,
+  ariaLabel,
   disabled,
+  className,
 }: {
   checked: boolean;
   onChange: (checked: boolean) => void;
-  label: string;
+  label?: string;
+  ariaLabel?: string;
   disabled?: boolean;
+  className?: string;
 }) {
   return (
-    <div className="flex items-center justify-between gap-4 py-1.5">
-      <div className="text-[13px] font-medium text-ink">{label}</div>
+    <div
+      className={cn(
+        "flex items-center gap-4",
+        label ? "justify-between py-1.5" : "justify-start",
+        className,
+      )}
+    >
+      {label ? (
+        <div className="text-[13px] font-medium text-ink">{label}</div>
+      ) : null}
       <button
         type="button"
         role="switch"
         aria-checked={checked}
+        aria-label={ariaLabel ?? label}
         disabled={disabled}
         onClick={() => onChange(!checked)}
         className={cn(
