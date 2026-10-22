@@ -6,7 +6,7 @@ use serde_json::{Map, Value, json};
 use tokio::sync::mpsc;
 
 use super::keys::{ApiKeyRing, should_rotate_key};
-use super::providers::Provider;
+use super::providers::{Provider, RequestOptions};
 use super::types::{Message, ProviderEvent, ToolCall};
 
 /// Native Google Gemini `streamGenerateContent` provider.
@@ -180,26 +180,65 @@ impl GeminiProvider {
     }
 }
 
-#[async_trait]
-impl Provider for GeminiProvider {
-    async fn stream(
+impl GeminiProvider {
+    /// Gemini 2.5 uses a token budget; Gemini 3 uses relative thinking levels.
+    fn thinking_config(model: &str, options: &RequestOptions) -> Option<Value> {
+        let effort = options.reasoning_effort.as_deref()?;
+        let model = model.to_ascii_lowercase();
+        if model.contains("gemini-3") {
+            let level = match effort {
+                "low" => "low",
+                "medium" if model.contains("flash") || model.contains("3.1") => "medium",
+                "medium" | "high" => "high",
+                _ => return None,
+            };
+            return Some(json!({"thinkingLevel": level}));
+        }
+        if model.contains("gemini-2.5") {
+            let budget = match effort {
+                "low" => 1_024,
+                "medium" => 8_192,
+                "high" => 24_576,
+                _ => return None,
+            };
+            return Some(json!({"thinkingBudget": budget}));
+        }
+        None
+    }
+
+    fn request_payload(
         &self,
-        messages: Vec<Message>,
-        tools: Vec<Value>,
+        messages: &[Message],
+        tools: &[Value],
         model: &str,
-        tx: mpsc::Sender<ProviderEvent>,
-    ) -> anyhow::Result<()> {
-        let (contents, system) = Self::contents_value(&messages);
+        options: &RequestOptions,
+    ) -> Value {
+        let (contents, system) = Self::contents_value(messages);
         let mut payload = json!({
             "contents": contents,
             "generationConfig": {},
         });
+        if let Some(thinking) = Self::thinking_config(model, options) {
+            payload["generationConfig"]["thinkingConfig"] = thinking;
+        }
         if !system.is_empty() {
             payload["systemInstruction"] = json!({"parts": system});
         }
-        if let Some(tools) = Self::tools_value(&tools) {
+        if let Some(tools) = Self::tools_value(tools) {
             payload["tools"] = json!([tools]);
         }
+        payload
+    }
+
+    async fn stream_request(
+        &self,
+        messages: Vec<Message>,
+        tools: Vec<Value>,
+        model: &str,
+        options: RequestOptions,
+        tx: mpsc::Sender<ProviderEvent>,
+    ) -> anyhow::Result<()> {
+        let payload = self.request_payload(&messages, &tools, model, &options);
         let client = reqwest::Client::builder().timeout(self.timeout).build()?;
         let url = format!(
             "{}/models/{}:streamGenerateContent?alt=sse",
@@ -323,9 +362,59 @@ impl Provider for GeminiProvider {
     }
 }
 
+#[async_trait]
+impl Provider for GeminiProvider {
+    async fn stream(
+        &self,
+        messages: Vec<Message>,
+        tools: Vec<Value>,
+        model: &str,
+        tx: mpsc::Sender<ProviderEvent>,
+    ) -> anyhow::Result<()> {
+        self.stream_request(messages, tools, model, RequestOptions::default(), tx)
+            .await
+    }
+
+    async fn stream_with_options(
+        &self,
+        messages: Vec<Message>,
+        tools: Vec<Value>,
+        model: &str,
+        options: RequestOptions,
+        tx: mpsc::Sender<ProviderEvent>,
+    ) -> anyhow::Result<()> {
+        self.stream_request(messages, tools, model, options, tx)
+            .await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn model_reasoning_effort_maps_to_thinking_config() {
+        let options = RequestOptions {
+            reasoning_effort: Some("high".into()),
+        };
+        assert_eq!(
+            GeminiProvider::thinking_config("gemini-2.5-pro", &options).unwrap()["thinkingBudget"],
+            24_576
+        );
+        assert_eq!(
+            GeminiProvider::thinking_config("gemini-3-pro-preview", &options).unwrap()["thinkingLevel"],
+            "high"
+        );
+        assert!(
+            GeminiProvider::thinking_config(
+                "gemini-1.5-pro",
+                &RequestOptions {
+                    reasoning_effort: Some("high".into()),
+                }
+            )
+            .is_none()
+        );
+    }
 
     #[test]
     fn converts_tool_calls_and_results() {

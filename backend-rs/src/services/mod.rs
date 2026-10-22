@@ -12,6 +12,7 @@ pub mod mcp;
 pub mod memories;
 pub mod memory;
 pub mod memory_provider;
+pub mod model_profiles;
 pub mod notifications;
 pub mod otel;
 pub mod pairing;

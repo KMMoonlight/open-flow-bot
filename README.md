@@ -178,7 +178,7 @@ docker compose exec api admin revoke <device_id>
 
 ## 接真实模型
 
-推荐直接打开控制台的 **配置 → Provider**，点 **添加 Provider** 选择类型并填写 API Key、Base URL 和默认模型。内置 OpenAI、Anthropic、Gemini、DeepSeek、Groq、OpenRouter、Ollama 等 40 多个预设，也可以用「OpenAI 兼容（自定义）」接入任意兼容端点；添加的 Provider 会出现在列表中，可随时编辑、停用或删除，凭证加密入库并即时生效，随后在 **模型** 页面设为默认即可。
+推荐直接打开控制台的 **配置 → Provider**，点 **添加 Provider** 选择类型并填写 API Key、Base URL 和默认模型。内置 OpenAI、Anthropic、Gemini、DeepSeek、Groq、OpenRouter、Ollama 等 40 多个预设，也可以用「OpenAI 兼容（自定义）」接入任意兼容端点；添加的 Provider 会出现在列表中，可随时编辑、停用或删除，凭证加密入库并即时生效，随后在 **模型** 页面设为默认即可。**模型** 页面还可以为每个模型单独配置上下文长度、思考程度和是否接受图片输入，这些设置会直接作用于后续 turn。
 
 也可以继续用 `.env` 作为启动默认值：
 
@@ -313,6 +313,7 @@ cargo test
 | GET | `/v1/files/{id}/text` | 读取提取后的文档文本（分页） |
 | GET | `/v1/sync?since_seq=` | 断线增量同步 |
 | GET/PUT | `/v1/settings` | 模型、审批、上下文/token 预算、成本单价 |
+| GET/PUT/DELETE | `/v1/model-profiles` | 按 `provider`/`model` 配置上下文长度、思考程度（low/medium/high）和图片输入；DELETE 用查询参数指定模型 |
 | GET/PUT | `/v1/config` | 服务端运行时配置；密钥只返回是否已配置；`POST /v1/config/restart` 重启容器内 API |
 | GET | `/v1/secrets` | 凭证名称列表（不返回值） |
 | PUT/DELETE | `/v1/secrets/{name}` | 创建/更新/删除加密凭证 |
@@ -479,7 +480,7 @@ POST   /v1/conversations/{id}/messages/{seq}/regenerate
 - 单条 tool 消息不能单独删除
 - 重新生成会删除目标 assistant 消息及其后的消息，然后基于前面的对话重新跑一个 turn
 
-图片附件会作为视觉输入发送给支持 vision 的 OpenAI 兼容模型（png/jpeg/webp/gif，单图 ≤8MB，最多 4 张）。
+图片附件会作为视觉输入发送给支持 vision 的 OpenAI 兼容模型（png/jpeg/webp/gif，单图 ≤8MB，最多 4 张）。在 **模型** 页面为某个模型关闭「图片输入」后，该模型的请求会省略图片附件，并在上下文里注明省略数量。
 
 文档附件在上传时会提取文本并写入同目录的 `<sha256>.txt` sidecar，支持 PDF、DOCX、PPTX、EPUB、HTML 以及常见文本/代码/JSON/CSV/YAML 格式。发起 turn 时会把每份文档的前 8KB 注入消息（总预算 24KB），并在附件列表里给出 `extracted_text` 路径，模型可用 `read_file` 继续分页读取；客户端也可以用 `GET /v1/files/{id}/text?offset=&limit=` 读取全文。扫描版 PDF 需要 OCR，当前不支持。
 
@@ -761,8 +762,8 @@ GET  /v1/snapshots/{id}/diff
 ## 限流、审计与预算
 
 - **限流**：默认配对 5 次 / 10 分钟 / IP，认证 API 240 次 / 分钟 / 设备。可用 `PAIR_RATE_LIMIT`、`PAIR_RATE_WINDOW_SECONDS`、`API_RATE_LIMIT`、`API_RATE_WINDOW_SECONDS` 调整，`RATE_LIMIT_ENABLED=0` 关闭。
-- **审计**：设备配对/撤销、会话、turn、工具执行、审批、文件、settings、jobs、skills、MCP、webhook、snapshot、子代理都会写 `audit_log`；通过 `GET /v1/audit` 查询。
-- **上下文预算**：`max_context_tokens` 控制每次送给模型的历史长度，按从旧到新裁剪，保留 system prompt 和最新完整 turn。
+- **审计**：设备配对/撤销、会话、turn、工具执行、审批、文件、settings、模型配置、jobs、skills、MCP、webhook、snapshot、子代理都会写 `audit_log`；通过 `GET /v1/audit` 查询。
+- **上下文预算**：`max_context_tokens` 控制每次送给模型的历史长度，按从旧到新裁剪，保留 system prompt 和最新完整 turn。模型配置里的上下文长度会覆盖该全局预算；Bot 级 `max_context_tokens` 若更小，仍会作为上限生效。
 - **Turn 预算**：`max_turn_tokens` 超限会把 turn 标为 `failed`；`daily_token_budget` 为 0 表示不限，超限后新 turn 直接失败。
 - **成本**：设置 `input_cost_per_million` / `output_cost_per_million` 后，turn 会记录估算的 `input_tokens`、`output_tokens`、`total_tokens`、`cost_usd`。
 - **Tracing**：设置 `OTEL_EXPORTER_OTLP_ENDPOINT` 后，turn 和工具执行会以 OTLP/HTTP JSON 发送到 collector（`/v1/traces`）。
@@ -1008,6 +1009,7 @@ rm -rf data-rs
 - Job 失败重试/退避/取消；Subagent 深度、每 turn 次数限制与 `background=true` 异步模式
 - 无人值守 turn（job/webhook/heartbeat）审批 fail-closed；关闭审批仍保留 hardline 危险命令黑名单；`ask_user` 结构化澄清队列（1–5 个问题、多选、可跳过、可选超时）；todo 任务清单；技能 curator（pinned/job 引用保护、归档、实际使用次数与最近使用时间跟踪）
 - 上下文/turn/daily token 预算、成本估算
+- 按模型配置上下文长度、思考程度（Anthropic thinking budget / OpenAI reasoning effort / Gemini thinking config）与图片输入
 - provider 重试/fallback、运行时模型切换、流式取消
 - OAuth 订阅 provider（Claude Max / ChatGPT Codex）：PKCE 登录或导入本机 CLI 凭证，token 加密存放、到期自动刷新、refresh token 轮换写回、401/403 刷新重试
 - 子代理 worktree 隔离（可选）：顶层子代理独立 git 分支/工作区，上传文件共享，非 git 工作区自动回退

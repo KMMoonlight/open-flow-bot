@@ -11,7 +11,7 @@ use crate::services::secrets::SecretStore;
 
 use super::anthropic::AnthropicProvider;
 use super::openai::OpenAIProvider;
-use super::providers::Provider;
+use super::providers::{Provider, RequestOptions};
 use super::responses::OpenAIResponsesProvider;
 use super::types::{Message, ProviderEvent};
 
@@ -148,9 +148,27 @@ impl Provider for OAuthProvider {
         model: &str,
         tx: mpsc::Sender<ProviderEvent>,
     ) -> anyhow::Result<()> {
+        self.stream_with_options(messages, tools, model, RequestOptions::default(), tx)
+            .await
+    }
+
+    async fn stream_with_options(
+        &self,
+        messages: Vec<Message>,
+        tools: Vec<Value>,
+        model: &str,
+        options: RequestOptions,
+        tx: mpsc::Sender<ProviderEvent>,
+    ) -> anyhow::Result<()> {
         let provider = self.provider_for(false).await?;
         match provider
-            .stream(messages.clone(), tools.clone(), model, tx.clone())
+            .stream_with_options(
+                messages.clone(),
+                tools.clone(),
+                model,
+                options.clone(),
+                tx.clone(),
+            )
             .await
         {
             Ok(()) => Ok(()),
@@ -162,7 +180,9 @@ impl Provider for OAuthProvider {
                 let provider = self.provider_for(true).await.map_err(|refresh| {
                     anyhow::anyhow!("{error}; token refresh failed: {refresh}")
                 })?;
-                provider.stream(messages, tools, model, tx).await
+                provider
+                    .stream_with_options(messages, tools, model, options, tx)
+                    .await
             }
             Err(error) => Err(error),
         }

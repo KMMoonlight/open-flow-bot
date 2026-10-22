@@ -21,6 +21,7 @@ use crate::services::compression;
 use crate::services::hooks;
 use crate::services::memories::{MemoryService, cosine};
 use crate::services::memory_provider::MemoryProvider;
+use crate::services::model_profiles;
 use crate::services::notifications;
 use crate::services::otel::{self, OtelExporter};
 use crate::services::push;
@@ -32,7 +33,7 @@ use crate::services::users;
 
 use super::clarification;
 use super::policy::{hardline_violation, requires_approval};
-use super::providers::{Provider, ProviderRouter};
+use super::providers::{Provider, ProviderRouter, RequestOptions};
 use super::tools::{ToolCallContext, ToolRegistry};
 use super::types::{ImageInput, Message, ProviderEvent, ToolCall};
 
@@ -504,6 +505,16 @@ impl AgentRuntime {
                     .or_else(|| bot.as_ref().and_then(|bot| bot.model.clone()))
                     .or_else(|| settings.get("model").cloned())
             });
+        // A bot-level context budget is a tighter, per-bot cap even when the
+        // selected model has its own context profile.
+        let bot_context_tokens =
+            bot_settings
+                .get("max_context_tokens")
+                .and_then(|value| match value {
+                    Value::Number(number) => number.as_i64(),
+                    Value::String(value) => value.parse().ok(),
+                    _ => None,
+                });
         for (key, value) in bot_settings {
             let value = match value {
                 Value::String(value) => value,
@@ -545,7 +556,6 @@ impl AgentRuntime {
         let always_allow = parse_always_allow(&settings);
         let allowed_tools = parse_string_list(&settings, "allowed_tools");
         let disabled_tools = parse_string_list(&settings, "disabled_tools");
-        let max_context_tokens = setting_i64(&settings, "max_context_tokens", 12_000);
         let max_turn_tokens = setting_i64(&settings, "max_turn_tokens", 50_000);
         let daily_token_budget = setting_i64(&settings, "daily_token_budget", 0);
         let input_price = setting_f64(&settings, "input_cost_per_million", 0.0);
@@ -584,6 +594,23 @@ impl AgentRuntime {
             .filter(|value| !(value == "mock-1" && primary_provider != "mock"))
             .or_else(|| self.providers.default_model(&primary_provider))
             .unwrap_or_else(|| "mock-1".into());
+        let model_profile = model_profiles::get(&self.db, &primary_provider, &model).await?;
+        // A model profile is the most specific context budget. A bot-level
+        // budget still caps it so per-bot safeguards are not bypassed.
+        let max_context_tokens = match (
+            model_profile
+                .as_ref()
+                .and_then(|profile| profile.context_window),
+            bot_context_tokens,
+        ) {
+            (Some(window), Some(bot_limit)) => window.min(bot_limit),
+            (Some(window), None) => window,
+            (None, _) => setting_i64(&settings, "max_context_tokens", 12_000),
+        }
+        .max(1);
+        let supports_images = model_profile
+            .as_ref()
+            .is_none_or(model_profiles::Profile::images_enabled);
         let mut input_tokens_total = 0i64;
         let mut output_tokens_total = 0i64;
         let user_turns: i64 = sqlx::query_scalar(
@@ -643,12 +670,14 @@ impl AgentRuntime {
             if self.cancel_if_requested(&turn).await? {
                 return Ok(());
             }
-            self.maybe_compress(&turn, &settings, &model).await?;
+            self.maybe_compress(&turn, &settings, &model, max_context_tokens)
+                .await?;
             let messages = self
                 .history(
                     &turn,
                     &settings,
                     max_context_tokens,
+                    supports_images,
                     memory_vector.as_deref(),
                     &context_files,
                     &hook_context,
@@ -679,7 +708,10 @@ impl AgentRuntime {
                 schema
                     .pointer("/function/name")
                     .and_then(Value::as_str)
-                    .is_some_and(|name| tool_permitted(name, &allowed_tools, &disabled_tools))
+                    .is_some_and(|name| {
+                        tool_permitted(name, &allowed_tools, &disabled_tools)
+                            && (supports_images || name != "view_image")
+                    })
             });
             let message_id = Uuid::new_v4().simple().to_string();
             let message_seq = self.begin_assistant_draft(&turn, &message_id).await?;
@@ -705,6 +737,32 @@ impl AgentRuntime {
                             )
                         })
                 };
+                let provider_profile = if provider_name == &primary_provider {
+                    model_profile.clone()
+                } else {
+                    model_profiles::get(&self.db, provider_name, &provider_model).await?
+                };
+                let provider_options = RequestOptions {
+                    reasoning_effort: provider_profile
+                        .as_ref()
+                        .and_then(|profile| profile.reasoning_effort.clone()),
+                };
+                let mut provider_messages = messages.clone();
+                if provider_profile
+                    .as_ref()
+                    .is_some_and(|profile| !profile.images_enabled())
+                {
+                    strip_images(&mut provider_messages);
+                }
+                if let Some(window) = provider_profile
+                    .as_ref()
+                    .and_then(|profile| profile.context_window)
+                {
+                    let budget = bot_context_tokens
+                        .map_or(window, |cap| window.min(cap))
+                        .max(1);
+                    tokens::trim_messages(&mut provider_messages, budget);
+                }
                 for attempt in 1..=self.config.provider_retries.max(1) {
                     text.clear();
                     calls.clear();
@@ -712,9 +770,10 @@ impl AgentRuntime {
                     let mut provider_usage: Option<(i64, i64)> = None;
                     let (tx, mut rx) = mpsc::channel::<ProviderEvent>(64);
                     let provider_task = provider.clone();
-                    let messages_task = messages.clone();
+                    let messages_task = provider_messages.clone();
                     let tools_task = tools.clone();
                     let model_task = provider_model.clone();
+                    let options_task = provider_options.clone();
                     self.emit_hook(
                         &turn,
                         "pre_api_request",
@@ -742,7 +801,13 @@ impl AgentRuntime {
                     let attempt_started = Instant::now();
                     let handle = tokio::spawn(async move {
                         provider_task
-                            .stream(messages_task, tools_task, &model_task, tx)
+                            .stream_with_options(
+                                messages_task,
+                                tools_task,
+                                &model_task,
+                                options_task,
+                                tx,
+                            )
                             .await
                     });
                     let mut ticker = tokio::time::interval(std::time::Duration::from_millis(250));
@@ -2236,6 +2301,7 @@ impl AgentRuntime {
         turn: &TurnRow,
         settings: &HashMap<String, String>,
         model: &str,
+        max_context_tokens: i64,
     ) -> Result<()> {
         let summary = compression::get_summary(&self.db, &turn.conversation_id).await?;
         let summarized_through = summary.as_ref().map(|row| row.through_seq).unwrap_or(0);
@@ -2246,7 +2312,6 @@ impl AgentRuntime {
         .bind(summarized_through)
         .fetch_all(&self.db)
         .await?;
-        let max_context_tokens = setting_i64(settings, "max_context_tokens", 12_000);
         let Some((split, keep_tail, through_seq)) = compression_split(&rows, max_context_tokens)
         else {
             return Ok(());
@@ -2442,11 +2507,13 @@ impl AgentRuntime {
         });
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn history(
         &self,
         turn: &TurnRow,
         settings: &HashMap<String, String>,
         max_context_tokens: i64,
+        supports_images: bool,
         memory_vector: Option<&[f32]>,
         context_files: &str,
         hook_context: &str,
@@ -2479,6 +2546,8 @@ impl AgentRuntime {
 
         let seqs: Vec<i64> = rows.iter().map(|row| row.seq).collect();
         let mut images_by_seq: HashMap<i64, Vec<ImageInput>> = HashMap::new();
+        let mut omitted_images = 0usize;
+        let mut dropped_images = 0usize;
         for chunk in seqs.chunks(400) {
             if chunk.is_empty() {
                 continue;
@@ -2492,14 +2561,20 @@ impl AgentRuntime {
                 request = request.bind(seq);
             }
             for (message_seq, mime, path) in request.fetch_all(&self.db).await? {
+                if !supports_images {
+                    omitted_images += 1;
+                    continue;
+                }
                 let existing = images_by_seq.entry(message_seq).or_default();
                 if existing.len() >= 4 {
+                    dropped_images += 1;
                     continue;
                 }
                 let Ok(bytes) = tokio::fs::read(&path).await else {
                     continue;
                 };
                 if bytes.len() > 8 * 1024 * 1024 {
+                    dropped_images += 1;
                     continue;
                 }
                 existing.push(ImageInput {
@@ -2628,6 +2703,28 @@ impl AgentRuntime {
         }
         tokens::compact_tool_results(&mut messages, 6, 2_000);
         tokens::trim_messages(&mut messages, max_context_tokens);
+        if omitted_images > 0 || dropped_images > 0 {
+            let mut notes = vec![];
+            if omitted_images > 0 {
+                notes.push(format!(
+                    "{omitted_images} image attachment(s) were omitted because the current model is not configured to accept images."
+                ));
+            }
+            if dropped_images > 0 {
+                notes.push(format!(
+                    "{dropped_images} image attachment(s) exceeded the per-message limit or size cap and were omitted."
+                ));
+            }
+            if let Some(message) = messages
+                .iter_mut()
+                .rev()
+                .find(|message| message.role == "user")
+            {
+                message.content.push_str("\n\n<context-note>\n");
+                message.content.push_str(&notes.join(" "));
+                message.content.push_str("\n</context-note>");
+            }
+        }
         if let Some(note) = goal_note {
             // Attach to the newest user message (the current turn's input) so
             // the stable system/tool prefix stays byte-identical. The note is
@@ -3335,6 +3432,26 @@ fn model_for_provider(
     }
 }
 
+pub(crate) fn strip_images(messages: &mut [Message]) -> usize {
+    let mut removed = 0;
+    for message in messages.iter_mut() {
+        removed += message.images.len();
+        message.images.clear();
+    }
+    if removed > 0 {
+        if let Some(message) = messages
+            .iter_mut()
+            .rev()
+            .find(|message| message.role == "user")
+        {
+            message.content.push_str(&format!(
+                "\n\n<context-note>\n{removed} image attachment(s) were omitted because this model is not configured to accept images.\n</context-note>"
+            ));
+        }
+    }
+    removed
+}
+
 fn setting_i64(settings: &HashMap<String, String>, key: &str, default: i64) -> i64 {
     settings
         .get(key)
@@ -3513,6 +3630,26 @@ mod tests {
         assert!(!tool_permitted("shell", &allowed, &disabled));
         assert!(!tool_permitted("mcp__files__read", &allowed, &disabled));
         assert!(tool_permitted("read_file", &allowed, &disabled));
+    }
+
+    #[test]
+    fn unsupported_image_models_get_an_omission_note() {
+        let mut messages = vec![Message::system("system"), Message::user("look")];
+        messages[1].images.push(ImageInput {
+            mime: "image/png".into(),
+            data_base64: "aGVsbG8=".into(),
+        });
+        assert_eq!(strip_images(&mut messages), 1);
+        assert!(messages[1].images.is_empty());
+        assert!(
+            messages[1]
+                .content
+                .contains("1 image attachment(s) were omitted")
+        );
+
+        let mut text_only = vec![Message::user("hello")];
+        assert_eq!(strip_images(&mut text_only), 0);
+        assert_eq!(text_only[0].content, "hello");
     }
 
     #[test]

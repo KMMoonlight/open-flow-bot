@@ -1913,6 +1913,129 @@
         ]
       }
     },
+    "/v1/model-profiles": {
+      "get": {
+        "summary": "List model profiles",
+        "description": "Returns per-model overrides for reasoning effort, context length and image input. Context length applies to agent turns; reasoning effort and image input also apply to direct chat-completions calls.",
+        "tags": [
+          "models"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "put": {
+        "summary": "Create or update a model profile",
+        "description": "A model profile overrides global settings for that provider/model. `reasoning_effort` is applied to Anthropic thinking budgets, OpenAI reasoning effort, and Gemini thinking config where the model supports it. `context_window` becomes the turn's context budget; a smaller bot-level `max_context_tokens` still caps it. `supports_images=false` omits image attachments before the request.",
+        "tags": [
+          "models"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "provider",
+                  "model"
+                ],
+                "properties": {
+                  "provider": {
+                    "type": "string"
+                  },
+                  "model": {
+                    "type": "string"
+                  },
+                  "reasoning_effort": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "enum": [
+                      "low",
+                      "medium",
+                      "high",
+                      null
+                    ]
+                  },
+                  "context_window": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "minimum": 1000,
+                    "maximum": 4000000
+                  },
+                  "supports_images": {
+                    "type": "boolean",
+                    "default": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved profile and the refreshed profile list"
+          },
+          "400": {
+            "description": "Validation failed"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "delete": {
+        "summary": "Delete a model profile",
+        "description": "Removes the overrides and restores global defaults for the provider/model.",
+        "tags": [
+          "models"
+        ],
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "model",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted profile and the refreshed profile list"
+          },
+          "404": {
+            "description": "Profile not found"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/v1/sync": {
       "get": {
         "summary": "Incremental sync",

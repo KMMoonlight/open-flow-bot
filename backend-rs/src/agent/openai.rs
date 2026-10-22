@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use super::keys::{ApiKeyRing, send_with_keys};
-use super::providers::Provider;
+use super::providers::{Provider, RequestOptions};
 use super::types::{Message, ProviderEvent, ToolCall};
 
 pub struct OpenAIProvider {
@@ -189,28 +189,42 @@ impl OpenAIProvider {
     }
 }
 
-#[async_trait]
-impl Provider for OpenAIProvider {
-    async fn stream(
+impl OpenAIProvider {
+    fn request_payload(
         &self,
-        messages: Vec<Message>,
-        tools: Vec<Value>,
+        messages: &[Message],
+        tools: &[Value],
         model: &str,
-        tx: mpsc::Sender<ProviderEvent>,
-    ) -> anyhow::Result<()> {
+        options: &RequestOptions,
+    ) -> Value {
         let mut payload = json!({
             "model": model,
-            "messages": Self::messages_value(&messages),
+            "messages": Self::messages_value(messages),
             "stream": true,
             "tools": tools,
             "tool_choice": "auto",
         });
+        if let Some(effort) = options.reasoning_effort.as_deref() {
+            payload["reasoning_effort"] = Value::String(effort.to_string());
+        }
         if self.stream_usage {
             payload["stream_options"] = json!({"include_usage": true});
         }
         if let Some(routing) = self.routing_for(model) {
             payload["provider"] = routing;
         }
+        payload
+    }
+
+    async fn stream_request(
+        &self,
+        messages: Vec<Message>,
+        tools: Vec<Value>,
+        model: &str,
+        options: RequestOptions,
+        tx: mpsc::Sender<ProviderEvent>,
+    ) -> anyhow::Result<()> {
+        let payload = self.request_payload(&messages, &tools, model, &options);
         let client = reqwest::Client::builder().timeout(self.timeout).build()?;
         let url = match &self.query_string {
             Some(query) => format!("{}/chat/completions?{}", self.base_url, query),
@@ -349,6 +363,32 @@ impl Provider for OpenAIProvider {
     }
 }
 
+#[async_trait]
+impl Provider for OpenAIProvider {
+    async fn stream(
+        &self,
+        messages: Vec<Message>,
+        tools: Vec<Value>,
+        model: &str,
+        tx: mpsc::Sender<ProviderEvent>,
+    ) -> anyhow::Result<()> {
+        self.stream_request(messages, tools, model, RequestOptions::default(), tx)
+            .await
+    }
+
+    async fn stream_with_options(
+        &self,
+        messages: Vec<Message>,
+        tools: Vec<Value>,
+        model: &str,
+        options: RequestOptions,
+        tx: mpsc::Sender<ProviderEvent>,
+    ) -> anyhow::Result<()> {
+        self.stream_request(messages, tools, model, options, tx)
+            .await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -371,6 +411,28 @@ mod tests {
                 .unwrap()
                 .starts_with("data:image/png;base64,")
         );
+    }
+
+    #[test]
+    fn reasoning_effort_is_sent_when_configured() {
+        let provider = OpenAIProvider::new(
+            "key".into(),
+            "https://api.openai.com/v1".into(),
+            std::time::Duration::from_secs(1),
+            false,
+        );
+        let messages = vec![Message::user("hi")];
+        let default = provider.request_payload(&messages, &[], "gpt-5", &RequestOptions::default());
+        assert!(default.get("reasoning_effort").is_none());
+        let configured = provider.request_payload(
+            &messages,
+            &[],
+            "gpt-5",
+            &RequestOptions {
+                reasoning_effort: Some("high".into()),
+            },
+        );
+        assert_eq!(configured["reasoning_effort"], "high");
     }
 
     #[test]

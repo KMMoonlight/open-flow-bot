@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { Cpu, RefreshCw, Save } from "lucide-react";
+import { Cpu, RefreshCw, Save, Settings2, Trash2 } from "lucide-react";
 import { useAuth } from "@/auth";
 import { api, errorMessage } from "@/api";
 import { useAsync, useDocumentTitle } from "@/hooks";
@@ -14,16 +14,36 @@ import {
   Field,
   Input,
   LoadingRows,
+  Modal,
   PageHeader,
   Select,
+  Toggle,
   useToast,
 } from "@/components/ui";
-import type { ModelsResponse, Settings } from "@/types";
+import type {
+  ModelProfile,
+  ModelProfilesResponse,
+  ModelsResponse,
+  Settings,
+} from "@/types";
 
 interface ProviderGroup {
   name: string;
   models: string[];
 }
+
+interface ModelRow {
+  provider: string;
+  model: string;
+  available: boolean;
+  profile?: ModelProfile;
+}
+
+const REASONING_LABELS: Record<string, string> = {
+  low: "低",
+  medium: "中",
+  high: "高",
+};
 
 function isMock(provider: string, model: string): boolean {
   const value = model.toLowerCase();
@@ -33,6 +53,23 @@ function isMock(provider: string, model: string): boolean {
     value.startsWith("mock/") ||
     value.startsWith("mock-")
   );
+}
+
+function rowKey(provider: string, model: string): string {
+  return `${provider}\u0000${model}`;
+}
+
+function formatContext(value: number | null | undefined): string {
+  if (!value) return "沿用设置";
+  if (value >= 1_000_000) {
+    const millions = value / 1_000_000;
+    return `${Number.isInteger(millions) ? millions : millions.toFixed(1)}M`;
+  }
+  if (value >= 1_000) {
+    const thousands = value / 1_000;
+    return `${Number.isInteger(thousands) ? thousands : thousands.toFixed(1)}K`;
+  }
+  return String(value);
 }
 
 export function ModelsPage() {
@@ -46,10 +83,20 @@ export function ModelsPage() {
     () => api.get<Settings>("/v1/settings", token),
     [token],
   );
+  const profiles = useAsync(
+    () => api.get<ModelProfilesResponse>("/v1/model-profiles", token),
+    [token],
+  );
   const [provider, setProvider] = useState("");
   const [model, setModel] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [editing, setEditing] = useState<ModelRow | null>(null);
+  const [editReasoning, setEditReasoning] = useState("");
+  const [editContext, setEditContext] = useState("");
+  const [editImages, setEditImages] = useState(true);
+  const [profileBusy, setProfileBusy] = useState(false);
+  const [profileError, setProfileError] = useState<string | null>(null);
   useDocumentTitle("模型");
 
   const groups = useMemo(() => {
@@ -90,6 +137,45 @@ export function ModelsPage() {
       .sort((left, right) => left.name.localeCompare(right.name));
   }, [models.data, settings.data]);
 
+  const profileMap = useMemo(
+    () =>
+      new Map(
+        (profiles.data?.profiles ?? []).map((profile) => [
+          rowKey(profile.provider, profile.model),
+          profile,
+        ]),
+      ),
+    [profiles.data],
+  );
+
+  const rows = useMemo<ModelRow[]>(() => {
+    const available: ModelRow[] = groups.flatMap((group) =>
+      group.models.map((name) => ({
+        provider: group.name,
+        model: name,
+        available: true,
+      })),
+    );
+    const present = new Set(available.map((row) => rowKey(row.provider, row.model)));
+    const stale: ModelRow[] = (profiles.data?.profiles ?? [])
+      .filter((profile) => !present.has(rowKey(profile.provider, profile.model)))
+      .map((profile) => ({
+        provider: profile.provider,
+        model: profile.model,
+        available: false,
+      }));
+    return [...available, ...stale]
+      .map((row) => ({
+        ...row,
+        profile: profileMap.get(rowKey(row.provider, row.model)),
+      }))
+      .sort(
+        (left, right) =>
+          left.provider.localeCompare(right.provider) ||
+          left.model.localeCompare(right.model),
+      );
+  }, [groups, profiles.data, profileMap]);
+
   useEffect(() => {
     const current = settings.data;
     if (!current) return;
@@ -109,9 +195,8 @@ export function ModelsPage() {
     currentProvider !== "wency" &&
     !isMock(currentProvider, currentModel);
   const selected = groups.find((group) => group.name === provider);
-  const rows = groups.flatMap((group) =>
-    group.models.map((name) => ({ provider: group.name, model: name })),
-  );
+  const availableCount = rows.filter((row) => row.available).length;
+  const configuredCount = rows.filter((row) => row.profile).length;
 
   function chooseProvider(name: string) {
     setProvider(name);
@@ -145,8 +230,75 @@ export function ModelsPage() {
     }
   }
 
-  const loading = models.loading || settings.loading;
-  const loadError = models.error ?? settings.error;
+  function editProfile(row: ModelRow) {
+    setEditing(row);
+    setEditReasoning(row.profile?.reasoning_effort ?? "");
+    setEditContext(
+      row.profile?.context_window ? String(row.profile.context_window) : "",
+    );
+    setEditImages(row.profile?.supports_images ?? true);
+    setProfileError(null);
+  }
+
+  async function saveProfile() {
+    if (!editing) return;
+    const rawContext = editContext.trim();
+    const contextWindow = rawContext ? Number(rawContext) : null;
+    if (
+      contextWindow !== null &&
+      (!Number.isFinite(contextWindow) ||
+        contextWindow < 1_000 ||
+        contextWindow > 4_000_000)
+    ) {
+      setProfileError("上下文长度需在 1,000 到 4,000,000 之间");
+      return;
+    }
+    setProfileBusy(true);
+    setProfileError(null);
+    try {
+      const updated = await api.put<ModelProfilesResponse>(
+        "/v1/model-profiles",
+        token,
+        {
+          provider: editing.provider,
+          model: editing.model,
+          reasoning_effort: editReasoning || null,
+          context_window: contextWindow,
+          supports_images: editImages,
+        },
+      );
+      profiles.setData({ profiles: updated.profiles ?? [] });
+      setEditing(null);
+      toast.push("模型设置已保存");
+    } catch (caught) {
+      setProfileError(errorMessage(caught));
+    } finally {
+      setProfileBusy(false);
+    }
+  }
+
+  async function clearProfile() {
+    if (!editing?.profile) return;
+    setProfileBusy(true);
+    setProfileError(null);
+    try {
+      const updated = await api.delete<ModelProfilesResponse>(
+        "/v1/model-profiles",
+        token,
+        { provider: editing.provider, model: editing.model },
+      );
+      profiles.setData({ profiles: updated.profiles ?? [] });
+      setEditing(null);
+      toast.push("模型设置已清除");
+    } catch (caught) {
+      setProfileError(errorMessage(caught));
+    } finally {
+      setProfileBusy(false);
+    }
+  }
+
+  const loading = models.loading || settings.loading || profiles.loading;
+  const loadError = models.error ?? settings.error ?? profiles.error;
 
   return (
     <div className="animate-fade-up">
@@ -159,6 +311,7 @@ export function ModelsPage() {
             onClick={() => {
               models.reload();
               settings.reload();
+              profiles.reload();
             }}
             loading={loading}
           >
@@ -177,7 +330,8 @@ export function ModelsPage() {
           <Badge tone="neutral">未配置</Badge>
         )}
         <span className="ml-auto text-[11px] text-ink-faint">
-          {groups.length} 个 Provider · {rows.length} 个模型
+          {groups.length} 个 Provider · {availableCount} 个模型
+          {configuredCount ? ` · ${configuredCount} 个已配置` : ""}
         </span>
       </div>
 
@@ -188,6 +342,7 @@ export function ModelsPage() {
             onRetry={() => {
               models.reload();
               settings.reload();
+              profiles.reload();
             }}
           />
         </div>
@@ -203,7 +358,7 @@ export function ModelsPage() {
         <Card>
           <LoadingRows rows={4} columns={3} />
         </Card>
-      ) : !groups.length ? (
+      ) : !groups.length && !configuredCount ? (
         <Card>
           <EmptyState
             icon={Cpu}
@@ -260,15 +415,18 @@ export function ModelsPage() {
           </Card>
 
           <Card className="overflow-hidden">
-            <CardHeader title="可用模型" />
+            <CardHeader title="模型配置" />
             <div className="overflow-x-auto">
-              <table className="table-shell">
+              <table className="table-shell min-w-[820px]">
                 <thead>
                   <tr>
                     <th>Provider</th>
                     <th>模型</th>
+                    <th className="w-[110px]">上下文</th>
+                    <th className="w-[90px]">思考</th>
+                    <th className="w-[90px]">图片</th>
                     <th className="w-[90px]">状态</th>
-                    <th className="w-[110px] text-right">操作</th>
+                    <th className="w-[170px] text-right">操作</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -278,23 +436,59 @@ export function ModelsPage() {
                       row.provider === currentProvider &&
                       row.model === currentModel;
                     return (
-                      <tr key={`${row.provider}-${row.model}`}>
+                      <tr key={rowKey(row.provider, row.model)}>
                         <td className="text-ink-secondary">{row.provider}</td>
                         <td>
-                          <span className="code">{row.model}</span>
+                          <span className="code whitespace-nowrap">{row.model}</span>
+                        </td>
+                        <td>
+                          {row.profile?.context_window ? (
+                            formatContext(row.profile.context_window)
+                          ) : (
+                            <span className="text-ink-faint">沿用设置</span>
+                          )}
+                        </td>
+                        <td>
+                          {row.profile?.reasoning_effort ? (
+                            REASONING_LABELS[row.profile.reasoning_effort] ??
+                            row.profile.reasoning_effort
+                          ) : (
+                            <span className="text-ink-faint">默认</span>
+                          )}
+                        </td>
+                        <td>
+                          {!row.profile ? (
+                            <span className="text-ink-faint">默认</span>
+                          ) : row.profile.supports_images ? (
+                            <Badge tone="green">支持</Badge>
+                          ) : (
+                            <Badge tone="neutral">关闭</Badge>
+                          )}
                         </td>
                         <td>
                           {active ? <Badge tone="green">当前</Badge> : null}
+                          {!row.available ? (
+                            <Badge tone="orange">不可用</Badge>
+                          ) : null}
                         </td>
                         <td>
-                          <div className="flex justify-end">
+                          <div className="flex justify-end gap-1">
                             <Button
                               variant="ghost"
-                              onClick={() => apply(row.provider, row.model)}
-                              disabled={active || busy}
+                              icon={Settings2}
+                              onClick={() => editProfile(row)}
                             >
-                              {active ? "使用中" : "设为默认"}
+                              配置
                             </Button>
+                            {row.available ? (
+                              <Button
+                                variant="ghost"
+                                onClick={() => apply(row.provider, row.model)}
+                                disabled={active || busy}
+                              >
+                                {active ? "使用中" : "设为默认"}
+                              </Button>
+                            ) : null}
                           </div>
                         </td>
                       </tr>
@@ -302,7 +496,7 @@ export function ModelsPage() {
                   })}
                   {!rows.length ? (
                     <tr>
-                      <td colSpan={4} className="text-center text-[11px] text-ink-faint">
+                      <td colSpan={7} className="text-center text-[11px] text-ink-faint">
                         没有可用模型
                       </td>
                     </tr>
@@ -313,6 +507,90 @@ export function ModelsPage() {
           </Card>
         </div>
       )}
+
+      <Modal
+        open={Boolean(editing)}
+        onClose={() => {
+          if (!profileBusy) setEditing(null);
+        }}
+        title="模型设置"
+        width="max-w-md"
+        footer={
+          <>
+            {editing?.profile ? (
+              <Button
+                variant="ghost"
+                icon={Trash2}
+                onClick={clearProfile}
+                disabled={profileBusy}
+                className="mr-auto text-[#b42318]"
+              >
+                清除
+              </Button>
+            ) : null}
+            <Button
+              variant="ghost"
+              onClick={() => setEditing(null)}
+              disabled={profileBusy}
+            >
+              取消
+            </Button>
+            <Button
+              variant="primary"
+              icon={Save}
+              onClick={saveProfile}
+              loading={profileBusy}
+            >
+              保存
+            </Button>
+          </>
+        }
+      >
+        {editing ? (
+          <div className="space-y-3">
+            <div className="flex min-w-0 items-center gap-2 text-[12px] text-ink-muted">
+              <span className="code truncate">{editing.model}</span>
+              <span className="text-ink-faint">·</span>
+              <span className="truncate">{editing.provider}</span>
+            </div>
+            <div className="grid gap-2.5">
+              <Field label="上下文长度">
+                <Input
+                  type="number"
+                  min={1000}
+                  max={4_000_000}
+                  step={1000}
+                  value={editContext}
+                  placeholder="沿用设置"
+                  onChange={(event) => setEditContext(event.target.value)}
+                />
+              </Field>
+              <Field label="思考程度">
+                <Select
+                  value={editReasoning}
+                  onChange={(event) => setEditReasoning(event.target.value)}
+                >
+                  <option value="">默认</option>
+                  <option value="low">低</option>
+                  <option value="medium">中</option>
+                  <option value="high">高</option>
+                </Select>
+              </Field>
+              <div>
+                <span className="label">图片输入</span>
+                <div className="flex min-h-9 items-center gap-2">
+                  <Toggle
+                    checked={editImages}
+                    onChange={setEditImages}
+                    ariaLabel="图片输入"
+                  />
+                </div>
+              </div>
+            </div>
+            {profileError ? <ErrorBanner message={profileError} /> : null}
+          </div>
+        ) : null}
+      </Modal>
     </div>
   );
 }

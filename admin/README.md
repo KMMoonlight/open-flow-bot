@@ -21,7 +21,7 @@
 | 审计 | `/audit` | 按 action 精确过滤，展开 JSON 详情 |
 | 设备 | `/devices` | 查看、轮换、撤销设备 token |
 | 配置 | `/config` | Provider 预设目录与增删改（含自定义 OpenAI 兼容端点）；常用项默认展示，详细项按需展开 |
-| 模型 | `/models` | 查看 Provider/模型目录，设置默认模型 |
+| 模型 | `/models` | 查看 Provider/模型目录，设置默认模型，并按模型配置上下文长度、思考程度和图片输入 |
 | 设置 | `/settings` | 审批策略、guardrails、预算与成本 |
 
 登录使用后端已有的设备 token 机制，没有另建账号/角色体系：

@@ -79,6 +79,20 @@ export interface ModelsResponse {
   data: ModelInfo[];
 }
 
+export interface ModelProfile {
+  provider: string;
+  model: string;
+  reasoning_effort: string | null;
+  context_window: number | null;
+  supports_images: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ModelProfilesResponse {
+  profiles: ModelProfile[];
+}
+
 export interface Bot {
   id: string;
   user_id: string;

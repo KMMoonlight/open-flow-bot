@@ -15,13 +15,14 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::sync::{broadcast, mpsc};
 
-use crate::agent::providers::Provider;
-use crate::agent::runtime::{TurnRow, active_turn_id, active_user_turn_count};
+use crate::agent::providers::{Provider, RequestOptions};
+use crate::agent::runtime::{TurnRow, active_turn_id, active_user_turn_count, strip_images};
 use crate::agent::types::{ImageInput, Message, ProviderEvent, ToolCall};
 use crate::auth::Device;
 use crate::db::now_iso;
 use crate::events::WsFrame;
 use crate::services::audit;
+use crate::services::model_profiles;
 use crate::services::settings;
 use crate::services::users;
 use crate::state::AppState;
@@ -595,6 +596,7 @@ fn spawn_direct(
     messages: Vec<Message>,
     tools: Vec<Value>,
     model: String,
+    options: RequestOptions,
 ) -> mpsc::Receiver<DirectEvent> {
     let (tx, rx) = mpsc::channel(64);
     tokio::spawn(async move {
@@ -607,7 +609,9 @@ fn spawn_direct(
                 }
             }
         });
-        let result = provider.stream(messages, tools, &model, inner_tx).await;
+        let result = provider
+            .stream_with_options(messages, tools, &model, options, inner_tx)
+            .await;
         let _ = forward.await;
         if let Err(error) = result {
             let _ = tx.send(DirectEvent::Error(error.to_string())).await;
@@ -1495,9 +1499,21 @@ pub async fn chat_completions(
     // executes the tools. Agent mode never exposes client tools and direct
     // mode never exposes server tools, so the two loops cannot mix.
     if let Some(tools) = prepare_direct_tools(&body)? {
-        let messages = direct_messages(&state, &body.messages).await?;
+        let mut messages = direct_messages(&state, &body.messages).await?;
         let (provider_name, model) =
             direct_route(&state, &device.user_id, body.model.as_deref()).await?;
+        let profile = model_profiles::get(&state.db, &provider_name, &model).await?;
+        if profile
+            .as_ref()
+            .is_some_and(|profile| !profile.images_enabled())
+        {
+            strip_images(&mut messages);
+        }
+        let options = RequestOptions {
+            reasoning_effort: profile
+                .as_ref()
+                .and_then(|profile| profile.reasoning_effort.clone()),
+        };
         let provider = state.runtime.providers.get(&provider_name);
         let id = format!("chatcmpl-{}", uuid::Uuid::new_v4().simple());
         let created = chrono::Utc::now().timestamp();
@@ -1507,7 +1523,7 @@ pub async fn chat_completions(
                 .as_ref()
                 .map(|options| options.include_usage)
                 .unwrap_or(false);
-            let rx = spawn_direct(provider, messages, tools, model.clone());
+            let rx = spawn_direct(provider, messages, tools, model.clone(), options);
             return Ok(direct_stream_response(
                 id,
                 created,
@@ -1516,9 +1532,15 @@ pub async fn chat_completions(
                 rx,
             ));
         }
-        let result = collect_direct(spawn_direct(provider, messages, tools, model.clone()))
-            .await
-            .map_err(OpenAiError::internal)?;
+        let result = collect_direct(spawn_direct(
+            provider,
+            messages,
+            tools,
+            model.clone(),
+            options,
+        ))
+        .await
+        .map_err(OpenAiError::internal)?;
         return Ok(Json(direct_completion(&id, created, &model, result)).into_response());
     }
     let Some(last) = body.messages.last() else {

@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use super::keys::{ApiKeyRing, send_with_keys};
-use super::providers::Provider;
+use super::providers::{Provider, RequestOptions};
 use super::types::{Message, ProviderEvent, ToolCall};
 
 const ANTHROPIC_VERSION: &str = "2023-06-01";
@@ -252,13 +252,22 @@ impl AnthropicProvider {
     }
 }
 
-#[async_trait]
-impl Provider for AnthropicProvider {
-    async fn stream(
+impl AnthropicProvider {
+    fn thinking_budget_for(&self, options: &RequestOptions) -> Option<u32> {
+        match options.reasoning_effort.as_deref() {
+            Some("low") => Some(1_024),
+            Some("medium") => Some(4_096),
+            Some("high") => Some(16_384),
+            _ => self.thinking_budget,
+        }
+    }
+
+    async fn stream_request(
         &self,
         messages: Vec<Message>,
         tools: Vec<Value>,
         model: &str,
+        options: RequestOptions,
         tx: mpsc::Sender<ProviderEvent>,
     ) -> anyhow::Result<()> {
         let (system, mut messages) = Self::convert_messages(&messages);
@@ -266,9 +275,17 @@ impl Provider for AnthropicProvider {
         if let Some(last) = messages.last_mut() {
             mark_cached(last, cache_ttl);
         }
+        let thinking_budget = self.thinking_budget_for(&options);
+        let max_tokens = thinking_budget
+            .map(|budget| {
+                self.max_tokens
+                    .max(budget.saturating_add(1_024))
+                    .min(64_000)
+            })
+            .unwrap_or(self.max_tokens);
         let mut payload = json!({
             "model": model,
-            "max_tokens": self.max_tokens,
+            "max_tokens": max_tokens,
             "messages": messages,
             "stream": true,
         });
@@ -279,7 +296,7 @@ impl Provider for AnthropicProvider {
                 "cache_control": cache_control(cache_ttl),
             }]);
         }
-        if let Some(budget) = self.thinking_budget {
+        if let Some(budget) = thinking_budget {
             payload["thinking"] = json!({"type": "enabled", "budget_tokens": budget});
         }
         let mut tools = Self::convert_tools(&tools);
@@ -478,6 +495,32 @@ impl Provider for AnthropicProvider {
     }
 }
 
+#[async_trait]
+impl Provider for AnthropicProvider {
+    async fn stream(
+        &self,
+        messages: Vec<Message>,
+        tools: Vec<Value>,
+        model: &str,
+        tx: mpsc::Sender<ProviderEvent>,
+    ) -> anyhow::Result<()> {
+        self.stream_request(messages, tools, model, RequestOptions::default(), tx)
+            .await
+    }
+
+    async fn stream_with_options(
+        &self,
+        messages: Vec<Message>,
+        tools: Vec<Value>,
+        model: &str,
+        options: RequestOptions,
+        tx: mpsc::Sender<ProviderEvent>,
+    ) -> anyhow::Result<()> {
+        self.stream_request(messages, tools, model, options, tx)
+            .await
+    }
+}
+
 /// Only signed Anthropic thinking blocks may be replayed to Anthropic. A
 /// provider fallback can leave another provider's reasoning blocks in the
 /// same history.
@@ -577,6 +620,33 @@ mod tests {
         .with_thinking_budget(2_048);
         assert_eq!(provider.thinking_budget, Some(2_048));
         assert_eq!(provider.max_tokens, 3_072);
+    }
+
+    #[test]
+    fn model_reasoning_effort_overrides_thinking_budget() {
+        let provider = AnthropicProvider::new(
+            "key".into(),
+            "http://localhost".into(),
+            std::time::Duration::from_secs(1),
+            1_024,
+        )
+        .with_thinking_budget(2_048);
+        assert_eq!(
+            provider.thinking_budget_for(&RequestOptions::default()),
+            Some(2_048)
+        );
+        assert_eq!(
+            provider.thinking_budget_for(&RequestOptions {
+                reasoning_effort: Some("low".into()),
+            }),
+            Some(1_024)
+        );
+        assert_eq!(
+            provider.thinking_budget_for(&RequestOptions {
+                reasoning_effort: Some("high".into()),
+            }),
+            Some(16_384)
+        );
     }
 
     #[test]

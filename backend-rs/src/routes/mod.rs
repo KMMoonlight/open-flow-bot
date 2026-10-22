@@ -15,6 +15,7 @@ pub mod jobs;
 pub mod mcp;
 pub mod memories;
 pub mod metrics;
+pub mod model_profiles;
 pub mod notifications;
 pub mod openai;
 pub mod openapi;
@@ -146,6 +147,12 @@ pub fn app(state: AppState) -> Router {
             post(compress::compress),
         )
         .route("/v1/settings", get(settings::get).put(settings::update))
+        .route(
+            "/v1/model-profiles",
+            get(model_profiles::list)
+                .put(model_profiles::upsert)
+                .delete(model_profiles::delete),
+        )
         .route("/v1/config", get(config::get).put(config::update))
         .route("/v1/config/restart", post(config::restart))
         .route(

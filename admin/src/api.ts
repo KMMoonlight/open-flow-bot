@@ -145,8 +145,8 @@ export const api = {
   patch<T>(path: string, token: string, body?: unknown) {
     return request<T>(path, { method: "PATCH", token, body });
   },
-  delete<T>(path: string, token: string) {
-    return request<T>(path, { method: "DELETE", token });
+  delete<T>(path: string, token: string, query?: RequestOptions["query"]) {
+    return request<T>(path, { method: "DELETE", token, query });
   },
 };
 

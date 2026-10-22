@@ -8,6 +8,14 @@ use tokio::time::{Duration, sleep};
 
 use super::types::{Message, ProviderEvent, ToolCall};
 
+/// Per-request model settings. Providers that do not support an option simply
+/// ignore it, so the same profile can be shared across protocols.
+#[derive(Clone, Debug, Default)]
+pub struct RequestOptions {
+    /// `low`, `medium` or `high`.
+    pub reasoning_effort: Option<String>,
+}
+
 #[async_trait]
 pub trait Provider: Send + Sync {
     async fn stream(
@@ -17,6 +25,19 @@ pub trait Provider: Send + Sync {
         model: &str,
         tx: mpsc::Sender<ProviderEvent>,
     ) -> anyhow::Result<()>;
+
+    /// Apply per-model request options. The default keeps the provider's
+    /// configured behaviour for adapters without model-level knobs.
+    async fn stream_with_options(
+        &self,
+        messages: Vec<Message>,
+        tools: Vec<Value>,
+        model: &str,
+        _options: RequestOptions,
+        tx: mpsc::Sender<ProviderEvent>,
+    ) -> anyhow::Result<()> {
+        self.stream(messages, tools, model, tx).await
+    }
 }
 
 pub struct MockProvider;
