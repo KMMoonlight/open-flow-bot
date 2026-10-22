@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import {
+  Activity,
   Bell,
   Bot,
   Brain,
-  ChevronRight,
   Clock3,
   Cpu,
+  FileJson,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -92,7 +93,19 @@ function Logo() {
   );
 }
 
-function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
+function SidebarContent({
+  onNavigate,
+  statusLabel,
+  statusColor,
+  statusTitle,
+  onRefreshStatus,
+}: {
+  onNavigate?: () => void;
+  statusLabel: string;
+  statusColor: string;
+  statusTitle: string;
+  onRefreshStatus: () => void;
+}) {
   const { me, logout } = useAuth();
   const initials = (me?.user.name ?? "W")
     .split(/\s+/)
@@ -148,6 +161,48 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
             </div>
           </div>
         ))}
+
+        <div className="mb-0">
+          <div className="mb-1 px-2 text-[10px] font-medium text-ink-faint">
+            服务
+          </div>
+          <div className="space-y-px">
+            <button
+              type="button"
+              onClick={onRefreshStatus}
+              title={statusTitle}
+              className="group flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[13px] font-medium text-ink-secondary transition-colors hover:bg-canvas"
+            >
+              <Activity
+                size={15}
+                strokeWidth={1.8}
+                className="text-ink-faint group-hover:text-ink-muted"
+              />
+              <span className="flex-1">连接状态</span>
+              <span className="flex shrink-0 items-center gap-1 text-[10px] text-ink-faint">
+                <span
+                  className="sticker-dot"
+                  style={{ background: statusColor }}
+                />
+                {statusLabel}
+              </span>
+            </button>
+            <a
+              href="/v1/openapi.json"
+              target="_blank"
+              rel="noreferrer"
+              onClick={onNavigate}
+              className="group flex items-center gap-2 rounded px-2 py-1.5 text-[13px] font-medium text-ink-secondary transition-colors hover:bg-canvas"
+            >
+              <FileJson
+                size={15}
+                strokeWidth={1.8}
+                className="text-ink-faint group-hover:text-ink-muted"
+              />
+              <span className="flex-1">API 文档</span>
+            </a>
+          </div>
+        </div>
       </nav>
 
       <div className="shrink-0 border-t border-hairline p-2">
@@ -178,21 +233,9 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   );
 }
 
-function usePageLabel(): string {
-  const location = useLocation();
-  const all = groups.flatMap((group) => group.items);
-  const match = [...all]
-    .sort((a, b) => b.to.length - a.to.length)
-    .find((item) =>
-      item.end ? location.pathname === item.to : location.pathname.startsWith(item.to),
-    );
-  return match?.label ?? "控制台";
-}
-
 export function AppShell() {
   const [drawer, setDrawer] = useState(false);
   const location = useLocation();
-  const label = usePageLabel();
   const token = useAuth().token!;
   const health = useAsync(() => api.get<Health>("/v1/health", token), [token]);
   const connected = !health.error && health.data?.status === "ok";
@@ -207,6 +250,9 @@ export function AppShell() {
     : connected
       ? "var(--color-sticker-green)"
       : "var(--color-ink-faint)";
+  const statusTitle = health.data
+    ? `v${health.data.version} · 点击刷新`
+    : "点击刷新";
 
   useEffect(() => {
     setDrawer(false);
@@ -217,11 +263,27 @@ export function AppShell() {
     return () => window.clearInterval(timer);
   }, [health.reload]);
 
+  const sidebarProps = {
+    statusLabel,
+    statusColor,
+    statusTitle,
+    onRefreshStatus: () => health.reload(),
+  };
+
   return (
     <div className="flex min-h-screen bg-canvas">
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-[208px] border-r border-hairline bg-surface lg:block">
-        <SidebarContent />
+        <SidebarContent {...sidebarProps} />
       </aside>
+
+      <button
+        type="button"
+        onClick={() => setDrawer(true)}
+        className="fixed left-3 top-3 z-20 flex h-8 w-8 items-center justify-center rounded border border-hairline bg-surface/95 text-ink-muted shadow-sm backdrop-blur hover:text-ink lg:hidden"
+        aria-label="打开菜单"
+      >
+        <Menu size={16} />
+      </button>
 
       {drawer ? (
         <div className="fixed inset-0 z-40 lg:hidden">
@@ -239,51 +301,16 @@ export function AppShell() {
             >
               <X size={15} />
             </button>
-            <SidebarContent onNavigate={() => setDrawer(false)} />
+            <SidebarContent
+              onNavigate={() => setDrawer(false)}
+              {...sidebarProps}
+            />
           </aside>
         </div>
       ) : null}
 
       <div className="flex min-w-0 flex-1 flex-col lg:pl-[208px]">
-        <header className="sticky top-0 z-20 border-b border-hairline bg-surface/95 backdrop-blur">
-          <div className="mx-auto flex h-11 w-full max-w-[1440px] items-center gap-2 px-3 sm:px-5">
-            <button
-              type="button"
-              onClick={() => setDrawer(true)}
-              className="btn btn-ghost h-7 w-7 rounded p-0 lg:hidden"
-              aria-label="打开菜单"
-            >
-              <Menu size={17} />
-            </button>
-            <div className="flex min-w-0 items-center gap-1 text-[12px] text-ink-faint">
-              <span className="hidden sm:inline">Wency</span>
-              <ChevronRight size={12} className="hidden sm:inline" />
-              <span className="truncate font-medium text-ink-secondary">{label}</span>
-            </div>
-            <div className="ml-auto flex h-full items-center gap-3 border-l border-hairline pl-3">
-              <span
-                className="flex items-center gap-1.5 text-[11px] text-ink-faint"
-                title={health.data ? `v${health.data.version}` : undefined}
-              >
-                <span
-                  className="sticker-dot"
-                  style={{ background: statusColor }}
-                />
-                <span className="hidden sm:inline">{statusLabel}</span>
-              </span>
-              <a
-                href="/v1/openapi.json"
-                target="_blank"
-                rel="noreferrer"
-                className="text-[11px] text-ink-muted hover:text-ink"
-              >
-                API 文档
-              </a>
-            </div>
-          </div>
-        </header>
-
-        <main className="mx-auto w-full max-w-[1440px] flex-1 px-3 py-4 sm:px-5">
+        <main className="mx-auto w-full max-w-[1440px] flex-1 px-3 pb-4 pt-14 sm:px-5 lg:py-4">
           <Outlet />
         </main>
       </div>
