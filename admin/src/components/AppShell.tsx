@@ -21,7 +21,10 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useAuth } from "@/auth";
+import { api } from "@/api";
+import { useAsync } from "@/hooks";
 import { cn } from "@/components/ui";
+import type { Health } from "@/types";
 
 interface NavItem {
   to: string;
@@ -188,10 +191,29 @@ export function AppShell() {
   const [drawer, setDrawer] = useState(false);
   const location = useLocation();
   const label = usePageLabel();
+  const token = useAuth().token!;
+  const health = useAsync(() => api.get<Health>("/v1/health", token), [token]);
+  const connected = !health.error && health.data?.status === "ok";
+  const degraded = Boolean(health.error) || health.data?.status === "degraded";
+  const statusLabel = health.loading && !health.data
+    ? "连接中"
+    : degraded
+      ? "连接异常"
+      : "已连接";
+  const statusColor = degraded
+    ? "var(--color-sticker-orange)"
+    : connected
+      ? "var(--color-sticker-green)"
+      : "var(--color-ink-faint)";
 
   useEffect(() => {
     setDrawer(false);
   }, [location.pathname]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => health.reload(), 30000);
+    return () => window.clearInterval(timer);
+  }, [health.reload]);
 
   return (
     <div className="flex min-h-screen bg-canvas">
@@ -221,36 +243,41 @@ export function AppShell() {
       ) : null}
 
       <div className="flex min-w-0 flex-1 flex-col lg:pl-[208px]">
-        <header className="sticky top-0 z-20 flex h-11 items-center gap-2 border-b border-hairline bg-surface/95 px-3 backdrop-blur sm:px-5">
-          <button
-            type="button"
-            onClick={() => setDrawer(true)}
-            className="btn btn-ghost h-7 w-7 rounded p-0 lg:hidden"
-            aria-label="打开菜单"
-          >
-            <Menu size={17} />
-          </button>
-          <div className="flex min-w-0 items-center gap-1 text-[12px] text-ink-faint">
-            <span className="hidden sm:inline">Wency</span>
-            <ChevronRight size={12} className="hidden sm:inline" />
-            <span className="truncate font-medium text-ink-secondary">{label}</span>
-          </div>
-          <div className="ml-auto flex items-center gap-3">
-            <span className="hidden items-center gap-1.5 text-[11px] text-ink-faint sm:flex">
-              <span
-                className="sticker-dot"
-                style={{ background: "var(--color-sticker-green)" }}
-              />
-              已连接
-            </span>
-            <a
-              href="/v1/openapi.json"
-              target="_blank"
-              rel="noreferrer"
-              className="hidden text-[11px] text-ink-muted hover:text-ink sm:block"
+        <header className="sticky top-0 z-20 border-b border-hairline bg-surface/95 backdrop-blur">
+          <div className="mx-auto flex h-11 w-full max-w-[1440px] items-center gap-2 px-3 sm:px-5">
+            <button
+              type="button"
+              onClick={() => setDrawer(true)}
+              className="btn btn-ghost h-7 w-7 rounded p-0 lg:hidden"
+              aria-label="打开菜单"
             >
-              API 文档
-            </a>
+              <Menu size={17} />
+            </button>
+            <div className="flex min-w-0 items-center gap-1 text-[12px] text-ink-faint">
+              <span className="hidden sm:inline">Wency</span>
+              <ChevronRight size={12} className="hidden sm:inline" />
+              <span className="truncate font-medium text-ink-secondary">{label}</span>
+            </div>
+            <div className="ml-auto flex h-full items-center gap-3 border-l border-hairline pl-3">
+              <span
+                className="flex items-center gap-1.5 text-[11px] text-ink-faint"
+                title={health.data ? `v${health.data.version}` : undefined}
+              >
+                <span
+                  className="sticker-dot"
+                  style={{ background: statusColor }}
+                />
+                <span className="hidden sm:inline">{statusLabel}</span>
+              </span>
+              <a
+                href="/v1/openapi.json"
+                target="_blank"
+                rel="noreferrer"
+                className="text-[11px] text-ink-muted hover:text-ink"
+              >
+                API 文档
+              </a>
+            </div>
           </div>
         </header>
 

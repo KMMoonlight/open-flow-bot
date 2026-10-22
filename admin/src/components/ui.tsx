@@ -195,7 +195,7 @@ export function Select({
   ...props
 }: SelectHTMLAttributes<HTMLSelectElement>) {
   return (
-    <select className={cn("input cursor-pointer appearance-auto", className)} {...props}>
+    <select className={cn("input cursor-pointer", className)} {...props}>
       {children}
     </select>
   );
