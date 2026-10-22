@@ -4,7 +4,6 @@ import { useAuth } from "@/auth";
 import { api, errorMessage } from "@/api";
 import { useAsync, useDocumentTitle } from "@/hooks";
 import {
-  Badge,
   Button,
   Card,
   CardHeader,
@@ -272,9 +271,6 @@ export function ConfigPage() {
             {item.label}
           </button>
         ))}
-        <span className="ml-auto self-center text-[10px] text-ink-faint">
-          密钥加密存储，不回显
-        </span>
       </div>
 
       {active ? (
@@ -331,31 +327,9 @@ function GroupCard({
   onUndoClear: (key: string) => void;
   onRevert: (key: string) => void;
 }) {
-  const overridden = group.fields.filter((field) => field.overridden).length;
-  const configured = group.fields.filter(
-    (field) => field.kind === "secret" && field.configured,
-  ).length;
   return (
     <Card className="overflow-hidden">
-      <CardHeader
-        title={group.label}
-        action={
-          <>
-            {group.hot ? (
-              <Badge tone="green">即时生效</Badge>
-            ) : (
-              <Badge tone="neutral">重启生效</Badge>
-            )}
-            {group.fields.some((field) => field.kind === "secret") ? (
-              <Badge tone={configured ? "blue" : "neutral"}>
-                {configured} 项凭证
-              </Badge>
-            ) : overridden ? (
-              <Badge tone="blue">{overridden} 项自定义</Badge>
-            ) : null}
-          </>
-        }
-      />
+      <CardHeader title={group.label} />
       <div className="grid gap-2.5 p-3 sm:grid-cols-2 xl:grid-cols-3">
         {group.fields.map((field) => (
           <ConfigInput
@@ -399,11 +373,10 @@ function ConfigInput({
   const label = (
     <span className="flex min-w-0 items-center gap-1.5">
       <span className="truncate">{field.label}</span>
-      {field.source === "console" && !reverted ? (
-        <span className="shrink-0 text-[9px] font-normal text-primary">控制台</span>
-      ) : null}
       {reverted ? (
-        <span className="shrink-0 text-[9px] font-normal text-ink-faint">将恢复默认</span>
+        <span className="shrink-0 text-[9px] font-normal text-ink-faint">
+          将恢复默认
+        </span>
       ) : null}
     </span>
   );

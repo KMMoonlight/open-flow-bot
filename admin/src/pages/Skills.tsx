@@ -163,20 +163,6 @@ export function SkillsPage() {
         }
       />
 
-      <div className="mb-2 flex flex-wrap items-center gap-1.5">
-        <Badge tone="neutral">{skills.data?.length ?? 0} 个技能</Badge>
-        <Badge tone="orange">
-          {curator.data?.skills.filter((skill) => skill.suggested_action === "review")
-            .length ?? 0}{" "}
-          待复查
-        </Badge>
-        <Badge tone="red">
-          {curator.data?.skills.filter((skill) => skill.suggested_action === "archive")
-            .length ?? 0}{" "}
-          建议归档
-        </Badge>
-      </div>
-
       {skills.error ? (
         <ErrorBanner message={skills.error} onRetry={skills.reload} />
       ) : skills.loading ? (
