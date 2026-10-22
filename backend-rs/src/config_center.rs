@@ -456,7 +456,6 @@ const RETENTION_FIELDS: &[FieldSpec] = &[
 const RUNTIME_FIELDS: &[FieldSpec] = &[
     FieldSpec::int("PROVIDER_RETRIES", "Provider 重试次数", "runtime", 1.0, 5.0),
     FieldSpec::text("EXECUTOR_URL", "Executor URL", "runtime"),
-    FieldSpec::secret("EXECUTOR_TOKEN", "Executor Token", "runtime"),
     FieldSpec::boolean("TURN_INLINE", "同步执行轮次", "runtime"),
 ];
 
@@ -951,11 +950,6 @@ fn apply_one(config: &mut Config, key: &str, value: &str) {
                 config.executor_url = value;
             }
         }
-        "EXECUTOR_TOKEN" => {
-            if let Some(value) = nonempty(value) {
-                config.executor_token = value;
-            }
-        }
         "TURN_INLINE" => config.turn_inline = truthy(value),
         _ => {}
     }
@@ -1141,7 +1135,6 @@ pub fn field_value(config: &Config, key: &str) -> FieldValue {
         "OTEL_EXPORTER_OTLP_ENDPOINT" => text(config.otel_endpoint.clone().unwrap_or_default()),
         "EXECUTE_CODE_BRIDGE_HOST" => text(config.execute_code_bridge_host.clone()),
         "EXECUTOR_URL" => text(config.executor_url.clone()),
-        "EXECUTOR_TOKEN" => FieldValue::Secret(!config.executor_token.is_empty()),
         "TURN_INLINE" => text(config.turn_inline.to_string()),
         _ => text(String::new()),
     }
