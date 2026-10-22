@@ -244,7 +244,6 @@ impl OpenAIProvider {
         .await?;
 
         let mut buffers: HashMap<usize, (String, String, String)> = HashMap::new();
-        let mut reasoning = String::new();
         let mut buffer = String::new();
         let mut stream = response.bytes_stream();
         while let Some(chunk) = stream.next().await {
@@ -310,7 +309,12 @@ impl OpenAIProvider {
                     .or_else(|| delta.get("reasoning"))
                     .and_then(Value::as_str)
                 {
-                    reasoning.push_str(text);
+                    if !text.is_empty() {
+                        let block = json!({"type": "reasoning", "text": text, "delta": true});
+                        if tx.send(ProviderEvent::Reasoning(block)).await.is_err() {
+                            return Ok(());
+                        }
+                    }
                 }
                 if let Some(calls) = delta.get("tool_calls").and_then(Value::as_array) {
                     for call in calls {
@@ -348,12 +352,6 @@ impl OpenAIProvider {
                 arguments,
                 raw_arguments: raw,
             });
-        }
-        if !reasoning.is_empty() {
-            let block = json!({"type": "reasoning", "text": reasoning});
-            if tx.send(ProviderEvent::Reasoning(block)).await.is_err() {
-                return Ok(());
-            }
         }
         if !calls.is_empty() {
             let _ = tx.send(ProviderEvent::ToolCalls(calls)).await;

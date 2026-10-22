@@ -836,7 +836,9 @@ impl AgentRuntime {
                                         }
                                     }
                                     Some(ProviderEvent::ToolCalls(value)) => calls = value,
-                                    Some(ProviderEvent::Reasoning(value)) => reasoning.push(value),
+                                    Some(ProviderEvent::Reasoning(value)) => {
+                                        push_reasoning_block(&mut reasoning, value)
+                                    }
                                     Some(ProviderEvent::Usage { input_tokens, output_tokens }) => {
                                         provider_usage = Some((input_tokens, output_tokens));
                                     }
@@ -3589,6 +3591,38 @@ fn edited_paths(call: &ToolCall) -> Vec<String> {
     }
 }
 
+/// OpenAI-compatible providers stream reasoning one token at a time. Merge
+/// consecutive delta blocks so a turn stores one readable reasoning block
+/// instead of hundreds of fragments. Complete blocks from other providers are
+/// kept as-is.
+fn push_reasoning_block(reasoning: &mut Vec<Value>, value: Value) {
+    let is_delta = value.get("delta").and_then(Value::as_bool).unwrap_or(false);
+    if !is_delta {
+        reasoning.push(value);
+        return;
+    }
+    let Some(text) = value.get("text").and_then(Value::as_str) else {
+        return;
+    };
+    if text.is_empty() {
+        return;
+    }
+    if let Some(last) = reasoning.last_mut() {
+        if last.get("type").and_then(Value::as_str) == Some("reasoning") {
+            if let Some(object) = last.as_object_mut() {
+                let existing = object
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                object.insert("text".into(), Value::String(format!("{existing}{text}")));
+                return;
+            }
+        }
+    }
+    reasoning.push(json!({"type": "reasoning", "text": text}));
+}
+
 /// Paths a tool reports as edited in its result. `execute_code` discovers the
 /// files its script wrote through the nested tool bridge, so those edits can
 /// trigger `pre_verify` even though they are not top-level arguments.
@@ -3614,6 +3648,37 @@ fn result_edited_paths(result: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reasoning_deltas_merge_into_one_block() {
+        let mut reasoning = vec![];
+        push_reasoning_block(
+            &mut reasoning,
+            json!({"type": "reasoning", "text": "The sky ", "delta": true}),
+        );
+        push_reasoning_block(
+            &mut reasoning,
+            json!({"type": "reasoning", "text": "is blue.", "delta": true}),
+        );
+        assert_eq!(
+            reasoning,
+            vec![json!({"type": "reasoning", "text": "The sky is blue."})]
+        );
+    }
+
+    #[test]
+    fn complete_reasoning_blocks_stay_separate() {
+        let mut reasoning = vec![];
+        push_reasoning_block(
+            &mut reasoning,
+            json!({"type": "thinking", "thinking": "first"}),
+        );
+        push_reasoning_block(
+            &mut reasoning,
+            json!({"type": "thinking", "thinking": "second"}),
+        );
+        assert_eq!(reasoning.len(), 2);
+    }
 
     #[test]
     fn tool_allowlist_supports_exact_and_wildcard_names() {

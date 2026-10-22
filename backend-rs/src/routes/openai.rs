@@ -623,6 +623,7 @@ fn spawn_direct(
 
 struct DirectResult {
     content: String,
+    reasoning: String,
     tool_calls: Vec<ToolCall>,
     input_tokens: i64,
     output_tokens: i64,
@@ -631,6 +632,7 @@ struct DirectResult {
 async fn collect_direct(mut rx: mpsc::Receiver<DirectEvent>) -> Result<DirectResult, String> {
     let mut result = DirectResult {
         content: String::new(),
+        reasoning: String::new(),
         tool_calls: vec![],
         input_tokens: 0,
         output_tokens: 0,
@@ -638,6 +640,9 @@ async fn collect_direct(mut rx: mpsc::Receiver<DirectEvent>) -> Result<DirectRes
     while let Some(event) = rx.recv().await {
         match event {
             DirectEvent::Event(ProviderEvent::Text(text)) => result.content.push_str(&text),
+            DirectEvent::Event(ProviderEvent::Reasoning(value)) => {
+                append_reasoning_value(&mut result.reasoning, &value);
+            }
             DirectEvent::Event(ProviderEvent::ToolCalls(calls)) => result.tool_calls.extend(calls),
             DirectEvent::Event(ProviderEvent::Usage {
                 input_tokens,
@@ -646,13 +651,66 @@ async fn collect_direct(mut rx: mpsc::Receiver<DirectEvent>) -> Result<DirectRes
                 result.input_tokens = input_tokens;
                 result.output_tokens = output_tokens;
             }
-            DirectEvent::Event(ProviderEvent::Reasoning(_))
-            | DirectEvent::Event(ProviderEvent::Done) => {}
+            DirectEvent::Event(ProviderEvent::Done) => {}
             DirectEvent::Error(error) => return Err(error),
             DirectEvent::End => break,
         }
     }
     Ok(result)
+}
+
+fn push_reasoning(target: &mut String, text: &str) {
+    if text.is_empty() {
+        return;
+    }
+    if !target.is_empty() {
+        target.push('\n');
+    }
+    target.push_str(text);
+}
+
+fn append_reasoning_value(target: &mut String, value: &Value) {
+    let Some(text) = reasoning_block_text(value) else {
+        return;
+    };
+    if value.get("delta").and_then(Value::as_bool).unwrap_or(false) {
+        target.push_str(&text);
+    } else {
+        push_reasoning(target, &text);
+    }
+}
+
+/// Normalize a reasoning block from any provider into plain text. OpenAI
+/// compatible models send `text`, Anthropic sends `thinking`, and the
+/// Responses API sends a `summary` array.
+fn reasoning_block_text(value: &Value) -> Option<String> {
+    if let Some(text) = value.get("text").and_then(Value::as_str) {
+        return Some(text.to_string());
+    }
+    if let Some(text) = value.get("thinking").and_then(Value::as_str) {
+        return Some(text.to_string());
+    }
+    let text = value
+        .get("summary")
+        .and_then(Value::as_array)?
+        .iter()
+        .filter_map(|item| item.get("text").and_then(Value::as_str))
+        .collect::<Vec<_>>()
+        .join("\n");
+    (!text.is_empty()).then_some(text)
+}
+
+fn reasoning_json_text(value: &Value) -> Option<String> {
+    let mut text = String::new();
+    match value {
+        Value::Array(items) => {
+            for item in items {
+                append_reasoning_value(&mut text, item);
+            }
+        }
+        other => append_reasoning_value(&mut text, other),
+    }
+    (!text.is_empty()).then_some(text)
 }
 
 fn openai_tool_calls(calls: &[ToolCall]) -> Value {
@@ -687,6 +745,9 @@ fn direct_completion(id: &str, created: i64, model: &str, result: DirectResult) 
             Value::String(result.content)
         },
     });
+    if !result.reasoning.is_empty() {
+        message["reasoning_content"] = Value::String(result.reasoning.clone());
+    }
     if has_tools {
         message["tool_calls"] = openai_tool_calls(&result.tool_calls);
     }
@@ -828,8 +889,19 @@ fn direct_stream_response(
                         state.input_tokens = input_tokens;
                         state.output_tokens = output_tokens;
                     }
-                    Some(DirectEvent::Event(ProviderEvent::Reasoning(_)))
-                    | Some(DirectEvent::Event(ProviderEvent::Done)) => {}
+                    Some(DirectEvent::Event(ProviderEvent::Reasoning(value))) => {
+                        if let Some(text) = reasoning_block_text(&value) {
+                            let data = chunk_payload(
+                                &state.id,
+                                state.created,
+                                &state.model,
+                                json!({"reasoning_content": text}),
+                                None,
+                            );
+                            return Some((Ok(SseEvent::default().data(data)), state));
+                        }
+                    }
+                    Some(DirectEvent::Event(ProviderEvent::Done)) => {}
                     Some(DirectEvent::Error(error)) => {
                         state.queue.push_back(
                             json!({
@@ -1145,7 +1217,31 @@ async fn assistant_content(state: &AppState, turn: &TurnRow) -> Result<String, O
     Ok(content.unwrap_or_default())
 }
 
-fn completion_payload(turn: &TurnRow, model: &str, content: String) -> Value {
+async fn assistant_reasoning(
+    state: &AppState,
+    turn: &TurnRow,
+) -> Result<Option<String>, OpenAiError> {
+    let raw: Option<String> = sqlx::query_scalar(
+        "SELECT reasoning_json FROM messages WHERE turn_id = ? AND role = 'assistant' ORDER BY seq DESC LIMIT 1",
+    )
+    .bind(&turn.id)
+    .fetch_optional(&state.db)
+    .await?;
+    Ok(raw
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        .and_then(|value| reasoning_json_text(&value)))
+}
+
+fn completion_payload(
+    turn: &TurnRow,
+    model: &str,
+    content: String,
+    reasoning: Option<String>,
+) -> Value {
+    let mut message = json!({"role": "assistant", "content": content});
+    if let Some(reasoning) = reasoning.filter(|text| !text.is_empty()) {
+        message["reasoning_content"] = Value::String(reasoning);
+    }
     json!({
         "id": completion_id(&turn.id),
         "object": "chat.completion",
@@ -1153,7 +1249,7 @@ fn completion_payload(turn: &TurnRow, model: &str, content: String) -> Value {
         "model": model,
         "choices": [{
             "index": 0,
-            "message": {"role": "assistant", "content": content},
+            "message": message,
             "finish_reason": "stop",
         }],
         "usage": {
@@ -1318,21 +1414,34 @@ fn stream_response(
         .into_response()
 }
 
-fn replay_stream(turn: &TurnRow, model: &str, content: &str) -> Response {
+fn replay_stream(turn: &TurnRow, model: &str, content: &str, reasoning: Option<&str>) -> Response {
     let id = completion_id(&turn.id);
     let created = created_epoch(&turn.created_at);
-    let frames = vec![
-        chunk_payload(
+    let mut frames = vec![chunk_payload(
+        &id,
+        created,
+        model,
+        json!({"role": "assistant", "content": ""}),
+        None,
+    )];
+    if let Some(reasoning) = reasoning.filter(|text| !text.is_empty()) {
+        frames.push(chunk_payload(
             &id,
             created,
             model,
-            json!({"role": "assistant", "content": ""}),
+            json!({"reasoning_content": reasoning}),
             None,
-        ),
-        chunk_payload(&id, created, model, json!({"content": content}), None),
-        chunk_payload(&id, created, model, json!({}), Some("stop")),
-        "[DONE]".to_string(),
-    ];
+        ));
+    }
+    frames.push(chunk_payload(
+        &id,
+        created,
+        model,
+        json!({"content": content}),
+        None,
+    ));
+    frames.push(chunk_payload(&id, created, model, json!({}), Some("stop")));
+    frames.push("[DONE]".to_string());
     let events: Vec<Result<SseEvent, Infallible>> = frames
         .into_iter()
         .map(|data| Ok(SseEvent::default().data(data)))
@@ -1669,10 +1778,22 @@ pub async fn chat_completions(
             )));
         }
         let content = assistant_content(&state, &existing).await?;
+        let reasoning = assistant_reasoning(&state, &existing).await?;
         if body.stream {
-            return Ok(replay_stream(&existing, &requested_model, &content));
+            return Ok(replay_stream(
+                &existing,
+                &requested_model,
+                &content,
+                reasoning.as_deref(),
+            ));
         }
-        return Ok(Json(completion_payload(&existing, &requested_model, content)).into_response());
+        return Ok(Json(completion_payload(
+            &existing,
+            &requested_model,
+            content,
+            reasoning,
+        ))
+        .into_response());
     }
 
     let turn = create_turn(
@@ -1701,7 +1822,14 @@ pub async fn chat_completions(
             ));
         }
         let content = assistant_content(&state, &fresh).await?;
-        return Ok(Json(completion_payload(&fresh, &requested_model, content)).into_response());
+        let reasoning = assistant_reasoning(&state, &fresh).await?;
+        return Ok(Json(completion_payload(
+            &fresh,
+            &requested_model,
+            content,
+            reasoning,
+        ))
+        .into_response());
     }
 
     let include_usage = body
@@ -1721,4 +1849,92 @@ pub async fn chat_completions(
     );
     state.runtime.start_turn(turn.id.clone());
     Ok(response)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reasoning_text_handles_provider_shapes() {
+        assert_eq!(
+            reasoning_json_text(&json!([{"type": "reasoning", "text": "openai"}])).as_deref(),
+            Some("openai")
+        );
+        assert_eq!(
+            reasoning_json_text(&json!([{"type": "thinking", "thinking": "anthropic"}])).as_deref(),
+            Some("anthropic")
+        );
+        assert_eq!(
+            reasoning_json_text(&json!([{
+                "type": "reasoning",
+                "summary": [{"type": "summary_text", "text": "responses"}]
+            }]))
+            .as_deref(),
+            Some("responses")
+        );
+        assert_eq!(reasoning_json_text(&json!([])), None);
+        assert_eq!(
+            reasoning_json_text(&json!([{"type": "redacted_thinking", "data": "..."}])),
+            None
+        );
+    }
+
+    #[test]
+    fn reasoning_blocks_are_joined_in_order() {
+        let value = json!([
+            {"type": "reasoning", "text": "first"},
+            {"type": "reasoning", "text": "second"}
+        ]);
+        assert_eq!(
+            reasoning_json_text(&value).as_deref(),
+            Some("first\nsecond")
+        );
+    }
+
+    #[test]
+    fn reasoning_deltas_are_concatenated_without_separators() {
+        let value = json!([
+            {"type": "reasoning", "text": "The sky ", "delta": true},
+            {"type": "reasoning", "text": "is blue.", "delta": true}
+        ]);
+        assert_eq!(
+            reasoning_json_text(&value).as_deref(),
+            Some("The sky is blue.")
+        );
+    }
+
+    #[test]
+    fn direct_completion_exposes_reasoning() {
+        let result = DirectResult {
+            content: "answer".into(),
+            reasoning: "thinking".into(),
+            tool_calls: vec![],
+            input_tokens: 1,
+            output_tokens: 2,
+        };
+        let value = direct_completion("id", 0, "model", result);
+        assert_eq!(
+            value["choices"][0]["message"]["reasoning_content"],
+            "thinking"
+        );
+        assert_eq!(value["choices"][0]["message"]["content"], "answer");
+    }
+
+    #[test]
+    fn direct_completion_omits_empty_reasoning() {
+        let result = DirectResult {
+            content: "answer".into(),
+            reasoning: String::new(),
+            tool_calls: vec![],
+            input_tokens: 1,
+            output_tokens: 2,
+        };
+        let value = direct_completion("id", 0, "model", result);
+        assert!(
+            value["choices"][0]["message"]
+                .get("reasoning_content")
+                .is_none()
+        );
+    }
 }
