@@ -362,6 +362,7 @@ export function ConfigPage() {
                 <ProviderManager
                   groups={providerGroups}
                   vaultEnabled={config.data.vault_enabled}
+                  showAllStatic={showAdvanced}
                   onConfigureStatic={setEditingStatic}
                 />
                 {otherGroups.map((group) => (

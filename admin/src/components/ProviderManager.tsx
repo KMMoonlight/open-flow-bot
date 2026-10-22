@@ -111,10 +111,12 @@ function staticModel(group: ConfigGroup): string {
 export function ProviderManager({
   groups,
   vaultEnabled,
+  showAllStatic,
   onConfigureStatic,
 }: {
   groups: ConfigGroup[];
   vaultEnabled: boolean;
+  showAllStatic: boolean;
   onConfigureStatic: (groupId: string) => void;
 }) {
   const token = useAuth().token!;
@@ -133,6 +135,9 @@ export function ProviderManager({
 
   const kinds = providers.data?.kinds ?? [];
   const connections = providers.data?.connections ?? [];
+  const visibleGroups = showAllStatic
+    ? groups
+    : groups.filter((group) => staticStatus(group));
   const currentKind = kinds.find((kind) => kind.value === form.kind);
 
   function set<K extends keyof FormState>(key: K, value: FormState[K]) {
@@ -349,7 +354,7 @@ export function ProviderManager({
                     </td>
                   </tr>
                 ))}
-                {groups.map((group) => (
+                {visibleGroups.map((group) => (
                   <tr key={`static:${group.id}`}>
                     <td>
                       <div className="font-medium text-ink">
@@ -381,7 +386,7 @@ export function ProviderManager({
                     </td>
                   </tr>
                 ))}
-                {!connections.length && !groups.length ? (
+                {!connections.length && !visibleGroups.length ? (
                   <tr>
                     <td colSpan={5} className="text-center text-[11px] text-ink-faint">
                       暂无 Provider
