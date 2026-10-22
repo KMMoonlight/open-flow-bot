@@ -6,6 +6,7 @@ import {
   Brain,
   ChevronRight,
   Clock3,
+  Cpu,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -64,6 +65,7 @@ const groups: NavGroup[] = [
     items: [
       { to: "/audit", label: "审计日志", icon: ScrollText },
       { to: "/devices", label: "设备", icon: Smartphone },
+      { to: "/models", label: "模型", icon: Cpu },
       { to: "/settings", label: "设置", icon: Settings },
     ],
   },

@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { Link } from "react-router-dom";
 import {
   Activity,
@@ -60,6 +61,18 @@ export function OverviewPage() {
   const status = health.data?.status ?? heartbeat.data?.status;
   const healthy = status === "ok";
   const unread = notifications.data?.unread_count ?? 0;
+  const availableModels = useMemo(
+    () =>
+      (models.data?.data ?? []).filter(
+        (model) =>
+          model.owned_by !== "wency" &&
+          model.owned_by !== "mock" &&
+          model.id !== "mock" &&
+          !model.id.startsWith("mock/") &&
+          !model.id.startsWith("mock-"),
+      ),
+    [models.data],
+  );
 
   const reloadAll = () => {
     health.reload();
@@ -226,12 +239,19 @@ export function OverviewPage() {
           </Card>
 
           <Card className="overflow-hidden">
-            <CardHeader title="模型" />
+            <CardHeader
+              title="模型"
+              action={
+                <Link to="/models" className="app-link text-[11px] font-medium">
+                  管理
+                </Link>
+              }
+            />
             {models.loading ? (
               <LoadingRows rows={2} columns={1} />
-            ) : models.data?.data.length ? (
+            ) : availableModels.length ? (
               <div className="flex flex-wrap gap-1 p-3">
-                {models.data.data.slice(0, 10).map((model) => (
+                {availableModels.slice(0, 10).map((model) => (
                   <span
                     key={model.id}
                     className="rounded border border-hairline bg-canvas px-1.5 py-0.5 text-[11px] text-ink-secondary"
@@ -239,14 +259,14 @@ export function OverviewPage() {
                     {model.id}
                   </span>
                 ))}
-                {models.data.data.length > 10 ? (
+                {availableModels.length > 10 ? (
                   <span className="px-1.5 py-0.5 text-[11px] text-ink-faint">
-                    +{models.data.data.length - 10}
+                    +{availableModels.length - 10}
                   </span>
                 ) : null}
               </div>
             ) : (
-              <EmptyState title="暂无模型" />
+              <EmptyState title="未配置模型" />
             )}
           </Card>
         </div>

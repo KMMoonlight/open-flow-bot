@@ -19,8 +19,6 @@ import {
 import type { Settings } from "@/types";
 
 interface EditState {
-  model_provider: string;
-  model: string;
   approval_mode: string;
   approval_enabled: boolean;
   auto_memory: boolean;
@@ -71,7 +69,6 @@ export function SettingsPage() {
     setBusy(true);
     try {
       const values: Record<string, unknown> = {
-        model_provider: form.model_provider.trim(),
         approval_mode: form.approval_mode,
         approval_enabled: form.approval_enabled,
         auto_memory: form.auto_memory,
@@ -92,10 +89,6 @@ export function SettingsPage() {
           .filter(Boolean),
         scheduler_paused: form.scheduler_paused,
       };
-      // The backend rejects an empty model and only auto-selects a provider
-      // default when the key is absent.
-      const model = form.model.trim();
-      if (model) values.model = model;
       const updated = await api.put<Settings>("/v1/settings", token, { values });
       setForm(toEdit(updated));
       toast.push("设置已保存");
@@ -154,41 +147,6 @@ export function SettingsPage() {
 
       <form onSubmit={save}>
         <Card className="overflow-hidden">
-          <section className="border-b border-hairline p-3.5">
-            <h2 className="text-[12px] font-semibold text-ink-secondary">模型</h2>
-            <div className="mt-2 grid gap-2.5 sm:grid-cols-2">
-              <Field label="Provider">
-                <Input
-                  value={form.model_provider}
-                  onChange={(event) => set("model_provider", event.target.value)}
-                  list="provider-options"
-                  placeholder="mock"
-                  required
-                />
-                <datalist id="provider-options">
-                  {[
-                    "mock",
-                    "openai",
-                    "openai_responses",
-                    "anthropic",
-                    "gemini",
-                    "bedrock",
-                    "azure_openai",
-                  ].map((provider) => (
-                    <option key={provider} value={provider} />
-                  ))}
-                </datalist>
-              </Field>
-              <Field label="模型">
-                <Input
-                  value={form.model}
-                  onChange={(event) => set("model", event.target.value)}
-                  placeholder="mock-1"
-                />
-              </Field>
-            </div>
-          </section>
-
           <section className="border-b border-hairline p-3.5">
             <h2 className="text-[12px] font-semibold text-ink-secondary">
               审批与自主性

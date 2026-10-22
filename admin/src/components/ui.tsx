@@ -316,10 +316,12 @@ export function LoadingRows({ rows = 5, columns = 4 }: { rows?: number; columns?
 export function EmptyState({
   icon: Icon,
   title,
+  description,
   action,
 }: {
   icon?: LucideIcon;
   title: string;
+  description?: ReactNode;
   action?: ReactNode;
 }) {
   return (
@@ -330,6 +332,9 @@ export function EmptyState({
         </span>
       ) : null}
       <div className="text-[13px] font-semibold text-ink">{title}</div>
+      {description ? (
+        <p className="mt-0.5 max-w-sm text-[11px] text-ink-faint">{description}</p>
+      ) : null}
       {action ? <div className="mt-3">{action}</div> : null}
     </div>
   );

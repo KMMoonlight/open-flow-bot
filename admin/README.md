@@ -20,7 +20,8 @@
 | 通知 | `/notifications` | 未读过滤、标记已读/未读、删除、批量已读 |
 | 审计 | `/audit` | 按 action 精确过滤，展开 JSON 详情 |
 | 设备 | `/devices` | 查看、轮换、撤销设备 token |
-| 设置 | `/settings` | 模型、审批策略、guardrails、预算与成本 |
+| 模型 | `/models` | 查看 Provider/模型目录，设置默认模型 |
+| 设置 | `/settings` | 审批策略、guardrails、预算与成本 |
 
 登录使用后端已有的设备 token 机制，没有另建账号/角色体系：
 

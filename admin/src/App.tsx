@@ -14,6 +14,7 @@ import { NotificationsPage } from "@/pages/Notifications";
 import { AuditPage } from "@/pages/Audit";
 import { DevicesPage } from "@/pages/Devices";
 import { SettingsPage } from "@/pages/Settings";
+import { ModelsPage } from "@/pages/Models";
 import { McpPage } from "@/pages/Mcp";
 import { SkillsPage } from "@/pages/Skills";
 
@@ -83,6 +84,7 @@ export function App() {
                 <Route path="notifications" element={<NotificationsPage />} />
                 <Route path="audit" element={<AuditPage />} />
                 <Route path="devices" element={<DevicesPage />} />
+                <Route path="models" element={<ModelsPage />} />
                 <Route path="settings" element={<SettingsPage />} />
                 <Route path="*" element={<NotFoundPage />} />
               </Route>
