@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ArrowLeft, RotateCw, Save } from "lucide-react";
+import { ArrowLeft, RotateCw, Save, SlidersHorizontal } from "lucide-react";
 import { useAuth } from "@/auth";
 import { api, errorMessage } from "@/api";
 import { useAsync, useDocumentTitle } from "@/hooks";
@@ -54,6 +54,9 @@ export function ConfigPage() {
   const [restarting, setRestarting] = useState(false);
   const [confirmRestart, setConfirmRestart] = useState(false);
   const [editingStatic, setEditingStatic] = useState<string | null>(null);
+  const [advancedSections, setAdvancedSections] = useState<Set<string>>(
+    new Set(),
+  );
   const [error, setError] = useState<string | null>(null);
   useDocumentTitle("配置");
 
@@ -74,6 +77,12 @@ export function ConfigPage() {
   const staticProvider = providerGroups.find(
     (group) => group.id === editingStatic,
   );
+  const showAdvanced = advancedSections.has(section);
+  const hasAdvanced = staticProvider
+    ? staticProvider.fields.some((field) => field.advanced)
+    : (active?.groups.some((group) =>
+        group.fields.some((field) => field.advanced),
+      ) ?? false);
   const fields = useMemo(
     () =>
       config.data?.sections.flatMap((item) =>
@@ -129,6 +138,18 @@ export function ConfigPage() {
     setCleared((current) => {
       const next = new Set(current);
       next.delete(key);
+      return next;
+    });
+  }
+
+  function toggleAdvanced() {
+    setAdvancedSections((current) => {
+      const next = new Set(current);
+      if (next.has(section)) {
+        next.delete(section);
+      } else {
+        next.add(section);
+      }
       return next;
     });
   }
@@ -238,6 +259,15 @@ export function ConfigPage() {
         title="配置"
         actions={
           <>
+            {hasAdvanced ? (
+              <Button
+                variant="ghost"
+                icon={SlidersHorizontal}
+                onClick={toggleAdvanced}
+              >
+                {showAdvanced ? "收起高级" : "高级配置"}
+              </Button>
+            ) : null}
             {config.data.restart_pending ? (
               <Button
                 variant="utility"
@@ -317,6 +347,7 @@ export function ConfigPage() {
                 </div>
                 <GroupCard
                   group={staticProvider}
+                  showAdvanced={showAdvanced}
                   drafts={drafts}
                   cleared={cleared}
                   reverts={reverts}
@@ -337,6 +368,7 @@ export function ConfigPage() {
                   <GroupCard
                     key={group.id}
                     group={group}
+                    showAdvanced={showAdvanced}
                     drafts={drafts}
                     cleared={cleared}
                     reverts={reverts}
@@ -353,6 +385,7 @@ export function ConfigPage() {
               <GroupCard
                 key={group.id}
                 group={group}
+                showAdvanced={showAdvanced}
                 drafts={drafts}
                 cleared={cleared}
                 reverts={reverts}
@@ -385,6 +418,7 @@ export function ConfigPage() {
 
 function GroupCard({
   group,
+  showAdvanced,
   drafts,
   cleared,
   reverts,
@@ -394,6 +428,7 @@ function GroupCard({
   onRevert,
 }: {
   group: ConfigGroup;
+  showAdvanced: boolean;
   drafts: Record<string, string>;
   cleared: Set<string>;
   reverts: Set<string>;
@@ -402,11 +437,15 @@ function GroupCard({
   onUndoClear: (key: string) => void;
   onRevert: (key: string) => void;
 }) {
+  const fields = showAdvanced
+    ? group.fields
+    : group.fields.filter((field) => !field.advanced);
+  if (!fields.length) return null;
   return (
     <Card className="overflow-hidden">
       <CardHeader title={group.label} />
       <div className="grid gap-2.5 p-3 sm:grid-cols-2 xl:grid-cols-3">
-        {group.fields.map((field) => (
+        {fields.map((field) => (
           <ConfigInput
             key={field.key}
             field={field}

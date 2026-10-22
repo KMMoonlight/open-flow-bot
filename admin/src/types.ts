@@ -423,6 +423,7 @@ export interface ConfigField {
   label: string;
   kind: ConfigFieldKind;
   hot: boolean;
+  advanced: boolean;
   overridden: boolean;
   source: "env" | "console";
   value: string | null;

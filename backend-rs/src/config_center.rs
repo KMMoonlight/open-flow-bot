@@ -35,6 +35,7 @@ pub struct FieldSpec {
     pub group: &'static str,
     pub kind: FieldKind,
     pub hot: bool,
+    pub advanced: bool,
     pub placeholder: &'static str,
     pub options: &'static [(&'static str, &'static str)],
     pub min: Option<f64>,
@@ -54,6 +55,7 @@ impl FieldSpec {
             group,
             kind,
             hot: false,
+            advanced: false,
             placeholder: "",
             options: &[],
             min: None,
@@ -110,6 +112,11 @@ impl FieldSpec {
         self
     }
 
+    const fn advanced(mut self) -> Self {
+        self.advanced = true;
+        self
+    }
+
     const fn placeholder(mut self, placeholder: &'static str) -> Self {
         self.placeholder = placeholder;
         self
@@ -146,19 +153,24 @@ const OPENAI_FIELDS: &[FieldSpec] = &[
         .placeholder("sk-…"),
     FieldSpec::secret("OPENAI_API_KEYS", "额外 Key", "openai")
         .hot()
+        .advanced()
         .placeholder("key1, key2"),
     FieldSpec::text("OPENAI_BASE_URL", "Base URL", "openai")
         .hot()
         .placeholder("https://api.openai.com/v1"),
     FieldSpec::text("OPENAI_MODEL", "默认模型", "openai").hot(),
-    FieldSpec::boolean("OPENAI_STREAM_USAGE", "流式 Token 用量", "openai").hot(),
+    FieldSpec::boolean("OPENAI_STREAM_USAGE", "流式 Token 用量", "openai")
+        .hot()
+        .advanced(),
 ];
 
 const RESPONSES_FIELDS: &[FieldSpec] = &[
     FieldSpec::secret("OPENAI_RESPONSES_API_KEY", "API Key", "responses")
         .hot()
         .placeholder("留空则复用 OpenAI Key"),
-    FieldSpec::secret("OPENAI_RESPONSES_API_KEYS", "额外 Key", "responses").hot(),
+    FieldSpec::secret("OPENAI_RESPONSES_API_KEYS", "额外 Key", "responses")
+        .hot()
+        .advanced(),
     FieldSpec::text("OPENAI_RESPONSES_BASE_URL", "Base URL", "responses")
         .hot()
         .placeholder("留空则复用 OpenAI Base URL"),
@@ -171,7 +183,9 @@ const ANTHROPIC_FIELDS: &[FieldSpec] = &[
     FieldSpec::secret("ANTHROPIC_API_KEY", "API Key", "anthropic")
         .hot()
         .placeholder("sk-ant-…"),
-    FieldSpec::secret("ANTHROPIC_API_KEYS", "额外 Key", "anthropic").hot(),
+    FieldSpec::secret("ANTHROPIC_API_KEYS", "额外 Key", "anthropic")
+        .hot()
+        .advanced(),
     FieldSpec::text("ANTHROPIC_BASE_URL", "Base URL", "anthropic")
         .hot()
         .placeholder("https://api.anthropic.com/v1"),
@@ -183,7 +197,8 @@ const ANTHROPIC_FIELDS: &[FieldSpec] = &[
         256.0,
         64_000.0,
     )
-    .hot(),
+    .hot()
+    .advanced(),
     FieldSpec::int(
         "ANTHROPIC_THINKING_BUDGET_TOKENS",
         "思考预算 Tokens",
@@ -191,21 +206,25 @@ const ANTHROPIC_FIELDS: &[FieldSpec] = &[
         0.0,
         48_000.0,
     )
-    .hot(),
+    .hot()
+    .advanced(),
     FieldSpec::enumeration(
         "ANTHROPIC_CACHE_TTL",
         "Prompt Cache TTL",
         "anthropic",
         CACHE_TTL,
     )
-    .hot(),
+    .hot()
+    .advanced(),
 ];
 
 const GEMINI_FIELDS: &[FieldSpec] = &[
     FieldSpec::secret("GEMINI_API_KEY", "API Key", "gemini")
         .hot()
         .placeholder("AIza…"),
-    FieldSpec::secret("GEMINI_API_KEYS", "额外 Key", "gemini").hot(),
+    FieldSpec::secret("GEMINI_API_KEYS", "额外 Key", "gemini")
+        .hot()
+        .advanced(),
     FieldSpec::text("GEMINI_BASE_URL", "Base URL", "gemini").hot(),
     FieldSpec::text("GEMINI_MODEL", "默认模型", "gemini").hot(),
 ];
@@ -213,7 +232,9 @@ const GEMINI_FIELDS: &[FieldSpec] = &[
 const BEDROCK_FIELDS: &[FieldSpec] = &[
     FieldSpec::secret("AWS_ACCESS_KEY_ID", "Access Key", "bedrock").hot(),
     FieldSpec::secret("AWS_SECRET_ACCESS_KEY", "Secret Key", "bedrock").hot(),
-    FieldSpec::secret("AWS_SESSION_TOKEN", "Session Token", "bedrock").hot(),
+    FieldSpec::secret("AWS_SESSION_TOKEN", "Session Token", "bedrock")
+        .hot()
+        .advanced(),
     FieldSpec::text("AWS_REGION", "Region", "bedrock")
         .hot()
         .placeholder("us-east-1"),
@@ -222,121 +243,143 @@ const BEDROCK_FIELDS: &[FieldSpec] = &[
 
 const AZURE_FIELDS: &[FieldSpec] = &[
     FieldSpec::secret("AZURE_OPENAI_API_KEY", "API Key", "azure").hot(),
-    FieldSpec::secret("AZURE_OPENAI_API_KEYS", "额外 Key", "azure").hot(),
+    FieldSpec::secret("AZURE_OPENAI_API_KEYS", "额外 Key", "azure")
+        .hot()
+        .advanced(),
     FieldSpec::text("AZURE_OPENAI_BASE_URL", "Endpoint", "azure")
         .hot()
         .placeholder("https://my-resource.openai.azure.com"),
     FieldSpec::text("AZURE_OPENAI_MODEL", "部署名称", "azure").hot(),
     FieldSpec::text("AZURE_OPENAI_API_VERSION", "API Version", "azure")
         .hot()
+        .advanced()
         .placeholder("2024-10-21"),
 ];
 
 const ROUTING_FIELDS: &[FieldSpec] = &[
     FieldSpec::text("MODEL_FALLBACK", "回退 Provider", "routing")
         .hot()
+        .advanced()
         .placeholder("anthropic, openai"),
-    FieldSpec::enumeration("PROVIDER_ROUTING_SORT", "排序", "routing", SORT).hot(),
-    FieldSpec::list("PROVIDER_ROUTING_ONLY", "仅使用", "routing").hot(),
-    FieldSpec::list("PROVIDER_ROUTING_IGNORE", "忽略", "routing").hot(),
-    FieldSpec::list("PROVIDER_ROUTING_ORDER", "优先顺序", "routing").hot(),
+    FieldSpec::enumeration("PROVIDER_ROUTING_SORT", "排序", "routing", SORT)
+        .hot()
+        .advanced(),
+    FieldSpec::list("PROVIDER_ROUTING_ONLY", "仅使用", "routing")
+        .hot()
+        .advanced(),
+    FieldSpec::list("PROVIDER_ROUTING_IGNORE", "忽略", "routing")
+        .hot()
+        .advanced(),
+    FieldSpec::list("PROVIDER_ROUTING_ORDER", "优先顺序", "routing")
+        .hot()
+        .advanced(),
     FieldSpec::boolean(
         "PROVIDER_ROUTING_REQUIRE_PARAMETERS",
         "要求支持参数",
         "routing",
     )
-    .hot(),
+    .hot()
+    .advanced(),
     FieldSpec::enumeration(
         "PROVIDER_ROUTING_DATA_COLLECTION",
         "数据收集",
         "routing",
         DATA_COLLECTION,
     )
-    .hot(),
-    FieldSpec::json("PROVIDER_ROUTING_MODELS", "按模型覆盖", "routing").hot(),
+    .hot()
+    .advanced(),
+    FieldSpec::json("PROVIDER_ROUTING_MODELS", "按模型覆盖", "routing")
+        .hot()
+        .advanced(),
 ];
 
 const AUX_FIELDS: &[FieldSpec] = &[
-    FieldSpec::text("VISION_PROVIDER", "视觉 Provider", "aux"),
-    FieldSpec::text("VISION_MODEL", "视觉模型", "aux"),
-    FieldSpec::text("VISION_FALLBACK_PROVIDER", "视觉回退 Provider", "aux"),
-    FieldSpec::text("VISION_FALLBACK_MODEL", "视觉回退模型", "aux"),
-    FieldSpec::text("COMPRESSION_PROVIDER", "压缩 Provider", "aux"),
-    FieldSpec::text("COMPRESSION_MODEL", "压缩模型", "aux"),
-    FieldSpec::text("COMPRESSION_FALLBACK_PROVIDER", "压缩回退 Provider", "aux"),
-    FieldSpec::text("COMPRESSION_FALLBACK_MODEL", "压缩回退模型", "aux"),
-    FieldSpec::text("EMBEDDING_MODEL", "Embedding 模型", "aux"),
-    FieldSpec::boolean("MESSAGE_EMBEDDINGS_ENABLED", "索引消息向量", "aux"),
+    FieldSpec::text("VISION_PROVIDER", "视觉 Provider", "aux").advanced(),
+    FieldSpec::text("VISION_MODEL", "视觉模型", "aux").advanced(),
+    FieldSpec::text("VISION_FALLBACK_PROVIDER", "视觉回退 Provider", "aux").advanced(),
+    FieldSpec::text("VISION_FALLBACK_MODEL", "视觉回退模型", "aux").advanced(),
+    FieldSpec::text("COMPRESSION_PROVIDER", "压缩 Provider", "aux").advanced(),
+    FieldSpec::text("COMPRESSION_MODEL", "压缩模型", "aux").advanced(),
+    FieldSpec::text("COMPRESSION_FALLBACK_PROVIDER", "压缩回退 Provider", "aux").advanced(),
+    FieldSpec::text("COMPRESSION_FALLBACK_MODEL", "压缩回退模型", "aux").advanced(),
+    FieldSpec::text("EMBEDDING_MODEL", "Embedding 模型", "aux").advanced(),
+    FieldSpec::boolean("MESSAGE_EMBEDDINGS_ENABLED", "索引消息向量", "aux").advanced(),
 ];
 
 const MEDIA_FIELDS: &[FieldSpec] = &[
-    FieldSpec::enumeration("IMAGE_PROVIDER", "图像后端", "media", IMAGE_BACKEND),
-    FieldSpec::text("OPENAI_IMAGE_MODEL", "OpenAI 图像模型", "media"),
-    FieldSpec::secret("FAL_KEY", "fal.ai Key", "media"),
-    FieldSpec::text("FAL_IMAGE_MODEL", "fal.ai 模型", "media"),
-    FieldSpec::text("FAL_BASE_URL", "fal.ai Base URL", "media"),
-    FieldSpec::enumeration("VIDEO_PROVIDER", "视频后端", "media", VIDEO_BACKEND),
-    FieldSpec::text("VIDEO_GENERATION_URL", "视频生成 URL", "media"),
-    FieldSpec::secret("VIDEO_GENERATION_API_KEY", "视频生成 Key", "media"),
-    FieldSpec::text("VIDEO_GENERATION_MODEL", "视频生成模型", "media"),
-    FieldSpec::secret("XAI_API_KEY", "xAI Key", "media"),
-    FieldSpec::text("XAI_VIDEO_MODEL", "xAI 视频模型", "media"),
-    FieldSpec::text("XAI_BASE_URL", "xAI Base URL", "media"),
+    FieldSpec::enumeration("IMAGE_PROVIDER", "图像后端", "media", IMAGE_BACKEND).advanced(),
+    FieldSpec::text("OPENAI_IMAGE_MODEL", "OpenAI 图像模型", "media").advanced(),
+    FieldSpec::secret("FAL_KEY", "fal.ai Key", "media").advanced(),
+    FieldSpec::text("FAL_IMAGE_MODEL", "fal.ai 模型", "media").advanced(),
+    FieldSpec::text("FAL_BASE_URL", "fal.ai Base URL", "media").advanced(),
+    FieldSpec::enumeration("VIDEO_PROVIDER", "视频后端", "media", VIDEO_BACKEND).advanced(),
+    FieldSpec::text("VIDEO_GENERATION_URL", "视频生成 URL", "media").advanced(),
+    FieldSpec::secret("VIDEO_GENERATION_API_KEY", "视频生成 Key", "media").advanced(),
+    FieldSpec::text("VIDEO_GENERATION_MODEL", "视频生成模型", "media").advanced(),
+    FieldSpec::secret("XAI_API_KEY", "xAI Key", "media").advanced(),
+    FieldSpec::text("XAI_VIDEO_MODEL", "xAI 视频模型", "media").advanced(),
+    FieldSpec::text("XAI_BASE_URL", "xAI Base URL", "media").advanced(),
 ];
 
 const AGENT_FIELDS: &[FieldSpec] = &[
     FieldSpec::enumeration("MEMORY_PROVIDER", "长期记忆后端", "agent", MEMORY_BACKEND),
-    FieldSpec::text("MEMORY_PROVIDER_URL", "外部记忆 URL", "agent"),
-    FieldSpec::secret("MEMORY_PROVIDER_KEY", "外部记忆 Key", "agent"),
+    FieldSpec::text("MEMORY_PROVIDER_URL", "外部记忆 URL", "agent").advanced(),
+    FieldSpec::secret("MEMORY_PROVIDER_KEY", "外部记忆 Key", "agent").advanced(),
     FieldSpec::int(
         "MEMORY_PROVIDER_TIMEOUT_SECONDS",
         "外部记忆超时（秒）",
         "agent",
         1.0,
         60.0,
-    ),
+    )
+    .advanced(),
     FieldSpec::int(
         "MEMORY_SNAPSHOT_SECONDS",
         "记忆快照冻结（秒）",
         "agent",
         0.0,
         86_400.0,
-    ),
+    )
+    .advanced(),
     FieldSpec::int(
         "SKILL_SNAPSHOT_SECONDS",
         "技能快照冻结（秒）",
         "agent",
         0.0,
         86_400.0,
-    ),
-    FieldSpec::int("MAX_SUBAGENT_DEPTH", "子任务最大深度", "agent", 0.0, 10.0),
+    )
+    .advanced(),
+    FieldSpec::int("MAX_SUBAGENT_DEPTH", "子任务最大深度", "agent", 0.0, 10.0).advanced(),
     FieldSpec::int(
         "MAX_SUBAGENT_RUNS_PER_TURN",
         "单轮子任务上限",
         "agent",
         1.0,
         50.0,
-    ),
+    )
+    .advanced(),
     FieldSpec::boolean(
         "SUBAGENT_WORKTREE_ISOLATION",
         "子任务 Worktree 隔离",
         "agent",
-    ),
+    )
+    .advanced(),
     FieldSpec::int(
         "SUBAGENT_WORKTREE_CLEANUP_DAYS",
         "Worktree 保留天数",
         "agent",
         0.0,
         3_650.0,
-    ),
+    )
+    .advanced(),
     FieldSpec::boolean("TOOL_SEARCH_ENABLED", "工具检索", "agent"),
     FieldSpec::boolean("BROWSER_ENABLED", "启用浏览器", "agent"),
 ];
 
 const SECURITY_FIELDS: &[FieldSpec] = &[
     FieldSpec::boolean("APPROVE_ALL_SHELL", "跳过 shell 审批", "security"),
-    FieldSpec::boolean("ALLOW_PRIVATE_URLS", "允许访问内网地址", "security"),
-    FieldSpec::list("WEB_BLOCKLIST", "域名黑名单", "security"),
+    FieldSpec::boolean("ALLOW_PRIVATE_URLS", "允许访问内网地址", "security").advanced(),
+    FieldSpec::list("WEB_BLOCKLIST", "域名黑名单", "security").advanced(),
 ];
 
 const SCHEDULER_FIELDS: &[FieldSpec] = &[
@@ -347,14 +390,16 @@ const SCHEDULER_FIELDS: &[FieldSpec] = &[
         "scheduler",
         1.0,
         3_600.0,
-    ),
+    )
+    .advanced(),
     FieldSpec::int(
         "MAX_CONCURRENT_JOBS",
         "并发任务上限",
         "scheduler",
         1.0,
         16.0,
-    ),
+    )
+    .advanced(),
     FieldSpec::boolean("RATE_LIMIT_ENABLED", "启用限流", "scheduler"),
     FieldSpec::int(
         "PAIR_RATE_LIMIT",
@@ -362,43 +407,50 @@ const SCHEDULER_FIELDS: &[FieldSpec] = &[
         "scheduler",
         0.0,
         100_000.0,
-    ),
+    )
+    .advanced(),
     FieldSpec::int(
         "PAIR_RATE_WINDOW_SECONDS",
         "配对窗口（秒）",
         "scheduler",
         1.0,
         86_400.0,
-    ),
+    )
+    .advanced(),
     FieldSpec::int(
         "API_RATE_LIMIT",
         "API 请求限制",
         "scheduler",
         0.0,
         1_000_000.0,
-    ),
+    )
+    .advanced(),
     FieldSpec::int(
         "API_RATE_WINDOW_SECONDS",
         "API 限流窗口（秒）",
         "scheduler",
         1.0,
         86_400.0,
-    ),
+    )
+    .advanced(),
     FieldSpec::int(
         "MAX_CONCURRENT_TURNS_PER_USER",
         "单用户并发轮次",
         "scheduler",
         1.0,
         64.0,
-    ),
+    )
+    .advanced(),
 ];
 
 const NETWORK_FIELDS: &[FieldSpec] = &[
-    FieldSpec::text("SEARXNG_URL", "SearXNG URL", "network"),
+    FieldSpec::text("SEARXNG_URL", "SearXNG URL", "network").advanced(),
     FieldSpec::text("PUBLIC_BASE_URL", "公开访问地址", "network"),
-    FieldSpec::text("PUSH_WEBHOOK_URL", "推送 Webhook URL", "network"),
-    FieldSpec::text("OTEL_EXPORTER_OTLP_ENDPOINT", "OTLP 端点", "network"),
-    FieldSpec::text("EXECUTE_CODE_BRIDGE_HOST", "代码桥接主机", "network").placeholder("127.0.0.1"),
+    FieldSpec::text("PUSH_WEBHOOK_URL", "推送 Webhook URL", "network").advanced(),
+    FieldSpec::text("OTEL_EXPORTER_OTLP_ENDPOINT", "OTLP 端点", "network").advanced(),
+    FieldSpec::text("EXECUTE_CODE_BRIDGE_HOST", "代码桥接主机", "network")
+        .advanced()
+        .placeholder("127.0.0.1"),
 ];
 
 const RETENTION_FIELDS: &[FieldSpec] = &[
@@ -408,7 +460,8 @@ const RETENTION_FIELDS: &[FieldSpec] = &[
         "retention",
         0.0,
         1_000_000_000_000_000.0,
-    ),
+    )
+    .advanced(),
     FieldSpec::int(
         "EVENT_RETENTION_DAYS",
         "事件保留天数",
@@ -422,41 +475,46 @@ const RETENTION_FIELDS: &[FieldSpec] = &[
         "retention",
         0.0,
         36_500.0,
-    ),
+    )
+    .advanced(),
     FieldSpec::int(
         "SUBAGENT_RUN_RETENTION_DAYS",
         "子任务运行保留天数",
         "retention",
         0.0,
         36_500.0,
-    ),
+    )
+    .advanced(),
     FieldSpec::int(
         "NOTIFICATION_RETENTION_DAYS",
         "通知保留天数",
         "retention",
         0.0,
         36_500.0,
-    ),
+    )
+    .advanced(),
     FieldSpec::int(
         "WEBHOOK_DELIVERY_RETENTION_DAYS",
         "Webhook 记录保留天数",
         "retention",
         0.0,
         36_500.0,
-    ),
+    )
+    .advanced(),
     FieldSpec::int(
         "SNAPSHOT_RETENTION_DAYS",
         "快照保留天数",
         "retention",
         0.0,
         36_500.0,
-    ),
+    )
+    .advanced(),
 ];
 
 const RUNTIME_FIELDS: &[FieldSpec] = &[
     FieldSpec::int("PROVIDER_RETRIES", "Provider 重试次数", "runtime", 1.0, 5.0),
-    FieldSpec::text("EXECUTOR_URL", "Executor URL", "runtime"),
-    FieldSpec::boolean("TURN_INLINE", "同步执行轮次", "runtime"),
+    FieldSpec::text("EXECUTOR_URL", "Executor URL", "runtime").advanced(),
+    FieldSpec::boolean("TURN_INLINE", "同步执行轮次", "runtime").advanced(),
 ];
 
 static GROUP_OPENAI: GroupSpec = GroupSpec {
@@ -1175,6 +1233,7 @@ pub fn describe(
                                     FieldKind::Json => "json",
                                 },
                                 "hot": field.hot,
+                                "advanced": field.advanced,
                                 "overridden": overridden,
                                 "source": if overridden { "console" } else { "env" },
                                 "value": value,
