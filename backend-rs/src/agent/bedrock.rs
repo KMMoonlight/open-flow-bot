@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::sync::mpsc;
 
-use super::providers::Provider;
+use super::providers::{Provider, RequestOptions};
 use super::types::{Message, ProviderEvent, ToolCall};
 
 type HmacSha256 = Hmac<Sha256>;
@@ -96,7 +96,12 @@ impl BedrockProvider {
         parts
     }
 
-    fn body(messages: &[Message], tools: &[Value], model: &str) -> Value {
+    fn body(
+        messages: &[Message],
+        tools: &[Value],
+        model: &str,
+        max_output_tokens: Option<u32>,
+    ) -> Value {
         let mut system = Vec::new();
         let mut converted: Vec<Value> = Vec::new();
         for message in messages {
@@ -178,7 +183,7 @@ impl BedrockProvider {
             .collect();
         let mut body = json!({
             "messages": converted,
-            "inferenceConfig": {"maxTokens": 8192},
+            "inferenceConfig": {"maxTokens": max_output_tokens.unwrap_or(8_192)},
         });
         if !system.is_empty() {
             body["system"] = json!(system);
@@ -242,16 +247,16 @@ impl BedrockProvider {
     }
 }
 
-#[async_trait::async_trait]
-impl Provider for BedrockProvider {
-    async fn stream(
+impl BedrockProvider {
+    async fn stream_request(
         &self,
         messages: Vec<Message>,
         tools: Vec<Value>,
         model: &str,
+        options: RequestOptions,
         tx: mpsc::Sender<ProviderEvent>,
     ) -> anyhow::Result<()> {
-        let body = Self::body(&messages, &tools, model);
+        let body = Self::body(&messages, &tools, model, options.max_output_tokens);
         let uri = format!("/model/{}/converse", Self::uri_encode(model));
         let (amz_date, authorization, payload_hash) = self.authorization("POST", &uri, &body);
         let mut request = reqwest::Client::builder()
@@ -329,6 +334,32 @@ impl Provider for BedrockProvider {
     }
 }
 
+#[async_trait::async_trait]
+impl Provider for BedrockProvider {
+    async fn stream(
+        &self,
+        messages: Vec<Message>,
+        tools: Vec<Value>,
+        model: &str,
+        tx: mpsc::Sender<ProviderEvent>,
+    ) -> anyhow::Result<()> {
+        self.stream_request(messages, tools, model, RequestOptions::default(), tx)
+            .await
+    }
+
+    async fn stream_with_options(
+        &self,
+        messages: Vec<Message>,
+        tools: Vec<Value>,
+        model: &str,
+        options: RequestOptions,
+        tx: mpsc::Sender<ProviderEvent>,
+    ) -> anyhow::Result<()> {
+        self.stream_request(messages, tools, model, options, tx)
+            .await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -347,7 +378,9 @@ mod tests {
                 "function": {"name": "ping", "description": "d", "parameters": {"type": "object"}}
             })],
             "model-1",
+            Some(4_096),
         );
+        assert_eq!(body["inferenceConfig"]["maxTokens"], 4_096);
         assert_eq!(body["system"][0]["text"], "brief");
         assert_eq!(body["messages"].as_array().unwrap().len(), 1);
         assert_eq!(body["messages"][0]["content"].as_array().unwrap().len(), 2);
@@ -367,7 +400,7 @@ mod tests {
             tool_call_id: Some("tool-1".into()),
             reasoning: vec![],
         }];
-        let body = BedrockProvider::body(&messages, &[], "model-1");
+        let body = BedrockProvider::body(&messages, &[], "model-1", None);
         let content = body["messages"][0]["content"][0]["toolResult"]["content"]
             .as_array()
             .unwrap();

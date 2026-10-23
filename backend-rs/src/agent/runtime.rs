@@ -746,6 +746,10 @@ impl AgentRuntime {
                     reasoning_effort: provider_profile
                         .as_ref()
                         .and_then(|profile| profile.reasoning_effort.clone()),
+                    max_output_tokens: provider_profile
+                        .as_ref()
+                        .and_then(|profile| profile.max_output_tokens)
+                        .and_then(|value| u32::try_from(value).ok()),
                 };
                 let mut provider_messages = messages.clone();
                 if provider_profile

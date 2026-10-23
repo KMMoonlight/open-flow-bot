@@ -14,6 +14,8 @@ use super::types::{Message, ProviderEvent, ToolCall};
 pub struct RequestOptions {
     /// `low`, `medium` or `high`.
     pub reasoning_effort: Option<String>,
+    /// Per-model output cap in tokens.
+    pub max_output_tokens: Option<u32>,
 }
 
 #[async_trait]

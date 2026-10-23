@@ -178,7 +178,7 @@ docker compose exec api admin revoke <device_id>
 
 ## 接真实模型
 
-推荐直接打开控制台的 **配置 → Provider**，点 **添加 Provider** 选择类型并填写 API Key、Base URL 和默认模型。内置 OpenAI、Anthropic、Gemini、DeepSeek、Groq、OpenRouter、Ollama 等 40 多个预设，也可以用「OpenAI 兼容（自定义）」接入任意兼容端点；添加的 Provider 会出现在列表中，可随时编辑、停用或删除，凭证加密入库并即时生效，随后在 **模型** 页面设为默认即可。**模型** 页面还可以为每个模型单独配置上下文长度、思考程度和是否接受图片输入，这些设置会直接作用于后续 turn。
+推荐直接打开控制台的 **配置 → Provider**，点 **添加 Provider** 选择类型并填写 API Key、Base URL 和默认模型。内置 OpenAI、Anthropic、Gemini、DeepSeek、Groq、OpenRouter、Ollama 等 40 多个预设，也可以用「OpenAI 兼容（自定义）」接入任意兼容端点；添加的 Provider 会出现在列表中，可随时编辑、停用或删除，凭证加密入库并即时生效，随后在 **模型** 页面设为默认即可。**模型** 页面还可以为每个模型单独配置上下文长度、最大输出 token、思考程度和是否接受图片输入，这些设置会直接作用于后续 turn。
 
 也可以继续用 `.env` 作为启动默认值：
 
@@ -313,7 +313,7 @@ cargo test
 | GET | `/v1/files/{id}/text` | 读取提取后的文档文本（分页） |
 | GET | `/v1/sync?since_seq=` | 断线增量同步 |
 | GET/PUT | `/v1/settings` | 模型、审批、上下文/token 预算、成本单价 |
-| GET/PUT/DELETE | `/v1/model-profiles` | 按 `provider`/`model` 配置上下文长度、思考程度（low/medium/high）和图片输入；DELETE 用查询参数指定模型 |
+| GET/PUT/DELETE | `/v1/model-profiles` | 按 `provider`/`model` 配置上下文长度、最大输出 token、思考程度（low/medium/high）和图片输入；DELETE 用查询参数指定模型 |
 | GET/PUT | `/v1/config` | 服务端运行时配置；密钥只返回是否已配置；`POST /v1/config/restart` 重启容器内 API |
 | GET | `/v1/secrets` | 凭证名称列表（不返回值） |
 | PUT/DELETE | `/v1/secrets/{name}` | 创建/更新/删除加密凭证 |
@@ -1009,7 +1009,7 @@ rm -rf data-rs
 - Job 失败重试/退避/取消；Subagent 深度、每 turn 次数限制与 `background=true` 异步模式
 - 无人值守 turn（job/webhook/heartbeat）审批 fail-closed；关闭审批仍保留 hardline 危险命令黑名单；`ask_user` 结构化澄清队列（1–5 个问题、多选、可跳过、可选超时）；todo 任务清单；技能 curator（pinned/job 引用保护、归档、实际使用次数与最近使用时间跟踪）
 - 上下文/turn/daily token 预算、成本估算
-- 按模型配置上下文长度、思考程度（Anthropic thinking budget / OpenAI reasoning effort / Gemini thinking config）与图片输入；`/v1/chat/completions` 完成消息与重放流返回 `reasoning_content`，直连工具流以 `delta.reasoning_content` 输出
+- 按模型配置上下文长度、最大输出 token、思考程度（Anthropic thinking budget / OpenAI reasoning effort / Gemini thinking config）与图片输入；`/v1/chat/completions` 完成消息与重放流返回 `reasoning_content`，直连工具流以 `delta.reasoning_content` 输出
 - provider 重试/fallback、运行时模型切换、流式取消
 - OAuth 订阅 provider（Claude Max / ChatGPT Codex）：PKCE 登录或导入本机 CLI 凭证，token 加密存放、到期自动刷新、refresh token 轮换写回、401/403 刷新重试
 - 子代理 worktree 隔离（可选）：顶层子代理独立 git 分支/工作区，上传文件共享，非 git 工作区自动回退

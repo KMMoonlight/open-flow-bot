@@ -17,6 +17,8 @@ pub struct UpsertRequest {
     pub reasoning_effort: Option<String>,
     #[serde(default)]
     pub context_window: Option<i64>,
+    #[serde(default)]
+    pub max_output_tokens: Option<i64>,
     #[serde(default = "default_true")]
     pub supports_images: bool,
 }
@@ -54,6 +56,7 @@ pub async fn upsert(
             model: body.model,
             reasoning_effort: body.reasoning_effort,
             context_window: body.context_window,
+            max_output_tokens: body.max_output_tokens,
             supports_images: body.supports_images,
         },
     )

@@ -262,6 +262,9 @@ impl OpenAIResponsesProvider {
         if let Some(effort) = options.reasoning_effort.as_deref() {
             payload["reasoning"] = json!({"effort": effort});
         }
+        if let Some(limit) = options.max_output_tokens {
+            payload["max_output_tokens"] = json!(limit);
+        }
         if !instructions.trim().is_empty() {
             payload["instructions"] = Value::String(instructions);
         }
@@ -477,9 +480,11 @@ mod tests {
             "gpt-5",
             &RequestOptions {
                 reasoning_effort: Some("high".into()),
+                max_output_tokens: Some(4_096),
             },
         );
         assert_eq!(configured["reasoning"]["effort"], "high");
+        assert_eq!(configured["max_output_tokens"], 4_096);
     }
 
     #[test]

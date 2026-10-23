@@ -58,6 +58,23 @@ impl OpenAIProvider {
         self
     }
 
+    /// Official OpenAI reasoning models reject `max_tokens`; compatible
+    /// gateways and older chat models use the classic field.
+    fn output_limit_field(&self, model: &str) -> &'static str {
+        let host = reqwest::Url::parse(&self.base_url)
+            .ok()
+            .and_then(|url| url.host_str().map(|host| host.to_ascii_lowercase()))
+            .unwrap_or_default();
+        let reasoning = ["o1", "o3", "o4", "gpt-5"]
+            .iter()
+            .any(|prefix| model.starts_with(prefix));
+        if host == "api.openai.com" && reasoning {
+            "max_completion_tokens"
+        } else {
+            "max_tokens"
+        }
+    }
+
     fn routing_for(&self, model: &str) -> Option<Value> {
         let routing = self.provider_routing.as_ref()?;
         let host = reqwest::Url::parse(&self.base_url)
@@ -206,6 +223,9 @@ impl OpenAIProvider {
         });
         if let Some(effort) = options.reasoning_effort.as_deref() {
             payload["reasoning_effort"] = Value::String(effort.to_string());
+        }
+        if let Some(limit) = options.max_output_tokens {
+            payload[self.output_limit_field(model)] = json!(limit);
         }
         if self.stream_usage {
             payload["stream_options"] = json!({"include_usage": true});
@@ -428,9 +448,40 @@ mod tests {
             "gpt-5",
             &RequestOptions {
                 reasoning_effort: Some("high".into()),
+                max_output_tokens: None,
             },
         );
         assert_eq!(configured["reasoning_effort"], "high");
+    }
+
+    #[test]
+    fn max_output_tokens_uses_compatible_field() {
+        let options = RequestOptions {
+            reasoning_effort: None,
+            max_output_tokens: Some(4_096),
+        };
+        let messages = vec![Message::user("hi")];
+        let official = OpenAIProvider::new(
+            "key".into(),
+            "https://api.openai.com/v1".into(),
+            std::time::Duration::from_secs(1),
+            false,
+        );
+        let reasoning = official.request_payload(&messages, &[], "gpt-5", &options);
+        assert_eq!(reasoning["max_completion_tokens"], 4_096);
+        assert!(reasoning.get("max_tokens").is_none());
+        let classic = official.request_payload(&messages, &[], "gpt-4o", &options);
+        assert_eq!(classic["max_tokens"], 4_096);
+
+        let custom = OpenAIProvider::new(
+            "key".into(),
+            "https://example.com/v1".into(),
+            std::time::Duration::from_secs(1),
+            false,
+        );
+        let compatible = custom.request_payload(&messages, &[], "gpt-5", &options);
+        assert_eq!(compatible["max_tokens"], 4_096);
+        assert!(compatible.get("max_completion_tokens").is_none());
     }
 
     #[test]

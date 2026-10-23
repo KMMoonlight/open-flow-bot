@@ -7,6 +7,8 @@ const PROVIDER_MAX: usize = 200;
 const MODEL_MAX: usize = 200;
 const CONTEXT_MIN: i64 = 1_000;
 const CONTEXT_MAX: i64 = 4_000_000;
+const OUTPUT_MIN: i64 = 1;
+const OUTPUT_MAX: i64 = 1_000_000;
 const REASONING_LEVELS: &[&str] = &["low", "medium", "high"];
 
 #[derive(Clone, Debug, FromRow)]
@@ -15,6 +17,7 @@ pub struct Profile {
     pub model: String,
     pub reasoning_effort: Option<String>,
     pub context_window: Option<i64>,
+    pub max_output_tokens: Option<i64>,
     pub supports_images: i64,
     pub created_at: String,
     pub updated_at: String,
@@ -32,6 +35,7 @@ pub struct Input {
     pub model: String,
     pub reasoning_effort: Option<String>,
     pub context_window: Option<i64>,
+    pub max_output_tokens: Option<i64>,
     pub supports_images: bool,
 }
 
@@ -41,6 +45,7 @@ struct Normalized {
     model: String,
     reasoning_effort: Option<String>,
     context_window: Option<i64>,
+    max_output_tokens: Option<i64>,
     supports_images: bool,
 }
 
@@ -81,18 +86,29 @@ fn normalize(input: Input) -> Result<Normalized, String> {
         }
         None => None,
     };
+    let max_output_tokens = match input.max_output_tokens {
+        Some(0) => None,
+        Some(value) if (OUTPUT_MIN..=OUTPUT_MAX).contains(&value) => Some(value),
+        Some(_) => {
+            return Err(format!(
+                "max_output_tokens must be between {OUTPUT_MIN} and {OUTPUT_MAX}"
+            ));
+        }
+        None => None,
+    };
     Ok(Normalized {
         provider: provider.to_string(),
         model: model.to_string(),
         reasoning_effort,
         context_window,
+        max_output_tokens,
         supports_images: input.supports_images,
     })
 }
 
 pub async fn list(db: &SqlitePool) -> Result<Vec<Profile>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT provider, model, reasoning_effort, context_window, supports_images, created_at, updated_at FROM model_profiles ORDER BY provider, model",
+        "SELECT provider, model, reasoning_effort, context_window, max_output_tokens, supports_images, created_at, updated_at FROM model_profiles ORDER BY provider, model",
     )
     .fetch_all(db)
     .await
@@ -104,7 +120,7 @@ pub async fn get(
     model: &str,
 ) -> Result<Option<Profile>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT provider, model, reasoning_effort, context_window, supports_images, created_at, updated_at FROM model_profiles WHERE provider = ? AND model = ?",
+        "SELECT provider, model, reasoning_effort, context_window, max_output_tokens, supports_images, created_at, updated_at FROM model_profiles WHERE provider = ? AND model = ?",
     )
     .bind(provider.trim())
     .bind(model.trim())
@@ -116,12 +132,13 @@ pub async fn upsert(db: &SqlitePool, input: Input) -> Result<Profile, String> {
     let input = normalize(input)?;
     let now = now_iso();
     sqlx::query(
-        "INSERT INTO model_profiles(provider, model, reasoning_effort, context_window, supports_images, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?) ON CONFLICT(provider, model) DO UPDATE SET reasoning_effort = excluded.reasoning_effort, context_window = excluded.context_window, supports_images = excluded.supports_images, updated_at = excluded.updated_at",
+        "INSERT INTO model_profiles(provider, model, reasoning_effort, context_window, max_output_tokens, supports_images, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(provider, model) DO UPDATE SET reasoning_effort = excluded.reasoning_effort, context_window = excluded.context_window, max_output_tokens = excluded.max_output_tokens, supports_images = excluded.supports_images, updated_at = excluded.updated_at",
     )
     .bind(&input.provider)
     .bind(&input.model)
     .bind(&input.reasoning_effort)
     .bind(input.context_window)
+    .bind(input.max_output_tokens)
     .bind(if input.supports_images { 1 } else { 0 })
     .bind(&now)
     .bind(&now)
@@ -149,6 +166,7 @@ pub fn view(profile: &Profile) -> Value {
         "model": profile.model,
         "reasoning_effort": profile.reasoning_effort,
         "context_window": profile.context_window,
+        "max_output_tokens": profile.max_output_tokens,
         "supports_images": profile.images_enabled(),
         "created_at": profile.created_at,
         "updated_at": profile.updated_at,
@@ -165,6 +183,7 @@ mod tests {
             model: "gpt-5".into(),
             reasoning_effort: Some("HIGH".into()),
             context_window: Some(128_000),
+            max_output_tokens: Some(8_192),
             supports_images: true,
         }
     }
@@ -175,6 +194,7 @@ mod tests {
         assert_eq!(value.provider, "openai");
         assert_eq!(value.reasoning_effort.as_deref(), Some("high"));
         assert_eq!(value.context_window, Some(128_000));
+        assert_eq!(value.max_output_tokens, Some(8_192));
         assert!(value.supports_images);
     }
 
@@ -196,6 +216,13 @@ mod tests {
         );
         assert!(
             normalize(Input {
+                max_output_tokens: Some(OUTPUT_MAX + 1),
+                ..input()
+            })
+            .is_err()
+        );
+        assert!(
+            normalize(Input {
                 provider: " ".into(),
                 ..input()
             })
@@ -211,13 +238,15 @@ mod tests {
     }
 
     #[test]
-    fn treats_zero_context_as_unset() {
+    fn treats_zero_limits_as_unset() {
         let value = normalize(Input {
             context_window: Some(0),
+            max_output_tokens: Some(0),
             ..input()
         })
         .unwrap();
         assert_eq!(value.context_window, None);
+        assert_eq!(value.max_output_tokens, None);
     }
 
     #[tokio::test]
@@ -236,6 +265,7 @@ mod tests {
                 model: "gpt-5".into(),
                 reasoning_effort: Some("medium".into()),
                 context_window: Some(128_000),
+                max_output_tokens: Some(4_096),
                 supports_images: true,
             },
         )
@@ -243,6 +273,7 @@ mod tests {
         .unwrap();
         assert_eq!(saved.reasoning_effort.as_deref(), Some("medium"));
         assert_eq!(saved.context_window, Some(128_000));
+        assert_eq!(saved.max_output_tokens, Some(4_096));
         assert!(saved.images_enabled());
 
         let updated = upsert(
@@ -252,12 +283,14 @@ mod tests {
                 model: "gpt-5".into(),
                 reasoning_effort: None,
                 context_window: None,
+                max_output_tokens: None,
                 supports_images: false,
             },
         )
         .await
         .unwrap();
         assert!(updated.reasoning_effort.is_none());
+        assert!(updated.max_output_tokens.is_none());
         assert!(updated.context_window.is_none());
         assert!(!updated.images_enabled());
         assert_eq!(list(&pool).await.unwrap().len(), 1);

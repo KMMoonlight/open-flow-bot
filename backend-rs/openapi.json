@@ -1916,7 +1916,7 @@
     "/v1/model-profiles": {
       "get": {
         "summary": "List model profiles",
-        "description": "Returns per-model overrides for reasoning effort, context length and image input. Context length applies to agent turns; reasoning effort and image input also apply to direct chat-completions calls.",
+        "description": "Returns per-model overrides for reasoning effort, context length, maximum output tokens and image input. Context length applies to agent turns; the other settings also apply to direct chat-completions calls.",
         "tags": [
           "models"
         ],
@@ -1933,7 +1933,7 @@
       },
       "put": {
         "summary": "Create or update a model profile",
-        "description": "A model profile overrides global settings for that provider/model. `reasoning_effort` is applied to Anthropic thinking budgets, OpenAI reasoning effort, and Gemini thinking config where the model supports it. `context_window` becomes the turn's context budget; a smaller bot-level `max_context_tokens` still caps it. `supports_images=false` omits image attachments before the request.",
+        "description": "A model profile overrides global settings for that provider/model. `reasoning_effort` is applied to Anthropic thinking budgets, OpenAI reasoning effort, and Gemini thinking config where the model supports it. `context_window` becomes the turn's context budget; a smaller bot-level `max_context_tokens` still caps it. `max_output_tokens` caps the response length per provider call (Anthropic thinking budgets are clamped to fit). `supports_images=false` omits image attachments before the request.",
         "tags": [
           "models"
         ],
@@ -1973,6 +1973,15 @@
                     ],
                     "minimum": 1000,
                     "maximum": 4000000
+                  },
+                  "max_output_tokens": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "minimum": 1,
+                    "maximum": 1000000,
+                    "description": "Maximum tokens the model may generate per response; 0 or null clears the limit."
                   },
                   "supports_images": {
                     "type": "boolean",

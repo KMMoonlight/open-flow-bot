@@ -262,6 +262,35 @@ impl AnthropicProvider {
         }
     }
 
+    /// Resolve the request's output cap and thinking budget. When the model
+    /// profile sets an output limit, thinking is clamped so the request never
+    /// exceeds that limit and still leaves room for the answer.
+    fn request_limits(&self, options: &RequestOptions) -> (u32, Option<u32>) {
+        let mut thinking_budget = self.thinking_budget_for(options);
+        let max_tokens = match options.max_output_tokens {
+            Some(limit) => {
+                let limit = limit.clamp(1, 64_000);
+                if let Some(budget) = thinking_budget {
+                    let available = limit.saturating_sub(1_024);
+                    thinking_budget = if available >= 1_024 {
+                        Some(budget.min(available))
+                    } else {
+                        None
+                    };
+                }
+                limit
+            }
+            None => thinking_budget
+                .map(|budget| {
+                    self.max_tokens
+                        .max(budget.saturating_add(1_024))
+                        .min(64_000)
+                })
+                .unwrap_or(self.max_tokens),
+        };
+        (max_tokens, thinking_budget)
+    }
+
     async fn stream_request(
         &self,
         messages: Vec<Message>,
@@ -275,14 +304,7 @@ impl AnthropicProvider {
         if let Some(last) = messages.last_mut() {
             mark_cached(last, cache_ttl);
         }
-        let thinking_budget = self.thinking_budget_for(&options);
-        let max_tokens = thinking_budget
-            .map(|budget| {
-                self.max_tokens
-                    .max(budget.saturating_add(1_024))
-                    .min(64_000)
-            })
-            .unwrap_or(self.max_tokens);
+        let (max_tokens, thinking_budget) = self.request_limits(&options);
         let mut payload = json!({
             "model": model,
             "max_tokens": max_tokens,
@@ -638,15 +660,41 @@ mod tests {
         assert_eq!(
             provider.thinking_budget_for(&RequestOptions {
                 reasoning_effort: Some("low".into()),
+                max_output_tokens: None,
             }),
             Some(1_024)
         );
         assert_eq!(
             provider.thinking_budget_for(&RequestOptions {
                 reasoning_effort: Some("high".into()),
+                max_output_tokens: None,
             }),
             Some(16_384)
         );
+    }
+
+    #[test]
+    fn max_output_tokens_caps_thinking_budget() {
+        let provider = AnthropicProvider::new(
+            "key".into(),
+            "http://localhost".into(),
+            std::time::Duration::from_secs(1),
+            8_192,
+        )
+        .with_thinking_budget(16_384);
+        let (max_tokens, thinking) = provider.request_limits(&RequestOptions {
+            reasoning_effort: Some("high".into()),
+            max_output_tokens: Some(8_192),
+        });
+        assert_eq!(max_tokens, 8_192);
+        assert_eq!(thinking, Some(7_168));
+
+        let (max_tokens, thinking) = provider.request_limits(&RequestOptions {
+            reasoning_effort: Some("high".into()),
+            max_output_tokens: Some(1_500),
+        });
+        assert_eq!(max_tokens, 1_500);
+        assert_eq!(thinking, None);
     }
 
     #[test]

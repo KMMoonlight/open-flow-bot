@@ -1622,6 +1622,10 @@ pub async fn chat_completions(
             reasoning_effort: profile
                 .as_ref()
                 .and_then(|profile| profile.reasoning_effort.clone()),
+            max_output_tokens: profile
+                .as_ref()
+                .and_then(|profile| profile.max_output_tokens)
+                .and_then(|value| u32::try_from(value).ok()),
         };
         let provider = state.runtime.providers.get(&provider_name);
         let id = format!("chatcmpl-{}", uuid::Uuid::new_v4().simple());

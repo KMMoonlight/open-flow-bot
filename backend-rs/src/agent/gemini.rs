@@ -221,6 +221,9 @@ impl GeminiProvider {
         if let Some(thinking) = Self::thinking_config(model, options) {
             payload["generationConfig"]["thinkingConfig"] = thinking;
         }
+        if let Some(limit) = options.max_output_tokens {
+            payload["generationConfig"]["maxOutputTokens"] = json!(limit);
+        }
         if !system.is_empty() {
             payload["systemInstruction"] = json!({"parts": system});
         }
@@ -396,6 +399,7 @@ mod tests {
     fn model_reasoning_effort_maps_to_thinking_config() {
         let options = RequestOptions {
             reasoning_effort: Some("high".into()),
+            max_output_tokens: None,
         };
         assert_eq!(
             GeminiProvider::thinking_config("gemini-2.5-pro", &options).unwrap()["thinkingBudget"],
@@ -410,10 +414,30 @@ mod tests {
                 "gemini-1.5-pro",
                 &RequestOptions {
                     reasoning_effort: Some("high".into()),
+                    max_output_tokens: None,
                 }
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn max_output_tokens_is_sent_in_generation_config() {
+        let provider = GeminiProvider::with_keys(
+            vec!["key".into()],
+            "https://example.com".into(),
+            std::time::Duration::from_secs(1),
+        );
+        let payload = provider.request_payload(
+            &[Message::user("hi")],
+            &[],
+            "gemini-2.5-pro",
+            &RequestOptions {
+                reasoning_effort: None,
+                max_output_tokens: Some(2_048),
+            },
+        );
+        assert_eq!(payload["generationConfig"]["maxOutputTokens"], 2_048);
     }
 
     #[test]

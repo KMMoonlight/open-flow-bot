@@ -63,13 +63,23 @@ function formatContext(value: number | null | undefined): string {
   if (!value) return "沿用设置";
   if (value >= 1_000_000) {
     const millions = value / 1_000_000;
-    return `${Number.isInteger(millions) ? millions : millions.toFixed(1)}M`;
+    const formatted = Number.isInteger(millions)
+      ? String(millions)
+      : millions.toFixed(1).replace(/\.0$/, "");
+    return `${formatted}M`;
   }
   if (value >= 1_000) {
     const thousands = value / 1_000;
-    return `${Number.isInteger(thousands) ? thousands : thousands.toFixed(1)}K`;
+    const formatted = Number.isInteger(thousands)
+      ? String(thousands)
+      : thousands.toFixed(1).replace(/\.0$/, "");
+    return `${formatted}K`;
   }
   return String(value);
+}
+
+function formatOutput(value: number | null | undefined): string {
+  return value ? formatContext(value) : "默认";
 }
 
 export function ModelsPage() {
@@ -94,6 +104,7 @@ export function ModelsPage() {
   const [editing, setEditing] = useState<ModelRow | null>(null);
   const [editReasoning, setEditReasoning] = useState("");
   const [editContext, setEditContext] = useState("");
+  const [editOutput, setEditOutput] = useState("");
   const [editImages, setEditImages] = useState(true);
   const [profileBusy, setProfileBusy] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
@@ -236,6 +247,11 @@ export function ModelsPage() {
     setEditContext(
       row.profile?.context_window ? String(row.profile.context_window) : "",
     );
+    setEditOutput(
+      row.profile?.max_output_tokens
+        ? String(row.profile.max_output_tokens)
+        : "",
+    );
     setEditImages(row.profile?.supports_images ?? true);
     setProfileError(null);
   }
@@ -253,6 +269,17 @@ export function ModelsPage() {
       setProfileError("上下文长度需在 1,000 到 4,000,000 之间");
       return;
     }
+    const rawOutput = editOutput.trim();
+    const maxOutputTokens = rawOutput ? Number(rawOutput) : null;
+    if (
+      maxOutputTokens !== null &&
+      (!Number.isFinite(maxOutputTokens) ||
+        maxOutputTokens < 1 ||
+        maxOutputTokens > 1_000_000)
+    ) {
+      setProfileError("最大输出需在 1 到 1,000,000 之间");
+      return;
+    }
     setProfileBusy(true);
     setProfileError(null);
     try {
@@ -264,6 +291,7 @@ export function ModelsPage() {
           model: editing.model,
           reasoning_effort: editReasoning || null,
           context_window: contextWindow,
+          max_output_tokens: maxOutputTokens,
           supports_images: editImages,
         },
       );
@@ -417,12 +445,13 @@ export function ModelsPage() {
           <Card className="overflow-hidden">
             <CardHeader title="模型配置" />
             <div className="overflow-x-auto">
-              <table className="table-shell min-w-[820px]">
+              <table className="table-shell min-w-[930px]">
                 <thead>
                   <tr>
                     <th>Provider</th>
                     <th>模型</th>
                     <th className="w-[110px]">上下文</th>
+                    <th className="w-[100px]">最大输出</th>
                     <th className="w-[90px]">思考</th>
                     <th className="w-[90px]">图片</th>
                     <th className="w-[90px]">状态</th>
@@ -446,6 +475,13 @@ export function ModelsPage() {
                             formatContext(row.profile.context_window)
                           ) : (
                             <span className="text-ink-faint">沿用设置</span>
+                          )}
+                        </td>
+                        <td>
+                          {row.profile?.max_output_tokens ? (
+                            formatOutput(row.profile.max_output_tokens)
+                          ) : (
+                            <span className="text-ink-faint">默认</span>
                           )}
                         </td>
                         <td>
@@ -496,7 +532,7 @@ export function ModelsPage() {
                   })}
                   {!rows.length ? (
                     <tr>
-                      <td colSpan={7} className="text-center text-[11px] text-ink-faint">
+                      <td colSpan={8} className="text-center text-[11px] text-ink-faint">
                         没有可用模型
                       </td>
                     </tr>
@@ -554,17 +590,30 @@ export function ModelsPage() {
               <span className="truncate">{editing.provider}</span>
             </div>
             <div className="grid gap-2.5">
-              <Field label="上下文长度">
-                <Input
-                  type="number"
-                  min={1000}
-                  max={4_000_000}
-                  step={1000}
-                  value={editContext}
-                  placeholder="沿用设置"
-                  onChange={(event) => setEditContext(event.target.value)}
-                />
-              </Field>
+              <div className="grid gap-2.5 sm:grid-cols-2">
+                <Field label="上下文长度">
+                  <Input
+                    type="number"
+                    min={1000}
+                    max={4_000_000}
+                    step={1000}
+                    value={editContext}
+                    placeholder="沿用设置"
+                    onChange={(event) => setEditContext(event.target.value)}
+                  />
+                </Field>
+                <Field label="最大输出">
+                  <Input
+                    type="number"
+                    min={1}
+                    max={1_000_000}
+                    step={1000}
+                    value={editOutput}
+                    placeholder="默认"
+                    onChange={(event) => setEditOutput(event.target.value)}
+                  />
+                </Field>
+              </div>
               <Field label="思考程度">
                 <Select
                   value={editReasoning}
