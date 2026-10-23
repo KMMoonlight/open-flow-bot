@@ -365,9 +365,16 @@ async fn openai_stream_collects_reasoning_content() {
     }
     handle.await.unwrap().unwrap();
     assert_eq!(text, "Hello");
-    assert_eq!(reasoning.len(), 1);
+    assert_eq!(reasoning.len(), 2);
     assert_eq!(reasoning[0]["type"], "reasoning");
-    assert_eq!(reasoning[0]["text"], "think more");
+    assert_eq!(reasoning[0]["text"], "think ");
+    assert_eq!(reasoning[0]["delta"].as_bool(), Some(true));
+    assert_eq!(reasoning[1]["text"], "more");
+    let merged: String = reasoning
+        .iter()
+        .filter_map(|value| value["text"].as_str())
+        .collect();
+    assert_eq!(merged, "think more");
 }
 
 async fn keyed_chat(
