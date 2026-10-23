@@ -192,6 +192,7 @@ export function ModelsPage() {
     if (!current) return;
     if (
       current.model_provider !== "wency" &&
+      Boolean(current.model) &&
       !isMock(current.model_provider, current.model)
     ) {
       setProvider(current.model_provider);
@@ -203,6 +204,7 @@ export function ModelsPage() {
   const currentModel = settings.data?.model ?? "";
   const currentConfigured =
     Boolean(currentProvider) &&
+    Boolean(currentModel) &&
     currentProvider !== "wency" &&
     !isMock(currentProvider, currentModel);
   const selected = groups.find((group) => group.name === provider);
@@ -220,14 +222,18 @@ export function ModelsPage() {
       setError("请选择 Provider");
       return;
     }
+    const trimmed = nextModel.trim();
+    if (!trimmed) {
+      setError("请选择模型");
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
       const values: Record<string, unknown> = {
         model_provider: nextProvider,
+        model: trimmed,
       };
-      const trimmed = nextModel.trim();
-      if (trimmed) values.model = trimmed;
       const updated = await api.put<Settings>("/v1/settings", token, { values });
       setProvider(updated.model_provider);
       setModel(updated.model);

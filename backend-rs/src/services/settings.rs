@@ -127,8 +127,8 @@ pub fn serialize(raw: &HashMap<String, String>) -> Value {
         .get("scheduler_paused")
         .is_some_and(|value| setting_truthy(value));
     json!({
-        "model_provider": raw.get("model_provider").cloned().unwrap_or_else(|| "mock".into()),
-        "model": raw.get("model").cloned().unwrap_or_else(|| "mock-1".into()),
+        "model_provider": raw.get("model_provider").cloned().unwrap_or_default(),
+        "model": raw.get("model").cloned().unwrap_or_default(),
         "approval_mode": raw.get("approval_mode").cloned().unwrap_or_else(|| "dangerous".into()),
         "approval_enabled": approval_enabled,
         "auto_memory": auto_memory,
@@ -143,4 +143,16 @@ pub fn serialize(raw: &HashMap<String, String>) -> Value {
         "deny_commands": deny_commands,
         "scheduler_paused": scheduler_paused,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_model_settings_stay_unset() {
+        let value = serialize(&HashMap::new());
+        assert_eq!(value["model_provider"], "");
+        assert_eq!(value["model"], "");
+    }
 }

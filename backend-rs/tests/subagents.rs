@@ -18,6 +18,7 @@ async fn setup_with_executor(executor_url: String) -> (TempDir, AppState, String
     let dir = TempDir::new().unwrap();
     let mut config = Config::build(dir.path().to_path_buf()).unwrap();
     config.turn_inline = true;
+    config.model_provider = "mock".into();
     config.executor_url = executor_url;
     config.executor_token = "exec-token".into();
     config.subagent_worktree_isolation = true;

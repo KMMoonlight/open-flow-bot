@@ -77,6 +77,7 @@ async fn setup_inner(vault: bool) -> (TempDir, AppState, String) {
     let dir = TempDir::new().unwrap();
     let mut config = Config::build(dir.path().to_path_buf()).unwrap();
     config.turn_inline = true;
+    config.model_provider = "mock".into();
     config.executor_url = "http://127.0.0.1:9".into();
     if vault {
         config.secrets_key = Some("00".repeat(32));
@@ -239,6 +240,7 @@ for line in sys.stdin:
 
     let mut config = Config::build(dir.path().to_path_buf()).unwrap();
     config.turn_inline = true;
+    config.model_provider = "mock".into();
     config.executor_url = format!("http://{executor_addr}");
     config.executor_token = "exec-token".into();
     config.secrets_key = Some(base64::engine::general_purpose::STANDARD.encode([4u8; 32]));

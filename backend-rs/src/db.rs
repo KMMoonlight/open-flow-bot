@@ -33,9 +33,11 @@ pub async fn connect(config: &Config) -> Result<SqlitePool> {
 }
 
 async fn seed_settings(pool: &SqlitePool, config: &Config) -> Result<()> {
+    let model_provider = config.model_provider.trim().to_string();
+    let model = default_model_for(&model_provider, config);
     let defaults = [
-        ("model_provider", "mock".to_string()),
-        ("model", "mock-1".to_string()),
+        ("model_provider", model_provider),
+        ("model", model),
         ("approval_mode", config.approval_mode.clone()),
         (
             "approval_enabled",
@@ -65,6 +67,22 @@ async fn seed_settings(pool: &SqlitePool, config: &Config) -> Result<()> {
             .await?;
     }
     Ok(())
+}
+
+/// Model paired with an environment-selected provider. Console-managed
+/// providers are registered later, so they seed an empty model and the user
+/// picks one in the console.
+fn default_model_for(provider: &str, config: &Config) -> String {
+    match provider {
+        "openai" => config.openai_model.clone(),
+        "openai_responses" => config.openai_responses_model.clone(),
+        "anthropic" => config.anthropic_model.clone(),
+        "gemini" => config.gemini_model.clone(),
+        "bedrock" => config.bedrock_model.clone(),
+        "azure_openai" => config.azure_openai_model.clone(),
+        "mock" => "mock-1".to_string(),
+        _ => String::new(),
+    }
 }
 
 pub async fn get_settings(pool: &SqlitePool) -> Result<std::collections::HashMap<String, String>> {

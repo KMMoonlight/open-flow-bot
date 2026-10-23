@@ -577,8 +577,14 @@ impl AgentRuntime {
         let context_files = self.load_context_files(&turn.user_id).await;
         let primary_provider = settings
             .get("model_provider")
-            .cloned()
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
             .unwrap_or_else(|| self.config.model_provider.clone());
+        if primary_provider.trim().is_empty() {
+            self.fail(&turn, "no model configured; choose a model in the console")
+                .await?;
+            return Ok(());
+        }
         if !self.providers.is_available(&primary_provider) {
             self.fail(
                 &turn,
@@ -587,13 +593,23 @@ impl AgentRuntime {
             .await?;
             return Ok(());
         }
-        // "mock-1" is the seeded default, not a user choice. When the active
-        // provider is real, use its configured model instead of sending the
-        // mock name to a remote API.
+        // "mock-1" is the legacy seeded default, not a user choice. When the
+        // active provider is real, use its configured model instead of sending
+        // the mock name to a remote API.
         let model = configured_model
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
             .filter(|value| !(value == "mock-1" && primary_provider != "mock"))
             .or_else(|| self.providers.default_model(&primary_provider))
-            .unwrap_or_else(|| "mock-1".into());
+            .filter(|value| !value.trim().is_empty());
+        let Some(model) = model else {
+            self.fail(
+                &turn,
+                &format!("no model configured for provider '{primary_provider}'"),
+            )
+            .await?;
+            return Ok(());
+        };
         let model_profile = model_profiles::get(&self.db, &primary_provider, &model).await?;
         // A model profile is the most specific context budget. A bot-level
         // budget still caps it so per-bot safeguards are not bypassed.
@@ -2324,8 +2340,12 @@ impl AgentRuntime {
         };
         let provider_name = settings
             .get("model_provider")
-            .cloned()
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
             .unwrap_or_else(|| self.config.model_provider.clone());
+        if provider_name.trim().is_empty() {
+            return Ok(());
+        }
         let mut transcript = String::new();
         if let Some(previous) = &summary {
             transcript.push_str("Previous summary:\n");
@@ -3004,6 +3024,9 @@ impl AgentRuntime {
         model: &str,
         prompt: &str,
     ) -> Result<String> {
+        if !self.providers.is_available(provider_name) {
+            anyhow::bail!("model provider '{provider_name}' is not configured");
+        }
         let provider = self.providers.get(provider_name);
         let messages = vec![
             Message::system(
@@ -3040,9 +3063,10 @@ impl AgentRuntime {
         }
         let provider_name = settings
             .get("model_provider")
-            .cloned()
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
             .unwrap_or_else(|| self.config.model_provider.clone());
-        if provider_name == "mock" {
+        if provider_name.trim().is_empty() || provider_name == "mock" {
             return Ok(());
         }
         let mut rows: Vec<(String, String)> = sqlx::query_as(

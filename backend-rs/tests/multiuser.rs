@@ -15,6 +15,7 @@ async fn setup() -> (TempDir, AppState, String, String) {
     let dir = TempDir::new().unwrap();
     let mut config = Config::build(dir.path().to_path_buf()).unwrap();
     config.turn_inline = true;
+    config.model_provider = "mock".into();
     config.pair_rate_limit = 100;
     let state = build_state(config).await.unwrap();
     let alice = users::create_user(&state.db, "Alice", Some("alice@example.com"))

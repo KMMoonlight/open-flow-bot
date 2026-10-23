@@ -43,6 +43,7 @@ async fn setup() -> (TempDir, AppState, String) {
     let dir = TempDir::new().unwrap();
     let mut config = Config::build(dir.path().to_path_buf()).unwrap();
     config.turn_inline = true;
+    config.model_provider = "mock".into();
     config.executor_url = format!("http://{}", mock_executor().await);
     let state = build_state(config).await.unwrap();
     let code = create_pairing_code(&state.db, 10).await.unwrap();

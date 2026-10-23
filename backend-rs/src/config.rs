@@ -241,7 +241,7 @@ impl Config {
             executor_url: env_or("EXECUTOR_URL", "http://127.0.0.1:8090"),
             executor_token: env_or("EXECUTOR_TOKEN", "dev-executor-token"),
             execute_code_bridge_host: env_or("EXECUTE_CODE_BRIDGE_HOST", "127.0.0.1"),
-            model_provider: env_or("MODEL_PROVIDER", "mock"),
+            model_provider: env_or("MODEL_PROVIDER", ""),
             openai_api_key,
             openai_key_pool,
             openai_base_url: openai_base_url.clone(),

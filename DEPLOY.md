@@ -49,7 +49,9 @@ BROWSER_TOKEN=<再生成一个 openssl rand -hex 32>
 AGENT_UID=<id -u>
 AGENT_GID=<id -g>
 
-MODEL_PROVIDER=mock          # 先用 mock 跑通
+# 模型可在控制台「配置 → Provider」和「模型」页设置；
+# 也可以在这里指定启动默认（不设置则不使用任何模型）
+# MODEL_PROVIDER=openai
 OPENAI_API_KEY=
 OPENAI_BASE_URL=https://api.openai.com/v1
 OPENAI_MODEL=gpt-4o-mini

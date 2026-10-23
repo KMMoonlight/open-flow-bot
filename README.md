@@ -75,8 +75,8 @@ EXECUTOR_TOKEN=<openssl rand -hex 32 的输出>
 BROWSER_TOKEN=<再生成一个 openssl rand -hex 32 的输出>
 AGENT_UID=<id -u>
 AGENT_GID=<id -g>
-OPENAI_API_KEY=...                # 可选；不填就用 mock 模型
-MODEL_PROVIDER=mock               # 先用 mock 跑通，再改 openai
+# 模型在控制台的「配置 → Provider」和「模型」页设置；
+# 也可以在这里设置 MODEL_PROVIDER=openai 并填写 OPENAI_API_KEY。
 ```
 
 生成 token：
@@ -195,7 +195,7 @@ OPENAI_MODEL=gpt-4o-mini
 docker compose up -d
 ```
 
-也支持任何 OpenAI 兼容端点（OpenRouter、vLLM、Ollama 的 `/v1` 等），改 `OPENAI_BASE_URL` 即可；或配置 `ANTHROPIC_API_KEY` / `ANTHROPIC_MODEL` 走 Anthropic Messages API（带 prompt cache 断点）；或配置 `OPENAI_RESPONSES_API_KEY` / `OPENAI_RESPONSES_MODEL` 并把 `MODEL_PROVIDER` 设为 `openai_responses`，走 `/v1/responses`（key/base/model 留空时回退到对应的 `OPENAI_*` 值）。不配置 key 时默认是 `mock`，可以用 `/shell echo hi` 验证工具链路。需要多 key 轮换时，设置 `OPENAI_API_KEYS` / `OPENAI_RESPONSES_API_KEYS` / `ANTHROPIC_API_KEYS`（逗号或换行分隔）：请求在 401/402/403/429 时会自动换下一个 key，主 key 与列表合并去重。
+也支持任何 OpenAI 兼容端点（OpenRouter、vLLM、Ollama 的 `/v1` 等），改 `OPENAI_BASE_URL` 即可；或配置 `ANTHROPIC_API_KEY` / `ANTHROPIC_MODEL` 走 Anthropic Messages API（带 prompt cache 断点）；或配置 `OPENAI_RESPONSES_API_KEY` / `OPENAI_RESPONSES_MODEL` 并把 `MODEL_PROVIDER` 设为 `openai_responses`，走 `/v1/responses`（key/base/model 留空时回退到对应的 `OPENAI_*` 值）。没有配置模型时不会自动使用 mock；需要先在控制台的模型页选择 Provider 和模型（mock 仅供本地开发/测试显式启用）。需要多 key 轮换时，设置 `OPENAI_API_KEYS` / `OPENAI_RESPONSES_API_KEYS` / `ANTHROPIC_API_KEYS`（逗号或换行分隔）：请求在 401/402/403/429 时会自动换下一个 key，主 key 与列表合并去重。
 
 Anthropic 的 prompt cache 断点默认使用 1 小时 TTL（`ANTHROPIC_CACHE_TTL=1h`，会同时发送 `extended-cache-ttl-2025-04-11` beta）；设为 `5m` 使用标准 5 分钟档，设为 `off`/其他值则不发送 `ttl` 字段。system、tools 和最后一条消息各有一个断点。
 

@@ -234,6 +234,59 @@ async fn settings_roundtrip_and_validation() {
 }
 
 #[tokio::test]
+async fn fresh_install_has_no_default_model() {
+    let dir = TempDir::new().unwrap();
+    let mut config = Config::build(dir.path().to_path_buf()).unwrap();
+    config.turn_inline = true;
+    config.model_provider = String::new();
+    let state = build_state(config).await.unwrap();
+    let token = pair(&state).await;
+    let app = routes::app(state);
+
+    let response = app
+        .clone()
+        .oneshot(request("GET", "/v1/settings", Some(&token), None))
+        .await
+        .unwrap();
+    let settings = body_json(response).await;
+    assert_eq!(settings["model_provider"], "");
+    assert_eq!(settings["model"], "");
+
+    let response = app
+        .clone()
+        .oneshot(request(
+            "POST",
+            "/v1/conversations",
+            Some(&token),
+            Some(serde_json::json!({})),
+        ))
+        .await
+        .unwrap();
+    let conversation_id = body_json(response).await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let response = app
+        .oneshot(request(
+            "POST",
+            &format!("/v1/conversations/{conversation_id}/turns"),
+            Some(&token),
+            Some(serde_json::json!({"text": "hello", "client_msg_id": "no-model-1"})),
+        ))
+        .await
+        .unwrap();
+    let turn = body_json(response).await;
+    assert_eq!(turn["status"], "failed");
+    assert!(
+        turn["error"]
+            .as_str()
+            .unwrap()
+            .contains("no model configured")
+    );
+}
+
+#[tokio::test]
 async fn deny_commands_blocks_matching_shell_calls() {
     let (_dir, state) = test_state().await;
     let token = pair(&state).await;
@@ -873,6 +926,7 @@ async fn cancel_stops_a_streaming_turn() {
     let dir = TempDir::new().unwrap();
     let mut config = Config::build(dir.path().to_path_buf()).unwrap();
     config.turn_inline = false;
+    config.model_provider = "mock".into();
     let state = build_state(config).await.unwrap();
     let token = pair(&state).await;
     let app = routes::app(state.clone());

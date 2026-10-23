@@ -380,6 +380,7 @@ async fn shell_turn_runs_through_registry() {
     let mut config = Config::build(dir.path().to_path_buf()).unwrap();
     config.executor_url = format!("http://{addr}");
     config.turn_inline = true;
+    config.model_provider = "mock".into();
     let state = personal_agent_backend::state::build_state(config)
         .await
         .unwrap();

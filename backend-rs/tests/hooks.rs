@@ -110,6 +110,7 @@ async fn setup() -> Setup {
     let data = TempDir::new().unwrap();
     let mut config = Config::build(data.path().to_path_buf()).unwrap();
     config.turn_inline = true;
+    config.model_provider = "mock".into();
     config.executor_url = format!("http://{addr}");
     config.executor_token = "exec-token".into();
     config.allow_private_urls = true;

@@ -116,7 +116,7 @@ export function BotsPage() {
       name: form.name.trim(),
       description: form.description.trim(),
       // PATCH treats null/absent as "leave unchanged"; an empty string clears
-      // the override and falls back to the global default model.
+      // the override and falls back to the global model.
       model: editing ? model : model || null,
       system_prompt: form.system_prompt,
     };
@@ -262,7 +262,7 @@ export function BotsPage() {
                       </div>
                     </td>
                     <td className="hidden md:table-cell">
-                      <span className="code">{bot.model || "默认模型"}</span>
+                      <span className="code">{bot.model || "跟随全局"}</span>
                     </td>
                     <td className="hidden whitespace-nowrap text-[11px] text-ink-faint lg:table-cell">
                       {formatDate(bot.updated_at)}

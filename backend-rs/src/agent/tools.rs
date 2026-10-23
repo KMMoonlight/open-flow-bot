@@ -2280,13 +2280,19 @@ impl ToolRegistry {
         .await
         {
             if let Ok(Value::Object(settings)) = serde_json::from_str::<Value>(&raw) {
-                if let Some(value) = settings.get("model_provider").and_then(Value::as_str) {
+                if let Some(value) = settings
+                    .get("model_provider")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                {
                     provider = value.to_string();
                 }
                 model = settings
                     .get("model")
                     .and_then(Value::as_str)
-                    .filter(|value| *value != "mock-1")
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty() && *value != "mock-1")
                     .map(str::to_string);
             }
         }
@@ -2296,19 +2302,27 @@ impl ToolRegistry {
             if model.is_none() {
                 model = settings
                     .get("model")
-                    .filter(|value| value.as_str() != "mock-1")
-                    .cloned();
+                    .map(|value| value.trim())
+                    .filter(|value| !value.is_empty() && *value != "mock-1")
+                    .map(str::to_string);
             }
-            if let Some(value) = settings.get("model_provider") {
+            if let Some(value) = settings
+                .get("model_provider")
+                .map(|value| value.trim())
+                .filter(|value| !value.is_empty())
+            {
                 if provider == self.context.config.model_provider {
-                    provider = value.clone();
+                    provider = value.to_string();
                 }
             }
         }
         let providers = self.provider_router();
         let model = model
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty() && value != "mock-1")
             .or_else(|| providers.default_model(&provider))
-            .unwrap_or_else(|| "mock-1".into());
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_default();
         (provider, model)
     }
 
@@ -2323,7 +2337,8 @@ impl ToolRegistry {
                 .vision_model
                 .clone()
                 .or_else(|| self.provider_router().default_model(&provider))
-                .unwrap_or_else(|| "mock-1".into());
+                .filter(|value| !value.trim().is_empty())
+                .unwrap_or_default();
         } else if let Some(vision_model) = self.context.config.vision_model.as_deref() {
             model = vision_model.to_string();
         }

@@ -91,6 +91,7 @@ async fn setup_with_executor(executor: SocketAddr) -> (TempDir, AppState, String
     let mut config = Config::build(dir.path().to_path_buf()).unwrap();
     config.executor_url = format!("http://{executor}");
     config.turn_inline = true;
+    config.model_provider = "mock".into();
     let state = build_state(config).await.unwrap();
     let code = create_pairing_code(&state.db, 10).await.unwrap();
     let app = routes::app(state.clone());

@@ -563,8 +563,20 @@ async fn direct_route(
         .await
         .unwrap_or_default();
     let provider = provider_override
-        .or_else(|| user_settings.get("model_provider").cloned())
-        .unwrap_or_else(|| state.config.model_provider.clone());
+        .or_else(|| {
+            user_settings
+                .get("model_provider")
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+        })
+        .unwrap_or_else(|| state.config.model_provider.clone())
+        .trim()
+        .to_string();
+    if provider.is_empty() {
+        return Err(OpenAiError::invalid(
+            "no model configured; choose a model in the console",
+        ));
+    }
     if !state.runtime.providers.is_available(&provider) {
         return Err(OpenAiError::invalid(format!(
             "provider '{provider}' is not configured"
@@ -575,11 +587,14 @@ async fn direct_route(
         .or_else(|| {
             user_settings
                 .get("model")
-                .filter(|model| !model.trim().is_empty() && model.as_str() != "mock-1")
-                .cloned()
+                .map(|model| model.trim().to_string())
+                .filter(|model| !model.is_empty() && model != "mock-1")
         })
         .or_else(|| state.runtime.providers.default_model(&provider))
-        .ok_or_else(|| OpenAiError::invalid("no model is available for this provider"))?;
+        .filter(|model| !model.trim().is_empty())
+        .ok_or_else(|| {
+            OpenAiError::invalid("no model configured; choose a model in the console")
+        })?;
     Ok((provider, model))
 }
 
@@ -1451,8 +1466,16 @@ fn replay_stream(turn: &TurnRow, model: &str, content: &str, reasoning: Option<&
         .into_response()
 }
 
-pub async fn models(State(state): State<AppState>, _device: Device) -> Json<Value> {
+pub async fn models(State(state): State<AppState>, device: Device) -> Json<Value> {
     let created = chrono::Utc::now().timestamp();
+    let settings = settings::raw_user_settings(&state.db, &device.user_id)
+        .await
+        .unwrap_or_default();
+    let configured_provider = settings
+        .get("model_provider")
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| state.config.model_provider.clone());
     let mut data = vec![json!({
         "id": "wency",
         "object": "model",
@@ -1460,6 +1483,9 @@ pub async fn models(State(state): State<AppState>, _device: Device) -> Json<Valu
         "owned_by": "wency",
     })];
     for name in state.runtime.providers.names() {
+        if name == "mock" && configured_provider != "mock" {
+            continue;
+        }
         data.push(json!({
             "id": name,
             "object": "model",
