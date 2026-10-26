@@ -7,6 +7,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use chrono::{Duration, Utc};
 use futures_util::StreamExt;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::{FromRow, SqlitePool};
@@ -79,6 +80,47 @@ pub struct TurnRow {
     pub output_tokens: i64,
     pub total_tokens: i64,
     pub cost_usd: f64,
+}
+
+/// The calls and per-call decisions persisted while a turn waits for
+/// approval. `auto` contains calls that were already cleared to run without a
+/// human decision; `blocked` contains pre-tool hook denials whose error result
+/// must be replayed instead of executing the call. Older turns stored a bare
+/// call array, which is treated as fail-closed: a call with no approval row is
+/// never executed.
+#[derive(Default)]
+struct PendingState {
+    calls: Vec<ToolCall>,
+    auto: std::collections::HashSet<String>,
+    blocked: HashMap<String, String>,
+}
+
+#[derive(Deserialize)]
+struct EncodedPendingState {
+    calls: Vec<ToolCall>,
+    #[serde(default)]
+    auto: Vec<String>,
+    #[serde(default)]
+    blocked: HashMap<String, String>,
+}
+
+fn parse_pending_state(raw: Option<&str>) -> Result<PendingState, String> {
+    let Some(raw) = raw else {
+        return Ok(PendingState::default());
+    };
+    if let Ok(calls) = serde_json::from_str::<Vec<ToolCall>>(raw) {
+        return Ok(PendingState {
+            calls,
+            ..PendingState::default()
+        });
+    }
+    let encoded: EncodedPendingState =
+        serde_json::from_str(raw).map_err(|error| format!("invalid pending state: {error}"))?;
+    Ok(PendingState {
+        calls: encoded.calls,
+        auto: encoded.auto.into_iter().collect(),
+        blocked: encoded.blocked,
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -365,19 +407,29 @@ impl AgentRuntime {
         if approvals.iter().any(|row| row.status == "pending") {
             return Ok(());
         }
-        let pending: Vec<ToolCall> = turn
-            .pending_calls_json
-            .as_deref()
-            .and_then(|raw| serde_json::from_str(raw).ok())
-            .unwrap_or_default();
+        let pending_state = match parse_pending_state(turn.pending_calls_json.as_deref()) {
+            Ok(state) => state,
+            Err(error) => {
+                self.fail(&turn, &error).await?;
+                return Ok(());
+            }
+        };
+        let pending = pending_state.calls;
+        let auto = pending_state.auto;
+        let blocked = pending_state.blocked;
 
-        sqlx::query(
-            "UPDATE turns SET status = 'running', pending_calls_json = NULL, started_at = COALESCE(started_at, ?) WHERE id = ?",
+        // Only one resume may claim the turn. Without the status predicate two
+        // concurrent approval decisions can both execute the pending calls.
+        let claim = sqlx::query(
+            "UPDATE turns SET status = 'running', pending_calls_json = NULL, started_at = COALESCE(started_at, ?) WHERE id = ? AND status = 'waiting_approval'",
         )
         .bind(now_iso())
         .bind(turn_id)
         .execute(&self.db)
         .await?;
+        if claim.rows_affected() == 0 {
+            return Ok(());
+        }
         turn.status = "running".into();
         turn.pending_calls_json = None;
         self.emit(
@@ -388,31 +440,43 @@ impl AgentRuntime {
         .await?;
 
         // Approved calls resume concurrently like fresh tool calls, while
-        // denials and ask_user answers stay serialized. Results are written
-        // back in call order.
-        let approved: Vec<(usize, ToolCall)> = pending
+        // denials and ask_user answers stay serialized. A call with no
+        // approval row is only allowed when it was explicitly marked as
+        // auto-cleared; otherwise fail closed. Hook-blocked calls are replayed
+        // with their block reason so they produce a tool error without running.
+        let mut plan: Vec<(usize, ToolCall, Option<String>, bool)> =
+            Vec::with_capacity(pending.len());
+        for (index, call) in pending.iter().enumerate() {
+            let approval = approvals.iter().find(|row| row.tool_call_id == call.id);
+            let blocked_reason = blocked.get(&call.id).cloned();
+            let approved = if blocked_reason.is_some() {
+                true
+            } else if let Some(row) = approval {
+                row.status == "allowed"
+            } else {
+                auto.contains(&call.id)
+            };
+            let approved = approved && (call.name != "ask_user" || blocked_reason.is_some());
+            plan.push((index, call.clone(), blocked_reason, approved));
+        }
+        let approved: Vec<(usize, ToolCall, Option<String>)> = plan
             .iter()
-            .enumerate()
-            .filter(|(_, call)| {
-                let approval = approvals.iter().find(|row| row.tool_call_id == call.id);
-                let denied = approval
-                    .map(|row| ["denied", "expired", "cancelled"].contains(&row.status.as_str()))
-                    .unwrap_or(false);
-                !denied && call.name != "ask_user"
-            })
-            .map(|(index, call)| (index, call.clone()))
+            .filter(|(_, _, _, run)| *run)
+            .map(|(index, call, blocked, _)| (*index, call.clone(), blocked.clone()))
             .collect();
         let turn_ref = &turn;
         let executions: Vec<(usize, ToolExecution)> =
-            futures_util::stream::iter(approved.into_iter().map(|(index, call)| async move {
-                (index, self.perform_call(turn_ref, &call, None).await)
-            }))
+            futures_util::stream::iter(approved.into_iter().map(
+                |(index, call, blocked)| async move {
+                    (index, self.perform_call(turn_ref, &call, blocked).await)
+                },
+            ))
             .buffer_unordered(4)
             .collect()
             .await;
         let mut executions: HashMap<usize, ToolExecution> = executions.into_iter().collect();
 
-        for (index, call) in pending.into_iter().enumerate() {
+        for (index, call, _, _) in plan {
             if let Some(execution) = executions.remove(&index) {
                 self.finish_call(&turn, execution).await?;
                 continue;
@@ -424,31 +488,48 @@ impl AgentRuntime {
                     .and_then(|row| row.answer.as_deref())
                     .map(str::trim)
                     .filter(|value| !value.is_empty());
-                if status == "allowed" && answer.is_none() {
-                    self.record_denial(&turn, &call, "no answer").await?;
+                if status == "allowed" {
+                    if answer.is_none() {
+                        self.record_denial(&turn, &call, "no answer").await?;
+                        continue;
+                    }
+                    let result = clarification::answer_result(answer, status).to_string();
+                    let execution = ToolExecution {
+                        call: call.clone(),
+                        result,
+                        duration_ms: 0,
+                        is_error: false,
+                    };
+                    self.finish_call(&turn, execution).await?;
                     continue;
                 }
-                if status == "denied" {
-                    self.record_denial(&turn, &call, status).await?;
+                if matches!(status, "skipped" | "expired" | "cancelled") {
+                    // A skip is a valid answer shape: the model needs to see
+                    // that the user declined instead of being told the call
+                    // failed approval.
+                    let result = clarification::answer_result(answer, status).to_string();
+                    let execution = ToolExecution {
+                        call: call.clone(),
+                        result,
+                        duration_ms: 0,
+                        is_error: false,
+                    };
+                    self.finish_call(&turn, execution).await?;
                     continue;
                 }
-                let result = clarification::answer_result(answer, status).to_string();
-                let execution = ToolExecution {
-                    call: call.clone(),
-                    result,
-                    duration_ms: 0,
-                    is_error: false,
-                };
-                self.finish_call(&turn, execution).await?;
-                continue;
-            }
-            if approval
-                .map(|row| ["denied", "expired", "cancelled"].contains(&row.status.as_str()))
-                .unwrap_or(false)
-            {
-                let status = approval.map(|row| row.status.as_str()).unwrap_or("denied");
                 self.record_denial(&turn, &call, status).await?;
                 continue;
+            }
+            if let Some(status) = approval.map(|row| row.status.as_str()) {
+                if ["denied", "expired", "cancelled"].contains(&status) {
+                    self.record_denial(&turn, &call, status).await?;
+                } else if status != "allowed" {
+                    self.record_denial(&turn, &call, "approval state is incomplete")
+                        .await?;
+                }
+            } else if !auto.contains(&call.id) {
+                self.record_denial(&turn, &call, "approval state is missing")
+                    .await?;
             }
         }
         let start = otel::now_ns();
@@ -563,8 +644,9 @@ impl AgentRuntime {
         if daily_token_budget > 0 {
             let day_start = format!("{}T00:00:00.000Z", Utc::now().format("%Y-%m-%d"));
             let used_today: i64 = sqlx::query_scalar(
-                "SELECT COALESCE(SUM(total_tokens), 0) FROM turns WHERE created_at >= ?",
+                "SELECT COALESCE(SUM(total_tokens), 0) FROM turns WHERE user_id = ? AND created_at >= ?",
             )
+            .bind(&turn.user_id)
             .bind(day_start)
             .fetch_one(&self.db)
             .await?;
@@ -1348,7 +1430,8 @@ impl AgentRuntime {
                         continue;
                     }
                 } else {
-                    self.suspend(&turn, &calls, &decisions).await?;
+                    self.suspend(&turn, &calls, &decisions, &hook_blocked)
+                        .await?;
                     return Ok(());
                 }
             }
@@ -1401,8 +1484,29 @@ impl AgentRuntime {
         turn: &TurnRow,
         calls: &[ToolCall],
         decisions: &[(bool, Option<String>)],
+        hook_blocked: &HashMap<String, String>,
     ) -> Result<()> {
-        let pending = serde_json::to_string(calls)?;
+        let auto: Vec<String> = calls
+            .iter()
+            .zip(decisions.iter())
+            .filter(|(call, (required, _))| {
+                !*required && call.name != "ask_user" && !hook_blocked.contains_key(&call.id)
+            })
+            .map(|(call, _)| call.id.clone())
+            .collect();
+        let blocked: HashMap<String, String> = calls
+            .iter()
+            .filter_map(|call| {
+                hook_blocked
+                    .get(&call.id)
+                    .map(|reason| (call.id.clone(), reason.clone()))
+            })
+            .collect();
+        let pending = serde_json::to_string(&json!({
+            "calls": calls,
+            "auto": auto,
+            "blocked": blocked,
+        }))?;
         sqlx::query(
             "UPDATE turns SET status = 'waiting_approval', pending_calls_json = ? WHERE id = ?",
         )
@@ -3692,6 +3796,38 @@ mod tests {
             reasoning,
             vec![json!({"type": "reasoning", "text": "The sky is blue."})]
         );
+    }
+
+    #[test]
+    fn legacy_pending_calls_are_fail_closed() {
+        let raw = json!([{
+            "id": "call_1",
+            "name": "shell",
+            "arguments": {"command": "echo hi"},
+            "raw_arguments": "{\"command\":\"echo hi\"}"
+        }])
+        .to_string();
+        let parsed = parse_pending_state(Some(&raw)).unwrap();
+        assert_eq!(parsed.calls.len(), 1);
+        assert!(parsed.auto.is_empty());
+        assert!(parsed.blocked.is_empty());
+    }
+
+    #[test]
+    fn pending_meta_preserves_auto_and_blocked_calls() {
+        let raw = json!({
+            "calls": [
+                {"id": "auto", "name": "shell", "arguments": {}, "raw_arguments": "{}"},
+                {"id": "blocked", "name": "shell", "arguments": {}, "raw_arguments": "{}"}
+            ],
+            "auto": ["auto"],
+            "blocked": {"blocked": "hook denied"}
+        })
+        .to_string();
+        let parsed = parse_pending_state(Some(&raw)).unwrap();
+        assert_eq!(parsed.calls.len(), 2);
+        assert!(parsed.auto.contains("auto"));
+        assert_eq!(parsed.blocked["blocked"], "hook denied");
     }
 
     #[test]

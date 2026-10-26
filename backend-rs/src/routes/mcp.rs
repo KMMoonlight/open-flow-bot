@@ -5,7 +5,7 @@ use axum::extract::{Path, State};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::auth::Device;
+use crate::auth::{Device, user_is_admin};
 use crate::db::now_iso;
 use crate::error::{ApiError, ApiResult};
 use crate::services::audit;
@@ -137,6 +137,11 @@ pub async fn create(
         }
         ("http", Some(parsed.to_string()))
     };
+    if transport == "stdio" && !user_is_admin(&state, &device.user_id).await? {
+        return Err(ApiError::Forbidden(
+            "only administrators can create stdio MCP servers".into(),
+        ));
+    }
     let id = uuid::Uuid::new_v4().simple().to_string();
     let created = now_iso();
     let auth_type = clean_auth_type(body.auth_type.as_deref())?;
@@ -229,6 +234,11 @@ pub async fn update(
         }
         ("http", Some(parsed.to_string()))
     };
+    if transport == "stdio" && !user_is_admin(&state, &device.user_id).await? {
+        return Err(ApiError::Forbidden(
+            "only administrators can modify stdio MCP servers".into(),
+        ));
+    }
     let args = body
         .args
         .unwrap_or_else(|| serde_json::from_str::<Vec<String>>(&row.args_json).unwrap_or_default());
@@ -345,11 +355,22 @@ pub async fn delete(
 }
 
 pub async fn refresh(State(state): State<AppState>, device: Device) -> ApiResult<Json<Value>> {
+    let has_stdio: Option<i64> = sqlx::query_scalar(
+        "SELECT 1 FROM mcp_servers WHERE user_id = ? AND enabled = 1 AND transport = 'stdio' LIMIT 1",
+    )
+    .bind(&device.user_id)
+    .fetch_optional(&state.db)
+    .await?;
+    if has_stdio.is_some() && !user_is_admin(&state, &device.user_id).await? {
+        return Err(ApiError::Forbidden(
+            "only administrators can start stdio MCP servers".into(),
+        ));
+    }
     let tools = state
         .mcp
         .refresh(&device.user_id)
         .await
-        .map_err(|error| ApiError::Internal(error))?;
+        .map_err(ApiError::Internal)?;
     Ok(Json(json!({"tools": tools})))
 }
 
@@ -377,6 +398,29 @@ pub async fn call(
     device: Device,
     Json(body): Json<McpCall>,
 ) -> ApiResult<Json<Value>> {
+    // Direct calls bypass the agent's approval loop. A stdio server executes a
+    // command in the API container, so only an administrator may invoke one
+    // through this shortcut.
+    let server_id = state
+        .mcp
+        .tools(&device.user_id)
+        .await
+        .into_iter()
+        .find(|tool| tool.exposed_name == body.name)
+        .map(|tool| tool.server_id);
+    if let Some(server_id) = server_id {
+        let transport: Option<String> =
+            sqlx::query_scalar("SELECT transport FROM mcp_servers WHERE id = ? AND user_id = ?")
+                .bind(&server_id)
+                .bind(&device.user_id)
+                .fetch_optional(&state.db)
+                .await?;
+        if transport.as_deref() == Some("stdio") && !user_is_admin(&state, &device.user_id).await? {
+            return Err(ApiError::Forbidden(
+                "only administrators can call stdio MCP tools directly".into(),
+            ));
+        }
+    }
     let result = state
         .mcp
         .call(&device.user_id, &body.name, &body.arguments)

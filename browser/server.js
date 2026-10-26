@@ -96,7 +96,224 @@ const sessions = new Map();
 const dnsCache = new Map();
 const DNS_CACHE_MS = 60_000;
 
+let egressProxy = null;
+let egressProxyPort = 0;
+
+async function resolvePublic(hostname, port) {
+  const host = String(hostname || '')
+    .replace(/^\[|\]$/g, '')
+    .toLowerCase()
+    .replace(/\.$/, '');
+  if (
+    !host ||
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host === 'metadata.google.internal'
+  ) {
+    throw new Error('private, loopback and link-local hosts are blocked');
+  }
+  if (net.isIP(host)) {
+    if (isPrivateIp(host)) {
+      throw new Error('private, loopback and link-local hosts are blocked');
+    }
+    return [{ address: host, family: net.isIP(host) }];
+  }
+  let records;
+  try {
+    records = await dns.lookup(host, { all: true, verbatim: true });
+  } catch {
+    throw new Error('hostname could not be resolved');
+  }
+  if (!records.length || records.some((record) => isPrivateIp(record.address))) {
+    throw new Error('private, loopback and link-local hosts are blocked');
+  }
+  return records;
+}
+
+function connectAny(records, port) {
+  return new Promise((resolve, reject) => {
+    let index = 0;
+    const attempt = () => {
+      const record = records[index++];
+      if (!record) {
+        reject(new Error('connection failed'));
+        return;
+      }
+      const socket = net.connect({ host: record.address, port });
+      socket.setTimeout(15_000, () => socket.destroy(new Error('connect timeout')));
+      const fail = (error) => {
+        socket.destroy();
+        if (index < records.length) {
+          attempt();
+        } else {
+          reject(error);
+        }
+      };
+      socket.once('error', fail);
+      socket.once('connect', () => {
+        socket.removeListener('error', fail);
+        socket.setTimeout(0);
+        // Keep an error listener installed until the caller attaches its own;
+        // an unhandled 'error' event would terminate the sidecar.
+        socket.on('error', () => {});
+        resolve(socket);
+      });
+    };
+    attempt();
+  });
+}
+
+function parseAuthority(value, fallbackPort) {
+  const raw = String(value || '');
+  if (raw.startsWith('[')) {
+    const end = raw.indexOf(']');
+    if (end < 0) throw new Error('invalid authority');
+    const host = raw.slice(1, end);
+    const rest = raw.slice(end + 1);
+    const port = rest.startsWith(':') ? Number(rest.slice(1)) : fallbackPort;
+    return { host, port };
+  }
+  const index = raw.lastIndexOf(':');
+  if (index > -1 && /^\d+$/.test(raw.slice(index + 1))) {
+    return { host: raw.slice(0, index), port: Number(raw.slice(index + 1)) };
+  }
+  return { host: raw, port: fallbackPort };
+}
+
+async function handleConnect(req, clientSocket, head) {
+  let target;
+  try {
+    const { host, port } = parseAuthority(req.url, 443);
+    if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new Error('invalid port');
+    const records = await resolvePublic(host, port);
+    target = await connectAny(records, port);
+  } catch (error) {
+    clientSocket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
+    return;
+  }
+  clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+  if (head && head.length) target.write(head);
+  target.pipe(clientSocket);
+  clientSocket.pipe(target);
+  target.on('error', () => clientSocket.destroy());
+  clientSocket.on('error', () => target.destroy());
+}
+
+async function handlePlainProxy(req, res) {
+  let parsed;
+  try {
+    parsed = new URL(req.url);
+    if (parsed.protocol !== 'http:') throw new Error('unsupported scheme');
+  } catch {
+    res.writeHead(400, { connection: 'close' });
+    res.end();
+    return;
+  }
+  let records;
+  try {
+    const port = Number(parsed.port || 80);
+    records = await resolvePublic(parsed.hostname, port);
+    const headers = { ...req.headers, host: parsed.host };
+    delete headers['proxy-connection'];
+    delete headers['proxy-authorization'];
+    const upstream = http.request(
+      {
+        host: parsed.hostname,
+        port,
+        method: req.method,
+        path: `${parsed.pathname}${parsed.search}`,
+        headers,
+        // Resolve once here and force the socket onto a checked address.
+        lookup: (hostname, options, callback) => {
+          if (options && options.all) {
+            callback(
+              null,
+              records.map((record) => ({ address: record.address, family: record.family })),
+            );
+            return;
+          }
+          const chosen = records[0];
+          callback(null, chosen.address, chosen.family);
+        },
+      },
+      (upstreamRes) => {
+        res.writeHead(upstreamRes.statusCode || 502, upstreamRes.headers);
+        upstreamRes.pipe(res);
+      },
+    );
+    upstream.on('error', () => {
+      if (!res.headersSent) res.writeHead(502, { connection: 'close' });
+      res.end();
+    });
+    req.pipe(upstream);
+  } catch {
+    res.writeHead(403, { connection: 'close' });
+    res.end();
+  }
+}
+
+async function handleUpgrade(req, socket, head) {
+  let parsed;
+  let target;
+  try {
+    const raw = /^https?:\/\//i.test(req.url)
+      ? req.url
+      : `http://${req.headers.host || ''}${req.url}`;
+    parsed = new URL(raw);
+    if (parsed.protocol !== 'http:') {
+      throw new Error('unsupported scheme');
+    }
+    const port = Number(parsed.port || 80);
+    const records = await resolvePublic(parsed.hostname, port);
+    target = await connectAny(records, port);
+  } catch {
+    socket.destroy();
+    return;
+  }
+  const headers = Object.entries(req.headers)
+    .filter(
+      ([name]) =>
+        name.toLowerCase() !== 'proxy-connection' &&
+        name.toLowerCase() !== 'proxy-authorization',
+    )
+    .map(([name, value]) => `${name}: ${Array.isArray(value) ? value.join(', ') : value}`)
+    .join('\r\n');
+  target.write(
+    `${req.method} ${parsed.pathname}${parsed.search} HTTP/1.1\r\n${headers}\r\n\r\n`,
+  );
+  if (head && head.length) target.write(head);
+  target.pipe(socket);
+  socket.pipe(target);
+  target.on('error', () => socket.destroy());
+  socket.on('error', () => target.destroy());
+}
+
+function ensureEgressProxy() {
+  if (egressProxy) return Promise.resolve(egressProxyPort);
+  return new Promise((resolve, reject) => {
+    const proxy = http.createServer((req, res) => {
+      handlePlainProxy(req, res).catch(() => {
+        if (!res.headersSent) res.writeHead(502, { connection: 'close' });
+        res.end();
+      });
+    });
+    proxy.on('connect', (req, socket, head) => {
+      handleConnect(req, socket, head).catch(() => socket.destroy());
+    });
+    proxy.on('upgrade', (req, socket, head) => {
+      handleUpgrade(req, socket, head).catch(() => socket.destroy());
+    });
+    proxy.on('error', reject);
+    proxy.listen(0, '127.0.0.1', () => {
+      egressProxy = proxy;
+      egressProxyPort = proxy.address().port;
+      resolve(egressProxyPort);
+    });
+  });
+}
+
 async function launchLocal() {
+  const proxyPort = await ensureEgressProxy();
   return chromium.launch({
     headless: true,
     args: [
@@ -108,6 +325,13 @@ async function launchLocal() {
       '--disable-default-apps',
       '--disable-sync',
       '--no-first-run',
+      // Route every request through the validating proxy above. Chromium then
+      // connects to the exact address that was checked, so a second DNS answer
+      // cannot redirect the browser to a private address.
+      `--proxy-server=http://127.0.0.1:${proxyPort}`,
+      '--proxy-bypass-list=<-loopback>',
+      '--disable-quic',
+      '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
     ],
   });
 }
@@ -162,6 +386,9 @@ async function connectBrowserbase() {
 async function getBrowser() {
   if (browser && browser.isConnected()) return browser;
   remoteSessionId = null;
+  // Only the local browser runs inside this container and can be pinned to
+  // the validating egress proxy. cdp/browserbase sessions run on infrastructure
+  // outside this process; their egress policy belongs to that provider.
   if (BROWSER_PROVIDER === 'browserbase') {
     browser = await connectBrowserbase();
   } else if (BROWSER_PROVIDER === 'cdp') {
@@ -1091,6 +1318,7 @@ async function releaseBrowserbaseSession() {
 
 async function shutdown() {
   server.close();
+  if (egressProxy) egressProxy.close();
   await Promise.all([...sessions.keys()].map((id) => closeSession(id)));
   if (browser) await browser.close().catch(() => {});
   await releaseBrowserbaseSession();

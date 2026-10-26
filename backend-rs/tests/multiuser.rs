@@ -24,6 +24,9 @@ async fn setup() -> (TempDir, AppState, String, String) {
     let bob = users::create_user(&state.db, "Bob", Some("bob@example.com"))
         .await
         .unwrap();
+    users::set_role(&state.db, &alice.id, "admin")
+        .await
+        .unwrap();
     let alice_token = pair(&state, &alice.id, "alice-device").await;
     let bob_token = pair(&state, &bob.id, "bob-device").await;
     (dir, state, alice_token, bob_token)
@@ -242,4 +245,51 @@ async fn settings_are_per_user() {
     let (_, bob_settings) = call(&state, &bob, "GET", "/v1/settings", None).await;
     assert_eq!(alice_settings["max_steps"], 7);
     assert_eq!(bob_settings["max_steps"], 20);
+}
+
+#[tokio::test]
+async fn instance_configuration_requires_an_admin() {
+    let (_dir, state, alice, bob) = setup().await;
+
+    let (_, me) = call(&state, &alice, "GET", "/v1/me", None).await;
+    assert_eq!(me["user"]["role"], "admin");
+    let (_, me) = call(&state, &bob, "GET", "/v1/me", None).await;
+    assert_eq!(me["user"]["role"], "user");
+
+    let (status, _) = call(&state, &bob, "GET", "/v1/config", None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = call(
+        &state,
+        &bob,
+        "PUT",
+        "/v1/config",
+        Some(json!({"values": {}})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = call(&state, &bob, "GET", "/v1/providers", None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = call(
+        &state,
+        &bob,
+        "PUT",
+        "/v1/model-profiles",
+        Some(json!({"provider": "mock", "model": "mock-1"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = call(
+        &state,
+        &bob,
+        "POST",
+        "/v1/providers",
+        Some(json!({"name": "evil", "kind": "custom", "model": "x", "base_url": "https://example.com"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let (status, _) = call(&state, &alice, "GET", "/v1/config", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = call(&state, &alice, "GET", "/v1/providers", None).await;
+    assert_eq!(status, StatusCode::OK);
 }

@@ -82,3 +82,36 @@ impl FromRequestParts<AppState> for Device {
         authenticate_token(state, &token).await
     }
 }
+
+/// A paired device whose user is an instance administrator.
+///
+/// Configuration overrides, provider credentials and other process-wide
+/// settings are not tenant data. Keeping them behind this extractor prevents
+/// any ordinary user token from rewriting the provider route or exfiltrating
+/// an operator's stored API key by changing its base URL.
+pub struct Admin(pub Device);
+
+pub async fn user_is_admin(state: &AppState, user_id: &str) -> Result<bool, ApiError> {
+    let role: Option<String> = sqlx::query_scalar("SELECT role FROM users WHERE id = ?")
+        .bind(user_id)
+        .fetch_optional(&state.db)
+        .await?;
+    Ok(role.as_deref() == Some("admin"))
+}
+
+impl FromRequestParts<AppState> for Admin {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let device = Device::from_request_parts(parts, state).await?;
+        if !user_is_admin(state, &device.user_id).await? {
+            return Err(ApiError::Forbidden(
+                "admin role required for instance configuration".into(),
+            ));
+        }
+        Ok(Admin(device))
+    }
+}

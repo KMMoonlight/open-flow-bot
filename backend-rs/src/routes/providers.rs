@@ -3,7 +3,7 @@ use axum::extract::{Path, State};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::auth::Device;
+use crate::auth::Admin;
 use crate::error::{ApiError, ApiResult};
 use crate::services::audit;
 use crate::services::provider_connections::{self, Input};
@@ -71,7 +71,7 @@ fn input(
     }
 }
 
-pub async fn list(State(state): State<AppState>, _device: Device) -> ApiResult<Json<Value>> {
+pub async fn list(State(state): State<AppState>, _admin: Admin) -> ApiResult<Json<Value>> {
     let connections = provider_connections::views(&state.db, &state.secrets)
         .await
         .map_err(ApiError::Internal)?;
@@ -84,7 +84,7 @@ pub async fn list(State(state): State<AppState>, _device: Device) -> ApiResult<J
 
 pub async fn create(
     State(state): State<AppState>,
-    device: Device,
+    admin: Admin,
     Json(body): Json<CreateRequest>,
 ) -> ApiResult<Json<Value>> {
     let _guard = state.config_save_lock.lock().await;
@@ -114,7 +114,7 @@ pub async fn create(
     let configured = is_configured(&state, &row.name).await?;
     let _ = audit::record(
         &state.db,
-        Some(&device.id),
+        Some(&admin.0.id),
         "provider.created",
         Some(&row.name),
         json!({"name": row.name, "kind": row.kind, "enabled": row.enabled != 0}),
@@ -129,7 +129,7 @@ pub async fn create(
 pub async fn update(
     State(state): State<AppState>,
     Path(name): Path<String>,
-    device: Device,
+    admin: Admin,
     Json(body): Json<UpdateRequest>,
 ) -> ApiResult<Json<Value>> {
     let _guard = state.config_save_lock.lock().await;
@@ -164,7 +164,7 @@ pub async fn update(
     let configured = is_configured(&state, &row.name).await?;
     let _ = audit::record(
         &state.db,
-        Some(&device.id),
+        Some(&admin.0.id),
         "provider.updated",
         Some(&row.name),
         json!({"name": row.name, "kind": row.kind, "enabled": row.enabled != 0}),
@@ -179,7 +179,7 @@ pub async fn update(
 pub async fn delete(
     State(state): State<AppState>,
     Path(name): Path<String>,
-    device: Device,
+    admin: Admin,
 ) -> ApiResult<Json<Value>> {
     let _guard = state.config_save_lock.lock().await;
     let row = provider_connections::delete(&state.db, &state.secrets, &name)
@@ -194,7 +194,7 @@ pub async fn delete(
     state.runtime.providers.unregister(&row.name);
     let _ = audit::record(
         &state.db,
-        Some(&device.id),
+        Some(&admin.0.id),
         "provider.deleted",
         Some(&row.name),
         json!({"name": row.name, "kind": row.kind}),

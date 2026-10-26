@@ -68,12 +68,12 @@ pub async fn pair(
 }
 
 pub async fn me(State(state): State<AppState>, device: Device) -> ApiResult<Json<Value>> {
-    let user: Option<(String, String, Option<String>)> =
-        sqlx::query_as("SELECT id, name, email FROM users WHERE id = ?")
+    let user: Option<(String, String, Option<String>, String)> =
+        sqlx::query_as("SELECT id, name, email, role FROM users WHERE id = ?")
             .bind(&device.user_id)
             .fetch_optional(&state.db)
             .await?;
-    let Some((user_id, user_name, email)) = user else {
+    let Some((user_id, user_name, email, role)) = user else {
         return Err(ApiError::Unauthorized("user is disabled or missing".into()));
     };
     Ok(Json(json!({
@@ -82,6 +82,7 @@ pub async fn me(State(state): State<AppState>, device: Device) -> ApiResult<Json
             "id": user_id,
             "name": user_name,
             "email": email,
+            "role": role,
         },
         "name": device.name,
         "platform": device.platform,

@@ -18,6 +18,18 @@ pub struct RequestOptions {
     pub max_output_tokens: Option<u32>,
 }
 
+/// HTTP client for streamed provider responses.
+///
+/// A whole-request timeout would abort a long answer while its body is still
+/// arriving. Bound connection setup separately and use the same duration as an
+/// idle read timeout, so slow but progressing streams can finish.
+pub(crate) fn streaming_client(timeout: Duration) -> Result<reqwest::Client, reqwest::Error> {
+    reqwest::Client::builder()
+        .connect_timeout(timeout.min(Duration::from_secs(30)))
+        .read_timeout(timeout)
+        .build()
+}
+
 #[async_trait]
 pub trait Provider: Send + Sync {
     async fn stream(

@@ -6,7 +6,8 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use super::keys::{ApiKeyRing, send_with_keys};
-use super::providers::{Provider, RequestOptions};
+use super::providers::{Provider, RequestOptions, streaming_client};
+use super::sse::SseBuffer;
 use super::types::{Message, ProviderEvent, ToolCall};
 
 /// OpenAI Responses API provider (`POST /responses`).
@@ -253,12 +254,14 @@ impl OpenAIResponsesProvider {
         let mut payload = json!({
             "model": model,
             "input": input,
-            "tools": Self::convert_tools(tools),
-            "tool_choice": "auto",
             "stream": true,
             "store": false,
             "include": ["reasoning.encrypted_content"],
         });
+        if !tools.is_empty() {
+            payload["tools"] = json!(Self::convert_tools(tools));
+            payload["tool_choice"] = json!("auto");
+        }
         if let Some(effort) = options.reasoning_effort.as_deref() {
             payload["reasoning"] = json!({"effort": effort});
         }
@@ -280,7 +283,7 @@ impl OpenAIResponsesProvider {
         tx: mpsc::Sender<ProviderEvent>,
     ) -> anyhow::Result<()> {
         let payload = self.request_payload(&messages, &tools, model, &options);
-        let client = reqwest::Client::builder().timeout(self.timeout).build()?;
+        let client = streaming_client(self.timeout)?;
         let response = send_with_keys(&self.api_keys, "model provider", |key| {
             let mut request = client
                 .post(format!("{}/responses", self.base_url))
@@ -292,16 +295,13 @@ impl OpenAIResponsesProvider {
         })
         .await?;
 
-        let mut buffer = String::new();
+        let mut buffer = SseBuffer::new();
         let mut stream = response.bytes_stream();
         let mut calls: Vec<PendingCall> = vec![];
         let mut reasoning: Vec<Value> = vec![];
         while let Some(chunk) = stream.next().await {
             let chunk = chunk?;
-            buffer.push_str(&String::from_utf8_lossy(&chunk));
-            while let Some(index) = buffer.find('\n') {
-                let line = buffer[..index].trim_end_matches('\r').to_string();
-                buffer.drain(..=index);
+            for line in buffer.push(&chunk) {
                 let Some(data) = line.strip_prefix("data:") else {
                     continue;
                 };
@@ -485,6 +485,23 @@ mod tests {
         );
         assert_eq!(configured["reasoning"]["effort"], "high");
         assert_eq!(configured["max_output_tokens"], 4_096);
+    }
+
+    #[test]
+    fn omits_tools_when_there_are_none() {
+        let provider = OpenAIResponsesProvider::with_keys(
+            vec!["key".into()],
+            "https://api.openai.com/v1".into(),
+            std::time::Duration::from_secs(1),
+        );
+        let payload = provider.request_payload(
+            &[Message::user("hi")],
+            &[],
+            "gpt-test",
+            &RequestOptions::default(),
+        );
+        assert!(payload.get("tools").is_none());
+        assert!(payload.get("tool_choice").is_none());
     }
 
     #[test]

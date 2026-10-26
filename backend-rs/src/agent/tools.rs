@@ -2366,20 +2366,16 @@ impl ToolRegistry {
         allow_video: bool,
     ) -> Result<(String, Vec<u8>), String> {
         let parsed = reqwest::Url::parse(url).map_err(|error| format!("invalid URL: {error}"))?;
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(120))
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .map_err(|error| error.to_string())?;
         // Follow redirects manually so every hop passes the SSRF/blocklist
-        // check. The default reqwest policy would validate only the first URL.
+        // check and is pinned to the addresses that were validated.
         let mut current_url = parsed;
         let mut response = None;
         for _ in 0..=5 {
-            ensure_public_url(
+            let client = public_client(
                 &current_url,
                 self.context.config.allow_private_urls,
                 &self.context.config.web_blocklist,
+                Duration::from_secs(120),
             )
             .await?;
             let current = client
@@ -3532,23 +3528,19 @@ impl ToolRegistry {
             .unwrap_or_default()
             .trim();
         let mut url = reqwest::Url::parse(raw).map_err(|_| "url must be http(s)".to_string())?;
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(20))
-            .redirect(reqwest::redirect::Policy::none())
-            .user_agent("personal-agent/0.1")
-            .build()
-            .map_err(|error| error.to_string())?;
 
         let mut response = None;
         for _ in 0..4 {
-            ensure_public_url(
+            let client = public_client(
                 &url,
                 self.context.config.allow_private_urls,
                 &self.context.config.web_blocklist,
+                Duration::from_secs(20),
             )
             .await?;
             let current = client
                 .get(url.clone())
+                .header(reqwest::header::USER_AGENT, "personal-agent/0.1")
                 .send()
                 .await
                 .map_err(|error| format!("web_extract failed: {error}"))?;
@@ -4757,11 +4749,11 @@ pub(crate) fn host_blocked(host: &str, blocklist: &[String]) -> bool {
     })
 }
 
-pub(crate) async fn ensure_public_url(
+pub(crate) async fn resolve_public_addrs(
     url: &reqwest::Url,
     allow_private: bool,
     blocklist: &[String],
-) -> Result<(), String> {
+) -> Result<Vec<std::net::SocketAddr>, String> {
     if !matches!(url.scheme(), "http" | "https") {
         return Err("url must be http(s)".into());
     }
@@ -4774,29 +4766,72 @@ pub(crate) async fn ensure_public_url(
     if host_blocked(host, blocklist) {
         return Err("host is blocked by WEB_BLOCKLIST".into());
     }
-    if allow_private {
-        return Ok(());
+    let port = url
+        .port_or_known_default()
+        .ok_or("url has no usable port")?;
+    let fail_private = || "private, loopback and link-local hosts are blocked".to_string();
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        if !allow_private && is_private_ip(ip) {
+            return Err(fail_private());
+        }
+        return Ok(vec![std::net::SocketAddr::new(ip, port)]);
     }
     let lower = host.to_ascii_lowercase();
-    if lower == "localhost" || lower.ends_with(".localhost") || lower == "metadata.google.internal"
+    if !allow_private
+        && (lower == "localhost"
+            || lower.ends_with(".localhost")
+            || lower == "metadata.google.internal")
     {
-        return Err("private, loopback and link-local hosts are blocked".into());
+        return Err(fail_private());
     }
-    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
-        if is_private_ip(ip) {
-            return Err("private, loopback and link-local hosts are blocked".into());
-        }
-        return Ok(());
-    }
-    let addrs = tokio::net::lookup_host((host, 0))
+    let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host, port))
         .await
-        .map_err(|_| "hostname could not be resolved".to_string())?;
-    for addr in addrs {
-        if is_private_ip(addr.ip()) {
-            return Err("private, loopback and link-local hosts are blocked".into());
-        }
+        .map_err(|_| "hostname could not be resolved".to_string())?
+        .collect();
+    if addrs.is_empty() {
+        return Err("hostname could not be resolved".into());
     }
-    Ok(())
+    if !allow_private && addrs.iter().any(|addr| is_private_ip(addr.ip())) {
+        return Err(fail_private());
+    }
+    Ok(addrs)
+}
+
+/// Build a client pinned to the addresses that were just validated.
+///
+/// Validating a hostname and then letting it resolve again leaves a DNS
+/// rebinding window between the check and the connection. `resolve_to_addrs`
+/// makes the HTTP client use the checked addresses for this request.
+pub(crate) async fn public_client(
+    url: &reqwest::Url,
+    allow_private: bool,
+    blocklist: &[String],
+    timeout: Duration,
+) -> Result<reqwest::Client, String> {
+    let addrs = resolve_public_addrs(url, allow_private, blocklist).await?;
+    let host = url.host_str().ok_or("url has no host")?;
+    let host = host
+        .strip_prefix('[')
+        .and_then(|value| value.strip_suffix(']'))
+        .unwrap_or(host);
+    let mut builder = reqwest::Client::builder()
+        .timeout(timeout)
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none());
+    if host.parse::<std::net::IpAddr>().is_err() {
+        builder = builder.resolve_to_addrs(host, &addrs);
+    }
+    builder.build().map_err(|error| error.to_string())
+}
+
+pub(crate) async fn ensure_public_url(
+    url: &reqwest::Url,
+    allow_private: bool,
+    blocklist: &[String],
+) -> Result<(), String> {
+    resolve_public_addrs(url, allow_private, blocklist)
+        .await
+        .map(|_| ())
 }
 
 fn html_title(html: &str) -> String {

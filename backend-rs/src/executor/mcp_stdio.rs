@@ -5,8 +5,9 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 
-use super::ExecutorConfig;
 use super::guard::resolve_path;
+use super::runner::sandbox_args;
+use super::{ExecutorConfig, SandboxMode};
 
 pub async fn action(config: &ExecutorConfig, body: Value) -> Result<Value, String> {
     let action = body
@@ -57,32 +58,55 @@ pub async fn action(config: &ExecutorConfig, body: Value) -> Result<Value, Strin
         .unwrap_or(30)
         .clamp(5, 120);
 
-    let mut process = Command::new(command);
+    let env_pairs: Vec<(String, String)> = body
+        .get("env")
+        .and_then(Value::as_object)
+        .map(|env| {
+            env.iter()
+                .filter_map(|(key, value)| {
+                    value.as_str().map(|value| (key.clone(), value.to_string()))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let mut process = if config.sandbox_mode == SandboxMode::Bwrap {
+        let command_line = std::iter::once(command)
+            .chain(args.iter().map(String::as_str))
+            .map(shell_quote)
+            .collect::<Vec<_>>()
+            .join(" ");
+        let sandbox = sandbox_args(config, scope, &command_line, &cwd, &env_pairs)
+            .ok_or("bubblewrap sandbox is unavailable")?;
+        let mut process = Command::new(&config.bwrap_bin);
+        process.args(sandbox);
+        process
+    } else {
+        let mut process = Command::new(command);
+        process
+            .args(&args)
+            .current_dir(&cwd)
+            .env_clear()
+            .env(
+                "PATH",
+                std::env::var("PATH").unwrap_or_else(|_| "/usr/local/bin:/usr/bin:/bin".into()),
+            )
+            .env("HOME", "/tmp")
+            .env("TMPDIR", "/tmp")
+            .env(
+                "LANG",
+                std::env::var("LANG").unwrap_or_else(|_| "C.UTF-8".into()),
+            );
+        for (key, value) in &env_pairs {
+            process.env(key, value);
+        }
+        process
+    };
     process
-        .args(&args)
-        .current_dir(&cwd)
-        .env_clear()
-        .env(
-            "PATH",
-            std::env::var("PATH").unwrap_or_else(|_| "/usr/local/bin:/usr/bin:/bin".into()),
-        )
-        .env("HOME", "/tmp")
-        .env("TMPDIR", "/tmp")
-        .env(
-            "LANG",
-            std::env::var("LANG").unwrap_or_else(|_| "C.UTF-8".into()),
-        )
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    if let Some(env) = body.get("env").and_then(Value::as_object) {
-        for (key, value) in env {
-            if let Some(value) = value.as_str() {
-                process.env(key, value);
-            }
-        }
-    }
     let mut child = process
         .spawn()
         .map_err(|error| format!("spawn failed: {error}"))?;
@@ -182,6 +206,10 @@ async fn write_message(
         .map_err(|error| format!("mcp flush failed: {error}"))
 }
 
+fn shell_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
 async fn read_response(
     lines: &mut tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
     id: i64,
@@ -208,5 +236,17 @@ async fn read_response(
             return Err(format!("mcp error: {error}"));
         }
         return Ok(value.get("result").cloned().unwrap_or(Value::Null));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shell_quote;
+
+    #[test]
+    fn shell_quote_keeps_arguments_single_tokens() {
+        assert_eq!(shell_quote("echo"), "'echo'");
+        assert_eq!(shell_quote("a b"), "'a b'");
+        assert_eq!(shell_quote("it's"), "'it'\\''s'");
     }
 }

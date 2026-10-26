@@ -659,6 +659,14 @@ pub async fn update(
     {
         return Err("API key is required".into());
     }
+    // A stored key belongs to the endpoint it was entered for. Repointing the
+    // base URL (or switching protocol) without supplying a new key would send
+    // the existing credential to a different host.
+    if normalized.api_key.is_none()
+        && (normalized.base_url != existing.base_url || normalized.kind != existing.kind)
+    {
+        return Err("API key is required when changing the base URL or provider kind".into());
+    }
     if let Some(api_key) = normalized.api_key.as_deref() {
         secrets.put(SECRET_SCOPE, &normalized.name, api_key).await?;
     }

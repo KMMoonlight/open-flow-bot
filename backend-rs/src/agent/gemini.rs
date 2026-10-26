@@ -6,7 +6,8 @@ use serde_json::{Map, Value, json};
 use tokio::sync::mpsc;
 
 use super::keys::{ApiKeyRing, should_rotate_key};
-use super::providers::{Provider, RequestOptions};
+use super::providers::{Provider, RequestOptions, streaming_client};
+use super::sse::SseBuffer;
 use super::types::{Message, ProviderEvent, ToolCall};
 
 /// Native Google Gemini `streamGenerateContent` provider.
@@ -201,6 +202,19 @@ impl GeminiProvider {
                 "high" => 24_576,
                 _ => return None,
             };
+            // `thinkingBudget` is part of `maxOutputTokens`; Google rejects
+            // requests where the advertised answer has no room left. Reserve
+            // at least 1024 tokens for the visible response.
+            let budget = match options.max_output_tokens {
+                Some(limit) => {
+                    let available = limit.saturating_sub(1_024);
+                    if available < 1_024 {
+                        return None;
+                    }
+                    budget.min(available)
+                }
+                None => budget,
+            };
             return Some(json!({"thinkingBudget": budget}));
         }
         None
@@ -242,7 +256,7 @@ impl GeminiProvider {
         tx: mpsc::Sender<ProviderEvent>,
     ) -> anyhow::Result<()> {
         let payload = self.request_payload(&messages, &tools, model, &options);
-        let client = reqwest::Client::builder().timeout(self.timeout).build()?;
+        let client = streaming_client(self.timeout)?;
         let url = format!(
             "{}/models/{}:streamGenerateContent?alt=sse",
             self.base_url, model
@@ -280,14 +294,11 @@ impl GeminiProvider {
         let response = response.ok_or_else(|| anyhow::anyhow!(last_error))?;
 
         let mut calls: Vec<ToolCall> = Vec::new();
-        let mut buffer = String::new();
+        let mut buffer = SseBuffer::new();
         let mut stream = response.bytes_stream();
         while let Some(chunk) = stream.next().await {
             let chunk = chunk?;
-            buffer.push_str(&String::from_utf8_lossy(&chunk));
-            while let Some(index) = buffer.find('\n') {
-                let line = buffer[..index].trim_end_matches('\r').to_string();
-                buffer.drain(..=index);
+            for line in buffer.push(&chunk) {
                 let Some(data) = line.strip_prefix("data:") else {
                     continue;
                 };
@@ -419,6 +430,33 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn thinking_budget_leaves_room_under_max_output_tokens() {
+        let options = RequestOptions {
+            reasoning_effort: Some("high".into()),
+            max_output_tokens: Some(4_096),
+        };
+        assert_eq!(
+            GeminiProvider::thinking_config("gemini-2.5-pro", &options).unwrap()["thinkingBudget"],
+            3_072
+        );
+
+        let tiny = RequestOptions {
+            reasoning_effort: Some("low".into()),
+            max_output_tokens: Some(2_048),
+        };
+        assert_eq!(
+            GeminiProvider::thinking_config("gemini-2.5-pro", &tiny).unwrap()["thinkingBudget"],
+            1_024
+        );
+
+        let no_room = RequestOptions {
+            reasoning_effort: Some("high".into()),
+            max_output_tokens: Some(1_024),
+        };
+        assert!(GeminiProvider::thinking_config("gemini-2.5-pro", &no_room).is_none());
     }
 
     #[test]

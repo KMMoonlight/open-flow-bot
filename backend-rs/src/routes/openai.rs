@@ -32,6 +32,7 @@ const MAX_TRANSCRIPT_CHARS: usize = 100_000;
 const MAX_MESSAGE_CHARS: usize = 20_000;
 const MAX_IMAGES: usize = 8;
 const MAX_IMAGE_BYTES: usize = 5 * 1024 * 1024;
+const MAX_TOTAL_IMAGE_BYTES: usize = 20 * 1024 * 1024;
 const IMAGE_MIMES: [&str; 4] = ["image/png", "image/jpeg", "image/webp", "image/gif"];
 
 /// OpenAI-shaped error envelope. Clients only need `error.message`, but the
@@ -471,6 +472,7 @@ async fn direct_messages(
 ) -> Result<Vec<Message>, OpenAiError> {
     let mut converted = Vec::with_capacity(messages.len());
     let mut total_chars = 0usize;
+    let mut total_image_bytes = 0usize;
     for (index, message) in messages.iter().enumerate() {
         let text = message.text();
         total_chars += text.chars().count();
@@ -496,6 +498,12 @@ async fn direct_messages(
                 let mut images = Vec::with_capacity(image_urls.len());
                 for url in image_urls {
                     let (mime, data) = image_bytes(state, &url).await?;
+                    total_image_bytes = total_image_bytes.saturating_add(data.len());
+                    if total_image_bytes > MAX_TOTAL_IMAGE_BYTES {
+                        return Err(OpenAiError::invalid(
+                            "total embedded image size is larger than 20MB",
+                        ));
+                    }
                     images.push(ImageInput {
                         mime,
                         data_base64: STANDARD.encode(data),
@@ -1005,18 +1013,14 @@ async fn image_bytes(state: &AppState, url: &str) -> Result<(String, Vec<u8>), O
             "image URL must be http(s) or a data URL",
         ));
     }
-    crate::agent::tools::ensure_public_url(
+    let client = crate::agent::tools::public_client(
         &parsed,
         state.config.allow_private_urls,
         &state.config.web_blocklist,
+        std::time::Duration::from_secs(30),
     )
     .await
     .map_err(OpenAiError::invalid)?;
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(30))
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|_| OpenAiError::internal("failed to build HTTP client"))?;
     let response = client
         .get(parsed)
         .send()
@@ -1320,6 +1324,49 @@ struct ChatStream {
     finished: bool,
 }
 
+impl ChatStream {
+    fn finish(&mut self, reason: &str) {
+        self.queue.push_back(chunk_payload(
+            &self.id,
+            self.created,
+            &self.model,
+            json!({}),
+            Some(reason),
+        ));
+        self.queue.push_back("[DONE]".into());
+        self.finished = true;
+    }
+
+    async fn complete(&mut self) {
+        self.queue.push_back(chunk_payload(
+            &self.id,
+            self.created,
+            &self.model,
+            json!({}),
+            Some("stop"),
+        ));
+        if self.include_usage {
+            if let Ok(Some(turn)) = sqlx::query_as::<_, TurnRow>("SELECT * FROM turns WHERE id = ?")
+                .bind(&self.turn_id)
+                .fetch_optional(&self.state.db)
+                .await
+            {
+                self.queue
+                    .push_back(usage_chunk(&self.id, self.created, &self.model, &turn));
+            }
+        }
+        self.queue.push_back("[DONE]".into());
+        self.finished = true;
+    }
+
+    fn fail(&mut self, message: &str) {
+        self.queue
+            .push_back(json!({"error": {"message": message, "type": "server_error"}}).to_string());
+        self.queue.push_back("[DONE]".into());
+        self.finished = true;
+    }
+}
+
 fn stream_response(
     state: AppState,
     turn: &TurnRow,
@@ -1374,52 +1421,41 @@ fn stream_response(
                         payload,
                         ..
                     }) if turn_id == state.turn_id => match event.as_str() {
-                        "turn.completed" => {
-                            state.queue.push_back(chunk_payload(
-                                &state.id,
-                                state.created,
-                                &state.model,
-                                json!({}),
-                                Some("stop"),
-                            ));
-                            if state.include_usage {
-                                if let Ok(Some(turn)) =
-                                    sqlx::query_as::<_, TurnRow>("SELECT * FROM turns WHERE id = ?")
-                                        .bind(&state.turn_id)
-                                        .fetch_optional(&state.state.db)
-                                        .await
-                                {
-                                    state.queue.push_back(usage_chunk(
-                                        &state.id,
-                                        state.created,
-                                        &state.model,
-                                        &turn,
-                                    ));
-                                }
-                            }
-                            state.queue.push_back("[DONE]".into());
-                            state.finished = true;
-                        }
+                        "turn.completed" => state.complete().await,
                         "turn.failed" => {
                             let message = payload
                                 .get("error")
                                 .and_then(Value::as_str)
                                 .unwrap_or("turn failed");
-                            state.queue.push_back(
-                                json!({"error": {"message": message, "type": "server_error"}})
-                                    .to_string(),
-                            );
-                            state.queue.push_back("[DONE]".into());
-                            state.finished = true;
+                            state.fail(message);
                         }
+                        "turn.cancelled" | "turn.interrupted" => state.finish("stop"),
                         _ => {}
                     },
                     Ok(_) => {}
-                    Err(broadcast::error::RecvError::Lagged(_)) => {}
-                    Err(broadcast::error::RecvError::Closed) => {
-                        state.queue.push_back("[DONE]".into());
-                        state.finished = true;
+                    Err(broadcast::error::RecvError::Lagged(_)) => {
+                        // Deltas can be dropped when the subscriber falls
+                        // behind, but the terminal event must not be. Recover
+                        // the outcome from the turn row instead of hanging.
+                        let row: Option<(String, Option<String>)> =
+                            sqlx::query_as("SELECT status, error FROM turns WHERE id = ?")
+                                .bind(&state.turn_id)
+                                .fetch_optional(&state.state.db)
+                                .await
+                                .ok()
+                                .flatten();
+                        match row {
+                            Some((status, _)) if status == "completed" => {
+                                state.complete().await;
+                            }
+                            Some((status, error)) if status == "failed" => {
+                                state.fail(error.as_deref().unwrap_or("turn failed"));
+                            }
+                            Some((status, _)) if status == "cancelled" => state.finish("stop"),
+                            _ => {}
+                        }
                     }
+                    Err(broadcast::error::RecvError::Closed) => state.finish("stop"),
                 }
             }
         },
@@ -1746,8 +1782,15 @@ pub async fn chat_completions(
     )
     .await;
     let mut attachments = vec![];
+    let mut total_image_bytes = 0usize;
     for url in image_urls {
         let (mime, data) = image_bytes(&state, &url).await?;
+        total_image_bytes = total_image_bytes.saturating_add(data.len());
+        if total_image_bytes > MAX_TOTAL_IMAGE_BYTES {
+            return Err(OpenAiError::invalid(
+                "total embedded image size is larger than 20MB",
+            ));
+        }
         attachments.push(store_image(&state, &device.user_id, &mime, &data).await?);
     }
     let mut text = String::new();

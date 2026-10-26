@@ -6,7 +6,8 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use super::keys::{ApiKeyRing, send_with_keys};
-use super::providers::{Provider, RequestOptions};
+use super::providers::{Provider, RequestOptions, streaming_client};
+use super::sse::SseBuffer;
 use super::types::{Message, ProviderEvent, ToolCall};
 
 const ANTHROPIC_VERSION: &str = "2023-06-01";
@@ -329,7 +330,7 @@ impl AnthropicProvider {
             payload["tools"] = Value::Array(tools);
         }
 
-        let client = reqwest::Client::builder().timeout(self.timeout).build()?;
+        let client = streaming_client(self.timeout)?;
         let response = send_with_keys(&self.api_keys, "anthropic", |key| {
             let mut request = client
                 .post(format!("{}/messages", self.base_url))
@@ -357,14 +358,11 @@ impl AnthropicProvider {
         let mut output_tokens: Option<i64> = None;
         let mut buffers: HashMap<usize, (String, String, String)> = HashMap::new();
         let mut thinking: HashMap<usize, (String, String)> = HashMap::new();
-        let mut buffer = String::new();
+        let mut buffer = SseBuffer::new();
         let mut stream = response.bytes_stream();
         while let Some(chunk) = stream.next().await {
             let chunk = chunk?;
-            buffer.push_str(&String::from_utf8_lossy(&chunk));
-            while let Some(index) = buffer.find('\n') {
-                let line = buffer[..index].trim_end_matches('\r').to_string();
-                buffer.drain(..=index);
+            for line in buffer.push(&chunk) {
                 let Some(data) = line.strip_prefix("data:") else {
                     continue;
                 };

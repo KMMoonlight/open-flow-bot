@@ -6,7 +6,7 @@ use axum::extract::State;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::auth::Device;
+use crate::auth::Admin;
 use crate::config::Config;
 use crate::config_center;
 use crate::error::{ApiError, ApiResult};
@@ -25,7 +25,7 @@ pub struct RestartRequest {
     pub confirm: bool,
 }
 
-pub async fn get(State(state): State<AppState>, _device: Device) -> ApiResult<Json<Value>> {
+pub async fn get(State(state): State<AppState>, _admin: Admin) -> ApiResult<Json<Value>> {
     let overrides = config_center::load_overrides(&state.db, &state.secrets)
         .await
         .map_err(ApiError::Internal)?;
@@ -44,7 +44,7 @@ pub async fn get(State(state): State<AppState>, _device: Device) -> ApiResult<Js
 
 pub async fn update(
     State(state): State<AppState>,
-    device: Device,
+    admin: Admin,
     Json(body): Json<UpdateRequest>,
 ) -> ApiResult<Json<Value>> {
     if body.values.is_empty() {
@@ -80,7 +80,7 @@ pub async fn update(
 
     let _ = audit::record(
         &state.db,
-        Some(&device.id),
+        Some(&admin.0.id),
         "config.updated",
         None,
         json!({"keys": changed}),
@@ -101,7 +101,7 @@ pub async fn update(
 /// reloads environment defaults plus the stored console overrides.
 pub async fn restart(
     State(state): State<AppState>,
-    device: Device,
+    admin: Admin,
     Json(body): Json<RestartRequest>,
 ) -> ApiResult<Json<Value>> {
     if !body.confirm {
@@ -115,7 +115,7 @@ pub async fn restart(
     }
     let _ = audit::record(
         &state.db,
-        Some(&device.id),
+        Some(&admin.0.id),
         "config.restart",
         None,
         json!({}),

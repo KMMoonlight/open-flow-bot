@@ -10,6 +10,7 @@ pub mod policy;
 pub mod providers;
 pub mod responses;
 pub mod runtime;
+pub(crate) mod sse;
 pub mod tools;
 pub mod types;
 

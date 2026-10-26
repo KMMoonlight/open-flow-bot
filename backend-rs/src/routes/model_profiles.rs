@@ -3,7 +3,7 @@ use axum::extract::{Query, State};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::auth::Device;
+use crate::auth::{Admin, Device};
 use crate::error::{ApiError, ApiResult};
 use crate::services::audit;
 use crate::services::model_profiles::{self, Input};
@@ -46,7 +46,7 @@ pub async fn list(State(state): State<AppState>, _device: Device) -> ApiResult<J
 
 pub async fn upsert(
     State(state): State<AppState>,
-    device: Device,
+    admin: Admin,
     Json(body): Json<UpsertRequest>,
 ) -> ApiResult<Json<Value>> {
     let profile = model_profiles::upsert(
@@ -65,7 +65,7 @@ pub async fn upsert(
     let target = format!("{}/{}", profile.provider, profile.model);
     let _ = audit::record(
         &state.db,
-        Some(&device.id),
+        Some(&admin.0.id),
         "model_profile.updated",
         Some(&target),
         model_profiles::view(&profile),
@@ -79,7 +79,7 @@ pub async fn upsert(
 
 pub async fn delete(
     State(state): State<AppState>,
-    device: Device,
+    admin: Admin,
     Query(key): Query<KeyQuery>,
 ) -> ApiResult<Json<Value>> {
     let deleted = model_profiles::delete(&state.db, &key.provider, &key.model)
@@ -91,7 +91,7 @@ pub async fn delete(
     let target = format!("{}/{}", key.provider.trim(), key.model.trim());
     let _ = audit::record(
         &state.db,
-        Some(&device.id),
+        Some(&admin.0.id),
         "model_profile.deleted",
         Some(&target),
         json!({"provider": key.provider, "model": key.model}),

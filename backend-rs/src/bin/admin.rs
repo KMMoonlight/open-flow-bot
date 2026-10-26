@@ -85,9 +85,10 @@ async fn main() -> anyhow::Result<()> {
                         "active"
                     };
                     println!(
-                        "{}  {:8}  {}  {}",
+                        "{}  {:8}  {:5}  {}  {}",
                         row.id,
                         state,
+                        row.role,
                         row.name,
                         row.email.unwrap_or_default()
                     );
@@ -144,8 +145,23 @@ async fn main() -> anyhow::Result<()> {
                 }
                 delete_user(&pool, &config, user_id).await?;
             }
+            Some("role") => {
+                let (Some(user_id), Some(role)) = (args.get(3), args.get(4)) else {
+                    eprintln!("usage: admin user role <user_id> <admin|user>");
+                    std::process::exit(2);
+                };
+                if role != "admin" && role != "user" {
+                    eprintln!("role must be admin or user");
+                    std::process::exit(2);
+                }
+                if users::set_role(&pool, user_id, role).await? {
+                    println!("updated");
+                } else {
+                    println!("user not found");
+                }
+            }
             _ => {
-                eprintln!("usage: admin user <create|list|disable|enable|export|delete>");
+                eprintln!("usage: admin user <create|list|disable|enable|delete|role>");
                 std::process::exit(2);
             }
         },
@@ -237,6 +253,7 @@ async fn main() -> anyhow::Result<()> {
         }
         _ => {
             eprintln!("usage: admin <pair|user|oauth|audit|backup|restore|devices|revoke>");
+            eprintln!("       admin user role <user_id> <admin|user>");
             std::process::exit(2);
         }
     }
