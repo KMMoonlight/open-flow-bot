@@ -1,6 +1,7 @@
 pub mod approvals;
 pub mod audit;
 pub mod auth;
+pub mod backups;
 pub mod bots;
 pub mod browser_credentials;
 pub mod compress;
@@ -30,6 +31,7 @@ pub mod snapshots;
 pub mod subagents;
 pub mod sync;
 pub mod turns;
+pub mod users;
 pub mod webhooks;
 pub mod ws;
 
@@ -52,7 +54,12 @@ pub fn app(state: AppState) -> Router {
         // OpenAI-compatible surface for external clients. Inline images make
         // requests larger than Axum's 2MB default.
         .route("/v1/models", get(openai::models))
-        .route("/v1/embeddings", post(openai::embeddings))
+        // Batch embeddings send many long inputs, which can exceed Axum's 2MB
+        // default long before the model's own token budget is anywhere near.
+        .route(
+            "/v1/embeddings",
+            post(openai::embeddings).layer(DefaultBodyLimit::max(8 * 1024 * 1024)),
+        )
         .route(
             "/v1/chat/completions",
             post(openai::chat_completions).layer(DefaultBodyLimit::max(24 * 1024 * 1024)),
@@ -131,7 +138,14 @@ pub fn app(state: AppState) -> Router {
         .route("/v1/jobs/{job_id}/runs", get(jobs::runs))
         .route("/v1/jobs/{job_id}/run", post(jobs::run))
         .route("/v1/jobs/{job_id}/cancel", post(jobs::cancel))
-        .route("/v1/files", get(files::list).post(files::upload))
+        // Multipart uploads silently cap at Axum's 2MB default unless the route
+        // raises the limit, which would make the documented 50MB unreachable.
+        .route(
+            "/v1/files",
+            get(files::list)
+                .post(files::upload)
+                .layer(DefaultBodyLimit::max(files::MAX_FILE_BYTES)),
+        )
         .route(
             "/v1/files/{file_id}",
             get(files::download).delete(files::delete),
@@ -186,6 +200,15 @@ pub fn app(state: AppState) -> Router {
         .route("/v1/snapshots/{snapshot_id}/diff", get(snapshots::diff))
         .route("/v1/sync", get(sync::sync))
         .route("/v1/audit", get(audit::list))
+        // User administration: the console is the only client, so these stay
+        // behind the admin role rather than being reachable by every device.
+        .route("/v1/users", get(users::list).post(users::create))
+        .route(
+            "/v1/users/{user_id}",
+            patch(users::update).delete(users::delete),
+        )
+        .route("/v1/backups", get(backups::list).post(backups::create))
+        .route("/v1/backups/{name}/verify", get(backups::verify))
         .route("/v1/notifications", get(notifications::list))
         .route(
             "/v1/notifications/unread-count",

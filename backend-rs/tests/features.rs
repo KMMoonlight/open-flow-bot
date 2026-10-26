@@ -140,6 +140,187 @@ fn openapi_documents_new_endpoints() {
     }
 }
 
+/// 纯动作型写接口：路径/查询参数就够，没有 JSON 请求体；新增写接口时必须显式选择要不要文档化 body。
+const BODY_LESS_ACTIONS: [&str; 19] = [
+    "/v1/conversations/{conversation_id}/heartbeat/pause",
+    "/v1/conversations/{conversation_id}/heartbeat/resume",
+    "/v1/conversations/{conversation_id}/messages/{seq}/regenerate",
+    "/v1/turns/{turn_id}/cancel",
+    "/v1/snapshots/{snapshot_id}/restore",
+    "/v1/notifications/read-all",
+    "/v1/notifications/{notification_id}/read",
+    "/v1/notifications/{notification_id}/unread",
+    "/v1/jobs/{job_id}/run",
+    "/v1/jobs/{job_id}/cancel",
+    "/v1/skills/{name}/archive",
+    "/v1/bots/{bot_id}/restore",
+    "/v1/mcp/servers/{server_id}/refresh",
+    "/v1/secrets/rotate",
+    "/v1/devices/{device_id}/rotate",
+    "/v1/webhooks/{webhook_id}/rotate-secret",
+    "/v1/subagents/{run_id}/cancel",
+    "/v1/search/index",
+    "/v1/backups",
+];
+
+#[test]
+fn openapi_is_consistent_for_the_docs_page() {
+    let spec: Value =
+        serde_json::from_str(include_str!("../openapi.json")).expect("valid OpenAPI JSON");
+
+    // 每个分组都要在顶层 tags 里声明中文名与说明，否则控制台的「API 文档」页只能显示英文 slug。
+    let tags = spec["tags"].as_array().expect("top-level tags");
+    let declared: Vec<&str> = tags
+        .iter()
+        .map(|tag| tag["name"].as_str().expect("tag name"))
+        .collect();
+    for tag in tags {
+        let name = tag["name"].as_str().unwrap();
+        assert!(
+            tag["x-displayName"].as_str().is_some_and(|v| !v.is_empty()),
+            "tag {name} has no x-displayName"
+        );
+        assert!(
+            tag["description"].as_str().is_some_and(|v| !v.is_empty()),
+            "tag {name} has no description"
+        );
+    }
+
+    let schemas = spec["components"]["schemas"].as_object().expect("schemas");
+    let mut operations = 0;
+    for (path, item) in spec["paths"].as_object().expect("paths") {
+        for (method, op) in item.as_object().expect("path item") {
+            assert!(
+                op["summary"].as_str().is_some_and(|v| !v.is_empty()),
+                "{method} {path} has no summary"
+            );
+            let op_tags = op["tags"].as_array().expect("tags");
+            assert_eq!(op_tags.len(), 1, "{method} {path} needs exactly one tag");
+            assert!(
+                declared.contains(&op_tags[0].as_str().unwrap()),
+                "{method} {path} uses undeclared tag {}",
+                op_tags[0]
+            );
+            // public 接口必须显式写 security: []，否则工具会把顶层的 bearerAuth 继承下来。
+            let security = op["security"].as_array().expect("explicit security");
+            let responses = op["responses"].as_object().expect("responses");
+            if security.is_empty() {
+                assert!(
+                    !responses.contains_key("401"),
+                    "{method} {path} is public but documents a 401"
+                );
+            } else {
+                assert!(
+                    responses.contains_key("401"),
+                    "{method} {path} is authenticated but has no 401 response"
+                );
+            }
+            // 参数表第三列直接显示说明，缺描述时页面上就只剩一个「—」。
+            for param in op
+                .get("parameters")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                let name = param["name"].as_str().expect("parameter name");
+                assert!(
+                    param["description"].as_str().is_some_and(|v| !v.is_empty()),
+                    "{method} {path} parameter {name} has no description"
+                );
+            }
+            // 写接口的请求体要能渲染成示例：必须是 object schema，required 都真实存在。
+            match op.get("requestBody") {
+                Some(body) => {
+                    let content = body["content"].as_object().expect("requestBody content");
+                    let schema = content
+                        .get("application/json")
+                        .or_else(|| content.values().next())
+                        .and_then(|entry| entry["schema"].as_object())
+                        .expect("requestBody schema");
+                    // 允许直接 $ref 到 components.schemas，文档页会跟着展开。
+                    let schema = match schema.get("$ref").and_then(Value::as_str) {
+                        Some(reference) => schemas
+                            .get(reference.rsplit('/').next().unwrap())
+                            .and_then(Value::as_object)
+                            .unwrap_or_else(|| panic!("{method} {path} bad $ref {reference}")),
+                        None => schema,
+                    };
+                    assert_eq!(
+                        schema.get("type").and_then(Value::as_str),
+                        Some("object"),
+                        "{method} {path} requestBody should be an object schema"
+                    );
+                    // allOf / oneOf 拼出来的 schema 允许没有顶层 properties，文档页会合并后展开。
+                    let properties = schema.get("properties").and_then(Value::as_object);
+                    if properties.is_none() {
+                        // 自由结构（settings 之类）只需要声明 additionalProperties。
+                        assert!(
+                            schema.contains_key("allOf")
+                                || schema.contains_key("oneOf")
+                                || schema.contains_key("additionalProperties"),
+                            "{method} {path} requestBody has no fields"
+                        );
+                    }
+                    if let Some(properties) = properties {
+                        assert!(
+                            !properties.is_empty(),
+                            "{method} {path} requestBody has no fields"
+                        );
+                        for field in schema
+                            .get("required")
+                            .and_then(Value::as_array)
+                            .into_iter()
+                            .flatten()
+                        {
+                            let field = field.as_str().unwrap();
+                            assert!(
+                                properties.contains_key(field),
+                                "{method} {path} requires unknown field {field}"
+                            );
+                        }
+                    }
+                }
+                None => assert!(
+                    !matches!(method.as_str(), "post" | "put" | "patch")
+                        || BODY_LESS_ACTIONS.contains(&path.as_str()),
+                    "{method} {path} changes state but documents no requestBody"
+                ),
+            }
+            operations += 1;
+        }
+    }
+    assert!(
+        operations > 100,
+        "expected a populated spec, got {operations}"
+    );
+
+    // 文档页会顺着 $ref 生成示例值，引用必须都能解析。
+    fn walk(value: &Value, schemas: &serde_json::Map<String, Value>, owner: &str) {
+        match value {
+            Value::Object(map) => {
+                if let Some(reference) = map.get("$ref").and_then(Value::as_str) {
+                    let name = reference.rsplit('/').next().unwrap();
+                    assert!(
+                        schemas.contains_key(name),
+                        "{owner} references unknown schema {reference}"
+                    );
+                }
+                for child in map.values() {
+                    walk(child, schemas, owner);
+                }
+            }
+            Value::Array(items) => {
+                for item in items {
+                    walk(item, schemas, owner);
+                }
+            }
+            _ => {}
+        }
+    }
+    walk(&spec["paths"], schemas, "paths");
+    walk(&spec["components"], schemas, "components");
+}
+
 #[tokio::test]
 async fn bot_settings_and_tool_allowlist_roundtrip() {
     let (_dir, state, token) = setup().await;

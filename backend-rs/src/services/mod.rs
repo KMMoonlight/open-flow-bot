@@ -1,4 +1,5 @@
 pub mod audit;
+pub mod backup;
 pub mod browser_credentials;
 pub mod compression;
 pub mod context_refs;
@@ -13,6 +14,7 @@ pub mod memories;
 pub mod memory;
 pub mod memory_provider;
 pub mod model_profiles;
+pub mod notification_prefs;
 pub mod notifications;
 pub mod otel;
 pub mod pairing;

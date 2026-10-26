@@ -18,6 +18,18 @@ import { ModelsPage } from "@/pages/Models";
 import { ConfigPage } from "@/pages/Config";
 import { McpPage } from "@/pages/Mcp";
 import { SkillsPage } from "@/pages/Skills";
+import { UsersPage } from "@/pages/Users";
+import { BackupsPage } from "@/pages/Backups";
+import { FilesPage } from "@/pages/Files";
+import { SnapshotsPage } from "@/pages/Snapshots";
+import { SecretsPage } from "@/pages/Secrets";
+import { HooksPage } from "@/pages/Hooks";
+import { WebhooksPage } from "@/pages/Webhooks";
+import { PluginsPage } from "@/pages/Plugins";
+import { GoalsPage } from "@/pages/Goals";
+import { SubagentsPage } from "@/pages/Subagents";
+import { SearchPage } from "@/pages/Search";
+import { ApiDocsPage } from "@/pages/ApiDocs";
 
 function Splash() {
   return (
@@ -81,6 +93,17 @@ export function App() {
                 <Route path="memories" element={<MemoriesPage />} />
                 <Route path="skills" element={<SkillsPage />} />
                 <Route path="mcp" element={<McpPage />} />
+                <Route path="plugins" element={<PluginsPage />} />
+                <Route path="search" element={<SearchPage />} />
+                <Route path="files" element={<FilesPage />} />
+                <Route path="snapshots" element={<SnapshotsPage />} />
+                <Route path="goals" element={<GoalsPage />} />
+                <Route path="subagents" element={<SubagentsPage />} />
+                <Route path="webhooks" element={<WebhooksPage />} />
+                <Route path="hooks" element={<HooksPage />} />
+                <Route path="users" element={<UsersPage />} />
+                <Route path="secrets" element={<SecretsPage />} />
+                <Route path="backups" element={<BackupsPage />} />
                 <Route path="approvals" element={<ApprovalsPage />} />
                 <Route path="notifications" element={<NotificationsPage />} />
                 <Route path="audit" element={<AuditPage />} />
@@ -88,6 +111,7 @@ export function App() {
                 <Route path="config" element={<ConfigPage />} />
                 <Route path="models" element={<ModelsPage />} />
                 <Route path="settings" element={<SettingsPage />} />
+                <Route path="api-docs" element={<ApiDocsPage />} />
                 <Route path="*" element={<NotFoundPage />} />
               </Route>
             </Route>

@@ -54,6 +54,38 @@ impl Scheduler {
                 tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
             }
         });
+        let backup = self.clone();
+        tokio::spawn(async move {
+            if !backup.config.backup_enabled {
+                return;
+            }
+            let every = std::time::Duration::from_secs(
+                backup.config.backup_interval_hours.saturating_mul(3600),
+            );
+            loop {
+                tokio::time::sleep(every).await;
+                if let Err(error) = backup.backup_once().await {
+                    tracing::error!(%error, "scheduled backup failed");
+                }
+            }
+        });
+    }
+
+    /// One scheduled backup: database copy plus the data directories, then
+    /// retention pruning. Kept separate from `start` so the API can trigger it
+    /// on demand and tests can call it directly.
+    pub async fn backup_once(&self) -> anyhow::Result<()> {
+        let root = crate::services::backup::root_dir(&self.config);
+        let summary = crate::services::backup::create(&root, &self.db, &self.config).await?;
+        tracing::info!(
+            path = %summary.path.display(),
+            integrity = %summary.integrity,
+            bytes = summary.bytes,
+            encrypted = summary.encrypted,
+            pruned = summary.removed.len(),
+            "backup written"
+        );
+        Ok(())
     }
 
     /// Delete data older than the configured retention windows. Runs in the

@@ -493,3 +493,206 @@ export interface ProvidersResponse {
   kinds: ProviderKind[];
   vault_enabled: boolean;
 }
+
+export interface AdminUser {
+  id: string;
+  name: string;
+  email: string | null;
+  role: "admin" | "user" | string;
+  created_at: string;
+  disabled_at: string | null;
+}
+
+export interface UsersResponse {
+  users: AdminUser[];
+}
+
+export interface BackupEntry {
+  name: string;
+  path: string;
+  encrypted: boolean;
+  bytes: number;
+  created_at: string | null;
+  integrity: string | null;
+}
+
+export interface BackupsResponse {
+  root: string;
+  enabled: boolean;
+  interval_hours: number;
+  keep: number;
+  backups: BackupEntry[];
+}
+
+export interface StoredFile {
+  id: string;
+  name: string;
+  mime: string;
+  size: number;
+  sha256: string;
+  created_at: string;
+}
+
+export interface FileText {
+  file_id: string;
+  name: string;
+  mime: string;
+  offset: number;
+  limit: number;
+  total_chars: number;
+  truncated: boolean;
+  text: string;
+}
+
+export interface Snapshot {
+  id: string;
+  label: string;
+  created_at: string;
+}
+
+export interface SnapshotDiff {
+  id: string;
+  stat: string;
+  diff: string;
+  truncated: boolean;
+  untracked: string[];
+}
+
+export interface SecretEntry {
+  name: string;
+  key_id: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SecretsResponse {
+  entries: SecretEntry[];
+}
+
+export interface BrowserCredential {
+  site: string;
+  username: string;
+  scheme: string | null;
+  port: number | null;
+  username_selector: string | null;
+  password_selector: string | null;
+  updated_at: string | null;
+}
+
+export interface BrowserCredentialsResponse {
+  credentials: BrowserCredential[];
+}
+
+export interface LifecycleHook {
+  id: string;
+  bot_id: string | null;
+  name: string;
+  kind: "shell" | "webhook" | string;
+  events: string[];
+  enabled: boolean;
+  config: Record<string, unknown>;
+  has_secret: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface HookDelivery {
+  id: string;
+  event: string;
+  status: string;
+  response_code: number | null;
+  error: string | null;
+  duration_ms: number;
+  created_at: string;
+}
+
+export interface Webhook {
+  id: string;
+  user_id: string;
+  bot_id: string;
+  name: string;
+  secret: string;
+  prompt_template: string;
+  conversation_id: string | null;
+  job_id: string | null;
+  enabled: boolean;
+  signature_required: boolean;
+  created_at: string;
+}
+
+export interface WebhookDelivery {
+  id: string;
+  status: string;
+  turn_id: string | null;
+  conversation_id: string | null;
+  error: string | null;
+  created_at: string;
+}
+
+export interface PluginInfo {
+  name: string;
+  description: string;
+  source: string;
+  hooks: string[];
+  tools: string[];
+}
+
+export interface PluginsResponse {
+  plugins: PluginInfo[];
+}
+
+export interface Goal {
+  id: string;
+  user_id: string;
+  bot_id: string | null;
+  conversation_id: string;
+  objective: string;
+  status: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SubagentRun {
+  id: string;
+  parent_conversation_id: string | null;
+  child_conversation_id: string;
+  goal: string;
+  status: string;
+  depth: number;
+  result: string | null;
+  result_json: unknown;
+  worktree: unknown;
+  error: string | null;
+  output_schema: unknown;
+  created_at: string;
+  finished_at: string | null;
+}
+
+export interface SearchHit {
+  seq: number;
+  conversation_id: string;
+  conversation_title: string;
+  role: string;
+  snippet: string;
+  created_at: string;
+}
+
+export interface SearchResponse {
+  query: string;
+  mode: string;
+  hits: SearchHit[];
+}
+
+export interface BackupSummary {
+  path: string;
+  encrypted: boolean;
+  bytes: number;
+  integrity: string;
+  pruned: string[];
+}
+
+export interface BackupVerify {
+  name: string;
+  integrity: string;
+  detail?: string;
+}

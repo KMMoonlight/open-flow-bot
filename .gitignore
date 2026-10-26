@@ -13,3 +13,4 @@ backend/*.egg-info/
 dist/
 build/
 browser/node_modules/
+backend-rs/data/

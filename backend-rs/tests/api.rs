@@ -7,7 +7,9 @@ use tower::ServiceExt;
 
 use personal_agent_backend::config::Config;
 use personal_agent_backend::routes;
-use personal_agent_backend::services::pairing::create_pairing_code;
+use personal_agent_backend::services::pairing::{
+    create_pairing_code, create_pairing_code_for_user,
+};
 use personal_agent_backend::state::{AppState, build_state};
 
 async fn test_state() -> (TempDir, AppState) {
@@ -510,6 +512,40 @@ async fn files_upload_download_and_range() {
     assert_eq!(&bytes[..], b"hello");
 }
 
+/// Images reach the vision path only as uploaded files, so a body larger than
+/// Axum's 2MB multipart default must succeed — otherwise every screenshot above
+/// 2MB is unusable even though `MAX_FILE_BYTES` promises 50MB.
+#[tokio::test]
+async fn files_upload_accepts_bodies_over_the_multipart_default() {
+    let (_dir, state) = test_state().await;
+    let token = pair(&state).await;
+    let app = routes::app(state);
+
+    let boundary = "BIG-BOUNDARY";
+    let payload = "x".repeat(3 * 1024 * 1024);
+    let body = format!(
+        "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"big.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n{payload}\r\n--{boundary}--\r\n"
+    );
+    let response = app
+        .oneshot(
+            axum::http::Request::builder()
+                .method("POST")
+                .uri("/v1/files")
+                .header("authorization", format!("Bearer {token}"))
+                .header(
+                    "content-type",
+                    format!("multipart/form-data; boundary={boundary}"),
+                )
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let file = body_json(response).await;
+    assert_eq!(file["size"], serde_json::json!(3 * 1024 * 1024));
+}
+
 #[tokio::test]
 async fn active_turn_blocks_a_second_turn() {
     let (_dir, state) = test_state().await;
@@ -648,6 +684,9 @@ async fn pairing_is_rate_limited_by_ip() {
     let dir = TempDir::new().unwrap();
     let mut config = Config::build(dir.path().to_path_buf()).unwrap();
     config.turn_inline = true;
+    // `RATE_LIMIT_ENABLED=0` in a developer's .env must not silently disable
+    // the behaviour under test.
+    config.rate_limit_enabled = true;
     config.pair_rate_limit = 2;
     config.pair_rate_window_seconds = 60;
     let state = build_state(config).await.unwrap();
@@ -687,6 +726,7 @@ async fn authenticated_api_is_rate_limited_per_device() {
     let dir = TempDir::new().unwrap();
     let mut config = Config::build(dir.path().to_path_buf()).unwrap();
     config.turn_inline = true;
+    config.rate_limit_enabled = true;
     config.api_rate_limit = 1;
     config.api_rate_window_seconds = 60;
     let state = build_state(config).await.unwrap();
@@ -1482,4 +1522,328 @@ async fn memories_add_list_search_delete() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn admin_user_management_covers_create_patch_and_delete() {
+    let (_dir, state) = test_state().await;
+    let token = pair(&state).await;
+    let app = routes::app(state.clone());
+
+    let response = app
+        .clone()
+        .oneshot(request("GET", "/v1/users", Some(&token), None))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let users = body_json(response).await;
+    assert_eq!(users["users"].as_array().unwrap().len(), 1);
+    let admin_id = users["users"][0]["id"].as_str().unwrap().to_string();
+    assert_eq!(users["users"][0]["role"], "admin");
+
+    let response = app
+        .clone()
+        .oneshot(request(
+            "POST",
+            "/v1/users",
+            Some(&token),
+            Some(serde_json::json!({"name": "bob", "email": "bob@example.com"})),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let created = body_json(response).await;
+    let bob_id = created["user"]["id"].as_str().unwrap().to_string();
+    assert_eq!(created["user"]["role"], "user");
+
+    // The calling admin keeps their own role; otherwise the console could lock
+    // itself out of every admin-only route.
+    let response = app
+        .clone()
+        .oneshot(request(
+            "PATCH",
+            &format!("/v1/users/{admin_id}"),
+            Some(&token),
+            Some(serde_json::json!({"role": "user"})),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+
+    let response = app
+        .clone()
+        .oneshot(request(
+            "PATCH",
+            &format!("/v1/users/{bob_id}"),
+            Some(&token),
+            Some(serde_json::json!({"role": "admin"})),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(body_json(response).await["user"]["role"], "admin");
+
+    // Disabling revokes the device tokens of that user right away.
+    let code = create_pairing_code_for_user(&state.db, &bob_id, 10)
+        .await
+        .unwrap();
+    let response = app
+        .clone()
+        .oneshot(request(
+            "POST",
+            "/v1/pair",
+            None,
+            Some(serde_json::json!({"code": code, "device_name": "bob-phone", "platform": "ios"})),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let bob_token = body_json(response).await["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let response = app
+        .clone()
+        .oneshot(request(
+            "PATCH",
+            &format!("/v1/users/{bob_id}"),
+            Some(&token),
+            Some(serde_json::json!({"disabled": true})),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let patched = body_json(response).await;
+    assert!(patched["user"]["disabled_at"].is_string());
+
+    let response = app
+        .clone()
+        .oneshot(request("GET", "/v1/me", Some(&bob_token), None))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+    let response = app
+        .clone()
+        .oneshot(request(
+            "DELETE",
+            &format!("/v1/users/{bob_id}"),
+            Some(&token),
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+
+    let response = app
+        .clone()
+        .oneshot(request(
+            "DELETE",
+            &format!("/v1/users/{bob_id}?confirm=delete"),
+            Some(&token),
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(body_json(response).await["deleted"]["user_id"], bob_id);
+
+    let response = app
+        .oneshot(request("GET", "/v1/users", Some(&token), None))
+        .await
+        .unwrap();
+    assert_eq!(
+        body_json(response).await["users"].as_array().unwrap().len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn non_admin_devices_cannot_manage_users() {
+    let (_dir, state) = test_state().await;
+    let admin = pair(&state).await;
+    let app = routes::app(state.clone());
+
+    // Pairing codes attach to the existing "default" user, so a second member
+    // has to be created by the admin and then paired explicitly.
+    let created = body_json(
+        app.clone()
+            .oneshot(request(
+                "POST",
+                "/v1/users",
+                Some(&admin),
+                Some(serde_json::json!({"name": "member"})),
+            ))
+            .await
+            .unwrap(),
+    )
+    .await;
+    let member_id = created["user"]["id"].as_str().unwrap().to_string();
+    let code = create_pairing_code_for_user(&state.db, &member_id, 10)
+        .await
+        .unwrap();
+    let member = body_json(
+        app.clone()
+            .oneshot(request(
+                "POST",
+                "/v1/pair",
+                None,
+                Some(
+                    serde_json::json!({"code": code, "device_name": "member", "platform": "macos"}),
+                ),
+            ))
+            .await
+            .unwrap(),
+    )
+    .await["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let response = app
+        .oneshot(request("GET", "/v1/users", Some(&member), None))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn backups_can_be_created_listed_and_verified() {
+    let (_dir, state) = test_state().await;
+    let token = pair(&state).await;
+    let app = routes::app(state.clone());
+
+    let response = app
+        .clone()
+        .oneshot(request("POST", "/v1/backups", Some(&token), None))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let created = body_json(response).await;
+    assert_eq!(created["integrity"], "ok");
+    assert!(created["bytes"].as_u64().unwrap() > 0);
+    let path = created["path"].as_str().unwrap().to_string();
+    let name = std::path::Path::new(&path)
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .to_string();
+
+    let response = app
+        .clone()
+        .oneshot(request("GET", "/v1/backups", Some(&token), None))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let listed = body_json(response).await;
+    assert_eq!(listed["backups"].as_array().unwrap().len(), 1);
+    assert_eq!(listed["enabled"], true);
+
+    let response = app
+        .clone()
+        .oneshot(request(
+            "GET",
+            &format!("/v1/backups/{name}/verify"),
+            Some(&token),
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(body_json(response).await["integrity"], "ok");
+
+    let response = app
+        .oneshot(request(
+            "GET",
+            "/v1/backups/nope/verify",
+            Some(&token),
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn muted_notification_types_skip_the_inbox() {
+    use personal_agent_backend::services::notification_prefs;
+    use personal_agent_backend::services::notifications;
+
+    let (_dir, state) = test_state().await;
+    let token = pair(&state).await;
+    let app = routes::app(state.clone());
+
+    let response = app
+        .clone()
+        .oneshot(request(
+            "PUT",
+            "/v1/settings",
+            Some(&token),
+            Some(serde_json::json!({"values": {
+                "notify_muted_types": ["turn.completed"],
+                "notify_quiet_hours_start": "22:00",
+                "notify_quiet_hours_end": "07:00",
+                "notify_timezone": "Asia/Shanghai",
+                "notify_daily_limit": 5,
+            }})),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let settings = body_json(response).await;
+    assert_eq!(
+        settings["notifications"]["muted_types"][0],
+        "turn.completed"
+    );
+    assert_eq!(settings["notifications"]["quiet_hours_start"], "22:00");
+    assert_eq!(settings["notifications"]["daily_limit"], 5);
+
+    let me = body_json(
+        app.clone()
+            .oneshot(request("GET", "/v1/me", Some(&token), None))
+            .await
+            .unwrap(),
+    )
+    .await;
+    let user_id = me["user"]["id"].as_str().unwrap().to_string();
+
+    let muted = notifications::create_unless_muted(
+        &state.db,
+        &user_id,
+        None,
+        "turn.completed",
+        "done",
+        "",
+        serde_json::json!({}),
+    )
+    .await
+    .unwrap();
+    assert!(muted.is_none());
+
+    let kept = notifications::create_unless_muted(
+        &state.db,
+        &user_id,
+        None,
+        "approval.requested",
+        "needs approval",
+        "",
+        serde_json::json!({}),
+    )
+    .await
+    .unwrap();
+    assert!(kept.is_some());
+
+    let prefs = notification_prefs::load(&state.db, &user_id).await.unwrap();
+    assert!(prefs.is_muted("turn.completed"));
+    assert_eq!(prefs.daily_limit, 5);
+
+    let response = app
+        .oneshot(request(
+            "PUT",
+            "/v1/settings",
+            Some(&token),
+            Some(serde_json::json!({"values": {"notify_timezone": "Mars/Olympus"}})),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }

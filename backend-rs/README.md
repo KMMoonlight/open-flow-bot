@@ -33,7 +33,8 @@
 - **OpenAPI / 稳定错误码 / WS ack / readiness / Prometheus**
 - **加密凭证库 + MCP 认证头、可选 egress proxy**
 - **SSRF 防护**：`web_extract` 手动跟随重定向并逐跳校验目标，`browser open` 同样校验；默认阻止 loopback/私网/link-local/cloud metadata，`ALLOW_PRIVATE_URLS=1` 仅供本机或内网调试，`WEB_BLOCKLIST` 按域名（含子域）屏蔽站点
-- **备份恢复 CLI：`admin backup` / `admin restore`**
+- **备份**：`admin backup` / `admin restore` 走 CLI；`GET/POST /v1/backups` 让控制台列出与立即创建备份（`VACUUM INTO` + 工作区/文件目录 + `manifest.json`，可 AES-256-GCM 加密、按保留数清理），`GET /v1/backups/{name}/verify` 做 `PRAGMA integrity_check`。恢复必须停服替换数据库，因此**不提供 HTTP 接口**，只留 `admin restore`（需 `ADMIN_RESTORE_CONFIRM=1`）
+- **管理员用户管理**：`GET/POST /v1/users`、`PATCH/DELETE /v1/users/{user_id}`（`{role}`/`{disabled}`、删除需 `?confirm=delete`）。首个注册用户自动成为管理员；停用会撤销该用户全部设备；不能降级/停用自己或最后一个管理员
 - **浏览器侧车**：Playwright + Chromium，`BROWSER_PROVIDER=local|cdp|browserbase` 可选本地、远程 CDP 或 Browserbase 托管会话；`browser` 工具支持前进/后退、按键、滚动、控制台日志、图片列表、页面内 JS `exec`、CDP allowlist、对话框处理、加密凭证库自动填表（以及原有的打开/快照/点击/输入/截图/下载/多标签页）；`/v1/browser/credentials` 保存站点登录，密码不进入模型上下文，填表同时校验主机名、scheme 与端口
 - **图片与视频理解**：`view_image` 读取工作区图片或上传/生成的文件（含浏览器截图），以附件形式挂到 tool 消息；`vision_analyze` 用当前 provider/模型直接分析工作区或公网图片；`image_generate` 调 OpenAI Images 或 FAL（`IMAGE_PROVIDER=openai|fal`）生成/编辑并落盘；`video_analyze` 在 executor 用 ffmpeg 抽帧后逐帧分析；`video_generate` 调通用视频后端或 xAI（`VIDEO_PROVIDER=auto|generic|xai`，支持生成/编辑/延长与异步轮询），下载大小受限且逐跳 SSRF 校验。OpenAI 走 tool 后的合成 user 图片消息，Anthropic 走 `tool_result` 内 image block，历史回放时自动恢复多模态输入
 - `admin` CLI：`pair` / `devices` / `revoke` / `oauth login|import|set|list|delete|refresh`
@@ -44,13 +45,13 @@
 - **保留与并发**：事件/job/subagent/通知/快照保留清理；每用户并发 turn 上限
 - **推理内容**：持久化 provider 原生 reasoning（Anthropic `thinking`/`redacted_thinking`、Responses `reasoning` item、OpenAI Chat `reasoning_content`），随消息 API 以 `reasoning` 字段返回；回放时只发送当前 provider 可接受且带签名的块，跨 provider fallback 不会串格式。Anthropic 扩展思考用 `ANTHROPIC_THINKING_BUDGET_TOKENS` 开启（0 为关闭）
 - **命令执行环境**：未启用沙箱时，executor 在启动子进程前剥离含 `TOKEN`/`SECRET`/`PASSWORD`/`API_KEY` 等特征的环境变量（以及 `SSH_AUTH_SOCK`、`DATABASE_URL` 等精确项），显式 proxy 变量仍会注入
-- 测试：298 个，覆盖 API/WS/executor（含 grep/glob/process/read_image、mkdir/move/delete 与根目录拒绝、Docker/自定义终端后端命令构造、快照 diff/按数量裁剪/回滚后删除新增文件）/工具（含 todo、goal、send_file、view_image、HTML title、cronjob、文件修改工具分发、并发执行、execute_code 工具桥/allowlist/策略与编辑路径、vision/image/video 多模态、FAL/xAI 媒体轮询）/审批（含 ask_user 多问题与 fail-closed、恢复批次并发、命令 denylist、破坏性文件工具、smart 模式放行/升级/拒绝、插件工具不可被 smart 放行、凭证访问拦截、ask_user 不被智能审批接管与 hardline 不可绕过）/OpenAI 兼容入口（模型列表、非流式、SSE、幂等重放、错误信封、客户端工具直连与流式 tool_calls、tool_choice none/未知函数、embeddings float/base64 与未配置 key）/会话心跳（CRUD 与校验、空闲才触发、遗漏 tick 合并、暂停、@ 引用展开、无人值守审批 fail-closed、删除会话清理）/调度暂停/SSRF 与域名黑名单/文件/文档解析/设置/sync/jobs（含并发、no_agent、@ 引用展开、遗漏补跑与 webhook payload）/技能 curator 与 references 路径校验/记忆语义去重与写入扫描/外部记忆 provider 筛查、瞬时失败重试与 update/delete 镜像/上下文文件注入告警/@ 引用解析与 HTML 清理/provider fallback 模型与可用性及多 key 轮换/Gemini、Bedrock、Azure provider 协议（含 Gemini 400 密钥轮换与工具结果图片）/推理内容解析与持久化/压缩（含工具结果微压缩、摘要消息化与辅助路由去重）/Anthropic prompt cache TTL 与 beta 头合并/OpenRouter provider routing（含按模型覆盖）/子代理（含后台模式、批量委派与 output_schema 校验）/JSON Schema 子集/MCP（含 OAuth token 刷新与轮换、tool_search/tool_describe/tool_call 渐进发现与审批、拒绝借桥调用核心工具）/webhook/快照/限流/FTS（含 CJK trigram）/session_search/prompt 快照稳定（记忆、技能索引、goals note）/Anthropic 与 Responses 流协议/进程 stdin 与 wait/浏览器扩展动作与凭证库（含 scheme/port 绑定）/OAuth 订阅（刷新、refresh token 轮换、401 重试、Bearer 与账号 JWT）/生命周期钩子（block/modify/timeout/pre_command/pre_verify/transform/webhook 签名/插件加载与工具）/子代理 worktree 隔离/预算/多用户-Bot 隔离
+- 测试：346 个，覆盖 API/WS/executor（含 grep/glob/process/read_image、mkdir/move/delete 与根目录拒绝、Docker/自定义终端后端命令构造、快照 diff/按数量裁剪/回滚后删除新增文件）/工具（含 todo、goal、send_file、view_image、HTML title、cronjob、文件修改工具分发、并发执行、execute_code 工具桥/allowlist/策略与编辑路径、vision/image/video 多模态、FAL/xAI 媒体轮询）/审批（含 ask_user 多问题与 fail-closed、恢复批次并发、命令 denylist、破坏性文件工具、smart 模式放行/升级/拒绝、插件工具不可被 smart 放行、凭证访问拦截、ask_user 不被智能审批接管与 hardline 不可绕过）/OpenAI 兼容入口（模型列表、非流式、SSE、幂等重放、错误信封、客户端工具直连与流式 tool_calls、tool_choice none/未知函数、embeddings float/base64 与未配置 key）/会话心跳（CRUD 与校验、空闲才触发、遗漏 tick 合并、暂停、@ 引用展开、无人值守审批 fail-closed、删除会话清理）/调度暂停/SSRF 与域名黑名单/文件/文档解析/设置/sync/jobs（含并发、no_agent、@ 引用展开、遗漏补跑与 webhook payload）/技能 curator 与 references 路径校验/记忆语义去重与写入扫描/外部记忆 provider 筛查、瞬时失败重试与 update/delete 镜像/上下文文件注入告警/@ 引用解析与 HTML 清理/provider fallback 模型与可用性及多 key 轮换/Gemini、Bedrock、Azure provider 协议（含 Gemini 400 密钥轮换与工具结果图片）/推理内容解析与持久化/压缩（含工具结果微压缩、摘要消息化与辅助路由去重）/Anthropic prompt cache TTL 与 beta 头合并/OpenRouter provider routing（含按模型覆盖）/子代理（含后台模式、批量委派与 output_schema 校验）/JSON Schema 子集/MCP（含 OAuth token 刷新与轮换、tool_search/tool_describe/tool_call 渐进发现与审批、拒绝借桥调用核心工具）/webhook/快照/限流/FTS（含 CJK trigram）/session_search/prompt 快照稳定（记忆、技能索引、goals note）/Anthropic 与 Responses 流协议/进程 stdin 与 wait/浏览器扩展动作与凭证库（含 scheme/port 绑定）/OAuth 订阅（刷新、refresh token 轮换、401 重试、Bearer 与账号 JWT）/生命周期钩子（block/modify/timeout/pre_command/pre_verify/transform/webhook 签名/插件加载与工具）/子代理 worktree 隔离/预算/多用户-Bot 隔离/管理员用户管理（建号、改角色、停用、删除与越权拒绝）/备份（创建、列表、校验）/通知偏好静默/OpenAPI 一致性（分组声明、401、$ref 可解析）
 
 部署：
 
 ```bash
 cd ..
-mkdir -p data-rs/{db,files,workspace,snapshots,memory,skills,plugins,logs}
+mkdir -p data-rs/{db,files,workspace,snapshots,memory,skills,plugins,logs,backups}
 docker compose up -d --build
 ```
 
@@ -105,3 +106,5 @@ tests/                集成测试（含 features.rs 新功能覆盖）
 ## 与 Python 原型的关系
 
 `../backend/` 是可运行的 Python 版，仅作为行为参考；根目录 `docker-compose.yml` 已经切到 `backend-rs`，Python 版用 `docker-compose.python.yml` 单独启动。
+
+Python 原型已冻结：新功能只进 `backend-rs`，原型的依赖与镜像不再更新，也不接受功能修复。它保留在仓库里只为对照历史行为；`docker-compose.python.yml` 同理。

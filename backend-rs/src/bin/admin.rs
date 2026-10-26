@@ -7,10 +7,10 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{Duration, SecondsFormat, Utc};
 use sha2::{Digest, Sha256};
 
-use personal_agent_backend::agent::executor_client::ExecutorClient;
 use personal_agent_backend::auth::Device;
 use personal_agent_backend::config::Config;
 use personal_agent_backend::db;
+use personal_agent_backend::services::backup::{self, safe_scope};
 use personal_agent_backend::services::pairing::{
     create_pairing_code, create_pairing_code_for_user,
 };
@@ -100,12 +100,8 @@ async fn main() -> anyhow::Result<()> {
                     std::process::exit(2);
                 };
                 if users::disable_user(&pool, user_id).await? {
-                    sqlx::query("UPDATE devices SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL")
-                        .bind(db::now_iso())
-                        .bind(user_id)
-                        .execute(&pool)
-                        .await?;
-                    println!("disabled");
+                    let revoked = users::revoke_devices(&pool, user_id).await?;
+                    println!("disabled ({revoked} device token(s) revoked)");
                 } else {
                     println!("user not found or already disabled");
                 }
@@ -115,13 +111,7 @@ async fn main() -> anyhow::Result<()> {
                     eprintln!("usage: admin user enable <user_id>");
                     std::process::exit(2);
                 };
-                let result = sqlx::query(
-                    "UPDATE users SET disabled_at = NULL WHERE id = ? AND disabled_at IS NOT NULL",
-                )
-                .bind(user_id)
-                .execute(&pool)
-                .await?;
-                if result.rows_affected() == 1 {
+                if users::enable_user(&pool, user_id).await? {
                     println!("enabled");
                 } else {
                     println!("user not found or already active");
@@ -143,7 +133,11 @@ async fn main() -> anyhow::Result<()> {
                     eprintln!("refusing to delete a user without ADMIN_DELETE_CONFIRM=1");
                     std::process::exit(2);
                 }
-                delete_user(&pool, &config, user_id).await?;
+                let summary = users::purge_user(&pool, &config, user_id).await?;
+                println!(
+                    "deleted user {} ({}) with {} bot(s)",
+                    summary.user_id, summary.name, summary.bots
+                );
             }
             Some("role") => {
                 let (Some(user_id), Some(role)) = (args.get(3), args.get(4)) else {
@@ -152,6 +146,10 @@ async fn main() -> anyhow::Result<()> {
                 };
                 if role != "admin" && role != "user" {
                     eprintln!("role must be admin or user");
+                    std::process::exit(2);
+                }
+                if role == "user" && users::active_admin_count(&pool, Some(user_id)).await? == 0 {
+                    eprintln!("refusing to demote the last active admin");
                     std::process::exit(2);
                 }
                 if users::set_role(&pool, user_id, role).await? {
@@ -166,22 +164,50 @@ async fn main() -> anyhow::Result<()> {
             }
         },
         Some("backup") => {
-            let Some(target) = args.get(2) else {
-                eprintln!("usage: admin backup <target-dir>");
-                std::process::exit(2);
-            };
-            backup(&pool, &config, Path::new(target)).await?;
+            if args.get(2).map(String::as_str) == Some("list") {
+                let root = backup::root_dir(&config);
+                let entries = backup::list(&root);
+                if entries.is_empty() {
+                    println!("No backups in {}", root.display());
+                }
+                for entry in entries {
+                    println!(
+                        "{}  enc={}  {} bytes  integrity={}  {}",
+                        entry["name"].as_str().unwrap_or_default(),
+                        entry["encrypted"].as_bool().unwrap_or(false),
+                        entry["bytes"].as_u64().unwrap_or(0),
+                        entry["integrity"].as_str().unwrap_or("unknown"),
+                        entry["created_at"].as_str().unwrap_or("unknown"),
+                    );
+                }
+                return Ok(());
+            }
+            let mut target = backup::root_dir(&config);
+            if let Some(dir) = args.get(2) {
+                target = PathBuf::from(dir);
+            }
+            let summary = backup::create(&target, &pool, &config).await?;
+            println!("backup written to {}", summary.path.display());
+            println!(
+                "integrity: {}  size: {} bytes  encrypted: {}",
+                summary.integrity, summary.bytes, summary.encrypted
+            );
+            for path in &summary.removed {
+                println!("pruned {}", path.display());
+            }
         }
         Some("restore") => {
             let Some(source) = args.get(2) else {
-                eprintln!("usage: admin restore <backup-dir>");
+                eprintln!("usage: admin restore <backup-dir|backup.zip|backup.wba>");
                 std::process::exit(2);
             };
             if std::env::var("ADMIN_RESTORE_CONFIRM").as_deref() != Ok("1") {
                 eprintln!("refusing to restore without ADMIN_RESTORE_CONFIRM=1; stop api first");
                 std::process::exit(2);
             }
-            restore(&pool, &config, Path::new(source)).await?;
+            let materialized =
+                backup::restore_into(Path::new(source), &config, backup::key_for(&config)).await?;
+            println!("restore complete from {}", materialized.display());
         }
         Some("audit") => match args.get(2).map(String::as_str) {
             Some("prune") => {
@@ -377,155 +403,6 @@ async fn export_user(pool: &sqlx::SqlitePool, user_id: &str, target: &Path) -> a
     std::fs::write(&path, serde_json::to_string_pretty(&payload)?)?;
     println!("export written to {}", path.display());
     Ok(())
-}
-
-async fn delete_user(
-    pool: &sqlx::SqlitePool,
-    config: &Config,
-    user_id: &str,
-) -> anyhow::Result<()> {
-    let user = users::get_user(pool, user_id)
-        .await?
-        .ok_or_else(|| anyhow::anyhow!("user not found"))?;
-    let bot_ids: Vec<(String,)> = sqlx::query_as("SELECT id FROM bots WHERE user_id = ?")
-        .bind(user_id)
-        .fetch_all(pool)
-        .await?;
-    let mut tx = pool.begin().await?;
-    let statements = [
-        "DELETE FROM message_attachments WHERE message_seq IN (SELECT seq FROM messages WHERE conversation_id IN (SELECT id FROM conversations WHERE user_id = ?))",
-        "DELETE FROM message_embeddings WHERE user_id = ?",
-        "DELETE FROM approvals WHERE turn_id IN (SELECT id FROM turns WHERE user_id = ?)",
-        "DELETE FROM turns WHERE user_id = ?",
-        "DELETE FROM messages WHERE conversation_id IN (SELECT id FROM conversations WHERE user_id = ?)",
-        "DELETE FROM conversation_summaries WHERE conversation_id IN (SELECT id FROM conversations WHERE user_id = ?)",
-        "DELETE FROM conversation_heartbeats WHERE user_id = ?",
-        "DELETE FROM conversations WHERE user_id = ?",
-        "DELETE FROM job_runs WHERE job_id IN (SELECT id FROM jobs WHERE user_id = ?)",
-        "DELETE FROM jobs WHERE user_id = ?",
-        "DELETE FROM webhook_deliveries WHERE user_id = ?",
-        "DELETE FROM webhook_nonces WHERE webhook_id IN (SELECT id FROM webhooks WHERE user_id = ?)",
-        "DELETE FROM webhooks WHERE user_id = ?",
-        "DELETE FROM subagent_runs WHERE user_id = ?",
-        "DELETE FROM goals WHERE user_id = ?",
-        "DELETE FROM notifications WHERE user_id = ?",
-        "DELETE FROM events WHERE user_id = ?",
-        "DELETE FROM memories WHERE user_id = ?",
-        "DELETE FROM mcp_servers WHERE user_id = ?",
-        "DELETE FROM secrets WHERE user_id = ?",
-        "DELETE FROM files WHERE user_id = ?",
-        "DELETE FROM user_settings WHERE user_id = ?",
-        "DELETE FROM pairing_codes WHERE user_id = ?",
-        "DELETE FROM devices WHERE user_id = ?",
-        "DELETE FROM bots WHERE user_id = ?",
-        "DELETE FROM audit_log WHERE user_id = ?",
-        "DELETE FROM users WHERE id = ?",
-    ];
-    for statement in statements {
-        sqlx::query(statement)
-            .bind(user_id)
-            .execute(&mut *tx)
-            .await?;
-    }
-    tx.commit().await?;
-
-    let _ = std::fs::remove_dir_all(config.files_dir_for_user(user_id));
-    let _ = std::fs::remove_dir_all(config.workspace_dir_for_user(user_id));
-    let _ = std::fs::remove_dir_all(config.skills_dir_for_user(user_id));
-    for (bot_id,) in &bot_ids {
-        let _ = std::fs::remove_dir_all(config.data_dir.join("memory").join(safe_scope(bot_id)));
-    }
-    let executor_purged = match ExecutorClient::new(config).snapshot_purge(user_id).await {
-        Ok(value) => value
-            .get("removed")
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(false),
-        Err(error) => {
-            eprintln!("warning: executor snapshot purge failed: {error}");
-            false
-        }
-    };
-    if !executor_purged {
-        let _ = std::fs::remove_dir_all(snapshots_dir().join(safe_scope(user_id)));
-    }
-    println!("deleted user {} ({})", user.id, user.name);
-    Ok(())
-}
-
-fn safe_scope(value: &str) -> String {
-    let cleaned: String = value
-        .chars()
-        .filter(|value| value.is_ascii_alphanumeric() || *value == '_' || *value == '-')
-        .collect();
-    if cleaned.is_empty() {
-        "default".into()
-    } else {
-        cleaned
-    }
-}
-
-fn copy_dir(source: &Path, target: &Path) -> anyhow::Result<()> {
-    if !source.exists() {
-        return Ok(());
-    }
-    std::fs::create_dir_all(target)?;
-    for entry in std::fs::read_dir(source)? {
-        let entry = entry?;
-        let source_path = entry.path();
-        let target_path = target.join(entry.file_name());
-        if source_path.is_dir() {
-            copy_dir(&source_path, &target_path)?;
-        } else if source_path.is_file() {
-            std::fs::copy(&source_path, &target_path)?;
-        }
-    }
-    Ok(())
-}
-
-async fn backup(pool: &sqlx::SqlitePool, config: &Config, target: &Path) -> anyhow::Result<()> {
-    std::fs::create_dir_all(target)?;
-    let target_db = target.join("agent.db");
-    if target_db.exists() {
-        std::fs::remove_file(&target_db)?;
-    }
-    let escaped = target_db.to_string_lossy().replace('\'', "''");
-    sqlx::query(&format!("VACUUM INTO '{}'", escaped))
-        .execute(pool)
-        .await?;
-    for name in ["files", "workspace", "memory", "skills"] {
-        copy_dir(&config.data_dir.join(name), &target.join(name))?;
-    }
-    let snapshots = snapshots_dir();
-    if snapshots.exists() {
-        copy_dir(&snapshots, &target.join("snapshots"))?;
-    }
-    println!("backup written to {}", target.display());
-    Ok(())
-}
-
-async fn restore(_pool: &sqlx::SqlitePool, config: &Config, source: &Path) -> anyhow::Result<()> {
-    let source_db = source.join("agent.db");
-    if !source_db.exists() {
-        anyhow::bail!("backup does not contain agent.db");
-    }
-    let db_path = config.data_dir.join("db").join("agent.db");
-    std::fs::create_dir_all(db_path.parent().unwrap_or(&config.data_dir))?;
-    std::fs::copy(&source_db, &db_path)?;
-    let _ = std::fs::remove_file(config.data_dir.join("db").join("agent.db-wal"));
-    let _ = std::fs::remove_file(config.data_dir.join("db").join("agent.db-shm"));
-    for name in ["files", "workspace", "memory", "skills"] {
-        copy_dir(&source.join(name), &config.data_dir.join(name))?;
-    }
-    let snapshots = snapshots_dir();
-    if source.join("snapshots").exists() {
-        copy_dir(&source.join("snapshots"), &snapshots)?;
-    }
-    println!("restore complete from {}", source.display());
-    Ok(())
-}
-
-fn snapshots_dir() -> PathBuf {
-    PathBuf::from(std::env::var("SNAPSHOTS_DIR").unwrap_or_else(|_| "/snapshots".into()))
 }
 
 async fn oauth(

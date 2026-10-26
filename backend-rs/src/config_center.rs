@@ -517,6 +517,25 @@ const RUNTIME_FIELDS: &[FieldSpec] = &[
     FieldSpec::boolean("TURN_INLINE", "同步执行轮次", "runtime").advanced(),
 ];
 
+const BACKUP_FIELDS: &[FieldSpec] = &[
+    FieldSpec::boolean("BACKUP_ENABLED", "定时备份", "backup"),
+    FieldSpec::int(
+        "BACKUP_INTERVAL_HOURS",
+        "备份间隔（小时）",
+        "backup",
+        1.0,
+        168.0,
+    )
+    .hot(),
+    FieldSpec::int("BACKUP_KEEP", "保留份数", "backup", 1.0, 60.0),
+    FieldSpec::text("BACKUP_DIR", "备份目录", "backup")
+        .advanced()
+        .placeholder("留空则使用 data/backups"),
+    FieldSpec::secret("BACKUP_ENCRYPTION_KEY", "加密密钥", "backup")
+        .advanced()
+        .placeholder("base64 的 32 字节密钥；留空则明文备份"),
+];
+
 static GROUP_OPENAI: GroupSpec = GroupSpec {
     id: "openai",
     label: "OpenAI 兼容",
@@ -592,6 +611,11 @@ static GROUP_RUNTIME: GroupSpec = GroupSpec {
     label: "运行环境",
     fields: RUNTIME_FIELDS,
 };
+static GROUP_BACKUP: GroupSpec = GroupSpec {
+    id: "backup",
+    label: "备份与恢复",
+    fields: BACKUP_FIELDS,
+};
 
 const SECTIONS: &[SectionSpec] = &[
     SectionSpec {
@@ -633,6 +657,11 @@ const SECTIONS: &[SectionSpec] = &[
         id: "runtime",
         label: "运行",
         groups: &[&GROUP_RUNTIME],
+    },
+    SectionSpec {
+        id: "backup",
+        label: "备份",
+        groups: &[&GROUP_BACKUP],
     },
 ];
 
@@ -1009,6 +1038,16 @@ fn apply_one(config: &mut Config, key: &str, value: &str) {
             }
         }
         "TURN_INLINE" => config.turn_inline = truthy(value),
+        "BACKUP_ENABLED" => config.backup_enabled = truthy(value),
+        "BACKUP_INTERVAL_HOURS" => {
+            config.backup_interval_hours =
+                int_or(value, config.backup_interval_hours as i64).clamp(1, 168) as u64
+        }
+        "BACKUP_KEEP" => {
+            config.backup_keep = int_or(value, config.backup_keep as i64).clamp(1, 60) as usize
+        }
+        "BACKUP_DIR" => config.backup_dir = nonempty(value),
+        "BACKUP_ENCRYPTION_KEY" => config.backup_encryption_key = nonempty(value),
         _ => {}
     }
 }
@@ -1194,6 +1233,11 @@ pub fn field_value(config: &Config, key: &str) -> FieldValue {
         "EXECUTE_CODE_BRIDGE_HOST" => text(config.execute_code_bridge_host.clone()),
         "EXECUTOR_URL" => text(config.executor_url.clone()),
         "TURN_INLINE" => text(config.turn_inline.to_string()),
+        "BACKUP_ENABLED" => text(config.backup_enabled.to_string()),
+        "BACKUP_INTERVAL_HOURS" => text(config.backup_interval_hours.to_string()),
+        "BACKUP_KEEP" => text(config.backup_keep.to_string()),
+        "BACKUP_DIR" => text(config.backup_dir.clone().unwrap_or_default()),
+        "BACKUP_ENCRYPTION_KEY" => FieldValue::Secret(config.backup_encryption_key.is_some()),
         _ => text(String::new()),
     }
 }

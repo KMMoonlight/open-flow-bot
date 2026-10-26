@@ -90,6 +90,24 @@ pub fn extract(name: &str, mime: &str, data: &[u8]) -> Option<Extracted> {
     })
 }
 
+/// Explain why `extract` returned `None`, so callers can tell a scanned PDF
+/// apart from an unsupported format. `None` means "nothing to report".
+pub fn note(name: &str, mime: &str, size: usize) -> Option<&'static str> {
+    let extension = Path::new(name)
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let is_pdf = extension == "pdf" || mime.eq_ignore_ascii_case("application/pdf");
+    if !is_pdf {
+        return None;
+    }
+    if size > 25 * 1024 * 1024 {
+        return Some("PDF is larger than 25MB, text extraction was skipped.");
+    }
+    Some("PDF has no text layer (likely a scanned document); OCR is required to read it.")
+}
+
 fn is_text(extension: &str, mime: &str) -> bool {
     mime.starts_with("text/")
         || matches!(
@@ -256,5 +274,17 @@ mod tests {
         .unwrap();
         assert!(extracted.text.contains("Hello & bye"));
         assert!(!extracted.text.contains("x"));
+    }
+
+    #[test]
+    fn explains_missing_pdf_text_layer() {
+        assert!(note("scan.pdf", "application/pdf", 1024).is_some());
+        assert!(note("scan.PDF", "application/octet-stream", 1024).is_some());
+        assert!(
+            note("huge.pdf", "application/pdf", 26 * 1024 * 1024)
+                .unwrap()
+                .contains("25MB")
+        );
+        assert!(note("notes.md", "text/markdown", 10).is_none());
     }
 }

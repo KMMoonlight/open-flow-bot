@@ -17,7 +17,10 @@ use crate::services::audit;
 use crate::services::documents;
 use crate::state::AppState;
 
-const MAX_FILE_BYTES: usize = 50 * 1024 * 1024;
+/// Upload ceiling for a single file. The route also installs this value as the
+/// request body limit, otherwise uploads die at Axum's 2MB multipart default
+/// long before the documented 50MB mark.
+pub const MAX_FILE_BYTES: usize = 50 * 1024 * 1024;
 
 #[derive(Debug, FromRow)]
 struct FileRow {
@@ -112,6 +115,11 @@ pub async fn upload(
     } else {
         false
     };
+    let text_note = if text_available {
+        None
+    } else {
+        documents::note(&name, &mime, data.len())
+    };
     let file_id = uuid::Uuid::new_v4().simple().to_string();
     let created = now_iso();
     sqlx::query(
@@ -146,6 +154,7 @@ pub async fn upload(
             "created_at": created,
             "text_available": text_available,
             "text_path": if text_available { Some(text_path) } else { None },
+            "text_note": text_note,
         })),
     ))
 }

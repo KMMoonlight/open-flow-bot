@@ -2,23 +2,31 @@ import { useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import {
   Activity,
+  ArchiveRestore,
   Bell,
   Bot,
   Brain,
   Clock3,
   Cpu,
-  FileJson,
+  BookOpen,
+  FolderOpen,
+  KeyRound,
   LayoutDashboard,
   LogOut,
   Menu,
   MessagesSquare,
+  Package,
   Puzzle,
   ScrollText,
+  Search,
   Server,
   Settings,
   Settings2,
   ShieldCheck,
   Smartphone,
+  Target,
+  Users,
+  Webhook,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -47,6 +55,8 @@ const groups: NavGroup[] = [
       { to: "/", label: "总览", icon: LayoutDashboard, end: true },
       { to: "/conversations", label: "会话", icon: MessagesSquare },
       { to: "/bots", label: "Bot", icon: Bot },
+      { to: "/goals", label: "目标", icon: Target },
+      { to: "/subagents", label: "子代理", icon: Bot },
     ],
   },
   {
@@ -55,6 +65,8 @@ const groups: NavGroup[] = [
       { to: "/jobs", label: "定时任务", icon: Clock3 },
       { to: "/approvals", label: "审批", icon: ShieldCheck },
       { to: "/notifications", label: "通知", icon: Bell },
+      { to: "/webhooks", label: "Webhook", icon: Webhook },
+      { to: "/hooks", label: "生命周期钩子", icon: Activity },
     ],
   },
   {
@@ -63,6 +75,10 @@ const groups: NavGroup[] = [
       { to: "/memories", label: "记忆", icon: Brain },
       { to: "/skills", label: "技能", icon: Puzzle },
       { to: "/mcp", label: "MCP 服务", icon: Server },
+      { to: "/plugins", label: "插件", icon: Package },
+      { to: "/search", label: "搜索", icon: Search },
+      { to: "/files", label: "文件", icon: FolderOpen },
+      { to: "/snapshots", label: "快照", icon: ArchiveRestore },
     ],
   },
   {
@@ -70,6 +86,9 @@ const groups: NavGroup[] = [
     items: [
       { to: "/audit", label: "审计日志", icon: ScrollText },
       { to: "/devices", label: "设备", icon: Smartphone },
+      { to: "/users", label: "用户", icon: Users },
+      { to: "/secrets", label: "密钥与凭据", icon: KeyRound },
+      { to: "/backups", label: "备份", icon: ArchiveRestore },
       { to: "/config", label: "配置", icon: Settings2 },
       { to: "/models", label: "模型", icon: Cpu },
       { to: "/settings", label: "设置", icon: Settings },
@@ -187,20 +206,25 @@ function SidebarContent({
                 {statusLabel}
               </span>
             </button>
-            <a
-              href="/v1/openapi.json"
-              target="_blank"
-              rel="noreferrer"
+            <NavLink
+              to="/api-docs"
               onClick={onNavigate}
-              className="group flex items-center gap-2 rounded px-2 py-1.5 text-[13px] font-medium text-ink-secondary transition-colors hover:bg-canvas"
+              className={({ isActive }) =>
+                cn(
+                  "group flex items-center gap-2 rounded px-2 py-1.5 text-[13px] font-medium transition-colors",
+                  isActive
+                    ? "bg-primary-wash text-primary-active"
+                    : "text-ink-secondary hover:bg-canvas",
+                )
+              }
             >
-              <FileJson
+              <BookOpen
                 size={15}
                 strokeWidth={1.8}
                 className="text-ink-faint group-hover:text-ink-muted"
               />
               <span className="flex-1">API 文档</span>
-            </a>
+            </NavLink>
           </div>
         </div>
       </nav>

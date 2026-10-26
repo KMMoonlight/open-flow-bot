@@ -741,7 +741,7 @@ async fn notify_completion(
         "status": status,
         "deep_link": format!("agent://conversation/{child_conversation_id}"),
     });
-    let _ = notifications::create(
+    let _ = notifications::create_unless_muted(
         db,
         user_id,
         Some(bot_id),
@@ -756,7 +756,7 @@ async fn notify_completion(
     let user_id = user_id.to_string();
     let kind = kind.to_string();
     tokio::spawn(async move {
-        push::notify_event(&config, &db, &user_id, &kind, payload).await;
+        push::notify_event_if_allowed(&config, &db, &user_id, &kind, payload).await;
     });
 }
 

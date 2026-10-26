@@ -46,13 +46,13 @@ Web console (React)            Flutter app (待开发)
 backend-rs/       Rust API、agent loop、工具、executor 服务
 admin/            Web 管理控制台（React + Vite + Tailwind）
 browser/          Playwright 浏览器侧车（Node.js）
-backend/          Python 参考原型（不部署）
-executor/         Python 参考执行器（不部署）
-docker-compose.yml        Rust 部署
-docker-compose.python.yml Python 原型部署
+backend/          Python 参考原型（已冻结，不再开发，仅作行为对照）
+executor/         Python 参考执行器（已冻结，不再开发）
+docker-compose.yml        Rust 部署（唯一受支持的部署方式）
+docker-compose.python.yml Python 原型的旧部署文件（保留以便考古，不再修复）
 Caddyfile
 .env.example
-data-rs/          运行时卷：db、files、workspace、snapshots、memory、skills、logs
+data-rs/          运行时卷：db、files、workspace、snapshots、memory、skills、plugins、logs、backups
 design/           两层架构设计文档
 research/         模块调研与原始笔记
 ```
@@ -90,7 +90,7 @@ openssl rand -hex 32
 ### 2. 准备数据目录
 
 ```bash
-mkdir -p data-rs/{db,files,workspace,snapshots,memory,skills,plugins,logs}
+mkdir -p data-rs/{db,files,workspace,snapshots,memory,skills,plugins,logs,backups}
 ```
 
 Linux 服务器上确保目录属于 `AGENT_UID:AGENT_GID`：
@@ -270,7 +270,7 @@ cargo test
 |---|---|---|
 | GET | `/v1/health` | 健康检查（DB + executor + browser） |
 | GET | `/v1/ready` | readiness；DB/executor 不可用时 503 |
-| GET | `/v1/openapi.json` | OpenAPI 3.1 文档 |
+| GET | `/v1/openapi.json` | OpenAPI 3.1 文档；控制台「API 文档」页把它渲染成可检索的网页（参数、示例、curl） |
 | POST | `/v1/pair` | 配对码换设备 token |
 | GET | `/v1/me` | 当前设备 + 当前用户 |
 | GET | `/v1/models` | OpenAI 兼容模型列表（`wency`、已注册 provider、`provider/model`；配置 embeddings 时含 embedding 模型） |
@@ -319,6 +319,10 @@ cargo test
 | PUT/DELETE | `/v1/secrets/{name}` | 创建/更新/删除加密凭证 |
 | POST | `/v1/secrets/rotate` | 用当前主密钥重加密当前用户的凭证 |
 | POST | `/v1/devices/{id}/rotate` | 轮换设备 token，旧 token 立即失效 |
+| GET/POST | `/v1/users` | 管理员：用户列表/新建（首个用户自动成为管理员） |
+| PATCH/DELETE | `/v1/users/{user_id}` | 管理员：改角色、启用/停用（停用会撤销其设备）、删除（`?confirm=delete`）；不能降级或删除自己与最后一个管理员 |
+| GET/POST | `/v1/backups` | 列出/立即创建备份（`VACUUM INTO` + 工作区/文件目录 + `manifest.json`，可 AES-256-GCM 加密，按保留数清理） |
+| GET | `/v1/backups/{name}/verify` | 校验备份文件的 `PRAGMA integrity_check`；恢复仍只走 CLI（`admin restore`） |
 | GET/POST | `/v1/jobs` | 定时任务；prompt 中的 `@` 引用会在每次运行时展开；`PATCH/DELETE /v1/jobs/{id}`，`POST /v1/jobs/{id}/run` / `cancel` |
 | GET/POST | `/v1/skills` | SKILL.md 技能；`GET/DELETE /v1/skills/{name}`；`GET /v1/skills/curator`、`POST /v1/skills/{name}/archive` |
 | POST | `/v1/conversations/{id}/compress` | 生成/更新上下文摘要 |
@@ -940,6 +944,8 @@ docker compose exec api admin backup /data/backups/2026-10-20
 docker compose exec api admin audit prune 90
 ```
 
+定时备份默认开启：每 `BACKUP_INTERVAL_HOURS`（默认 24）小时生成一份，保留 `BACKUP_KEEP`（默认 7）份，落在 `BACKUP_DIR`（默认 `data-rs/backups`），配置了 `BACKUP_ENCRYPTION_KEY` 时整份加密为 `.wba`。控制台的「备份」页可以手动触发与校验，恢复仍然只能在服务器上做。
+
 恢复需要先停 api，并显式确认：
 
 ```bash
@@ -1032,14 +1038,18 @@ rm -rf data-rs
 - Bubblewrap per-user shell sandbox；可关闭 sandbox 网络
 - 可选 `EGRESS_PROXY_URL`：把 executor shell 的 HTTP(S) 流量导向代理（非强制网络隔离）
 - 审计日志、通知收件箱、指标、Prometheus、readiness、OTLP tracing、心跳、SQLite WAL
-- 备份/恢复 CLI：`admin backup` / `admin restore`
+- 备份/恢复 CLI：`admin backup` / `admin restore`；`/v1/backups` 提供列表/创建/校验，恢复保持 CLI-only 并要求 `ADMIN_RESTORE_CONFIRM=1`
+- 管理员用户管理：`/v1/users` 建号/改角色/停用/删除，首位用户自动管理员，停用即撤销设备，删除需二次确认且留审计
+- Web 控制台覆盖运维面：用户、设备、备份、文件、快照、密钥与浏览器凭证、生命周期钩子、Webhook、插件、目标、子代理、全文/语义搜索
+- GitHub Actions CI：后端 `cargo fmt --check` + `cargo test --all-targets`，控制台 typecheck + build
 
 还没做：
 
-- APNs/FCM 直连（目前有通知收件箱 + `PUSH_WEBHOOK_URL` relay）
-- Flutter 客户端
-- 扫描版 PDF 的 OCR
-- 语音 STT/TTS、IM 网关/A2A/ACP、Web 控制台/CORS、水平扩展
+- APNs/FCM 直连（目前有通知收件箱 + `PUSH_WEBHOOK_URL` relay）；推送、语音与桌面打包都依赖原生客户端，后端不再补
+- Flutter 客户端（不在本仓库范围）
+- 扫描版 PDF 的 OCR：无文本层的 PDF 只在错误里说明"需要 OCR"，不会自动识别
+- 语音 STT/TTS、IM 网关/A2A/ACP、水平扩展（SQLite 单写者，多实例需要外部状态层）
+- 控制台不做 CORS：`Caddyfile` 把控制台与 `/v1` 放在同一来源，跨域部署需要自己加代理
 
 ## 设计文档
 

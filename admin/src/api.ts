@@ -150,6 +150,59 @@ export const api = {
   },
 };
 
+export async function uploadFile<T>(
+  path: string,
+  token: string,
+  file: File,
+): Promise<T> {
+  const form = new FormData();
+  form.append("file", file, file.name);
+  const response = await fetch(`${API_BASE}${path}`, {
+    method: "POST",
+    headers: { accept: "application/json", authorization: `Bearer ${token}` },
+    body: form,
+  });
+  const text = await response.text();
+  let payload: unknown = null;
+  if (text) {
+    try {
+      payload = JSON.parse(text);
+    } catch {
+      payload = text;
+    }
+  }
+  if (!response.ok) {
+    if (response.status === 401) {
+      window.dispatchEvent(new Event("wency:unauthorized"));
+    }
+    const body = (payload ?? {}) as ApiErrorBody;
+    const code = body.code ?? body.error?.type ?? "http_error";
+    const detail =
+      body.detail ??
+      body.error?.message ??
+      (typeof payload === "string" ? payload : "") ??
+      "";
+    throw new ApiError(
+      response.status,
+      code,
+      detail || `Request failed with status ${response.status}`,
+    );
+  }
+  return payload as T;
+}
+
+export function formatBytes(value?: number | null): string {
+  if (value === undefined || value === null) return "—";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let size = value;
+  let unit = 0;
+  while (size >= 1024 && unit < units.length - 1) {
+    size /= 1024;
+    unit += 1;
+  }
+  return `${unit === 0 ? size : size.toFixed(1)} ${units[unit]}`;
+}
+
 export function errorMessage(error: unknown): string {
   if (error instanceof ApiError) return error.message;
   if (error instanceof Error) return error.message;

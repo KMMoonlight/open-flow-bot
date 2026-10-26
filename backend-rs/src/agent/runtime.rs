@@ -3250,7 +3250,7 @@ impl AgentRuntime {
     }
 
     async fn complete(&self, turn: &TurnRow) -> Result<()> {
-        let _ = notifications::create(
+        let _ = notifications::create_unless_muted(
             &self.db,
             &turn.user_id,
             Some(&turn.bot_id),
@@ -3275,7 +3275,8 @@ impl AgentRuntime {
             "deep_link": format!("agent://conversation/{}", turn.conversation_id),
         });
         tokio::spawn(async move {
-            push::notify_event(&config, &db, &user_id, "turn.completed", push_payload).await;
+            push::notify_event_if_allowed(&config, &db, &user_id, "turn.completed", push_payload)
+                .await;
         });
         let _ = audit::record_scoped(
             &self.db,
@@ -3297,7 +3298,7 @@ impl AgentRuntime {
     }
 
     async fn fail(&self, turn: &TurnRow, message: &str) -> Result<()> {
-        let _ = notifications::create(
+        let _ = notifications::create_unless_muted(
             &self.db,
             &turn.user_id,
             Some(&turn.bot_id),
@@ -3323,7 +3324,8 @@ impl AgentRuntime {
             "deep_link": format!("agent://conversation/{}", turn.conversation_id),
         });
         tokio::spawn(async move {
-            push::notify_event(&config, &db, &user_id, "turn.failed", push_payload).await;
+            push::notify_event_if_allowed(&config, &db, &user_id, "turn.failed", push_payload)
+                .await;
         });
         let _ = audit::record_scoped(
             &self.db,

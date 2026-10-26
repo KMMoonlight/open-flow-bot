@@ -57,6 +57,28 @@ pub async fn create(
     get(db, user_id, &id).await?.ok_or(sqlx::Error::RowNotFound)
 }
 
+/// Create a notification unless the user muted this type.
+///
+/// Muting is a per-user preference ("I don't care about turn.completed"), so a
+/// muted notification is not recorded at all instead of piling up unread.
+#[allow(clippy::too_many_arguments)]
+pub async fn create_unless_muted(
+    db: &SqlitePool,
+    user_id: &str,
+    bot_id: Option<&str>,
+    kind: &str,
+    title: &str,
+    body: &str,
+    data: Value,
+) -> Result<Option<NotificationRow>, sqlx::Error> {
+    let prefs = crate::services::notification_prefs::load(db, user_id).await?;
+    if prefs.is_muted(kind) {
+        return Ok(None);
+    }
+    let row = create(db, user_id, bot_id, kind, title, body, data).await?;
+    Ok(Some(row))
+}
+
 pub async fn get(
     db: &SqlitePool,
     user_id: &str,

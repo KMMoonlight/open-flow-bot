@@ -142,6 +142,7 @@ pub fn serialize(raw: &HashMap<String, String>) -> Value {
         "always_allow_commands": always_allow,
         "deny_commands": deny_commands,
         "scheduler_paused": scheduler_paused,
+        "notifications": crate::services::notification_prefs::from_settings(raw).to_json(),
     })
 }
 

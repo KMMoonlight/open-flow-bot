@@ -157,6 +157,14 @@ pub struct Config {
     pub web_blocklist: Vec<String>,
     pub public_base_url: Option<String>,
     pub push_webhook_url: Option<String>,
+    /// Scheduled backups: `VACUUM INTO` plus the data directories, pruned to
+    /// `backup_keep` copies. A key turns each copy into one encrypted archive
+    /// instead of a readable directory.
+    pub backup_enabled: bool,
+    pub backup_interval_hours: u64,
+    pub backup_keep: usize,
+    pub backup_dir: Option<String>,
+    pub backup_encryption_key: Option<String>,
 }
 
 impl Config {
@@ -376,6 +384,13 @@ impl Config {
                 .ok()
                 .filter(|s| !s.is_empty()),
             push_webhook_url: std::env::var("PUSH_WEBHOOK_URL")
+                .ok()
+                .filter(|s| !s.is_empty()),
+            backup_enabled: env_bool_default("BACKUP_ENABLED", true),
+            backup_interval_hours: env_u64("BACKUP_INTERVAL_HOURS", 24).clamp(1, 168),
+            backup_keep: env_u64("BACKUP_KEEP", 7).clamp(1, 60) as usize,
+            backup_dir: std::env::var("BACKUP_DIR").ok().filter(|s| !s.is_empty()),
+            backup_encryption_key: std::env::var("BACKUP_ENCRYPTION_KEY")
                 .ok()
                 .filter(|s| !s.is_empty()),
         })

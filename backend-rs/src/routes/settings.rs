@@ -42,6 +42,12 @@ pub async fn update(
         "always_allow_commands",
         "deny_commands",
         "scheduler_paused",
+        "notify_push_enabled",
+        "notify_muted_types",
+        "notify_quiet_hours_start",
+        "notify_quiet_hours_end",
+        "notify_timezone",
+        "notify_daily_limit",
     ];
     for key in body.values.keys() {
         if !allowed.contains(&key.as_str()) {
@@ -237,6 +243,83 @@ pub async fn update(
         ));
     }
 
+    if let Some(value) = body.values.get("notify_push_enabled") {
+        let enabled = value
+            .as_bool()
+            .ok_or("notify_push_enabled must be a boolean")?;
+        normalized.push((
+            "notify_push_enabled".into(),
+            if enabled { "true" } else { "false" }.into(),
+        ));
+    }
+    if let Some(value) = body.values.get("notify_muted_types") {
+        let items = value
+            .as_array()
+            .ok_or("notify_muted_types must be a list of strings")?;
+        if items.len() > 50 {
+            return Err(ApiError::BadRequest(
+                "notify_muted_types supports at most 50 entries".into(),
+            ));
+        }
+        let mut values = vec![];
+        for item in items {
+            let kind = item
+                .as_str()
+                .ok_or("notify_muted_types must be a list of strings")?
+                .trim();
+            if kind.is_empty() || kind.chars().count() > 100 || !valid_kind(kind) {
+                return Err(ApiError::BadRequest(
+                    "notify_muted_types entries must be 1-100 characters of [a-z0-9._*-]".into(),
+                ));
+            }
+            values.push(kind.to_string());
+        }
+        normalized.push((
+            "notify_muted_types".into(),
+            serde_json::to_string(&values).unwrap_or_else(|_| "[]".into()),
+        ));
+    }
+    for key in ["notify_quiet_hours_start", "notify_quiet_hours_end"] {
+        if let Some(value) = body.values.get(key) {
+            let raw = value.as_str().ok_or("quiet hours must be a string")?.trim();
+            if raw.is_empty() {
+                normalized.push((key.into(), String::new()));
+                continue;
+            }
+            let (hour, minute) = raw.split_once(':').ok_or("quiet hours must use HH:MM")?;
+            let hour: u32 = hour.parse().map_err(|_| "quiet hours must use HH:MM")?;
+            let minute: u32 = minute.parse().map_err(|_| "quiet hours must use HH:MM")?;
+            if hour > 23 || minute > 59 {
+                return Err(ApiError::BadRequest("quiet hours must use HH:MM".into()));
+            }
+            normalized.push((key.into(), format!("{hour:02}:{minute:02}")));
+        }
+    }
+    if let Some(value) = body.values.get("notify_timezone") {
+        let timezone = value.as_str().ok_or("notify_timezone must be a string")?;
+        let timezone = timezone.trim();
+        if timezone.is_empty() {
+            normalized.push(("notify_timezone".into(), String::new()));
+        } else if timezone.parse::<chrono_tz::Tz>().is_ok() {
+            normalized.push(("notify_timezone".into(), timezone.to_string()));
+        } else {
+            return Err(ApiError::BadRequest(
+                "notify_timezone must be an IANA timezone like Asia/Shanghai".into(),
+            ));
+        }
+    }
+    if let Some(value) = body.values.get("notify_daily_limit") {
+        let limit = value
+            .as_i64()
+            .ok_or("notify_daily_limit must be an integer")?;
+        if !(0..=1000).contains(&limit) {
+            return Err(ApiError::BadRequest(
+                "notify_daily_limit must be between 0 and 1000".into(),
+            ));
+        }
+        normalized.push(("notify_daily_limit".into(), limit.to_string()));
+    }
+
     let changed: Vec<String> = normalized.iter().map(|(key, _)| key.clone()).collect();
     set_user_settings(&state.db, &device.user_id, &normalized).await?;
     let _ = audit::record(
@@ -249,4 +332,10 @@ pub async fn update(
     .await;
     let raw = raw_user_settings(&state.db, &device.user_id).await?;
     Ok(Json(serialize(&raw)))
+}
+
+/// Notification types are dotted identifiers (`turn.completed`) plus the `*` wildcard.
+fn valid_kind(kind: &str) -> bool {
+    kind.chars()
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-' | '*'))
 }

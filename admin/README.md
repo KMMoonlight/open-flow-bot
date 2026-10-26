@@ -23,13 +23,27 @@
 | 配置 | `/config` | Provider 预设目录与增删改（含自定义 OpenAI 兼容端点）；常用项默认展示，详细项按需展开 |
 | 模型 | `/models` | 查看 Provider/模型目录，设置默认模型，并按模型配置上下文长度、最大输出 token、思考程度和图片输入 |
 | 设置 | `/settings` | 审批策略、guardrails、预算与成本 |
+| 目标 | `/goals` | 按状态浏览 bot 目标，新建/暂停/恢复/完成/删除 |
+| 子代理 | `/subagents` | 子代理运行记录、深度、结构化结果，运行中可取消 |
+| 搜索 | `/search` | 会话检索：keyword/semantic/hybrid，按 Bot、角色、时间过滤 |
+| 文件 | `/files` | 上传（含文档文本提取，扫描件会提示需要 OCR）、列表、下载、删除 |
+| 快照 | `/snapshots` | 工作区快照创建、diff、回滚、删除 |
+| Webhook | `/webhooks` | Webhook CRUD、轮换签名密钥、投递记录 |
+| 生命周期钩子 | `/hooks` | shell/webhook 钩子 CRUD、启用停用、样例试跑、投递记录 |
+| 插件 | `/plugins` | 只读查看 `PLUGINS_DIR` 加载的插件及其钩子/工具 |
+| 用户 | `/users` | 管理员建号、改角色、停用/启用、删除（删除需二次确认） |
+| 密钥与凭据 | `/secrets` | 加密凭证的创建/轮换/删除（只显示名称），浏览器登录凭证管理 |
+| 备份 | `/backups` | 创建备份、列出已有备份（大小/加密/完整性）、校验 `integrity_check`；恢复仍在服务器上用 `admin restore` |
+| API 文档 | `/api-docs` | 直接渲染 `/v1/openapi.json`：按分组的可检索接口列表、参数表、按 schema 生成的请求/响应示例与 curl，支持复制 |
 
-登录使用后端已有的设备 token 机制，没有另建账号/角色体系：
+登录使用后端已有的设备 token 机制。用户与角色由后端 `users.role` 决定（首个用户自动成为管理员），控制台不自建会话体系：
 
 - **配对码**：管理员在服务器执行 `docker compose exec api admin pair --user <USER_ID>`，控制台调用 `/v1/pair` 换取 token。
 - **设备 Token**：直接粘贴已经配对设备的 Bearer token。
 
 token 存在浏览器 `localStorage` 的 `wency.console.token`。任何请求返回 401 时会清除 token 并回到登录页。控制台应只部署在可信的管理网络中，不要公开注册入口。
+
+管理员页面（用户、备份、设备、密钥）依赖调用者具备管理员角色；普通用户调用会被后端 `403` 拒绝，控制台会直接显示错误。
 
 ## 本地开发
 
@@ -106,7 +120,7 @@ src/
   index.css           Tailwind v4 主题 token 与组件类
 ```
 
-后端 API 约定见根目录 [README.md](../README.md) 与 `backend-rs/openapi.json`。
+后端 API 约定见根目录 [README.md](../README.md) 与 `backend-rs/openapi.json`；控制台的「API 文档」页直接渲染这份 spec，所以给它补充分组说明、`security` 或缺字段时页面会立刻反映出来。
 
 ## 安全说明
 

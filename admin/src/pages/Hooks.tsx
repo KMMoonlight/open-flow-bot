@@ -1,0 +1,601 @@
+import { useState } from "react";
+import {
+  Activity,
+  FlaskConical,
+  Plus,
+  RefreshCw,
+  ScrollText,
+  Trash2,
+  Webhook as WebhookIcon,
+  Wrench,
+} from "lucide-react";
+import { useAuth } from "@/auth";
+import { api, errorMessage, formatDate } from "@/api";
+import { useAsync, useDocumentTitle } from "@/hooks";
+import {
+  Badge,
+  Button,
+  Card,
+  CardHeader,
+  ConfirmDialog,
+  EmptyState,
+  ErrorBanner,
+  Field,
+  Input,
+  LoadingRows,
+  Modal,
+  PageHeader,
+  Select,
+  Toggle,
+  useToast,
+} from "@/components/ui";
+import type { HookDelivery, LifecycleHook } from "@/types";
+
+const EVENTS = [
+  "pre_tool_call",
+  "post_tool_call",
+  "pre_llm_call",
+  "post_llm_call",
+  "pre_command",
+  "pre_verify",
+  "transform_tool_result",
+  "transform_terminal_output",
+  "transform_llm_output",
+  "transform_api_error_classification",
+  "pre_api_request",
+  "post_api_request",
+  "api_request_error",
+  "pre_auxiliary_call",
+  "post_auxiliary_call",
+  "on_stream_start",
+  "on_stream_end",
+  "post_compaction",
+  "agent_loop_stopped",
+  "on_session_start",
+  "on_session_end",
+  "on_session_finalize",
+  "on_session_reset",
+  "on_session_delete",
+  "on_skill_lifecycle",
+  "pre_approval_request",
+  "post_approval_response",
+  "subagent_start",
+  "subagent_stop",
+  "on_human_input_request",
+  "on_human_input_resolved",
+];
+
+interface HookDraft {
+  name: string;
+  kind: "shell" | "webhook";
+  events: string[];
+  enabled: boolean;
+  command: string;
+  timeout_seconds: number;
+  url: string;
+  secret: string;
+  headers: string;
+}
+
+function emptyDraft(): HookDraft {
+  return {
+    name: "",
+    kind: "shell",
+    events: [],
+    enabled: true,
+    command: "",
+    timeout_seconds: 10,
+    url: "",
+    secret: "",
+    headers: "",
+  };
+}
+
+export function HooksPage() {
+  const { token: authToken } = useAuth();
+  const token = authToken!;
+  const toast = useToast();
+  useDocumentTitle("生命周期钩子");
+
+  const hooks = useAsync(
+    () => api.get<LifecycleHook[]>("/v1/lifecycle-hooks", token),
+    [token],
+  );
+
+  const [draft, setDraft] = useState<HookDraft | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<LifecycleHook | null>(null);
+  const [deliveries, setDeliveries] = useState<{
+    hook: LifecycleHook;
+    rows: HookDelivery[];
+  } | null>(null);
+
+  function startCreate() {
+    setEditingId(null);
+    setDraft(emptyDraft());
+  }
+
+  function startEdit(hook: LifecycleHook) {
+    setEditingId(hook.id);
+    setDraft({
+      name: hook.name,
+      kind: hook.kind === "webhook" ? "webhook" : "shell",
+      events: hook.events,
+      enabled: hook.enabled,
+      command: String((hook.config.command as string) ?? ""),
+      timeout_seconds: Number((hook.config.timeout_seconds as number) ?? 10),
+      url: String((hook.config.url as string) ?? ""),
+      secret: "",
+      headers: "",
+    });
+  }
+
+  function toggleEvent(event: string) {
+    setDraft((current) => {
+      if (!current) return current;
+      const events = current.events.includes(event)
+        ? current.events.filter((item) => item !== event)
+        : [...current.events, event];
+      return { ...current, events };
+    });
+  }
+
+  function parseHeaders(text: string): Record<string, string> {
+    const headers: Record<string, string> = {};
+    for (const line of text.split("\n")) {
+      const index = line.indexOf(":");
+      if (index <= 0) continue;
+      const key = line.slice(0, index).trim();
+      const value = line.slice(index + 1).trim();
+      if (key) headers[key] = value;
+    }
+    return headers;
+  }
+
+  async function save() {
+    if (!draft) return;
+    setBusy(true);
+    const payload: Record<string, unknown> = {
+      name: draft.name.trim(),
+      events: draft.events,
+      enabled: draft.enabled,
+    };
+    if (draft.kind === "shell") {
+      payload.command = draft.command;
+      payload.timeout_seconds = draft.timeout_seconds;
+    } else {
+      payload.url = draft.url.trim();
+      if (draft.secret.trim()) payload.secret = draft.secret.trim();
+      const headers = parseHeaders(draft.headers);
+      if (Object.keys(headers).length) payload.headers = headers;
+    }
+    try {
+      if (editingId) {
+        await api.patch(`/v1/lifecycle-hooks/${editingId}`, token, payload);
+      } else {
+        await api.post("/v1/lifecycle-hooks", token, {
+          ...payload,
+          kind: draft.kind,
+        });
+      }
+      setDraft(null);
+      hooks.reload();
+      toast.push(editingId ? "钩子已更新" : "钩子已创建");
+    } catch (error) {
+      toast.push(errorMessage(error), "error");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function toggle(hook: LifecycleHook) {
+    try {
+      await api.patch(`/v1/lifecycle-hooks/${hook.id}`, token, {
+        enabled: !hook.enabled,
+      });
+      hooks.reload();
+    } catch (error) {
+      toast.push(errorMessage(error), "error");
+    }
+  }
+
+  async function remove(hook: LifecycleHook) {
+    setBusy(true);
+    try {
+      await api.delete(`/v1/lifecycle-hooks/${hook.id}`, token);
+      setDeleteTarget(null);
+      hooks.reload();
+      toast.push("钩子已删除");
+    } catch (error) {
+      toast.push(errorMessage(error), "error");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function openDeliveries(hook: LifecycleHook) {
+    try {
+      const rows = await api.get<HookDelivery[]>(
+        `/v1/lifecycle-hooks/${hook.id}/deliveries`,
+        token,
+      );
+      setDeliveries({ hook, rows });
+    } catch (error) {
+      toast.push(errorMessage(error), "error");
+    }
+  }
+
+  async function test(hook: LifecycleHook) {
+    try {
+      await api.post(`/v1/lifecycle-hooks/${hook.id}/test`, token, {});
+      toast.push("测试事件已触发，可在投递记录里查看结果");
+      if (deliveries?.hook.id === hook.id) openDeliveries(hook);
+    } catch (error) {
+      toast.push(errorMessage(error), "error");
+    }
+  }
+
+  const rows = hooks.data ?? [];
+  const canSave =
+    draft &&
+    draft.name.trim() &&
+    draft.events.length > 0 &&
+    (draft.kind === "shell" ? draft.command.trim() : draft.url.trim());
+
+  return (
+    <div className="animate-fade-up">
+      <PageHeader
+        title="生命周期钩子"
+        actions={
+          <>
+            <Button
+              variant="utility"
+              icon={RefreshCw}
+              onClick={hooks.reload}
+              loading={hooks.loading}
+            >
+              刷新
+            </Button>
+            <Button variant="primary" icon={Plus} onClick={startCreate}>
+              新建钩子
+            </Button>
+          </>
+        }
+      />
+
+      {hooks.error ? (
+        <ErrorBanner message={hooks.error} onRetry={hooks.reload} />
+      ) : (
+        <Card className="overflow-hidden">
+          {hooks.loading ? (
+            <LoadingRows rows={4} columns={5} />
+          ) : !rows.length ? (
+            <EmptyState
+              icon={Activity}
+              title="还没有生命周期钩子"
+              description="钩子可以监听 Agent 的执行事件（工具调用前后、会话起止、子代理上下线等），执行 shell 命令或回调 HTTP 端点。"
+            />
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="table-shell">
+                <thead>
+                  <tr>
+                    <th>钩子</th>
+                    <th>事件</th>
+                    <th>状态</th>
+                    <th className="hidden lg:table-cell">更新时间</th>
+                    <th className="w-[260px]">操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((hook) => (
+                    <tr key={hook.id}>
+                      <td>
+                        <div className="flex items-center gap-2 font-semibold text-ink">
+                          {hook.kind === "shell" ? (
+                            <Wrench size={13} className="text-ink-muted" />
+                          ) : (
+                            <WebhookIcon size={13} className="text-ink-muted" />
+                          )}
+                          {hook.name}
+                        </div>
+                        <div className="font-mono text-[11px] text-ink-faint">
+                          {hook.kind === "shell"
+                            ? String((hook.config.command as string) ?? "")
+                            : String((hook.config.url as string) ?? "")}
+                        </div>
+                      </td>
+                      <td>
+                        <div className="flex flex-wrap gap-1">
+                          {hook.events.slice(0, 3).map((event) => (
+                            <Badge key={event} tone="neutral">
+                              {event}
+                            </Badge>
+                          ))}
+                          {hook.events.length > 3 ? (
+                            <Badge tone="blue">+{hook.events.length - 3}</Badge>
+                          ) : null}
+                          {hook.has_secret ? (
+                            <Badge tone="purple">签名</Badge>
+                          ) : null}
+                        </div>
+                      </td>
+                      <td>
+                        <Toggle
+                          checked={hook.enabled}
+                          onChange={() => toggle(hook)}
+                        />
+                      </td>
+                      <td className="hidden whitespace-nowrap text-[12px] text-ink-faint lg:table-cell">
+                        {formatDate(hook.updated_at)}
+                      </td>
+                      <td>
+                        <div className="flex flex-wrap items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => startEdit(hook)}
+                            className="btn btn-ghost h-7 px-1.5 text-[11px]"
+                          >
+                            编辑
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openDeliveries(hook)}
+                            className="btn btn-ghost h-7 gap-1 px-1.5 text-[11px]"
+                          >
+                            <ScrollText size={13} />
+                            记录
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => test(hook)}
+                            className="btn btn-ghost h-7 gap-1 px-1.5 text-[11px]"
+                          >
+                            <FlaskConical size={13} />
+                            测试
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTarget(hook)}
+                            className="btn btn-ghost h-7 gap-1 px-1.5 text-[11px] text-[#b42318]"
+                          >
+                            <Trash2 size={13} />
+                            删除
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
+      )}
+
+      <Modal
+        open={draft !== null}
+        onClose={() => setDraft(null)}
+        title={editingId ? "编辑钩子" : "新建钩子"}
+        width="max-w-2xl"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setDraft(null)}>
+              取消
+            </Button>
+            <Button
+              variant="primary"
+              onClick={save}
+              loading={busy}
+              disabled={!canSave}
+            >
+              保存
+            </Button>
+          </>
+        }
+      >
+        {draft ? (
+          <div className="space-y-3">
+            <Field label="名称">
+              <Input
+                value={draft.name}
+                onChange={(event) =>
+                  setDraft({ ...draft, name: event.target.value })
+                }
+                placeholder="例如：审计工具调用"
+                maxLength={100}
+              />
+            </Field>
+            <Field label="类型">
+              <Select
+                value={draft.kind}
+                onChange={(event) =>
+                  setDraft({
+                    ...draft,
+                    kind: event.target.value as "shell" | "webhook",
+                  })
+                }
+                disabled={Boolean(editingId)}
+              >
+                <option value="shell">shell 命令</option>
+                <option value="webhook">HTTP 回调</option>
+              </Select>
+            </Field>
+            {draft.kind === "shell" ? (
+              <>
+                <Field label="命令">
+                  <Input
+                    value={draft.command}
+                    onChange={(event) =>
+                      setDraft({ ...draft, command: event.target.value })
+                    }
+                    placeholder="例如：./scripts/on-tool.sh"
+                  />
+                </Field>
+                <Field label="超时（秒）">
+                  <Input
+                    type="number"
+                    min={1}
+                    max={600}
+                    value={draft.timeout_seconds}
+                    onChange={(event) =>
+                      setDraft({
+                        ...draft,
+                        timeout_seconds: Number(event.target.value),
+                      })
+                    }
+                  />
+                </Field>
+              </>
+            ) : (
+              <>
+                <Field label="回调地址">
+                  <Input
+                    value={draft.url}
+                    onChange={(event) =>
+                      setDraft({ ...draft, url: event.target.value })
+                    }
+                    placeholder="https://example.com/hooks/wency"
+                  />
+                </Field>
+                <Field label="签名密钥（可选）">
+                  <Input
+                    type="password"
+                    value={draft.secret}
+                    onChange={(event) =>
+                      setDraft({ ...draft, secret: event.target.value })
+                    }
+                    placeholder={
+                      editingId ? "留空表示不修改" : "用于 HMAC 签名校验"
+                    }
+                    autoComplete="new-password"
+                  />
+                </Field>
+                <Field label="请求头（每行 Key: Value）">
+                  <textarea
+                    className="input min-h-[72px] font-mono text-[12px]"
+                    value={draft.headers}
+                    onChange={(event) =>
+                      setDraft({ ...draft, headers: event.target.value })
+                    }
+                    placeholder="X-Env: prod"
+                  />
+                </Field>
+              </>
+            )}
+            <div>
+              <div className="label mb-1.5">监听事件</div>
+              <div className="max-h-56 overflow-auto rounded-lg border border-hairline p-2">
+                <div className="grid gap-1 sm:grid-cols-2">
+                  {EVENTS.map((event) => (
+                    <label
+                      key={event}
+                      className="flex cursor-pointer items-center gap-1.5 rounded px-1 py-0.5 font-mono text-[11px] text-ink-muted hover:bg-canvas"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={draft.events.includes(event)}
+                        onChange={() => toggleEvent(event)}
+                      />
+                      {event}
+                    </label>
+                  ))}
+                </div>
+              </div>
+            </div>
+            <label className="flex items-center gap-2 text-[13px] text-ink-secondary">
+              <Toggle
+                checked={draft.enabled}
+                onChange={(next) => setDraft({ ...draft, enabled: next })}
+              />
+              启用
+            </label>
+          </div>
+        ) : null}
+      </Modal>
+
+      <Modal
+        open={Boolean(deliveries)}
+        onClose={() => setDeliveries(null)}
+        title={deliveries ? `投递记录 · ${deliveries.hook.name}` : "投递记录"}
+        width="max-w-3xl"
+        footer={
+          <>
+            <Button
+              variant="utility"
+              onClick={() => deliveries && openDeliveries(deliveries.hook)}
+            >
+              刷新
+            </Button>
+            <Button variant="primary" onClick={() => setDeliveries(null)}>
+              关闭
+            </Button>
+          </>
+        }
+      >
+        {deliveries ? (
+          deliveries.rows.length ? (
+            <div className="max-h-[55vh] overflow-auto">
+              <table className="table-shell">
+                <thead>
+                  <tr>
+                    <th>事件</th>
+                    <th>状态</th>
+                    <th>耗时</th>
+                    <th>时间</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {deliveries.rows.map((row) => (
+                    <tr key={row.id}>
+                      <td className="font-mono text-[11px] text-ink">{row.event}</td>
+                      <td>
+                        <Badge
+                          tone={row.status === "ok" ? "green" : "red"}
+                        >
+                          {row.status}
+                          {row.response_code ? ` ${row.response_code}` : ""}
+                        </Badge>
+                        {row.error ? (
+                          <div className="mt-0.5 text-[11px] text-[#b42318]">
+                            {row.error}
+                          </div>
+                        ) : null}
+                      </td>
+                      <td className="whitespace-nowrap text-[12px] text-ink-muted">
+                        {row.duration_ms} ms
+                      </td>
+                      <td className="whitespace-nowrap text-[12px] text-ink-faint">
+                        {formatDate(row.created_at)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <EmptyState icon={ScrollText} title="还没有投递记录" />
+          )
+        ) : null}
+      </Modal>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={() => deleteTarget && remove(deleteTarget)}
+        title="删除钩子？"
+        message={
+          <>
+            钩子{" "}
+            <strong className="font-semibold text-ink">{deleteTarget?.name}</strong>{" "}
+            会被删除，之后相关事件不会再触发它。
+          </>
+        }
+        confirmLabel="删除"
+        danger
+        loading={busy}
+      />
+    </div>
+  );
+}

@@ -32,6 +32,22 @@ pub async fn notify_event(
     notify(config, db, user_id, event_type, "event", payload).await;
 }
 
+/// Same as [`notify_event`], but honours the user's notification preferences
+/// (mute list, quiet hours, daily cap). Approvals call `notify_approval`
+/// directly because they expire and must not be silenced.
+pub async fn notify_event_if_allowed(
+    config: &Config,
+    db: &SqlitePool,
+    user_id: &str,
+    event_type: &str,
+    payload: Value,
+) {
+    if !crate::services::notification_prefs::push_allowed(db, user_id, event_type).await {
+        return;
+    }
+    notify_event(config, db, user_id, event_type, payload).await;
+}
+
 async fn notify(
     config: &Config,
     db: &SqlitePool,
