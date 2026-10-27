@@ -18,6 +18,7 @@ pub mod notification_prefs;
 pub mod notifications;
 pub mod otel;
 pub mod pairing;
+pub mod password;
 pub mod plugins;
 pub mod provider_connections;
 pub mod provider_oauth;

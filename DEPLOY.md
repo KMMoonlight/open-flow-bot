@@ -176,7 +176,7 @@ docker compose exec api admin user create Alice alice@example.com
 docker compose exec api admin pair --user <USER_ID>
 ```
 
-记下 6 位配对码，10 分钟内有效。
+记下 6 位配对码，10 分钟内有效。第一台设备配对后，后续设备可在控制台「设备 → 添加设备」直接生成配对码（`POST /v1/pair/codes`），无需再登录服务器。
 
 Web 控制台：打开 `https://agent.example.com/`，在登录页选择“配对码”并输入它。控制台会自动完成 `/v1/pair` 并把返回的 token 存进浏览器 `localStorage`；也可以在“设备 Token”标签直接粘贴已配对设备的 token。
 

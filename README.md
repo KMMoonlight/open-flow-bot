@@ -144,6 +144,8 @@ docker compose exec api admin user create Alice alice@example.com
 docker compose exec api admin pair --user <USER_ID>
 ```
 
+已有设备登录控制台后，可在「设备 → 添加设备」生成配对码（`POST /v1/pair/codes`，10 分钟有效）。
+
 输出类似：
 
 ```
@@ -167,7 +169,13 @@ curl -sS -X POST https://agent.example.com/v1/pair \
 Authorization: Bearer <token>
 ```
 
-Web 控制台登录页支持两种方式：输入一次性配对码（控制台会自动调用 `/v1/pair`，默认设备名 `Admin Console`、平台 `web`），或直接粘贴已配对设备的 token。控制台把 token 存在浏览器 `localStorage` 的 `wency.console.token`，收到 401 时立即清除并返回登录页。
+Web 控制台用账户 + 密码登录（`POST /v1/auth/login`）。首次打开时控制台会要求设置密码（`POST /v1/auth/password/setup`，至少 8 位），密码用 PBKDF2-HMAC-SHA256 存储；也可以在服务器上设置或重置：
+
+```bash
+docker compose exec api admin user passwd Alice 'secret-passphrase'
+```
+
+登录后可在「设置 → 账户密码」修改（`POST /v1/auth/password`）。控制台把 token 存在浏览器 `localStorage` 的 `wency.console.token`，收到 401 时立即清除并返回登录页。
 
 查看/撤销设备：
 

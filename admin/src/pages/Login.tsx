@@ -1,33 +1,52 @@
 import { useState, type FormEvent } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
-import { ArrowRight, KeyRound, Link2 } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import { useAuth } from "@/auth";
-import { Button, ErrorBanner, Input, cn } from "@/components/ui";
+import { Button, ErrorBanner, Input } from "@/components/ui";
 import { errorMessage } from "@/api";
 import { useDocumentTitle } from "@/hooks";
 
-type Mode = "pair" | "token";
-
 export function LoginPage() {
-  const { token, loginWithToken, pairWithCode, setup } = useAuth();
+  const {
+    token,
+    loginWithPassword,
+    setPassword: savePassword,
+    setup,
+  } = useAuth();
   const navigate = useNavigate();
-  const [mode, setMode] = useState<Mode>("pair");
-  const [code, setCode] = useState("");
-  const [deviceName, setDeviceName] = useState("Admin Console");
-  const [tokenValue, setTokenValue] = useState("");
+  const needsPassword = setup?.needs_password ?? false;
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  useDocumentTitle("登录");
+  useDocumentTitle(needsPassword ? "设置密码" : "登录");
 
   if (token) return <Navigate to="/" replace />;
+
+  if (setup === null) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-canvas text-[12px] text-ink-muted">
+        加载中…
+      </div>
+    );
+  }
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
     setError(null);
+    if (needsPassword && password.length < 8) {
+      setError("密码至少 8 位");
+      return;
+    }
+    if (needsPassword && password !== confirm) {
+      setError("两次输入的密码不一致");
+      return;
+    }
     setBusy(true);
     try {
-      if (mode === "pair") await pairWithCode(code, deviceName);
-      else await loginWithToken(tokenValue);
+      if (needsPassword) await savePassword(password);
+      else await loginWithPassword(username, password);
       navigate("/", { replace: true });
     } catch (caught) {
       setError(errorMessage(caught));
@@ -50,73 +69,53 @@ export function LoginPage() {
         </div>
 
         <div className="card p-4">
-          <h1 className="text-[16px] font-semibold text-ink">登录控制台</h1>
-
-          <div className="mt-3 grid grid-cols-2 gap-px overflow-hidden rounded border border-hairline bg-hairline">
-            {(
-              [
-                ["pair", "配对码", Link2],
-                ["token", "设备 Token", KeyRound],
-              ] as const
-            ).map(([value, label, Icon]) => (
-              <button
-                key={value}
-                type="button"
-                onClick={() => {
-                  setMode(value);
-                  setError(null);
-                }}
-                className={cn(
-                  "flex items-center justify-center gap-1.5 px-2 py-1.5 text-[12px] font-medium transition-colors",
-                  mode === value
-                    ? "bg-surface text-ink"
-                    : "bg-canvas text-ink-muted hover:text-ink",
-                )}
-              >
-                <Icon size={13} />
-                {label}
-              </button>
-            ))}
-          </div>
+          <h1 className="text-[16px] font-semibold text-ink">
+            {needsPassword ? "设置控制台密码" : "登录控制台"}
+          </h1>
+          <p className="mt-1 text-[12px] text-ink-muted">
+            {needsPassword
+              ? "第一次使用，设置一个账户密码。"
+              : "使用账户和密码登录。"}
+          </p>
 
           <form onSubmit={onSubmit} className="mt-3 space-y-3">
-            {mode === "pair" ? (
-              <>
-                <label className="block">
-                  <span className="label">配对码</span>
-                  <Input
-                    value={code}
-                    onChange={(event) => setCode(event.target.value)}
-                    placeholder="例如 7K3M-9Q2P"
-                    autoComplete="one-time-code"
-                    autoFocus
-                    required
-                  />
-                </label>
-                <label className="block">
-                  <span className="label">设备名称</span>
-                  <Input
-                    value={deviceName}
-                    onChange={(event) => setDeviceName(event.target.value)}
-                    placeholder="Admin Console"
-                    maxLength={80}
-                  />
-                </label>
-              </>
-            ) : (
+            {needsPassword ? null : (
               <label className="block">
-                <span className="label">设备 Token</span>
+                <span className="label">用户名</span>
                 <Input
-                  value={tokenValue}
-                  onChange={(event) => setTokenValue(event.target.value)}
-                  placeholder="粘贴 Bearer token"
-                  autoComplete="current-password"
+                  value={username}
+                  onChange={(event) => setUsername(event.target.value)}
+                  placeholder="default"
+                  autoComplete="username"
                   autoFocus
                   required
-                  type="password"
                 />
               </label>
             )}
+            <label className="block">
+              <span className="label">密码</span>
+              <Input
+                type="password"
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                placeholder={needsPassword ? "至少 8 位" : "输入密码"}
+                autoComplete={needsPassword ? "new-password" : "current-password"}
+                autoFocus={needsPassword}
+                required
+              />
+            </label>
+            {needsPassword ? (
+              <label className="block">
+                <span className="label">确认密码</span>
+                <Input
+                  type="password"
+                  value={confirm}
+                  onChange={(event) => setConfirm(event.target.value)}
+                  autoComplete="new-password"
+                  required
+                />
+              </label>
+            ) : null}
 
             {error ? <ErrorBanner message={error} /> : null}
 
@@ -126,20 +125,15 @@ export function LoginPage() {
               loading={busy}
               className="w-full"
             >
-              进入控制台
+              {needsPassword ? "保存并进入" : "登录"}
               <ArrowRight size={14} />
             </Button>
           </form>
 
           {setup?.needs_setup ? (
             <div className="mt-3 border-t border-hairline pt-2.5 text-[11px] leading-relaxed text-ink-muted">
-              运行 <code className="code">admin user create &lt;name&gt;</code> 后，
-              再运行 <code className="code">admin pair --user &lt;id&gt;</code>。
-            </div>
-          ) : setup?.needs_pairing ? (
-            <div className="mt-3 border-t border-hairline pt-2.5 text-[11px] leading-relaxed text-ink-muted">
-              运行 <code className="code">docker compose exec api admin pair</code>{" "}
-              生成配对码。
+              还没有用户：先在服务器上运行{" "}
+              <code className="code">admin user create &lt;name&gt;</code>。
             </div>
           ) : null}
         </div>

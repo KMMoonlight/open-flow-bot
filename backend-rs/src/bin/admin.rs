@@ -14,6 +14,7 @@ use personal_agent_backend::services::backup::{self, safe_scope};
 use personal_agent_backend::services::pairing::{
     create_pairing_code, create_pairing_code_for_user,
 };
+use personal_agent_backend::services::password;
 use personal_agent_backend::services::provider_oauth::{self, Preset, ProfileInput};
 use personal_agent_backend::services::secrets::SecretStore;
 use personal_agent_backend::services::users;
@@ -75,6 +76,29 @@ async fn main() -> anyhow::Result<()> {
                     user.name,
                     user.email.unwrap_or_default()
                 );
+            }
+            Some("passwd") => {
+                let (Some(name), Some(secret)) = (args.get(3), args.get(4)) else {
+                    eprintln!("usage: admin user passwd <name> <password>");
+                    std::process::exit(2);
+                };
+                if let Err(err) = password::validate(secret) {
+                    eprintln!("{err}");
+                    std::process::exit(2);
+                }
+                let result = sqlx::query(
+                    "UPDATE users SET password_hash = ?, password_updated_at = ? WHERE lower(name) = lower(?)",
+                )
+                .bind(password::hash_password(secret))
+                .bind(Utc::now().to_rfc3339())
+                .bind(name)
+                .execute(&pool)
+                .await?;
+                if result.rows_affected() == 0 {
+                    println!("user not found");
+                } else {
+                    println!("password updated for {name}");
+                }
             }
             Some("list") => {
                 let rows = users::list_users(&pool).await?;

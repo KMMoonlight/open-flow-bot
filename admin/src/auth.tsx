@@ -23,6 +23,8 @@ interface AuthContextValue {
   loading: boolean;
   loginWithToken: (token: string) => Promise<void>;
   pairWithCode: (code: string, deviceName: string) => Promise<void>;
+  loginWithPassword: (username: string, password: string) => Promise<void>;
+  setPassword: (password: string) => Promise<void>;
   logout: () => void;
   refresh: () => Promise<void>;
 }
@@ -108,6 +110,35 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [],
   );
 
+  const loginWithPassword = useCallback(
+    async (username: string, password: string) => {
+      const result = await request<PairResult>("/v1/auth/login", {
+        method: "POST",
+        body: {
+          username: username.trim(),
+          password,
+          device_name: "Web Console",
+        },
+      });
+      storeToken(result.token);
+      setToken(result.token);
+      const profile = await api.get<Me>("/v1/me", result.token);
+      setMe(profile);
+    },
+    [],
+  );
+
+  const setPassword = useCallback(
+    async (password: string) => {
+      const result = await request<{ ok: boolean; username: string }>(
+        "/v1/auth/password/setup",
+        { method: "POST", body: { password } },
+      );
+      await loginWithPassword(result.username, password);
+    },
+    [loginWithPassword],
+  );
+
   const refresh = useCallback(async () => {
     if (!token) return;
     try {
@@ -127,10 +158,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       loading,
       loginWithToken,
       pairWithCode,
+      loginWithPassword,
+      setPassword,
       logout: clear,
       refresh,
     }),
-    [token, me, setup, loading, loginWithToken, pairWithCode, clear, refresh],
+    [
+      token,
+      me,
+      setup,
+      loading,
+      loginWithToken,
+      pairWithCode,
+      loginWithPassword,
+      setPassword,
+      clear,
+      refresh,
+    ],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

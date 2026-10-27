@@ -4,6 +4,7 @@ import {
   Copy,
   KeyRound,
   Laptop,
+  Plus,
   ShieldOff,
   Smartphone,
   RefreshCw,
@@ -33,6 +34,8 @@ export function DevicesPage() {
   const [revokeTarget, setRevokeTarget] = useState<Device | null>(null);
   const [busy, setBusy] = useState(false);
   const [newToken, setNewToken] = useState<string | null>(null);
+  const [pairCode, setPairCode] = useState<string | null>(null);
+  const [codeCopied, setCodeCopied] = useState(false);
   const [copied, setCopied] = useState(false);
   useDocumentTitle("设备");
 
@@ -85,6 +88,32 @@ export function DevicesPage() {
     }
   }
 
+  async function createCode() {
+    setBusy(true);
+    try {
+      const result = await api.post<{ code: string; expires_in: number }>(
+        "/v1/pair/codes",
+        token,
+      );
+      setPairCode(result.code);
+    } catch (caught) {
+      toast.push(errorMessage(caught), "error");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function copyCode() {
+    if (!pairCode) return;
+    try {
+      await navigator.clipboard.writeText(pairCode);
+      setCodeCopied(true);
+      window.setTimeout(() => setCodeCopied(false), 1600);
+    } catch {
+      toast.push("复制失败，请手动选择文本", "error");
+    }
+  }
+
   async function copyToken() {
     if (!newToken) return;
     try {
@@ -101,14 +130,19 @@ export function DevicesPage() {
       <PageHeader
         title="设备与访问"
         actions={
-          <Button
-            variant="utility"
-            icon={RefreshCw}
-            onClick={devices.reload}
-            loading={devices.loading}
-          >
-            刷新
-          </Button>
+          <>
+            <Button
+              variant="utility"
+              icon={RefreshCw}
+              onClick={devices.reload}
+              loading={devices.loading}
+            >
+              刷新
+            </Button>
+            <Button variant="primary" icon={Plus} onClick={createCode} loading={busy}>
+              添加设备
+            </Button>
+          </>
         }
       />
 
@@ -242,6 +276,42 @@ export function DevicesPage() {
         danger
         loading={busy}
       />
+
+      <Modal
+        open={Boolean(pairCode)}
+        onClose={() => {
+          setPairCode(null);
+          setCodeCopied(false);
+        }}
+        title="配对码"
+        width="max-w-sm"
+        footer={
+          <Button
+            variant="primary"
+            onClick={() => {
+              setPairCode(null);
+              setCodeCopied(false);
+            }}
+          >
+            完成
+          </Button>
+        }
+      >
+        <div className="rounded-lg border border-hairline bg-canvas p-4 text-center">
+          <code className="text-[26px] font-semibold tracking-[0.3em] text-ink">
+            {pairCode}
+          </code>
+          <div className="mt-1 text-[11px] text-ink-faint">10 分钟内有效，仅可使用一次</div>
+        </div>
+        <Button
+          variant="utility"
+          icon={codeCopied ? Check : Copy}
+          onClick={copyCode}
+          className="mt-3"
+        >
+          {codeCopied ? "已复制" : "复制配对码"}
+        </Button>
+      </Modal>
 
       <Modal
         open={Boolean(newToken)}

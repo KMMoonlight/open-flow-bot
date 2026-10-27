@@ -145,6 +145,8 @@ export function SettingsPage() {
         </div>
       ) : null}
 
+      <PasswordCard token={token} />
+
       <form onSubmit={save}>
         <Card className="overflow-hidden">
           <section className="border-b border-hairline p-3.5">
@@ -302,5 +304,71 @@ export function SettingsPage() {
         </Card>
       </form>
     </div>
+  );
+}
+
+function PasswordCard({ token }: { token: string }) {
+  const toast = useToast();
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setError(null);
+    if (next.length < 8) {
+      setError("新密码至少 8 位");
+      return;
+    }
+    setBusy(true);
+    try {
+      await api.post("/v1/auth/password", token, { current, new: next });
+      setCurrent("");
+      setNext("");
+      toast.push("密码已修改");
+    } catch (caught) {
+      setError(errorMessage(caught));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card className="mb-3">
+      <form onSubmit={submit}>
+        <section className="p-3.5">
+          <h2 className="text-[12px] font-semibold text-ink-secondary">
+            账户密码
+          </h2>
+          <div className="mt-2 grid max-w-sm gap-2">
+            <Field label="当前密码">
+              <Input
+                type="password"
+                value={current}
+                onChange={(event) => setCurrent(event.target.value)}
+                autoComplete="current-password"
+                required
+              />
+            </Field>
+            <Field label="新密码">
+              <Input
+                type="password"
+                value={next}
+                onChange={(event) => setNext(event.target.value)}
+                autoComplete="new-password"
+                required
+              />
+            </Field>
+            {error ? <ErrorBanner message={error} /> : null}
+            <div>
+              <Button type="submit" loading={busy}>
+                修改密码
+              </Button>
+            </div>
+          </div>
+        </section>
+      </form>
+    </Card>
   );
 }

@@ -41,6 +41,14 @@ impl RateLimiter {
         self.check(&format!("pair:{key}"), self.pair)
     }
 
+    pub fn check_login(&self, key: &str) -> bool {
+        let limit = Limit {
+            max: self.pair.max.saturating_mul(2),
+            window: self.pair.window,
+        };
+        self.check(&format!("login:{key}"), limit)
+    }
+
     pub fn check_api(&self, key: &str) -> bool {
         self.check(&format!("api:{key}"), self.api)
     }

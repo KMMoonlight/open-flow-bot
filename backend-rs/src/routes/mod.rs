@@ -49,7 +49,11 @@ pub fn app(state: AppState) -> Router {
         .route("/v1/openapi.json", get(openapi::spec))
         .route("/openapi.json", get(openapi::spec))
         .route("/v1/setup/status", get(auth::setup_status))
+        .route("/v1/auth/login", post(auth::login))
+        .route("/v1/auth/password", post(auth::change_password))
+        .route("/v1/auth/password/setup", post(auth::setup_password))
         .route("/v1/pair", post(auth::pair))
+        .route("/v1/pair/codes", post(auth::create_code))
         .route("/v1/me", get(auth::me))
         // OpenAI-compatible surface for external clients. Inline images make
         // requests larger than Axum's 2MB default.
