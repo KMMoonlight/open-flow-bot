@@ -4,8 +4,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::agent::clarification;
-use crate::agent::runtime::ApprovalRow;
 use crate::auth::Device;
+use crate::db::models::ApprovalRow;
 use crate::db::now_iso;
 use crate::db::status::ApprovalStatus;
 use crate::error::{ApiError, ApiResult};

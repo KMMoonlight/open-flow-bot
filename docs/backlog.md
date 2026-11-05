@@ -107,12 +107,13 @@
 | 14 | 其余超长函数逐个拆 | `routes/settings.rs:24`(311)、`routes/openai.rs:1655`(270)、`config_center.rs:768`(285)、`runtime.rs:2641`(245)、`runtime.rs:1650`(239)、`hooks.rs:401`(184)、`hooks.rs:1003`(173)、`subagents.rs:494`(212)、`tools.rs:4938`(231)、`tools.rs:3878`(228) |
 | 15 | Python 原型（4,781 行）移出主仓或归档到独立分支 | `backend/`、`executor/`、`docker-compose.python.yml` |
 | 16 | 后端 README 单段超长（>4,000 字），拆成 `docs/features.md` | `backend-rs/README.md` |
+| 17 | 4 处仍绕过 `UserSettings` 直接 `raw_user_settings` + 手写解析：`runtime.rs:1608`（deny_commands）、`tools.rs:2297`、`tools.rs:5067`、`scheduler.rs:767`。`UserSettings` 已有对应字段与 `raw()`，可直接替换 | 见左 |
 
 ## 批次计划
 
 | 批次 | 内容 | 前置 | 状态 |
 | --- | --- | --- | --- |
-| 1 | #3 → #4 → #5 | 无 | 进行中：#3 的 PR 1.1（`db/` 骨架 + models + events）已完成，见[第一批改造方案](refactor-batch-1.md#进度记录) |
+| 1 | #3 → #4 → #5 | 无 | **已完成**（PR 1.1–1.5）：`db/` 层落地、turns/messages/events 三个域的 SQL 收编、状态枚举化、设置类型化。完成情况对照见[第一批改造方案](refactor-batch-1.md#第一批完成情况) |
 | 2 | #1、#2 | 批 1 | 未开始：最大的两处重构，有 db 层与类型垫底才敢动 |
 | 3 | #9 → #8 → #10 | 无（可与批 2 并行） | 未开始：前端三件套，codegen 先行以防漂移 |
 | 4 | #6、#7、#11、P3 | 批 2 | 未开始：收尾与清理 |
@@ -127,8 +128,8 @@
 
 ## 全局完成标准
 
-- `routes/` 下 `sqlx::query` 为 0。
+- `routes/` 下 `sqlx::query` 为 0（第一批完成了 turns / messages / events 三个域，195 → 143）。
 - 业务代码中无状态字符串字面量比较。
 - 超过 200 行的函数从 19 个降到 ≤5 个。
-- 测试数从 351 增长到 ≥420，CI 三 job 全绿。
+- 测试数从 351 增长到 ≥420（当前 377），CI 三 job 全绿。
 - HTTP 契约零变化：`openapi.json` 不出现非新增的 diff。

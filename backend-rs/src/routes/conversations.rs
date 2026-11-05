@@ -41,9 +41,7 @@ pub struct ConversationRow {
     pub archived_at: Option<String>,
 }
 
-// 行结构体统一在 `db::models` 定义；这里再导出，保持 `routes::conversations::MessageRow`
-// 的既有引用（`routes::sync` 等）可用。
-pub use crate::db::models::MessageRow;
+use crate::db::models::MessageRow;
 
 #[derive(Deserialize)]
 pub struct CreateConversation {

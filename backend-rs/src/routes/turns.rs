@@ -3,8 +3,9 @@ use axum::extract::{Path, State};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::agent::runtime::{TurnRow, active_turn_id, active_user_turn_count};
+use crate::agent::runtime::{active_turn_id, active_user_turn_count};
 use crate::auth::Device;
+use crate::db::models::TurnRow;
 use crate::db::now_iso;
 use crate::error::{ApiError, ApiResult};
 use crate::events::record_event;

@@ -94,14 +94,77 @@ src/
   agent/              provider、runtime、工具循环、审批策略
   routes/             REST/WS 路由（auth/bots/conversations/turns/files/search/webhooks…）
   services/           jobs、MCP、记忆、推送、文档解析、保留清理等
+  services/settings/  用户设置的类型化视图（四层合并 + ApprovalMode）
   executor/           shell/文件/MCP/浏览器代理、路径守卫、快照
   config.rs           环境变量
-  db.rs               SQLite 连接与迁移
+  db/                 SQLite 连接、迁移与各域读写（见下）
   error.rs            API 错误
   events.rs           事件与 WS frame
 migrations/           SQLx migration
 tests/                集成测试（含 features.rs 新功能覆盖）
 ```
+
+## 代码结构约定
+
+### 目标分层
+
+依赖方向自上而下，不允许反向：
+
+| 层 | 职责 | 硬性约定 |
+| --- | --- | --- |
+| `routes/` | HTTP/WS：鉴权（`Device` / `Admin` 作为 extractor）、参数校验、错误映射 | 不写**领域 SQL**；不直接拼状态字符串 |
+| `services/` | 领域逻辑：调度、子代理、MCP、记忆、设置合并 | 不拼 HTTP 语义（`StatusCode`、`ApiError`） |
+| `db/` | 唯一允许出现领域 SQL 的地方 | 行结构体只在 `db::models` 定义；状态只在 `db::status` 定义 |
+
+`db/` 内部：
+
+```
+db/mod.rs       连接、迁移、`now_iso`，以及"哪些 SQL 可以留在 db/ 之外"的例外清单
+db/models.rs    turns / messages / events 三域的 `FromRow` 行结构体（含内部窄投影）
+db/status.rs    TurnStatus / ApprovalStatus（库内仍是 TEXT，Rust 侧只认枚举）
+db/turns.rs     turns 表读写：状态机、并发上限、启动恢复
+db/messages.rs  messages 表读写：草稿三件套、分页、落库消息（final_* 系列）
+db/events.rs    events 表读写：写入、重放、增量游标
+```
+
+`db/` 只允许依赖 `config` 与 `events::Event`（事件是广播 payload 的既有类型，
+下沉会牵动 WS 层）。
+
+### 现状与欠账（截至第一批改造结束）
+
+上表是目标，不是既成事实。当前实际状态：
+
+- `routes/` 直连 `crate::db::` 读取行结构体与调用查询函数是**允许的**（79 处）；
+  但 `routes/` 里仍有 **143 处 `sqlx::query`**（approvals / files / auth / mcp /
+  hooks / jobs / search 等域），turns / messages / events 三域已清零。
+- `db/models.rs` 目前只收了三个域的行结构体，其余域仍有 30 处 `derive(FromRow)`
+  散落在 `routes/` 与 `auth.rs`。
+- `services/pairing.rs` 仍以 `ApiError` 作为返回错误类型（历史遗留，待与
+  `StatusCode` 解耦）。
+- 留在 `db/` 之外、**刻意保留**的 SQL：`scheduler::retention`（按表名的保留期
+  规则）、`users::purge_user`（删用户级联清单）、approvals 域的
+  `turn_id IN (SELECT … FROM turns)` 子查询、`message_attachments` 读写、FTS join
+  （`search.rs` / `tools.rs`）、`bin/admin.rs` 的导出 join、会话列表的
+  last-message 子查询。完整清单与理由见 `src/db/mod.rs` 顶部注释。
+
+### 几条踩过的坑
+
+- **状态与列名是跨语言的契约**。状态改名要同时改 `idx_turns_one_active`（部分唯一
+  索引）与 `0045_normalize_status.sql`；`db::turns::COLUMNS` 加列要跟着迁移改，
+  否则读取会以 `ColumnNotFound` 失败。两者都有测试守着（`db/status.rs`、
+  `db/turns.rs`）。
+- **时间戳由调用方传入**：`NewTurn.created_at`、`NewMessage.created_at`、
+  `begin_draft(.., created_at)`、`turns::cancel(.., at)` 都是参数而不是内部取
+  `now_iso()`。同一个时间戳往往还要写进 `conversations.updated_at`、事件 payload
+  与 `subagent_runs`，库内时间必须与它们一致。唯一例外是
+  `insert_queued_from_conversation`（自包含的 `INSERT ... SELECT`，调用方不重用
+  这个时间，函数内注释已说明）。
+- **写入函数泛型到 `sqlx::Executor`**，所以既能接 `&SqlitePool`，也能接事务里的
+  `&mut *tx`——分层不需要牺牲事务边界。
+- **`SELECT *` 一律改成显式列**（三域已落地），并配一条 `columns_match_schema`
+  测试。
+- **`draft_content IS NULL` 是"落库消息"的判定**。所有喂给模型的查询都必须带它，
+  否则会把半截流式回答读回去。
 
 ## 与 Python 原型的关系
 

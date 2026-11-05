@@ -480,3 +480,41 @@ async fn run_loop(&self, turn: TurnRow) -> Result<()> {
 | 建议 2 | 结构体字段分"行为源"与"只对外序列化"两类，已在类型注释里写清楚，避免后人以为改字段就能改行为 |
 | 建议 3 | `parse_bool` 从 `settings` 根再导出，调用点不再写全路径 |
 | 建议 3'/4 | 数值字段**不做范围夹取**：对外 JSON 必须与旧实现逐字节一致，范围由写入侧校验。原先的 clamp 会让 `max_steps=0` 回显成 1、`max_context_tokens=-1` 回显成 0，等于一次 GET 就改写历史脏值。已删除 clamp，并把 `max_steps=0 / -5 / 20000`、`max_context_tokens=-1`、带空白与空串的工具列表、带空白的布尔值全部补进 fixture |
+
+### PR 1.5 — 已完成
+
+收尾：删掉过渡期的兼容再导出，补代码结构文档。
+
+- `crate::agent::runtime::{TurnRow, ApprovalRow}`、`routes::conversations::MessageRow`
+  三处兼容再导出删除，5 个引用点改为直接 `use crate::db::models::…`（PR 1.1/1.2
+  留下的债务，到期归还）。
+- `backend-rs/README.md` 新增「代码结构约定」：三层依赖方向、`db/` 内部布局、
+  以及四条踩过的坑（状态/列名是跨语言契约、时间戳由调用方传、写入函数泛型到
+  Executor、`draft_content IS NULL` 是落库判定）。
+- `db/models.rs` 的注释从"PR 1.2 将落地"改成现状描述。
+
+---
+
+## 第一批完成情况
+
+对照开工时定的验收标准：
+
+| 标准 | 结果 |
+| --- | --- |
+| `routes/` 下 `sqlx::query` 为 0 | 未达成：195 → 143。**turns / messages / events 三个域已清空**，剩余是 approvals / files / auth / mcp / hooks / jobs / search 等域，属第一批之后的范围 |
+| 业务代码中无状态字符串字面量比较 | 达成：`turns` / `approvals` 的状态比较全部走枚举；仅剩 `subagent_runs` 自己的词表（`run_status_is_terminal`，已注明不同域）与 JSON 键名 |
+| 超过 200 行的函数从 19 个降到 ≤5 个 | 未达成：19 → 17（`run_loop` 890 行仍居首）。本批只顺带瘦了它的头部，**这项属于第二批（#1 拆 run_loop、#2 拆 tools.rs）** |
+| 测试数从 351 增长到 ≥420 | 部分达成：351 → 376（+25）。新增集中在 `db/`（turns / messages / events / status）与 settings 快照对拍 |
+| HTTP 契约零变化 | 达成：`openapi.json` 无非预期 diff，所有响应断言（含 `waiting_approval` / `allowed` / `skipped` / `max_steps` 往返）全绿 |
+
+体量变化（第一批总计）：
+
+| 指标 | 开工前 | 现在 |
+| --- | --- | --- |
+| `agent/runtime.rs` | 4,033 行 | 3,821 行（−212） |
+| `routes/` 的 `sqlx::query` | 195 | 143 |
+| `services/` 的 `sqlx::query` | 169 | 140 |
+| `db/`（新增） | — | 6 个模块 + 20 个单测 |
+| 全量测试 | 351 通过 + 1 环境性失败 | 376 通过 + 同一项失败（合计 377，+25） |
+
+结论：**#3 / #4 / #5 三项目标达成**，其中"`routes/` 下 SQL 为 0"这条当初写得过于乐观——它把五个域（turns / messages / events / settings / approvals）当成了一个 PR 的量。实际拆成 5 个 PR 后，前三域已清空，approvals / files / auth 等域需要同样的做法继续推进，已在 `backlog.md` 里作为后续步骤记录。

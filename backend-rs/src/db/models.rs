@@ -7,8 +7,8 @@
 //! `*Slice` / `*Cursor` 结构体，并在注释里写清楚它服务于哪个查询。纯内部投影
 //! 用 `pub(crate)`，不扩大 crate 的公开 API。
 //!
-//! 约定「`SELECT *` 改成显式列」是目标而非现状：turns / messages / events 三个
-//! 域在 PR 1.2 落地，其余域仍保留 `SELECT *`。
+//! 「`SELECT *` 改成显式列」在 turns / messages / events 三个域已经落地；其余域
+//! （approvals、files、jobs…）仍是 `SELECT *`，迁移时按同一约定处理。
 
 use sqlx::FromRow;
 
@@ -16,8 +16,8 @@ use super::status::{ApprovalStatus, TurnStatus};
 
 /// 一次 turn 的完整行。
 ///
-/// 列清单由 `db::turns::COLUMNS` 维护（PR 1.2 引入）：`turns` 表被 0005 /
-/// 0006 / 0020 / 0033 / 0036 五个迁移改过，加列时必须同步那个常量。
+/// 列清单由 `db::turns::COLUMNS` 维护：`turns` 表被 0005 / 0006 / 0020 /
+/// 0033 / 0036 五个迁移改过，加列时必须同步那个常量（有测试守着）。
 #[derive(Clone, Debug, FromRow)]
 pub struct TurnRow {
     pub id: String,

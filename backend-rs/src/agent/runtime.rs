@@ -15,11 +15,9 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use crate::config::Config;
-use crate::db::status::{ApprovalStatus, TurnStatus};
-// 行结构体在 `db::models`；这里保留再导出，避免改动 5 处 `crate::agent::runtime::TurnRow`
-// 引用（清理放在 PR 1.5）。
-pub use crate::db::models::{ApprovalRow, TurnRow};
+use crate::db::models::{ApprovalRow, TurnRow};
 use crate::db::now_iso;
+use crate::db::status::{ApprovalStatus, TurnStatus};
 use crate::events::{EventBus, WsFrame, record_event};
 use crate::services::audit;
 use crate::services::compression;
