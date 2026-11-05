@@ -1,0 +1,1203 @@
+[
+  {
+    "function": {
+      "description": "Run a shell command inside the agent workspace. Use for inspecting files, running scripts and installing packages. Destructive commands require user approval.",
+      "name": "shell",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string"
+          },
+          "cwd": {
+            "description": "Working directory relative to /workspace.",
+            "type": "string"
+          },
+          "timeout": {
+            "description": "Seconds before the process is killed (1-300).",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Start and manage background processes in the workspace, for example a dev server or a long build. start returns an id; status reads the last 200KB of output, wait blocks until exit (or timeout), write sends text to stdin, and kill stops it.",
+      "name": "process",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "start",
+              "status",
+              "list",
+              "wait",
+              "write",
+              "kill"
+            ],
+            "type": "string"
+          },
+          "command": {
+            "description": "Shell command for start.",
+            "type": "string"
+          },
+          "cwd": {
+            "description": "Working directory for start, relative to /workspace.",
+            "type": "string"
+          },
+          "data": {
+            "description": "Raw text to write to the process stdin (max 64KB).",
+            "type": "string"
+          },
+          "id": {
+            "description": "Process id for status, wait, write or kill.",
+            "type": "string"
+          },
+          "timeout": {
+            "description": "Seconds to wait for wait (1-300, default 30).",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Run a Python 3 script that can call tools programmatically. Use it for workflows with three or more tool calls, filtering large results, loops or conditional branching. Only what the script prints is returned to the model. Import tools with `from wency_tools import read_file, write_file, ...`, or call `wency_tools.call_tool(name, arguments)`. Available: read_file, write_file, patch, list_dir, grep, glob, web_search, web_extract, session_search, view_image, shell (foreground). Limits: 300s, 50 tool calls, 50KB stdout, 10KB stderr.",
+      "name": "execute_code",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "Python 3 source. Write results with print().",
+            "type": "string"
+          },
+          "timeout_seconds": {
+            "description": "Seconds before execution is killed (1-300, default 60).",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Read a text file from the workspace.",
+      "name": "read_file",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "description": "Max characters.",
+            "type": "integer"
+          },
+          "offset": {
+            "description": "Line offset, 0-based.",
+            "type": "integer"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Create or overwrite a file in the workspace.",
+      "name": "write_file",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "content": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "content"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Replace one exact substring in a workspace file.",
+      "name": "patch",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "new": {
+            "type": "string"
+          },
+          "old": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "old",
+          "new"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Permanently delete a file or directory tree inside the workspace. A snapshot is taken first so the change can be restored. Requires approval.",
+      "name": "delete_file",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "description": "Path relative to /workspace. Scope roots cannot be deleted.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Move or rename a workspace file or directory. Missing parent directories are created. Requires approval.",
+      "name": "move_file",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "from": {
+            "description": "Existing path relative to /workspace.",
+            "type": "string"
+          },
+          "to": {
+            "description": "Destination path relative to /workspace; overwrites an existing file.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "to"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Create a directory (and any missing parents) in the workspace.",
+      "name": "make_dir",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "description": "Directory path relative to /workspace.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Deliver a workspace file to the user as a chat attachment. Use this for reports, images and other generated artifacts instead of only printing a path.",
+      "name": "send_file",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "View an image (PNG/JPEG/WebP/GIF) from the workspace or an uploaded/generated file. Use this to inspect browser screenshots, photos, charts or design files. The image is attached to the tool result so you can see it.",
+      "name": "view_image",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "file_id": {
+            "description": "ID of an uploaded or generated file, such as the file returned by a browser screenshot. Use this instead of path.",
+            "type": "string"
+          },
+          "path": {
+            "description": "Image path relative to the workspace.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Analyze an image with a vision-capable model and return text. Use for detailed inspection, OCR, charts or screenshots when a textual answer is enough. Accepts a workspace path, an uploaded/generated file_id, or a public image URL.",
+      "name": "vision_analyze",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "detail": {
+            "description": "Optional detail hint.",
+            "enum": [
+              "low",
+              "high",
+              "auto"
+            ],
+            "type": "string"
+          },
+          "file_id": {
+            "description": "Uploaded or generated file id.",
+            "type": "string"
+          },
+          "image_url": {
+            "description": "Public http(s) image URL.",
+            "type": "string"
+          },
+          "path": {
+            "description": "Image path relative to the workspace.",
+            "type": "string"
+          },
+          "prompt": {
+            "description": "Question or instruction for the vision model.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Generate an image from a text prompt, or edit/transform an existing image with image_url. Uses the configured OpenAI-compatible image model. Returns a stored file with a file id and URL.",
+      "name": "image_generate",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "image_url": {
+            "description": "Public image URL to edit instead of generating from scratch.",
+            "type": "string"
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "reference_image_urls": {
+            "description": "Optional reference images for style or subject guidance.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 4,
+            "type": "array"
+          },
+          "size": {
+            "description": "Optional size such as 1024x1024, 1536x1024 or auto.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "prompt"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Analyze a video from the workspace or a public URL. Extracts metadata and sampled frames with ffmpeg, then describes each frame with a vision model. Requires ffmpeg on the executor host.",
+      "name": "video_analyze",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "max_frames": {
+            "description": "Frames to sample, 1-8 (default 6).",
+            "type": "integer"
+          },
+          "path": {
+            "description": "Video path relative to the workspace.",
+            "type": "string"
+          },
+          "prompt": {
+            "description": "What to look for in the video.",
+            "type": "string"
+          },
+          "url": {
+            "description": "Public http(s) video URL.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Generate a video from a text prompt, animate a still image with image_url, or edit/extend an existing video with video_url (xAI). Uses the configured server-side video provider. Returns a stored video file.",
+      "name": "video_generate",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "image_url": {
+            "description": "Optional public image URL to animate.",
+            "type": "string"
+          },
+          "operation": {
+            "description": "Defaults to generate. edit and extend require the xAI provider.",
+            "enum": [
+              "generate",
+              "edit",
+              "extend"
+            ],
+            "type": "string"
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "video_url": {
+            "description": "Public video URL to edit or extend (xAI only).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "prompt"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "List files and directories under a workspace path.",
+      "name": "list_dir",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Search this bot's past conversations for a phrase. Use when the user refers to something discussed earlier or you need to recover context that was compacted away.",
+      "name": "session_search",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "description": "1-50, defaults to 10.",
+            "type": "integer"
+          },
+          "query": {
+            "description": "At least 2 characters.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Search file contents recursively in the workspace. Skips .git, node_modules, target and other build directories; skips binary files.",
+      "name": "grep",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "case_sensitive": {
+            "description": "Defaults to true.",
+            "type": "boolean"
+          },
+          "glob": {
+            "description": "Only search files whose relative path matches this glob, e.g. **/*.rs.",
+            "type": "string"
+          },
+          "max_results": {
+            "description": "1-500, defaults to 100.",
+            "type": "integer"
+          },
+          "path": {
+            "description": "File or directory relative to /workspace; defaults to the workspace root.",
+            "type": "string"
+          },
+          "pattern": {
+            "description": "Literal text, or a regex when regex=true.",
+            "type": "string"
+          },
+          "regex": {
+            "description": "Treat pattern as a regular expression.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "pattern"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "List workspace files whose relative path matches a glob pattern (supports *, ? and **).",
+      "name": "glob",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "max_results": {
+            "description": "1-1000, defaults to 200.",
+            "type": "integer"
+          },
+          "path": {
+            "description": "Directory to search under; defaults to the workspace root.",
+            "type": "string"
+          },
+          "pattern": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "pattern"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Search the web through the configured SearXNG instance.",
+      "name": "web_search",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "description": "1-10 results.",
+            "type": "integer"
+          },
+          "query": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Fetch a public web page and return its readable text.",
+      "name": "web_extract",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "List skills available to this agent.",
+      "name": "skills_list",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Read a skill's SKILL.md, or one supplementary file inside its directory (e.g. references/api.md).",
+      "name": "skill_view",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "description": "Optional file path relative to the skill directory; omit to read SKILL.md.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Create, update or delete a skill (SKILL.md), or write/delete supplementary files such as references/api.md inside a skill directory.",
+      "name": "skill_manage",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "create",
+              "update",
+              "delete",
+              "write_file",
+              "delete_file"
+            ],
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "description": "Required for write_file/delete_file: a normal relative path inside the skill directory. SKILL.md must be edited with create/update.",
+            "type": "string"
+          },
+          "pinned": {
+            "description": "Protect this skill from the curator.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "action",
+          "name"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Inspect or enable MCP connections for this user. Actions: status lists configured MCP servers without secrets; enable turns a disabled server on and refreshes its tools. Hosted connectors are not available in API mode.",
+      "name": "manage_connections",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "status",
+              "enable"
+            ],
+            "type": "string"
+          },
+          "mcp": {
+            "description": "Must be true for MCP targets.",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "Server name or id for enable.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Search the local plugin and skill catalog. The API backend has no hosted plugin catalog, so install returns instructions for adding a manifest or creating a skill instead.",
+      "name": "manage_catalog",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "search",
+              "install"
+            ],
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "id"
+              ],
+              "type": "object"
+            },
+            "maxItems": 10,
+            "type": "array"
+          },
+          "kind": {
+            "description": "Filter for search.",
+            "enum": [
+              "all",
+              "plugin",
+              "skill"
+            ],
+            "type": "string"
+          },
+          "query": {
+            "description": "Search text.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Create and manage scheduled tasks for this bot. Jobs run a prompt in a fresh conversation, can attach skills, and support cron expressions, 'every 2h', 'in 30m' or 'at <ISO time>'. Actions: create, list, get, update, pause, resume, run, runs, remove.",
+      "name": "cronjob",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "create",
+              "list",
+              "get",
+              "update",
+              "pause",
+              "resume",
+              "run",
+              "runs",
+              "remove"
+            ],
+            "type": "string"
+          },
+          "catch_up_max": {
+            "description": "Run up to this many missed occurrences after downtime; 0 disables catch-up.",
+            "type": "integer"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "job_id": {
+            "type": "string"
+          },
+          "max_retries": {
+            "type": "integer"
+          },
+          "name": {
+            "description": "Job name; defaults to the first line of prompt.",
+            "type": "string"
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "retry_backoff_seconds": {
+            "type": "integer"
+          },
+          "schedule": {
+            "description": "Cron expression, 'every 2h', 'in 30m' or 'at 2026-11-01T09:00'.",
+            "type": "string"
+          },
+          "skills": {
+            "description": "Skill names attached to each run.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "timezone": {
+            "description": "IANA timezone for schedules; defaults to UTC.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Delegate a self-contained goal to a child agent with its own conversation. By default the call waits and returns the child's final answer. Set background=true to return immediately with a run id that can be checked with subagent_status. Pass output_schema to require a validated JSON result. Pass `tasks` (max 10) to delegate a batch concurrently; omit `goal` in that case.",
+      "name": "subagent",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "background": {
+            "description": "Run the child without blocking this turn.",
+            "type": "boolean"
+          },
+          "goal": {
+            "description": "Single goal. Omit when using tasks.",
+            "type": "string"
+          },
+          "output_schema": {
+            "description": "Optional JSON Schema for the child's final answer. Supported: type, enum, required, properties, additionalProperties (boolean), items. The result is returned as output_json; a mismatch fails the run with an error.",
+            "type": "object"
+          },
+          "tasks": {
+            "description": "Batch of goals run concurrently. Returns {results: [...]} in input order.",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "context": {
+                  "description": "Optional background material appended to the child's goal.",
+                  "type": "string"
+                },
+                "goal": {
+                  "type": "string"
+                },
+                "output_schema": {
+                  "description": "Per-task JSON Schema for structured output.",
+                  "type": "object"
+                }
+              },
+              "required": [
+                "goal"
+              ],
+              "type": "object"
+            },
+            "maxItems": 10,
+            "type": "array"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Check background subagent runs. Pass run_id for one run, or omit it to list recent runs for this bot.",
+      "name": "subagent_status",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "run_id": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Manage long-term memory entries: add, list, patch (correct the first entry containing a substring) or remove.",
+      "name": "memory",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "add",
+              "list",
+              "patch",
+              "remove"
+            ],
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          },
+          "substring": {
+            "description": "Substring used to locate an entry for patch or remove.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Maintain a short task list for the current conversation. Add items before starting a multi-step task, mark them in_progress/completed as you go, and list them to recover state.",
+      "name": "todo",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "add",
+              "list",
+              "update",
+              "remove",
+              "clear"
+            ],
+            "type": "string"
+          },
+          "content": {
+            "description": "Task text for add or update.",
+            "type": "string"
+          },
+          "id": {
+            "description": "Todo id for update or remove.",
+            "type": "string"
+          },
+          "status": {
+            "description": "New status for update.",
+            "enum": [
+              "pending",
+              "in_progress",
+              "completed"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Create and manage persistent goals for this conversation. Goals are announced to the agent once when the active set changes, so keep them short and outcome-oriented.",
+      "name": "goal",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "create",
+              "list",
+              "update",
+              "remove"
+            ],
+            "type": "string"
+          },
+          "goal_id": {
+            "description": "Goal id for update or remove.",
+            "type": "string"
+          },
+          "objective": {
+            "description": "Goal text for create or update (max 4000 chars).",
+            "type": "string"
+          },
+          "status": {
+            "description": "New status for update.",
+            "enum": [
+              "active",
+              "paused",
+              "completed",
+              "cancelled"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Ask the user one or more clarification questions and wait for the answers. Use when a required detail is missing or several interpretations are possible. Do not use for confirmation of a tool call; that is handled by approvals. Prefer a small batch of questions over several round trips.",
+      "name": "ask_user",
+      "parameters": {
+        "additionalProperties": false,
+        "anyOf": [
+          {
+            "required": [
+              "question"
+            ]
+          },
+          {
+            "required": [
+              "questions"
+            ]
+          }
+        ],
+        "properties": {
+          "allow_skip": {
+            "description": "Whether the user may skip the questions. Defaults to true.",
+            "type": "boolean"
+          },
+          "options": {
+            "description": "Optional short answers for the legacy single question.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "question": {
+            "description": "Single question (legacy form). Use instead of questions.",
+            "type": "string"
+          },
+          "questions": {
+            "description": "One to five questions answered in a single request.",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "multi_select": {
+                  "description": "Allow several options to be selected. Requires options.",
+                  "type": "boolean"
+                },
+                "options": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 10,
+                  "type": "array"
+                },
+                "question": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "question"
+              ],
+              "type": "object"
+            },
+            "maxItems": 5,
+            "minItems": 1,
+            "type": "array"
+          },
+          "timeout_seconds": {
+            "description": "How long to wait before the questions expire (5-1800, default 1800).",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "Control a persistent headless browser for this conversation. State (cookies, tabs and the current page) persists across calls. Navigate with open/back/forward, inspect with snapshot/console/get_images, interact with click/type/press/scroll, run JavaScript with exec, use raw CDP for DevTools inspection, handle dialogs, fill saved logins with vault, capture with screenshot/download, and manage tabs.",
+      "name": "browser",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "accept": {
+            "description": "For dialog once: accept the next dialog instead of dismissing it.",
+            "type": "boolean"
+          },
+          "action": {
+            "enum": [
+              "open",
+              "back",
+              "forward",
+              "snapshot",
+              "click",
+              "type",
+              "press",
+              "scroll",
+              "console",
+              "get_images",
+              "screenshot",
+              "download",
+              "tabs",
+              "tab_new",
+              "tab_switch",
+              "tab_close",
+              "exec",
+              "cdp",
+              "dialog",
+              "vault",
+              "close"
+            ],
+            "type": "string"
+          },
+          "amount": {
+            "description": "Scroll distance in pixels (1-20000, default 600).",
+            "type": "integer"
+          },
+          "code": {
+            "description": "JavaScript expression or statements for exec, evaluated in the page. The return value must be JSON-serializable.",
+            "type": "string"
+          },
+          "direction": {
+            "description": "Scroll direction.",
+            "enum": [
+              "up",
+              "down"
+            ],
+            "type": "string"
+          },
+          "format": {
+            "description": "Snapshot format; defaults to text.",
+            "enum": [
+              "text",
+              "html"
+            ],
+            "type": "string"
+          },
+          "full_page": {
+            "description": "Capture the full page for screenshot.",
+            "type": "boolean"
+          },
+          "index": {
+            "description": "Tab index for tab_switch/tab_close.",
+            "type": "integer"
+          },
+          "key": {
+            "description": "Keyboard key for press, e.g. Enter, Tab or Control+A.",
+            "type": "string"
+          },
+          "limit": {
+            "description": "Maximum console entries or images to return.",
+            "type": "integer"
+          },
+          "method": {
+            "description": "CDP method for cdp, for example DOM.getDocument or Runtime.getProperties. Network, cookie, storage and navigation methods are blocked.",
+            "type": "string"
+          },
+          "operation": {
+            "description": "Dialog operation for dialog (list/once/clear) or credential operation for vault (list/fill/delete).",
+            "enum": [
+              "list",
+              "once",
+              "clear",
+              "fill",
+              "delete"
+            ],
+            "type": "string"
+          },
+          "params": {
+            "description": "CDP parameters for cdp.",
+            "type": "object"
+          },
+          "password_selector": {
+            "description": "Optional CSS selector overriding the saved password field.",
+            "type": "string"
+          },
+          "prompt_text": {
+            "description": "Text for a prompt dialog accepted by a one-shot handler.",
+            "type": "string"
+          },
+          "selector": {
+            "description": "CSS selector for click, type or download.",
+            "type": "string"
+          },
+          "site": {
+            "description": "Site hostname or URL for vault fill/delete, for example example.com.",
+            "type": "string"
+          },
+          "submit": {
+            "description": "Press Enter after typing.",
+            "type": "boolean"
+          },
+          "text": {
+            "description": "Text to fill for type.",
+            "type": "string"
+          },
+          "url": {
+            "description": "http(s) URL for open or tab_new.",
+            "type": "string"
+          },
+          "username_selector": {
+            "description": "Optional CSS selector overriding the saved username field.",
+            "type": "string"
+          },
+          "wait_ms": {
+            "description": "Extra wait after open, 0-10000 ms.",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  }
+]

@@ -241,3 +241,47 @@ impl ToolRegistry {
 - [ ] `EXECUTE_CODE_TOOLS` 常量消失，bridge 白名单由 `ToolSpec` 派生
 - [ ] 测试数从 377 增长到 ≥400（新增：TurnPlan 单测、schema 快照、spec 一致性、多轮工具调用+中途取消）
 - [ ] `docs/backlog.md` 的 #1、#2 勾掉；#17 的 `tools.rs` 两处在 2.1 里一并解决
+
+---
+
+## 进度记录
+
+### PR 2.1 — 已完成
+
+先建护栏、再搬迁，两步都按计划落地。函数体零改动，工具 schema 逐字节未变。
+
+**护栏（先做）**：新增 `tests/schema_snapshot.rs` + `tests/fixtures/tool_schemas/{browser_on,browser_off}.json`。
+三个测试：两种配置下的 schema 逐字节比对、以及"工具数量 33 / 34（含 browser）"的精确断言。
+`UPDATE_SCHEMA_FIXTURES=1` 可重生成，测试头部写明"改 fixture 必须在 PR 里解释"。
+
+**搬迁结果**：`src/agent/tools.rs`（5,316 行单文件）→ 17 个模块，全部 ≤735 行。
+
+| 模块 | 行数 | 承接 |
+| --- | --- | --- |
+| `mod.rs` | 480 | `ToolContext` / `ToolCallContext` / `ToolRegistry`、`execute` / `execute_in_context` 分发、SSRF 守卫、共享的模型解析 helper |
+| `schema.rs` | 735 | `schemas()`（**唯一的 726 行方法，留给 PR 2.4 重写**） |
+| `shell.rs` | 698 | `shell` / `process` / `execute_code` / `execute_bridge_tool` / Python 桥 |
+| `media.rs` | 276 | `view_image` / `vision_analyze` / `vision_image` / `image_input` / `sniff_image_mime` |
+| `video.rs` / `video_generate.rs` | 231 / 251 | 视频理解 / 视频生成（含量表） |
+| `images.rs` | 330 | `image_generate`(+FAL) / `analyze_image`(+with) |
+| `fs.rs` | 329 | 文件读写 / `send_file` / `store_file` |
+| `web.rs` | 406 | 搜索 / 抓取 / 会话检索 / `grep` / `glob` / `fetch_media` |
+| `browser.rs` | 409 | `browser` / `browser_vault` / CDP 白名单 |
+| `agent.rs` / `goal.rs` | 231 / 209 | `todo` / `memory` / `goal` |
+| `skills.rs` | 137 | `skills_list` / `skill_view` / `skill_manage` |
+| `jobs_tools.rs` | 305 | `cronjob` / `cron_skills` / `scoped_job` / `audit_job` |
+| `subagent.rs` | 119 | `subagent` / `subagent_status` |
+| `mcp.rs` | 204 | `tool_search` / `tool_describe` / `expand_bridge_calls` / 评分 |
+| `manage.rs` | 155 | `manage_connections` / `manage_catalog` |
+
+`impl ToolRegistry` 分块实现，单块最大除 `schema.rs`（729，即待重写的那个方法）之外均 ≤400 行。
+
+三点说明：
+
+- **跨模块调用改成 `pub(super)`**：`execute_bridge_tool` 在 `shell.rs` 却要调 `fs.rs` / `web.rs` / `media.rs` 的工具方法。用脚本按"哪些方法被别的文件调用"逐个提权，没有整体 `pub`，`tools` 之外仍然看不到。
+- **`media.rs` 一开始 1,226 行**（原样搬过来），超过 800 的线；按"图片生成/图片理解/视频"再切了三刀，并把 `store_file` 归到 `fs.rs`、三个模型解析 helper 提到 `mod.rs`。
+- **文档注释跟着函数走时漏了一处**：`tool_search_score` 的 doc 留在了 `mod.rs` 的 `host_blocked` 上方，`clippy` 的 `empty_line_after_doc_comments` 抓到，已搬回 `mcp.rs`。这类"注释与函数分家"是纯搬迁最典型的副作用，值得在 PR 2.2/2.3 里继续留意。
+
+顺带完成第一批遗留的 #17 的一部分：`tools` 里两处 `raw_user_settings` + 手写解析改成 `UserSettings::load`（`mod.rs` 的 `base_tool_model`、`shell.rs` 的 deny 名单校验）。语义按"只换类型不改行为"处理：仍读 `raw("model")` / `raw("model_provider")` 后自己过滤，因为它们的取值规则（排除 `mock-1`、空串）与 `UserSettings` 的字段不完全相同。
+
+验证：`test --all-targets` 379 通过 / 1 失败（已知环境性）；schema 快照 3 项全绿；`fmt` / `doc` 零 warning；`clippy` 32 条 = 基线。
