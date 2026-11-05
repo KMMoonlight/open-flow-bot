@@ -31,7 +31,9 @@ use crate::services::notifications;
 use crate::services::otel::{self, OtelExporter};
 use crate::services::push;
 use crate::services::redact;
-use crate::services::settings::{deny_commands, raw_user_settings};
+use crate::services::settings::{
+    self, ApprovalMode, UserSettings, deny_commands, raw_user_settings,
+};
 use crate::services::skills::SkillStore;
 use crate::services::tokens;
 use crate::services::users;
@@ -489,7 +491,7 @@ impl AgentRuntime {
     }
 
     async fn run_loop(&self, turn: TurnRow) -> Result<()> {
-        let mut settings = raw_user_settings(&self.db, &turn.user_id).await?;
+        let mut settings = UserSettings::load(&self.db, &turn.user_id).await?;
         let bot = users::get_bot(&self.db, &turn.bot_id).await?;
         let bot_settings = bot
             .as_ref()
@@ -497,6 +499,9 @@ impl AgentRuntime {
                 serde_json::from_str::<serde_json::Map<String, Value>>(&bot.settings_json).ok()
             })
             .unwrap_or_default();
+        // `model` 的优先级：逐轮覆盖 > bot 的 settings_json > bots.model 列 >
+        // 用户设置。bot 的 settings_json 会被原样合并进设置，因此这里要在合并
+        // 之前先取到它。
         let configured_model = turn
             .model_override
             .as_deref()
@@ -509,7 +514,7 @@ impl AgentRuntime {
                     .and_then(Value::as_str)
                     .map(str::to_string)
                     .or_else(|| bot.as_ref().and_then(|bot| bot.model.clone()))
-                    .or_else(|| settings.get("model").cloned())
+                    .or_else(|| settings.raw("model").map(str::to_string))
             });
         // A bot-level context budget is a tighter, per-bot cap even when the
         // selected model has its own context profile.
@@ -521,51 +526,37 @@ impl AgentRuntime {
                     Value::String(value) => value.parse().ok(),
                     _ => None,
                 });
-        for (key, value) in bot_settings {
-            let value = match value {
-                Value::String(value) => value,
-                other => other.to_string(),
-            };
-            settings.insert(key, value);
-        }
-        // OpenAI-compatible turns may pin a provider/model per request. Put
-        // the overrides in the merged settings so auxiliary calls (memory
-        // extraction, compression, smart approval) follow the same route.
-        if let Some(provider) = turn
-            .provider_override
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-        {
-            settings.insert("model_provider".into(), provider.to_string());
-        }
-        if let Some(model) = turn
-            .model_override
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-        {
-            settings.insert("model".into(), model.to_string());
-        }
-        let max_steps: usize = settings
-            .get("max_steps")
-            .and_then(|value| value.parse().ok())
+        settings.merge_bot(&bot_settings);
+        // OpenAI-compatible turns may pin a provider/model per request; the
+        // override also steers auxiliary calls (memory extraction, compression,
+        // smart approval) because they read from the same settings.
+        settings = settings.with_turn_overrides(
+            turn.provider_override.as_deref(),
+            turn.model_override.as_deref(),
+        );
+
+        // 这三项在"键不存在"时要回退到**环境配置**而不是控制台缺省值，所以走
+        // `raw` 读取，保持与改造前一致。
+        let max_steps = settings
+            .raw("max_steps")
+            .and_then(|value| value.trim().parse::<usize>().ok())
             .unwrap_or(self.config.max_steps.max(1) as usize);
-        let approval_mode = settings
-            .get("approval_mode")
-            .cloned()
-            .unwrap_or_else(|| self.config.approval_mode.clone());
         let approval_enabled = settings
-            .get("approval_enabled")
-            .map(|value| parse_bool(value, self.config.approval_enabled))
+            .raw("approval_enabled")
+            .map(|value| settings::parse_bool(value, self.config.approval_enabled))
             .unwrap_or(self.config.approval_enabled);
-        let always_allow = parse_always_allow(&settings);
-        let allowed_tools = parse_string_list(&settings, "allowed_tools");
-        let disabled_tools = parse_string_list(&settings, "disabled_tools");
-        let max_turn_tokens = setting_i64(&settings, "max_turn_tokens", 50_000);
-        let daily_token_budget = setting_i64(&settings, "daily_token_budget", 0);
-        let input_price = setting_f64(&settings, "input_cost_per_million", 0.0);
-        let output_price = setting_f64(&settings, "output_cost_per_million", 0.0);
+        let approval_mode = settings::types::ApprovalMode::parse(
+            settings
+                .raw("approval_mode")
+                .unwrap_or(&self.config.approval_mode),
+        );
+        let always_allow = settings.always_allow_commands.clone();
+        let allowed_tools = settings.allowed_tools.clone();
+        let disabled_tools = settings.disabled_tools.clone();
+        let max_turn_tokens = settings.max_turn_tokens;
+        let daily_token_budget = settings.daily_token_budget;
+        let input_price = settings.input_cost_per_million;
+        let output_price = settings.output_cost_per_million;
         if daily_token_budget > 0 {
             let day_start = format!("{}T00:00:00.000Z", Utc::now().format("%Y-%m-%d"));
             let used_today =
@@ -578,7 +569,7 @@ impl AgentRuntime {
         let memory_vector = self.memory_query_vector(&turn).await;
         let context_files = self.load_context_files(&turn.user_id).await;
         let primary_provider = settings
-            .get("model_provider")
+            .raw("model_provider")
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty())
             .unwrap_or_else(|| self.config.model_provider.clone());
@@ -623,7 +614,7 @@ impl AgentRuntime {
         ) {
             (Some(window), Some(bot_limit)) => window.min(bot_limit),
             (Some(window), None) => window,
-            (None, _) => setting_i64(&settings, "max_context_tokens", 12_000),
+            (None, _) => settings.max_context_tokens,
         }
         .max(1);
         let supports_images = model_profile
@@ -680,12 +671,12 @@ impl AgentRuntime {
             if self.cancel_if_requested(&turn).await? {
                 return Ok(());
             }
-            self.maybe_compress(&turn, &settings, &model, max_context_tokens)
+            self.maybe_compress(&turn, settings.raw_map(), &model, max_context_tokens)
                 .await?;
             let messages = self
                 .history(
                     &turn,
-                    &settings,
+                    settings.raw_map(),
                     max_context_tokens,
                     supports_images,
                     memory_vector.as_deref(),
@@ -1158,7 +1149,7 @@ impl AgentRuntime {
                     }),
                 );
                 self.complete(&turn).await?;
-                self.maybe_extract_memories(&turn, &settings, &model)
+                self.maybe_extract_memories(&turn, settings.raw_map(), &model)
                     .await?;
                 return Ok(());
             }
@@ -1195,7 +1186,7 @@ impl AgentRuntime {
             }
             let mut calls = permitted;
 
-            let deny_patterns = deny_commands(&settings);
+            let deny_patterns = deny_commands(settings.raw_map());
             let mut decisions: Vec<(bool, Option<String>)> = calls
                 .iter()
                 .map(|call| {
@@ -1215,7 +1206,7 @@ impl AgentRuntime {
                         &call.name,
                         &call.arguments,
                         approval_enabled,
-                        &approval_mode,
+                        approval_mode,
                         self.config.approve_all_shell,
                         &always_allow,
                     )
@@ -1232,7 +1223,7 @@ impl AgentRuntime {
                     }
                 }
             }
-            if approval_enabled && approval_mode == "smart" {
+            if approval_enabled && approval_mode == ApprovalMode::Smart {
                 // Smart mode replaces the human prompt for low-risk calls
                 // with an auxiliary model. Anything unclear still escalates
                 // to the normal approval queue; failures fail closed to ASK.
@@ -3027,7 +3018,7 @@ impl AgentRuntime {
     ) -> Result<()> {
         let enabled = settings
             .get("auto_memory")
-            .map(|value| parse_bool(value, self.config.auto_memory))
+            .map(|value| settings::parse_bool(value, self.config.auto_memory))
             .unwrap_or(self.config.auto_memory);
         if !enabled {
             return Ok(());
@@ -3316,30 +3307,6 @@ fn call_tokens_for(calls: &[ToolCall]) -> i64 {
         .sum()
 }
 
-fn parse_always_allow(settings: &HashMap<String, String>) -> Vec<String> {
-    settings
-        .get("always_allow_commands")
-        .and_then(|raw| serde_json::from_str::<Vec<String>>(raw).ok())
-        .unwrap_or_default()
-}
-
-fn parse_string_list(settings: &HashMap<String, String>, key: &str) -> Vec<String> {
-    let Some(raw) = settings.get(key) else {
-        return vec![];
-    };
-    if let Ok(values) = serde_json::from_str::<Vec<String>>(raw) {
-        return values
-            .into_iter()
-            .map(|value| value.trim().to_string())
-            .filter(|value| !value.is_empty())
-            .collect();
-    }
-    raw.split(',')
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-        .collect()
-}
-
 fn tool_pattern_matches(pattern: &str, name: &str) -> bool {
     match pattern.strip_suffix('*') {
         Some(prefix) => name.starts_with(prefix),
@@ -3355,24 +3322,16 @@ pub(crate) async fn tool_permissions(
     user_id: &str,
     bot_id: &str,
 ) -> Result<(Vec<String>, Vec<String>), sqlx::Error> {
-    let mut settings = raw_user_settings(db, user_id).await?;
+    // 走同一套四层合并，别再在这里手写一遍 global → user → bot。
+    let mut settings = UserSettings::load(db, user_id).await?;
     if let Some(bot) = users::get_bot(db, bot_id).await? {
         if let Ok(bot_settings) =
             serde_json::from_str::<serde_json::Map<String, Value>>(&bot.settings_json)
         {
-            for (key, value) in bot_settings {
-                let value = match value {
-                    Value::String(value) => value,
-                    other => other.to_string(),
-                };
-                settings.insert(key, value);
-            }
+            settings.merge_bot(&bot_settings);
         }
     }
-    Ok((
-        parse_string_list(&settings, "allowed_tools"),
-        parse_string_list(&settings, "disabled_tools"),
-    ))
+    Ok((settings.allowed_tools, settings.disabled_tools))
 }
 
 pub(crate) fn tool_permitted(name: &str, allowed: &[String], disabled: &[String]) -> bool {
@@ -3439,28 +3398,6 @@ pub(crate) fn strip_images(messages: &mut [Message]) -> usize {
         }
     }
     removed
-}
-
-fn setting_i64(settings: &HashMap<String, String>, key: &str, default: i64) -> i64 {
-    settings
-        .get(key)
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(default)
-}
-
-fn setting_f64(settings: &HashMap<String, String>, key: &str, default: f64) -> f64 {
-    settings
-        .get(key)
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(default)
-}
-
-fn parse_bool(value: &str, default: bool) -> bool {
-    match value.trim().to_ascii_lowercase().as_str() {
-        "1" | "true" | "yes" | "on" => true,
-        "0" | "false" | "no" | "off" => false,
-        _ => default,
-    }
 }
 
 pub fn boxed_provider() -> Arc<dyn Provider> {

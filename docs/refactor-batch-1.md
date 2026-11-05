@@ -448,3 +448,35 @@ async fn run_loop(&self, turn: TurnRow) -> Result<()> {
 | 建议 4 | `cancel_if_requested` 的判定从 `{completed,failed,cancelled}` 放宽到 `is_terminal()`，把 `interrupted` 也纳入——这是刻意修 bug（被外部置为 interrupted 的 turn 不该继续跑循环），已在下条提交说明里写明 |
 
 未采纳：建议 8（`CHECK` 约束 / 宽松 decode 兜底）属 schema 决策，超出本批范围；读取端现存风险由 `0045` 覆盖历史数据，后续可单开 PR。
+
+### PR 1.4 — 已完成
+
+设置从"到处 `HashMap<String, String>` + 手写解析"改成类型化视图，`ApprovalMode` 也一并落地。
+
+| 文件 | 结果 |
+| --- | --- |
+| `src/services/settings/types.rs` | 新增：`UserSettings`（18 个类型化字段）+ `ApprovalMode`（4 态 + `ALL` + `parse`），`from_raw` / `load` / `merge_bot` / `with_turn_overrides` / `raw` / `raw_map` / `to_json`，8 个单测 |
+| `src/services/settings/` | `settings.rs` 改为模块目录；`serialize()` 的 40 行逐键解析体换成一行委托 `UserSettings::from_raw(raw.clone()).to_json()`，路由层零改动 |
+| `agent/runtime.rs` | `run_loop` 开头约 60 行（合并 bot 设置、逐轮覆盖、12 个 `settings.get(...)` 加解析）收敛为类型化字段访问；删除 `parse_always_allow` / `setting_i64` / `setting_f64` / `parse_bool` 四个本地 helper |
+| `agent/policy.rs` | `requires_approval` / `command_policy` 的 `approval_mode: &str` 改为 `ApprovalMode`，`== "off"` / `== "strict"` 改成枚举比较，31 处测试实参同步 |
+| `routes/{settings,bots}.rs` | 允许值不再手写字符串列表，改为从 `ApprovalMode::ALL` 派生 |
+
+两个设计决定：
+
+- **结构体内部保留原始键值对作为唯一真源**（`raw: HashMap`），类型化字段是它的派生视图。这样缺省值与覆盖顺序只写一次，`to_json()` 能逐字段等于旧实现，尚未类型化的键（压缩/视觉辅助路由）也还能读到，不必为它们等下一轮。
+- **`to_json` 的 `approval_mode` 输出原始字符串而不是枚举**。脏值要原样回显给控制台，否则一次 GET 就会把它悄悄改写成 `dangerous`。
+
+验收方式是先测后删：`to_json_matches_the_legacy_serializer` 用 26 组样本（空、单键、`1/true/yes/on` 四种真值写法、JSON 数组、坏 JSON、非法数字、未知审批模式、通知偏好全字段）对拍旧的 `serialize()`，先绿再删旧实现，之后转为对内建快照的长期断言。
+
+顺带修掉一处既有不一致：bot 级 `approval_mode` 原先只接受 `dangerous/strict/off`，而用户级设置接受 `smart`。现在两处都从 `ApprovalMode::ALL` 派生，取值集合统一为四态。
+
+复核（对抗式）结论：无阻断，2 项应修 + 4 项建议。处理如下：
+
+| 类别 | 内容 |
+| --- | --- |
+| 应修 1 | `to_json_matches_the_legacy_serializer` 对拍的是已经委托给 `UserSettings` 的 `serialize()`，等于自己跟自己比。→ 把旧实现逐字冻结进测试（`legacy_serialize`），并借此**抓出一个真实漂移**：`approval_enabled` 键存在但值非法（如 `"weird"` / `" true"`）时旧实现是 `false`，我的 `flag()` 会回退默认 `true`——把"审批关闭"翻成了"审批开启"。已改为「键存在 → 真值表命中即 true，否则 false」，`parse_bool(value, default)` 只留给 `run_loop` 的三态语义 |
+| 应修 2 | `allowed_tools` / `disabled_tools` 出现两套解析：`parse_string_or_list` 的 JSON 分支不 trim、不过滤空串，而 `runtime::tool_permissions` 仍在用旧的 `parse_string_list` 并自己重写了一遍四层合并。后果是 `[" shell "]` 会被 `run_loop` 拒掉而 bridge 放行、`[""]` 会让该 turn 全部工具被拒。→ 两个分支统一 trim + 过滤空串；`tool_permissions` 改用 `UserSettings::load` + `merge_bot`，删掉重复合并——这也才真正兑现"覆盖顺序只写一次" |
+| 建议 1 | `ApprovalMode::parse` 的 trim+lowercase 让 `"OFF"` 从"审批照旧开启"变成"关闭审批"（fail-open 方向）。保留宽松解析（否则 env 里写大写会让审批悄悄失效），但在提交说明里点名这一条 |
+| 建议 2 | 结构体字段分"行为源"与"只对外序列化"两类，已在类型注释里写清楚，避免后人以为改字段就能改行为 |
+| 建议 3 | `parse_bool` 从 `settings` 根再导出，调用点不再写全路径 |
+| 建议 3'/4 | 数值字段**不做范围夹取**：对外 JSON 必须与旧实现逐字节一致，范围由写入侧校验。原先的 clamp 会让 `max_steps=0` 回显成 1、`max_context_tokens=-1` 回显成 0，等于一次 GET 就改写历史脏值。已删除 clamp，并把 `max_steps=0 / -5 / 20000`、`max_context_tokens=-1`、带空白与空串的工具列表、带空白的布尔值全部补进 fixture |

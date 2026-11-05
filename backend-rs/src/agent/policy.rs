@@ -3,6 +3,8 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::Value;
 
+use crate::services::settings::ApprovalMode;
+
 use super::clarification;
 
 struct Pattern {
@@ -358,7 +360,7 @@ pub fn requires_approval(
     tool_name: &str,
     arguments: &Value,
     approval_enabled: bool,
-    approval_mode: &str,
+    approval_mode: ApprovalMode,
     approve_all_shell: bool,
     always_allow: &[String],
 ) -> (bool, Option<String>) {
@@ -372,7 +374,7 @@ pub fn requires_approval(
             Some("user input required".into()),
         );
     }
-    if !approval_enabled || approval_mode == "off" {
+    if !approval_enabled || approval_mode == ApprovalMode::Off {
         return (false, None);
     }
     let is_mcp = tool_name.starts_with("mcp__");
@@ -419,7 +421,7 @@ pub fn requires_approval(
     }
     if tool_name == "delete_file" {
         // Deleting data is irreversible in spirit even with snapshots, so it
-        // is gated in every approval mode except "off".
+        // is gated in every approval mode except `Off`.
         return (true, Some("delete_file removes workspace data".into()));
     }
     if tool_name == "execute_code" {
@@ -448,7 +450,7 @@ pub fn requires_approval(
         );
     }
     if tool_name == "write_file" || tool_name == "patch" || tool_name == "make_dir" {
-        if approval_mode == "strict" {
+        if approval_mode == ApprovalMode::Strict {
             return (true, Some(format!("{tool_name} changes workspace files")));
         }
         return (false, None);
@@ -522,10 +524,10 @@ pub fn requires_approval(
 
 fn command_policy(
     command: &str,
-    approval_mode: &str,
+    approval_mode: ApprovalMode,
     approve_all_shell: bool,
 ) -> (bool, Option<String>) {
-    if approval_mode == "strict" {
+    if approval_mode == ApprovalMode::Strict {
         return (
             true,
             Some("strict mode requires approval for every shell command".into()),
@@ -557,7 +559,7 @@ mod tests {
                 "browser",
                 &json!({"action": action}),
                 true,
-                "dangerous",
+                ApprovalMode::Dangerous,
                 false,
                 &[],
             );
@@ -572,7 +574,7 @@ mod tests {
                 "browser",
                 &json!({"action": action, "selector": "#q"}),
                 true,
-                "dangerous",
+                ApprovalMode::Dangerous,
                 false,
                 &[],
             );
@@ -588,7 +590,7 @@ mod tests {
                 "browser",
                 &json!({"action": "cdp", "method": method}),
                 true,
-                "dangerous",
+                ApprovalMode::Dangerous,
                 false,
                 &[],
             );
@@ -599,7 +601,7 @@ mod tests {
             "browser",
             &json!({"action": "cdp", "method": "DOM.getDocument"}),
             true,
-            "dangerous",
+            ApprovalMode::Dangerous,
             false,
             &[],
         );
@@ -610,8 +612,14 @@ mod tests {
     fn browser_always_allow_uses_action_key() {
         let arguments = json!({"action": "click", "selector": "#submit"});
         let key = approval_allow_key("browser", &arguments).unwrap();
-        let (required, _) =
-            requires_approval("browser", &arguments, true, "dangerous", false, &[key]);
+        let (required, _) = requires_approval(
+            "browser",
+            &arguments,
+            true,
+            ApprovalMode::Dangerous,
+            false,
+            &[key],
+        );
         assert!(!required);
     }
 
@@ -622,7 +630,7 @@ mod tests {
             "plugin__audit__status",
             &arguments,
             true,
-            "dangerous",
+            ApprovalMode::Dangerous,
             false,
             &[],
         );
@@ -634,7 +642,7 @@ mod tests {
             "plugin__audit__status",
             &arguments,
             true,
-            "dangerous",
+            ApprovalMode::Dangerous,
             false,
             &[key],
         );
@@ -649,7 +657,7 @@ mod tests {
                 "ask_user",
                 &json!({"question": "Which city?"}),
                 false,
-                "dangerous",
+                ApprovalMode::Dangerous,
                 false,
                 &[]
             )
@@ -660,7 +668,7 @@ mod tests {
                 "ask_user",
                 &json!({"questions": [{"multi_select": true}]}),
                 true,
-                "dangerous",
+                ApprovalMode::Dangerous,
                 false,
                 &[]
             )
@@ -676,7 +684,7 @@ mod tests {
             "execute_code",
             &arguments,
             true,
-            "dangerous",
+            ApprovalMode::Dangerous,
             false,
             &["execute_code".to_string()],
         );
@@ -720,8 +728,18 @@ mod tests {
     #[test]
     fn approval_switch_and_mode_disable_policy() {
         let arguments = json!({"action": "click", "selector": "#submit"});
-        assert!(!requires_approval("browser", &arguments, false, "dangerous", false, &[]).0);
-        assert!(!requires_approval("browser", &arguments, true, "off", false, &[]).0);
+        assert!(
+            !requires_approval(
+                "browser",
+                &arguments,
+                false,
+                ApprovalMode::Dangerous,
+                false,
+                &[]
+            )
+            .0
+        );
+        assert!(!requires_approval("browser", &arguments, true, ApprovalMode::Off, false, &[]).0);
     }
 
     #[test]
@@ -731,7 +749,7 @@ mod tests {
             "mcp__mail__search",
             &arguments,
             true,
-            "dangerous",
+            ApprovalMode::Dangerous,
             false,
             &[],
         );
@@ -741,7 +759,7 @@ mod tests {
             "mcp__mail__search",
             &arguments,
             true,
-            "dangerous",
+            ApprovalMode::Dangerous,
             false,
             &["mcp__mail__search".to_string()],
         );
@@ -758,7 +776,8 @@ mod strict_tests {
     fn strict_mode_approves_file_writes() {
         for tool in ["write_file", "patch"] {
             let arguments = json!({"path": "notes/a.txt", "content": "x", "old": "a", "new": "b"});
-            let (required, _) = requires_approval(tool, &arguments, true, "strict", false, &[]);
+            let (required, _) =
+                requires_approval(tool, &arguments, true, ApprovalMode::Strict, false, &[]);
             assert!(required, "{tool}");
         }
     }
@@ -769,7 +788,7 @@ mod strict_tests {
             "shell",
             &json!({"command": "echo hi"}),
             true,
-            "strict",
+            ApprovalMode::Strict,
             false,
             &[],
         );
@@ -782,7 +801,7 @@ mod strict_tests {
             "write_file",
             &json!({"path": "notes/a.txt", "content": "x"}),
             true,
-            "dangerous",
+            ApprovalMode::Dangerous,
             false,
             &[],
         );
@@ -793,8 +812,14 @@ mod strict_tests {
     fn file_write_always_allow_key() {
         let arguments = json!({"path": "notes/a.txt", "content": "x"});
         let key = approval_allow_key("write_file", &arguments).unwrap();
-        let (required, _) =
-            requires_approval("write_file", &arguments, true, "strict", false, &[key]);
+        let (required, _) = requires_approval(
+            "write_file",
+            &arguments,
+            true,
+            ApprovalMode::Strict,
+            false,
+            &[key],
+        );
         assert!(!required);
     }
 
@@ -850,11 +875,11 @@ mod strict_tests {
 
     #[test]
     fn destructive_file_tools_are_gated_in_every_mode() {
-        for mode in ["dangerous", "strict"] {
+        for mode in [ApprovalMode::Dangerous, ApprovalMode::Strict] {
             let delete = json!({"path": "notes/a.txt"});
             let (required, reason) =
                 requires_approval("delete_file", &delete, true, mode, false, &[]);
-            assert!(required, "delete_file in {mode}");
+            assert!(required, "delete_file in {mode:?}");
             assert!(reason.unwrap().contains("delete"));
             let (required, _) = requires_approval("delete_file", &delete, false, mode, false, &[]);
             assert!(!required, "approvals disabled in {mode}");
@@ -865,9 +890,17 @@ mod strict_tests {
         }
 
         let mkdir = json!({"path": "notes/sub"});
-        let (required, _) = requires_approval("make_dir", &mkdir, true, "strict", false, &[]);
+        let (required, _) =
+            requires_approval("make_dir", &mkdir, true, ApprovalMode::Strict, false, &[]);
         assert!(required);
-        let (required, _) = requires_approval("make_dir", &mkdir, true, "dangerous", false, &[]);
+        let (required, _) = requires_approval(
+            "make_dir",
+            &mkdir,
+            true,
+            ApprovalMode::Dangerous,
+            false,
+            &[],
+        );
         assert!(!required);
     }
 
@@ -876,21 +909,33 @@ mod strict_tests {
         let delete = json!({"path": "notes/a.txt"});
         let key = approval_allow_key("delete_file", &delete).unwrap();
         assert_eq!(key, "delete_file:notes/a.txt");
-        let (required, _) =
-            requires_approval("delete_file", &delete, true, "dangerous", false, &[key]);
+        let (required, _) = requires_approval(
+            "delete_file",
+            &delete,
+            true,
+            ApprovalMode::Dangerous,
+            false,
+            &[key],
+        );
         assert!(!required);
 
         let rename = json!({"from": "notes/a.txt", "to": "archive/a.txt"});
         let key = approval_allow_key("move_file", &rename).unwrap();
         assert_eq!(key, "move_file:notes/a.txt->archive/a.txt");
-        let (required, _) =
-            requires_approval("move_file", &rename, true, "dangerous", false, &[key]);
+        let (required, _) = requires_approval(
+            "move_file",
+            &rename,
+            true,
+            ApprovalMode::Dangerous,
+            false,
+            &[key],
+        );
         assert!(!required);
         let (required, _) = requires_approval(
             "move_file",
             &json!({"from": "notes/a.txt", "to": "elsewhere.txt"}),
             true,
-            "dangerous",
+            ApprovalMode::Dangerous,
             false,
             &["move_file:notes/a.txt->archive/a.txt".to_string()],
         );
@@ -909,7 +954,7 @@ mod process_tests {
             "process",
             &json!({"action": "start", "command": "rm -rf /tmp/x"}),
             true,
-            "dangerous",
+            ApprovalMode::Dangerous,
             false,
             &[],
         );
@@ -920,7 +965,7 @@ mod process_tests {
             "process",
             &json!({"action": "start", "command": "npm run dev"}),
             true,
-            "dangerous",
+            ApprovalMode::Dangerous,
             false,
             &[],
         );
@@ -931,7 +976,7 @@ mod process_tests {
                 "process",
                 &json!({"action": action, "id": "p1"}),
                 true,
-                "strict",
+                ApprovalMode::Strict,
                 true,
                 &[],
             );

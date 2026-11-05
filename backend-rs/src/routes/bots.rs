@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use crate::auth::Device;
 use crate::error::{ApiError, ApiResult};
 use crate::services::audit;
+use crate::services::settings::ApprovalMode;
 use crate::services::users::{self, BotChanges};
 use crate::state::AppState;
 
@@ -252,9 +253,14 @@ fn validate_bot_settings(
                 }
             }
             "approval_mode" => {
-                if !matches!(value.as_str(), Some("dangerous" | "strict" | "off")) {
+                // 允许的取值由枚举给出，别在这里再手写一份。
+                let mode = value.as_str().unwrap_or_default();
+                if !ApprovalMode::ALL
+                    .iter()
+                    .any(|allowed| allowed.as_str() == mode)
+                {
                     return Err(ApiError::BadRequest(
-                        "approval_mode must be dangerous, strict or off".into(),
+                        "approval_mode must be dangerous, strict, off or smart".into(),
                     ));
                 }
             }

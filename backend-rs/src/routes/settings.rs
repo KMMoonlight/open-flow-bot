@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use crate::auth::Device;
 use crate::error::{ApiError, ApiResult};
 use crate::services::audit;
+use crate::services::settings::ApprovalMode;
 use crate::services::settings::{raw_user_settings, serialize, set_user_settings};
 use crate::state::AppState;
 
@@ -98,7 +99,10 @@ pub async fn update(
     }
     if let Some(value) = body.values.get("approval_mode") {
         let mode = value.as_str().ok_or("approval_mode must be a string")?;
-        if !["dangerous", "strict", "off", "smart"].contains(&mode) {
+        if !ApprovalMode::ALL
+            .iter()
+            .any(|allowed| allowed.as_str() == mode)
+        {
             return Err(ApiError::BadRequest(
                 "approval_mode must be dangerous, strict, off or smart".into(),
             ));

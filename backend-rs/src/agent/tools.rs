@@ -5087,7 +5087,7 @@ async fn execute_code_bridge(
             name,
             &arguments,
             true,
-            "dangerous",
+            crate::services::settings::ApprovalMode::Dangerous,
             false,
             &[],
         );
