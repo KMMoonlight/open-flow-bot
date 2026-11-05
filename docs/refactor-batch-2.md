@@ -390,9 +390,24 @@ provider 重试、流式 delta 推送、`transform_llm_output` 钩子、草稿�
 | 2.2 | ✅ 已推送 | `TurnPlan::prepare()` |
 | 2.3a | ✅ 已推送 | `execute_calls` + `finish_without_tools`（run_loop 892 → 673） |
 | 2.3b | ✅ 已推送 | `stream_provider_call`（B3，331 行）→ run_loop 376 行 |
-| 2.3c | 未开始 | `resolve_calls`（B5/B8/B9，约 215 行：bridge 展开、pre-tool 钩子、白名单、审批决议） |
+| 2.3c | 未开始 | `resolve_calls`（白名单 + 审批决议 + 挂起，669–851；落点与输入见上） |
 | 2.4 | 未开始 | 声明式 `ToolSpec`：schema / bridge 白名单 / 暴露条件三处合一 |
 | 2.5 | 未开始 | 收尾：README 补 `agent/turn/` 与 `tools/` 布局、清理死代码、backlog 勾账 |
+
+2.3c 的落点（已确认边界，`runtime.rs` 当前行号）：
+
+- 区间 `run_loop` 内 669–851：**bot 级白名单过滤**（669–699，被拦的调用补一条 tool
+  结果 + `audit::record_scoped`）→ **审批决议**（701–740：`deny_commands` 短路、
+  `requires_approval`、`hook_blocked`/`hook_approved` 覆盖 decision、Smart 模式）→
+  **挂起或无人值守拒绝**（829–851：`is_unattended_origin` 时逐个 `record_unattended_denial`，
+  全拒则 `continue`；否则 `suspend` + `return Ok(())`）。
+- 需要带进去的输入：`calls`、`hook_blocked`、`hook_approved`、`settings`（拿
+  `deny_commands`）、`approval_enabled` / `approval_mode` / `always_allow`、
+  `allowed_tools` / `disabled_tools`、`turn`。建议打一个 `ApprovalInputs` 结构体。
+- 三种出口用 `enum Resolved { Ready { calls, hook_blocked }, Suspended, Retry }`
+  表达，调用点 `Suspended => return Ok(())`、`Retry => continue`。
+- **`tests/approvals.rs` 的 15 个测试全在这条线上**，另外 `tests/api.rs` 里有无人
+  值守 origin 的用例；改完必须全绿。
 
 2.3b 的注意点（提前记下来，免得重新踩）：
 
