@@ -352,3 +352,29 @@ impl ToolRegistry {
 
 验证：`test --all-targets` 383 通过 / 1 失败（已知环境性）；`fmt` / `doc` 零
 warning；`clippy` 32 条 = 基线。
+
+---
+
+## 剩余工作（交接备忘）
+
+| PR | 状态 | 内容 |
+| --- | --- | --- |
+| 2.1 | ✅ 已推送 | `tools/` 拆 17 个模块 + schema 快照护栏 |
+| 2.2 | ✅ 已推送 | `TurnPlan::prepare()` |
+| 2.3a | ✅ 已推送 | `execute_calls` + `finish_without_tools`（run_loop 892 → 673） |
+| 2.3b | 未开始 | `stream_provider_call`（B3，263 行）+ `resolve_calls`（B5/B8/B9，约 215 行） |
+| 2.4 | 未开始 | 声明式 `ToolSpec`：schema / bridge 白名单 / 暴露条件三处合一 |
+| 2.5 | 未开始 | 收尾：README 补 `agent/turn/` 与 `tools/` 布局、清理死代码、backlog 勾账 |
+
+2.3b 的注意点（提前记下来，免得重新踩）：
+
+- **`stream_provider_call` 的"草稿三段式"必须整体搬**：`begin_assistant_draft` →
+  `update_draft`（按增量）→ 在 B6 里 `finish_assistant_message`。落草稿在 B3 内、
+  收尾在 B6，抽函数时要么把它们一起搬、要么让函数返回 `message_id`/`message_seq`
+  给调用方收尾——**不要**只搬一半，否则断线重连时草稿与落库内容会错位。
+- **`'providers` 标签循环 + 每 provider 内部的重试循环**两层，`break 'providers`
+  依赖"已经推给客户端的 delta 不能重放"这一约束；`input_tokens_total` 的累加在
+  内层（`runtime.rs:729` 一带），搬出去需要以 `&mut i64` 传入或返回增量。
+- **审批决议段（B9）的三条互斥路径**（`auto` 已放行、`ask_user` 的
+  allowed/skipped/expired、需要审批）现在是 `continue`/`return` 串起来的，抽成
+  `resolve_calls` 时用 `enum` 显式表达；`tests/approvals.rs` 15 个测试全在这条线上。
