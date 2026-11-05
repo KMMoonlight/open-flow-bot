@@ -285,3 +285,28 @@ impl ToolRegistry {
 顺带完成第一批遗留的 #17 的一部分：`tools` 里两处 `raw_user_settings` + 手写解析改成 `UserSettings::load`（`mod.rs` 的 `base_tool_model`、`shell.rs` 的 deny 名单校验）。语义按"只换类型不改行为"处理：仍读 `raw("model")` / `raw("model_provider")` 后自己过滤，因为它们的取值规则（排除 `mock-1`、空串）与 `UserSettings` 的字段不完全相同。
 
 验证：`test --all-targets` 379 通过 / 1 失败（已知环境性）；schema 快照 3 项全绿；`fmt` / `doc` 零 warning；`clippy` 32 条 = 基线。
+
+### PR 2.2 — 已完成
+
+`run_loop` 的准备段（176 行）抽成 `agent/turn/plan.rs` 的 `TurnPlan::prepare()`。
+
+| 项目 | 结果 |
+| --- | --- |
+| 新增 | `src/agent/turn/mod.rs` + `src/agent/turn/plan.rs`（441 行，含 4 个单测） |
+| `run_loop` | 892 → **749 行**（头部剩 34 行：`prepare` 调用 + 21 行解构 + 5 行 approval 展开 + 2 个计数器） |
+| `runtime.rs` | 3,821 → **3,679 行** |
+| 新增测试 | 4 个：provider 未配置、日预算超限、模型优先级（bot 覆盖用户 / 逐轮覆盖 bot）、审批设置回退 config |
+
+设计要点：
+
+- **失败即落库，不上抛**。4 处提前退出（日预算超限、provider 空、provider 未配置、模型缺失）统一返回 `Ok(None)`，由调用方 `return Ok(())`。`fail()` 已经写过失败消息与终态，再抛错只会让 `run_turn` 记一条重复错误日志。
+- **审批策略在 `pre_llm_call` 之前就固定**：改造前三个 `clone` 发生在钩子之前，钩子的 shell/webhook 若改写了 `user_settings`，用的是改前的值。抽取时一度挪到钩子之后，复核指出后已挪回。
+- **用解构保持循环体不动**。`let TurnPlan { settings, model, max_steps, .. } = plan;` 把字段摊回局部变量，循环体与改造前逐行一致——这让本 PR 的 diff 集中在头部，review 时不必重读 700 行循环。
+- **`model_profile` 与 `bot_context_tokens` 也要带出去**：provider fallback 分支要用主模型画像判断"换备用 provider 后是否仍需收紧上下文"，这两个值不是"只在准备阶段用"的临时变量。
+- **`user_message` 同理**：`post_llm_call` 钩子的 payload 里有它，原本在准备段算出来，抽走后必须随 plan 传出去。
+
+顺带把三个 helper 提为 `pub(crate)`（`fail` / `memory_query_vector` / `load_context_files`）与 `turn_scope`，因为 `agent/turn/` 是 `agent/runtime` 的兄弟模块，不是它的子模块。
+
+踩到的坑：把 `TurnRow` 从 `crate::agent::runtime` 导入会报 `E0603`（那里是私有 `use` 再导出），由此级联出 `expected String, found str` 这类完全误导的类型错误。**编译器在存在 unresolved import 时给出的类型推断错误不可信**，先修 import 再看剩余错误。
+
+验证：`test --all-targets` 383 通过 / 1 失败（已知环境性）；`fmt` / `doc` 零 warning；`clippy` 32 条 = 基线。

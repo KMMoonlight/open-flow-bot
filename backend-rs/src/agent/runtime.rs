@@ -14,6 +14,7 @@ use sqlx::SqlitePool;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
+use crate::agent::turn::TurnPlan;
 use crate::config::Config;
 use crate::db::models::{ApprovalRow, TurnRow};
 use crate::db::now_iso;
@@ -44,7 +45,7 @@ use super::types::{ImageInput, Message, ProviderEvent, ToolCall};
 
 /// Executor scope for lifecycle hooks: the user root, or the subagent's
 /// worktree when the turn runs in one.
-fn turn_scope(turn: &TurnRow) -> String {
+pub(crate) fn turn_scope(turn: &TurnRow) -> String {
     match turn
         .workspace_subdir
         .as_deref()
@@ -489,179 +490,36 @@ impl AgentRuntime {
     }
 
     async fn run_loop(&self, turn: TurnRow) -> Result<()> {
-        let mut settings = UserSettings::load(&self.db, &turn.user_id).await?;
-        let bot = users::get_bot(&self.db, &turn.bot_id).await?;
-        let bot_settings = bot
-            .as_ref()
-            .and_then(|bot| {
-                serde_json::from_str::<serde_json::Map<String, Value>>(&bot.settings_json).ok()
-            })
-            .unwrap_or_default();
-        // `model` 的优先级：逐轮覆盖 > bot 的 settings_json > bots.model 列 >
-        // 用户设置。bot 的 settings_json 会被原样合并进设置，因此这里要在合并
-        // 之前先取到它。
-        let configured_model = turn
-            .model_override
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(str::to_string)
-            .or_else(|| {
-                bot_settings
-                    .get("model")
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-                    .or_else(|| bot.as_ref().and_then(|bot| bot.model.clone()))
-                    .or_else(|| settings.raw("model").map(str::to_string))
-            });
-        // A bot-level context budget is a tighter, per-bot cap even when the
-        // selected model has its own context profile.
-        let bot_context_tokens =
-            bot_settings
-                .get("max_context_tokens")
-                .and_then(|value| match value {
-                    Value::Number(number) => number.as_i64(),
-                    Value::String(value) => value.parse().ok(),
-                    _ => None,
-                });
-        settings.merge_bot(&bot_settings);
-        // OpenAI-compatible turns may pin a provider/model per request; the
-        // override also steers auxiliary calls (memory extraction, compression,
-        // smart approval) because they read from the same settings.
-        settings = settings.with_turn_overrides(
-            turn.provider_override.as_deref(),
-            turn.model_override.as_deref(),
-        );
-
-        // 这三项在"键不存在"时要回退到**环境配置**而不是控制台缺省值，所以走
-        // `raw` 读取，保持与改造前一致。
-        let max_steps = settings
-            .raw("max_steps")
-            .and_then(|value| value.trim().parse::<usize>().ok())
-            .unwrap_or(self.config.max_steps.max(1) as usize);
-        let approval_enabled = settings
-            .raw("approval_enabled")
-            .map(|value| settings::parse_bool(value, self.config.approval_enabled))
-            .unwrap_or(self.config.approval_enabled);
-        let approval_mode = settings::types::ApprovalMode::parse(
-            settings
-                .raw("approval_mode")
-                .unwrap_or(&self.config.approval_mode),
-        );
-        let always_allow = settings.always_allow_commands.clone();
-        let allowed_tools = settings.allowed_tools.clone();
-        let disabled_tools = settings.disabled_tools.clone();
-        let max_turn_tokens = settings.max_turn_tokens;
-        let daily_token_budget = settings.daily_token_budget;
-        let input_price = settings.input_cost_per_million;
-        let output_price = settings.output_cost_per_million;
-        if daily_token_budget > 0 {
-            let day_start = format!("{}T00:00:00.000Z", Utc::now().format("%Y-%m-%d"));
-            let used_today =
-                crate::db::turns::tokens_since(&self.db, &turn.user_id, &day_start).await?;
-            if used_today >= daily_token_budget {
-                self.fail(&turn, "daily token budget exceeded").await?;
-                return Ok(());
-            }
-        }
-        let memory_vector = self.memory_query_vector(&turn).await;
-        let context_files = self.load_context_files(&turn.user_id).await;
-        let primary_provider = settings
-            .raw("model_provider")
-            .map(|value| value.trim().to_string())
-            .filter(|value| !value.is_empty())
-            .unwrap_or_else(|| self.config.model_provider.clone());
-        if primary_provider.trim().is_empty() {
-            self.fail(&turn, "no model configured; choose a model in the console")
-                .await?;
-            return Ok(());
-        }
-        if !self.providers.is_available(&primary_provider) {
-            self.fail(
-                &turn,
-                &format!("model provider '{primary_provider}' is not configured"),
-            )
-            .await?;
-            return Ok(());
-        }
-        // "mock-1" is the legacy seeded default, not a user choice. When the
-        // active provider is real, use its configured model instead of sending
-        // the mock name to a remote API.
-        let model = configured_model
-            .map(|value| value.trim().to_string())
-            .filter(|value| !value.is_empty())
-            .filter(|value| !(value == "mock-1" && primary_provider != "mock"))
-            .or_else(|| self.providers.default_model(&primary_provider))
-            .filter(|value| !value.trim().is_empty());
-        let Some(model) = model else {
-            self.fail(
-                &turn,
-                &format!("no model configured for provider '{primary_provider}'"),
-            )
-            .await?;
+        let Some(plan) = crate::agent::turn::TurnPlan::prepare(self, &turn).await? else {
             return Ok(());
         };
-        let model_profile = model_profiles::get(&self.db, &primary_provider, &model).await?;
-        // A model profile is the most specific context budget. A bot-level
-        // budget still caps it so per-bot safeguards are not bypassed.
-        let max_context_tokens = match (
-            model_profile
-                .as_ref()
-                .and_then(|profile| profile.context_window),
+        // 解构成局部变量，让下面的循环体与改造前逐行一致（少一层 plan. 前缀，
+        // 也避免把 TurnPlan 的字段名改动扩散到整个循环）。
+        let TurnPlan {
+            settings,
+            provider: primary_provider,
+            model,
+            max_context_tokens,
+            max_steps,
+            approval,
+            max_turn_tokens,
+            input_price,
+            output_price,
+            supports_images,
+            model_profile,
             bot_context_tokens,
-        ) {
-            (Some(window), Some(bot_limit)) => window.min(bot_limit),
-            (Some(window), None) => window,
-            (None, _) => settings.max_context_tokens,
-        }
-        .max(1);
-        let supports_images = model_profile
-            .as_ref()
-            .is_none_or(model_profiles::Profile::images_enabled);
+            memory_vector,
+            context_files,
+            user_message,
+            hook_context,
+        } = plan;
         let mut input_tokens_total = 0i64;
         let mut output_tokens_total = 0i64;
-        let user_turns =
-            crate::db::messages::count_user_messages(&self.db, &turn.conversation_id).await?;
-        let user_message = crate::db::messages::last_user_content(&self.db, &turn.conversation_id)
-            .await?
-            .unwrap_or_default();
-        let is_first_turn = user_turns <= 1;
-        if is_first_turn {
-            hooks::emit(
-                self.db.clone(),
-                self.config.clone(),
-                self.registry.executor().clone(),
-                turn.user_id.clone(),
-                Some(turn.bot_id.clone()),
-                turn_scope(&turn),
-                "on_session_start",
-                json!({
-                    "session_id": turn.conversation_id,
-                    "turn_id": turn.id,
-                    "model": model,
-                    "platform": "api",
-                }),
-            );
-        }
-        let hook_context = hooks::pre_llm_call(
-            &self.db,
-            self.config.clone(),
-            self.registry.executor(),
-            &turn.user_id,
-            Some(&turn.bot_id),
-            &turn_scope(&turn),
-            json!({
-                "session_id": turn.conversation_id,
-                "turn_id": turn.id,
-                "user_message": user_message,
-                "is_first_turn": is_first_turn,
-                "model": model,
-                "provider": primary_provider,
-                "platform": "api",
-            }),
-        )
-        .await
-        .join("\n\n");
+        let approval_enabled = approval.enabled;
+        let approval_mode = approval.mode;
+        let always_allow = approval.always_allow;
+        let allowed_tools = approval.allowed_tools;
+        let disabled_tools = approval.disabled_tools;
 
         let mut edited_paths_seen: Vec<String> = vec![];
         let mut verify_rounds = 0usize;
@@ -2396,7 +2254,7 @@ impl AgentRuntime {
 
     /// Embed the latest user message once per turn and reuse the vector for
     /// memory ranking across every step.
-    async fn memory_query_vector(&self, turn: &TurnRow) -> Option<Vec<f32>> {
+    pub(crate) async fn memory_query_vector(&self, turn: &TurnRow) -> Option<Vec<f32>> {
         self.config.openai_api_key.as_ref()?;
         let embedded: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM memories WHERE user_id = ? AND bot_id = ? AND embedding_json IS NOT NULL LIMIT 1",
@@ -2865,7 +2723,7 @@ impl AgentRuntime {
     /// Load project instructions from the user's workspace. Following Hermes,
     /// only the first matching project file is used rather than stacking all
     /// of them; SOUL.md is an identity file and is injected separately.
-    async fn load_context_files(&self, user_id: &str) -> String {
+    pub(crate) async fn load_context_files(&self, user_id: &str) -> String {
         let root = self.config.workspace_dir_for_user(user_id);
         let mut parts = vec![];
         for name in ["AGENTS.md", "CLAUDE.md", ".hermes.md", ".cursorrules"] {
@@ -3144,7 +3002,7 @@ impl AgentRuntime {
         Ok(())
     }
 
-    async fn fail(&self, turn: &TurnRow, message: &str) -> Result<()> {
+    pub(crate) async fn fail(&self, turn: &TurnRow, message: &str) -> Result<()> {
         let _ = notifications::create_unless_muted(
             &self.db,
             &turn.user_id,
