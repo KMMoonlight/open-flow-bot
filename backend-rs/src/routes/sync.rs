@@ -8,7 +8,6 @@ use sqlx::FromRow;
 
 use crate::auth::Device;
 use crate::db::events;
-use crate::db::models::TurnRow;
 use crate::db::now_iso;
 use crate::error::ApiResult;
 use crate::services::notifications;
@@ -16,7 +15,7 @@ use crate::services::settings::{raw_user_settings, serialize as serialize_settin
 use crate::state::AppState;
 
 use super::approvals::{expire_pending, serialize_approval};
-use super::conversations::{MessageRow, attachments_for, serialize_message};
+use super::conversations::{attachments_for, serialize_message};
 
 #[derive(Deserialize)]
 pub struct SyncQuery {
@@ -70,13 +69,7 @@ pub async fn sync(
 
     let mut message_rows = vec![];
     for chunk in message_seqs.chunks(400) {
-        let placeholders = vec!["?"; chunk.len()].join(",");
-        let sql = format!("SELECT * FROM messages WHERE seq IN ({placeholders}) ORDER BY seq ASC");
-        let mut request = sqlx::query_as::<_, MessageRow>(&sql);
-        for seq in chunk {
-            request = request.bind(seq);
-        }
-        message_rows.extend(request.fetch_all(&state.db).await?);
+        message_rows.extend(crate::db::messages::get_many(&state.db, chunk).await?);
     }
     let attachment_map = attachments_for(
         &state.db,
@@ -143,13 +136,7 @@ pub async fn sync(
 
     let mut turns = vec![];
     for chunk in turn_ids.chunks(400) {
-        let placeholders = vec!["?"; chunk.len()].join(",");
-        let sql = format!("SELECT * FROM turns WHERE id IN ({placeholders})");
-        let mut request = sqlx::query_as::<_, TurnRow>(&sql);
-        for id in chunk {
-            request = request.bind(id);
-        }
-        for row in request.fetch_all(&state.db).await? {
+        for row in crate::db::turns::get_many(&state.db, chunk).await? {
             turns.push(json!({
                 "id": row.id,
                 "conversation_id": row.conversation_id,

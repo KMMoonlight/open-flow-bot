@@ -227,11 +227,7 @@ pub async fn decide(
     .execute(&state.db)
     .await;
 
-    let turn_info: Option<(String, String, Option<String>)> =
-        sqlx::query_as("SELECT bot_id, conversation_id, workspace_subdir FROM turns WHERE id = ?")
-            .bind(&row.turn_id)
-            .fetch_optional(&state.db)
-            .await?;
+    let turn_info = crate::db::turns::execution_scope_of(&state.db, &row.turn_id).await?;
     if let Some((bot_id, conversation_id, subdir)) = turn_info {
         let scope = match subdir
             .as_deref()

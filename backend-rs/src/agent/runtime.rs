@@ -17,7 +17,6 @@ use uuid::Uuid;
 use crate::config::Config;
 // 行结构体在 `db::models`；这里保留再导出，避免改动 5 处 `crate::agent::runtime::TurnRow`
 // 引用（清理放在 PR 1.5）。
-use crate::db::models::MessageSlice;
 pub use crate::db::models::{ApprovalRow, TurnRow};
 use crate::db::now_iso;
 use crate::events::{EventBus, WsFrame, record_event};
@@ -139,24 +138,15 @@ struct ToolExecution {
 /// approval are also broken state and get interrupted.
 pub async fn recover_turns(db: &SqlitePool) -> Result<u64> {
     let now = now_iso();
-    sqlx::query(
-        "UPDATE approvals SET status = 'cancelled' WHERE status = 'pending' AND turn_id IN (SELECT id FROM turns WHERE status IN ('queued', 'running'))",
-    )
-    .execute(db)
-    .await?;
-    let result = sqlx::query(
-        "UPDATE turns SET status = 'interrupted', error = COALESCE(error, 'server restarted'), finished_at = ? WHERE status IN ('queued', 'running') OR (status = 'waiting_approval' AND NOT EXISTS (SELECT 1 FROM approvals WHERE approvals.turn_id = turns.id AND approvals.status = 'pending'))",
-    )
-    .bind(&now)
-    .execute(db)
-    .await?;
+    crate::db::turns::cancel_pending_approvals_for_live_turns(db).await?;
+    let recovered = crate::db::turns::recover_interrupted(db).await?;
     sqlx::query(
         "UPDATE subagent_runs SET status = 'interrupted', finished_at = ? WHERE status NOT IN ('completed','failed','cancelled','interrupted')",
     )
     .bind(&now)
     .execute(db)
     .await?;
-    Ok(result.rows_affected())
+    Ok(recovered)
 }
 
 /// Serializes "check active turns, then insert" across API, webhook and
@@ -206,21 +196,11 @@ fn prune_goal_notes(notes: &mut HashMap<String, (Instant, String)>) {
 }
 
 pub async fn active_user_turn_count(db: &SqlitePool, user_id: &str) -> Result<i64> {
-    Ok(sqlx::query_scalar(
-        "SELECT COUNT(*) FROM turns WHERE user_id = ? AND status IN ('queued', 'running', 'waiting_approval')",
-    )
-    .bind(user_id)
-    .fetch_one(db)
-    .await?)
+    Ok(crate::db::turns::count_active_for_user(db, user_id).await?)
 }
 
 pub async fn active_turn_id(db: &SqlitePool, conversation_id: &str) -> Result<Option<String>> {
-    Ok(sqlx::query_scalar(
-        "SELECT id FROM turns WHERE conversation_id = ? AND status IN ('queued', 'running', 'waiting_approval') ORDER BY created_at DESC LIMIT 1",
-    )
-    .bind(conversation_id)
-    .fetch_optional(db)
-    .await?)
+    Ok(crate::db::turns::active_id(db, conversation_id).await?)
 }
 
 pub struct AgentRuntime {
@@ -270,19 +250,12 @@ impl AgentRuntime {
     }
 
     pub async fn run_turn(&self, turn_id: &str) -> Result<()> {
-        let turn: Option<TurnRow> = sqlx::query_as("SELECT * FROM turns WHERE id = ?")
-            .bind(turn_id)
-            .fetch_optional(&self.db)
-            .await?;
+        let turn = crate::db::turns::get(&self.db, turn_id).await?;
         let Some(mut turn) = turn else { return Ok(()) };
         if turn.status != "queued" {
             return Ok(());
         }
-        sqlx::query("UPDATE turns SET status = 'running', started_at = ? WHERE id = ?")
-            .bind(now_iso())
-            .bind(turn_id)
-            .execute(&self.db)
-            .await?;
+        crate::db::turns::mark_running(&self.db, turn_id).await?;
         turn.status = "running".into();
         self.emit(&turn, "turn.started", json!({"status": "running"}))
             .await?;
@@ -340,10 +313,7 @@ impl AgentRuntime {
     }
 
     pub async fn resume_turn(&self, turn_id: &str) -> Result<()> {
-        let turn: Option<TurnRow> = sqlx::query_as("SELECT * FROM turns WHERE id = ?")
-            .bind(turn_id)
-            .fetch_optional(&self.db)
-            .await?;
+        let turn = crate::db::turns::get(&self.db, turn_id).await?;
         let Some(mut turn) = turn else { return Ok(()) };
         if turn.status != "waiting_approval" {
             return Ok(());
@@ -369,14 +339,8 @@ impl AgentRuntime {
 
         // Only one resume may claim the turn. Without the status predicate two
         // concurrent approval decisions can both execute the pending calls.
-        let claim = sqlx::query(
-            "UPDATE turns SET status = 'running', pending_calls_json = NULL, started_at = COALESCE(started_at, ?) WHERE id = ? AND status = 'waiting_approval'",
-        )
-        .bind(now_iso())
-        .bind(turn_id)
-        .execute(&self.db)
-        .await?;
-        if claim.rows_affected() == 0 {
+        let claimed = crate::db::turns::resume(&self.db, turn_id).await?;
+        if claimed == 0 {
             return Ok(());
         }
         turn.status = "running".into();
@@ -592,13 +556,8 @@ impl AgentRuntime {
         let output_price = setting_f64(&settings, "output_cost_per_million", 0.0);
         if daily_token_budget > 0 {
             let day_start = format!("{}T00:00:00.000Z", Utc::now().format("%Y-%m-%d"));
-            let used_today: i64 = sqlx::query_scalar(
-                "SELECT COALESCE(SUM(total_tokens), 0) FROM turns WHERE user_id = ? AND created_at >= ?",
-            )
-            .bind(&turn.user_id)
-            .bind(day_start)
-            .fetch_one(&self.db)
-            .await?;
+            let used_today =
+                crate::db::turns::tokens_since(&self.db, &turn.user_id, &day_start).await?;
             if used_today >= daily_token_budget {
                 self.fail(&turn, "daily token budget exceeded").await?;
                 return Ok(());
@@ -660,19 +619,11 @@ impl AgentRuntime {
             .is_none_or(model_profiles::Profile::images_enabled);
         let mut input_tokens_total = 0i64;
         let mut output_tokens_total = 0i64;
-        let user_turns: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM messages WHERE conversation_id = ? AND role = 'user' AND draft_content IS NULL",
-        )
-        .bind(&turn.conversation_id)
-        .fetch_one(&self.db)
-        .await?;
-        let user_message: String = sqlx::query_scalar(
-            "SELECT content FROM messages WHERE conversation_id = ? AND role = 'user' AND draft_content IS NULL ORDER BY seq DESC LIMIT 1",
-        )
-        .bind(&turn.conversation_id)
-        .fetch_optional(&self.db)
-        .await?
-        .unwrap_or_default();
+        let user_turns =
+            crate::db::messages::count_user_messages(&self.db, &turn.conversation_id).await?;
+        let user_message = crate::db::messages::last_user_content(&self.db, &turn.conversation_id)
+            .await?
+            .unwrap_or_default();
         let is_first_turn = user_turns <= 1;
         if is_first_turn {
             hooks::emit(
@@ -1456,13 +1407,7 @@ impl AgentRuntime {
             "auto": auto,
             "blocked": blocked,
         }))?;
-        sqlx::query(
-            "UPDATE turns SET status = 'waiting_approval', pending_calls_json = ? WHERE id = ?",
-        )
-        .bind(&pending)
-        .bind(&turn.id)
-        .execute(&self.db)
-        .await?;
+        crate::db::turns::suspend(&self.db, &turn.id, &pending).await?;
 
         let mut asked = 0;
         for (call, (required, reason)) in calls.iter().zip(decisions.iter()) {
@@ -1840,13 +1785,11 @@ impl AgentRuntime {
     /// `on_session_end` fires once a turn reaches a terminal state. A turn
     /// suspended for approval is not over yet; the resumed turn emits it.
     async fn emit_session_end(&self, turn: &TurnRow) {
-        let status: Option<String> = sqlx::query_scalar("SELECT status FROM turns WHERE id = ?")
-            .bind(&turn.id)
-            .fetch_optional(&self.db)
+        let status = crate::db::turns::status_of(&self.db, &turn.id)
             .await
             .ok()
-            .flatten();
-        let status = status.unwrap_or_default();
+            .flatten()
+            .unwrap_or_default();
         if !matches!(
             status.as_str(),
             "completed" | "failed" | "cancelled" | "interrupted"
@@ -2200,16 +2143,14 @@ impl AgentRuntime {
 
     async fn begin_assistant_draft(&self, turn: &TurnRow, message_id: &str) -> Result<i64> {
         let created = now_iso();
-        let result = sqlx::query(
-            "INSERT INTO messages(id, conversation_id, turn_id, role, content, draft_content, created_at) VALUES(?, ?, ?, 'assistant', '', '', ?)",
+        let seq = crate::db::messages::begin_draft(
+            &self.db,
+            message_id,
+            &turn.conversation_id,
+            &turn.id,
+            &created,
         )
-        .bind(message_id)
-        .bind(&turn.conversation_id)
-        .bind(&turn.id)
-        .bind(&created)
-        .execute(&self.db)
         .await?;
-        let seq = result.last_insert_rowid();
         sqlx::query("UPDATE conversations SET updated_at = ? WHERE id = ?")
             .bind(&created)
             .bind(&turn.conversation_id)
@@ -2229,13 +2170,7 @@ impl AgentRuntime {
     }
 
     async fn update_draft(&self, seq: i64, text: &str) -> Result<()> {
-        sqlx::query(
-            "UPDATE messages SET draft_content = ? WHERE seq = ? AND draft_content IS NOT NULL",
-        )
-        .bind(text)
-        .bind(seq)
-        .execute(&self.db)
-        .await?;
+        crate::db::messages::update_draft(&self.db, seq, text).await?;
         Ok(())
     }
 
@@ -2259,14 +2194,13 @@ impl AgentRuntime {
             Some(serde_json::to_string(reasoning)?)
         };
         let finished = now_iso();
-        sqlx::query(
-            "UPDATE messages SET content = ?, draft_content = NULL, tool_calls_json = ?, reasoning_json = ? WHERE seq = ?",
+        crate::db::messages::finish_draft(
+            &self.db,
+            seq,
+            text,
+            tool_calls_json.as_deref(),
+            reasoning_json.as_deref(),
         )
-        .bind(text)
-        .bind(tool_calls_json)
-        .bind(reasoning_json)
-        .bind(seq)
-        .execute(&self.db)
         .await?;
         sqlx::query("UPDATE conversations SET updated_at = ? WHERE id = ?")
             .bind(&finished)
@@ -2288,10 +2222,7 @@ impl AgentRuntime {
     }
 
     async fn drop_message(&self, turn: &TurnRow, seq: i64) -> Result<()> {
-        sqlx::query("DELETE FROM messages WHERE seq = ?")
-            .bind(seq)
-            .execute(&self.db)
-            .await?;
+        crate::db::messages::delete(&self.db, seq).await?;
         let event = record_event(
             &self.db,
             "message.deleted",
@@ -2321,20 +2252,21 @@ impl AgentRuntime {
         } else {
             Some(serde_json::to_string(&calls)?)
         };
-        let result = sqlx::query(
-            "INSERT INTO messages(id, conversation_id, turn_id, role, content, tool_calls_json, tool_call_id, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
+        let seq = crate::db::messages::insert(
+            &self.db,
+            crate::db::messages::NewMessage {
+                id: &message_id,
+                conversation_id: &turn.conversation_id,
+                turn_id: Some(&turn.id),
+                role,
+                content,
+                tool_calls_json: tool_calls_json.as_deref(),
+                tool_call_id: tool_call_id.as_deref(),
+                reasoning_json: None,
+                created_at: &created,
+            },
         )
-        .bind(&message_id)
-        .bind(&turn.conversation_id)
-        .bind(&turn.id)
-        .bind(role)
-        .bind(content)
-        .bind(tool_calls_json)
-        .bind(tool_call_id)
-        .bind(&created)
-        .execute(&self.db)
         .await?;
-        let seq = result.last_insert_rowid();
         sqlx::query("UPDATE conversations SET updated_at = ? WHERE id = ?")
             .bind(&created)
             .bind(&turn.conversation_id)
@@ -2380,13 +2312,9 @@ impl AgentRuntime {
     ) -> Result<()> {
         let summary = compression::get_summary(&self.db, &turn.conversation_id).await?;
         let summarized_through = summary.as_ref().map(|row| row.through_seq).unwrap_or(0);
-        let rows: Vec<(i64, String, String)> = sqlx::query_as(
-            "SELECT seq, role, content FROM messages WHERE conversation_id = ? AND draft_content IS NULL AND seq > ? ORDER BY seq ASC",
-        )
-        .bind(&turn.conversation_id)
-        .bind(summarized_through)
-        .fetch_all(&self.db)
-        .await?;
+        let rows =
+            crate::db::messages::slices_after(&self.db, &turn.conversation_id, summarized_through)
+                .await?;
         let Some((split, keep_tail, through_seq)) = compression_split(&rows, max_context_tokens)
         else {
             return Ok(());
@@ -2481,15 +2409,10 @@ impl AgentRuntime {
         if embedded == 0 {
             return None;
         }
-        let content: Option<String> = sqlx::query_scalar(
-            "SELECT content FROM messages WHERE conversation_id = ? AND role = 'user' AND draft_content IS NULL ORDER BY seq DESC LIMIT 1",
-        )
-        .bind(&turn.conversation_id)
-        .fetch_optional(&self.db)
-        .await
-        .ok()
-        .flatten();
-        let content = content?;
+        let content = crate::db::messages::last_user_content(&self.db, &turn.conversation_id)
+            .await
+            .ok()
+            .flatten()?;
         if content.trim().is_empty() {
             return None;
         }
@@ -2600,13 +2523,8 @@ impl AgentRuntime {
         let conversation_id = turn.conversation_id.as_str();
         let summary = compression::get_summary(&self.db, conversation_id).await?;
         let through_seq = summary.as_ref().map(|row| row.through_seq).unwrap_or(0);
-        let mut rows: Vec<MessageSlice> = sqlx::query_as(
-            "SELECT seq, role, content, tool_calls_json, tool_call_id, reasoning_json FROM messages WHERE conversation_id = ? AND seq > ? AND draft_content IS NULL ORDER BY seq DESC LIMIT 120",
-        )
-        .bind(conversation_id)
-        .bind(through_seq)
-        .fetch_all(&self.db)
-        .await?;
+        let mut rows =
+            crate::db::messages::history_slice(&self.db, conversation_id, through_seq, 120).await?;
         rows.reverse();
         while rows
             .first()
@@ -2909,16 +2827,12 @@ impl AgentRuntime {
         // provider client; failures must not break prompt construction.
         let provider = MemoryProvider::new(self.config.clone());
         if provider.enabled() {
-            let query: Option<String> = sqlx::query_scalar(
-                "SELECT content FROM messages WHERE conversation_id = ? AND role = 'user' AND draft_content IS NULL ORDER BY seq DESC LIMIT 1",
-            )
-            .bind(&turn.conversation_id)
-            .fetch_optional(&self.db)
-            .await
-            .ok()
-            .flatten()
-            .map(|content: String| content.chars().take(4_000).collect())
-            .filter(|content: &String| !content.trim().is_empty());
+            let query = crate::db::messages::last_user_content(&self.db, &turn.conversation_id)
+                .await
+                .ok()
+                .flatten()
+                .map(|content: String| content.chars().take(4_000).collect())
+                .filter(|content: &String| !content.trim().is_empty());
             if let Some(query) = query {
                 match provider
                     .search(&turn.user_id, &turn.bot_id, &query, 10)
@@ -2990,10 +2904,7 @@ impl AgentRuntime {
     }
 
     async fn cancel_if_requested(&self, turn: &TurnRow) -> Result<bool> {
-        let current: Option<TurnRow> = sqlx::query_as("SELECT * FROM turns WHERE id = ?")
-            .bind(&turn.id)
-            .fetch_optional(&self.db)
-            .await?;
+        let current = crate::db::turns::get(&self.db, &turn.id).await?;
         let Some(current) = current else {
             return Ok(true);
         };
@@ -3003,11 +2914,7 @@ impl AgentRuntime {
         if current.cancel_requested == 0 {
             return Ok(false);
         }
-        sqlx::query("UPDATE turns SET status = 'cancelled', finished_at = ? WHERE id = ?")
-            .bind(now_iso())
-            .bind(&turn.id)
-            .execute(&self.db)
-            .await?;
+        crate::db::turns::mark_cancelled(&self.db, &turn.id).await?;
         sqlx::query(
             "UPDATE approvals SET status = 'cancelled' WHERE turn_id = ? AND status = 'pending'",
         )
@@ -3122,12 +3029,8 @@ impl AgentRuntime {
         if provider_name.trim().is_empty() || provider_name == "mock" {
             return Ok(());
         }
-        let mut rows: Vec<(String, String)> = sqlx::query_as(
-            "SELECT role, content FROM messages WHERE conversation_id = ? AND draft_content IS NULL ORDER BY seq DESC LIMIT 6",
-        )
-        .bind(&turn.conversation_id)
-        .fetch_all(&self.db)
-        .await?;
+        let mut rows =
+            crate::db::messages::recent_pairs(&self.db, &turn.conversation_id, 6).await?;
         rows.reverse();
         if rows.is_empty() {
             return Ok(());
@@ -3185,15 +3088,14 @@ impl AgentRuntime {
         let total_tokens = input_tokens + output_tokens;
         let cost_usd = input_tokens as f64 / 1_000_000.0 * input_price
             + output_tokens as f64 / 1_000_000.0 * output_price;
-        sqlx::query(
-            "UPDATE turns SET input_tokens = ?, output_tokens = ?, total_tokens = ?, cost_usd = ? WHERE id = ?",
+        crate::db::turns::add_usage(
+            &self.db,
+            &turn.id,
+            input_tokens,
+            output_tokens,
+            total_tokens,
+            cost_usd,
         )
-        .bind(input_tokens)
-        .bind(output_tokens)
-        .bind(total_tokens)
-        .bind(cost_usd)
-        .bind(&turn.id)
-        .execute(&self.db)
         .await?;
         Ok(())
     }
@@ -3237,11 +3139,7 @@ impl AgentRuntime {
             json!({"conversation_id": turn.conversation_id}),
         )
         .await;
-        sqlx::query("UPDATE turns SET status = 'completed', finished_at = ? WHERE id = ?")
-            .bind(now_iso())
-            .bind(&turn.id)
-            .execute(&self.db)
-            .await?;
+        crate::db::turns::mark_completed(&self.db, &turn.id).await?;
         self.emit(turn, "turn.completed", json!({})).await?;
         Ok(())
     }
@@ -3286,12 +3184,7 @@ impl AgentRuntime {
             json!({"conversation_id": turn.conversation_id, "error": message}),
         )
         .await;
-        sqlx::query("UPDATE turns SET status = 'failed', error = ?, finished_at = ? WHERE id = ?")
-            .bind(message)
-            .bind(now_iso())
-            .bind(&turn.id)
-            .execute(&self.db)
-            .await?;
+        crate::db::turns::mark_failed(&self.db, &turn.id, message).await?;
         self.emit(turn, "turn.failed", json!({"error": message}))
             .await?;
         Ok(())

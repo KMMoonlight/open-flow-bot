@@ -1164,19 +1164,21 @@ async fn create_turn(
     }
     let turn_id = uuid::Uuid::new_v4().simple().to_string();
     let created = now_iso();
-    sqlx::query(
-        "INSERT INTO turns(id, conversation_id, user_id, bot_id, status, client_msg_id, origin, system_prompt, provider_override, model_override, created_at) VALUES(?, ?, ?, ?, 'queued', ?, 'openai_api', ?, ?, ?, ?)",
+    crate::db::turns::insert_queued(
+        &state.db,
+        crate::db::turns::NewTurn {
+            id: &turn_id,
+            conversation_id,
+            user_id: &device.user_id,
+            bot_id,
+            client_msg_id: Some(client_msg_id),
+            origin: "openai_api",
+            system_prompt: system_prompt.as_deref(),
+            provider_override: provider_override.as_deref(),
+            model_override: model_override.as_deref(),
+            created_at: &created,
+        },
     )
-    .bind(&turn_id)
-    .bind(conversation_id)
-    .bind(&device.user_id)
-    .bind(bot_id)
-    .bind(client_msg_id)
-    .bind(system_prompt)
-    .bind(provider_override)
-    .bind(model_override)
-    .bind(&created)
-    .execute(&state.db)
     .await
     .map_err(|error| {
         if error.to_string().contains("UNIQUE constraint failed") {
@@ -1185,10 +1187,9 @@ async fn create_turn(
             OpenAiError::from(error)
         }
     })?;
-    let turn: TurnRow = sqlx::query_as("SELECT * FROM turns WHERE id = ?")
-        .bind(&turn_id)
-        .fetch_one(&state.db)
-        .await?;
+    let turn = crate::db::turns::get(&state.db, &turn_id)
+        .await?
+        .ok_or_else(|| OpenAiError::internal("turn was not persisted"))?;
     drop(_guard);
     let seq = state.runtime.append_user_message(&turn, text).await?;
     for (id, _, _) in attachments {
@@ -1227,12 +1228,7 @@ async fn create_turn(
 }
 
 async fn assistant_content(state: &AppState, turn: &TurnRow) -> Result<String, OpenAiError> {
-    let content: Option<String> = sqlx::query_scalar(
-        "SELECT content FROM messages WHERE turn_id = ? AND role = 'assistant' ORDER BY seq DESC LIMIT 1",
-    )
-    .bind(&turn.id)
-    .fetch_optional(&state.db)
-    .await?;
+    let content = crate::db::messages::last_assistant_content_for_turn(&state.db, &turn.id).await?;
     Ok(content.unwrap_or_default())
 }
 
@@ -1240,12 +1236,7 @@ async fn assistant_reasoning(
     state: &AppState,
     turn: &TurnRow,
 ) -> Result<Option<String>, OpenAiError> {
-    let raw: Option<String> = sqlx::query_scalar(
-        "SELECT reasoning_json FROM messages WHERE turn_id = ? AND role = 'assistant' ORDER BY seq DESC LIMIT 1",
-    )
-    .bind(&turn.id)
-    .fetch_optional(&state.db)
-    .await?;
+    let raw = crate::db::messages::last_assistant_reasoning_for_turn(&state.db, &turn.id).await?;
     Ok(raw
         .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
         .and_then(|value| reasoning_json_text(&value)))
@@ -1346,11 +1337,7 @@ impl ChatStream {
             Some("stop"),
         ));
         if self.include_usage {
-            if let Ok(Some(turn)) = sqlx::query_as::<_, TurnRow>("SELECT * FROM turns WHERE id = ?")
-                .bind(&self.turn_id)
-                .fetch_optional(&self.state.db)
-                .await
-            {
+            if let Ok(Some(turn)) = crate::db::turns::get(&self.state.db, &self.turn_id).await {
                 self.queue
                     .push_back(usage_chunk(&self.id, self.created, &self.model, &turn));
             }
@@ -1437,10 +1424,8 @@ fn stream_response(
                         // Deltas can be dropped when the subscriber falls
                         // behind, but the terminal event must not be. Recover
                         // the outcome from the turn row instead of hanging.
-                        let row: Option<(String, Option<String>)> =
-                            sqlx::query_as("SELECT status, error FROM turns WHERE id = ?")
-                                .bind(&state.turn_id)
-                                .fetch_optional(&state.state.db)
+                        let row =
+                            crate::db::turns::status_and_error_of(&state.state.db, &state.turn_id)
                                 .await
                                 .ok()
                                 .flatten();
@@ -1828,13 +1813,8 @@ pub async fn chat_completions(
     };
     let title: String = user_text.chars().take(60).collect();
     let bot_id = ensure_conversation(&state, &device, &conversation_id, &title).await?;
-    if let Some(existing) = sqlx::query_as::<_, TurnRow>(
-        "SELECT * FROM turns WHERE conversation_id = ? AND client_msg_id = ?",
-    )
-    .bind(&conversation_id)
-    .bind(&client_msg_id)
-    .fetch_optional(&state.db)
-    .await?
+    if let Some(existing) =
+        crate::db::turns::find_by_client_msg_id(&state.db, &conversation_id, &client_msg_id).await?
     {
         if existing.status == "failed" {
             return Err(OpenAiError::internal(
@@ -1885,10 +1865,9 @@ pub async fn chat_completions(
 
     if !body.stream {
         state.runtime.run_turn(&turn.id).await?;
-        let fresh: TurnRow = sqlx::query_as("SELECT * FROM turns WHERE id = ?")
-            .bind(&turn.id)
-            .fetch_one(&state.db)
-            .await?;
+        let fresh = crate::db::turns::get(&state.db, &turn.id)
+            .await?
+            .ok_or_else(|| OpenAiError::internal("turn disappeared mid-request"))?;
         if fresh.status == "failed" {
             return Err(OpenAiError::internal(
                 fresh.error.clone().unwrap_or_else(|| "turn failed".into()),

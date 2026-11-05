@@ -2108,13 +2108,10 @@ impl ToolRegistry {
             .map_err(|error| error.to_string())?;
             id
         };
-        let message_seq: Option<i64> = sqlx::query_scalar(
-            "SELECT seq FROM messages WHERE turn_id = ? AND role = 'assistant' ORDER BY seq DESC LIMIT 1",
-        )
-        .bind(&context.turn_id)
-        .fetch_optional(&self.context.db)
-        .await
-        .map_err(|error| error.to_string())?;
+        let message_seq =
+            crate::db::messages::last_assistant_seq_for_turn(&self.context.db, &context.turn_id)
+                .await
+                .map_err(|error| error.to_string())?;
         if let Some(seq) = message_seq {
             sqlx::query(
                 "INSERT OR IGNORE INTO message_attachments(message_seq, file_id) VALUES(?, ?)",

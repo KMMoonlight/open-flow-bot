@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use sqlx::{FromRow, SqlitePool};
 
 use super::turns::turn_payload;
-use crate::agent::runtime::{TurnRow, active_turn_id};
+use crate::agent::runtime::active_turn_id;
 use crate::auth::Device;
 use crate::db::now_iso;
 use crate::error::{ApiError, ApiResult};
@@ -258,40 +258,20 @@ pub async fn messages(
     }
     let limit = query.limit.clamp(1, 200);
     let rows: Vec<MessageRow> = if let Some(before_seq) = query.before_seq {
-        let mut rows: Vec<MessageRow> = sqlx::query_as(
-            "SELECT * FROM messages WHERE conversation_id = ? AND seq < ? ORDER BY seq DESC LIMIT ?",
-        )
-        .bind(&conversation_id)
-        .bind(before_seq)
-        .bind(limit)
-        .fetch_all(&state.db)
-        .await?;
+        let mut rows =
+            crate::db::messages::page_before(&state.db, &conversation_id, before_seq, limit)
+                .await?;
         rows.reverse();
         rows
     } else {
-        sqlx::query_as(
-            "SELECT * FROM messages WHERE conversation_id = ? AND seq > ? ORDER BY seq ASC LIMIT ?",
-        )
-        .bind(&conversation_id)
-        .bind(query.after_seq)
-        .bind(limit)
-        .fetch_all(&state.db)
-        .await?
+        crate::db::messages::page_after(&state.db, &conversation_id, query.after_seq, limit).await?
     };
     let first_seq = rows.first().map(|row| row.seq).unwrap_or(0);
     let last_seq = rows.last().map(|row| row.seq).unwrap_or(query.after_seq);
     let has_more: i64 = if query.before_seq.is_some() {
-        sqlx::query_scalar("SELECT COUNT(*) FROM messages WHERE conversation_id = ? AND seq < ?")
-            .bind(&conversation_id)
-            .bind(first_seq)
-            .fetch_one(&state.db)
-            .await?
+        crate::db::messages::count_before(&state.db, &conversation_id, first_seq).await?
     } else {
-        sqlx::query_scalar("SELECT COUNT(*) FROM messages WHERE conversation_id = ? AND seq > ?")
-            .bind(&conversation_id)
-            .bind(last_seq)
-            .fetch_one(&state.db)
-            .await?
+        crate::db::messages::count_after(&state.db, &conversation_id, last_seq).await?
     };
     let attachments = attachments_for(
         &state.db,
@@ -344,12 +324,7 @@ pub async fn export(
             "format must be markdown or json".into(),
         ));
     }
-    let rows: Vec<MessageRow> = sqlx::query_as(
-        "SELECT * FROM messages WHERE conversation_id = ? AND draft_content IS NULL ORDER BY seq ASC",
-    )
-    .bind(&conversation_id)
-    .fetch_all(&state.db)
-    .await?;
+    let rows = crate::db::messages::final_messages(&state.db, &conversation_id).await?;
     let attachments = attachments_for(
         &state.db,
         &rows.iter().map(|row| row.seq).collect::<Vec<_>>(),
@@ -581,11 +556,7 @@ pub async fn branch(
     let Some((source_title, bot_id, _, _)) = source else {
         return Err(ApiError::NotFound("conversation not found".into()));
     };
-    let max_seq: i64 =
-        sqlx::query_scalar("SELECT COALESCE(MAX(seq), 0) FROM messages WHERE conversation_id = ?")
-            .bind(&conversation_id)
-            .fetch_one(&state.db)
-            .await?;
+    let max_seq = crate::db::messages::max_seq(&state.db, &conversation_id).await?;
     let up_to_seq = body.up_to_seq.unwrap_or(max_seq).clamp(0, max_seq);
     let new_id = uuid::Uuid::new_v4().simple().to_string();
     let created = now_iso();
@@ -611,29 +582,28 @@ pub async fn branch(
     .bind(&created)
     .execute(&mut *tx)
     .await?;
-    let rows: Vec<MessageRow> = sqlx::query_as(
-        "SELECT * FROM messages WHERE conversation_id = ? AND seq <= ? AND draft_content IS NULL ORDER BY seq ASC",
-    )
-    .bind(&conversation_id)
-    .bind(up_to_seq)
-    .fetch_all(&mut *tx)
-    .await?;
+    // 在事务内读源会话的快照：复制过程不能看到复制开始后新写入的消息。
+    let rows =
+        crate::db::messages::final_messages_through(&mut *tx, &conversation_id, up_to_seq).await?;
     let mut copied = 0;
     for row in rows {
-        let new_seq_result = sqlx::query(
-            "INSERT INTO messages(id, conversation_id, turn_id, role, content, draft_content, tool_calls_json, tool_call_id, reasoning_json, created_at) VALUES(?, ?, NULL, ?, ?, NULL, ?, ?, ?, ?)",
+        let copy_id = uuid::Uuid::new_v4().simple().to_string();
+        let new_seq = crate::db::messages::insert(
+            &mut *tx,
+            crate::db::messages::NewMessage {
+                id: &copy_id,
+                conversation_id: &new_id,
+                turn_id: None,
+                role: &row.role,
+                content: &row.content,
+                tool_calls_json: row.tool_calls_json.as_deref(),
+                tool_call_id: row.tool_call_id.as_deref(),
+                reasoning_json: row.reasoning_json.as_deref(),
+                // 分支复制保留原消息时间：历史时间线不因分叉而改变。
+                created_at: &row.created_at,
+            },
         )
-        .bind(uuid::Uuid::new_v4().simple().to_string())
-        .bind(&new_id)
-        .bind(&row.role)
-        .bind(&row.content)
-        .bind(&row.tool_calls_json)
-        .bind(&row.tool_call_id)
-        .bind(&row.reasoning_json)
-        .bind(&row.created_at)
-        .execute(&mut *tx)
         .await?;
-        let new_seq = new_seq_result.last_insert_rowid();
         sqlx::query(
             "INSERT OR IGNORE INTO message_attachments(message_seq, file_id) SELECT ?, file_id FROM message_attachments WHERE message_seq = ?",
         )
@@ -669,15 +639,10 @@ pub async fn delete_message(
     Path((conversation_id, seq)): Path<(String, i64)>,
     device: Device,
 ) -> ApiResult<axum::http::StatusCode> {
-    let message: Option<(String, Option<String>)> = sqlx::query_as(
-        "SELECT role, turn_id FROM messages WHERE seq = ? AND conversation_id = ? AND conversation_id IN (SELECT id FROM conversations WHERE user_id = ?)",
-    )
-    .bind(seq)
-    .bind(&conversation_id)
-    .bind(&device.user_id)
-    .fetch_optional(&state.db)
-    .await?;
-    let Some((role, turn_id)) = message else {
+    let Some((role, turn_id)) =
+        crate::db::messages::find_for_user(&state.db, seq, &conversation_id, &device.user_id)
+            .await?
+    else {
         return Err(ApiError::NotFound("message not found".into()));
     };
     if role == "tool" {
@@ -690,11 +655,7 @@ pub async fn delete_message(
         .bind(seq)
         .execute(&mut *tx)
         .await?;
-    sqlx::query("DELETE FROM messages WHERE seq = ? AND conversation_id = ?")
-        .bind(seq)
-        .bind(&conversation_id)
-        .execute(&mut *tx)
-        .await?;
+    crate::db::messages::delete_one(&mut *tx, seq, &conversation_id).await?;
     tx.commit().await?;
     let event = record_event(
         &state.db,
@@ -722,15 +683,10 @@ pub async fn regenerate(
     Path((conversation_id, seq)): Path<(String, i64)>,
     device: Device,
 ) -> ApiResult<Json<Value>> {
-    let message: Option<(String, Option<String>)> = sqlx::query_as(
-        "SELECT role, turn_id FROM messages WHERE seq = ? AND conversation_id = ? AND conversation_id IN (SELECT id FROM conversations WHERE user_id = ?)",
-    )
-    .bind(seq)
-    .bind(&conversation_id)
-    .bind(&device.user_id)
-    .fetch_optional(&state.db)
-    .await?;
-    let Some((role, target_turn)) = message else {
+    let Some((role, target_turn)) =
+        crate::db::messages::find_for_user(&state.db, seq, &conversation_id, &device.user_id)
+            .await?
+    else {
         return Err(ApiError::NotFound("message not found".into()));
     };
     if role != "assistant" {
@@ -751,23 +707,16 @@ pub async fn regenerate(
     .bind(seq)
     .execute(&mut *tx)
     .await?;
-    let removed = sqlx::query("DELETE FROM messages WHERE conversation_id = ? AND seq >= ?")
-        .bind(&conversation_id)
-        .bind(seq)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected();
+    let removed = crate::db::messages::delete_from_seq(&mut *tx, &conversation_id, seq).await?;
     let turn_id = uuid::Uuid::new_v4().simple().to_string();
-    let now = now_iso();
-    sqlx::query(
-        "INSERT INTO turns(id, conversation_id, user_id, bot_id, status, client_msg_id, origin, created_at) SELECT ?, id, user_id, bot_id, 'queued', ?, 'interactive', ? FROM conversations WHERE id = ? AND user_id = ?",
+    let client_msg_id = format!("regen:{seq}:{turn_id}");
+    crate::db::turns::insert_queued_from_conversation(
+        &mut *tx,
+        &turn_id,
+        &conversation_id,
+        &device.user_id,
+        &client_msg_id,
     )
-    .bind(&turn_id)
-    .bind(format!("regen:{seq}:{turn_id}"))
-    .bind(&now)
-    .bind(&conversation_id)
-    .bind(&device.user_id)
-    .execute(&mut *tx)
     .await?;
     tx.commit().await?;
     let bot_id: Option<String> =
@@ -817,10 +766,9 @@ pub async fn regenerate(
     } else {
         state.runtime.start_turn(turn_id.clone());
     }
-    let fresh: TurnRow = sqlx::query_as("SELECT * FROM turns WHERE id = ?")
-        .bind(&turn_id)
-        .fetch_one(&state.db)
-        .await?;
+    let fresh = crate::db::turns::get(&state.db, &turn_id)
+        .await?
+        .ok_or_else(|| ApiError::Internal("turn was not persisted".into()))?;
     Ok(Json(json!({
         "turn": turn_payload(&fresh),
         "removed_messages": removed,

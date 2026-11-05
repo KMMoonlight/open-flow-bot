@@ -387,3 +387,31 @@ async fn run_loop(&self, turn: TurnRow) -> Result<()> {
 | --- | --- |
 | 本地工具链 | 仓库要求 `edition = 2024` / `rust-version = 1.85`，本机默认 `cargo 1.75.0` 无法解析该 manifest。本次改用 `cargo +1.90.0`（`rustup toolchain install 1.90.0`）验证。CI 用 `dtolnay/rust-toolchain@stable`，不受影响。 |
 | 预先存在的失败测试 | `tests/tools.rs::browser_tool_uses_conversation_session` 在未修改的 `HEAD` 上同样失败（`opened["title"]` 为 `null`），耗时约 30s，符合 `browser open https://example.com` 的 SSRF 校验在本机网络环境下解析失败的特征。与本批改动无关，未修改该测试。 |
+
+### PR 1.2 — 已完成
+
+`turns` 与 `messages` 两个域的 SQL 全部迁入 `db/`，调用点改为按语义命名的函数。仍然是零 schema 变化、零契约变化。
+
+| 文件 | 结果 |
+| --- | --- |
+| `src/db/turns.rs` | 新增：`COLUMNS` 常量、`NewTurn`、读 15 个（get / get_for_user / get_many / find_by_client_msg_id / active_id / count_* / tokens_since / totals_* / status_of / status_and_error_of / origin_of / cancel_requested / conversation_id_of / execution_scope_of）、写 10 个（insert_queued / insert_queued_from_conversation / mark_running / suspend / resume / mark_finished / cancel / fail_if_active / add_usage / set_workspace_subdir / delete_queued / recover_interrupted）+ 5 个单测 |
+| `src/db/messages.rs` | 新增：`COLUMNS`、`NewMessage`、草稿三件套（begin_draft / update_draft / finish_draft）、分页与计数、`final_*` 系列（全部带 `draft_content IS NULL`）、`history_slice` / `slices_after` / `recent_pairs`、按 turn 取 assistant 内容/seq/reasoning、删除四件套 + 4 个单测 |
+| 迁移调用点 | `agent/runtime.rs`（28 处）、`routes/{turns,conversations,sync,openai,webhooks,approvals,metrics,subagents}`、`services/{subagents,scheduler,compression}`、`agent/tools.rs` |
+| 体量变化 | 14 个文件 −598 / +307 行；`routes/` 的 `sqlx::query` 195 → 143，`services/` 169 → 145；`agent/runtime.rs` 3,981 → 3,879 |
+
+两个关键决定：
+
+- **时间戳由调用方传入**（`NewTurn.created_at`、`NewMessage.created_at`、`begin_draft(.., created_at)`）。同一个时间戳往往还要写进 `conversations.updated_at` 与事件 payload，如果让 db 层内部取 `now_iso()`，库内时间会与事件时间差几毫秒，跨表对不上。宁可多传一个参数，也不引入隐性偏差。
+- **写入函数泛型到 `sqlx::Executor`**：同一个函数既能接 `&SqlitePool`，也能接调用方事务里的 `&mut *tx`。迁移时逐处核对了原来的事务边界——rewind（删消息 + 插 turn）、branch（复制消息）、delete_message（删附件 + 删消息）仍然在同一个事务里，branch 连"读源会话快照"都留在事务内。
+
+复核（对抗式）提出 4 项应修、5 项建议，处理如下：
+
+| 类别 | 内容 |
+| --- | --- |
+| 应修 1 | `mark_finished(status, error)` 会无条件写 `error`，把 completed / cancelled 的历史 error 清成 NULL（HEAD 上这两条语句根本不碰 error 列）。→ 拆成 `mark_completed` / `mark_cancelled` / `mark_failed` 三个显式函数，成功与取消路径不再触碰 `error` |
+| 应修 2 | `mark_running` 注释声称"只有 queued 才生效"但 SQL 没有谓词。→ 补 `AND status = 'queued'`，让注释成真，返回 0 表示没抢到 |
+| 应修 3 | `recover_turns` 只搬了一半：approvals 那条语句连同 `('queued','running')` 字面量留在 `runtime.rs`，违反"状态字面量集中在 db/turns.rs"。→ 收成 `db::turns::cancel_pending_approvals_for_live_turns`，runtime 里不再有 turns/approvals 的状态字面量 |
+| 应修 4 | `cancel_child` 原先共用一个 `now` 写 `turns.finished_at` 与 `subagent_runs.finished_at`，迁移后 `cancel()` 内部另取时间。→ `cancel(.., at, ..)` 接受调用方时间戳 |
+| 建议 | `last_assistant_*_content` 文档写"落库"但 SQL 不过滤草稿（与 HEAD 一致）→ 更正文档并说明调用点都在终态之后；窄列查询缺少 schema 守卫 → 新增两个 `narrow_queries_decode_against_a_real_row` 测试，对着真实行把每条窄查询跑一遍（`prepare` 阶段就会报 `no such column`）；`insert_queued_from_conversation` 内部取时间 → 注释说明为何是唯一例外 |
+
+按设计保留的例外（都写进了 `db/mod.rs` 顶部约定）：`services/users.rs::purge_user` 的级联清单、`services/scheduler.rs::retention` 的保留期驱动、`routes/search.rs` 与 `agent/tools.rs` 的 FTS join、`bin/admin.rs` 的导出 join、`routes/conversations.rs` 列表里的 last-message 子查询（它是会话列表查询的一部分，不属消息域）。

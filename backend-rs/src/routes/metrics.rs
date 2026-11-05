@@ -19,16 +19,8 @@ pub async fn metrics(State(state): State<AppState>, device: Device) -> ApiResult
             .bind(user_id)
             .fetch_one(&state.db)
             .await?;
-    let messages: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM messages WHERE conversation_id IN (SELECT id FROM conversations WHERE user_id = ?)",
-    )
-    .bind(user_id)
-    .fetch_one(&state.db)
-    .await?;
-    let turns: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM turns WHERE user_id = ?")
-        .bind(user_id)
-        .fetch_one(&state.db)
-        .await?;
+    let messages = crate::db::messages::count_for_user(&state.db, user_id).await?;
+    let turns = crate::db::turns::count_for_user(&state.db, user_id).await?;
     let approvals_pending: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM approvals WHERE status = 'pending' AND turn_id IN (SELECT id FROM turns WHERE user_id = ?)",
     )
@@ -49,17 +41,8 @@ pub async fn metrics(State(state): State<AppState>, device: Device) -> ApiResult
             .bind(user_id)
             .fetch_one(&state.db)
             .await?;
-    let total_tokens: i64 =
-        sqlx::query_scalar("SELECT COALESCE(SUM(total_tokens), 0) FROM turns WHERE user_id = ?")
-            .bind(user_id)
-            .fetch_one(&state.db)
-            .await?;
-    let total_cost_usd: f64 = sqlx::query_scalar(
-        "SELECT CAST(COALESCE(SUM(cost_usd), 0) AS REAL) FROM turns WHERE user_id = ?",
-    )
-    .bind(user_id)
-    .fetch_one(&state.db)
-    .await?;
+    let (total_tokens, total_cost_usd) =
+        crate::db::turns::totals_for_user(&state.db, user_id).await?;
     let audit_events: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM audit_log WHERE user_id = ?")
         .bind(user_id)
         .fetch_one(&state.db)
@@ -108,16 +91,9 @@ pub async fn prometheus(
     let conversations: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM conversations")
         .fetch_one(&state.db)
         .await?;
-    let messages: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM messages")
-        .fetch_one(&state.db)
-        .await?;
-    let turns: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM turns")
-        .fetch_one(&state.db)
-        .await?;
-    let running_turns: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM turns WHERE status = 'running'")
-            .fetch_one(&state.db)
-            .await?;
+    let messages = crate::db::messages::count_all(&state.db).await?;
+    let turns = crate::db::turns::count_all(&state.db).await?;
+    let running_turns = crate::db::turns::count_running(&state.db).await?;
     let approvals_pending: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM approvals WHERE status = 'pending'")
             .fetch_one(&state.db)
@@ -125,13 +101,7 @@ pub async fn prometheus(
     let jobs_enabled: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM jobs WHERE enabled = 1")
         .fetch_one(&state.db)
         .await?;
-    let total_tokens: i64 = sqlx::query_scalar("SELECT COALESCE(SUM(total_tokens), 0) FROM turns")
-        .fetch_one(&state.db)
-        .await?;
-    let total_cost_usd: f64 =
-        sqlx::query_scalar("SELECT CAST(COALESCE(SUM(cost_usd), 0) AS REAL) FROM turns")
-            .fetch_one(&state.db)
-            .await?;
+    let (total_tokens, total_cost_usd) = crate::db::turns::totals_all(&state.db).await?;
     let audit_events: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM audit_log")
         .fetch_one(&state.db)
         .await?;

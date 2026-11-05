@@ -8,7 +8,6 @@ use serde_json::{Value, json};
 use sha2::Sha256;
 use sqlx::FromRow;
 
-use crate::agent::runtime::TurnRow;
 use crate::auth::Device;
 use crate::db::now_iso;
 use crate::error::{ApiError, ApiResult};
@@ -535,12 +534,7 @@ pub async fn trigger(
             .and_then(Value::as_str)
             .map(str::to_string);
         let conversation_id: Option<String> = match turn_id.as_deref() {
-            Some(turn_id) => {
-                sqlx::query_scalar("SELECT conversation_id FROM turns WHERE id = ?")
-                    .bind(turn_id)
-                    .fetch_optional(&state.db)
-                    .await?
-            }
+            Some(turn_id) => crate::db::turns::conversation_id_of(&state.db, turn_id).await?,
             None => None,
         };
         let _ = audit::record(
@@ -644,16 +638,22 @@ pub async fn trigger(
             "user already has {limit} active turns"
         )));
     }
-    sqlx::query(
-        "INSERT INTO turns(id, conversation_id, user_id, bot_id, status, client_msg_id, origin, created_at) VALUES(?, ?, ?, ?, 'queued', ?, 'webhook', ?)",
+    let client_msg_id = format!("hook:{turn_id}");
+    crate::db::turns::insert_queued(
+        &state.db,
+        crate::db::turns::NewTurn {
+            id: &turn_id,
+            conversation_id: &conversation_id,
+            user_id: &row.user_id,
+            bot_id: &row.bot_id,
+            client_msg_id: Some(&client_msg_id),
+            origin: "webhook",
+            system_prompt: None,
+            provider_override: None,
+            model_override: None,
+            created_at: &created,
+        },
     )
-    .bind(&turn_id)
-    .bind(&conversation_id)
-    .bind(&row.user_id)
-    .bind(&row.bot_id)
-    .bind(format!("hook:{turn_id}"))
-    .bind(&created)
-    .execute(&state.db)
     .await
     .map_err(|error| {
         if error.to_string().contains("UNIQUE constraint failed") {
@@ -662,10 +662,9 @@ pub async fn trigger(
             ApiError::from(error)
         }
     })?;
-    let turn: TurnRow = sqlx::query_as("SELECT * FROM turns WHERE id = ?")
-        .bind(&turn_id)
-        .fetch_one(&state.db)
-        .await?;
+    let turn = crate::db::turns::get(&state.db, &turn_id)
+        .await?
+        .ok_or_else(|| ApiError::Internal("turn was not persisted".into()))?;
     drop(create_guard);
     state.runtime.append_user_message(&turn, &prompt).await?;
     let _ = audit::record(

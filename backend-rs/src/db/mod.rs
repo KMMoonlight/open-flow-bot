@@ -18,7 +18,9 @@ use crate::config::Config;
 // 清空"这个重要信息。因此也不提供 `delete_for_user` 之类的半个领域 API：按用户
 // 批量清理统一走 `purge_user` 的那份清单。
 pub mod events;
+pub mod messages;
 pub mod models;
+pub mod turns;
 
 pub fn now_iso() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)

@@ -71,12 +71,11 @@ pub async fn compress(
     max_chars: usize,
 ) -> Result<Option<SummaryRow>, CompressionError> {
     let keep_tail = keep_tail.clamp(2, 80);
-    let rows: Vec<SourceRow> = sqlx::query_as(
-        "SELECT seq, role, content FROM messages WHERE conversation_id = ? AND draft_content IS NULL ORDER BY seq ASC",
-    )
-    .bind(conversation_id)
-    .fetch_all(db)
-    .await?;
+    let rows: Vec<SourceRow> = crate::db::messages::slices_after(db, conversation_id, 0)
+        .await?
+        .into_iter()
+        .map(|(seq, role, content)| SourceRow { seq, role, content })
+        .collect();
     if rows.len() as i64 <= keep_tail {
         return Ok(None);
     }

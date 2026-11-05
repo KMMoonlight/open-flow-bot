@@ -142,13 +142,10 @@ pub async fn create(
         None => users::ensure_default_bot(&state.db, &device.user_id).await?,
     };
     if let Some(parent_turn_id) = body.parent_turn_id.as_deref() {
-        let exists: Option<(String,)> =
-            sqlx::query_as("SELECT id FROM turns WHERE id = ? AND user_id = ?")
-                .bind(parent_turn_id)
-                .bind(&device.user_id)
-                .fetch_optional(&state.db)
-                .await?;
-        if exists.is_none() {
+        if crate::db::turns::get_for_user(&state.db, parent_turn_id, &device.user_id)
+            .await?
+            .is_none()
+        {
             return Err(ApiError::NotFound("parent turn not found".into()));
         }
     }

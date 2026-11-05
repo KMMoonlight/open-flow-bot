@@ -7,7 +7,7 @@ use sqlx::SqlitePool;
 
 use crate::agent::executor_client::ExecutorClient;
 use crate::agent::runtime::{
-    AgentRuntime, TURN_CREATE_LOCK, TurnRow, active_turn_id, active_user_turn_count,
+    AgentRuntime, TURN_CREATE_LOCK, active_turn_id, active_user_turn_count,
 };
 use crate::config::Config;
 use crate::db::now_iso;
@@ -358,17 +358,24 @@ impl Scheduler {
         let turn_id = uuid::Uuid::new_v4().simple().to_string();
         let created = now_iso();
         let slot = fresh.next_run_at.clone();
-        let inserted = sqlx::query(
-            "INSERT INTO turns(id, conversation_id, user_id, bot_id, status, client_msg_id, origin, created_at) VALUES(?, ?, ?, ?, 'queued', ?, 'heartbeat', ?)",
+        let client_msg_id = format!("heartbeat:{slot}");
+        let inserted = crate::db::turns::insert_queued(
+            &self.db,
+            crate::db::turns::NewTurn {
+                id: &turn_id,
+                conversation_id: &fresh.conversation_id,
+                user_id: &fresh.user_id,
+                bot_id: &bot_id,
+                client_msg_id: Some(&client_msg_id),
+                origin: "heartbeat",
+                system_prompt: None,
+                provider_override: None,
+                model_override: None,
+                created_at: &created,
+            },
         )
-        .bind(&turn_id)
-        .bind(&fresh.conversation_id)
-        .bind(&fresh.user_id)
-        .bind(&bot_id)
-        .bind(format!("heartbeat:{slot}"))
-        .bind(&created)
-        .execute(&self.db)
-        .await;
+        .await
+        .map(|_| ());
         if let Err(error) = inserted {
             if error.to_string().contains("UNIQUE constraint failed") {
                 // This schedule slot was already consumed (for example by a
@@ -380,23 +387,16 @@ impl Scheduler {
             }
             return Err(error.into());
         }
-        let turn: TurnRow = sqlx::query_as("SELECT * FROM turns WHERE id = ?")
-            .bind(&turn_id)
-            .fetch_one(&self.db)
-            .await?;
+        let turn = crate::db::turns::get(&self.db, &turn_id)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("heartbeat turn was not persisted"))?;
         if let Err(error) = self
             .runtime
             .append_user_message(&turn, &expanded_prompt)
             .await
         {
-            let _ = sqlx::query("DELETE FROM messages WHERE turn_id = ?")
-                .bind(&turn_id)
-                .execute(&self.db)
-                .await;
-            let _ = sqlx::query("DELETE FROM turns WHERE id = ? AND status = 'queued'")
-                .bind(&turn_id)
-                .execute(&self.db)
-                .await;
+            let _ = crate::db::messages::delete_for_turn(&self.db, &turn_id).await;
+            let _ = crate::db::turns::delete_queued(&self.db, &turn_id).await;
             return Err(error);
         }
         if let Err(error) =
@@ -404,14 +404,8 @@ impl Scheduler {
         {
             // Leave no orphaned queued turn; the heartbeat stays due and will
             // be retried on the next tick.
-            let _ = sqlx::query("DELETE FROM messages WHERE turn_id = ?")
-                .bind(&turn_id)
-                .execute(&self.db)
-                .await;
-            let _ = sqlx::query("DELETE FROM turns WHERE id = ? AND status = 'queued'")
-                .bind(&turn_id)
-                .execute(&self.db)
-                .await;
+            let _ = crate::db::messages::delete_for_turn(&self.db, &turn_id).await;
+            let _ = crate::db::turns::delete_queued(&self.db, &turn_id).await;
             return Err(error.into());
         }
         drop(create_guard);
@@ -432,11 +426,7 @@ impl Scheduler {
 
         if self.config.turn_inline {
             self.runtime.run_turn(&turn_id).await?;
-            let status: Option<String> =
-                sqlx::query_scalar("SELECT status FROM turns WHERE id = ?")
-                    .bind(&turn_id)
-                    .fetch_optional(&self.db)
-                    .await?;
+            let status = crate::db::turns::status_of(&self.db, &turn_id).await?;
             return Ok(Some(serde_json::json!({
                 "kind": "heartbeat",
                 "conversation_id": fresh.conversation_id,
@@ -555,13 +545,7 @@ impl Scheduler {
         .fetch_optional(&self.db)
         .await?;
         if let Some((run_id, turn_id, conversation_id)) = running {
-            sqlx::query(
-                "UPDATE turns SET cancel_requested = 1, status = 'cancelled', finished_at = ? WHERE id = ? AND status IN ('queued','running','waiting_approval')",
-            )
-            .bind(now_iso())
-            .bind(&turn_id)
-            .execute(&self.db)
-            .await?;
+            crate::db::turns::cancel(&self.db, &turn_id, &now_iso(), true).await?;
             sqlx::query(
                 "UPDATE approvals SET status = 'cancelled' WHERE turn_id = ? AND status = 'pending'",
             )
@@ -885,36 +869,36 @@ impl Scheduler {
         {
             anyhow::bail!("user already has {limit} active turns");
         }
-        sqlx::query(
-            "INSERT INTO turns(id, conversation_id, user_id, bot_id, status, client_msg_id, origin, created_at) VALUES(?, ?, ?, ?, 'queued', ?, 'job', ?)",
+        let client_msg_id = format!("job:{}:{run_id}", job.id);
+        crate::db::turns::insert_queued(
+            &self.db,
+            crate::db::turns::NewTurn {
+                id: &turn_id,
+                conversation_id: &conversation_id,
+                user_id: &job.user_id,
+                bot_id: &job.bot_id,
+                client_msg_id: Some(&client_msg_id),
+                origin: "job",
+                system_prompt: None,
+                provider_override: None,
+                model_override: None,
+                created_at: started,
+            },
         )
-        .bind(&turn_id)
-        .bind(&conversation_id)
-        .bind(&job.user_id)
-        .bind(&job.bot_id)
-        .bind(format!("job:{}:{run_id}", job.id))
-        .bind(started)
-        .execute(&self.db)
         .await?;
-        let turn: TurnRow = sqlx::query_as("SELECT * FROM turns WHERE id = ?")
-            .bind(&turn_id)
-            .fetch_one(&self.db)
-            .await?;
+        let turn = crate::db::turns::get(&self.db, &turn_id)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("job turn was not persisted"))?;
         drop(create_guard);
         self.runtime.append_user_message(&turn, &prompt).await?;
         if let Err(error) = self.runtime.run_turn(&turn_id).await {
             return Err(error);
         }
-        let final_turn: TurnRow = sqlx::query_as("SELECT * FROM turns WHERE id = ?")
-            .bind(&turn_id)
-            .fetch_one(&self.db)
-            .await?;
-        let output: Option<String> = sqlx::query_scalar(
-            "SELECT content FROM messages WHERE conversation_id = ? AND role = 'assistant' ORDER BY seq DESC LIMIT 1",
-        )
-        .bind(&conversation_id)
-        .fetch_optional(&self.db)
-        .await?;
+        let final_turn = crate::db::turns::get(&self.db, &turn_id)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("job turn disappeared"))?;
+        let output =
+            crate::db::messages::last_assistant_content(&self.db, &conversation_id).await?;
         Ok((final_turn.status, output.unwrap_or_default(), Some(turn_id)))
     }
 

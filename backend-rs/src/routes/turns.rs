@@ -60,11 +60,8 @@ pub async fn create(
         return Err(ApiError::NotFound("conversation not found".into()));
     };
 
-    let existing: Option<TurnRow> =
-        sqlx::query_as("SELECT * FROM turns WHERE conversation_id = ? AND client_msg_id = ?")
-            .bind(&conversation_id)
-            .bind(&body.client_msg_id)
-            .fetch_optional(&state.db)
+    let existing =
+        crate::db::turns::find_by_client_msg_id(&state.db, &conversation_id, &body.client_msg_id)
             .await?;
     if let Some(existing) = existing {
         return Ok((
@@ -104,16 +101,21 @@ pub async fn create(
 
     let turn_id = uuid::Uuid::new_v4().simple().to_string();
     let created = now_iso();
-    sqlx::query(
-        "INSERT INTO turns(id, conversation_id, user_id, bot_id, status, client_msg_id, origin, created_at) VALUES(?, ?, ?, ?, 'queued', ?, 'interactive', ?)",
+    crate::db::turns::insert_queued(
+        &state.db,
+        crate::db::turns::NewTurn {
+            id: &turn_id,
+            conversation_id: &conversation_id,
+            user_id: &user_id,
+            bot_id: &bot_id,
+            client_msg_id: Some(&body.client_msg_id),
+            origin: "interactive",
+            system_prompt: None,
+            provider_override: None,
+            model_override: None,
+            created_at: &created,
+        },
     )
-    .bind(&turn_id)
-    .bind(&conversation_id)
-    .bind(&user_id)
-    .bind(&bot_id)
-    .bind(&body.client_msg_id)
-    .bind(&created)
-    .execute(&state.db)
     .await
     .map_err(|error| {
         if error.to_string().contains("UNIQUE constraint failed") {
@@ -122,10 +124,9 @@ pub async fn create(
             ApiError::from(error)
         }
     })?;
-    let turn: TurnRow = sqlx::query_as("SELECT * FROM turns WHERE id = ?")
-        .bind(&turn_id)
-        .fetch_one(&state.db)
-        .await?;
+    let turn = crate::db::turns::get(&state.db, &turn_id)
+        .await?
+        .ok_or_else(|| ApiError::Internal("turn was not persisted".into()))?;
     drop(create_guard);
     let mut text = crate::services::context_refs::expand(
         &body.text,
@@ -203,10 +204,9 @@ pub async fn create(
         state.runtime.start_turn(turn_id.clone());
     }
 
-    let fresh: TurnRow = sqlx::query_as("SELECT * FROM turns WHERE id = ?")
-        .bind(&turn_id)
-        .fetch_one(&state.db)
-        .await?;
+    let fresh = crate::db::turns::get(&state.db, &turn_id)
+        .await?
+        .ok_or_else(|| ApiError::Internal("turn was not persisted".into()))?;
     Ok((axum::http::StatusCode::ACCEPTED, Json(turn_payload(&fresh))))
 }
 
@@ -215,11 +215,7 @@ pub async fn get_one(
     Path(turn_id): Path<String>,
     device: Device,
 ) -> ApiResult<Json<Value>> {
-    let row: Option<TurnRow> = sqlx::query_as("SELECT * FROM turns WHERE id = ? AND user_id = ?")
-        .bind(&turn_id)
-        .bind(&device.user_id)
-        .fetch_optional(&state.db)
-        .await?;
+    let row = crate::db::turns::get_for_user(&state.db, &turn_id, &device.user_id).await?;
     row.map(|row| Json(turn_payload(&row)))
         .ok_or_else(|| ApiError::NotFound("turn not found".into()))
 }
@@ -229,25 +225,14 @@ pub async fn cancel(
     Path(turn_id): Path<String>,
     device: Device,
 ) -> ApiResult<Json<Value>> {
-    let row: Option<TurnRow> = sqlx::query_as("SELECT * FROM turns WHERE id = ? AND user_id = ?")
-        .bind(&turn_id)
-        .bind(&device.user_id)
-        .fetch_optional(&state.db)
-        .await?;
-    let Some(row) = row else {
+    let Some(row) = crate::db::turns::get_for_user(&state.db, &turn_id, &device.user_id).await?
+    else {
         return Err(ApiError::NotFound("turn not found".into()));
     };
     if ["completed", "failed", "cancelled"].contains(&row.status.as_str()) {
         return Ok(Json(turn_payload(&row)));
     }
-    let finished = now_iso();
-    sqlx::query(
-        "UPDATE turns SET cancel_requested = 1, status = 'cancelled', finished_at = ? WHERE id = ?",
-    )
-    .bind(&finished)
-    .bind(&turn_id)
-    .execute(&state.db)
-    .await?;
+    crate::db::turns::cancel(&state.db, &turn_id, &now_iso(), false).await?;
     sqlx::query(
         "UPDATE approvals SET status = 'cancelled' WHERE turn_id = ? AND status = 'pending'",
     )
@@ -272,9 +257,8 @@ pub async fn cancel(
         json!({"conversation_id": row.conversation_id}),
     )
     .await;
-    let fresh: TurnRow = sqlx::query_as("SELECT * FROM turns WHERE id = ?")
-        .bind(&turn_id)
-        .fetch_one(&state.db)
-        .await?;
+    let fresh = crate::db::turns::get(&state.db, &turn_id)
+        .await?
+        .ok_or_else(|| ApiError::Internal("turn was not persisted".into()))?;
     Ok(Json(turn_payload(&fresh)))
 }

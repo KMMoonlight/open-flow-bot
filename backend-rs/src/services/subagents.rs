@@ -5,7 +5,7 @@ use sqlx::SqlitePool;
 use thiserror::Error;
 use tokio::sync::Mutex;
 
-use crate::agent::runtime::{AgentRuntime, TurnRow};
+use crate::agent::runtime::AgentRuntime;
 use crate::db::now_iso;
 use crate::services::{hooks, json_schema, notifications, push};
 
@@ -326,9 +326,7 @@ async fn create_run(
     // Propagate the parent's origin so a subagent started by a job/webhook is
     // also treated as unattended.
     let origin: String = if let Some(parent_turn_id) = parent_turn_id {
-        sqlx::query_scalar("SELECT origin FROM turns WHERE id = ?")
-            .bind(parent_turn_id)
-            .fetch_optional(db)
+        crate::db::turns::origin_of(db, parent_turn_id)
             .await?
             .unwrap_or_else(|| "interactive".into())
     } else {
@@ -352,22 +350,26 @@ async fn create_run(
     .bind(&created)
     .execute(db)
     .await?;
-    sqlx::query(
-        "INSERT INTO turns(id, conversation_id, user_id, bot_id, status, client_msg_id, origin, created_at) VALUES(?, ?, ?, ?, 'queued', ?, ?, ?)",
+    let client_msg_id = format!("subagent:{turn_id}");
+    crate::db::turns::insert_queued(
+        db,
+        crate::db::turns::NewTurn {
+            id: &turn_id,
+            conversation_id: &child_id,
+            user_id,
+            bot_id,
+            client_msg_id: Some(&client_msg_id),
+            origin: &origin,
+            system_prompt: None,
+            provider_override: None,
+            model_override: None,
+            created_at: &created,
+        },
     )
-    .bind(&turn_id)
-    .bind(&child_id)
-    .bind(user_id)
-    .bind(bot_id)
-    .bind(format!("subagent:{turn_id}"))
-    .bind(&origin)
-    .bind(&created)
-    .execute(db)
     .await?;
-    let turn: TurnRow = sqlx::query_as("SELECT * FROM turns WHERE id = ?")
-        .bind(&turn_id)
-        .fetch_one(db)
-        .await?;
+    let turn = crate::db::turns::get(db, &turn_id)
+        .await?
+        .ok_or_else(|| sqlx::Error::RowNotFound)?;
     // Register the run before the child starts so clients can cancel a
     // long-running subagent while it is still working or waiting for an
     // approval.
@@ -460,11 +462,7 @@ async fn create_worktree(
     if path.is_empty() || branch.is_empty() || base.is_empty() {
         return None;
     }
-    let turn_update = sqlx::query("UPDATE turns SET workspace_subdir = ? WHERE id = ?")
-        .bind(&path)
-        .bind(turn_id)
-        .execute(db)
-        .await;
+    let turn_update = crate::db::turns::set_workspace_subdir(db, turn_id, &path).await;
     let run_update = sqlx::query(
         "UPDATE subagent_runs SET worktree_path = ?, worktree_branch = ?, worktree_base = ? WHERE id = ?",
     )
@@ -532,10 +530,9 @@ async fn drive_created(
         }),
     );
     let run_result = Box::pin(runtime.run_turn(&turn_id)).await;
-    let mut final_turn: TurnRow = sqlx::query_as("SELECT * FROM turns WHERE id = ?")
-        .bind(&turn_id)
-        .fetch_one(db)
-        .await?;
+    let mut final_turn = crate::db::turns::get(db, &turn_id)
+        .await?
+        .ok_or(sqlx::Error::RowNotFound)?;
     let mut status = if run_result.is_ok() {
         final_turn.status.clone()
     } else {
@@ -544,13 +541,7 @@ async fn drive_created(
     // If the runtime failed before transitioning the turn, mark it failed
     // immediately instead of polling a turn nobody will finish.
     if run_result.is_err() && !is_terminal(&status) {
-        let _ = sqlx::query(
-            "UPDATE turns SET status = 'failed', error = COALESCE(error, 'subagent runtime error'), finished_at = ? WHERE id = ? AND status IN ('queued','running')",
-        )
-        .bind(now_iso())
-        .bind(&turn_id)
-        .execute(db)
-        .await;
+        let _ = crate::db::turns::fail_if_active(db, &turn_id, "subagent runtime error").await;
         status = "failed".into();
     }
 
@@ -576,11 +567,8 @@ async fn drive_created(
         }
         if watch_parent {
             if let Some(parent_turn_id) = parent_turn_id.as_deref() {
-                let parent_cancelled: Option<i64> =
-                    sqlx::query_scalar("SELECT cancel_requested FROM turns WHERE id = ?")
-                        .bind(parent_turn_id)
-                        .fetch_optional(db)
-                        .await?;
+                let parent_cancelled =
+                    crate::db::turns::cancel_requested(db, parent_turn_id).await?;
                 if parent_cancelled.unwrap_or(0) != 0 {
                     cancel_child(db, &turn_id, &run_id).await?;
                     status = "cancelled".into();
@@ -589,30 +577,18 @@ async fn drive_created(
             }
         }
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-        final_turn = sqlx::query_as("SELECT * FROM turns WHERE id = ?")
-            .bind(&turn_id)
-            .fetch_one(db)
-            .await?;
+        final_turn = crate::db::turns::get(db, &turn_id)
+            .await?
+            .ok_or(sqlx::Error::RowNotFound)?;
         status = final_turn.status.clone();
     }
 
     if run_result.is_err() && !is_terminal(&status) {
-        let _ = sqlx::query(
-            "UPDATE turns SET status = 'failed', error = COALESCE(error, 'subagent runtime error'), finished_at = ? WHERE id = ? AND status IN ('queued','running')",
-        )
-        .bind(now_iso())
-        .bind(&turn_id)
-        .execute(db)
-        .await;
+        let _ = crate::db::turns::fail_if_active(db, &turn_id, "subagent runtime error").await;
         status = "failed".into();
     }
 
-    let output: Option<String> = sqlx::query_scalar(
-        "SELECT content FROM messages WHERE conversation_id = ? AND role = 'assistant' ORDER BY seq DESC LIMIT 1",
-    )
-    .bind(&child_id)
-    .fetch_optional(db)
-    .await?;
+    let output = crate::db::messages::last_assistant_content(db, &child_id).await?;
     let output = output.unwrap_or_default();
     let mut output_json = None;
     let mut validation_error = None;
@@ -837,13 +813,7 @@ pub async fn run_status(
 
 async fn cancel_child(db: &SqlitePool, turn_id: &str, run_id: &str) -> Result<(), sqlx::Error> {
     let now = now_iso();
-    sqlx::query(
-        "UPDATE turns SET cancel_requested = 1, status = 'cancelled', finished_at = ? WHERE id = ? AND status IN ('queued','running','waiting_approval')",
-    )
-    .bind(&now)
-    .bind(turn_id)
-    .execute(db)
-    .await?;
+    crate::db::turns::cancel(db, turn_id, &now, true).await?;
     sqlx::query(
         "UPDATE approvals SET status = 'cancelled' WHERE turn_id = ? AND status = 'pending'",
     )
