@@ -7,6 +7,7 @@ use tokio::sync::Mutex;
 
 use crate::agent::runtime::AgentRuntime;
 use crate::db::now_iso;
+use crate::db::status::TurnStatus;
 use crate::services::{hooks, json_schema, notifications, push};
 
 #[derive(Debug, Error)]
@@ -66,7 +67,11 @@ impl WorktreeRef {
     }
 }
 
-fn is_terminal(status: &str) -> bool {
+/// `subagent_runs.status` 的终态判定。
+///
+/// 这是**子代理运行账本**的词表，与 [`TurnStatus`] 不是同一套（没有
+/// `queued` / `waiting_approval`），所以不复用 `TurnStatus::is_terminal`。
+fn run_status_is_terminal(status: &str) -> bool {
     ["completed", "failed", "cancelled", "interrupted"].contains(&status)
 }
 
@@ -534,25 +539,25 @@ async fn drive_created(
         .await?
         .ok_or(sqlx::Error::RowNotFound)?;
     let mut status = if run_result.is_ok() {
-        final_turn.status.clone()
+        final_turn.status
     } else {
-        "failed".to_string()
+        TurnStatus::Failed
     };
     // If the runtime failed before transitioning the turn, mark it failed
     // immediately instead of polling a turn nobody will finish.
-    if run_result.is_err() && !is_terminal(&status) {
+    if run_result.is_err() && !status.is_terminal() {
         let _ = crate::db::turns::fail_if_active(db, &turn_id, "subagent runtime error").await;
-        status = "failed".into();
+        status = TurnStatus::Failed;
     }
 
     // A child turn that needs approval suspends itself. Keep the parent tool
     // call alive until the approval is decided and the child finishes, so the
     // child's answer is returned to the parent instead of being dropped.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(35 * 60);
-    while !is_terminal(&status) {
+    while !status.is_terminal() {
         if std::time::Instant::now() >= deadline {
             cancel_child(db, &turn_id, &run_id).await?;
-            status = "cancelled".into();
+            status = TurnStatus::Cancelled;
             break;
         }
         let run_state: Option<(String,)> =
@@ -562,7 +567,7 @@ async fn drive_created(
                 .await?;
         if run_state.as_ref().map(|(value,)| value.as_str()) == Some("cancelled") {
             cancel_child(db, &turn_id, &run_id).await?;
-            status = "cancelled".into();
+            status = TurnStatus::Cancelled;
             break;
         }
         if watch_parent {
@@ -571,7 +576,7 @@ async fn drive_created(
                     crate::db::turns::cancel_requested(db, parent_turn_id).await?;
                 if parent_cancelled.unwrap_or(0) != 0 {
                     cancel_child(db, &turn_id, &run_id).await?;
-                    status = "cancelled".into();
+                    status = TurnStatus::Cancelled;
                     break;
                 }
             }
@@ -580,12 +585,12 @@ async fn drive_created(
         final_turn = crate::db::turns::get(db, &turn_id)
             .await?
             .ok_or(sqlx::Error::RowNotFound)?;
-        status = final_turn.status.clone();
+        status = final_turn.status;
     }
 
-    if run_result.is_err() && !is_terminal(&status) {
+    if run_result.is_err() && !status.is_terminal() {
         let _ = crate::db::turns::fail_if_active(db, &turn_id, "subagent runtime error").await;
-        status = "failed".into();
+        status = TurnStatus::Failed;
     }
 
     let output = crate::db::messages::last_assistant_content(db, &child_id).await?;
@@ -598,7 +603,7 @@ async fn drive_created(
         {
             Ok(value) => output_json = Some(value),
             Err(message) => {
-                status = "failed".into();
+                status = TurnStatus::Failed;
                 validation_error = Some(format!("output does not match schema: {message}"));
             }
         }
@@ -628,7 +633,7 @@ async fn drive_created(
     sqlx::query(
         "UPDATE subagent_runs SET status = ?, result = ?, result_json = ?, error = ?, finished_at = ?, worktree_json = ? WHERE id = ?",
     )
-    .bind(&status)
+    .bind(status)
     .bind(&output)
     .bind(output_json.as_ref().map(|value| value.to_string()))
     .bind(&validation_error)
@@ -645,7 +650,7 @@ async fn drive_created(
             &user_id,
             &bot_id,
             &child_id,
-            &status,
+            status.as_str(),
             &output,
             validation_error.as_deref(),
         )
@@ -673,7 +678,7 @@ async fn drive_created(
     Ok(SubagentResult {
         id: run_id,
         child_conversation_id: child_id,
-        status,
+        status: status.as_str().to_string(),
         output,
         output_json,
         error: validation_error,
@@ -845,7 +850,7 @@ pub async fn cancel_run(
     let Some((id, child_turn_id, status)) = row else {
         return Ok(None);
     };
-    if !is_terminal(&status) {
+    if !run_status_is_terminal(&status) {
         cancel_child(db, &child_turn_id, &id).await?;
     }
     let row: Option<(

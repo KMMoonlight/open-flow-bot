@@ -12,6 +12,8 @@
 
 use sqlx::FromRow;
 
+use super::status::{ApprovalStatus, TurnStatus};
+
 /// 一次 turn 的完整行。
 ///
 /// 列清单由 `db::turns::COLUMNS` 维护（PR 1.2 引入）：`turns` 表被 0005 /
@@ -22,7 +24,7 @@ pub struct TurnRow {
     pub conversation_id: String,
     pub user_id: String,
     pub bot_id: String,
-    pub status: String,
+    pub status: TurnStatus,
     pub client_msg_id: Option<String>,
     pub origin: String,
     pub pending_calls_json: Option<String>,
@@ -54,7 +56,7 @@ pub struct ApprovalRow {
     pub tool_name: String,
     pub action_json: String,
     pub reason: Option<String>,
-    pub status: String,
+    pub status: ApprovalStatus,
     pub decision: Option<String>,
     pub answer: Option<String>,
     pub expires_at: String,

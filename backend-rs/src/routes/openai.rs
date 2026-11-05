@@ -20,6 +20,7 @@ use crate::agent::runtime::{TurnRow, active_turn_id, active_user_turn_count, str
 use crate::agent::types::{ImageInput, Message, ProviderEvent, ToolCall};
 use crate::auth::Device;
 use crate::db::now_iso;
+use crate::db::status::TurnStatus;
 use crate::events::WsFrame;
 use crate::services::audit;
 use crate::services::model_profiles;
@@ -1430,13 +1431,11 @@ fn stream_response(
                                 .ok()
                                 .flatten();
                         match row {
-                            Some((status, _)) if status == "completed" => {
-                                state.complete().await;
-                            }
-                            Some((status, error)) if status == "failed" => {
+                            Some((TurnStatus::Completed, _)) => state.complete().await,
+                            Some((TurnStatus::Failed, error)) => {
                                 state.fail(error.as_deref().unwrap_or("turn failed"));
                             }
-                            Some((status, _)) if status == "cancelled" => state.finish("stop"),
+                            Some((TurnStatus::Cancelled, _)) => state.finish("stop"),
                             _ => {}
                         }
                     }
@@ -1816,7 +1815,7 @@ pub async fn chat_completions(
     if let Some(existing) =
         crate::db::turns::find_by_client_msg_id(&state.db, &conversation_id, &client_msg_id).await?
     {
-        if existing.status == "failed" {
+        if existing.status == TurnStatus::Failed {
             return Err(OpenAiError::internal(
                 existing
                     .error
@@ -1824,7 +1823,7 @@ pub async fn chat_completions(
                     .unwrap_or_else(|| "turn failed".into()),
             ));
         }
-        if existing.status != "completed" {
+        if existing.status != TurnStatus::Completed {
             return Err(OpenAiError::conflict(format!(
                 "request is still {}; retry shortly",
                 existing.status
@@ -1868,7 +1867,7 @@ pub async fn chat_completions(
         let fresh = crate::db::turns::get(&state.db, &turn.id)
             .await?
             .ok_or_else(|| OpenAiError::internal("turn disappeared mid-request"))?;
-        if fresh.status == "failed" {
+        if fresh.status == TurnStatus::Failed {
             return Err(OpenAiError::internal(
                 fresh.error.clone().unwrap_or_else(|| "turn failed".into()),
             ));

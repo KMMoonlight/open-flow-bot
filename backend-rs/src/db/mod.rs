@@ -20,6 +20,7 @@ use crate::config::Config;
 pub mod events;
 pub mod messages;
 pub mod models;
+pub mod status;
 pub mod turns;
 
 pub fn now_iso() -> String {

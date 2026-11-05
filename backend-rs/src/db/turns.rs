@@ -12,6 +12,7 @@
 use sqlx::SqlitePool;
 
 use super::models::TurnRow;
+use super::status::TurnStatus;
 
 /// `SELECT *` 的显式替代。字段顺序与 [`TurnRow`] 的声明顺序一致。
 pub const COLUMNS: &str = "id, conversation_id, user_id, bot_id, status, client_msg_id, origin, \
@@ -162,7 +163,7 @@ pub async fn totals_all(db: &SqlitePool) -> Result<(i64, f64), sqlx::Error> {
     .await
 }
 
-pub async fn status_of(db: &SqlitePool, id: &str) -> Result<Option<String>, sqlx::Error> {
+pub async fn status_of(db: &SqlitePool, id: &str) -> Result<Option<TurnStatus>, sqlx::Error> {
     sqlx::query_scalar("SELECT status FROM turns WHERE id = ?")
         .bind(id)
         .fetch_optional(db)
@@ -173,7 +174,7 @@ pub async fn status_of(db: &SqlitePool, id: &str) -> Result<Option<String>, sqlx
 pub async fn status_and_error_of(
     db: &SqlitePool,
     id: &str,
-) -> Result<Option<(String, Option<String>)>, sqlx::Error> {
+) -> Result<Option<(TurnStatus, Option<String>)>, sqlx::Error> {
     sqlx::query_as("SELECT status, error FROM turns WHERE id = ?")
         .bind(id)
         .fetch_optional(db)
@@ -496,6 +497,7 @@ pub async fn recover_interrupted(db: &SqlitePool) -> Result<u64, sqlx::Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::status::TurnStatus;
 
     async fn pool() -> SqlitePool {
         let pool = sqlx::sqlite::SqlitePoolOptions::new()
@@ -555,7 +557,7 @@ mod tests {
         insert_queued(&db, new_turn("turn-1")).await.unwrap();
 
         let queued = get(&db, "turn-1").await.unwrap().unwrap();
-        assert_eq!(queued.status, "queued");
+        assert_eq!(queued.status, TurnStatus::Queued);
         assert_eq!(queued.started_at, None);
         assert_eq!(queued.origin, "interactive");
         assert_eq!(
@@ -574,8 +576,8 @@ mod tests {
 
         mark_running(&db, "turn-1").await.unwrap();
         assert_eq!(
-            status_of(&db, "turn-1").await.unwrap().as_deref(),
-            Some("running")
+            status_of(&db, "turn-1").await.unwrap(),
+            Some(TurnStatus::Running)
         );
         assert!(
             get(&db, "turn-1")
@@ -588,7 +590,7 @@ mod tests {
 
         suspend(&db, "turn-1", r#"{"calls":[]}"#).await.unwrap();
         let waiting = get(&db, "turn-1").await.unwrap().unwrap();
-        assert_eq!(waiting.status, "waiting_approval");
+        assert_eq!(waiting.status, TurnStatus::WaitingApproval);
         assert_eq!(
             waiting.pending_calls_json.as_deref(),
             Some(r#"{"calls":[]}"#)
@@ -618,7 +620,7 @@ mod tests {
 
         mark_completed(&db, "turn-1").await.unwrap();
         let done = get(&db, "turn-1").await.unwrap().unwrap();
-        assert_eq!(done.status, "completed");
+        assert_eq!(done.status, TurnStatus::Completed);
         assert_eq!(done.error, None);
         assert!(done.finished_at.is_some());
         assert_eq!(active_id(&db, "conv-1").await.unwrap(), None);
@@ -637,22 +639,22 @@ mod tests {
         assert_eq!(cancel(&db, "turn-1", &at, true).await.unwrap(), 1);
         assert_eq!(cancel(&db, "turn-1", &at, true).await.unwrap(), 0);
         let cancelled = get(&db, "turn-1").await.unwrap().unwrap();
-        assert_eq!(cancelled.status, "cancelled");
+        assert_eq!(cancelled.status, TurnStatus::Cancelled);
         assert_eq!(cancelled.cancel_requested, 1);
         assert_eq!(cancel_requested(&db, "turn-1").await.unwrap(), Some(1));
 
         // 已落终态的 turn 不会被 fail_if_active 覆盖。
         assert_eq!(fail_if_active(&db, "turn-1", "boom").await.unwrap(), 0);
         assert_eq!(
-            status_of(&db, "turn-1").await.unwrap().as_deref(),
-            Some("cancelled")
+            status_of(&db, "turn-1").await.unwrap(),
+            Some(TurnStatus::Cancelled)
         );
 
         insert_queued(&db, new_turn("turn-2")).await.unwrap();
         mark_running(&db, "turn-2").await.unwrap();
         assert_eq!(fail_if_active(&db, "turn-2", "boom").await.unwrap(), 1);
         let failed = get(&db, "turn-2").await.unwrap().unwrap();
-        assert_eq!(failed.status, "failed");
+        assert_eq!(failed.status, TurnStatus::Failed);
         assert_eq!(failed.error.as_deref(), Some("boom"));
     }
 
@@ -662,7 +664,7 @@ mod tests {
         insert_queued(&db, new_turn("turn-1")).await.unwrap();
         assert_eq!(recover_interrupted(&db).await.unwrap(), 1);
         let recovered = get(&db, "turn-1").await.unwrap().unwrap();
-        assert_eq!(recovered.status, "interrupted");
+        assert_eq!(recovered.status, TurnStatus::Interrupted);
         // 已有的 error 不被覆盖。
         assert_eq!(recovered.error.as_deref(), Some("server restarted"));
         // 已经没有可恢复的 turn，重复执行是幂等的。
@@ -671,6 +673,19 @@ mod tests {
 
     /// 窄列 / 单值查询没有结构体兜底，列名写错只会在运行期炸。对着一行真实
     /// 数据把每条读取都跑一遍，让 `prepare` 与解码阶段都过一遍。
+    /// `ACTIVE` 是活跃集合在 SQL 里的字面量副本。它必须与 `TurnStatus::is_active`
+    /// 一致，否则「一个会话一个活跃 turn」要么漏拦、要么误拦。
+    #[test]
+    fn active_sql_matches_the_enum() {
+        let expected = TurnStatus::ALL
+            .iter()
+            .filter(|status| status.is_active())
+            .map(|status| format!("'{}'", status.as_str()))
+            .collect::<Vec<_>>()
+            .join(", ");
+        assert_eq!(ACTIVE, format!("({expected})"));
+    }
+
     #[tokio::test]
     async fn narrow_queries_decode_against_a_real_row() {
         let db = pool().await;
@@ -706,7 +721,7 @@ mod tests {
         assert_eq!(cancel_requested(&db, "turn-1").await.unwrap(), Some(0));
         assert_eq!(
             status_and_error_of(&db, "turn-1").await.unwrap(),
-            Some(("queued".to_string(), None))
+            Some((TurnStatus::Queued, None))
         );
         assert_eq!(
             execution_scope_of(&db, "turn-1").await.unwrap(),

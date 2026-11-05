@@ -8,6 +8,8 @@
 
 use serde_json::{Value, json};
 
+use crate::db::status::ApprovalStatus;
+
 pub const MAX_QUESTIONS: usize = 5;
 pub const MAX_OPTIONS: usize = 10;
 pub const MAX_QUESTION_CHARS: usize = 2_000;
@@ -147,13 +149,16 @@ pub fn normalize(arguments: &Value) -> Result<Clarification, String> {
 /// Plain string answers keep the historical `{"answer": "..."}` shape. JSON
 /// objects and arrays are returned under `answers`, which is what clients use
 /// when they answer several questions at once.
-pub fn answer_result(answer: Option<&str>, status: &str) -> Value {
-    if matches!(status, "skipped" | "expired" | "cancelled") {
+pub fn answer_result(answer: Option<&str>, status: ApprovalStatus) -> Value {
+    if matches!(
+        status,
+        ApprovalStatus::Skipped | ApprovalStatus::Expired | ApprovalStatus::Cancelled
+    ) {
         return json!({
             "skipped": true,
             "reason": match status {
-                "expired" => "the user did not answer before the timeout",
-                "cancelled" => "the clarification was cancelled",
+                ApprovalStatus::Expired => "the user did not answer before the timeout",
+                ApprovalStatus::Cancelled => "the clarification was cancelled",
                 _ => "the user skipped this question",
             },
         });
@@ -262,15 +267,21 @@ mod tests {
     #[test]
     fn parses_answers_without_losing_legacy_shape() {
         assert_eq!(
-            answer_result(Some("Tokyo"), "allowed"),
+            answer_result(Some("Tokyo"), ApprovalStatus::Allowed),
             json!({"answer": "Tokyo"})
         );
         assert_eq!(
-            answer_result(Some(r#"{"answers":["a","b"]}"#), "allowed"),
+            answer_result(Some(r#"{"answers":["a","b"]}"#), ApprovalStatus::Allowed),
             json!({"answers": ["a", "b"]})
         );
-        assert_eq!(answer_result(None, "skipped")["skipped"], true);
-        assert_eq!(answer_result(None, "expired")["skipped"], true);
+        assert_eq!(
+            answer_result(None, ApprovalStatus::Skipped)["skipped"],
+            true
+        );
+        assert_eq!(
+            answer_result(None, ApprovalStatus::Expired)["skipped"],
+            true
+        );
     }
 
     #[test]

@@ -7,6 +7,7 @@ use crate::agent::clarification;
 use crate::agent::runtime::ApprovalRow;
 use crate::auth::Device;
 use crate::db::now_iso;
+use crate::db::status::ApprovalStatus;
 use crate::error::{ApiError, ApiResult};
 use crate::events::record_event;
 use crate::state::AppState;
@@ -131,7 +132,7 @@ pub async fn decide(
     let Some(row) = row else {
         return Err(ApiError::NotFound("approval not found".into()));
     };
-    if row.status != "pending" {
+    if row.status != ApprovalStatus::Pending {
         return Err(ApiError::Conflict(format!(
             "approval is already {}",
             row.status
@@ -170,9 +171,9 @@ pub async fn decide(
         }
     }
     let status = match body.decision.as_str() {
-        "deny" => "denied",
-        "skip" => "skipped",
-        _ => "allowed",
+        "deny" => ApprovalStatus::Denied,
+        "skip" => ApprovalStatus::Skipped,
+        _ => ApprovalStatus::Allowed,
     };
     let answer = body
         .answer
@@ -182,7 +183,7 @@ pub async fn decide(
     sqlx::query(
         "UPDATE approvals SET status = ?, decision = ?, answer = ?, decided_at = ? WHERE id = ? AND status = 'pending'",
     )
-    .bind(status)
+    .bind(status.as_str())
     .bind(&body.decision)
     .bind(answer)
     .bind(now_iso())

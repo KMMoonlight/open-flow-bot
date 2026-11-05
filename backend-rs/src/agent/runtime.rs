@@ -15,6 +15,7 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use crate::config::Config;
+use crate::db::status::{ApprovalStatus, TurnStatus};
 // 行结构体在 `db::models`；这里保留再导出，避免改动 5 处 `crate::agent::runtime::TurnRow`
 // 引用（清理放在 PR 1.5）。
 pub use crate::db::models::{ApprovalRow, TurnRow};
@@ -252,11 +253,11 @@ impl AgentRuntime {
     pub async fn run_turn(&self, turn_id: &str) -> Result<()> {
         let turn = crate::db::turns::get(&self.db, turn_id).await?;
         let Some(mut turn) = turn else { return Ok(()) };
-        if turn.status != "queued" {
+        if turn.status != TurnStatus::Queued {
             return Ok(());
         }
         crate::db::turns::mark_running(&self.db, turn_id).await?;
-        turn.status = "running".into();
+        turn.status = TurnStatus::Running;
         self.emit(&turn, "turn.started", json!({"status": "running"}))
             .await?;
         let start = otel::now_ns();
@@ -315,7 +316,7 @@ impl AgentRuntime {
     pub async fn resume_turn(&self, turn_id: &str) -> Result<()> {
         let turn = crate::db::turns::get(&self.db, turn_id).await?;
         let Some(mut turn) = turn else { return Ok(()) };
-        if turn.status != "waiting_approval" {
+        if turn.status != TurnStatus::WaitingApproval {
             return Ok(());
         }
         let approvals: Vec<ApprovalRow> =
@@ -323,7 +324,10 @@ impl AgentRuntime {
                 .bind(turn_id)
                 .fetch_all(&self.db)
                 .await?;
-        if approvals.iter().any(|row| row.status == "pending") {
+        if approvals
+            .iter()
+            .any(|row| row.status == ApprovalStatus::Pending)
+        {
             return Ok(());
         }
         let pending_state = match parse_pending_state(turn.pending_calls_json.as_deref()) {
@@ -343,7 +347,7 @@ impl AgentRuntime {
         if claimed == 0 {
             return Ok(());
         }
-        turn.status = "running".into();
+        turn.status = TurnStatus::Running;
         turn.pending_calls_json = None;
         self.emit(
             &turn,
@@ -365,7 +369,7 @@ impl AgentRuntime {
             let approved = if blocked_reason.is_some() {
                 true
             } else if let Some(row) = approval {
-                row.status == "allowed"
+                row.status == ApprovalStatus::Allowed
             } else {
                 auto.contains(&call.id)
             };
@@ -396,12 +400,14 @@ impl AgentRuntime {
             }
             let approval = approvals.iter().find(|row| row.tool_call_id == call.id);
             if call.name == "ask_user" {
-                let status = approval.map(|row| row.status.as_str()).unwrap_or("denied");
+                let status = approval
+                    .map(|row| row.status)
+                    .unwrap_or(ApprovalStatus::Denied);
                 let answer = approval
                     .and_then(|row| row.answer.as_deref())
                     .map(str::trim)
                     .filter(|value| !value.is_empty());
-                if status == "allowed" {
+                if status == ApprovalStatus::Allowed {
                     if answer.is_none() {
                         self.record_denial(&turn, &call, "no answer").await?;
                         continue;
@@ -416,7 +422,10 @@ impl AgentRuntime {
                     self.finish_call(&turn, execution).await?;
                     continue;
                 }
-                if matches!(status, "skipped" | "expired" | "cancelled") {
+                if matches!(
+                    status,
+                    ApprovalStatus::Skipped | ApprovalStatus::Expired | ApprovalStatus::Cancelled
+                ) {
                     // A skip is a valid answer shape: the model needs to see
                     // that the user declined instead of being told the call
                     // failed approval.
@@ -430,13 +439,16 @@ impl AgentRuntime {
                     self.finish_call(&turn, execution).await?;
                     continue;
                 }
-                self.record_denial(&turn, &call, status).await?;
+                self.record_denial(&turn, &call, status.as_str()).await?;
                 continue;
             }
-            if let Some(status) = approval.map(|row| row.status.as_str()) {
-                if ["denied", "expired", "cancelled"].contains(&status) {
-                    self.record_denial(&turn, &call, status).await?;
-                } else if status != "allowed" {
+            if let Some(status) = approval.map(|row| row.status) {
+                if matches!(
+                    status,
+                    ApprovalStatus::Denied | ApprovalStatus::Expired | ApprovalStatus::Cancelled
+                ) {
+                    self.record_denial(&turn, &call, status.as_str()).await?;
+                } else if status != ApprovalStatus::Allowed {
                     self.record_denial(&turn, &call, "approval state is incomplete")
                         .await?;
                 }
@@ -1785,25 +1797,24 @@ impl AgentRuntime {
     /// `on_session_end` fires once a turn reaches a terminal state. A turn
     /// suspended for approval is not over yet; the resumed turn emits it.
     async fn emit_session_end(&self, turn: &TurnRow) {
-        let status = crate::db::turns::status_of(&self.db, &turn.id)
+        let Some(status) = crate::db::turns::status_of(&self.db, &turn.id)
             .await
             .ok()
             .flatten()
-            .unwrap_or_default();
-        if !matches!(
-            status.as_str(),
-            "completed" | "failed" | "cancelled" | "interrupted"
-        ) {
+        else {
+            return;
+        };
+        if !status.is_terminal() {
             return;
         }
         let data = json!({
             "session_id": turn.conversation_id,
             "turn_id": turn.id,
             "status": status,
-            "completed": status == "completed",
-            "failed": status == "failed",
-            "interrupted": status == "interrupted",
-            "cancelled": status == "cancelled",
+            "completed": status == TurnStatus::Completed,
+            "failed": status == TurnStatus::Failed,
+            "interrupted": status == TurnStatus::Interrupted,
+            "cancelled": status == TurnStatus::Cancelled,
             "platform": "api",
         });
         self.emit_hook(turn, "agent_loop_stopped", data.clone());
@@ -2908,7 +2919,7 @@ impl AgentRuntime {
         let Some(current) = current else {
             return Ok(true);
         };
-        if ["completed", "failed", "cancelled"].contains(&current.status.as_str()) {
+        if current.status.is_terminal() {
             return Ok(true);
         }
         if current.cancel_requested == 0 {

@@ -431,7 +431,7 @@ impl Scheduler {
                 "kind": "heartbeat",
                 "conversation_id": fresh.conversation_id,
                 "turn_id": turn_id,
-                "status": status.unwrap_or_else(|| "unknown".into()),
+                "status": status.map(|status| status.as_str().to_string()).unwrap_or_else(|| "unknown".into()),
             })));
         }
         self.runtime.start_turn(turn_id.clone());
@@ -899,7 +899,11 @@ impl Scheduler {
             .ok_or_else(|| anyhow::anyhow!("job turn disappeared"))?;
         let output =
             crate::db::messages::last_assistant_content(&self.db, &conversation_id).await?;
-        Ok((final_turn.status, output.unwrap_or_default(), Some(turn_id)))
+        Ok((
+            final_turn.status.as_str().to_string(),
+            output.unwrap_or_default(),
+            Some(turn_id),
+        ))
     }
 
     async fn conversation_for(&self, job: &JobRow) -> anyhow::Result<String> {

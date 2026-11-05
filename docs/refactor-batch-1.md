@@ -415,3 +415,36 @@ async fn run_loop(&self, turn: TurnRow) -> Result<()> {
 | 建议 | `last_assistant_*_content` 文档写"落库"但 SQL 不过滤草稿（与 HEAD 一致）→ 更正文档并说明调用点都在终态之后；窄列查询缺少 schema 守卫 → 新增两个 `narrow_queries_decode_against_a_real_row` 测试，对着真实行把每条窄查询跑一遍（`prepare` 阶段就会报 `no such column`）；`insert_queued_from_conversation` 内部取时间 → 注释说明为何是唯一例外 |
 
 按设计保留的例外（都写进了 `db/mod.rs` 顶部约定）：`services/users.rs::purge_user` 的级联清单、`services/scheduler.rs::retention` 的保留期驱动、`routes/search.rs` 与 `agent/tools.rs` 的 FTS join、`bin/admin.rs` 的导出 join、`routes/conversations.rs` 列表里的 last-message 子查询（它是会话列表查询的一部分，不属消息域）。
+
+### PR 1.3 — 已完成
+
+`turns.status` 与 `approvals.status` 从字符串改成枚举。库里仍然是 `TEXT` 列，JSON 输出逐字节不变。
+
+| 文件 | 结果 |
+| --- | --- |
+| `src/db/status.rs` | 新增：`TurnStatus`（7 态，`as_str` / `is_terminal` / `is_active` / `Display`）、`ApprovalStatus`（6 态，`as_str` / `is_settled` / `Display`），`#[derive(sqlx::Type)]` + `rename_all = "snake_case"` + 3 个单测 |
+| `src/db/models.rs` | `TurnRow.status: TurnStatus`、`ApprovalRow.status: ApprovalStatus` |
+| `src/db/turns.rs` | `status_of` 返回 `Option<TurnStatus>`；测试断言改用枚举 |
+| 状态比较点 | `runtime.rs`（审批决策、`emit_session_end`、`cancel_if_requested`）、`routes/{turns,approvals,openai,subagents}.rs`、`services/{subagents,scheduler}.rs` 约 30 处字符串比较改为枚举比较 |
+| `clarification::answer_result` | 参数从 `&str` 改为 `ApprovalStatus`，消掉三处 `matches!(status, "skipped" \| ...)` |
+| 迁移 | `0045_normalize_status.sql`：把枚举外的历史脏值归一（turns → `interrupted`，approvals → `cancelled`），避免升级后整行解码失败 |
+
+三点说明：
+
+- **`ApprovalStatus` 比预想多一个状态**：`ask_user` 被用户跳过时写的是 `skipped`（不是 `denied`）。枚举漏了它，`tests/approvals.rs::ask_user_can_be_skipped` 立刻失败——这正是枚举化的价值：字符串比较时谁也发现不了第六个值。同时把 `routes/approvals.rs` 里 `"deny" => "denied"` 的字符串映射改成直接构造枚举，避免再漏。
+- **`subagent_runs.status` 不复用 `TurnStatus`**：它是另一套词表（没有 `queued` / `waiting_approval`），原来的 `is_terminal(&str)` 改名为 `run_status_is_terminal` 并注明原因，防止两个概念混用。
+- **`ApprovalMode` 挪到 PR 1.4**：它只在 settings 里流转（`approval_mode` 字符串），跟 `UserSettings` 是同一批调用点。放在 1.3 会为了一个枚举重写两遍同一处代码，因此与 1.4 一起做。
+
+复核（对抗式）结论：无阻断，3 项应修、5 项建议。处理如下：
+
+| 类别 | 内容 |
+| --- | --- |
+| 应修 1 | `status_and_error_of` 仍返回 `(String, …)`，`routes/openai.rs` 的 SSE 收尾还在做 `status == "completed"` 字符串比较——同一份数据有两条读路径，`turns::get` 遇脏值解码失败而它宽容返回原串。→ 签名改为 `Option<(TurnStatus, Option<String>)>`，调用点改 `match` 枚举 |
+| 应修 2 | `status_strings_match_the_database` 只是把 `as_str()` 与手写字面量对拍，测不到真正的耦合（写路径 `as_str` ↔ 读路径 `sqlx::Type` 的 `rename_all`）。→ 新增 `enum_round_trips_through_sqlite_text`，两个方向都过一遍 sqlite：绑定枚举取回文本、再读回枚举 |
+| 应修 3 | `0045` 零测试覆盖。→ 新增 `normalization_migration_only_rewrites_unknown_values`：内存库塞 7+6 个合法值各一行加一行脏值，执行迁移语句后断言脏值被归一、合法值逐条不变 |
+| 建议 5 | `ACTIVE` 是活跃集合的第四份手写编码。→ 新增 `active_sql_matches_the_enum`，由 `TurnStatus::ALL` + `is_active()` 派生期望值对拍 |
+| 建议 6 | 索引测试比看起来弱（`0002` 前半段的 `UPDATE` 也含同样字面量）。→ 改为从 `CREATE UNIQUE INDEX` 处切片后再断言，并反向断言非活跃状态**不**出现在索引定义里 |
+| 建议 7 | `is_terminal` / `is_active` 用 `matches!`，新增变体不会强制分类。→ 改成穷尽 `match` + `every_status_is_either_active_or_terminal` 测试 |
+| 建议 4 | `cancel_if_requested` 的判定从 `{completed,failed,cancelled}` 放宽到 `is_terminal()`，把 `interrupted` 也纳入——这是刻意修 bug（被外部置为 interrupted 的 turn 不该继续跑循环），已在下条提交说明里写明 |
+
+未采纳：建议 8（`CHECK` 约束 / 宽松 decode 兜底）属 schema 决策，超出本批范围；读取端现存风险由 `0045` 覆盖历史数据，后续可单开 PR。
