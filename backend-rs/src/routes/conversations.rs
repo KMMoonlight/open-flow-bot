@@ -41,20 +41,9 @@ pub struct ConversationRow {
     pub archived_at: Option<String>,
 }
 
-#[derive(Debug, FromRow)]
-pub struct MessageRow {
-    pub seq: i64,
-    pub id: String,
-    pub conversation_id: String,
-    pub turn_id: Option<String>,
-    pub role: String,
-    pub content: String,
-    pub draft_content: Option<String>,
-    pub tool_calls_json: Option<String>,
-    pub tool_call_id: Option<String>,
-    pub reasoning_json: Option<String>,
-    pub created_at: String,
-}
+// 行结构体统一在 `db::models` 定义；这里再导出，保持 `routes::conversations::MessageRow`
+// 的既有引用（`routes::sync` 等）可用。
+pub use crate::db::models::MessageRow;
 
 #[derive(Deserialize)]
 pub struct CreateConversation {
@@ -531,10 +520,7 @@ pub async fn delete(
     .bind(&conversation_id)
     .execute(&mut *tx)
     .await?;
-    sqlx::query("DELETE FROM events WHERE conversation_id = ?")
-        .bind(&conversation_id)
-        .execute(&mut *tx)
-        .await?;
+    crate::db::events::delete_for_conversation(&mut *tx, &conversation_id).await?;
     sqlx::query("UPDATE jobs SET conversation_id = NULL WHERE conversation_id = ?")
         .bind(&conversation_id)
         .execute(&mut *tx)

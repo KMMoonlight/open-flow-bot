@@ -6,8 +6,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::FromRow;
 
-use crate::agent::runtime::TurnRow;
 use crate::auth::Device;
+use crate::db::events;
+use crate::db::models::TurnRow;
 use crate::db::now_iso;
 use crate::error::ApiResult;
 use crate::services::notifications;
@@ -30,13 +31,6 @@ fn default_limit() -> i64 {
 }
 
 #[derive(FromRow)]
-struct EventRow {
-    conversation_id: Option<String>,
-    turn_id: Option<String>,
-    message_seq: Option<i64>,
-}
-
-#[derive(FromRow)]
 struct ConversationRow {
     id: String,
     bot_id: String,
@@ -53,14 +47,7 @@ pub async fn sync(
 ) -> ApiResult<Json<Value>> {
     expire_pending(&state).await?;
     let limit = query.limit.clamp(1, 1000);
-    let events: Vec<EventRow> = sqlx::query_as(
-        "SELECT conversation_id, turn_id, message_seq FROM events WHERE id > ? AND user_id = ? ORDER BY id ASC LIMIT ?",
-    )
-    .bind(query.since_seq)
-    .bind(&device.user_id)
-    .bind(limit)
-    .fetch_all(&state.db)
-    .await?;
+    let events = events::cursors(&state.db, &device.user_id, query.since_seq, limit).await?;
 
     let message_seqs: Vec<i64> = events
         .iter()
@@ -182,7 +169,7 @@ pub async fn sync(
         }
     }
 
-    let approvals = sqlx::query_as::<_, crate::agent::runtime::ApprovalRow>(
+    let approvals = sqlx::query_as::<_, crate::db::models::ApprovalRow>(
         "SELECT * FROM approvals WHERE status = 'pending' AND turn_id IN (SELECT id FROM turns WHERE user_id = ?) ORDER BY created_at DESC",
     )
     .bind(&device.user_id)
@@ -192,11 +179,7 @@ pub async fn sync(
         notifications::list(&state.db, &device.user_id, true, None, 20, 0).await?;
     let unread_notifications = notifications::unread_count(&state.db, &device.user_id).await?;
     let settings = raw_user_settings(&state.db, &device.user_id).await?;
-    let max_seq: i64 =
-        sqlx::query_scalar("SELECT COALESCE(MAX(id), 0) FROM events WHERE user_id = ?")
-            .bind(&device.user_id)
-            .fetch_one(&state.db)
-            .await?;
+    let max_seq = events::max_seq(&state.db, &device.user_id).await?;
 
     Ok(Json(json!({
         "server_version": state.version,

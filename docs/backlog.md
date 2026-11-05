@@ -1,0 +1,134 @@
+# 技术债务与改进清单
+
+本文件记录架构评审结论与后续改进计划。范围是 `backend-rs/` 与 `admin/`；`backend/`、`executor/`（Python 原型）不在改造范围内。
+
+关联阅读：[架构设计](../design/two-tier-architecture.md)、[后端参考](reference.md)、[第一批改造方案](refactor-batch-1.md)。
+
+## 现状基线
+
+| 指标 | 数值 |
+| --- | --- |
+| Rust 源码 | 47,171 行 / 1,339 个函数 |
+| Rust 测试 | 13,057 行 / 351 个测试 |
+| 前端 TS/TSX | 14,265 行 / 29 个管理页 + 12 个工作区文件 |
+| 数据库迁移 | 44 个（顺序编号，无 down 迁移） |
+| HTTP handler | 149 个 |
+| `sqlx::query` 调用点 | 463 处（routes 195 / services 169 / agent 43 / CLI 17 / 其它 39） |
+| 环境变量 | 109 个（`.env.example`） |
+| 生产代码 `unwrap/expect` | 28 处 |
+| `TODO/FIXME/HACK` | 0 |
+| 超过 200 行的函数 | 19 个 |
+
+**总体判断**：架构设计 8/10（信任分层、安全策略、协议契约接近产品级），工程质量 6.5/10，长期可维护性约 6/10。主要短板集中在模块化、类型化和前端基础设施。
+
+## P0 · 结构性重构
+
+### 1. 拆 `run_loop`
+
+- **问题**：`backend-rs/src/agent/runtime.rs:566-1480`，914 行单体函数。provider 选择、预算校验、审批决策、上下文压缩、记忆注入、生命周期钩子、消息落库全部在一个函数体内，30 个以上局部变量跨段共享。
+- **动作**：拆成显式流水线，用 `TurnCtx` 承载跨段状态：
+  - `prepare_context()`：settings 合并 + provider/model/model_profile 解析 + 预算检查
+  - `build_prompt()`：history + memory + skill index + context files + 压缩决策
+  - `step()`：一次 provider 调用与流式事件
+  - `dispatch_tools()`：审批 / 执行 / 结果变换
+  - `persist()`：消息与 turn 落库、用量记账
+- **完成标准**：单函数 ≤150 行；`prepare_context` 与 `build_prompt` 可在不起完整 turn 的情况下单测。
+
+### 2. 拆 `agent/tools.rs`
+
+- **问题**：单文件 5,319 行；`impl ToolRegistry` 横跨 140-4694 行；`schemas()` 726 行纯 `json!` 字面量；工具分发表写了两份（`execute_in_context` 与 `execute_bridge_tool`），目前靠注释解释"为什么必须重复"。
+- **动作**：拆成 `tools/{fs,shell,web,media,agent,mcp,schema}.rs`；schema 改为声明式 `ToolSpec { name, description, params }`；由同一份声明生成函数 schema、`execute_code` bridge allowlist 与审批分类表。
+- **完成标准**：单文件 ≤800 行；新增工具只需加一条声明，bridge allowlist 不再手工同步。
+
+### 3. 收掉散落的 SQL
+
+- **问题**：463 处 `sqlx::query` 分散在 routes / services / agent / CLI；行结构体各自定义，`EventRow` 在 `routes/ws.rs:23` 与 `routes/sync.rs:33` 重复声明；`SELECT *` 与 schema 硬耦合。
+- **动作**：新增 `db/` 层，按领域分文件，先覆盖 turns / messages / events / settings / approvals；行结构体统一到 `db/models.rs`。
+- **完成标准**：`routes/` 下 `sqlx::query` 归零；`SELECT *` 改为显式列；schema 变更只需 grep `db/`。
+- **详见**：[第一批改造方案](refactor-batch-1.md)。
+
+## P1 · 类型化
+
+### 4. 状态改 enum
+
+- **问题**：`TurnStatus` / `ApprovalStatus` 全部是 `TEXT` + 字符串字面量比较（`turn.status == "waiting_approval"`），拼错不报错；`turns` 表的部分唯一索引 `idx_turns_one_active` 也依赖这些字面量。
+- **动作**：定义 `TurnStatus`（`queued` / `running` / `waiting_approval` / `completed` / `failed` / `cancelled` / `interrupted`）与 `ApprovalStatus`（`pending` / `allowed` / `denied` / `cancelled` / `expired`），`#[derive(sqlx::Type)]` + `#[sqlx(rename_all = "snake_case")]`，入库字符串保持不变。
+- **完成标准**：业务代码中无裸状态字符串比较；新增 `is_terminal()` / `is_active()` 之类判断集中一处。
+
+### 5. settings 改类型化 struct
+
+- **问题**：settings 是 `HashMap<String, String>`，到处 `parse_bool` / `setting_i64` / `setting_f64`；`services/settings.rs::serialize()` 手工逐键解析 20 个键；bot 层的 `Value` 与 string 两种格式并存（`runtime.rs` 中手动 stringify 后再插入）。
+- **动作**：`UserSettings` struct + `ApprovalMode` enum，`from_raw()` / `merge_bot()` / `with_turn_overrides()` / `to_json()` 四件套；缺省值集中定义。
+- **完成标准**：`run_loop` 开头 12 个 `settings.get(...)` 变成字段访问；`serialize()` 的对外 JSON 完全不变（快照对比测试）。
+
+### 6. 配置优先级收敛
+
+- **问题**：四层叠加（env → `config_overrides` → bot `settings_json` → turn override），`config_center.rs` 1,598 行、`apply_one` 285 行、`refresh_derived` 手工判断哪个键被覆盖、109 个环境变量。新增一个配置键要改三处代码。
+- **动作**：用 `FieldSpec` 承载"解析 + 应用 + 热更新"三件套，把 `apply_one` 的分支数据化；在 `docs/reference.md` 补一张"键 × 可被哪层覆盖"的矩阵。
+- **完成标准**：新增配置键 = 加一行 `FieldSpec`。
+
+### 7. 解掉 `OnceCell` 循环依赖
+
+- **问题**：`agent/tools.rs:134-158`，`ToolRegistry` 反向持有 `AgentRuntime` / `Scheduler`，且 `let _ = self.runtime.set(...)` 静默吞掉失败。
+- **动作**：工具需要的运行时能力抽 trait（`TurnControl`、`SchedulerHandle`、`SubagentRunner`），构造期注入。
+- **完成标准**：`tools/` 不 `use crate::agent::runtime::*`；静默 `set()` 消失。
+
+## P2 · 前端与运维
+
+### 8. 前端数据层
+
+- **问题**：无 react-query / SWR；31 个文件各自用 `useAsync` 手写 loading / error / reload，列表页各自实现缓存失效。
+- **动作**：引入查询库，`hooks.ts` 的 `useAsync` 退化为适配层。
+- **完成标准**：新增页面的数据获取不需要再写 `useEffect` + `AbortController`。
+
+### 9. TS 类型 codegen
+
+- **问题**：`admin/src/types.ts` 700 行手抄 Rust DTO；`openapi.json`（192KB）只有后端一致性测试，前端纯手工镜像。
+- **动作**：CI 内由 `openapi.json` 生成 `types.gen.ts`，手写类型只保留 UI 私有结构。
+- **完成标准**：后端改字段 → 前端 `tsc` 失败，而不是运行期 `undefined`。
+
+### 10. 前端质量基线
+
+- **动作**：加 eslint 与 `vitest`；优先覆盖 `useChatFeed`（断线重连、200 条窗口滚动、draft 合并）、`api.ts`（错误映射）；文案抽 i18n（当前全硬编码中文）。
+- **完成标准**：CI 有 lint job；chat feed 的关键分支有单测。
+
+### 11. 可扩展性预留
+
+- **问题**：turn = 进程内 `tokio::spawn`；SQLite 单写者 + 5 连接池；崩溃后只能 recover 成 `interrupted`，无法续跑。
+- **动作**：把"取 turn → 执行"抽成 `TurnQueue` 接口，当前实现是内存 spawn；turn 加心跳字段以支持崩溃后重新认领。
+- **完成标准**：多实例只换 `TurnQueue` 实现，`run_turn` 不改。
+
+## P3 · 清理
+
+| # | 事项 | 位置 |
+| --- | --- | --- |
+| 12 | executor token 改常量时间比较（`constant_time_eq` 已有实现，提到公共模块） | `executor/routes.rs:71`，`agent/tools.rs:4925` |
+| 13 | `trigger` 中 4 段重复的 `record_delivery(...)` 抽成 `reject()` | `routes/webhooks.rs:334`（365 行） |
+| 14 | 其余超长函数逐个拆 | `routes/settings.rs:24`(311)、`routes/openai.rs:1655`(270)、`config_center.rs:768`(285)、`runtime.rs:2641`(245)、`runtime.rs:1650`(239)、`hooks.rs:401`(184)、`hooks.rs:1003`(173)、`subagents.rs:494`(212)、`tools.rs:4938`(231)、`tools.rs:3878`(228) |
+| 15 | Python 原型（4,781 行）移出主仓或归档到独立分支 | `backend/`、`executor/`、`docker-compose.python.yml` |
+| 16 | 后端 README 单段超长（>4,000 字），拆成 `docs/features.md` | `backend-rs/README.md` |
+
+## 批次计划
+
+| 批次 | 内容 | 前置 | 状态 |
+| --- | --- | --- | --- |
+| 1 | #3 → #4 → #5 | 无 | 进行中：#3 的 PR 1.1（`db/` 骨架 + models + events）已完成，见[第一批改造方案](refactor-batch-1.md#进度记录) |
+| 2 | #1、#2 | 批 1 | 未开始：最大的两处重构，有 db 层与类型垫底才敢动 |
+| 3 | #9 → #8 → #10 | 无（可与批 2 并行） | 未开始：前端三件套，codegen 先行以防漂移 |
+| 4 | #6、#7、#11、P3 | 批 2 | 未开始：收尾与清理 |
+
+## 明确不做
+
+| 事项 | 理由 |
+| --- | --- |
+| 多实例水平扩展 / 分布式队列 | 整体假设建立在 SQLite 单写者之上，重写成本远大于收益；批 1 只做接口预留（#11） |
+| 扫描版 PDF OCR | 功能缺口，不是架构问题 |
+| 引入 ORM（sea-orm / diesel） | `db/` 层用显式 SQL + 行结构体已足够，ORM 会掩盖查询成本 |
+
+## 全局完成标准
+
+- `routes/` 下 `sqlx::query` 为 0。
+- 业务代码中无状态字符串字面量比较。
+- 超过 200 行的函数从 19 个降到 ≤5 个。
+- 测试数从 351 增长到 ≥420，CI 三 job 全绿。
+- HTTP 契约零变化：`openapi.json` 不出现非新增的 diff。

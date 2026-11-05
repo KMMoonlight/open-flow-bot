@@ -8,6 +8,18 @@ use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 
 use crate::config::Config;
 
+// 持久化层。约定：领域 SQL 只允许出现在 `db::` 的子模块里，上层通过这里的
+// 函数读写数据库，行结构体统一从 `db::models` 取。
+//
+// 两个刻意保留的例外，都是"策略"而不是领域查询：
+//   * `services::scheduler::retention`：按表名跑统一的保留期规则；
+//   * `services::users::purge_user`：删除用户时按表名跑统一的级联清单。
+// 它们都以表名驱动，不携带业务语义，收进 `db::` 反而会隐藏"哪些表被一次性
+// 清空"这个重要信息。因此也不提供 `delete_for_user` 之类的半个领域 API：按用户
+// 批量清理统一走 `purge_user` 的那份清单。
+pub mod events;
+pub mod models;
+
 pub fn now_iso() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
 }
@@ -83,11 +95,4 @@ fn default_model_for(provider: &str, config: &Config) -> String {
         "mock" => "mock-1".to_string(),
         _ => String::new(),
     }
-}
-
-pub async fn get_settings(pool: &SqlitePool) -> Result<std::collections::HashMap<String, String>> {
-    let rows: Vec<(String, String)> = sqlx::query_as("SELECT key, value FROM settings")
-        .fetch_all(pool)
-        .await?;
-    Ok(rows.into_iter().collect())
 }

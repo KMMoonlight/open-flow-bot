@@ -1,0 +1,103 @@
+//! SQLite 行结构体。
+//!
+//! 每个 `FromRow` 结构体在本模块只定义一次。查询用到的列必须与结构体字段
+//! 对齐：`SELECT *` 一律改成显式列，命名常量放在对应的 `db::<domain>` 模块里。
+//!
+//! 需要更窄的投影时不要复用宽结构体（`FromRow` 会因缺列而报错），新增一个
+//! `*Slice` / `*Cursor` 结构体，并在注释里写清楚它服务于哪个查询。纯内部投影
+//! 用 `pub(crate)`，不扩大 crate 的公开 API。
+//!
+//! 约定「`SELECT *` 改成显式列」是目标而非现状：turns / messages / events 三个
+//! 域在 PR 1.2 落地，其余域仍保留 `SELECT *`。
+
+use sqlx::FromRow;
+
+/// 一次 turn 的完整行。
+///
+/// 列清单由 `db::turns::COLUMNS` 维护（PR 1.2 引入）：`turns` 表被 0005 /
+/// 0006 / 0020 / 0033 / 0036 五个迁移改过，加列时必须同步那个常量。
+#[derive(Clone, Debug, FromRow)]
+pub struct TurnRow {
+    pub id: String,
+    pub conversation_id: String,
+    pub user_id: String,
+    pub bot_id: String,
+    pub status: String,
+    pub client_msg_id: Option<String>,
+    pub origin: String,
+    pub pending_calls_json: Option<String>,
+    pub cancel_requested: i64,
+    pub error: Option<String>,
+    /// Workspace-relative directory for turns running in an isolated
+    /// subagent worktree.
+    pub workspace_subdir: Option<String>,
+    /// Extra system instructions supplied by the OpenAI-compatible API.
+    pub system_prompt: Option<String>,
+    /// Per-turn model/provider overrides supplied by the API.
+    pub model_override: Option<String>,
+    pub provider_override: Option<String>,
+    pub created_at: String,
+    pub started_at: Option<String>,
+    pub finished_at: Option<String>,
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    pub total_tokens: i64,
+    pub cost_usd: f64,
+}
+
+/// 一条待审批记录。
+#[derive(Clone, Debug, FromRow)]
+pub struct ApprovalRow {
+    pub id: String,
+    pub turn_id: String,
+    pub tool_call_id: String,
+    pub tool_name: String,
+    pub action_json: String,
+    pub reason: Option<String>,
+    pub status: String,
+    pub decision: Option<String>,
+    pub answer: Option<String>,
+    pub expires_at: String,
+    pub created_at: String,
+    pub decided_at: Option<String>,
+}
+
+/// `messages` 全列。列表、详情、同步等对外的消息读取都用它。
+#[derive(Debug, FromRow)]
+pub struct MessageRow {
+    pub seq: i64,
+    pub id: String,
+    pub conversation_id: String,
+    pub turn_id: Option<String>,
+    pub role: String,
+    pub content: String,
+    pub draft_content: Option<String>,
+    pub tool_calls_json: Option<String>,
+    pub tool_call_id: Option<String>,
+    pub reasoning_json: Option<String>,
+    pub created_at: String,
+}
+
+/// `messages` 的窄列投影，只给 agent 历史回放用。
+///
+/// 历史回放不关心 `id` / `draft_content` / `created_at`，用宽结构体会多读
+/// 大字段并让 `FromRow` 因缺列失败。
+#[derive(Clone, Debug, FromRow)]
+pub(crate) struct MessageSlice {
+    pub seq: i64,
+    pub role: String,
+    pub content: String,
+    pub tool_calls_json: Option<String>,
+    pub tool_call_id: Option<String>,
+    pub reasoning_json: Option<String>,
+}
+
+/// `events` 的窄列投影，只给增量同步算游标用。
+///
+/// 同步接口不需要 `payload_json`（可能有几十 KB），因此不复用完整事件结构。
+#[derive(Clone, Debug, FromRow)]
+pub(crate) struct EventCursor {
+    pub conversation_id: Option<String>,
+    pub turn_id: Option<String>,
+    pub message_seq: Option<i64>,
+}

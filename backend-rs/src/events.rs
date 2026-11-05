@@ -94,6 +94,10 @@ impl Default for EventBus {
     }
 }
 
+/// 写入一条事件。
+///
+/// SQL 在 [`crate::db::events`]；这里只把调用方的参数整理成 `NewEvent`，签名保持
+/// 不变，让 `routes/*` 的既有调用点无需改动。
 pub async fn record_event(
     db: &SqlitePool,
     event: &str,
@@ -102,40 +106,23 @@ pub async fn record_event(
     message_seq: Option<i64>,
     payload: Value,
 ) -> anyhow::Result<Event> {
-    let ts = crate::db::now_iso();
     let payload_json = serde_json::to_string(&payload)?;
-    let (user_id, bot_id) = if let Some(conversation_id) = conversation_id {
-        sqlx::query_as::<_, (String, String)>(
-            "SELECT user_id, bot_id FROM conversations WHERE id = ?",
-        )
-        .bind(conversation_id)
-        .fetch_optional(db)
-        .await?
-        .unwrap_or_else(|| ("default".into(), "default".into()))
-    } else if let Some(turn_id) = turn_id {
-        sqlx::query_as::<_, (String, String)>("SELECT user_id, bot_id FROM turns WHERE id = ?")
-            .bind(turn_id)
-            .fetch_optional(db)
-            .await?
-            .unwrap_or_else(|| ("default".into(), "default".into()))
-    } else {
-        ("default".into(), "default".into())
-    };
-    let result = sqlx::query(
-        "INSERT INTO events(user_id, bot_id, type, conversation_id, turn_id, message_seq, payload_json, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
+    let (user_id, bot_id) = crate::db::events::owner_for(db, conversation_id, turn_id).await?;
+    let (seq, ts) = crate::db::events::insert(
+        db,
+        crate::db::events::NewEvent {
+            user_id: &user_id,
+            bot_id: &bot_id,
+            kind: event,
+            conversation_id,
+            turn_id,
+            message_seq,
+            payload_json: &payload_json,
+        },
     )
-    .bind(&user_id)
-    .bind(&bot_id)
-    .bind(event)
-    .bind(conversation_id)
-    .bind(turn_id)
-    .bind(message_seq)
-    .bind(payload_json)
-    .bind(&ts)
-    .execute(db)
     .await?;
     Ok(Event {
-        seq: result.last_insert_rowid(),
+        seq,
         user_id,
         bot_id,
         event: event.to_string(),

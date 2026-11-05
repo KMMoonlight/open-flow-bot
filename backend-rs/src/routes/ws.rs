@@ -3,12 +3,16 @@ use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::response::IntoResponse;
 use serde::Deserialize;
 use serde_json::Value;
-use sqlx::FromRow;
 use tokio::time::{Duration, interval};
 
 use crate::auth::authenticate_token;
+use crate::db::events;
 use crate::events::WsFrame;
 use crate::state::AppState;
+
+/// 握手重放的上限。判定 `replay_truncated` 和实际拉取共用这个值：只改一处会
+/// 让客户端误判"还有更多"或"已完整"。
+const REPLAY_LIMIT: i64 = 200;
 
 #[derive(Deserialize)]
 struct ClientHello {
@@ -17,19 +21,6 @@ struct ClientHello {
     token: String,
     #[serde(default)]
     since_seq: i64,
-}
-
-#[derive(FromRow)]
-struct EventRow {
-    id: i64,
-    user_id: String,
-    bot_id: String,
-    r#type: String,
-    conversation_id: Option<String>,
-    turn_id: Option<String>,
-    message_seq: Option<i64>,
-    payload_json: String,
-    created_at: String,
 }
 
 pub async fn stream(ws: WebSocketUpgrade, State(state): State<AppState>) -> impl IntoResponse {
@@ -55,50 +46,31 @@ async fn handle_socket(mut socket: WebSocket, state: AppState) {
         }
     };
 
-    let max_seq: i64 =
-        sqlx::query_scalar("SELECT COALESCE(MAX(id), 0) FROM events WHERE user_id = ?")
-            .bind(&device.user_id)
-            .fetch_one(&state.db)
-            .await
-            .unwrap_or(0);
-    let replay_count: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM events WHERE id > ? AND user_id = ?")
-            .bind(hello.since_seq.max(0))
-            .bind(&device.user_id)
-            .fetch_one(&state.db)
-            .await
-            .unwrap_or(0);
+    // 读不到水位时按 0 处理：连接继续，客户端会通过 REST 补齐历史。
+    let since_seq = hello.since_seq.max(0);
+    let max_seq = events::max_seq(&state.db, &device.user_id)
+        .await
+        .unwrap_or(0);
+    let replay_count = events::count_after(&state.db, &device.user_id, since_seq)
+        .await
+        .unwrap_or(0);
     let hello_frame = WsFrame::Hello {
         device_id: device.id.clone(),
         server_seq: max_seq,
-        replay_truncated: replay_count > 200,
+        replay_truncated: replay_count > REPLAY_LIMIT,
     };
     if send_frame(&mut socket, &hello_frame).await.is_err() {
         return;
     }
 
-    let replay: Vec<EventRow> = sqlx::query_as(
-        "SELECT id, user_id, bot_id, type, conversation_id, turn_id, message_seq, payload_json, created_at FROM events WHERE id > ? AND user_id = ? ORDER BY id ASC LIMIT 200",
-    )
-    .bind(hello.since_seq.max(0))
-    .bind(&device.user_id)
-    .fetch_all(&state.db)
-    .await
-    .unwrap_or_default();
-    for row in replay {
-        let payload: Value = serde_json::from_str(&row.payload_json).unwrap_or(Value::Null);
-        let frame = WsFrame::Event {
-            seq: row.id,
-            user_id: row.user_id,
-            bot_id: row.bot_id,
-            event: row.r#type,
-            conversation_id: row.conversation_id,
-            turn_id: row.turn_id,
-            message_seq: row.message_seq,
-            payload,
-            ts: row.created_at,
-        };
-        if send_frame(&mut socket, &frame).await.is_err() {
+    let replay = events::replay(&state.db, &device.user_id, since_seq, REPLAY_LIMIT)
+        .await
+        .unwrap_or_default();
+    for event in replay {
+        if send_frame(&mut socket, &WsFrame::from(event))
+            .await
+            .is_err()
+        {
             return;
         }
     }

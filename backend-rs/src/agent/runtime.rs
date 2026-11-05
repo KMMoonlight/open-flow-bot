@@ -10,11 +10,15 @@ use futures_util::StreamExt;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use sqlx::{FromRow, SqlitePool};
+use sqlx::SqlitePool;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use crate::config::Config;
+// 行结构体在 `db::models`；这里保留再导出，避免改动 5 处 `crate::agent::runtime::TurnRow`
+// 引用（清理放在 PR 1.5）。
+use crate::db::models::MessageSlice;
+pub use crate::db::models::{ApprovalRow, TurnRow};
 use crate::db::now_iso;
 use crate::events::{EventBus, WsFrame, record_event};
 use crate::services::audit;
@@ -51,35 +55,6 @@ fn turn_scope(turn: &TurnRow) -> String {
         Some(subdir) => format!("{}/{}", turn.user_id, subdir),
         None => turn.user_id.clone(),
     }
-}
-
-#[derive(Clone, Debug, FromRow)]
-pub struct TurnRow {
-    pub id: String,
-    pub conversation_id: String,
-    pub user_id: String,
-    pub bot_id: String,
-    pub status: String,
-    pub client_msg_id: Option<String>,
-    pub origin: String,
-    pub pending_calls_json: Option<String>,
-    pub cancel_requested: i64,
-    pub error: Option<String>,
-    /// Workspace-relative directory for turns running in an isolated
-    /// subagent worktree.
-    pub workspace_subdir: Option<String>,
-    /// Extra system instructions supplied by the OpenAI-compatible API.
-    pub system_prompt: Option<String>,
-    /// Per-turn model/provider overrides supplied by the API.
-    pub model_override: Option<String>,
-    pub provider_override: Option<String>,
-    pub created_at: String,
-    pub started_at: Option<String>,
-    pub finished_at: Option<String>,
-    pub input_tokens: i64,
-    pub output_tokens: i64,
-    pub total_tokens: i64,
-    pub cost_usd: f64,
 }
 
 /// The calls and per-call decisions persisted while a turn waits for
@@ -157,32 +132,6 @@ struct ToolExecution {
     result: String,
     duration_ms: i64,
     is_error: bool,
-}
-
-#[derive(Clone, Debug, FromRow)]
-pub struct ApprovalRow {
-    pub id: String,
-    pub turn_id: String,
-    pub tool_call_id: String,
-    pub tool_name: String,
-    pub action_json: String,
-    pub reason: Option<String>,
-    pub status: String,
-    pub decision: Option<String>,
-    pub answer: Option<String>,
-    pub expires_at: String,
-    pub created_at: String,
-    pub decided_at: Option<String>,
-}
-
-#[derive(Clone, Debug, FromRow)]
-struct MessageRow {
-    seq: i64,
-    role: String,
-    content: String,
-    tool_calls_json: Option<String>,
-    tool_call_id: Option<String>,
-    reasoning_json: Option<String>,
 }
 
 /// Mark turns that cannot survive a process restart as interrupted and cancel
@@ -2651,7 +2600,7 @@ impl AgentRuntime {
         let conversation_id = turn.conversation_id.as_str();
         let summary = compression::get_summary(&self.db, conversation_id).await?;
         let through_seq = summary.as_ref().map(|row| row.through_seq).unwrap_or(0);
-        let mut rows: Vec<MessageRow> = sqlx::query_as(
+        let mut rows: Vec<MessageSlice> = sqlx::query_as(
             "SELECT seq, role, content, tool_calls_json, tool_call_id, reasoning_json FROM messages WHERE conversation_id = ? AND seq > ? AND draft_content IS NULL ORDER BY seq DESC LIMIT 120",
         )
         .bind(conversation_id)

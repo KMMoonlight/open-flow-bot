@@ -1,0 +1,389 @@
+# 第一批改造方案：db 层 + 状态 enum + 类型化 settings
+
+对应 [技术债务与改进清单](backlog.md) 中的 #3、#4、#5。目标是在**不改 schema、不改 HTTP 契约、不引入 ORM** 的前提下，把持久化与配置从"到处散落"收敛到两处，为后续拆 `run_loop` 和 `tools.rs` 铺底。
+
+## 约束
+
+| 约束 | 说明 |
+| --- | --- |
+| 不改 schema | 本批不新增迁移，只新增一个可选的数据规范化迁移（见 1.3 风险） |
+| 不改 HTTP 契约 | 所有响应 JSON 逐字段不变；`tests/features.rs::openapi_is_consistent_for_the_docs_page` 必须继续通过 |
+| 不引入 ORM | `db/` 层用显式 SQL + `FromRow` 结构体 |
+| 不引入新依赖 | 只用现有 `sqlx` / `serde` |
+| 351 个测试保持全绿 | 每个 PR 独立可合，任一 PR 合入后 `cargo test --all-targets` 必须全绿 |
+
+## 目标结构
+
+```text
+src/
+  db/
+    mod.rs          connect / now_iso / 迁移 / re-export
+    models.rs       TurnRow / MessageRow / EventRow / ApprovalRow（唯一定义处）
+    status.rs       TurnStatus / ApprovalStatus / ApprovalMode
+    turns.rs        turns 表全部 SQL
+    messages.rs     messages 表全部 SQL
+    events.rs       events 表全部 SQL
+    settings.rs     settings / user_settings 原始行读写
+    approvals.rs    approvals 表全部 SQL（PR2 之后做）
+  services/
+    settings.rs     保留为类型化门面：UserSettings::load() / save()
+  agent/
+    runtime.rs      只留编排逻辑，不再出现 turns / messages 的 SQL
+```
+
+`db.rs` 改为 `db/mod.rs`（`git mv`，保留 `crate::db::now_iso` 等现有路径以缩小 diff）。所有子模块函数保持**纯函数 + 显式入参**，不持有连接池，不引入 `Repository` trait。
+
+## PR 拆分
+
+| PR | 内容 | 影响文件 | 预计规模 |
+| --- | --- | --- | --- |
+| 1.1 | `db/` 骨架 + `models.rs` + `events.rs` 搬迁 | 新增 4 个文件，改 ~8 处调用点 | ~600 行 |
+| 1.2 | `turns.rs` + `messages.rs` 搬迁 | 新增 2 个文件，改 `runtime.rs` / `routes/turns.rs` / `routes/conversations.rs` | ~900 行 |
+| 1.3 | `status.rs` 状态 enum | 新增 1 个文件，改 `models.rs` + 约 20 个文件的状态比较 | ~400 行 |
+| 1.4 | `UserSettings` + `ApprovalMode` | 新增 `settings/types.rs`，改 `runtime.rs` 开头、`services/settings.rs` | ~500 行 |
+| 1.5 | 清理：删旧 helper、更新 README、补文档 | — | ~150 行 |
+
+### PR 1.1：`db/` 骨架与 events 搬迁
+
+**步骤**
+
+1. `git mv src/db.rs src/db/mod.rs`，在其末尾加：
+
+   ```rust
+   pub mod events;
+   pub mod messages;
+   pub mod models;
+   pub mod settings;
+   pub mod status;
+   pub mod turns;
+   ```
+
+2. 新建 `db/models.rs`，把现有行结构体迁移进来（`git mv` 后 `grep` 确认无第二处定义）：
+   - `TurnRow`：从 `agent/runtime.rs:57` 迁入，字段一个不改。
+   - `MessageRow`：从 `agent/runtime.rs:179` 迁入。
+   - `ApprovalRow`：从 `agent/runtime.rs:163` 迁入。
+   - `EventRow`：合并 `routes/ws.rs:23` 与 `routes/sync.rs:33` 两处重复定义（字段一致，取并集）。
+
+   导出处补 `pub use models::{...}`，让 `crate::agent::runtime::TurnRow` 继续可用一个版本周期，避免一次性改爆：
+
+   ```rust
+   // agent/runtime.rs
+   pub use crate::db::models::{ApprovalRow, MessageRow, TurnRow};
+   ```
+
+3. 新建 `db/events.rs`，把散落的 events SQL 收进来：
+
+   ```rust
+   pub struct NewEvent<'a> {
+       pub user_id: &'a str,
+       pub bot_id: &'a str,
+       pub kind: &'a str,
+       pub conversation_id: Option<&'a str>,
+       pub turn_id: Option<&'a str>,
+       pub message_seq: Option<i64>,
+       pub payload: &'a serde_json::Value,
+   }
+
+   pub async fn record(db: &SqlitePool, new: NewEvent<'_>) -> Result<Event, sqlx::Error>;
+   pub async fn max_seq(db: &SqlitePool, user_id: &str) -> Result<i64, sqlx::Error>;
+   pub async fn page(db: &SqlitePool, user_id: &str, since_seq: i64, limit: i64)
+       -> Result<Vec<Event>, sqlx::Error>;
+   pub async fn prune(db: &SqlitePool, keep_after: &str) -> Result<u64, sqlx::Error>;
+   ```
+
+   `events.rs` 顶层现有的 `record_event` 保留为薄封装，转发到 `db::events::record`，这样 `routes/*` 的 30 多个调用点零改动。
+
+4. 验收：
+
+   ```bash
+   grep -rn "FROM events\|INTO events" src/routes src/services src/agent
+   # 只允许 2 处"策略驱动"命中：services/users.rs（删用户级联清单）
+   # 与 services/scheduler.rs（按表名跑保留期规则），见 db/mod.rs 顶部约定。
+   grep -rn "struct EventRow" src   # 0 命中：ws.rs 与 sync.rs 的重复定义已消除
+   cargo test --all-targets
+   ```
+
+### PR 1.2：turns / messages 搬迁
+
+**`db/turns.rs` 的 API**
+
+```rust
+pub(crate) const COLUMNS: &str = "id, conversation_id, user_id, bot_id, status, client_msg_id, origin, \
+    pending_calls_json, cancel_requested, error, workspace_subdir, system_prompt, model_override, \
+    provider_override, created_at, started_at, finished_at, input_tokens, output_tokens, total_tokens, cost_usd";
+
+pub async fn get(db: &SqlitePool, id: &str) -> Result<Option<TurnRow>, sqlx::Error>;
+pub async fn active_id(db: &SqlitePool, conversation_id: &str) -> Result<Option<String>, sqlx::Error>;
+pub async fn count_active_for_user(db: &SqlitePool, user_id: &str) -> Result<i64, sqlx::Error>;
+
+pub struct NewTurn<'a> { /* conversation_id, user_id, bot_id, origin, client_msg_id, ... */ }
+pub async fn insert_queued(db: &SqlitePool, turn: NewTurn<'_>) -> Result<TurnRow, sqlx::Error>;
+
+pub async fn mark_running(db: &SqlitePool, id: &str, now: &str) -> Result<(), sqlx::Error>;
+pub async fn suspend(db: &SqlitePool, id: &str, pending_json: &str) -> Result<(), sqlx::Error>;
+pub async fn resume(db: &SqlitePool, id: &str, now: &str) -> Result<(), sqlx::Error>;
+pub async fn finish(db: &SqlitePool, id: &str, status: TurnStatus, error: Option<&str>, now: &str)
+    -> Result<(), sqlx::Error>;
+pub async fn request_cancel(db: &SqlitePool, id: &str, now: &str) -> Result<(), sqlx::Error>;
+pub async fn add_usage(db: &SqlitePool, id: &str, input: i64, output: i64, cost: f64)
+    -> Result<(), sqlx::Error>;
+pub async fn recover_interrupted(db: &SqlitePool, now: &str) -> Result<u64, sqlx::Error>;
+pub async fn latest_for_conversation(db: &SqlitePool, conversation_id: &str)
+    -> Result<Option<TurnRow>, sqlx::Error>;
+```
+
+`recover_interrupted` 的搬迁要格外小心，它现在是一条复合 UPDATE（`agent/runtime.rs:191-223`），同时改 `turns`、`approvals`、`subagent_runs` 三张表。搬迁时**保留为一个 async 函数、按原顺序执行、不开显式事务**——现有行为是"尽力恢复"，包进事务反而会在中途失败时整体回滚，改变线上语义。函数内加注释说明这一点。
+
+**`db/messages.rs` 的 API**
+
+```rust
+pub async fn insert(db: &SqlitePool, new: NewMessage<'_>) -> Result<i64 /* seq */, sqlx::Error>;
+pub async fn begin_draft(db: &SqlitePool, ...) -> Result<i64, sqlx::Error>;
+pub async fn update_draft(db: &SqlitePool, seq: i64, text: &str) -> Result<(), sqlx::Error>;
+pub async fn finish_draft(db: &SqlitePool, seq: i64, content: &str, reasoning: Option<&str>)
+    -> Result<(), sqlx::Error>;
+pub async fn drop_message(db: &SqlitePool, seq: i64) -> Result<(), sqlx::Error>;
+pub async fn page(db: &SqlitePool, conversation_id: &str, before_seq: i64, limit: i64)
+    -> Result<Vec<MessageRow>, sqlx::Error>;
+```
+
+**关键点：`SELECT *` 改显式列。** `turns` 表被 5 个迁移改过（`0005` 用量、`0006` user/bot、`0020` origin、`0033` workspace_subdir、`0036` 三个 override 列），`messages` 被 `0027` 改过。改成 `SELECT {COLUMNS}` 后，**必须**补一个测试断言 `TurnRow` 的字段数、`COLUMNS` 的列数、`PRAGMA table_info(turns)` 的行数三者相等：
+
+```rust
+#[tokio::test]
+async fn turn_columns_match_schema() {
+    // PRAGMA table_info(turns) 的列名集合 == COLUMNS 拆分后的集合
+}
+```
+
+这条测试是防止以后加迁移时 `COLUMNS` 忘记同步的唯一保险。
+
+**验收**
+
+```bash
+grep -rn "FROM turns\|INTO turns\|UPDATE turns" src/routes src/services src/agent   # → 0
+grep -rn "sqlx::query" src/routes | wc -l                                          # 195 → ≤120
+```
+
+### PR 1.3：状态 enum
+
+新建 `db/status.rs`：
+
+```rust
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, sqlx::Type)]
+#[sqlx(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case")]
+pub enum TurnStatus {
+    Queued,
+    Running,
+    WaitingApproval,
+    Completed,
+    Failed,
+    Cancelled,
+    Interrupted,
+}
+
+impl TurnStatus {
+    pub const ACTIVE: [Self; 3] = [Self::Queued, Self::Running, Self::WaitingApproval];
+    pub fn is_terminal(self) -> bool {
+        matches!(self, Self::Completed | Self::Failed | Self::Cancelled | Self::Interrupted)
+    }
+    pub fn as_str(self) -> &'static str { /* 与 rename_all 一致 */ }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, sqlx::Type)]
+#[sqlx(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalStatus { Pending, Allowed, Denied, Cancelled, Expired }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalMode { Dangerous, Strict, Smart }
+```
+
+**改动方式**：`TurnRow.status` / `ApprovalRow.status` 由 `String` 改为 enum，然后让编译器驱动——把 `status: String` 一改，所有比较点会编译失败，逐个替换为枚举比较或 `is_terminal()` 判断。这是本批唯一"靠编译错误导航"的步骤，预计 20 个文件、55 处。
+
+**两个必须注意的点：**
+
+1. **SQL 里的状态字面量不能删干净**。SQLite 看不到 Rust 类型，`WHERE status IN ('queued','running')` 仍要写字符串。策略：这些字面量只允许出现在 `db/` 下，并用常量拼接，避免手打错：
+
+   ```rust
+   // db/turns.rs
+   const ACTIVE_SQL: &str = "('queued','running','waiting_approval')";
+   pub async fn finish_if_active(...) {
+       sqlx::query(&format!("UPDATE turns SET status = ? WHERE id = ? AND status IN {ACTIVE_SQL}"))
+   }
+   ```
+
+   拼接的是编译期常量，不存在注入面；`cargo clippy` 若警告 `format!` 用于 SQL，加 `#[allow]` 并在注释里说明来源。
+
+2. **`idx_turns_one_active` 部分唯一索引依赖这些字符串**（`0002_single_active_turn.sql`）。因此 `rename_all = "snake_case"` 产生的值必须与现有字面量**逐字一致**，任何改名都要跟着写迁移。建议加一个测试：
+
+   ```rust
+   #[test]
+   fn status_strings_match_index_definition() {
+       assert_eq!(TurnStatus::WaitingApproval.as_str(), "waiting_approval");
+       // 并断言 include_str!("../../migrations/0002_single_active_turn.sql") 含这三个值
+   }
+   ```
+
+**兼容性风险**：`sqlx::Type` 解码遇到未知字符串会报错，从而让整个 turn 读取失败。若存在手工改库或 Python 原型遗留的数据，先跑一次规范化迁移：
+
+```sql
+-- migrations/0045_normalize_turn_status.sql（可选）
+UPDATE turns SET status = 'interrupted'
+WHERE status NOT IN ('queued','running','waiting_approval','completed','failed','cancelled','interrupted');
+```
+
+上线前用 `SELECT status, COUNT(*) FROM turns GROUP BY status` 核对过实际取值再决定是否加这条迁移。
+
+**验收**
+
+```bash
+grep -rn '"waiting_approval"\|"queued"\|"interrupted"' src --include=*.rs | grep -v "^src/db/"   # → 0
+```
+
+### PR 1.4：类型化 settings
+
+新建 `src/settings/types.rs`（或 `services/settings/types.rs`，与现有 `services/settings.rs` 同域）：
+
+```rust
+pub struct UserSettings {
+    pub model_provider: String,
+    pub model: String,
+    pub approval_mode: ApprovalMode,
+    pub approval_enabled: bool,
+    pub auto_memory: bool,
+    pub max_steps: u32,
+    pub max_context_tokens: i64,
+    pub max_turn_tokens: i64,
+    pub daily_token_budget: i64,
+    pub input_cost_per_million: f64,
+    pub output_cost_per_million: f64,
+    pub system_prompt: String,
+    pub always_allow_commands: Vec<String>,
+    pub deny_commands: Vec<String>,
+    pub scheduler_paused: bool,
+    pub notifications: NotificationPrefs,
+}
+
+impl UserSettings {
+    /// 唯一缺省值来源。缺省值语义与当前 `services/settings.rs::serialize()` 逐项对齐。
+    pub fn from_raw(raw: &HashMap<String, String>) -> Self;
+
+    /// bot 层 settings_json 覆盖；字符串与 JSON 标量两种历史格式都要接受
+    /// （对应 runtime.rs 现在手写的 stringify 分支）。
+    pub fn merge_bot(&mut self, bot_settings: &serde_json::Map<String, Value>);
+
+    /// OpenAI 兼容入口与重试用到的逐轮覆盖。
+    pub fn with_turn_overrides(mut self, provider: Option<&str>, model: Option<&str>) -> Self;
+
+    /// 取代 `services/settings.rs::serialize()`，输出必须逐字段一致。
+    pub fn to_json(&self) -> Value;
+
+    pub async fn load(db: &SqlitePool, user_id: &str) -> Result<Self, sqlx::Error>;
+}
+```
+
+**验证方式是快照对比，不是人工核对。** 在删除旧 `serialize()` 之前，先写一个临时测试跑 20 组样本（空 map、只设 `max_steps`、`deny_commands` 为 JSON 数组、`approval_enabled` 为 `"1"`/`"yes"`/`"on"`、`notifications` 全字段……），断言 `UserSettings::from_raw(&raw).to_json() == 旧_serialize(&raw)`。全绿后再删旧实现，把该测试改为对内建快照的断言长期保留。
+
+**`ApprovalMode` 的收益**：`policy.rs` 里 `mode == "strict"`、`mode == "smart"`、`mode == "dangerous"` 的比较改为 enum match，顺手让 `requires_approval` 的分支穷尽性由编译器保证（现在是 `if/else` 链，新增模式不会报错）。
+
+**`run_loop` 开头的变化**（预期效果，`runtime.rs:566-680` 约 115 行 → 约 25 行）：
+
+```rust
+async fn run_loop(&self, turn: TurnRow) -> Result<()> {
+    let mut settings = UserSettings::load(&self.db, &turn.user_id).await?;
+    if let Some(bot) = users::get_bot(&self.db, &turn.bot_id).await? {
+        settings.merge_bot(&bot.settings_map()?);
+        settings.apply_bot_model(&bot);
+    }
+    settings = settings.with_turn_overrides(
+        turn.provider_override.as_deref(),
+        turn.model_override.as_deref(),
+    );
+    let route = self.prepare_route(&turn, &settings).await?;   // provider / model / profile / 预算
+    ...
+}
+```
+
+`prepare_route` 是下一批（拆 `run_loop`）的第一个落点，本批只把它抽出来，不改内部逻辑。
+
+### PR 1.5：清理
+
+- 删除 `runtime.rs` 的 `setting_i64` / `setting_f64` / `parse_bool`（`3591-3611`）。
+- 删除 `services/settings.rs::serialize()` 的逐键解析体，改为 `UserSettings::load()?.to_json()`。
+- `db/mod.rs` 里重复的 `get_settings` 与 `services/settings.rs::raw_settings` 合并为一处（`db/settings.rs`）。
+- 后端 README 增加一节"代码结构"，指向 `db/` 与 `settings/`。
+
+## 顺序与并行
+
+```text
+1.1 ──► 1.2 ──► 1.3 ──► 1.4 ──► 1.5
+        │               │
+        └── 1.3 只依赖 models.rs，可与 1.2 的后半段并行（不同文件）
+```
+
+不建议 1.2 与 1.3 同时改 `models.rs`——那是最容易冲突的文件，串行合入，冲突面最小。
+
+## 风险与回滚
+
+| 风险 | 影响 | 缓解 |
+| --- | --- | --- |
+| `SELECT *` 改显式列时漏列 | 新迁移加列后读取失败 | `turn_columns_match_schema` 测试（PR 1.2 必带） |
+| enum 解码遇到未知状态值 | 整个 turn 读不出来 | 上线前 `GROUP BY status` 核对；必要时加 `0045` 规范化迁移 |
+| `format!` 拼 SQL | 注入面 / clippy 警告 | 只拼编译期常量；`db/` 外禁止出现 SQL |
+| `recover_interrupted` 被误加事务 | 恢复语义变化 | 搬迁时保留原顺序，注释写明"有意不开事务" |
+| 状态枚举与部分唯一索引不一致 | 插 turn 时唯一约束失效 | `status_strings_match_index_definition` 测试 |
+| `to_json()` 输出漂移 | 前端设置页显示异常 | 20 组样本快照对比测试，先测后删 |
+
+回滚策略：每个 PR 独立，均可 `git revert` 单个 commit。1.2 与 1.3 之间保留 `pub use` 兼容导出，允许两个版本周期内新旧路径并存。
+
+## 第一批完成标准
+
+- [ ] `routes/` 下 `sqlx::query` 从 195 降到 ≤120（turns / messages / events / settings / approvals 五个域清空）
+- [ ] `src/agent/runtime.rs` 从 4,033 行降到 ≤3,600 行
+- [ ] `struct EventRow` 全仓 1 处定义
+- [ ] 业务代码中状态字符串字面量比较为 0
+- [ ] `services/settings.rs::serialize()` 的逐键解析体删除，输出快照不变
+- [ ] 新增测试 ≥25 个（列对齐、状态穷尽、settings 快照、事件分页）
+- [ ] `cargo fmt --check`、`cargo test --all-targets`、前端 `npm run build` 全绿
+- [ ] `openapi.json` 无非预期 diff
+
+## 进度记录
+
+### PR 1.1 — 已完成
+
+`db/` 骨架、`models.rs`、`events.rs` 落地，无行为变化。
+
+| 项目 | 结果 |
+| --- | --- |
+| `src/db/mod.rs` | 由 `db.rs` 迁入，新增 `events` / `models` 子模块与模块约定注释 |
+| `src/db/models.rs` | `TurnRow` / `ApprovalRow` / `MessageRow` / `MessageSlice` / `EventCursor`，全仓唯一定义处（99 行） |
+| `src/db/events.rs` | `insert` / `owner_for` / `max_seq` / `count_after` / `replay` / `cursors` / `delete_for_conversation` + 5 个单测 |
+| `routes/ws.rs` | 本地 `EventRow` 删除，重放改走 `db::events::replay` + `WsFrame::from(event)`；`-46` 行 |
+| `routes/sync.rs` | 本地 `EventRow` 删除，改走 `db::events::cursors` / `max_seq` |
+| `agent/runtime.rs` | 三个行结构体移出，改由 `db::models` 提供；`4,033 → 3,981` 行 |
+| `routes/conversations.rs` | `MessageRow` 改为再导出；删会话时复用 `db::events::delete_for_conversation(&mut *tx, …)` 事务 |
+| 事件 SQL 去重 | `struct EventRow` 定义从 2 处降到 0 处（两个窄投影结构体取代了宽结构体裁剪） |
+
+测试：22 个测试目标中 353 通过、1 失败（失败项为预先存在的环境问题，见下；测试框架在失败后停止，`tests/ws.rs` 的 2 个用例单独跑同样通过，合计 355 通过）。基线为 348 通过 + 同一项失败，本批净增 7 个测试。`cargo fmt --check` 通过；`cargo clippy --all-targets` 的 32 条 warning 全部位于本次未触碰的文件；`cargo doc` 零 warning。
+
+复核（对抗式）提出 4 项应修、7 项建议，全部处理：
+
+| 类别 | 内容 |
+| --- | --- |
+| 应修 | 重放改按列位置构造 `Event` 后缺少逐字段断言 → 补 `event` / `ts` / `user_id` / `bot_id` / `conversation_id` / `message_seq` 全字段断言，并加"坏 payload 降级 `null`"用例；`owner_for` 的 `turn_id` 分支零覆盖 → 补用例，并用归属不同的 turn 锁住"conversation 优先且不回落 turn"的语义；`limit` 只有注释没有断言 → 补 `limit=1` 断言；重放上限 `200` 是双字面量 → 提为 `REPLAY_LIMIT` 常量，并新增 `tests/ws.rs` 集成用例（201 条事件 → `replay_truncated=true` 且恰好重放 200 条） |
+| 建议 | `sqlx::Error::Encode` 承载 serde 失败语义错位 → 序列化上提到 `events::record_event`，db 层只收 `payload_json: &str`，错误类型回到单一 `sqlx::Error`；列清单注释与实际使用不符 → 只描述 `replay`；`runtime.rs` 的兼容再导出落在文件中部 → 上移到导入区并注明用途；`MessageSlice` / `EventCursor` 是内部投影却公开 → 改 `pub(crate)` 并补 `Clone`；`db::get_settings` 是 `HEAD` 上就已死的重复实现 → 删除；模块注释把"`SELECT *` 改显式列"写成现状 → 标注为 PR 1.2 落地 |
+
+设计上的两个决定：
+
+- **不合并 `EventRow` 而是拆成两个投影**。`ws` 需要完整事件（含 `payload`），`sync` 只算游标。合并成一个宽结构体会让 sync 多读几十 KB 的 `payload_json`，并因缺列而 `FromRow` 失败；因此改为 `replay()` 直接返回领域对象 `Event`，`cursors()` 返回 `EventCursor`。
+- **`delete_for_conversation` 泛型到 `Executor`**。删会话必须复用调用方事务，泛型参数让同一个函数既能接 `&SqlitePool` 也能接 `&mut *tx`。
+
+### 环境备注
+
+| 事项 | 说明 |
+| --- | --- |
+| 本地工具链 | 仓库要求 `edition = 2024` / `rust-version = 1.85`，本机默认 `cargo 1.75.0` 无法解析该 manifest。本次改用 `cargo +1.90.0`（`rustup toolchain install 1.90.0`）验证。CI 用 `dtolnay/rust-toolchain@stable`，不受影响。 |
+| 预先存在的失败测试 | `tests/tools.rs::browser_tool_uses_conversation_session` 在未修改的 `HEAD` 上同样失败（`opened["title"]` 为 `null`），耗时约 30s，符合 `browser open https://example.com` 的 SSRF 校验在本机网络环境下解析失败的特征。与本批改动无关，未修改该测试。 |
