@@ -19,13 +19,12 @@ use crate::config::Config;
 use crate::db::models::{ApprovalRow, TurnRow};
 use crate::db::now_iso;
 use crate::db::status::{ApprovalStatus, TurnStatus};
-use crate::events::{EventBus, WsFrame, record_event};
+use crate::events::{EventBus, record_event};
 use crate::services::audit;
 use crate::services::compression;
 use crate::services::hooks;
 use crate::services::memories::{MemoryService, cosine};
 use crate::services::memory_provider::MemoryProvider;
-use crate::services::model_profiles;
 use crate::services::notifications;
 use crate::services::otel::{self, OtelExporter};
 use crate::services::push;
@@ -39,7 +38,7 @@ use crate::services::users;
 
 use super::clarification;
 use super::policy::{hardline_violation, requires_approval};
-use super::providers::{Provider, ProviderRouter, RequestOptions};
+use super::providers::{Provider, ProviderRouter};
 use super::tools::{ToolCallContext, ToolRegistry};
 use super::types::{ImageInput, Message, ProviderEvent, ToolCall};
 
@@ -550,337 +549,38 @@ impl AgentRuntime {
                 "transform_llm_output",
             )
             .await;
-            let mut provider_names = vec![primary_provider.clone()];
-            for fallback in self.providers.fallback_names() {
-                if !self.providers.is_available(&fallback) {
-                    tracing::warn!(provider = %fallback, "skipping unconfigured fallback provider");
-                    continue;
-                }
-                if !provider_names.iter().any(|name| name == &fallback) {
-                    provider_names.push(fallback.clone());
-                }
-            }
-            let mut tools = self.registry.schemas(&turn.user_id);
-            tools.retain(|schema| {
-                schema
-                    .pointer("/function/name")
-                    .and_then(Value::as_str)
-                    .is_some_and(|name| {
-                        tool_permitted(name, &allowed_tools, &disabled_tools)
-                            && (supports_images || name != "view_image")
-                    })
-            });
-            let message_id = Uuid::new_v4().simple().to_string();
-            let message_seq = self.begin_assistant_draft(&turn, &message_id).await?;
-            let mut text = String::new();
-            let mut calls: Vec<ToolCall> = vec![];
-            let mut reasoning: Vec<Value> = vec![];
-            let mut provider_error: Option<String> = None;
-            'providers: for (provider_index, provider_name) in provider_names.iter().enumerate() {
-                let provider = self.providers.get(provider_name);
-                let provider_model = if provider_name == &primary_provider {
-                    model.clone()
-                } else {
-                    self.providers
-                        .default_model(provider_name)
-                        .unwrap_or_else(|| {
-                            model_for_provider(
-                                &primary_provider,
-                                provider_name,
-                                &model,
-                                &self.config.openai_model,
-                                &self.config.openai_responses_model,
-                                &self.config.anthropic_model,
-                            )
-                        })
-                };
-                let provider_profile = if provider_name == &primary_provider {
-                    model_profile.clone()
-                } else {
-                    model_profiles::get(&self.db, provider_name, &provider_model).await?
-                };
-                let provider_options = RequestOptions {
-                    reasoning_effort: provider_profile
-                        .as_ref()
-                        .and_then(|profile| profile.reasoning_effort.clone()),
-                    max_output_tokens: provider_profile
-                        .as_ref()
-                        .and_then(|profile| profile.max_output_tokens)
-                        .and_then(|value| u32::try_from(value).ok()),
-                };
-                let mut provider_messages = messages.clone();
-                if provider_profile
-                    .as_ref()
-                    .is_some_and(|profile| !profile.images_enabled())
-                {
-                    strip_images(&mut provider_messages);
-                }
-                if let Some(window) = provider_profile
-                    .as_ref()
-                    .and_then(|profile| profile.context_window)
-                {
-                    let budget = bot_context_tokens
-                        .map_or(window, |cap| window.min(cap))
-                        .max(1);
-                    tokens::trim_messages(&mut provider_messages, budget);
-                }
-                for attempt in 1..=self.config.provider_retries.max(1) {
-                    text.clear();
-                    calls.clear();
-                    reasoning.clear();
-                    let mut provider_usage: Option<(i64, i64)> = None;
-                    let (tx, mut rx) = mpsc::channel::<ProviderEvent>(64);
-                    let provider_task = provider.clone();
-                    let messages_task = provider_messages.clone();
-                    let tools_task = tools.clone();
-                    let model_task = provider_model.clone();
-                    let options_task = provider_options.clone();
-                    self.emit_hook(
-                        &turn,
-                        "pre_api_request",
-                        json!({
-                            "provider": provider_name,
-                            "model": provider_model,
-                            "attempt": attempt,
-                            "messages": messages.len(),
-                            "tools": tools.len(),
-                            "turn_id": turn.id,
-                            "session_id": turn.conversation_id,
-                        }),
-                    );
-                    self.emit_hook(
-                        &turn,
-                        "on_stream_start",
-                        json!({
-                            "provider": provider_name,
-                            "model": provider_model,
-                            "attempt": attempt,
-                            "turn_id": turn.id,
-                            "session_id": turn.conversation_id,
-                        }),
-                    );
-                    let attempt_started = Instant::now();
-                    let handle = tokio::spawn(async move {
-                        provider_task
-                            .stream_with_options(
-                                messages_task,
-                                tools_task,
-                                &model_task,
-                                options_task,
-                                tx,
-                            )
-                            .await
-                    });
-                    let mut ticker = tokio::time::interval(std::time::Duration::from_millis(250));
-                    ticker.tick().await;
-                    let mut last_persist = Instant::now();
-                    loop {
-                        tokio::select! {
-                            event = rx.recv() => {
-                                match event {
-                                    Some(ProviderEvent::Text(delta)) => {
-                                        text.push_str(&delta);
-                                        if !transform_llm_output {
-                                            self.bus.publish(WsFrame::Delta {
-                                                user_id: turn.user_id.clone(),
-                                                bot_id: turn.bot_id.clone(),
-                                                turn_id: turn.id.clone(),
-                                                message_id: message_id.clone(),
-                                                delta,
-                                            });
-                                            if last_persist.elapsed()
-                                                >= std::time::Duration::from_secs(1)
-                                            {
-                                                self.update_draft(message_seq, &text).await?;
-                                                last_persist = Instant::now();
-                                            }
-                                        }
-                                    }
-                                    Some(ProviderEvent::ToolCalls(value)) => calls = value,
-                                    Some(ProviderEvent::Reasoning(value)) => {
-                                        push_reasoning_block(&mut reasoning, value)
-                                    }
-                                    Some(ProviderEvent::Usage { input_tokens, output_tokens }) => {
-                                        provider_usage = Some((input_tokens, output_tokens));
-                                    }
-                                    Some(ProviderEvent::Done) | None => break,
-                                }
-                            }
-                            _ = ticker.tick() => {
-                                if self.cancel_if_requested(&turn).await? {
-                                    handle.abort();
-                                    self.update_draft(message_seq, &text).await?;
-                                    return Ok(());
-                                }
-                            }
-                        }
-                    }
-                    self.update_draft(message_seq, &text).await?;
-                    let outcome = match handle.await {
-                        Ok(Ok(())) => Ok(()),
-                        Ok(Err(error)) => Err(format!("provider error: {error}")),
-                        Err(error) => Err(format!("provider task failed: {error}")),
-                    };
-                    let attempt_duration = attempt_started.elapsed().as_millis() as i64;
-                    match outcome {
-                        Ok(()) => {
-                            provider_error = None;
-                            if let Some((input_tokens, output_tokens)) = provider_usage {
-                                input_tokens_total += input_tokens;
-                                output_tokens_total += output_tokens;
-                            } else {
-                                input_tokens_total += estimated_input_tokens;
-                                output_tokens_total +=
-                                    tokens::estimate(&text) + call_tokens_for(&calls);
-                            }
-                            self.emit_hook(
-                                &turn,
-                                "post_api_request",
-                                json!({
-                                    "provider": provider_name,
-                                    "model": provider_model,
-                                    "attempt": attempt,
-                                    "status": "ok",
-                                    "duration_ms": attempt_duration,
-                                    "text_chars": text.chars().count(),
-                                    "tool_calls": calls.len(),
-                                    "turn_id": turn.id,
-                                    "session_id": turn.conversation_id,
-                                }),
-                            );
-                            self.emit_hook(
-                                &turn,
-                                "on_stream_end",
-                                json!({
-                                    "provider": provider_name,
-                                    "model": provider_model,
-                                    "status": "ok",
-                                    "duration_ms": attempt_duration,
-                                    "text_chars": text.chars().count(),
-                                    "tool_calls": calls.len(),
-                                }),
-                            );
-                            break;
-                        }
-                        Err(error) => {
-                            self.emit_hook(
-                                &turn,
-                                "api_request_error",
-                                json!({
-                                    "provider": provider_name,
-                                    "model": provider_model,
-                                    "attempt": attempt,
-                                    "error": error.clone(),
-                                    "turn_id": turn.id,
-                                    "session_id": turn.conversation_id,
-                                }),
-                            );
-                            self.emit_hook(
-                                &turn,
-                                "post_api_request",
-                                json!({
-                                    "provider": provider_name,
-                                    "model": provider_model,
-                                    "attempt": attempt,
-                                    "status": "error",
-                                    "duration_ms": attempt_duration,
-                                    "error": error.clone(),
-                                }),
-                            );
-                            self.emit_hook(
-                                &turn,
-                                "on_stream_end",
-                                json!({
-                                    "provider": provider_name,
-                                    "model": provider_model,
-                                    "status": "error",
-                                    "duration_ms": attempt_duration,
-                                }),
-                            );
-                            let classified = hooks::transform(
-                                &self.db,
-                                self.config.clone(),
-                                self.registry.executor(),
-                                &turn.user_id,
-                                Some(&turn.bot_id),
-                                &turn_scope(&turn),
-                                "transform_api_error_classification",
-                                json!({
-                                    "error": error.clone(),
-                                    "provider": provider_name,
-                                    "model": provider_model,
-                                    "attempt": attempt,
-                                    "status": "error",
-                                    "input": error.clone(),
-                                }),
-                            )
-                            .await;
-                            provider_error = Some(classified.unwrap_or(error));
-                        }
-                    }
-                    if !text.is_empty() || !calls.is_empty() {
-                        break;
-                    }
-                    if attempt < self.config.provider_retries.max(1) {
-                        tokio::time::sleep(std::time::Duration::from_millis(200 * attempt as u64))
-                            .await;
-                    }
-                }
-                if provider_error.is_none() || !text.is_empty() || !calls.is_empty() {
-                    break 'providers;
-                }
-                if provider_index + 1 < provider_names.len() {
-                    tracing::warn!(provider = %provider_name, "provider failed; trying fallback");
-                }
-            }
-            if let Some(error) = provider_error {
-                self.update_usage(
+            let inputs = crate::agent::turn::stream::StreamInputs {
+                model: &model,
+                primary_provider: &primary_provider,
+                allowed_tools: &allowed_tools,
+                disabled_tools: &disabled_tools,
+                supports_images,
+                transform_hooks: transform_llm_output,
+                estimated_input_tokens,
+                input_price,
+                output_price,
+                model_profile: model_profile.clone(),
+                bot_context_tokens,
+            };
+            let Some(call) = self
+                .stream_provider_call(
                     &turn,
-                    input_tokens_total,
-                    output_tokens_total,
-                    input_price,
-                    output_price,
+                    &messages,
+                    inputs,
+                    &mut input_tokens_total,
+                    &mut output_tokens_total,
                 )
-                .await?;
-                self.fail(&turn, &error).await?;
+                .await?
+            else {
                 return Ok(());
-            }
-            if transform_llm_output && (!text.is_empty() || !calls.is_empty()) {
-                let data = json!({
-                    "response": text,
-                    "model": model,
-                    "provider": primary_provider,
-                    "turn_id": turn.id,
-                    "session_id": turn.conversation_id,
-                    "tool_calls": calls.len(),
-                });
-                if let Some(replacement) = hooks::transform(
-                    &self.db,
-                    self.config.clone(),
-                    self.registry.executor(),
-                    &turn.user_id,
-                    Some(&turn.bot_id),
-                    &turn_scope(&turn),
-                    "transform_llm_output",
-                    data,
-                )
-                .await
-                {
-                    text = apply_text_transform(&text, &replacement);
-                }
-                // The stream was buffered while this hook was active, so send
-                // the final (possibly transformed) text as one delta.
-                if !text.is_empty() {
-                    self.bus.publish(WsFrame::Delta {
-                        user_id: turn.user_id.clone(),
-                        bot_id: turn.bot_id.clone(),
-                        turn_id: turn.id.clone(),
-                        message_id: message_id.clone(),
-                        delta: text.clone(),
-                    });
-                }
-                self.update_draft(message_seq, &text).await?;
-            }
+            };
+            let crate::agent::turn::stream::ProviderCall {
+                message_id,
+                message_seq,
+                text,
+                mut calls,
+                reasoning,
+            } = call;
             // Deferred MCP schemas are invoked through the tool_call bridge.
             // Expand it before the assistant message is persisted so approval
             // decisions, allowlists, hardline checks and audit all see the
@@ -1925,7 +1625,11 @@ impl AgentRuntime {
             .await
     }
 
-    async fn begin_assistant_draft(&self, turn: &TurnRow, message_id: &str) -> Result<i64> {
+    pub(crate) async fn begin_assistant_draft(
+        &self,
+        turn: &TurnRow,
+        message_id: &str,
+    ) -> Result<i64> {
         let created = now_iso();
         let seq = crate::db::messages::begin_draft(
             &self.db,
@@ -1953,7 +1657,7 @@ impl AgentRuntime {
         Ok(seq)
     }
 
-    async fn update_draft(&self, seq: i64, text: &str) -> Result<()> {
+    pub(crate) async fn update_draft(&self, seq: i64, text: &str) -> Result<()> {
         crate::db::messages::update_draft(&self.db, seq, text).await?;
         Ok(())
     }
@@ -2861,7 +2565,7 @@ impl AgentRuntime {
         Ok(())
     }
 
-    async fn update_usage(
+    pub(crate) async fn update_usage(
         &self,
         turn: &TurnRow,
         input_tokens: i64,
@@ -2989,7 +2693,7 @@ impl AgentRuntime {
     }
 
     /// Fire an observer lifecycle hook for this turn.
-    fn emit_hook(&self, turn: &TurnRow, event: &'static str, data: Value) {
+    pub(crate) fn emit_hook(&self, turn: &TurnRow, event: &'static str, data: Value) {
         hooks::emit(
             self.db.clone(),
             self.config.clone(),
@@ -3082,7 +2786,7 @@ fn compression_split(
     Some((split, keep, rows[split - 1].0))
 }
 
-fn call_tokens_for(calls: &[ToolCall]) -> i64 {
+pub(crate) fn call_tokens_for(calls: &[ToolCall]) -> i64 {
     calls
         .iter()
         .map(|call| tokens::estimate(&call.arguments.to_string()) + 8)
@@ -3142,7 +2846,7 @@ pub(crate) fn tool_permitted(name: &str, allowed: &[String], disabled: &[String]
 /// The requested model belongs to the primary provider. Fallback providers
 /// have their own model namespaces, so they use their configured defaults
 /// unless the fallback is the primary provider itself.
-fn model_for_provider(
+pub(crate) fn model_for_provider(
     primary: &str,
     provider: &str,
     requested: &str,
@@ -3209,7 +2913,7 @@ fn apply_result_transform(current: &str, replacement: &str) -> String {
 
 /// `transform_llm_output` may return the new text directly or wrap it under
 /// `text`, `result` or `response`.
-fn apply_text_transform(current: &str, replacement: &str) -> String {
+pub(crate) fn apply_text_transform(current: &str, replacement: &str) -> String {
     let replacement = replacement.trim();
     if replacement.is_empty() {
         return current.to_string();
@@ -3301,7 +3005,7 @@ pub(crate) fn edited_paths(call: &ToolCall) -> Vec<String> {
 /// consecutive delta blocks so a turn stores one readable reasoning block
 /// instead of hundreds of fragments. Complete blocks from other providers are
 /// kept as-is.
-fn push_reasoning_block(reasoning: &mut Vec<Value>, value: Value) {
+pub(crate) fn push_reasoning_block(reasoning: &mut Vec<Value>, value: Value) {
     let is_delta = value.get("delta").and_then(Value::as_bool).unwrap_or(false);
     if !is_delta {
         reasoning.push(value);

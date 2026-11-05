@@ -355,6 +355,33 @@ warning；`clippy` 32 条 = 基线。
 
 ---
 
+### PR 2.3b — 已完成（流式采集）
+
+`stream_provider_call` 搬到 `agent/turn/stream.rs`（332 行）：provider 回退链、单
+provider 重试、流式 delta 推送、`transform_llm_output` 钩子、草稿三段式的前半段。
+
+| 项目 | 结果 |
+| --- | --- |
+| `agent/turn/stream.rs` | `StreamInputs` / `ProviderCall` / `stream_provider_call` |
+| `run_loop` | 673 → **376 行** |
+| `runtime.rs` | 3,603 → 3,290 行 |
+
+三个要点：
+
+- **返回 `Result<Option<ProviderCall>>`**，`None` = provider 全失败且已落库（写用量 +
+  写失败终态 + 结束本轮）。与 `TurnPlan::prepare` 同一套约定，调用方 `else { return Ok(()) }`。
+- **草稿只搬"建 + 增量更新"**，`finish_assistant_message` 仍留在循环体里——落草稿与
+  收尾之间隔着工具决议，必须成对，所以 `message_id` / `message_seq` 随结构体带出。
+- **11 个输入收进 `StreamInputs`**（模型、可用工具、画像、bot 上下文上限、单价、
+  预估值）。这些值在 `run_loop` 里是局部变量，摊成参数会到 12 个。
+
+归一化 diff 后与旧代码的差异只有 `inputs.` 前缀、`*input_tokens_total` 的解引用、
+`messages.clone()`→`to_vec()`、`return Ok(())`→`Ok(None)` 与 `"model"`/`"provider"`
+两个 JSON 字段改用 `inputs.*`。没有逻辑改动。
+
+验证：`test --all-targets` 383 通过 / 1 失败（已知环境性）；`fmt` 干净、`clippy`
+32 条 = 基线、`doc` 零 warning。
+
 ## 剩余工作（交接备忘）
 
 | PR | 状态 | 内容 |
@@ -362,7 +389,8 @@ warning；`clippy` 32 条 = 基线。
 | 2.1 | ✅ 已推送 | `tools/` 拆 17 个模块 + schema 快照护栏 |
 | 2.2 | ✅ 已推送 | `TurnPlan::prepare()` |
 | 2.3a | ✅ 已推送 | `execute_calls` + `finish_without_tools`（run_loop 892 → 673） |
-| 2.3b | 未开始 | `stream_provider_call`（B3，263 行）+ `resolve_calls`（B5/B8/B9，约 215 行） |
+| 2.3b | ✅ 已推送 | `stream_provider_call`（B3，331 行）→ run_loop 376 行 |
+| 2.3c | 未开始 | `resolve_calls`（B5/B8/B9，约 215 行：bridge 展开、pre-tool 钩子、白名单、审批决议） |
 | 2.4 | 未开始 | 声明式 `ToolSpec`：schema / bridge 白名单 / 暴露条件三处合一 |
 | 2.5 | 未开始 | 收尾：README 补 `agent/turn/` 与 `tools/` 布局、清理死代码、backlog 勾账 |
 

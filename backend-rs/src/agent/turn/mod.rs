@@ -6,6 +6,7 @@
 pub(crate) mod execute;
 pub(crate) mod finish;
 pub(crate) mod plan;
+pub(crate) mod stream;
 
 pub(crate) use execute::ExecEnd;
 pub(crate) use finish::{StepEnd, StepOutcome};
