@@ -310,3 +310,45 @@ impl ToolRegistry {
 踩到的坑：把 `TurnRow` 从 `crate::agent::runtime` 导入会报 `E0603`（那里是私有 `use` 再导出），由此级联出 `expected String, found str` 这类完全误导的类型错误。**编译器在存在 unresolved import 时给出的类型推断错误不可信**，先修 import 再看剩余错误。
 
 验证：`test --all-targets` 383 通过 / 1 失败（已知环境性）；`fmt` / `doc` 零 warning；`clippy` 32 条 = 基线。
+
+### PR 2.3a — 已完成（循环体拆分的前一半）
+
+计划里的 2.3 拆成两半执行，因为这两步的风险量级差得多：`execute_calls` 与
+`finish_without_tools` 是"取出即成立"的独立段落，而 `stream_provider_call`
+（263 行，含 `'providers` 标签循环、重试、流式回调）与审批决议（153 行，三条
+互斥路径）需要重新设计控制流，值得单独一轮 review。
+
+| 项目 | 结果 |
+| --- | --- |
+| `agent/turn/execute.rs` | 63 行，`execute_calls()` |
+| `agent/turn/finish.rs` | 106 行，`finish_without_tools()` + `StepEnd` / `StepOutcome` |
+| `run_loop` | 749 → **673 行** |
+| `runtime.rs` | 3,679 → 3,603 行 |
+
+两个设计决定：
+
+- **执行那段用"并发执行 + 排序后按序 `finish_call`"原样搬**。并发上限 4 与"按调用顺序落库"是两条独立约束，拆开会让历史顺序变得不确定——`docs/reference.md` 承诺过按序。
+- **收尾那段用 `enum StepEnd { Continue, Done }`**，不用布尔。原代码里 `continue`（pre-verify 打回、回到循环）与 `return Ok(())`（本轮结束）是两种不同控制流，压成布尔会让调用方看不出区别。`verify_rounds` 用 `&mut usize` 穿过 `StepOutcome` 传进去。
+
+顺手把 `perform_call` / `finish_call` / `add_message` / `cancel_if_requested` /
+`maybe_extract_memories` / `complete` 与 `edited_paths` / `result_edited_paths` 提为
+`pub(crate)`（`agent::turn` 是 `agent::runtime` 的兄弟模块，拿不到私有项），
+`ToolExecution` 的两个字段同样提为 `pub(crate)`。
+
+自查：`execute_calls` 与旧代码归一化后 **0 行差异**；`finish_without_tools` 的差异
+只有 `&mut` 解引用、`&String` 取引用、`clone()`→`to_vec()`（切片）与 `continue`/
+`return` 换成 `StepEnd` 两处。clippy 的 `too_many_arguments`（8/7）把收尾的参数收
+进 `StepOutcome` 结构体，顺带让"这些值总是一起出现"这件事显式化。
+
+复核修正：
+
+- **取消检查的控制流被拍平了**。`execute_calls` 里的 `cancel_if_requested` 原本直接
+  `return` 出 `run_loop`，抽出来后 `return Ok(())` 只结束这个函数，靠"下一轮循环
+  开头还会再查一次取消"兜底——行为等价，但这是隐式约定，将来在循环开头插一句统计
+  或事件，取消路径就会多跑一段。改成返回 `enum ExecEnd { Continue, Aborted }`，
+  调用点显式 `Aborted => return Ok(())`，与 `StepEnd` 同一套写法。
+- `finish.rs` 头注释多写了"空 assistant 兜底"这条不存在的路径，删掉。
+- `let turn_ref = turn;` 是搬迁残留（原本为绕开 `async move` 的二次借用），删掉。
+
+验证：`test --all-targets` 383 通过 / 1 失败（已知环境性）；`fmt` / `doc` 零
+warning；`clippy` 32 条 = 基线。

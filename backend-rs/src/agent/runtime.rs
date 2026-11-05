@@ -128,9 +128,9 @@ fn parse_smart_verdict(text: &str) -> SmartVerdict {
     }
 }
 
-struct ToolExecution {
-    call: ToolCall,
-    result: String,
+pub(crate) struct ToolExecution {
+    pub(crate) call: ToolCall,
+    pub(crate) result: String,
     duration_ms: i64,
     is_error: bool,
 }
@@ -953,63 +953,19 @@ impl AgentRuntime {
                 return Ok(());
             }
             if calls.is_empty() {
-                if verify_rounds < 2 && !edited_paths_seen.is_empty() {
-                    if let Some(message) = hooks::pre_verify(
-                        &self.db,
-                        self.config.clone(),
-                        self.registry.executor(),
-                        &turn.user_id,
-                        Some(&turn.bot_id),
-                        &turn_scope(&turn),
-                        json!({
-                            "session_id": turn.conversation_id,
-                            "turn_id": turn.id,
-                            "changed_paths": edited_paths_seen.clone(),
-                            "assistant_response": text.chars().take(10_000).collect::<String>(),
-                            "model": model,
-                            "platform": "api",
-                        }),
-                    )
-                    .await
-                    {
-                        verify_rounds += 1;
-                        self.add_message(
-                            &turn,
-                            "user",
-                            &format!(
-                                "<pre-verify>\n{message}\n</pre-verify>\n\nVerify the changes above and fix anything the gate reported before finishing."
-                            ),
-                            vec![],
-                            None,
-                            None,
-                        )
-                        .await?;
-                        continue;
-                    }
+                let step = crate::agent::turn::StepOutcome {
+                    text: &text,
+                    user_message: &user_message,
+                    model: &model,
+                    settings: &settings,
+                    edited_paths_seen: &edited_paths_seen,
+                    verify_rounds: &mut verify_rounds,
+                };
+                match self.finish_without_tools(&turn, step).await? {
+                    crate::agent::turn::StepEnd::Continue => continue,
+                    crate::agent::turn::StepEnd::Done => return Ok(()),
                 }
-                hooks::emit(
-                    self.db.clone(),
-                    self.config.clone(),
-                    self.registry.executor().clone(),
-                    turn.user_id.clone(),
-                    Some(turn.bot_id.clone()),
-                    turn_scope(&turn),
-                    "post_llm_call",
-                    json!({
-                        "session_id": turn.conversation_id,
-                        "turn_id": turn.id,
-                        "user_message": user_message,
-                        "assistant_response": text.chars().take(10_000).collect::<String>(),
-                        "model": model,
-                        "platform": "api",
-                    }),
-                );
-                self.complete(&turn).await?;
-                self.maybe_extract_memories(&turn, settings.raw_map(), &model)
-                    .await?;
-                return Ok(());
             }
-
             // A bot-level allowlist gates both the advertised schemas and
             // execution. Disallowed calls still get a tool result so the
             // provider can continue instead of leaving a dangling call id.
@@ -1195,42 +1151,12 @@ impl AgentRuntime {
                 }
             }
 
-            if self.cancel_if_requested(&turn).await? {
-                return Ok(());
-            }
-            // Execute independent tool calls concurrently, capped so a burst
-            // of shell calls cannot exhaust the host. Results are persisted
-            // in call order to keep conversation history deterministic.
-            let turn_ref = &turn;
-            let planned: Vec<(usize, ToolCall, Option<String>)> = calls
-                .into_iter()
-                .enumerate()
-                .map(|(index, call)| {
-                    let blocked = hook_blocked.get(&call.id).cloned();
-                    (index, call, blocked)
-                })
-                .collect();
-            let executions: Vec<(usize, ToolExecution)> =
-                futures_util::stream::iter(planned.into_iter().map(
-                    |(index, call, blocked)| async move {
-                        (index, self.perform_call(turn_ref, &call, blocked).await)
-                    },
-                ))
-                .buffer_unordered(4)
-                .collect()
-                .await;
-            let mut executions = executions;
-            executions.sort_by_key(|(index, _)| *index);
-            for (_, execution) in executions {
-                for path in edited_paths(&execution.call)
-                    .into_iter()
-                    .chain(result_edited_paths(&execution.result))
-                {
-                    if !edited_paths_seen.iter().any(|existing| existing == &path) {
-                        edited_paths_seen.push(path);
-                    }
-                }
-                self.finish_call(&turn, execution).await?;
+            match self
+                .execute_calls(&turn, calls, &hook_blocked, &mut edited_paths_seen)
+                .await?
+            {
+                crate::agent::turn::ExecEnd::Aborted => return Ok(()),
+                crate::agent::turn::ExecEnd::Continue => {}
             }
         }
 
@@ -1400,7 +1326,7 @@ impl AgentRuntime {
         Ok(())
     }
 
-    async fn perform_call(
+    pub(crate) async fn perform_call(
         &self,
         turn: &TurnRow,
         call: &ToolCall,
@@ -1698,7 +1624,7 @@ impl AgentRuntime {
         );
     }
 
-    async fn finish_call(&self, turn: &TurnRow, execution: ToolExecution) -> Result<()> {
+    pub(crate) async fn finish_call(&self, turn: &TurnRow, execution: ToolExecution) -> Result<()> {
         let call = &execution.call;
         let message_seq = self
             .add_message(
@@ -2094,7 +2020,7 @@ impl AgentRuntime {
         Ok(())
     }
 
-    async fn add_message(
+    pub(crate) async fn add_message(
         &self,
         turn: &TurnRow,
         role: &str,
@@ -2761,7 +2687,7 @@ impl AgentRuntime {
         parts.join("\n\n")
     }
 
-    async fn cancel_if_requested(&self, turn: &TurnRow) -> Result<bool> {
+    pub(crate) async fn cancel_if_requested(&self, turn: &TurnRow) -> Result<bool> {
         let current = crate::db::turns::get(&self.db, &turn.id).await?;
         let Some(current) = current else {
             return Ok(true);
@@ -2866,7 +2792,7 @@ impl AgentRuntime {
         Ok(text)
     }
 
-    async fn maybe_extract_memories(
+    pub(crate) async fn maybe_extract_memories(
         &self,
         turn: &TurnRow,
         settings: &HashMap<String, String>,
@@ -2958,7 +2884,7 @@ impl AgentRuntime {
         Ok(())
     }
 
-    async fn complete(&self, turn: &TurnRow) -> Result<()> {
+    pub(crate) async fn complete(&self, turn: &TurnRow) -> Result<()> {
         let _ = notifications::create_unless_muted(
             &self.db,
             &turn.user_id,
@@ -3326,7 +3252,7 @@ fn apply_terminal_transform(current: &str, replacement: &str) -> String {
 
 /// Paths touched by a tool call, used to decide whether `pre_verify` should
 /// run before the turn completes.
-fn edited_paths(call: &ToolCall) -> Vec<String> {
+pub(crate) fn edited_paths(call: &ToolCall) -> Vec<String> {
     let path = |key: &str| {
         call.arguments
             .get(key)
@@ -3406,7 +3332,7 @@ fn push_reasoning_block(reasoning: &mut Vec<Value>, value: Value) {
 /// Paths a tool reports as edited in its result. `execute_code` discovers the
 /// files its script wrote through the nested tool bridge, so those edits can
 /// trigger `pre_verify` even though they are not top-level arguments.
-fn result_edited_paths(result: &str) -> Vec<String> {
+pub(crate) fn result_edited_paths(result: &str) -> Vec<String> {
     let Ok(value) = serde_json::from_str::<Value>(result) else {
         return vec![];
     };
