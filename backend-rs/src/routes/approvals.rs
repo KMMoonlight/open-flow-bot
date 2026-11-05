@@ -23,7 +23,8 @@ pub struct ListQuery {
 }
 
 fn default_status() -> String {
-    "pending".into()
+    // 默认只看待处理；字面量从枚举取，别在这里手打。
+    ApprovalStatus::Pending.as_str().to_string()
 }
 
 fn default_limit() -> i64 {
