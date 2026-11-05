@@ -406,6 +406,43 @@ provider 重试、流式 delta 推送、`transform_llm_output` 钩子、草稿�
 复核之后又把 `hook_blocked` 的所有权交给 `ApprovalInputs`（`Ready` 原样还回来），
 避免为传给 `execute_calls` 而 clone。
 
+## 2.4 的具体做法（已经想清楚，避免下次重新设计）
+
+`schemas()` 现在是一个 726 行的 `json!` 大数组。**不要**尝试用脚本把 `json!` 语法
+转成 JSON 文本（宏语法与 JSON 不同，转换器本身就是新的 bug 来源）。用"取快照再
+拆文件"的路子：
+
+1. 临时加一个测试（或复用 `UPDATE_SCHEMA_FIXTURES=1` 的路径）把
+   `ToolRegistry::schemas("default")` 的每个元素按 `function.name` 单独写到
+   `src/agent/tools/schema/<tool>.json`（pretty 格式一次成型）。
+2. 写 `tools/spec.rs`：
+
+   ```rust
+   pub(super) enum Exposure { Always, BrowserEnabled }
+   pub(super) struct ToolSpec {
+       pub name: &'static str,
+       /// JSON 文本，`include_str!` 进来；`schema()` 时 `serde_json::from_str` 一次。
+       pub parameters: &'static str,
+       pub exposure: Exposure,
+       /// 是否允许从 `execute_code` 的 Python 桥调用（替代 `EXECUTE_CODE_TOOLS`）。
+       pub bridge: bool,
+   }
+   pub(super) const TOOL_SPECS: &[ToolSpec] = &[ /* 33 条 */ ];
+   ```
+
+3. `schemas()` 改成遍历 `TOOL_SPECS`、按 `exposure` 过滤，再拼 MCP 与插件那两段。
+   目标是 ≤120 行。
+4. 删除 `EXECUTE_CODE_TOOLS`，`execute_bridge_tool` 的白名单判定改成
+   `TOOL_SPECS.iter().any(|s| s.name == name && s.bridge)`。
+5. 加一条一致性测试：`TOOL_SPECS` 里每个 `name` 都能被 `execute_in_context` 分发
+   （不会返回 `unknown tool`）；`bridge == true` 的条目都能被 `execute_bridge_tool` 处理。
+6. **验收只有一条硬指标**：`tests/schema_snapshot.rs` 逐字节通过。fixture 是在 PR
+   2.1 搬迁**之前**生成的，所以它证明的是"与改造前一致"。如果实现过程中需要改
+   fixture，说明契约变了，必须回到 PR 描述里解释原因。
+
+注意 `description` 已经从参数 JSON 里拆出来了（每份 `<tool>.json` 里含
+`{"name":..,"description":..,"parameters":..}`），`ToolSpec` 不必再单独存一份。
+
 ## 剩余工作（交接备忘）
 
 | PR | 状态 | 内容 |
@@ -415,7 +452,7 @@ provider 重试、流式 delta 推送、`transform_llm_output` 钩子、草稿�
 | 2.3a | ✅ 已推送 | `execute_calls` + `finish_without_tools`（run_loop 892 → 673） |
 | 2.3b | ✅ 已推送 | `stream_provider_call`（B3，331 行）→ run_loop 376 行 |
 | 2.3c | ✅ 已推送 | `resolve_calls`（白名单 + 审批 + 挂起）→ run_loop 212 行 |
-| 2.4 | 未开始 | 声明式 `ToolSpec`：schema / bridge 白名单 / 暴露条件三处合一 |
+| 2.4 | 未开始 | 声明式 `ToolSpec`：schema / bridge 白名单 / 暴露条件三处合一（做法见上节） |
 | 2.5 | 未开始 | 收尾：README 补 `agent/turn/` 与 `tools/` 布局、清理死代码、backlog 勾账 |
 
 2.3c 的落点（已确认边界，`runtime.rs` 当前行号）：
