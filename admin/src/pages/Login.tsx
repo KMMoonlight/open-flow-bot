@@ -6,7 +6,7 @@ import { Button, ErrorBanner, Input } from "@/components/ui";
 import { errorMessage } from "@/api";
 import { useDocumentTitle } from "@/hooks";
 
-export function LoginPage() {
+export function LoginPage({ admin = false }: { admin?: boolean }) {
   const {
     token,
     loginWithPassword,
@@ -14,13 +14,13 @@ export function LoginPage() {
     setup,
   } = useAuth();
   const navigate = useNavigate();
-  const needsPassword = setup?.needs_password ?? false;
+  const needsPassword = admin && (setup?.needs_password ?? false);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  useDocumentTitle(needsPassword ? "设置密码" : "登录");
+  useDocumentTitle(needsPassword ? "初始化管理后台" : admin ? "管理员登录" : "登录");
 
   if (token) return <Navigate to="/" replace />;
 
@@ -30,6 +30,13 @@ export function LoginPage() {
         加载中…
       </div>
     );
+  }
+
+  if (!admin && setup.needs_password) {
+    return <div className="grid min-h-dvh place-items-center p-5"><div className="max-w-sm space-y-4 text-center">
+      <h1 className="text-xl font-semibold">工作空间还未初始化</h1>
+      <p className="text-sm text-ink-muted">请联系管理员完成设置并创建你的账号。</p>
+    </div></div>;
   }
 
   async function onSubmit(event: FormEvent) {
@@ -70,12 +77,12 @@ export function LoginPage() {
 
         <div className="card p-4">
           <h1 className="text-[16px] font-semibold text-ink">
-            {needsPassword ? "设置控制台密码" : "登录控制台"}
+            {needsPassword ? "设置管理员密码" : admin ? "登录管理后台" : "登录你的工作空间"}
           </h1>
           <p className="mt-1 text-[12px] text-ink-muted">
             {needsPassword
               ? "第一次使用，设置一个账户密码。"
-              : "使用账户和密码登录。"}
+              : admin ? "管理用户、模型和服务器。" : "和你的 Bot 一起，把想法变成结果。"}
           </p>
 
           <form onSubmit={onSubmit} className="mt-3 space-y-3">
@@ -130,6 +137,9 @@ export function LoginPage() {
             </Button>
           </form>
 
+          {admin && <div className="mt-4 border-t border-hairline pt-3 text-center text-xs text-ink-muted">
+            <a href="/login" className="app-link">返回用户登录</a>
+          </div>}
           {setup?.needs_setup ? (
             <div className="mt-3 border-t border-hairline pt-2.5 text-[11px] leading-relaxed text-ink-muted">
               还没有用户：先在服务器上运行{" "}

@@ -37,6 +37,18 @@ export function storeToken(token: string | null) {
 
 const API_BASE = (import.meta.env.VITE_API_BASE ?? "").replace(/\/$/, "");
 
+export function streamUrl(): string {
+  const url = new URL(`${API_BASE}/v1/stream`, window.location.origin);
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  return url.href;
+}
+
+export async function fileBlob(path: string, token: string, signal?: AbortSignal): Promise<Blob> {
+  const response = await fetch(`${API_BASE}${path}`, { headers: { authorization: `Bearer ${token}` }, signal });
+  if (!response.ok) throw new ApiError(response.status, "download_failed", "文件读取失败");
+  return response.blob();
+}
+
 interface RequestOptions {
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   body?: unknown;

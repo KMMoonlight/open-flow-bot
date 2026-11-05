@@ -1,6 +1,6 @@
 # 部署到服务器
 
-目标：一台 Linux 服务器，Docker Compose 起 `caddy + api + executor + browser`，Flutter 客户端通过 HTTPS 访问。
+目标：一台 Linux 服务器，Docker Compose 起 `caddy + api + executor + browser`，Web 控制台通过 HTTPS 访问。
 
 ## 0. 最低要求
 
@@ -153,7 +153,7 @@ docker compose ps
 
 预期 `caddy`、`admin`、`api`、`executor`、`browser`、`searxng` 都是 `running`，其中 `admin`、`api`、`executor` 和 `browser` 显示 `healthy`。
 
-Web 控制台和 API 同源：`caddy → admin:80 → api:8080`。浏览器打开 `https://agent.example.com/` 即可；本地测试用 `http://localhost/`。
+用户 Web、管理 Web 和 API 同源：`caddy → admin:80 → api:8080`。用户入口为 `https://agent.example.com/`，管理入口为 `https://agent.example.com/admin/`；本地测试分别使用 `http://localhost/` 与 `http://localhost/admin/`。
 
 健康检查：
 
@@ -169,7 +169,11 @@ curl -fsS https://agent.example.com/v1/health
 
 如果 `executor` 是 `false`，看 `docker compose logs executor`。
 
-## 6. 创建用户并配对第一台设备
+## 6. 初始化管理后台与创建用户
+
+首次访问 `/admin/login` 设置至少 8 位的管理员密码，默认用户名为 `Default`。在后台配置 Provider 与模型，再到「用户」页创建账号并设置登录密码。用户在根地址 `/login` 登录自己的工作空间；管理员也可点击「打开用户端」使用自己的 Bot。
+
+后续需要给 API 客户端签发 token 时，也可以使用设备配对：
 
 ```bash
 docker compose exec api admin user create Alice alice@example.com
@@ -178,9 +182,9 @@ docker compose exec api admin pair --user <USER_ID>
 
 记下 6 位配对码，10 分钟内有效。第一台设备配对后，后续设备可在控制台「设备 → 添加设备」直接生成配对码（`POST /v1/pair/codes`），无需再登录服务器。
 
-Web 控制台：打开 `https://agent.example.com/`，在登录页选择“配对码”并输入它。控制台会自动完成 `/v1/pair` 并把返回的 token 存进浏览器 `localStorage`；也可以在“设备 Token”标签直接粘贴已配对设备的 token。
+用户 Web 和管理 Web 都使用用户名与密码登录，登录后由后端签发设备 token 并保存在浏览器 `localStorage`。配对码用于下面的 API 访问流程。
 
-原生客户端/curl：
+API / curl：
 
 ```bash
 curl -sS -X POST https://agent.example.com/v1/pair \
@@ -402,7 +406,7 @@ ADMIN_DELETE_CONFIRM=1 docker compose exec api admin user delete <user_id>
 
 - `docker compose logs admin` 看 nginx 是否启动。
 - 确认镜像里有 `dist/index.html`：`docker compose exec admin wget -qO- http://127.0.0.1/ | head`。
-- SPA 路由依赖 nginx 的 `try_files ... /index.html`；如果自定义了 nginx 配置，不要删掉这条回退。
+- 用户端路由回退到 `/index.html`，`/admin/` 下的管理端路由回退到 `/admin/index.html`。镜像必须包含两个 HTML；自定义 nginx 时需保留这两条回退。
 
 **控制台能打开但接口 502**
 
@@ -413,7 +417,7 @@ ADMIN_DELETE_CONFIRM=1 docker compose exec api admin user delete <user_id>
 **控制台一直回到登录页**
 
 - 设备 token 已被撤销/轮换，或浏览器清除了 `localStorage`。
-- 重新 `admin pair`，或在设备页用新 token 登录。
+- 使用账号密码重新登录；管理员重置用户密码或撤销设备后，旧 token 会失效。
 - 检查浏览器控制台是否有 401；控制台收到 401 会主动清除 token。
 
 **配对码无效**
@@ -424,7 +428,7 @@ ADMIN_DELETE_CONFIRM=1 docker compose exec api admin user delete <user_id>
 ## 12. 安全清单
 
 - 公网只开 80/443；不要映射 8080/8090/8091，也不要给 `admin` 加端口映射。
-- Web 控制台没有独立的账号体系，持有设备 token 即拥有该用户的全部权限；公网部署时建议在 Caddy 或上游再加 VPN、Tailscale、Basic Auth 或 IP allowlist。
+- 用户端与管理端共用后端账号体系。管理端页面和管理 API 都要求管理员角色；持有设备 token 仍拥有该用户的权限。公网部署可在 Caddy 或上游增加 VPN、Tailscale、Basic Auth 或 IP allowlist。
 - `EXECUTOR_TOKEN` 和 `BROWSER_TOKEN` 必须换成两个不同的随机值。
 - 定期查看 `GET /v1/audit`，确认没有异常配对、设备撤销和工具执行。
 - `SECRETS_KEY` 只放在服务器环境里，不要交给客户端；轮换密钥前需要先重新写入所有凭证。

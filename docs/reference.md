@@ -4,14 +4,14 @@
 >
 一个自托管的多用户 personal agent 后端。每个用户可以拥有多个 Bot：Bot 有独立身份、人格、会话和记忆，但共享该用户的 workspace、文件、技能和 MCP 配置。
 
-仓库自带一个 React + Tailwind 的 Web 管理控制台（[admin](admin/README.md)），用于日常管理 Bot、会话、Job、记忆、审批、设备与设置。原生客户端（Flutter）仍待开发；这份后端的协议就是给后续 iOS/Android/macOS/Windows/Linux 客户端用的。
+仓库提供用户工作空间 `/` 和管理后台 `/admin/`（[Web 说明](../admin/README.md)）。用户端用于 Bot 对话、任务、文件与个人凭证，管理端用于用户、模型、实例配置和运维；两个应用共享后端 API。
 
 ## 架构
 
 ```
-Web console (React)            Flutter app (待开发)
-      │ HTTPS                     │ HTTPS / WSS
-   ┌──▼────────────────────────────▼──┐
+Web console (React)
+      │ HTTPS / WSS
+   ┌──▼───────────────────────────────┐
    │ caddy                           │  TLS、反向代理
    └──┬───────────────────────────────┘
    ┌──▼─────────────┐
@@ -109,13 +109,14 @@ docker compose ps
 curl -sS https://agent.example.com/v1/health
 ```
 
-Web 控制台与 API 同源，直接访问根地址即可：
+两个 Web 应用与 API 同源，用户访问根地址，管理员访问 `/admin/`：
 
 ```bash
-open https://agent.example.com/        # 纯本地测试用 http://localhost/
+open https://agent.example.com/        # 用户工作空间
+open https://agent.example.com/admin/  # 管理后台
 ```
 
-首次访问会显示登录页，需要先完成下一步的用户创建与配对。
+全新实例先在管理后台设置密码、配置模型并创建用户，用户随后在根地址登录。
 
 如果你还没有域名：
 
@@ -169,7 +170,7 @@ curl -sS -X POST https://agent.example.com/v1/pair \
 Authorization: Bearer <token>
 ```
 
-Web 控制台用账户 + 密码登录（`POST /v1/auth/login`）。首次打开时控制台会要求设置密码（`POST /v1/auth/password/setup`，至少 8 位），密码用 PBKDF2-HMAC-SHA256 存储；也可以在服务器上设置或重置：
+用户端和管理端都用账户 + 密码登录（`POST /v1/auth/login`）。首次打开 `/admin/login` 时会要求设置管理员密码（`POST /v1/auth/password/setup`，至少 8 位），密码用 PBKDF2-HMAC-SHA256 存储；也可以在服务器上设置或重置：
 
 ```bash
 docker compose exec api admin user passwd Alice 'secret-passphrase'
@@ -905,24 +906,24 @@ POST /v1/devices/{device_id}/rotate
 
 ## 推送与通知
 
-设备推送 token 登记：
+设备 Webhook 通知订阅：
 
 ```bash
 PUT /v1/devices/{device_id}/push
-{"token":"...","provider":"apns|fcm|webhook"}
+{"token":"https://notify.example.com/wency","provider":"webhook"}
 ```
 
 后端维护应用内通知收件箱：
 
 - 审批请求：`approval.requested`
 - turn 完成/失败：`turn.completed` / `turn.failed`
-- 通知数据包含深链：
-  - `agent://approval/{approval_id}`
-  - `agent://conversation/{conversation_id}`
+- 通知数据的 `deep_link` 包含 Web 控制台路径：
+  - `/approvals`，审批 ID 在 `approval_id` 字段中
+  - `/conversations/{conversation_id}`
 
 `/v1/notifications` 和 `/v1/sync` 都会返回未读通知。
 
-当前后端仍不直连 APNs/FCM；配置 `PUSH_WEBHOOK_URL` 后，审批和 turn 事件会 POST 到该地址，由 relay（ntfy、Slack bot、自建服务）负责真正推送。要直连 APNs/FCM，下一步需要接 provider 凭证和签名。
+后端直接向已注册的设备 Webhook 发送通知。配置 `PUSH_WEBHOOK_URL` 后，审批和 turn 事件也会 POST 到该地址，可接入 ntfy、Slack relay 或自建服务；载荷的 `targets` 保留为空数组。设备订阅只接受 `webhook`，升级时会清除旧的原生推送注册。
 
 ## 运维
 
@@ -1008,7 +1009,7 @@ rm -rf data-rs
 
 - 多用户：管理员建用户、配对码绑设备、用户级 settings/workspace/files/snapshots
 - 多 Bot：独立身份/persona/system prompt、独立会话与记忆，共享用户底层资源
-- 设备配对、撤销、推送 token 登记；配对与 API 限流
+- 设备配对、撤销、Webhook 通知订阅；配对与 API 限流
 - 会话、消息、turn、取消；每会话单 active turn
 - 服务重启恢复：`queued/running` 标记 `interrupted`，审批过期自动恢复 turn
 - 流式草稿落库：`message.draft` + `draft_content`，断线可恢复半截回答
@@ -1047,19 +1048,17 @@ rm -rf data-rs
 - 可选 `EGRESS_PROXY_URL`：把 executor shell 的 HTTP(S) 流量导向代理（非强制网络隔离）
 - 审计日志、通知收件箱、指标、Prometheus、readiness、OTLP tracing、心跳、SQLite WAL
 - 备份/恢复 CLI：`admin backup` / `admin restore`；`/v1/backups` 提供列表/创建/校验，恢复保持 CLI-only 并要求 `ADMIN_RESTORE_CONFIRM=1`
-- 管理员用户管理：`/v1/users` 建号/改角色/停用/删除，首位用户自动管理员，停用即撤销设备，删除需二次确认且留审计
+- 管理员用户管理：`/v1/users` 建号/设置或重置网页登录密码/改角色/停用/删除，新用户名不区分大小写且不能重复；重置密码或停用会撤销设备，删除需二次确认且留审计。普通用户可通过 `POST /v1/auth/password` 修改自己的密码
 - Web 控制台覆盖运维面：用户、设备、备份、文件、快照、密钥与浏览器凭证、生命周期钩子、Webhook、插件、目标、子代理、全文/语义搜索
 - GitHub Actions CI：后端 `cargo fmt --check` + `cargo test --all-targets`，控制台 typecheck + build
 
 还没做：
 
-- APNs/FCM 直连（目前有通知收件箱 + `PUSH_WEBHOOK_URL` relay）；推送、语音与桌面打包都依赖原生客户端，后端不再补
-- Flutter 客户端（不在本仓库范围）
 - 扫描版 PDF 的 OCR：无文本层的 PDF 只在错误里说明"需要 OCR"，不会自动识别
 - 语音 STT/TTS、IM 网关/A2A/ACP、水平扩展（SQLite 单写者，多实例需要外部状态层）
 - 控制台不做 CORS：`Caddyfile` 把控制台与 `/v1` 放在同一来源，跨域部署需要自己加代理
 
 ## 设计文档
 
-- [两层架构设计](design/two-tier-architecture.md)
-- [Personal Agent 模块地图](research/personal-agent-module-map.md)
+- [两层架构设计](../design/two-tier-architecture.md)
+- [Personal Agent 模块地图](../research/personal-agent-module-map.md)

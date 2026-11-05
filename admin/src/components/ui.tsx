@@ -1,8 +1,9 @@
 import {
   createContext,
+  cloneElement,
+  isValidElement,
   useCallback,
   useContext,
-  useEffect,
   useId,
   useMemo,
   useRef,
@@ -14,6 +15,7 @@ import {
   type TextareaHTMLAttributes,
 } from "react";
 import { createPortal } from "react-dom";
+import { useDialog } from "@/components/useDialog";
 import {
   AlertCircle,
   Check,
@@ -102,7 +104,7 @@ export function Card({
   elevated?: boolean;
 }) {
   return (
-    <div className={cn(elevated ? "card-elevated" : "card", className)}>
+    <div className={cn("min-w-0", elevated ? "card-elevated" : "card", className)}>
       {children}
     </div>
   );
@@ -125,7 +127,7 @@ export function CardHeader({
       )}
     >
       <h2 className="title min-w-0 text-ink">{title}</h2>
-      {action ? <div className="flex shrink-0 items-center gap-1.5">{action}</div> : null}
+      {action ? <div className="flex max-w-full flex-wrap items-center gap-1.5">{action}</div> : null}
     </div>
   );
 }
@@ -159,10 +161,14 @@ interface FieldProps {
 }
 
 export function Field({ label, error, children, className }: FieldProps) {
+  const labelId = useId();
+  const control = isValidElement<{ "aria-labelledby"?: string }>(children)
+    ? cloneElement(children, { "aria-labelledby": children.props["aria-labelledby"] ?? labelId })
+    : children;
   return (
     <label className={cn("block", className)}>
-      <span className="label">{label}</span>
-      {children}
+      <span id={labelId} className="label">{label}</span>
+      {control}
       {error ? (
         <span className="mt-1 block text-[11px] text-[#b42318]">{error}</span>
       ) : null}
@@ -257,16 +263,19 @@ export function Toggle({
 export function PageHeader({
   title,
   actions,
+  level = 1,
 }: {
   title: string;
   actions?: ReactNode;
+  level?: 1 | 2;
 }) {
+  const Heading = level === 1 ? "h1" : "h2";
   return (
     <div className="mb-3 flex min-h-8 flex-wrap items-center justify-between gap-2">
-      <h1 className="text-[18px] font-semibold leading-7 tracking-[-0.35px] text-ink">
+      <Heading className="text-[18px] font-semibold leading-7 tracking-[-0.35px] text-ink">
         {title}
-      </h1>
-      {actions ? <div className="flex flex-wrap items-center gap-1.5">{actions}</div> : null}
+      </Heading>
+      {actions ? <div className="flex max-w-full flex-wrap items-center gap-1.5">{actions}</div> : null}
     </div>
   );
 }
@@ -289,10 +298,10 @@ export function StatTile({
         {Icon ? <Icon size={12} strokeWidth={1.8} /> : null}
         {label}
       </div>
-      <div className="mt-1 text-[20px] font-semibold leading-tight tracking-[-0.4px] text-ink">
+      <div className="mt-1 min-w-0 break-words text-[20px] font-semibold leading-tight tracking-[-0.4px] text-ink [overflow-wrap:anywhere]">
         {value}
       </div>
-      {detail ? <div className="mt-0.5 text-[10px] text-ink-faint">{detail}</div> : null}
+      {detail ? <div className="mt-0.5 break-words text-[10px] text-ink-faint">{detail}</div> : null}
     </Card>
   );
 }
@@ -395,24 +404,13 @@ export function Modal({
   width?: string;
 }) {
   const titleId = useId();
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-    };
-    document.addEventListener("keydown", onKey);
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.removeEventListener("keydown", onKey);
-      document.body.style.overflow = previous;
-    };
-  }, [open, onClose]);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialog(open, dialogRef, onClose);
 
   if (!open) return null;
 
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div className="dialog-overlay fixed inset-0 z-50 flex items-end justify-center p-2 sm:items-center sm:p-4">
       <div
         className="animate-fade-in absolute inset-0 bg-[#1f1e1c]/30 backdrop-blur-[2px]"
         onClick={onClose}
@@ -420,10 +418,11 @@ export function Modal({
       />
       <div
         role="dialog"
+        ref={dialogRef}
         aria-modal="true"
         aria-labelledby={titleId}
         className={cn(
-          "animate-fade-up relative flex max-h-[88vh] w-full flex-col rounded-lg border border-hairline bg-surface shadow-[0_16px_48px_rgba(0,0,0,0.14)]",
+          "dialog-panel animate-fade-up relative flex w-full min-w-0 flex-col rounded-lg border border-hairline bg-surface shadow-[0_16px_48px_rgba(0,0,0,0.14)]",
           width,
         )}
       >
@@ -433,7 +432,7 @@ export function Modal({
           </h2>
           <IconButton icon={X} label="关闭" onClick={onClose} />
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3.5">{children}</div>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3.5">{children}</div>
         {footer ? (
           <div className="flex flex-wrap items-center justify-end gap-1.5 border-t border-hairline bg-[#fbfaf9] px-4 py-2.5">
             {footer}

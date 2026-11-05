@@ -49,3 +49,36 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run build
+
+  web:
+    name: Web responsive and user flows
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: backend-rs
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: admin/package-lock.json
+      - run: cargo build --manifest-path backend-rs/Cargo.toml --bin api
+      - run: npm ci
+        working-directory: admin
+      - run: npx playwright install --with-deps chromium
+        working-directory: admin
+      - run: npm run test:web
+        working-directory: admin
+      - run: npm run build
+        working-directory: admin
+      - run: npm run test:web
+        working-directory: admin
+        env:
+          WEB_TEST_PREVIEW: "1"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: web-screenshots
+          path: admin/test-results/

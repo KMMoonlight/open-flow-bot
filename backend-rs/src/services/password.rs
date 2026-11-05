@@ -18,7 +18,8 @@ fn derive(password: &str, salt: &[u8], iterations: u32) -> [u8; KEY_LEN] {
     let mut block: [u8; KEY_LEN] = mac.finalize().into_bytes().into();
     let mut out = block;
     for _ in 1..iterations {
-        let mut mac = HmacSha256::new_from_slice(password.as_bytes()).expect("hmac accepts any key");
+        let mut mac =
+            HmacSha256::new_from_slice(password.as_bytes()).expect("hmac accepts any key");
         mac.update(&block);
         block = mac.finalize().into_bytes().into();
         for (slot, byte) in out.iter_mut().zip(block.iter()) {

@@ -6703,7 +6703,7 @@
     },
     "/v1/devices/{device_id}/push": {
       "put": {
-        "summary": "注册推送 Token",
+        "summary": "注册设备通知 Webhook",
         "tags": [
           "devices"
         ],
@@ -6725,14 +6725,21 @@
               "schema": {
                 "type": "object",
                 "required": [
-                  "token"
+                  "token",
+                  "provider"
                 ],
                 "properties": {
                   "token": {
-                    "type": "string"
+                    "type": "string",
+                    "format": "uri",
+                    "maxLength": 4096,
+                    "description": "接收通知的 HTTP(S) Webhook URL"
                   },
-                  "platform": {
-                    "type": "string"
+                  "provider": {
+                    "type": "string",
+                    "enum": [
+                      "webhook"
+                    ]
                   }
                 }
               }
@@ -6811,7 +6818,7 @@
       },
       "post": {
         "summary": "创建用户",
-        "description": "仅管理员可调用。",
+        "description": "管理员创建用户，可同时设置网页登录密码。用户名不区分大小写且不能重复。",
         "tags": [
           "users"
         ],
@@ -6830,6 +6837,14 @@
                   },
                   "email": {
                     "type": "string"
+                  },
+                  "password": {
+                    "type": "string",
+                    "format": "password",
+                    "minLength": 8,
+                    "maxLength": 200,
+                    "writeOnly": true,
+                    "description": "设置网页登录密码；更新时撤销该用户全部设备 token。"
                   }
                 }
               }
@@ -6912,6 +6927,14 @@
                   },
                   "disabled": {
                     "type": "boolean"
+                  },
+                  "password": {
+                    "type": "string",
+                    "format": "password",
+                    "minLength": 8,
+                    "maxLength": 200,
+                    "writeOnly": true,
+                    "description": "设置网页登录密码；更新时撤销该用户全部设备 token。"
                   }
                 }
               }
@@ -7184,6 +7207,10 @@
               "string",
               "null"
             ]
+          },
+          "has_password": {
+            "type": "boolean",
+            "description": "是否已设置网页登录密码"
           }
         }
       },

@@ -957,7 +957,8 @@ async fn openapi_notifications_and_prometheus_are_available() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|entry| entry["type"] == "turn.completed")
+            .any(|entry| entry["type"] == "turn.completed"
+                && entry["data"]["deep_link"] == format!("/conversations/{conversation_id}"))
     );
 }
 
@@ -1593,7 +1594,9 @@ async fn admin_user_management_covers_create_patch_and_delete() {
             "POST",
             "/v1/pair",
             None,
-            Some(serde_json::json!({"code": code, "device_name": "bob-phone", "platform": "ios"})),
+            Some(
+                serde_json::json!({"code": code, "device_name": "bob-browser", "platform": "web"}),
+            ),
         ))
         .await
         .unwrap();

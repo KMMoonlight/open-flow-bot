@@ -293,3 +293,200 @@ async fn instance_configuration_requires_an_admin() {
     let (status, _) = call(&state, &alice, "GET", "/v1/providers", None).await;
     assert_eq!(status, StatusCode::OK);
 }
+
+#[tokio::test]
+async fn web_users_can_login_reset_password_and_keep_their_own_bots_and_credentials() {
+    let (_dir, state, admin, other) = setup().await;
+    let (status, created) = call(
+        &state,
+        &admin,
+        "POST",
+        "/v1/users",
+        Some(json!({
+            "name": "Web Member", "password": "member-password-123"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    assert_eq!(created["user"]["has_password"], true);
+    assert!(created["user"].get("password_hash").is_none());
+    let user_id = created["user"]["id"].as_str().unwrap();
+    let (status, _) = call(
+        &state,
+        &admin,
+        "POST",
+        "/v1/users",
+        Some(json!({
+            "name": "web member", "password": "another-password"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (status, _) = call(
+        &state,
+        &admin,
+        "POST",
+        "/v1/users",
+        Some(json!({
+            "name": "Bad Password", "password": "short"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, login) = call(
+        &state,
+        "",
+        "POST",
+        "/v1/auth/login",
+        Some(json!({
+            "username": "web member", "password": "member-password-123"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{login}");
+    let token = login["token"].as_str().unwrap();
+    let (status, profile) = call(&state, token, "GET", "/v1/me", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(profile["user"]["role"], "user");
+    assert_eq!(profile["platform"], "web");
+    let (status, _) = call(
+        &state,
+        token,
+        "POST",
+        "/v1/users",
+        Some(json!({"name": "Forbidden"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    for name in ["Writing Bot", "Research Bot"] {
+        let (status, bot) = call(
+            &state,
+            token,
+            "POST",
+            "/v1/bots",
+            Some(json!({"name": name})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{bot}");
+        let id = bot["id"].as_str().unwrap();
+        let (status, _) = call(&state, &other, "GET", &format!("/v1/bots/{id}"), None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+    let (_, bots) = call(&state, token, "GET", "/v1/bots", None).await;
+    assert!(bots.as_array().unwrap().len() >= 2);
+    for user_token in [token, &other] {
+        let (status, saved) = call(
+            &state,
+            user_token,
+            "PUT",
+            "/v1/secrets/external_service",
+            Some(json!({
+                "value": format!("Bearer private-{user_token}")
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        assert!(saved.get("value").is_none());
+    }
+    assert_eq!(
+        state
+            .secrets
+            .get(user_id, "external_service")
+            .await
+            .unwrap(),
+        Some(format!("Bearer private-{token}"))
+    );
+    let (_, listed) = call(&state, token, "GET", "/v1/secrets", None).await;
+    assert_eq!(listed["entries"].as_array().unwrap().len(), 1);
+    assert!(!listed.to_string().contains("Bearer private-"));
+    let (_, credential) = call(
+        &state,
+        token,
+        "PUT",
+        "/v1/browser/credentials",
+        Some(json!({
+            "site": "https://example.com", "username": "member", "password": "private-site-password"
+        })),
+    )
+    .await;
+    assert!(credential.get("password").is_none());
+    let (_, foreign) = call(&state, &other, "GET", "/v1/browser/credentials", None).await;
+    assert_eq!(foreign["credentials"], json!([]));
+
+    let (status, _) = call(
+        &state,
+        token,
+        "PATCH",
+        &format!("/v1/users/{user_id}"),
+        Some(json!({"password": "not-authorized"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = call(
+        &state,
+        &admin,
+        "PATCH",
+        &format!("/v1/users/{user_id}"),
+        Some(json!({"password": "new-password-123"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = call(&state, token, "GET", "/v1/me", None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _) = call(
+        &state,
+        "",
+        "POST",
+        "/v1/auth/login",
+        Some(json!({"username": "Web Member", "password": "member-password-123"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, logged_in) = call(
+        &state,
+        "",
+        "POST",
+        "/v1/auth/login",
+        Some(json!({"username": "Web Member", "password": "new-password-123"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let new_token = logged_in["token"].as_str().unwrap();
+    let (status, _) = call(
+        &state,
+        new_token,
+        "POST",
+        "/v1/auth/password",
+        Some(json!({"current": "wrong", "new": "self-password-123"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = call(
+        &state,
+        new_token,
+        "POST",
+        "/v1/auth/password",
+        Some(json!({"current": "new-password-123", "new": "self-password-123"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let stored: String = sqlx::query_scalar("SELECT password_hash FROM users WHERE id = ?")
+        .bind(user_id)
+        .fetch_one(&state.db)
+        .await
+        .unwrap();
+    assert!(!stored.contains("self-password-123"));
+    let audit: Vec<(String,)> =
+        sqlx::query_as("SELECT detail_json FROM audit_log WHERE target = ?")
+            .bind(user_id)
+            .fetch_all(&state.db)
+            .await
+            .unwrap();
+    assert!(
+        audit
+            .iter()
+            .all(|(detail,)| !detail.contains("password-123"))
+    );
+}

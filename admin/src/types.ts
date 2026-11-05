@@ -15,7 +15,7 @@ export interface PairResult {
 
 export interface Me {
   device_id: string;
-  user: { id: string; name: string; email: string | null };
+  user: { id: string; name: string; email: string | null; role: "admin" | "user" };
   name: string;
   platform: string;
   created_at: string;
@@ -496,6 +496,7 @@ export interface ProvidersResponse {
 }
 
 export interface AdminUser {
+  has_password: boolean;
   id: string;
   name: string;
   email: string | null;

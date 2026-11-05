@@ -31,11 +31,6 @@ class DecisionRequest(BaseModel):
     decision: Literal["allow_once", "allow_always", "deny"]
 
 
-class PushRegistration(BaseModel):
-    token: str = Field(min_length=1, max_length=4096)
-    provider: Literal["apns", "fcm"] = "fcm"
-
-
 class SettingsUpdate(BaseModel):
     values: dict[str, Any]
 

@@ -104,7 +104,9 @@ pub async fn login(
     .fetch_optional(&state.db)
     .await?;
     let Some((user_id, Some(hash))) = row else {
-        return Err(ApiError::Unauthorized("invalid username or password".into()));
+        return Err(ApiError::Unauthorized(
+            "invalid username or password".into(),
+        ));
     };
     if !password::verify_password(&hash, &body.password) {
         let _ = audit::record(
@@ -115,7 +117,9 @@ pub async fn login(
             json!({"ip": ip}),
         )
         .await;
-        return Err(ApiError::Unauthorized("invalid username or password".into()));
+        return Err(ApiError::Unauthorized(
+            "invalid username or password".into(),
+        ));
     }
     let name = body.device_name.as_deref().unwrap_or("Web Console");
     let (device_id, token) = create_web_device(&state, &user_id, name).await?;
@@ -191,7 +195,7 @@ pub async fn change_password(
         return Err(ApiError::BadRequest("password is not set".into()));
     };
     if !password::verify_password(&hash, &body.current) {
-        return Err(ApiError::Unauthorized("current password is wrong".into()));
+        return Err(ApiError::BadRequest("current password is wrong".into()));
     }
     password::validate(&body.new).map_err(|err| ApiError::BadRequest(err.into()))?;
     sqlx::query("UPDATE users SET password_hash = ?, password_updated_at = ? WHERE id = ?")

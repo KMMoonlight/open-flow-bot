@@ -739,7 +739,7 @@ async fn notify_completion(
         "run_id": run_id,
         "conversation_id": child_conversation_id,
         "status": status,
-        "deep_link": format!("agent://conversation/{child_conversation_id}"),
+        "deep_link": format!("/conversations/{child_conversation_id}"),
     });
     let _ = notifications::create_unless_muted(
         db,

@@ -92,6 +92,53 @@
 }
 
 @layer components {
+  .app-main {
+    padding-top: calc(4.5rem + env(safe-area-inset-top));
+    padding-bottom: calc(1rem + env(safe-area-inset-bottom));
+  }
+
+  .mobile-header {
+    height: calc(3.5rem + env(safe-area-inset-top));
+    padding-top: env(safe-area-inset-top);
+    padding-left: max(0.75rem, env(safe-area-inset-left));
+    padding-right: max(0.75rem, env(safe-area-inset-right));
+  }
+
+  .mobile-drawer {
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  .dialog-panel {
+    max-height: min(88vh, calc(var(--viewport-height, 100dvh) - 1rem - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+  }
+
+  .dialog-overlay {
+    padding-top: max(0.5rem, env(safe-area-inset-top));
+    padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+  }
+
+  .grid > *, .flex > .overflow-x-auto {
+    min-width: 0;
+  }
+
+  .overflow-x-auto, pre {
+    max-width: 100%;
+    overscroll-behavior-x: contain;
+  }
+
+  @media (min-width: 1024px) {
+    .app-main { padding-top: 1rem; }
+  }
+
+  @media (pointer: coarse) {
+    .btn, nav a, nav button {
+      min-height: 44px;
+      min-width: 44px;
+    }
+    input[type="checkbox"] { width: 18px; height: 18px; }
+  }
+
   .display-1 {
     font-size: clamp(2.5rem, 6vw, 4rem);
     font-weight: 700;
@@ -368,6 +415,7 @@
   }
 
   .table-shell td {
+    overflow-wrap: anywhere;
     padding: 0.5rem 0.75rem;
     font-size: 0.8125rem;
     color: var(--color-ink-secondary);
@@ -603,4 +651,41 @@
   background-size: 400% 100%;
   animation: shimmer 1.4s ease infinite;
   border-radius: var(--radius-xs);
+}
+
+/* Mobile layouts override per-cell desktop visibility utilities. */
+@media (max-width: 639px) {
+  .input {
+    min-height: 44px;
+    font-size: 16px;
+  }
+
+  .mobile-cards, .mobile-cards tbody, .mobile-cards tr {
+    display: block;
+    width: 100%;
+  }
+
+  .mobile-cards thead { display: none; }
+  .mobile-cards tr { padding: 0.5rem; border-bottom: 1px solid var(--color-hairline); }
+  .mobile-cards tr:last-child { border-bottom: 0; }
+  .mobile-cards td {
+    display: flex;
+    width: 100%;
+    align-items: start;
+    justify-content: space-between;
+    gap: 0.75rem;
+    border: 0;
+    padding: 0.4rem;
+    overflow-wrap: anywhere;
+  }
+  .mobile-cards td::before {
+    content: attr(data-label);
+    flex-shrink: 0;
+    color: var(--color-ink-muted);
+    font-size: 12px;
+  }
+  .mobile-cards td:first-child { font-weight: 600; }
+  .mobile-cards td:first-child::before, .mobile-cards td:last-child::before { display: none; }
+  .mobile-cards td:last-child { justify-content: flex-end; }
+  .mobile-cards td > * { min-width: 0; max-width: 100%; }
 }

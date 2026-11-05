@@ -1,4 +1,6 @@
 import { useMemo, useState, type FormEvent } from "react";
+import { Link } from "react-router-dom";
+import { BotAvatar, botName } from "@/workspace/BotAvatar";
 import {
   Archive,
   ArchiveRestore,
@@ -8,10 +10,9 @@ import {
   Search,
 } from "lucide-react";
 import { useAuth } from "@/auth";
-import { api, errorMessage, formatDate } from "@/api";
+import { api, errorMessage } from "@/api";
 import { useAsync, useDocumentTitle } from "@/hooks";
 import {
-  Badge,
   Button,
   Card,
   ConfirmDialog,
@@ -26,15 +27,6 @@ import {
   useToast,
 } from "@/components/ui";
 import type { Bot, BotCreate } from "@/types";
-
-const avatarColors = [
-  "var(--color-sticker-purple)",
-  "var(--color-sticker-sky)",
-  "var(--color-sticker-orange)",
-  "var(--color-sticker-teal)",
-  "var(--color-sticker-pink)",
-  "var(--color-sticker-green)",
-];
 
 interface FormState {
   name: string;
@@ -131,6 +123,7 @@ export function BotsPage() {
       setEditing(null);
       setCreating(false);
       bots.reload();
+      window.dispatchEvent(new Event("wency:workspace-updated"));
     } catch (caught) {
       setFormError(errorMessage(caught));
     } finally {
@@ -146,6 +139,7 @@ export function BotsPage() {
       toast.push("Bot 已归档");
       setArchiveTarget(null);
       bots.reload();
+      window.dispatchEvent(new Event("wency:workspace-updated"));
     } catch (caught) {
       toast.push(errorMessage(caught), "error");
     } finally {
@@ -158,6 +152,7 @@ export function BotsPage() {
       await api.post(`/v1/bots/${bot.id}/restore`, token);
       toast.push("Bot 已恢复");
       bots.reload();
+      window.dispatchEvent(new Event("wency:workspace-updated"));
     } catch (caught) {
       toast.push(errorMessage(caught), "error");
     }
@@ -222,88 +217,18 @@ export function BotsPage() {
           />
         </Card>
       ) : (
-        <Card className="overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="table-shell">
-              <thead>
-                <tr>
-                  <th>Bot</th>
-                  <th className="hidden md:table-cell">模型</th>
-                  <th className="hidden lg:table-cell">更新时间</th>
-                  <th className="w-[150px] text-right">操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                {visible.map((bot, index) => (
-                  <tr key={bot.id} className="group">
-                    <td>
-                      <div className="flex items-center gap-2">
-                        <span
-                          className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-[11px] font-semibold text-white"
-                          style={{
-                            background: avatarColors[index % avatarColors.length],
-                          }}
-                        >
-                          {bot.name.slice(0, 1).toUpperCase()}
-                        </span>
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <span className="font-medium text-ink">{bot.name}</span>
-                            {bot.archived_at ? (
-                              <Badge tone="neutral">已归档</Badge>
-                            ) : null}
-                          </div>
-                          {bot.description ? (
-                            <div className="line-clamp-1 text-[11px] text-ink-faint">
-                              {bot.description}
-                            </div>
-                          ) : null}
-                        </div>
-                      </div>
-                    </td>
-                    <td className="hidden md:table-cell">
-                      <span className="code">{bot.model || "跟随全局"}</span>
-                    </td>
-                    <td className="hidden whitespace-nowrap text-[11px] text-ink-faint lg:table-cell">
-                      {formatDate(bot.updated_at)}
-                    </td>
-                    <td>
-                      <div className="flex items-center justify-end gap-0.5">
-                        <button
-                          type="button"
-                          onClick={() => openEdit(bot)}
-                          className="btn btn-ghost h-7 gap-1 px-1.5 text-[11px]"
-                        >
-                          <Pencil size={12} />
-                          编辑
-                        </button>
-                        {bot.archived_at ? (
-                          <button
-                            type="button"
-                            onClick={() => restore(bot)}
-                            className="btn btn-ghost h-7 gap-1 px-1.5 text-[11px]"
-                          >
-                            <ArchiveRestore size={12} />
-                            恢复
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => setArchiveTarget(bot)}
-                            className="btn btn-ghost h-7 gap-1 px-1.5 text-[11px]"
-                          >
-                            <Archive size={12} />
-                            归档
-                          </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Card>
+        <div className="ws-bot-cards">
+          {visible.map((bot) => <article className="ws-bot-card" key={bot.id}>
+            <div className="ws-bot-card-top"><BotAvatar bot={bot} size="lg" /><div><h2>{botName(bot)}</h2><span>{bot.archived_at ? "已归档" : "你的 Bot"}</span></div></div>
+            <p>{bot.description || "为这个 Bot 添加职责，让它更了解你的需要。"}</p>
+            <div className="ws-bot-card-model">{bot.model || "跟随默认模型"}</div>
+            <div className="ws-bot-card-actions">
+              {!bot.archived_at && <Link to={`/?bot=${bot.id}`} className="ws-bot-card-chat">开始对话</Link>}
+              <button type="button" onClick={() => openEdit(bot)} className="ws-icon" aria-label={`编辑 ${botName(bot)}`} title="编辑 Bot"><Pencil size={15} /></button>
+              {bot.archived_at ? <button type="button" onClick={() => restore(bot)} className="ws-icon" aria-label={`恢复 ${botName(bot)}`} title="恢复"><ArchiveRestore size={15} /></button> : <button type="button" onClick={() => setArchiveTarget(bot)} className="ws-icon" aria-label={`归档 ${botName(bot)}`} title="归档"><Archive size={15} /></button>}
+            </div>
+          </article>)}
+        </div>
       )}
 
       <Modal

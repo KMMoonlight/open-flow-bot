@@ -72,7 +72,7 @@ export function useDebounced<T>(value: T, delay = 300): T {
 export function useDocumentTitle(title: string) {
   useEffect(() => {
     const previous = document.title;
-    document.title = `${title} · Wency Console`;
+    document.title = `${title} · ${document.documentElement.dataset.app === "admin" ? "Wency 管理后台" : "Wency"}`;
     return () => {
       document.title = previous;
     };

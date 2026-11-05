@@ -12,6 +12,7 @@ pub struct UserRow {
     pub name: String,
     pub email: Option<String>,
     pub role: String,
+    pub has_password: bool,
     pub created_at: String,
     pub disabled_at: Option<String>,
 }
@@ -32,16 +33,18 @@ pub struct BotRow {
 }
 
 pub async fn get_user(db: &SqlitePool, id: &str) -> Result<Option<UserRow>, sqlx::Error> {
-    sqlx::query_as("SELECT * FROM users WHERE id = ?")
+    sqlx::query_as("SELECT *, password_hash IS NOT NULL AS has_password FROM users WHERE id = ?")
         .bind(id)
         .fetch_optional(db)
         .await
 }
 
 pub async fn list_users(db: &SqlitePool) -> Result<Vec<UserRow>, sqlx::Error> {
-    sqlx::query_as("SELECT * FROM users ORDER BY created_at ASC")
-        .fetch_all(db)
-        .await
+    sqlx::query_as(
+        "SELECT *, password_hash IS NOT NULL AS has_password FROM users ORDER BY created_at ASC",
+    )
+    .fetch_all(db)
+    .await
 }
 
 pub async fn create_user(
@@ -49,16 +52,29 @@ pub async fn create_user(
     name: &str,
     email: Option<&str>,
 ) -> Result<UserRow, sqlx::Error> {
+    create_user_with_password(db, name, email, None).await
+}
+
+pub async fn create_user_with_password(
+    db: &SqlitePool,
+    name: &str,
+    email: Option<&str>,
+    password_hash: Option<&str>,
+) -> Result<UserRow, sqlx::Error> {
     let id = uuid::Uuid::new_v4().simple().to_string();
     let created = now_iso();
     sqlx::query(
-        "INSERT INTO users(id, name, email, role, created_at)
-         SELECT ?, ?, ?, CASE WHEN EXISTS(SELECT 1 FROM users WHERE disabled_at IS NULL) THEN 'user' ELSE 'admin' END, ?",
+        "INSERT INTO users(id, name, email, role, created_at, password_hash, password_updated_at)
+         SELECT ?, ?, ?, CASE WHEN EXISTS(SELECT 1 FROM users WHERE disabled_at IS NULL) THEN 'user' ELSE 'admin' END, ?, ?, ?
+         WHERE NOT EXISTS(SELECT 1 FROM users WHERE lower(name) = lower(?))",
     )
     .bind(&id)
     .bind(name.trim())
     .bind(email.map(str::trim).filter(|value| !value.is_empty()))
     .bind(&created)
+    .bind(password_hash)
+    .bind(password_hash.map(|_| &created))
+    .bind(name.trim())
     .execute(db)
     .await?;
     get_user(db, &id).await?.ok_or(sqlx::Error::RowNotFound)

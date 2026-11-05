@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use crate::auth::Admin;
 use crate::error::{ApiError, ApiResult};
 use crate::services::audit;
+use crate::services::password;
 use crate::services::users;
 use crate::state::AppState;
 
@@ -13,12 +14,14 @@ use crate::state::AppState;
 pub struct CreateUser {
     pub name: String,
     pub email: Option<String>,
+    pub password: Option<String>,
 }
 
 #[derive(Deserialize)]
 pub struct PatchUser {
     pub role: Option<String>,
     pub disabled: Option<bool>,
+    pub password: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -50,7 +53,28 @@ pub async fn create(
             return Err(ApiError::BadRequest("invalid email".into()));
         }
     }
-    let user = users::create_user(&state.db, name, email).await?;
+    let existing: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE lower(name) = lower(?)")
+            .bind(name)
+            .fetch_one(&state.db)
+            .await?;
+    if existing != 0 {
+        return Err(ApiError::Conflict("username is already in use".into()));
+    }
+    let password_hash = body
+        .password
+        .as_deref()
+        .map(|value| {
+            password::validate(value).map_err(|error| ApiError::BadRequest(error.into()))?;
+            Ok::<_, ApiError>(password::hash_password(value))
+        })
+        .transpose()?;
+    let user = users::create_user_with_password(&state.db, name, email, password_hash.as_deref())
+        .await
+        .map_err(|error| match error {
+            sqlx::Error::RowNotFound => ApiError::Conflict("username is already in use".into()),
+            other => ApiError::from(other),
+        })?;
     let _ = audit::record(
         &state.db,
         Some(&admin.0.id),
@@ -68,6 +92,19 @@ pub async fn update(
     Path(user_id): Path<String>,
     Json(body): Json<PatchUser>,
 ) -> ApiResult<Json<Value>> {
+    let password_hash = body
+        .password
+        .as_deref()
+        .map(|value| {
+            password::validate(value).map_err(|error| ApiError::BadRequest(error.into()))?;
+            if user_id == admin.0.user_id {
+                return Err(ApiError::BadRequest(
+                    "use the account password endpoint to change your own password".into(),
+                ));
+            }
+            Ok(password::hash_password(value))
+        })
+        .transpose()?;
     let Some(target) = users::get_user(&state.db, &user_id).await? else {
         return Err(ApiError::NotFound("user not found".into()));
     };
@@ -117,6 +154,25 @@ pub async fn update(
         }
     }
 
+    if let Some(hash) = password_hash {
+        let mut transaction = state.db.begin().await?;
+        sqlx::query("UPDATE users SET password_hash = ?, password_updated_at = ? WHERE id = ?")
+            .bind(hash)
+            .bind(crate::db::now_iso())
+            .bind(&user_id)
+            .execute(&mut *transaction)
+            .await?;
+        let revoked = sqlx::query(
+            "UPDATE devices SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL",
+        )
+        .bind(crate::db::now_iso())
+        .bind(&user_id)
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        changes["password_reset"] = json!(true);
+        changes["revoked_devices"] = json!(revoked.rows_affected());
+    }
     let user = users::get_user(&state.db, &user_id)
         .await?
         .ok_or_else(|| ApiError::NotFound("user not found".into()))?;

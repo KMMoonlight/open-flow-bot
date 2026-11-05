@@ -1,4 +1,5 @@
 import { useMemo, useState, type FormEvent } from "react";
+import { Link } from "react-router-dom";
 import {
   Boxes,
   Cable,
@@ -28,7 +29,7 @@ import {
   Select,
   useToast,
 } from "@/components/ui";
-import type { McpServer, McpTool } from "@/types";
+import type { McpServer, McpTool, SecretsResponse } from "@/types";
 
 interface McpForm {
   name: string;
@@ -66,7 +67,7 @@ const emptyForm: McpForm = {
   enabled: true,
 };
 
-export function McpPage() {
+export function McpPage({ title = "MCP 服务", embedded = false }: { title?: string; embedded?: boolean }) {
   const token = useAuth().token!;
   const toast = useToast();
   const [creating, setCreating] = useState(false);
@@ -75,12 +76,14 @@ export function McpPage() {
   const [busy, setBusy] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<McpServer | null>(null);
   const [refreshingId, setRefreshingId] = useState<string | null>(null);
-  useDocumentTitle("MCP 服务");
+  useDocumentTitle(title);
 
   const servers = useAsync(
     () => api.get<McpServer[]>("/v1/mcp/servers", token),
     [token],
   );
+  const secrets = useAsync(() => api.get<SecretsResponse>("/v1/secrets", token), [token]);
+  const secretNames = (secrets.data?.entries ?? []).filter((entry) => !entry.name.startsWith("browser_credential."));
   const tools = useAsync(
     () => api.get<McpTool[]>("/v1/mcp/tools", token),
     [token],
@@ -212,7 +215,8 @@ export function McpPage() {
   return (
     <div className="animate-fade-up">
       <PageHeader
-        title="MCP 服务"
+        level={embedded ? 2 : 1}
+        title={title}
         actions={
           <Button
             variant="primary"
@@ -490,14 +494,16 @@ export function McpPage() {
                 )}
               </div>
               {form.auth_type === "header" ? (
-                <Field label="凭证名称">
-                  <Input
+                <Field label="已保存的凭证">
+                  <Select
                     value={form.auth_secret}
                     onChange={(event) =>
                       setForm({ ...form, auth_secret: event.target.value })
                     }
-                    placeholder="mcp_token"
-                  />
+                  >
+                    <option value="">不使用凭证</option>
+                    {secretNames.map((entry) => <option key={entry.name} value={entry.name}>{entry.name}</option>)}
+                  </Select>
                 </Field>
               ) : (
                 <>
@@ -531,7 +537,7 @@ export function McpPage() {
                   </div>
                   <div className="grid gap-3 sm:grid-cols-2">
                     <Field label="Client Secret 名称">
-                      <Input
+                      <Select
                         value={form.oauth_client_secret}
                         onChange={(event) =>
                           setForm({
@@ -539,11 +545,13 @@ export function McpPage() {
                             oauth_client_secret: event.target.value,
                           })
                         }
-                        placeholder="mcp_oauth_client_secret"
-                      />
+                      >
+                        <option value="">不使用 Client Secret</option>
+                        {secretNames.map((entry) => <option key={entry.name} value={entry.name}>{entry.name}</option>)}
+                      </Select>
                     </Field>
                     <Field label="Refresh Token 名称">
-                      <Input
+                      <Select
                         value={form.oauth_refresh_token}
                         onChange={(event) =>
                           setForm({
@@ -551,8 +559,10 @@ export function McpPage() {
                             oauth_refresh_token: event.target.value,
                           })
                         }
-                        placeholder="mcp_oauth_refresh_token"
-                      />
+                      >
+                        <option value="">不使用 Refresh Token</option>
+                        {secretNames.map((entry) => <option key={entry.name} value={entry.name}>{entry.name}</option>)}
+                      </Select>
                     </Field>
                   </div>
                   <Field label="Scope">
@@ -568,6 +578,11 @@ export function McpPage() {
               )}
             </>
           ) : null}
+          {form.transport === "http" && <div className="text-[12px] text-ink-muted">
+            {secrets.error ? <ErrorBanner message={secrets.error} onRetry={secrets.reload} /> : null}
+            <Link to="/connections/credentials" className="app-link">管理我的凭证</Link>
+            <span className="ml-2">凭证由服务端取用，不会发送给模型。</span>
+          </div>}
           <label className="flex items-center gap-2 text-[12px] text-ink-muted">
             <input
               type="checkbox"

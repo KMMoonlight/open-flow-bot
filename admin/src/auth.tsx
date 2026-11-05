@@ -12,6 +12,7 @@ import {
   request,
   storeToken,
   storedToken,
+  TOKEN_STORAGE_KEY,
   type ApiError,
 } from "@/api";
 import type { Me, PairResult, SetupStatus } from "@/types";
@@ -53,9 +54,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const onUnauthorized = () => clear();
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== TOKEN_STORAGE_KEY && event.key !== null) return;
+      setMe(null);
+      setToken(storedToken());
+    };
     window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
-    return () =>
+    window.addEventListener("storage", onStorage);
+    return () => {
       window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
+      window.removeEventListener("storage", onStorage);
+    };
   }, [clear]);
 
   useEffect(() => {
@@ -135,6 +144,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         { method: "POST", body: { password } },
       );
       await loginWithPassword(result.username, password);
+      setSetup((current) => current ? { ...current, needs_password: false } : current);
     },
     [loginWithPassword],
   );

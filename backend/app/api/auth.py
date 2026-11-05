@@ -7,7 +7,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from ..db import now_iso
-from ..schemas import PairRequest, PairResponse, PushRegistration
+from ..schemas import PairRequest, PairResponse
 from ..services.pairing import PairingError, consume_pairing_code
 from .deps import get_device
 
@@ -74,7 +74,6 @@ async def list_devices(
             "created_at": row["created_at"],
             "last_seen_at": row["last_seen_at"],
             "revoked_at": row["revoked_at"],
-            "has_push": bool(row["push_token"]),
         }
         for row in rows
     ]
@@ -104,21 +103,3 @@ async def revoke_device(
     await request.app.state.bus.publish(
         {"type": "event", "event": "device.revoked", "payload": {"device_id": device_id}}
     )
-
-
-@router.put("/devices/{device_id}/push")
-async def register_push(
-    request: Request,
-    device_id: str,
-    body: PushRegistration,
-    device: Annotated[dict, Depends(get_device)],
-) -> dict:
-    db = request.app.state.db
-    row = await db.fetchone("SELECT * FROM devices WHERE id = ?", (device_id,))
-    if row is None:
-        raise HTTPException(status_code=404, detail="device not found")
-    await db.execute(
-        "UPDATE devices SET push_token = ?, push_provider = ? WHERE id = ?",
-        (body.token, body.provider, device_id),
-    )
-    return {"ok": True}

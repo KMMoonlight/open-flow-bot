@@ -1,131 +1,131 @@
-# Wency Console
+# Wency Web
 
-后端的管理控制台。React 19 + TypeScript + Vite + Tailwind CSS v4，沿用仓库根目录 [DESIGN.md](../DESIGN.md) 的暖色画布、发丝线与单一结构蓝；控制台采用紧凑字号、密集表格和平面分割，不使用大标题、说明性文案或大面积卡片。
+这个目录包含两个独立的 React 应用，使用 TypeScript、Vite 和 Tailwind CSS，共享 API 客户端、认证和基础组件。
 
-控制台与 API 同源部署：Caddy 把流量交给控制台的 nginx，nginx 再把 `/v1/` 反代到 `api:8080`。因此后端不需要开放 CORS。
+| 应用 | 入口 | 用途 |
+| --- | --- | --- |
+| 用户工作空间 | `/`，登录页 `/login` | 和 Bot 对话、处理任务、文件和个人服务连接 |
+| 管理后台 | `/admin/`，登录页 `/admin/login` | 管理用户、模型、实例配置与运维 |
 
-## 功能
+两个应用使用各自的 HTML、入口脚本、路由和导航。构建后分别输出 `dist/index.html` 与 `dist/admin/index.html`，共享资源放在 `dist/assets/`。
+
+## 用户工作空间
+
+用户端以聊天为中心，布局与视觉参考 [DS-Bot](https://github.com/Fei2411/DS-Bot)：左侧选择 Bot、搜索和打开最近对话，顶部胶囊展示当前 Bot，点击后打开详情侧栏。首页提供常用提示，输入消息后直接创建对话并发送。
+
+对话使用黑色用户气泡与浅灰回复气泡，底部输入框随内容增高，支持附件、停止任务和复制回复；桌面端 Enter 发送、Shift+Enter 换行，触屏 Enter 换行。任务、文件、通知和服务凭证从侧栏进入。
+
+消息与交互支持：
+
+- Markdown、代码块、表格、链接；模型返回的思考文本与工具参数、结果默认折叠。
+- 图片缩略图与放大、音视频播放器、文档提取文本预览、文件下载；私有附件通过认证读取，不在 URL 中携带凭证。
+- WebSocket 增量回复，断线自动重连并用 REST 补齐；连接不可用时继续轮询，重新联网或返回页面后同步。
+- 初次读取骨架、排队、发送、上传、生成、停止、失败与中断提示。发送失败保留草稿和附件，同一内容重试沿用请求标识。
+- 对话内处理工具审批、单选/多选追问和多个问题，也可进入确认队列。
+- 历史分页、复制、导出与删除。阅读旧消息时保持滚动位置，通过「回到最新消息」返回底部。
+
+| 页面 | 路径 |
+| --- | --- |
+| 首页 | `/` |
+| 我的对话 | `/conversations`、`/conversations/:id` |
+| 我的 Bot | `/bots` |
+| 定时任务 | `/jobs` |
+| 我的文件 | `/files` |
+| 服务连接 | `/connections` |
+| 个人凭证 | `/connections/credentials` |
+| 待我确认、通知 | `/approvals`、`/notifications` |
+| 我的账号 | `/account` |
+| 偏好设置、登录设备 | `/settings`、`/devices` |
+| 更多工具 | `/memories`、`/skills`、`/goals`、`/subagents`、`/snapshots`、`/search`、`/webhooks`、`/hooks` |
+
+旧的 `/mcp` 和 `/secrets` 地址分别跳转到服务连接和个人凭证页。
+
+每个用户拥有独立的 Bot、会话、文件和凭证。保存 API Key、完整的 Header 令牌（如 `Bearer <token>`）、OAuth Client Secret / Refresh Token 后，可在服务连接中按名称选用。浏览器登录凭据按站点保存。
+
+## 管理后台
 
 | 页面 | 路径 | 能力 |
 | --- | --- | --- |
-| 总览 | `/` | 健康状态、版本、未读通知、审计动态、模型与服务状态 |
-| Bot | `/bots` | 创建/编辑/归档/恢复，设置模型与 system prompt |
-| 会话 | `/conversations` | 查看/新建/归档会话，按 Bot 过滤，导出 Markdown/JSON |
-| 会话详情 | `/conversations/:id` | 完整 transcript、工具调用、附件，发送新 turn 并轮询结果 |
-| Job | `/jobs` | 定时任务 CRUD、立即运行、暂停/恢复、查看 run 历史与结果 |
-| 记忆 | `/memories` | 按 Bot 浏览、语义搜索、新增/编辑/删除；外部记忆只读 |
-| 技能 | `/skills` | SKILL.md 的查看、创建、编辑、归档、删除与 curator 状态 |
-| MCP | `/mcp` | HTTP/stdio server 管理、工具目录、启用/停用、刷新 |
-| 审批 | `/approvals` | 处理命令/工具审批与 ask_user 提问 |
-| 通知 | `/notifications` | 未读过滤、标记已读/未读、删除、批量已读 |
-| 审计 | `/audit` | 按 action 精确过滤，展开 JSON 详情 |
-| 设备 | `/devices` | 查看、轮换、撤销设备 token |
-| 配置 | `/config` | Provider 预设目录与增删改（含自定义 OpenAI 兼容端点）；常用项默认展示，详细项按需展开 |
-| 模型 | `/models` | 查看 Provider/模型目录，设置默认模型，并按模型配置上下文长度、最大输出 token、思考程度和图片输入 |
-| 设置 | `/settings` | 审批策略、guardrails、预算与成本 |
-| 目标 | `/goals` | 按状态浏览 bot 目标，新建/暂停/恢复/完成/删除 |
-| 子代理 | `/subagents` | 子代理运行记录、深度、结构化结果，运行中可取消 |
-| 搜索 | `/search` | 会话检索：keyword/semantic/hybrid，按 Bot、角色、时间过滤 |
-| 文件 | `/files` | 上传（含文档文本提取，扫描件会提示需要 OCR）、列表、下载、删除 |
-| 快照 | `/snapshots` | 工作区快照创建、diff、回滚、删除 |
-| Webhook | `/webhooks` | Webhook CRUD、轮换签名密钥、投递记录 |
-| 生命周期钩子 | `/hooks` | shell/webhook 钩子 CRUD、启用停用、样例试跑、投递记录 |
-| 插件 | `/plugins` | 只读查看 `PLUGINS_DIR` 加载的插件及其钩子/工具 |
-| 用户 | `/users` | 管理员建号、改角色、停用/启用、删除（删除需二次确认） |
-| 密钥与凭据 | `/secrets` | 加密凭证的创建/轮换/删除（只显示名称），浏览器登录凭证管理 |
-| 备份 | `/backups` | 创建备份、列出已有备份（大小/加密/完整性）、校验 `integrity_check`；恢复仍在服务器上用 `admin restore` |
-| API 文档 | `/api-docs` | 直接渲染 `/v1/openapi.json`：按分组的可检索接口列表、参数表、按 schema 生成的请求/响应示例与 curl，支持复制 |
+| 总览 | `/admin/` | 健康状态、模型与服务状态、当前管理员活动 |
+| 用户 | `/admin/users` | 创建账号与登录密码、重置密码、角色、停用/启用、删除 |
+| 配置 | `/admin/config` | Provider 与凭证、实例运行时配置 |
+| 模型 | `/admin/models` | 模型目录、默认模型及模型参数 |
+| 备份 | `/admin/backups` | 创建、查看与校验备份 |
+| 插件 | `/admin/plugins` | 查看操作员安装的插件 |
+| 审计 | `/admin/audit` | 查看当前管理员可见的审计记录 |
+| 管理员账号 | `/admin/account` | 修改自己的密码 |
+| API 文档 | `/admin/api-docs` | 可搜索的接口、参数、schema 与 curl 示例 |
 
-登录使用后端已有的设备 token 机制。用户与角色由后端 `users.role` 决定（首个用户自动成为管理员），控制台不自建会话体系：
+管理后台仅允许管理员访问。普通用户访问 `/admin/` 会看到权限提示，后端对管理 API 另行验证管理员角色。用户登录页和工作空间均不展示后台入口，管理员通过 `/admin/` 路由直接访问；后台可通过「打开用户端」进入自己的工作空间。
 
-- **配对码**：管理员在服务器执行 `docker compose exec api admin pair --user <USER_ID>`，控制台调用 `/v1/pair` 换取 token。
-- **设备 Token**：直接粘贴已经配对设备的 Bearer token。
+## 登录与初始化
 
-token 存在浏览器 `localStorage` 的 `wency.console.token`。任何请求返回 401 时会清除 token 并回到登录页。控制台应只部署在可信的管理网络中，不要公开注册入口。
+全新实例先访问 `/admin/login`，设置至少 8 位的管理员密码；默认用户名为 `Default`。然后配置 Provider 与默认模型，在用户页创建账号并设置密码。用户访问 `/login` 登录工作空间。
 
-管理员页面（用户、备份、设备、密钥）依赖调用者具备管理员角色；普通用户调用会被后端 `403` 拒绝，控制台会直接显示错误。
+认证使用后端签发的设备 token，保存在同源浏览器的 `localStorage`。用户端与管理端共享登录状态，退出或切换账号会同步到同源的其他窗口。管理员重置密码后会撤销目标用户全部设备。
+
+## 响应式
+
+- 桌面使用 Bot 侧栏与可展开的详情栏，窄屏改为抽屉，聊天输入框跟随可视高度固定在底部。
+- Bot 使用卡片、对话使用摘要列表；640px 以下用户和凭证列表改为卡片，其余宽表局部滚动。
+- 触屏提供至少 44px 的操作区域，手机输入使用 16px 字号，弹窗适配安全区和可视高度。
+- 抽屉与弹窗支持 Escape、焦点循环与关闭后的焦点恢复。
+
+用户端提供首页分段淡入、新消息入场、Bot 切换、抽屉开合、按钮按压与卡片悬停反馈。流式文字更新和历史分页不会重播消息动画；抽屉退出时保留焦点约束，关闭后恢复焦点。系统启用「减少动态效果」时，动画和过渡自动关闭。
 
 ## 本地开发
 
-先启动后端（任选其一）：
+在仓库根目录启动后端：
 
 ```bash
-# Docker：只启动 API 及其依赖
-docker compose up -d api
-
-# 或直接在宿主机跑 Rust 后端，默认监听 8080
-cd ../backend-rs && cargo run --bin personal-agent
+DATA_DIR=./data-rs ADDR=127.0.0.1:8080 cargo run --manifest-path backend-rs/Cargo.toml --bin api
 ```
 
-然后：
+另开终端启动前端：
 
 ```bash
-npm install
-npm run dev        # http://localhost:5173
+cd admin
+npm ci
+npm run dev
 ```
 
-Vite 会把 `/v1` 代理到 `http://127.0.0.1:8080`（可用 `VITE_API_PROXY` 覆盖），并支持 WebSocket。
-
-常用命令：
+访问[用户端](http://127.0.0.1:5173/)或[管理后台](http://127.0.0.1:5173/admin/)。Vite 将 `/v1` 代理到 `http://127.0.0.1:8080`，可用 `VITE_API_PROXY` 覆盖。两个 HTML 都是构建入口，不能直接使用静态文件预览。
 
 ```bash
-npm run typecheck  # tsc --noEmit
-npm run build      # 类型检查 + 生产构建，输出 dist/
-npm run preview    # 预览生产构建
+npm run typecheck
+npm run build
+npm run preview
 ```
 
-登录前需要至少一个用户和配对码：
+## 部署与回归
+
+根目录 `docker-compose.yml` 的 `admin` 服务构建并托管两个 Web 应用。Caddy 将流量交给 nginx；nginx 对 `/` 和 `/admin/` 使用各自的 SPA 回退，对 `/v1/` 代理到 API，支持 WebSocket 与 SSE。前后端同源，无需 CORS。
+
+浏览器回归：
 
 ```bash
-cd ..
-docker compose exec api admin user create Alice alice@example.com
-docker compose exec api admin pair --user <USER_ID>
+(cd ../backend-rs && cargo build --bin api)
+npx playwright install chromium
+npm run test:web
+npm run build
+WEB_TEST_PREVIEW=1 npm run test:web
 ```
 
-## 部署
+检查使用临时 mock 后端与本地 MCP 服务，覆盖双入口、初始化、用户创建和登录、多 Bot 对话、凭证连接、普通用户后台拦截、深层链接刷新，以及 29 个页面在 320/390/768/1440px 下的布局。消息专项回归还覆盖真实增量回复与停止、延迟读取、发送失败重试、思考与 Markdown、追问和拒绝审批、私有媒体预览、断线恢复、超过 200 条消息的分页及滚动。测试数据运行后清理，截图输出到 Git 忽略的 `test-results/`。可用 `PLAYWRIGHT_CHROMIUM_EXECUTABLE` 指定已有 Chromium。
 
-根目录 `docker-compose.yml` 已包含 `admin` 服务：
+## 目录
 
-- 构建：`node:24-alpine` 执行 `npm ci && npm run build`，产物复制到 `nginx:1.29-alpine`。
-- 只在内网 `expose: 80`，不映射到宿主机。
-- Caddy 的 `reverse_proxy` 指向 `admin:80`；`admin` 依赖 `api` 健康后启动。
-- `/v1/` 关闭了 `proxy_buffering`，SSE 流式响应不会被 nginx 缓存；同时转发 WebSocket upgrade 头。
-- 提供 CSP、`X-Content-Type-Options`、`X-Frame-Options`、`Referrer-Policy` 等安全头。
-- SPA 路由使用 `try_files ... /index.html` 回退，直接刷新子路由不会 404。
-
-启动与验证：
-
-```bash
-cd ..
-docker compose up -d --build
-docker compose ps
-curl -sS http://localhost/v1/setup/status
-open http://localhost/
+```text
+index.html                  用户端 HTML 入口
+admin/index.html            管理端 HTML 入口
+src/workspace/              用户端应用、导航、首页、对话与服务连接
+src/App.tsx                 管理端应用与路由
+src/main.tsx                管理端启动脚本
+src/pages/                  管理页面与复用的个人功能页面
+src/components/             共享组件、管理端布局、权限路由
+src/auth.tsx                共享认证与跨窗口会话同步
+src/api.ts                  API 客户端
+nginx.conf                  双入口与 API 反向代理
 ```
 
-生产环境把 `DOMAIN` 设为真实域名，Caddy 会自动签发证书；纯本地测试使用 `DOMAIN=:80`。
-
-## 结构
-
-```
-src/
-  api.ts              请求封装、token 存储、401 广播、格式化函数
-  auth.tsx            配对/校验 token、登录态与登出
-  hooks.ts            useAsync / useDebounced / useDocumentTitle
-  types.ts            与后端 API 对应的 TypeScript 类型
-  components/
-    AppShell.tsx      侧边栏、移动端抽屉
-    ui.tsx            按钮、卡片、表单、Modal、Toast 等基础组件
-  pages/              各功能页面
-  index.css           Tailwind v4 主题 token 与组件类
-```
-
-后端 API 约定见根目录 [README.md](../README.md) 与 `backend-rs/openapi.json`；控制台的「API 文档」页直接渲染这份 spec，所以给它补充分组说明、`security` 或缺字段时页面会立刻反映出来。
-
-## 安全说明
-
-- 控制台可以保存模型 key 等服务器密钥；密钥使用 AES-256-GCM 加密写入后端的 `secrets` 表，接口只返回是否已配置，不回显明文。浏览器只持有当前设备的 Bearer token。
-- Provider 凭证保存后即时重建路由；Agent、限流、网络和留存等配置在重启 API 后生效，可在配置页直接重启容器。
-- 所有写操作都走后端既有的审批、guardrail、凭证筛查与审计链路；控制台不会绕过这些策略。
-- 反向代理只暴露 `/v1/` 与 `/openapi.json`；执行器与浏览器侧车仍然不对外映射端口。
-- 如果通过公网域名访问，建议在 Caddy 或上游再加一层访问控制（VPN、Tailscale、Basic Auth 或 IP allowlist）。
+凭证在服务端加密保存，列表只返回名称与元数据；浏览器只持有登录 token。用户数据范围和管理员权限由后端校验，界面导航只是功能入口。

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import {
   RefreshCw,
+  KeyRound,
   ShieldCheck,
   ShieldOff,
   Trash2,
@@ -40,6 +41,8 @@ export function UsersPage() {
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [passwordTarget, setPasswordTarget] = useState<AdminUser | null>(null);
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [disableTarget, setDisableTarget] = useState<AdminUser | null>(null);
@@ -52,11 +55,13 @@ export function UsersPage() {
       await api.post("/v1/users", token, {
         name: name.trim(),
         email: email.trim() || null,
+        password,
       });
       toast.push("用户已创建");
       setCreating(false);
       setName("");
       setEmail("");
+      setPassword("");
       users.reload();
     } catch (error) {
       setFormError(errorMessage(error));
@@ -76,6 +81,20 @@ export function UsersPage() {
     } finally {
       setBusy(false);
     }
+  }
+
+  async function resetPassword() {
+    if (!passwordTarget) return;
+    setBusy(true);
+    setFormError(null);
+    try {
+      await api.patch(`/v1/users/${passwordTarget.id}`, token, { password });
+      setPasswordTarget(null);
+      setPassword("");
+      users.reload();
+      toast.push("密码已重置，用户需重新登录");
+    } catch (error) { setFormError(errorMessage(error)); }
+    finally { setBusy(false); }
   }
 
   async function disable(user: AdminUser) {
@@ -127,6 +146,7 @@ export function UsersPage() {
               icon={UserPlus}
               onClick={() => {
                 setFormError(null);
+                setPassword("");
                 setCreating(true);
               }}
             >
@@ -146,7 +166,7 @@ export function UsersPage() {
             <EmptyState icon={Users} title="还没有用户" />
           ) : (
             <div className="overflow-x-auto">
-              <table className="table-shell">
+              <table className="table-shell mobile-cards">
                 <thead>
                   <tr>
                     <th>用户</th>
@@ -163,7 +183,7 @@ export function UsersPage() {
                     const isAdmin = user.role === "admin";
                     return (
                       <tr key={user.id}>
-                        <td>
+                        <td data-label="用户">
                           <div className="flex items-center gap-2.5">
                             <span className="flex h-6 w-6 items-center justify-center rounded bg-canvas">
                               <Users size={12} className="text-ink-muted" />
@@ -179,23 +199,29 @@ export function UsersPage() {
                             </div>
                           </div>
                         </td>
-                        <td>
+                        <td data-label="角色">
                           <Badge tone={isAdmin ? "purple" : "neutral"}>
                             {isAdmin ? "管理员" : "普通用户"}
                           </Badge>
                         </td>
-                        <td>
+                        <td data-label="状态">
                           {disabled ? (
                             <Badge tone="red">已禁用</Badge>
                           ) : (
                             <Badge tone="green">活跃</Badge>
                           )}
+                          {!user.has_password && <Badge tone="orange">未设置登录密码</Badge>}
                         </td>
-                        <td className="hidden whitespace-nowrap text-[12px] text-ink-faint lg:table-cell">
+                        <td data-label="创建时间" className="hidden whitespace-nowrap text-[12px] text-ink-faint lg:table-cell">
                           {formatDate(user.created_at)}
                         </td>
                         <td>
                           <div className="flex flex-wrap items-center gap-1">
+                            <button type="button" disabled={busy || self}
+                              onClick={() => { setPasswordTarget(user); setPassword(""); setFormError(null); }}
+                              className="btn btn-ghost h-7 gap-1 px-1.5 text-[11px]">
+                              <KeyRound size={13} />设置密码
+                            </button>
                             <button
                               type="button"
                               disabled={busy || self}
@@ -250,18 +276,18 @@ export function UsersPage() {
 
       <Modal
         open={creating}
-        onClose={() => setCreating(false)}
+        onClose={() => { setCreating(false); setPassword(""); }}
         title="新建用户"
         footer={
           <>
-            <Button variant="ghost" onClick={() => setCreating(false)}>
+            <Button variant="ghost" onClick={() => { setCreating(false); setPassword(""); }}>
               取消
             </Button>
             <Button
               variant="primary"
               onClick={createUser}
               loading={busy}
-              disabled={!name.trim()}
+              disabled={!name.trim() || password.length < 8}
             >
               创建
             </Button>
@@ -284,12 +310,27 @@ export function UsersPage() {
               placeholder="zhangsan@example.com"
             />
           </Field>
+          <Field label="登录密码">
+            <Input type="password" value={password} minLength={8} maxLength={200} autoComplete="new-password"
+              onChange={(event) => setPassword(event.target.value)} placeholder="至少 8 位" required />
+          </Field>
           {formError ? (
             <p className="text-[12px] text-[#b42318]">{formError}</p>
           ) : null}
           <p className="text-[12px] text-ink-faint">
-            新用户默认没有设备；用 `wency pair --user` 或在设备页生成配对码后即可接入。
+            用户创建后即可用名称和密码登录 Web 控制台，拥有独立的 Bot、会话和凭证。
           </p>
+        </div>
+      </Modal>
+
+      <Modal open={Boolean(passwordTarget)} onClose={() => { setPasswordTarget(null); setPassword(""); }}
+        title={`设置 ${passwordTarget?.name ?? ""} 的密码`}
+        footer={<Button variant="primary" onClick={resetPassword} loading={busy} disabled={password.length < 8}>保存密码</Button>}>
+        <div className="space-y-3">
+          <Field label="新密码"><Input type="password" value={password} onChange={(event) => setPassword(event.target.value)}
+            minLength={8} maxLength={200} autoComplete="new-password" placeholder="至少 8 位" /></Field>
+          <p className="text-[12px] text-ink-muted">保存后会退出该用户的所有已登录设备。</p>
+          {formError && <ErrorBanner message={formError} />}
         </div>
       </Modal>
 

@@ -24,22 +24,18 @@ pub async fn register(
         return Err(ApiError::BadRequest("token is required".into()));
     }
     let provider = body.provider.to_ascii_lowercase();
-    if !["apns", "fcm", "webhook"].contains(&provider.as_str()) {
-        return Err(ApiError::BadRequest(
-            "provider must be apns, fcm or webhook".into(),
-        ));
+    if provider != "webhook" {
+        return Err(ApiError::BadRequest("provider must be webhook".into()));
     }
     if body.token.trim().chars().count() > 4096 {
         return Err(ApiError::BadRequest("push token is too long".into()));
     }
-    if provider == "webhook" {
-        let url = reqwest::Url::parse(body.token.trim())
-            .map_err(|_| ApiError::BadRequest("webhook push token must be a URL".into()))?;
-        if !matches!(url.scheme(), "http" | "https") {
-            return Err(ApiError::BadRequest(
-                "webhook push token must be http(s)".into(),
-            ));
-        }
+    let url = reqwest::Url::parse(body.token.trim())
+        .map_err(|_| ApiError::BadRequest("webhook push token must be a URL".into()))?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err(ApiError::BadRequest(
+            "webhook push token must be http(s)".into(),
+        ));
     }
     let result = sqlx::query(
         "UPDATE devices SET push_token = ?, push_provider = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL",

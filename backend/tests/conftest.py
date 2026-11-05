@@ -63,7 +63,7 @@ def auth(client: TestClient) -> dict[str, str]:
     code = client.portal.call(create_pairing_code, client.app.state.db)
     response = client.post(
         "/v1/pair",
-        json={"code": code, "device_name": "pytest", "platform": "macos"},
+        json={"code": code, "device_name": "pytest", "platform": "web"},
     )
     assert response.status_code == 200, response.text
     token = response.json()["token"]

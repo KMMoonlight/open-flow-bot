@@ -107,13 +107,13 @@ export function OverviewPage() {
           v{health.data?.version ?? data?.version ?? "—"}
         </span>
         {unread > 0 ? (
-          <Link
-            to="/notifications"
+          <a
+            href="/notifications"
             className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline"
           >
             <Bell size={11} />
             {unread} 条未读
-          </Link>
+          </a>
         ) : null}
         <Button
           variant="utility"

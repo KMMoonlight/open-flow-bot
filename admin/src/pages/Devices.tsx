@@ -6,7 +6,6 @@ import {
   Laptop,
   Plus,
   ShieldOff,
-  Smartphone,
   RefreshCw,
 } from "lucide-react";
 import { useAuth } from "@/auth";
@@ -153,7 +152,7 @@ export function DevicesPage() {
           {devices.loading ? (
             <LoadingRows rows={4} columns={4} />
           ) : !devices.data?.length ? (
-            <EmptyState icon={Smartphone} title="还没有配对设备" />
+            <EmptyState icon={KeyRound} title="还没有配对设备" />
           ) : (
             <div className="overflow-x-auto">
               <table className="table-shell">
@@ -202,7 +201,7 @@ export function DevicesPage() {
                           {device.revoked_at ? (
                             <Badge tone="red">已撤销</Badge>
                           ) : device.has_push ? (
-                            <Badge tone="green">push 已注册</Badge>
+                            <Badge tone="green">Webhook 已注册</Badge>
                           ) : (
                             <Badge tone="neutral">活跃</Badge>
                           )}

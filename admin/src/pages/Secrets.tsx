@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import {
   Globe,
   KeyRound,
@@ -33,11 +34,11 @@ import type {
   SecretsResponse,
 } from "@/types";
 
-export function SecretsPage() {
+export function SecretsPage({ title = "密钥与凭据", embedded = false }: { title?: string; embedded?: boolean }) {
   const { token: authToken } = useAuth();
   const token = authToken!;
   const toast = useToast();
-  useDocumentTitle("密钥与凭据");
+  useDocumentTitle(title);
 
   const secrets = useAsync(
     () => api.get<SecretsResponse>("/v1/secrets", token),
@@ -69,6 +70,9 @@ export function SecretsPage() {
     setSecretValue("");
   }
 
+  function closeSecret() { setEditing(null); setSecretValue(""); }
+  function closeCredential() { setCredentialForm(null); setPassword(""); }
+
   async function saveSecret() {
     if (editing === null) return;
     setBusy(true);
@@ -78,7 +82,7 @@ export function SecretsPage() {
         token,
         { value: secretValue },
       );
-      setEditing(null);
+      closeSecret();
       secrets.reload();
       toast.push("密钥已保存");
     } catch (error) {
@@ -110,7 +114,7 @@ export function SecretsPage() {
         token,
       );
       secrets.reload();
-      toast.push(`已用新主密钥重新加密 ${result.rotated} 条密钥`);
+      toast.push(`已用当前主密钥重新加密 ${result.rotated} 条密钥`);
     } catch (error) {
       toast.push(errorMessage(error), "error");
     } finally {
@@ -120,7 +124,7 @@ export function SecretsPage() {
 
   function openCredential(entry: BrowserCredential | "new") {
     setCredentialForm(entry);
-    setSite(entry === "new" ? "" : entry.site);
+    setSite(entry === "new" ? "" : `${entry.scheme ?? "https"}://${entry.site}${entry.port ? `:${entry.port}` : ""}`);
     setUsername(entry === "new" ? "" : entry.username);
     setPassword("");
   }
@@ -138,7 +142,7 @@ export function SecretsPage() {
         password_selector:
           credentialForm === "new" ? undefined : credentialForm.password_selector,
       });
-      setCredentialForm(null);
+      closeCredential();
       credentials.reload();
       toast.push("凭据已保存");
     } catch (error) {
@@ -162,13 +166,14 @@ export function SecretsPage() {
     }
   }
 
-  const secretRows = secrets.data?.entries ?? [];
+  const secretRows = (secrets.data?.entries ?? []).filter((entry) => !entry.name.startsWith("browser_credential."));
   const credentialRows = credentials.data?.credentials ?? [];
 
   return (
     <div className="animate-fade-up">
       <PageHeader
-        title="密钥与凭据"
+        level={embedded ? 2 : 1}
+        title={title}
         actions={
           <>
             <Button
@@ -189,7 +194,7 @@ export function SecretsPage() {
               loading={busy}
               disabled={vaultDisabled}
             >
-              轮换主密钥
+              重新加密
             </Button>
             <Button
               variant="primary"
@@ -202,6 +207,11 @@ export function SecretsPage() {
           </>
         }
       />
+
+      <p className="mb-3 text-[12px] leading-relaxed text-ink-muted">
+        凭证仅供你的账号及 Bot 使用，保存后不回显明文。
+        <Link to="/connections" className="app-link ml-1">连接外部 MCP 服务</Link>
+      </p>
 
       <div className="space-y-3">
         <Card className="overflow-hidden">
@@ -219,7 +229,7 @@ export function SecretsPage() {
             <EmptyState
               icon={Lock}
               title="密钥库未启用"
-              description="在服务端设置 SECRETS_KEY 后重启；密钥只以密文形式落库，可在提示词与工具里用 {{secret.NAME}} 引用。"
+              description="请管理员检查服务端密钥配置；正常启动时会自动生成加密主密钥。"
             />
           ) : secrets.loading ? (
             <LoadingRows rows={3} columns={3} />
@@ -229,11 +239,11 @@ export function SecretsPage() {
             <EmptyState
               icon={KeyRound}
               title="还没有密钥"
-              description="用于存放 API Key、数据库口令等不应出现在配置文件里的值。"
+              description="保存外部服务的 API Key、访问令牌或 OAuth 凭证，再在 MCP 服务中按名称选择。Authorization 认证请保存完整的 Bearer 令牌值。"
             />
           ) : (
             <div className="overflow-x-auto">
-              <table className="table-shell">
+              <table className="table-shell mobile-cards">
                 <thead>
                   <tr>
                     <th>名称</th>
@@ -248,10 +258,10 @@ export function SecretsPage() {
                       <td className="font-mono text-[12px] font-semibold text-ink">
                         {entry.name}
                       </td>
-                      <td className="hidden md:table-cell">
+                      <td data-label="密钥版本" className="hidden md:table-cell">
                         <Badge tone="neutral">{entry.key_id}</Badge>
                       </td>
-                      <td className="hidden whitespace-nowrap text-[12px] text-ink-faint lg:table-cell">
+                      <td data-label="更新时间" className="hidden whitespace-nowrap text-[12px] text-ink-faint lg:table-cell">
                         {formatDate(entry.updated_at)}
                       </td>
                       <td>
@@ -291,6 +301,7 @@ export function SecretsPage() {
                 size="sm"
                 icon={Plus}
                 onClick={() => openCredential("new")}
+                disabled={vaultDisabled}
               >
                 新增
               </Button>
@@ -311,7 +322,7 @@ export function SecretsPage() {
             />
           ) : (
             <div className="overflow-x-auto">
-              <table className="table-shell">
+              <table className="table-shell mobile-cards">
                 <thead>
                   <tr>
                     <th>站点</th>
@@ -329,10 +340,10 @@ export function SecretsPage() {
                           {entry.scheme}:// · 端口 {entry.port}
                         </div>
                       </td>
-                      <td className="font-mono text-[12px] text-ink-muted">
+                      <td data-label="账号" className="font-mono text-[12px] text-ink-muted">
                         {entry.username}
                       </td>
-                      <td className="hidden whitespace-nowrap text-[12px] text-ink-faint lg:table-cell">
+                      <td data-label="更新时间" className="hidden whitespace-nowrap text-[12px] text-ink-faint lg:table-cell">
                         {formatDate(entry.updated_at)}
                       </td>
                       <td>
@@ -366,11 +377,11 @@ export function SecretsPage() {
 
       <Modal
         open={editing !== null}
-        onClose={() => setEditing(null)}
+        onClose={closeSecret}
         title={editing === "new" ? "新增密钥" : "更新密钥"}
         footer={
           <>
-            <Button variant="ghost" onClick={() => setEditing(null)}>
+            <Button variant="ghost" onClick={closeSecret}>
               取消
             </Button>
             <Button
@@ -412,13 +423,13 @@ export function SecretsPage() {
 
       <Modal
         open={credentialForm !== null}
-        onClose={() => setCredentialForm(null)}
+        onClose={closeCredential}
         title={
           credentialForm === "new" ? "新增站点凭据" : "更新站点凭据"
         }
         footer={
           <>
-            <Button variant="ghost" onClick={() => setCredentialForm(null)}>
+            <Button variant="ghost" onClick={closeCredential}>
               取消
             </Button>
             <Button
@@ -470,7 +481,7 @@ export function SecretsPage() {
             <strong className="font-mono font-semibold text-ink">
               {deleteSecret?.name}
             </strong>{" "}
-            会被删除，引用它的提示词或工具将立即失效。
+            会被删除，引用它的外部服务连接将无法认证。
           </>
         }
         confirmLabel="删除"

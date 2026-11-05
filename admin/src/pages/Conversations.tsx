@@ -2,16 +2,14 @@ import { useMemo, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
   ArrowRight,
-  Bot as BotIcon,
   MessageSquarePlus,
   MessagesSquare,
   Search,
 } from "lucide-react";
 import { useAuth } from "@/auth";
-import { api, errorMessage, formatDate } from "@/api";
+import { api, errorMessage, formatRelative } from "@/api";
 import { useAsync, useDocumentTitle } from "@/hooks";
 import {
-  Badge,
   Button,
   Card,
   EmptyState,
@@ -174,58 +172,12 @@ export function ConversationsPage() {
               }
             />
           ) : (
-            <div className="overflow-x-auto">
-              <table className="table-shell">
-                <thead>
-                  <tr>
-                    <th>会话</th>
-                    <th className="hidden md:table-cell">Bot</th>
-                    <th className="hidden lg:table-cell">最近消息</th>
-                    <th>更新时间</th>
-                    <th className="w-10" />
-                  </tr>
-                </thead>
-                <tbody>
-                  {visible.map((item) => (
-                    <tr key={item.id} className="cursor-pointer">
-                      <td>
-                        <Link
-                          to={`/conversations/${item.id}`}
-                          className="block min-w-[180px]"
-                        >
-                          <div className="font-semibold text-ink">{item.title}</div>
-                          <div className="mt-0.5 text-[11px] text-ink-faint">
-                            {item.id}
-                          </div>
-                        </Link>
-                      </td>
-                      <td className="hidden md:table-cell">
-                        <Badge tone="neutral">
-                          <BotIcon size={11} />
-                          {botNames.get(item.bot_id) ?? item.bot_id.slice(0, 8)}
-                        </Badge>
-                      </td>
-                      <td className="hidden max-w-[340px] lg:table-cell">
-                        <span className="line-clamp-1 text-[13px] text-ink-muted">
-                          {item.last_message || "暂无消息"}
-                        </span>
-                      </td>
-                      <td className="whitespace-nowrap text-[12px] text-ink-faint">
-                        {formatDate(item.updated_at)}
-                      </td>
-                      <td>
-                        <Link
-                          to={`/conversations/${item.id}`}
-                          className="btn btn-ghost h-8 w-8 rounded-md p-0"
-                          aria-label="打开会话"
-                        >
-                          <ArrowRight size={15} />
-                        </Link>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            <div className="ws-conversation-list">
+              {visible.map((item) => <Link key={item.id} to={`/conversations/${item.id}`} className="ws-conversation-item">
+                <span className="ws-conversation-icon"><MessagesSquare size={18} strokeWidth={1.5} /></span>
+                <span className="ws-conversation-copy"><strong>{item.title}</strong><span>{item.last_message || "开始你的第一条消息"}</span><small>{botNames.get(item.bot_id) === "Default" ? "默认助手" : botNames.get(item.bot_id) ?? "Bot"}</small></span>
+                <span className="ws-conversation-time">{formatRelative(item.updated_at)}</span><ArrowRight size={15} className="text-ink-faint" />
+              </Link>)}
             </div>
           )}
         </Card>

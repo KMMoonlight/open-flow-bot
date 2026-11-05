@@ -228,7 +228,7 @@ export function BackupsPage() {
 
           <div className="flex items-start gap-2 rounded-lg border border-hairline bg-canvas px-3 py-2.5 text-[12px] text-ink-muted">
             <TriangleAlert size={14} className="mt-0.5 shrink-0 text-[#b54708]" />
-            <div>
+            <div className="min-w-0 break-words">
               恢复不支持通过 HTTP 触发：需要先停掉服务，再用{" "}
               <code className="font-mono text-ink">
                 wency-admin restore --from &lt;备份目录&gt; --confirm

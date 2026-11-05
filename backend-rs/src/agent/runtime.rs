@@ -1605,7 +1605,7 @@ impl AgentRuntime {
                     "turn_id": turn.id,
                     "conversation_id": turn.conversation_id,
                     "bot_id": turn.bot_id,
-                    "deep_link": format!("agent://approval/{approval_id}"),
+                    "deep_link": "/approvals",
                 }),
             )
             .await?;
@@ -1620,7 +1620,7 @@ impl AgentRuntime {
                 "questions": clarification_shape.as_ref().map(|shape| shape.questions.clone()),
                 "allow_skip": clarification_shape.as_ref().map(|shape| shape.allow_skip),
                 "timeout_seconds": clarification_shape.as_ref().map(|shape| shape.timeout_seconds),
-                "deep_link": format!("agent://approval/{approval_id}"),
+                "deep_link": "/approvals",
             });
             let config = self.config.clone();
             let db = self.db.clone();
@@ -3261,7 +3261,7 @@ impl AgentRuntime {
                 "turn_id": turn.id,
                 "conversation_id": turn.conversation_id,
                 "bot_id": turn.bot_id,
-                "deep_link": format!("agent://conversation/{}", turn.conversation_id),
+                "deep_link": format!("/conversations/{}", turn.conversation_id),
             }),
         )
         .await;
@@ -3272,7 +3272,7 @@ impl AgentRuntime {
             "turn_id": turn.id,
             "conversation_id": turn.conversation_id,
             "bot_id": turn.bot_id,
-            "deep_link": format!("agent://conversation/{}", turn.conversation_id),
+            "deep_link": format!("/conversations/{}", turn.conversation_id),
         });
         tokio::spawn(async move {
             push::notify_event_if_allowed(&config, &db, &user_id, "turn.completed", push_payload)
@@ -3309,7 +3309,7 @@ impl AgentRuntime {
                 "turn_id": turn.id,
                 "conversation_id": turn.conversation_id,
                 "bot_id": turn.bot_id,
-                "deep_link": format!("agent://conversation/{}", turn.conversation_id),
+                "deep_link": format!("/conversations/{}", turn.conversation_id),
             }),
         )
         .await;
@@ -3321,7 +3321,7 @@ impl AgentRuntime {
             "conversation_id": turn.conversation_id,
             "bot_id": turn.bot_id,
             "error": message,
-            "deep_link": format!("agent://conversation/{}", turn.conversation_id),
+            "deep_link": format!("/conversations/{}", turn.conversation_id),
         });
         tokio::spawn(async move {
             push::notify_event_if_allowed(&config, &db, &user_id, "turn.failed", push_payload)

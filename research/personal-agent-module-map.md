@@ -4,7 +4,9 @@
 >
 > 调研时间：2026-10-19 ｜ 方法：只读官方文档、开源仓库与协议规范 ｜ 样本：Hermes Agent（MIT，Python）、Grok Bot（xAI 文档，Cursor 侧分发）
 >
-> 具体落地形态（Docker 后端 + Flutter 客户端）见 [两层架构设计](../design/two-tier-architecture.md)
+> 具体落地形态（Docker 后端 + Web 控制台）见 [两层架构设计](../design/two-tier-architecture.md)
+>
+> 本文保留通用模块与第三方客户端的调研对比，不作为 WencyBot 的开发路线图；本项目的交互入口为 Web 控制台。
 
 ## 0. 结论先行
 

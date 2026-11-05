@@ -1,39 +1,14 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import {
-  Activity,
-  ArchiveRestore,
-  Bell,
-  Bot,
-  Brain,
-  Clock3,
-  Cpu,
-  BookOpen,
-  FolderOpen,
-  KeyRound,
-  LayoutDashboard,
-  LogOut,
-  Menu,
-  MessagesSquare,
-  Package,
-  Puzzle,
-  ScrollText,
-  Search,
-  Server,
-  Settings,
-  Settings2,
-  ShieldCheck,
-  Smartphone,
-  Target,
-  Users,
-  Webhook,
-  X,
-  type LucideIcon,
+  Activity, ArchiveRestore, BookOpen, Cpu, LayoutDashboard, LogOut, Menu,
+  Package, ScrollText, Settings2, Users, UserRound, X, type LucideIcon,
 } from "lucide-react";
 import { useAuth } from "@/auth";
 import { api } from "@/api";
 import { useAsync } from "@/hooks";
 import { cn } from "@/components/ui";
+import { useDialog } from "@/components/useDialog";
 import type { Health } from "@/types";
 
 interface NavItem {
@@ -41,6 +16,7 @@ interface NavItem {
   label: string;
   icon: LucideIcon;
   end?: boolean;
+  adminOnly?: boolean;
 }
 
 interface NavGroup {
@@ -49,51 +25,18 @@ interface NavGroup {
 }
 
 const groups: NavGroup[] = [
-  {
-    label: "工作台",
-    items: [
-      { to: "/", label: "总览", icon: LayoutDashboard, end: true },
-      { to: "/conversations", label: "会话", icon: MessagesSquare },
-      { to: "/bots", label: "Bot", icon: Bot },
-      { to: "/goals", label: "目标", icon: Target },
-      { to: "/subagents", label: "子代理", icon: Bot },
-    ],
-  },
-  {
-    label: "自动化",
-    items: [
-      { to: "/jobs", label: "定时任务", icon: Clock3 },
-      { to: "/approvals", label: "审批", icon: ShieldCheck },
-      { to: "/notifications", label: "通知", icon: Bell },
-      { to: "/webhooks", label: "Webhook", icon: Webhook },
-      { to: "/hooks", label: "生命周期钩子", icon: Activity },
-    ],
-  },
-  {
-    label: "知识与工具",
-    items: [
-      { to: "/memories", label: "记忆", icon: Brain },
-      { to: "/skills", label: "技能", icon: Puzzle },
-      { to: "/mcp", label: "MCP 服务", icon: Server },
-      { to: "/plugins", label: "插件", icon: Package },
-      { to: "/search", label: "搜索", icon: Search },
-      { to: "/files", label: "文件", icon: FolderOpen },
-      { to: "/snapshots", label: "快照", icon: ArchiveRestore },
-    ],
-  },
-  {
-    label: "系统",
-    items: [
-      { to: "/audit", label: "审计日志", icon: ScrollText },
-      { to: "/devices", label: "设备", icon: Smartphone },
-      { to: "/users", label: "用户", icon: Users },
-      { to: "/secrets", label: "密钥与凭据", icon: KeyRound },
-      { to: "/backups", label: "备份", icon: ArchiveRestore },
-      { to: "/config", label: "配置", icon: Settings2 },
-      { to: "/models", label: "模型", icon: Cpu },
-      { to: "/settings", label: "设置", icon: Settings },
-    ],
-  },
+  { label: "实例管理", items: [
+    { to: "/", label: "总览", icon: LayoutDashboard, end: true },
+    { to: "/users", label: "用户", icon: Users },
+    { to: "/config", label: "配置", icon: Settings2 },
+    { to: "/models", label: "模型", icon: Cpu },
+  ] },
+  { label: "运维", items: [
+    { to: "/backups", label: "备份", icon: ArchiveRestore },
+    { to: "/plugins", label: "插件", icon: Package },
+    { to: "/audit", label: "审计日志", icon: ScrollText },
+    { to: "/account", label: "管理员账号", icon: UserRound },
+  ] },
 ];
 
 function Logo() {
@@ -106,7 +49,7 @@ function Logo() {
         <span className="rounded-[1px] bg-white" />
       </div>
       <span className="text-[14px] font-semibold tracking-[-0.2px] text-ink">
-        Wency
+        Wency 管理后台
       </span>
     </div>
   );
@@ -139,6 +82,7 @@ function SidebarContent({
         <Logo />
       </div>
 
+      <div className="px-3 pt-3"><a href="/" className="btn btn-secondary w-full">打开用户端 ↗</a></div>
       <nav className="min-h-0 flex-1 overflow-y-auto px-2 py-3">
         {groups.map((group) => (
           <div key={group.label} className="mb-3 last:mb-0">
@@ -146,7 +90,7 @@ function SidebarContent({
               {group.label}
             </div>
             <div className="space-y-px">
-              {group.items.map((item) => (
+              {group.items.filter((item) => !item.adminOnly || me?.user.role === "admin").map((item) => (
                 <NavLink
                   key={item.to}
                   to={item.to}
@@ -239,7 +183,7 @@ function SidebarContent({
               {me?.user.name ?? "—"}
             </div>
             <div className="truncate text-[10px] text-ink-faint">
-              {me?.name ?? me?.platform ?? "device"}
+              {me?.user.role === "admin" ? "管理员" : "普通用户"}
             </div>
           </div>
           <button
@@ -259,8 +203,11 @@ function SidebarContent({
 
 export function AppShell() {
   const [drawer, setDrawer] = useState(false);
+  const drawerRef = useRef<HTMLElement>(null);
+  useDialog(drawer, drawerRef, () => setDrawer(false));
   const location = useLocation();
-  const token = useAuth().token!;
+  const { token: authToken, me } = useAuth();
+  const token = authToken!;
   const health = useAsync(() => api.get<Health>("/v1/health", token), [token]);
   const connected = !health.error && health.data?.status === "ok";
   const degraded = Boolean(health.error) || health.data?.status === "degraded";
@@ -283,6 +230,24 @@ export function AppShell() {
   }, [location.pathname]);
 
   useEffect(() => {
+    const query = window.matchMedia("(min-width: 1024px)");
+    const onChange = () => { if (query.matches) setDrawer(false); };
+    query.addEventListener("change", onChange);
+    return () => query.removeEventListener("change", onChange);
+  }, []);
+
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    const resize = () => document.documentElement.style.setProperty("--viewport-height", `${viewport?.height ?? window.innerHeight}px`);
+    resize();
+    viewport?.addEventListener("resize", resize);
+    return () => {
+      viewport?.removeEventListener("resize", resize);
+      document.documentElement.style.removeProperty("--viewport-height");
+    };
+  }, []);
+
+  useEffect(() => {
     const timer = window.setInterval(() => health.reload(), 30000);
     return () => window.clearInterval(timer);
   }, [health.reload]);
@@ -295,19 +260,20 @@ export function AppShell() {
   };
 
   return (
-    <div className="flex min-h-screen bg-canvas">
+    <div className="app-shell flex min-h-dvh bg-canvas">
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-[208px] border-r border-hairline bg-surface lg:block">
         <SidebarContent {...sidebarProps} />
       </aside>
 
-      <button
-        type="button"
-        onClick={() => setDrawer(true)}
-        className="fixed left-3 top-3 z-20 flex h-8 w-8 items-center justify-center rounded border border-hairline bg-surface/95 text-ink-muted shadow-sm backdrop-blur hover:text-ink lg:hidden"
-        aria-label="打开菜单"
-      >
-        <Menu size={16} />
-      </button>
+      <header className="mobile-header fixed inset-x-0 top-0 z-20 flex items-center gap-3 border-b border-hairline bg-surface/95 px-3 backdrop-blur lg:hidden">
+        <button type="button" onClick={() => setDrawer(true)}
+          className="btn btn-ghost h-11 w-11 shrink-0 p-0"
+          aria-label="打开菜单" aria-expanded={drawer} aria-controls="mobile-navigation">
+          <Menu size={20} />
+        </button>
+        <Logo />
+        <span className="ml-auto max-w-28 truncate text-[12px] text-ink-muted">{me?.user.name}</span>
+      </header>
 
       {drawer ? (
         <div className="fixed inset-0 z-40 lg:hidden">
@@ -316,11 +282,12 @@ export function AppShell() {
             onClick={() => setDrawer(false)}
             aria-hidden="true"
           />
-          <aside className="animate-fade-up absolute inset-y-0 left-0 w-[248px] border-r border-hairline bg-surface shadow-elevated">
+          <aside ref={drawerRef} id="mobile-navigation" role="dialog" aria-modal="true" aria-label="导航菜单"
+            className="mobile-drawer animate-fade-up absolute inset-y-0 left-0 w-[min(288px,calc(100vw-32px))] border-r border-hairline bg-surface shadow-elevated">
             <button
               type="button"
               onClick={() => setDrawer(false)}
-              className="btn btn-ghost absolute right-2 top-2.5 z-10 h-7 w-7 rounded p-0"
+              className="btn btn-ghost absolute right-1 top-0.5 z-10 h-11 w-11 rounded p-0"
               aria-label="关闭菜单"
             >
               <X size={15} />
@@ -334,7 +301,7 @@ export function AppShell() {
       ) : null}
 
       <div className="flex min-w-0 flex-1 flex-col lg:pl-[208px]">
-        <main className="mx-auto w-full max-w-[1440px] flex-1 px-3 pb-4 pt-14 sm:px-5 lg:py-4">
+        <main className="app-main mx-auto w-full min-w-0 max-w-[1440px] flex-1 px-3 pb-4 sm:px-5 lg:py-4">
           <Outlet />
         </main>
       </div>

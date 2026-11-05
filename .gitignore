@@ -14,4 +14,4 @@ dist/
 build/
 browser/node_modules/
 backend-rs/data/
-client/tui/target/
+admin/test-results/
