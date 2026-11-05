@@ -382,6 +382,30 @@ provider 重试、流式 delta 推送、`transform_llm_output` 钩子、草稿�
 验证：`test --all-targets` 383 通过 / 1 失败（已知环境性）；`fmt` 干净、`clippy`
 32 条 = 基线、`doc` 零 warning。
 
+### PR 2.3c — 已完成（白名单与审批决议）
+
+`resolve_calls` 搬到 `agent/turn/approval.rs`（262 行）：bot 级白名单过滤、deny
+名单短路、钩子覆盖、Smart 模式裁决、无人值守拒绝、挂起等待审批。
+
+| 项目 | 结果 |
+| --- | --- |
+| `run_loop` | 376 → **212 行**（起点 892，累计 −76%） |
+| `runtime.rs` | 3,290 → **3,145 行** |
+| 出口 | `enum Resolved { Ready { calls, hook_blocked }, Suspended, Retry }` |
+
+**踩到一个只有跑测试才会暴露的坑**：我用脚本把 20 空格缩进的 `continue;` 批量替换
+成 `return Ok(Resolved::Retry);`，结果把 **Smart 审批循环内部**那个"跳过 ask_user
+继续下一轮 for"的 `continue` 也换掉了——ask_user 因此不再进人工审批队列，
+`smart_approval_never_answers_ask_user` 立刻失败（轮次直接 completed）。
+
+更要紧的是**我的归一化 diff 没能发现它**：我在比对脚本里把两边的
+`return Ok(Resolved::Retry);` 都映射回 `continue;`，等于把差异抹平了。
+教训：归一化只能消掉"我确定是等价的"变换（`&turn`→`turn`、`inputs.` 前缀），
+**控制流关键字必须原样保留参与比对**。改成严格比对后，diff 立刻只剩预期项。
+
+复核之后又把 `hook_blocked` 的所有权交给 `ApprovalInputs`（`Ready` 原样还回来），
+避免为传给 `execute_calls` 而 clone。
+
 ## 剩余工作（交接备忘）
 
 | PR | 状态 | 内容 |
@@ -390,7 +414,7 @@ provider 重试、流式 delta 推送、`transform_llm_output` 钩子、草稿�
 | 2.2 | ✅ 已推送 | `TurnPlan::prepare()` |
 | 2.3a | ✅ 已推送 | `execute_calls` + `finish_without_tools`（run_loop 892 → 673） |
 | 2.3b | ✅ 已推送 | `stream_provider_call`（B3，331 行）→ run_loop 376 行 |
-| 2.3c | 未开始 | `resolve_calls`（白名单 + 审批决议 + 挂起，669–851；落点与输入见上） |
+| 2.3c | ✅ 已推送 | `resolve_calls`（白名单 + 审批 + 挂起）→ run_loop 212 行 |
 | 2.4 | 未开始 | 声明式 `ToolSpec`：schema / bridge 白名单 / 暴露条件三处合一 |
 | 2.5 | 未开始 | 收尾：README 补 `agent/turn/` 与 `tools/` 布局、清理死代码、backlog 勾账 |
 

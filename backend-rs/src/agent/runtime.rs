@@ -29,15 +29,13 @@ use crate::services::notifications;
 use crate::services::otel::{self, OtelExporter};
 use crate::services::push;
 use crate::services::redact;
-use crate::services::settings::{
-    self, ApprovalMode, UserSettings, deny_commands, raw_user_settings,
-};
+use crate::services::settings::{self, UserSettings, deny_commands, raw_user_settings};
 use crate::services::skills::SkillStore;
 use crate::services::tokens;
 use crate::services::users;
 
 use super::clarification;
-use super::policy::{hardline_violation, requires_approval};
+use super::policy::hardline_violation;
 use super::providers::{Provider, ProviderRouter};
 use super::tools::{ToolCallContext, ToolRegistry};
 use super::types::{ImageInput, Message, ProviderEvent, ToolCall};
@@ -99,7 +97,7 @@ fn parse_pending_state(raw: Option<&str>) -> Result<PendingState, String> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SmartVerdict {
+pub(crate) enum SmartVerdict {
     Allow,
     Ask,
     Deny,
@@ -666,190 +664,27 @@ impl AgentRuntime {
                     crate::agent::turn::StepEnd::Done => return Ok(()),
                 }
             }
-            // A bot-level allowlist gates both the advertised schemas and
-            // execution. Disallowed calls still get a tool result so the
-            // provider can continue instead of leaving a dangling call id.
-            let mut permitted = Vec::with_capacity(calls.len());
-            for call in calls {
-                if tool_permitted(&call.name, &allowed_tools, &disabled_tools) {
-                    permitted.push(call);
-                } else {
-                    self.add_message(
-                        &turn,
-                        "tool",
-                        &json!({"error": format!("tool '{}' is disabled for this bot", call.name)})
-                            .to_string(),
-                        vec![],
-                        Some(call.id.clone()),
-                        None,
-                    )
-                    .await?;
-                    let _ = audit::record_scoped(
-                        &self.db,
-                        None,
-                        Some(&turn.user_id),
-                        Some(&turn.bot_id),
-                        "tool.blocked",
-                        Some(&turn.id),
-                        json!({"tool": call.name}),
-                    )
-                    .await;
-                }
-            }
-            let mut calls = permitted;
-
-            let deny_patterns = deny_commands(settings.raw_map());
-            let mut decisions: Vec<(bool, Option<String>)> = calls
-                .iter()
-                .map(|call| {
-                    // Deny-listed commands are refused in perform_call; skip
-                    // the approval prompt so the user is never asked to
-                    // approve something that cannot run anyway.
-                    if super::policy::deny_list_violation(
-                        &call.name,
-                        &call.arguments,
-                        &deny_patterns,
-                    )
-                    .is_some()
-                    {
-                        return (false, None);
-                    }
-                    requires_approval(
-                        &call.name,
-                        &call.arguments,
-                        approval_enabled,
-                        approval_mode,
-                        self.config.approve_all_shell,
-                        &always_allow,
-                    )
-                })
-                .collect();
-            for (index, call) in calls.iter().enumerate() {
-                if hook_blocked.contains_key(&call.id) {
-                    // A blocked call is answered by a tool error; never ask
-                    // the user to approve it.
-                    decisions[index] = (false, None);
-                } else if let Some(message) = hook_approved.get(&call.id) {
-                    if !decisions[index].0 {
-                        decisions[index] = (true, Some(message.clone()));
-                    }
-                }
-            }
-            if approval_enabled && approval_mode == ApprovalMode::Smart {
-                // Smart mode replaces the human prompt for low-risk calls
-                // with an auxiliary model. Anything unclear still escalates
-                // to the normal approval queue; failures fail closed to ASK.
-                let mut reviewed_calls = Vec::with_capacity(calls.len());
-                let mut reviewed_decisions = Vec::with_capacity(decisions.len());
-                let mut denied: Vec<(ToolCall, Option<String>)> = vec![];
-                for (call, decision) in std::mem::take(&mut calls).into_iter().zip(decisions) {
-                    // ask_user is a clarification queue, not a risk decision;
-                    // smart approval must never answer or suppress it.
-                    if !decision.0 || call.name == "ask_user" {
-                        reviewed_calls.push(call);
-                        reviewed_decisions.push(decision);
-                        continue;
-                    }
-                    hooks::emit(
-                        self.db.clone(),
-                        self.config.clone(),
-                        self.registry.executor().clone(),
-                        turn.user_id.clone(),
-                        Some(turn.bot_id.clone()),
-                        turn_scope(&turn),
-                        "pre_approval_request",
-                        json!({
-                            "tool_name": call.name,
-                            "args": call.arguments,
-                            "command": call.arguments.get("command"),
-                            "reason": decision.1,
-                            "mode": "smart",
-                            "tool_call_id": call.id,
-                            "turn_id": turn.id,
-                            "session_id": turn.conversation_id,
-                        }),
-                    );
-                    let verdict = self
-                        .smart_review(&turn, &call, &primary_provider, &model)
-                        .await;
-                    let choice = match verdict {
-                        SmartVerdict::Allow => Some("allow"),
-                        SmartVerdict::Deny => Some("deny"),
-                        SmartVerdict::Ask => None,
-                    };
-                    if let Some(choice) = choice {
-                        hooks::emit(
-                            self.db.clone(),
-                            self.config.clone(),
-                            self.registry.executor().clone(),
-                            turn.user_id.clone(),
-                            Some(turn.bot_id.clone()),
-                            turn_scope(&turn),
-                            "post_approval_response",
-                            json!({
-                                "tool_name": call.name,
-                                "args": call.arguments,
-                                "tool_call_id": call.id,
-                                "turn_id": turn.id,
-                                "session_id": turn.conversation_id,
-                                "choice": choice,
-                                "decided_by": "smart",
-                            }),
-                        );
-                    }
-                    match verdict {
-                        SmartVerdict::Allow => {
-                            let _ = audit::record_scoped(
-                                &self.db,
-                                None,
-                                Some(&turn.user_id),
-                                Some(&turn.bot_id),
-                                "approval.smart_allowed",
-                                Some(&turn.id),
-                                json!({"tool": &call.name, "reason": &decision.1}),
-                            )
-                            .await;
-                            reviewed_calls.push(call);
-                            reviewed_decisions.push((false, None));
-                        }
-                        SmartVerdict::Deny => denied.push((call, decision.1)),
-                        SmartVerdict::Ask => {
-                            reviewed_calls.push(call);
-                            reviewed_decisions.push(decision);
-                        }
-                    }
-                }
-                calls = reviewed_calls;
-                decisions = reviewed_decisions;
-                for (call, reason) in denied {
-                    self.record_smart_denial(&turn, &call, reason.as_deref())
-                        .await?;
-                }
-            }
-            if decisions.iter().any(|(required, _)| *required) {
-                if is_unattended_origin(&turn.origin) {
-                    // Nobody is present to answer an approval for a scheduled
-                    // job or webhook. Refuse the gated calls immediately and
-                    // feed the denial back to the model instead of leaving
-                    // the turn (and possibly the job) hanging for minutes.
-                    let gated = std::mem::take(&mut calls);
-                    for (call, (required, reason)) in gated.into_iter().zip(decisions) {
-                        if required {
-                            self.record_unattended_denial(&turn, &call, reason.as_deref())
-                                .await?;
-                        } else {
-                            calls.push(call);
-                        }
-                    }
-                    if calls.is_empty() {
-                        continue;
-                    }
-                } else {
-                    self.suspend(&turn, &calls, &decisions, &hook_blocked)
-                        .await?;
-                    return Ok(());
-                }
-            }
+            let approval_inputs = crate::agent::turn::ApprovalInputs {
+                settings: &settings,
+                allowed_tools: &allowed_tools,
+                disabled_tools: &disabled_tools,
+                approval_enabled,
+                approval_mode,
+                always_allow: &always_allow,
+                provider: &primary_provider,
+                model: &model,
+                hook_blocked,
+                hook_approved: &hook_approved,
+            };
+            let (calls, hook_blocked) =
+                match self.resolve_calls(&turn, calls, approval_inputs).await? {
+                    crate::agent::turn::Resolved::Ready {
+                        calls,
+                        hook_blocked,
+                    } => (calls, hook_blocked),
+                    crate::agent::turn::Resolved::Suspended => return Ok(()),
+                    crate::agent::turn::Resolved::Retry => continue,
+                };
 
             match self
                 .execute_calls(&turn, calls, &hook_blocked, &mut edited_paths_seen)
@@ -864,7 +699,7 @@ impl AgentRuntime {
         Ok(())
     }
 
-    async fn suspend(
+    pub(crate) async fn suspend(
         &self,
         turn: &TurnRow,
         calls: &[ToolCall],
@@ -1418,7 +1253,7 @@ impl AgentRuntime {
     /// without a human. The call is classified before the tool executes, so
     /// no side effects have happened yet. Timeouts, provider errors, empty
     /// output and unparseable answers all degrade to ASK (human approval).
-    async fn smart_review(
+    pub(crate) async fn smart_review(
         &self,
         turn: &TurnRow,
         call: &ToolCall,
@@ -1535,7 +1370,7 @@ impl AgentRuntime {
         verdict
     }
 
-    async fn record_smart_denial(
+    pub(crate) async fn record_smart_denial(
         &self,
         turn: &TurnRow,
         call: &ToolCall,
@@ -1577,7 +1412,7 @@ impl AgentRuntime {
         Ok(())
     }
 
-    async fn record_unattended_denial(
+    pub(crate) async fn record_unattended_denial(
         &self,
         turn: &TurnRow,
         call: &ToolCall,
@@ -2707,7 +2542,7 @@ impl AgentRuntime {
     }
 }
 
-fn is_unattended_origin(origin: &str) -> bool {
+pub(crate) fn is_unattended_origin(origin: &str) -> bool {
     matches!(origin, "job" | "webhook" | "heartbeat" | "openai_api")
 }
 
