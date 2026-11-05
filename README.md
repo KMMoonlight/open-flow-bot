@@ -115,7 +115,8 @@ executor/      Python 执行器参考原型
 - [admin/README.md](admin/README.md) —— 用户端与管理后台
 - [design/two-tier-architecture.md](design/two-tier-architecture.md) —— Docker 后端与 Web 控制台的架构和职责
 - [docs/backlog.md](docs/backlog.md) —— 架构评审结论与技术债清单
-- [docs/refactor-batch-1.md](docs/refactor-batch-1.md) —— 第一批改造方案（db 层、状态枚举、类型化设置）
+- [docs/refactor-batch-1.md](docs/refactor-batch-1.md) —— 第一批改造方案与完成情况（db 层、状态枚举、类型化设置）
+- [docs/refactor-batch-2.md](docs/refactor-batch-2.md) —— 第二批改造方案（拆 `run_loop` 与 `tools.rs`）
 
 ## 现在到什么程度
 
