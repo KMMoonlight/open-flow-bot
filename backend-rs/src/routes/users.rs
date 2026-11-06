@@ -1,7 +1,6 @@
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use serde::Deserialize;
-use serde_json::{Value, json};
 
 use crate::auth::Admin;
 use crate::error::{ApiError, ApiResult};
@@ -81,6 +80,12 @@ pub struct UserChanges {
     pub password_reset: Option<bool>,
 }
 
+/// 删除用户的结果：把清掉了什么原样回给调用方。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct UserDeleted {
+    pub deleted: users::PurgeSummary,
+}
+
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct UserUpdated {
     pub user: UserResponse,
@@ -135,7 +140,7 @@ pub async fn create(
         Some(&admin.0.id),
         "user.created",
         Some(&user.id),
-        json!({"name": user.name, "email": user.email, "role": user.role}),
+        serde_json::json!({"name": user.name, "email": user.email, "role": user.role}),
     )
     .await;
     Ok(Json(UserCreated {
@@ -242,7 +247,7 @@ pub async fn delete(
     admin: Admin,
     Path(user_id): Path<String>,
     Query(query): Query<DeleteQuery>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<UserDeleted>> {
     if query.confirm.as_deref() != Some("delete") {
         return Err(ApiError::BadRequest(
             "pass ?confirm=delete to delete a user permanently".into(),
@@ -269,8 +274,8 @@ pub async fn delete(
         Some(&admin.0.id),
         "user.deleted",
         Some(&user_id),
-        json!({"name": summary.name, "bots": summary.bots, "snapshots": summary.snapshots_purged}),
+        serde_json::json!({"name": summary.name, "bots": summary.bots, "snapshots": summary.snapshots_purged}),
     )
     .await;
-    Ok(Json(json!({"deleted": summary})))
+    Ok(Json(UserDeleted { deleted: summary }))
 }

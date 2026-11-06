@@ -1,6 +1,5 @@
 use axum::Json;
 use axum::extract::State;
-use serde_json::{Value, json};
 
 use crate::auth::Device;
 use crate::error::ApiResult;
@@ -9,6 +8,14 @@ use crate::state::AppState;
 
 /// Plugin manifests are operator-owned files loaded at startup, so this
 /// endpoint is read-only for authenticated users.
-pub async fn list(State(_state): State<AppState>, _device: Device) -> ApiResult<Json<Value>> {
-    Ok(Json(json!({"plugins": plugins::infos()})))
+/// 已加载的插件清单。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct PluginList {
+    pub plugins: Vec<plugins::PluginInfo>,
+}
+
+pub async fn list(State(_state): State<AppState>, _device: Device) -> ApiResult<Json<PluginList>> {
+    Ok(Json(PluginList {
+        plugins: plugins::infos(),
+    }))
 }

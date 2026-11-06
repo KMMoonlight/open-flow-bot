@@ -64,6 +64,12 @@ api_types! {
     "UserCreated" => crate::routes::users::UserCreated,
     "UserUpdated" => crate::routes::users::UserUpdated,
     "UserChanges" => crate::routes::users::UserChanges,
+    // plugins / 用户删除 / 会话分支
+    "PluginInfo" => crate::services::plugins::PluginInfo,
+    "PluginList" => crate::routes::plugins::PluginList,
+    "PurgeSummary" => crate::services::users::PurgeSummary,
+    "UserDeleted" => crate::routes::users::UserDeleted,
+    "ConversationBranched" => crate::routes::conversations::ConversationBranched,
     // model profiles 删除 / 压缩
     "ProfileDeleted" => crate::routes::model_profiles::ProfileDeleted,
     "SummaryResponse" => crate::services::compression::SummaryResponse,

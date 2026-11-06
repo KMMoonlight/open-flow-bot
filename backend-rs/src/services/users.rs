@@ -309,7 +309,7 @@ pub async fn unarchive_bot(db: &SqlitePool, bot_id: &str) -> Result<bool, sqlx::
 }
 
 /// Everything removed when a user is deleted, for the audit trail and the CLI.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, ts_rs::TS)]
 pub struct PurgeSummary {
     pub user_id: String,
     pub name: String,

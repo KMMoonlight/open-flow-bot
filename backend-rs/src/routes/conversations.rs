@@ -22,6 +22,21 @@ use crate::state::AppState;
 
 pub use crate::db::models::ConversationRow;
 
+/// 分支出一段新会话的结果。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct ConversationBranched {
+    pub id: String,
+    pub user_id: String,
+    pub bot_id: String,
+    pub title: String,
+    pub created_at: String,
+    pub updated_at: String,
+    /// 从哪个会话分出来的。
+    pub source_conversation_id: String,
+    /// 复制过去的消息条数。
+    pub messages: i64,
+}
+
 /// 重新生成的响应：新一轮 + 被丢弃的消息条数。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct RegenerateResponse {
@@ -514,7 +529,7 @@ pub async fn branch(
     Path(conversation_id): Path<String>,
     device: Device,
     Json(body): Json<BranchConversation>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<ConversationBranched>> {
     let Some((source_title, bot_id)) =
         crate::db::conversations::branch_source(&state.db, &conversation_id, &device.user_id)
             .await?
@@ -579,16 +594,16 @@ pub async fn branch(
         json!({"source_conversation_id": conversation_id, "up_to_seq": up_to_seq, "messages": copied}),
     )
     .await;
-    Ok(Json(json!({
-        "id": new_id,
-        "user_id": device.user_id,
-        "bot_id": bot_id,
-        "title": title,
-        "created_at": created,
-        "updated_at": created,
-        "source_conversation_id": conversation_id,
-        "messages": copied,
-    })))
+    Ok(Json(ConversationBranched {
+        id: new_id,
+        user_id: device.user_id,
+        bot_id,
+        title,
+        created_at: created.clone(),
+        updated_at: created,
+        source_conversation_id: conversation_id,
+        messages: copied,
+    }))
 }
 
 pub async fn delete_message(

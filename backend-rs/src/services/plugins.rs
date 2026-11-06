@@ -20,7 +20,7 @@ const MAX_TOOL_DESCRIPTION_CHARS: usize = 2_000;
 const MAX_TOOL_RESPONSE_CHARS: usize = 50_000;
 const MAX_TOOL_TIMEOUT_SECONDS: u64 = 120;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, ts_rs::TS)]
 pub struct PluginInfo {
     pub name: String,
     pub description: String,
@@ -397,21 +397,9 @@ pub async fn load(config: &Config) -> usize {
     count
 }
 
-pub fn infos() -> Vec<Value> {
+pub fn infos() -> Vec<PluginInfo> {
     let registry = registry().read().unwrap_or_else(|error| error.into_inner());
-    registry
-        .plugins
-        .iter()
-        .map(|plugin| {
-            json!({
-                "name": plugin.name,
-                "description": plugin.description,
-                "source": plugin.source,
-                "hooks": plugin.hooks,
-                "tools": plugin.tools,
-            })
-        })
-        .collect()
+    registry.plugins.clone()
 }
 
 /// Function schemas for every enabled plugin tool, ready to append to the
@@ -640,9 +628,9 @@ mod tests {
         assert_eq!(load(&config).await, 1);
         let loaded = infos();
         assert_eq!(loaded.len(), 1);
-        assert_eq!(loaded[0]["name"], "audit");
-        assert_eq!(loaded[0]["hooks"], 1);
-        assert_eq!(loaded[0]["tools"], 1);
+        assert_eq!(loaded[0].name, "audit");
+        assert_eq!(loaded[0].hooks, 1);
+        assert_eq!(loaded[0].tools, 1);
 
         let schemas = tool_schemas();
         assert_eq!(schemas.len(), 1);

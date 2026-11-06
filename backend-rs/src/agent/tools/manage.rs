@@ -103,14 +103,8 @@ impl ToolRegistry {
                 let mut entries = Vec::new();
                 if kind == "all" || kind == "plugin" {
                     for plugin in crate::services::plugins::infos() {
-                        let name = plugin
-                            .get("name")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default();
-                        let description = plugin
-                            .get("description")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default();
+                        let name = plugin.name.as_str();
+                        let description = plugin.description.as_str();
                         if query.is_empty()
                             || name.to_ascii_lowercase().contains(&query)
                             || description.to_ascii_lowercase().contains(&query)
