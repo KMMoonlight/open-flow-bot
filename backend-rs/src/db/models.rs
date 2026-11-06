@@ -151,3 +151,18 @@ pub struct WebhookRow {
     pub signature_required: i64,
     pub created_at: String,
 }
+
+/// `files` 表的显式列。
+pub const FILE_COLUMNS: &str = "id, user_id, sha256, name, mime, size, path, created_at";
+
+#[derive(Debug, sqlx::FromRow)]
+pub struct FileRow {
+    pub id: String,
+    pub user_id: String,
+    pub sha256: String,
+    pub name: String,
+    pub mime: String,
+    pub size: i64,
+    pub path: String,
+    pub created_at: String,
+}

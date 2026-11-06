@@ -8,7 +8,6 @@ use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use sqlx::FromRow;
 
 use crate::auth::Device;
 use crate::db::now_iso;
@@ -22,16 +21,7 @@ use crate::state::AppState;
 /// long before the documented 50MB mark.
 pub const MAX_FILE_BYTES: usize = 50 * 1024 * 1024;
 
-#[derive(Debug, FromRow)]
-struct FileRow {
-    id: String,
-    sha256: String,
-    name: String,
-    mime: String,
-    size: i64,
-    path: String,
-    created_at: String,
-}
+pub use crate::db::models::FileRow;
 
 pub async fn upload(
     State(state): State<AppState>,
@@ -66,20 +56,11 @@ pub async fn upload(
         return Err(ApiError::BadRequest("file is larger than 50MB".into()));
     }
     let digest = format!("{:x}", Sha256::digest(&data));
-    let already_stored: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM files WHERE user_id = ? AND sha256 = ?")
-            .bind(&device.user_id)
-            .bind(&digest)
-            .fetch_one(&state.db)
-            .await?;
+    let already_stored =
+        crate::db::files::exists_with_digest(&state.db, &device.user_id, &digest).await?;
     let quota = state.config.user_storage_quota_bytes;
-    if quota > 0 && already_stored == 0 {
-        let used: i64 = sqlx::query_scalar(
-            "SELECT COALESCE(SUM(size), 0) FROM (SELECT DISTINCT sha256, size FROM files WHERE user_id = ?)",
-        )
-        .bind(&device.user_id)
-        .fetch_one(&state.db)
-        .await?;
+    if quota > 0 && !already_stored {
+        let used = crate::db::files::used_bytes(&state.db, &device.user_id).await?;
         if used + data.len() as i64 > quota {
             return Err(ApiError::PayloadTooLarge(format!(
                 "user storage quota exceeded ({used}/{} bytes)",
@@ -122,18 +103,17 @@ pub async fn upload(
     };
     let file_id = uuid::Uuid::new_v4().simple().to_string();
     let created = now_iso();
-    sqlx::query(
-        "INSERT INTO files(id, user_id, sha256, name, mime, size, path, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
+    crate::db::files::create(
+        &state.db,
+        &file_id,
+        &device.user_id,
+        &digest,
+        &name.chars().take(200).collect::<String>(),
+        &mime,
+        data.len() as i64,
+        &path.to_string_lossy(),
+        &created,
     )
-    .bind(&file_id)
-    .bind(&device.user_id)
-    .bind(&digest)
-    .bind(name.chars().take(200).collect::<String>())
-    .bind(&mime)
-    .bind(data.len() as i64)
-    .bind(path.to_string_lossy().to_string())
-    .bind(&created)
-    .execute(&state.db)
     .await?;
     let _ = audit::record(
         &state.db,
@@ -178,14 +158,7 @@ pub async fn list(
 ) -> ApiResult<Json<Value>> {
     let limit = query.limit.clamp(1, 200);
     let offset = query.offset.max(0);
-    let rows: Vec<FileRow> = sqlx::query_as(
-        "SELECT * FROM files WHERE user_id = ? ORDER BY created_at DESC LIMIT ? OFFSET ?",
-    )
-    .bind(&device.user_id)
-    .bind(limit)
-    .bind(offset)
-    .fetch_all(&state.db)
-    .await?;
+    let rows = crate::db::files::list_for_user(&state.db, &device.user_id, limit, offset).await?;
     let items: Vec<Value> = rows
         .into_iter()
         .map(|row| {
@@ -207,37 +180,20 @@ pub async fn delete(
     Path(file_id): Path<String>,
     device: Device,
 ) -> ApiResult<StatusCode> {
-    let row: Option<FileRow> = sqlx::query_as("SELECT * FROM files WHERE id = ? AND user_id = ?")
-        .bind(&file_id)
-        .bind(&device.user_id)
-        .fetch_optional(&state.db)
-        .await?;
+    let row = crate::db::files::find_for_user(&state.db, &file_id, &device.user_id).await?;
     let Some(row) = row else {
         return Err(ApiError::NotFound("file not found".into()));
     };
-    let attached: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM message_attachments WHERE file_id = ?")
-            .bind(&file_id)
-            .fetch_one(&state.db)
-            .await?;
+    let attached = crate::db::files::attachments_of(&state.db, &file_id).await?;
     if attached > 0 {
         return Err(ApiError::Conflict(
             "file is attached to a message; delete the message first".into(),
         ));
     }
-    let same_blob: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM files WHERE user_id = ? AND sha256 = ? AND id != ?",
-    )
-    .bind(&device.user_id)
-    .bind(&row.sha256)
-    .bind(&file_id)
-    .fetch_one(&state.db)
-    .await?;
-    sqlx::query("DELETE FROM files WHERE id = ? AND user_id = ?")
-        .bind(&file_id)
-        .bind(&device.user_id)
-        .execute(&state.db)
-        .await?;
+    let same_blob =
+        crate::db::files::other_rows_with_digest(&state.db, &device.user_id, &row.sha256, &file_id)
+            .await?;
+    crate::db::files::delete(&state.db, &file_id, &device.user_id).await?;
     if same_blob == 0 {
         let _ = tokio::fs::remove_file(&row.path).await;
         let _ = tokio::fs::remove_file(documents::text_path_for(&row.path)).await;
@@ -259,11 +215,7 @@ pub async fn download(
     device: Device,
     headers: HeaderMap,
 ) -> ApiResult<Response> {
-    let row: Option<FileRow> = sqlx::query_as("SELECT * FROM files WHERE id = ? AND user_id = ?")
-        .bind(&file_id)
-        .bind(&device.user_id)
-        .fetch_optional(&state.db)
-        .await?;
+    let row = crate::db::files::find_for_user(&state.db, &file_id, &device.user_id).await?;
     let Some(row) = row else {
         return Err(ApiError::NotFound("file not found".into()));
     };
@@ -345,11 +297,7 @@ pub async fn text(
     Query(query): Query<TextQuery>,
     device: Device,
 ) -> ApiResult<Json<Value>> {
-    let row: Option<FileRow> = sqlx::query_as("SELECT * FROM files WHERE id = ? AND user_id = ?")
-        .bind(&file_id)
-        .bind(&device.user_id)
-        .fetch_optional(&state.db)
-        .await?;
+    let row = crate::db::files::find_for_user(&state.db, &file_id, &device.user_id).await?;
     let Some(row) = row else {
         return Err(ApiError::NotFound("file not found".into()));
     };

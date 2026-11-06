@@ -20,6 +20,7 @@ use crate::config::Config;
 pub mod conversations;
 pub mod devices;
 pub mod events;
+pub mod files;
 pub mod messages;
 pub mod models;
 pub mod status;
