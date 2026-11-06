@@ -99,6 +99,52 @@ pub async fn revoke(
     Ok(result.rows_affected() == 1)
 }
 
+/// 撤销某用户全部未撤销设备（改密码时强制所有端重新登录）。
+pub async fn revoke_all(
+    pool: &SqlitePool,
+    user_id: &str,
+    revoked_at: &str,
+) -> Result<u64, sqlx::Error> {
+    let result =
+        sqlx::query("UPDATE devices SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL")
+            .bind(revoked_at)
+            .bind(user_id)
+            .execute(pool)
+            .await?;
+    Ok(result.rows_affected())
+}
+
+/// 事务内设置密码（管理员重置密码与撤销设备要一起生效）。
+pub async fn set_password_in(
+    conn: &mut sqlx::SqliteConnection,
+    user_id: &str,
+    hash: &str,
+    updated_at: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE users SET password_hash = ?, password_updated_at = ? WHERE id = ?")
+        .bind(hash)
+        .bind(updated_at)
+        .bind(user_id)
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
+/// 事务内撤销全部设备。
+pub async fn revoke_all_in(
+    conn: &mut sqlx::SqliteConnection,
+    user_id: &str,
+    revoked_at: &str,
+) -> Result<u64, sqlx::Error> {
+    let result =
+        sqlx::query("UPDATE devices SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL")
+            .bind(revoked_at)
+            .bind(user_id)
+            .execute(&mut *conn)
+            .await?;
+    Ok(result.rows_affected())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

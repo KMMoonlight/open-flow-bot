@@ -94,6 +94,31 @@ pub async fn reload(pool: &SqlitePool, approval_id: &str) -> Result<ApprovalRow,
         .await
 }
 
+/// 取消某个 turn 下所有待审批（turn 被取消时用）。
+pub async fn cancel_pending_for_turn(pool: &SqlitePool, turn_id: &str) -> Result<u64, sqlx::Error> {
+    let result = sqlx::query(
+        "UPDATE approvals SET status = 'cancelled' WHERE turn_id = ? AND status = 'pending'",
+    )
+    .bind(turn_id)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected())
+}
+
+/// 该用户所有待审批（同步端点用）。
+pub async fn pending_for_user(
+    pool: &SqlitePool,
+    user_id: &str,
+) -> Result<Vec<ApprovalRow>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT * FROM approvals WHERE status = 'pending' \
+           AND turn_id IN (SELECT id FROM turns WHERE user_id = ?) ORDER BY created_at DESC",
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

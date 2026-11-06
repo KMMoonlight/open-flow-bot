@@ -171,7 +171,8 @@
   `oauth_client_secret` 这类相邻列绑错不会报错）；
   批 5 收尾 `conversations` 域剩余 9 处 → **0**（分支复制的建会话/附件挂载改走事务版
   `create_in` / `copy_attachments`，列表查询的四条固定变体进 `db/conversations::list`，
-  `attachments_for` 的 SQL 进 `db::messages`）。
+  `attachments_for` 的 SQL 进 `db::messages`；
+  批 5 再收 `turns`(5) / `users`(3) / `sync`(3) 三域 → 0，路由侧 `sqlx::query` 剩 **26** 处。
 - 业务代码中无状态字符串字面量比较。
 - 超过 200 行的函数从 19 个降到 ≤5 个。
 - 测试数从 351 增长到 ≥420（当前 377），CI 三 job 全绿。

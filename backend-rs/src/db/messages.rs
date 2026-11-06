@@ -529,6 +529,16 @@ pub async fn attachments_for(
     Ok(rows)
 }
 
+/// 把文件挂到某条消息上（重复挂载忽略）。
+pub async fn attach_file(pool: &SqlitePool, seq: i64, file_id: &str) -> Result<(), sqlx::Error> {
+    sqlx::query("INSERT OR IGNORE INTO message_attachments(message_seq, file_id) VALUES(?, ?)")
+        .bind(seq)
+        .bind(file_id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

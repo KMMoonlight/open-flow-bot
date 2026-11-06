@@ -4,7 +4,6 @@ use axum::Json;
 use axum::extract::{Query, State};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sqlx::FromRow;
 
 use crate::auth::Device;
 use crate::db::events;
@@ -27,16 +26,6 @@ pub struct SyncQuery {
 
 fn default_limit() -> i64 {
     500
-}
-
-#[derive(FromRow)]
-struct ConversationRow {
-    id: String,
-    bot_id: String,
-    title: String,
-    created_at: String,
-    updated_at: String,
-    archived_at: Option<String>,
 }
 
 pub async fn sync(
@@ -90,12 +79,8 @@ pub async fn sync(
         .collect();
 
     let conversations: Vec<Value> = if query.since_seq == 0 {
-        let rows: Vec<ConversationRow> = sqlx::query_as(
-            "SELECT id, bot_id, title, created_at, updated_at, archived_at FROM conversations WHERE user_id = ? AND archived_at IS NULL ORDER BY updated_at DESC LIMIT 100",
-        )
-        .bind(&device.user_id)
-        .fetch_all(&state.db)
-        .await?;
+        let rows =
+            crate::db::conversations::recent_unarchived(&state.db, &device.user_id, 100).await?;
         rows.into_iter()
             .map(|row| {
                 json!({
@@ -110,17 +95,10 @@ pub async fn sync(
             .collect()
     } else {
         let mut result = vec![];
-        for chunk in conversation_ids.chunks(400) {
-            let placeholders = vec!["?"; chunk.len()].join(",");
-            let sql = format!(
-                "SELECT id, bot_id, title, created_at, updated_at, archived_at FROM conversations WHERE id IN ({placeholders}) AND user_id = ?"
-            );
-            let mut request = sqlx::query_as::<_, ConversationRow>(&sql);
-            for id in chunk {
-                request = request.bind(id);
-            }
-            request = request.bind(&device.user_id);
-            for row in request.fetch_all(&state.db).await? {
+        for row in
+            crate::db::conversations::by_ids(&state.db, &conversation_ids, &device.user_id).await?
+        {
+            {
                 result.push(json!({
                     "id": row.id,
                     "bot_id": row.bot_id,
@@ -156,12 +134,7 @@ pub async fn sync(
         }
     }
 
-    let approvals = sqlx::query_as::<_, crate::db::models::ApprovalRow>(
-        "SELECT * FROM approvals WHERE status = 'pending' AND turn_id IN (SELECT id FROM turns WHERE user_id = ?) ORDER BY created_at DESC",
-    )
-    .bind(&device.user_id)
-    .fetch_all(&state.db)
-    .await?;
+    let approvals = crate::db::approvals::pending_for_user(&state.db, &device.user_id).await?;
     let notification_entries =
         notifications::list(&state.db, &device.user_id, true, None, 20, 0).await?;
     let unread_notifications = notifications::unread_count(&state.db, &device.user_id).await?;

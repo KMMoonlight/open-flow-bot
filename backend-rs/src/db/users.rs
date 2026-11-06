@@ -106,6 +106,15 @@ pub async fn profile(
         .await
 }
 
+/// 用户名（大小写不敏感）是否已被占用。
+pub async fn name_taken(pool: &SqlitePool, name: &str) -> Result<bool, sqlx::Error> {
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE lower(name) = lower(?)")
+        .bind(name)
+        .fetch_one(pool)
+        .await?;
+    Ok(count != 0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

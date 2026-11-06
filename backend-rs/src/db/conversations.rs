@@ -248,6 +248,73 @@ pub async fn exists_any(pool: &SqlitePool, conversation_id: &str) -> Result<bool
     Ok(row.is_some())
 }
 
+/// 建 turn 时要的会话上下文：`(title, user_id, bot_id)`。
+pub async fn create_context(
+    pool: &SqlitePool,
+    conversation_id: &str,
+    user_id: &str,
+) -> Result<Option<(String, String, String)>, sqlx::Error> {
+    sqlx::query_as("SELECT title, user_id, bot_id FROM conversations WHERE id = ? AND user_id = ?")
+        .bind(conversation_id)
+        .bind(user_id)
+        .fetch_optional(pool)
+        .await
+}
+
+/// 首次发言时自动命名会话。
+pub async fn set_title(
+    pool: &SqlitePool,
+    conversation_id: &str,
+    title: &str,
+    updated_at: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE conversations SET title = ?, updated_at = ? WHERE id = ?")
+        .bind(title)
+        .bind(updated_at)
+        .bind(conversation_id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// 同步用：最近 100 个未归档会话（`updated_at` 倒序）。
+pub async fn recent_unarchived(
+    pool: &SqlitePool,
+    user_id: &str,
+    limit: i64,
+) -> Result<Vec<super::models::SyncConversationRow>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT id, bot_id, title, created_at, updated_at, archived_at FROM conversations \
+         WHERE user_id = ? AND archived_at IS NULL ORDER BY updated_at DESC LIMIT ?",
+    )
+    .bind(user_id)
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+}
+
+/// 同步用：按 id 批量取会话（分块避免超出参数上限）。
+pub async fn by_ids(
+    pool: &SqlitePool,
+    ids: &[String],
+    user_id: &str,
+) -> Result<Vec<super::models::SyncConversationRow>, sqlx::Error> {
+    let mut rows = Vec::new();
+    for chunk in ids.chunks(400) {
+        let placeholders = vec!["?"; chunk.len()].join(",");
+        let sql = format!(
+            "SELECT id, bot_id, title, created_at, updated_at, archived_at FROM conversations \
+             WHERE id IN ({placeholders}) AND user_id = ?"
+        );
+        let mut request = sqlx::query_as::<_, super::models::SyncConversationRow>(&sql);
+        for id in chunk {
+            request = request.bind(id);
+        }
+        rows.extend(request.bind(user_id).fetch_all(pool).await?);
+    }
+    Ok(rows)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -265,3 +265,14 @@ pub struct MessageAttachmentRow {
     pub size: i64,
     pub sha256: String,
 }
+
+/// 同步接口用的会话概要（不含最后消息预览）。
+#[derive(Debug, sqlx::FromRow)]
+pub struct SyncConversationRow {
+    pub id: String,
+    pub bot_id: String,
+    pub title: String,
+    pub created_at: String,
+    pub updated_at: String,
+    pub archived_at: Option<String>,
+}

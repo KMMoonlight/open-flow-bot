@@ -50,14 +50,10 @@ pub async fn create(
     if body.text.trim().is_empty() {
         return Err(ApiError::BadRequest("text is required".into()));
     }
-    let conversation: Option<(String, String, String, String)> = sqlx::query_as(
-        "SELECT id, title, user_id, bot_id FROM conversations WHERE id = ? AND user_id = ?",
-    )
-    .bind(&conversation_id)
-    .bind(&device.user_id)
-    .fetch_optional(&state.db)
-    .await?;
-    let Some((_, title, user_id, bot_id)) = conversation else {
+    let Some((title, user_id, bot_id)) =
+        crate::db::conversations::create_context(&state.db, &conversation_id, &device.user_id)
+            .await?
+    else {
         return Err(ApiError::NotFound("conversation not found".into()));
     };
 
@@ -86,12 +82,9 @@ pub async fn create(
 
     let mut attachments = vec![];
     for file_id in &body.attachments {
-        let row: Option<(String, String, String)> =
-            sqlx::query_as("SELECT id, name, path FROM files WHERE id = ? AND user_id = ?")
-                .bind(file_id)
-                .bind(&device.user_id)
-                .fetch_optional(&state.db)
-                .await?;
+        let row = crate::db::files::find_for_user(&state.db, file_id, &device.user_id)
+            .await?
+            .map(|row| (row.id, row.name, row.path));
         let Some((id, name, path)) = row else {
             return Err(ApiError::BadRequest(format!(
                 "unknown attachment: {file_id}"
@@ -166,11 +159,7 @@ pub async fn create(
     }
     let seq = state.runtime.append_user_message(&turn, &text).await?;
     for (id, _, _) in &attachments {
-        sqlx::query("INSERT OR IGNORE INTO message_attachments(message_seq, file_id) VALUES(?, ?)")
-            .bind(seq)
-            .bind(id)
-            .execute(&state.db)
-            .await?;
+        crate::db::messages::attach_file(&state.db, seq, id).await?;
     }
 
     if title.is_empty() || title == "New conversation" || title == "New Conversation" {
@@ -182,11 +171,7 @@ pub async fn create(
             .chars()
             .take(60)
             .collect();
-        sqlx::query("UPDATE conversations SET title = ?, updated_at = ? WHERE id = ?")
-            .bind(&new_title)
-            .bind(&created)
-            .bind(&conversation_id)
-            .execute(&state.db)
+        crate::db::conversations::set_title(&state.db, &conversation_id, &new_title, &created)
             .await?;
     }
 
@@ -234,12 +219,7 @@ pub async fn cancel(
         return Ok(Json(turn_payload(&row)));
     }
     crate::db::turns::cancel(&state.db, &turn_id, &now_iso(), false).await?;
-    sqlx::query(
-        "UPDATE approvals SET status = 'cancelled' WHERE turn_id = ? AND status = 'pending'",
-    )
-    .bind(&turn_id)
-    .execute(&state.db)
-    .await?;
+    crate::db::approvals::cancel_pending_for_turn(&state.db, &turn_id).await?;
     let event = record_event(
         &state.db,
         "turn.cancelled",

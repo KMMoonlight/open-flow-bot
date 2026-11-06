@@ -53,12 +53,7 @@ pub async fn create(
             return Err(ApiError::BadRequest("invalid email".into()));
         }
     }
-    let existing: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE lower(name) = lower(?)")
-            .bind(name)
-            .fetch_one(&state.db)
-            .await?;
-    if existing != 0 {
+    if crate::db::users::name_taken(&state.db, name).await? {
         return Err(ApiError::Conflict("username is already in use".into()));
     }
     let password_hash = body
@@ -156,22 +151,12 @@ pub async fn update(
 
     if let Some(hash) = password_hash {
         let mut transaction = state.db.begin().await?;
-        sqlx::query("UPDATE users SET password_hash = ?, password_updated_at = ? WHERE id = ?")
-            .bind(hash)
-            .bind(crate::db::now_iso())
-            .bind(&user_id)
-            .execute(&mut *transaction)
-            .await?;
-        let revoked = sqlx::query(
-            "UPDATE devices SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL",
-        )
-        .bind(crate::db::now_iso())
-        .bind(&user_id)
-        .execute(&mut *transaction)
-        .await?;
+        let now = crate::db::now_iso();
+        crate::db::devices::set_password_in(&mut transaction, &user_id, &hash, &now).await?;
+        let revoked = crate::db::devices::revoke_all_in(&mut transaction, &user_id, &now).await?;
         transaction.commit().await?;
         changes["password_reset"] = json!(true);
-        changes["revoked_devices"] = json!(revoked.rows_affected());
+        changes["revoked_devices"] = json!(revoked);
     }
     let user = users::get_user(&state.db, &user_id)
         .await?
