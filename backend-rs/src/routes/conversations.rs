@@ -5,7 +5,7 @@ use axum::body::Body;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::Response;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::{FromRow, SqlitePool};
 
@@ -30,16 +30,7 @@ struct ConversationListRow {
     last_message: Option<String>,
 }
 
-#[derive(Debug, FromRow, Serialize)]
-pub struct ConversationRow {
-    pub id: String,
-    pub user_id: String,
-    pub bot_id: String,
-    pub title: String,
-    pub created_at: String,
-    pub updated_at: String,
-    pub archived_at: Option<String>,
-}
+pub use crate::db::models::ConversationRow;
 
 use crate::db::models::MessageRow;
 
@@ -191,16 +182,14 @@ pub async fn create(
         .chars()
         .take(200)
         .collect::<String>();
-    sqlx::query(
-        "INSERT INTO conversations(id, user_id, bot_id, title, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?)",
+    crate::db::conversations::create(
+        &state.db,
+        &conversation_id,
+        &device.user_id,
+        &bot_id,
+        &title,
+        &created,
     )
-    .bind(&conversation_id)
-    .bind(&device.user_id)
-    .bind(&bot_id)
-    .bind(&title)
-    .bind(&created)
-    .bind(&created)
-    .execute(&state.db)
     .await?;
     let _ = audit::record(
         &state.db,
@@ -229,12 +218,7 @@ pub async fn get_one(
     Path(conversation_id): Path<String>,
     device: Device,
 ) -> ApiResult<Json<ConversationRow>> {
-    let row: Option<ConversationRow> =
-        sqlx::query_as("SELECT * FROM conversations WHERE id = ? AND user_id = ?")
-            .bind(&conversation_id)
-            .bind(&device.user_id)
-            .fetch_optional(&state.db)
-            .await?;
+    let row = crate::db::conversations::find(&state.db, &conversation_id, &device.user_id).await?;
     row.map(Json)
         .ok_or_else(|| ApiError::NotFound("conversation not found".into()))
 }
@@ -245,13 +229,7 @@ pub async fn messages(
     Query(query): Query<MessagesQuery>,
     device: Device,
 ) -> ApiResult<Json<Value>> {
-    let exists: Option<(String,)> =
-        sqlx::query_as("SELECT id FROM conversations WHERE id = ? AND user_id = ?")
-            .bind(&conversation_id)
-            .bind(&device.user_id)
-            .fetch_optional(&state.db)
-            .await?;
-    if exists.is_none() {
+    if !crate::db::conversations::exists(&state.db, &conversation_id, &device.user_id).await? {
         return Err(ApiError::NotFound("conversation not found".into()));
     }
     let limit = query.limit.clamp(1, 200);
@@ -302,12 +280,8 @@ pub async fn export(
     Query(query): Query<ExportQuery>,
     device: Device,
 ) -> ApiResult<Response> {
-    let conversation: Option<ConversationRow> =
-        sqlx::query_as("SELECT * FROM conversations WHERE id = ? AND user_id = ?")
-            .bind(&conversation_id)
-            .bind(&device.user_id)
-            .fetch_optional(&state.db)
-            .await?;
+    let conversation =
+        crate::db::conversations::find(&state.db, &conversation_id, &device.user_id).await?;
     let Some(conversation) = conversation else {
         return Err(ApiError::NotFound("conversation not found".into()));
     };
@@ -418,12 +392,7 @@ pub async fn update(
     device: Device,
     Json(body): Json<UpdateConversation>,
 ) -> ApiResult<Json<ConversationRow>> {
-    let row: Option<ConversationRow> =
-        sqlx::query_as("SELECT * FROM conversations WHERE id = ? AND user_id = ?")
-            .bind(&conversation_id)
-            .bind(&device.user_id)
-            .fetch_optional(&state.db)
-            .await?;
+    let row = crate::db::conversations::find(&state.db, &conversation_id, &device.user_id).await?;
     let Some(row) = row else {
         return Err(ApiError::NotFound("conversation not found".into()));
     };
@@ -445,15 +414,14 @@ pub async fn update(
         None => row.archived_at,
     };
     let updated = crate::db::now_iso();
-    sqlx::query(
-        "UPDATE conversations SET title = ?, archived_at = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+    crate::db::conversations::set_title_and_archive(
+        &state.db,
+        &conversation_id,
+        &device.user_id,
+        &title,
+        archived_at.as_deref(),
+        &updated,
     )
-    .bind(&title)
-    .bind(&archived_at)
-    .bind(&updated)
-    .bind(&conversation_id)
-    .bind(&device.user_id)
-    .execute(&state.db)
     .await?;
     let _ = audit::record(
         &state.db,
@@ -463,12 +431,9 @@ pub async fn update(
         json!({"title": title, "archived": archived_at.is_some()}),
     )
     .await;
-    let row: ConversationRow =
-        sqlx::query_as("SELECT * FROM conversations WHERE id = ? AND user_id = ?")
-            .bind(&conversation_id)
-            .bind(&device.user_id)
-            .fetch_one(&state.db)
-            .await?;
+    let row = crate::db::conversations::find(&state.db, &conversation_id, &device.user_id)
+        .await?
+        .ok_or_else(|| ApiError::NotFound("conversation not found".into()))?;
     Ok(Json(row))
 }
 
@@ -477,40 +442,13 @@ pub async fn delete(
     Path(conversation_id): Path<String>,
     device: Device,
 ) -> ApiResult<axum::http::StatusCode> {
-    let exists: Option<(String, String)> =
-        sqlx::query_as("SELECT id, bot_id FROM conversations WHERE id = ? AND user_id = ?")
-            .bind(&conversation_id)
-            .bind(&device.user_id)
-            .fetch_optional(&state.db)
-            .await?;
-    let Some((_, bot_id)) = exists else {
+    let Some(bot_id) =
+        crate::db::conversations::bot_id(&state.db, &conversation_id, &device.user_id).await?
+    else {
         return Err(ApiError::NotFound("conversation not found".into()));
     };
     let mut tx = state.db.begin().await?;
-    sqlx::query(
-        "DELETE FROM message_attachments WHERE message_seq IN (SELECT seq FROM messages WHERE conversation_id = ?)",
-    )
-    .bind(&conversation_id)
-    .execute(&mut *tx)
-    .await?;
-    crate::db::events::delete_for_conversation(&mut *tx, &conversation_id).await?;
-    sqlx::query("UPDATE jobs SET conversation_id = NULL WHERE conversation_id = ?")
-        .bind(&conversation_id)
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query("UPDATE webhooks SET conversation_id = NULL WHERE conversation_id = ?")
-        .bind(&conversation_id)
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query("DELETE FROM conversation_heartbeats WHERE conversation_id = ?")
-        .bind(&conversation_id)
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query("DELETE FROM conversations WHERE id = ? AND user_id = ?")
-        .bind(&conversation_id)
-        .bind(&device.user_id)
-        .execute(&mut *tx)
-        .await?;
+    crate::db::conversations::delete_cascade(&mut tx, &conversation_id, &device.user_id).await?;
     tx.commit().await?;
     let _ = audit::record(
         &state.db,

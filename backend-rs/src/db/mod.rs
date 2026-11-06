@@ -17,6 +17,7 @@ use crate::config::Config;
 // 它们都以表名驱动，不携带业务语义，收进 `db::` 反而会隐藏"哪些表被一次性
 // 清空"这个重要信息。因此也不提供 `delete_for_user` 之类的半个领域 API：按用户
 // 批量清理统一走 `purge_user` 的那份清单。
+pub mod conversations;
 pub mod events;
 pub mod messages;
 pub mod models;

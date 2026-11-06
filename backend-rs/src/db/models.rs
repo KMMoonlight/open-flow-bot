@@ -103,3 +103,14 @@ pub(crate) struct EventCursor {
     pub turn_id: Option<String>,
     pub message_seq: Option<i64>,
 }
+
+#[derive(Debug, sqlx::FromRow, serde::Serialize)]
+pub struct ConversationRow {
+    pub id: String,
+    pub user_id: String,
+    pub bot_id: String,
+    pub title: String,
+    pub created_at: String,
+    pub updated_at: String,
+    pub archived_at: Option<String>,
+}
