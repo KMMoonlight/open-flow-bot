@@ -197,11 +197,11 @@ async fn main() -> anyhow::Result<()> {
                 for entry in entries {
                     println!(
                         "{}  enc={}  {} bytes  integrity={}  {}",
-                        entry["name"].as_str().unwrap_or_default(),
-                        entry["encrypted"].as_bool().unwrap_or(false),
-                        entry["bytes"].as_u64().unwrap_or(0),
-                        entry["integrity"].as_str().unwrap_or("unknown"),
-                        entry["created_at"].as_str().unwrap_or("unknown"),
+                        entry.name,
+                        entry.encrypted,
+                        entry.bytes,
+                        entry.integrity.as_deref().unwrap_or("unknown"),
+                        entry.created_at.as_deref().unwrap_or("unknown"),
                     );
                 }
                 return Ok(());

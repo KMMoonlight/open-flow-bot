@@ -64,6 +64,11 @@ api_types! {
     "UserCreated" => crate::routes::users::UserCreated,
     "UserUpdated" => crate::routes::users::UserUpdated,
     "UserChanges" => crate::routes::users::UserChanges,
+    // backups
+    "BackupEntry" => crate::services::backup::BackupEntry,
+    "BackupCreated" => crate::services::backup::BackupCreated,
+    "BackupOverview" => crate::routes::backups::BackupOverview,
+    "BackupVerify" => crate::routes::backups::BackupVerify,
     // skills
     "SkillSummary" => crate::routes::skills::SkillSummary,
     "SkillDetail" => crate::routes::skills::SkillDetail,

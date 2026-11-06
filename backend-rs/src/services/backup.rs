@@ -47,15 +47,44 @@ pub struct BackupSummary {
     pub removed: Vec<PathBuf>,
 }
 
+/// 备份目录里的一条记录。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct BackupEntry {
+    pub name: String,
+    pub path: String,
+    pub encrypted: bool,
+    pub bytes: u64,
+    /// 来自备份清单；老备份可能没有。
+    pub created_at: Option<String>,
+    /// 来自备份清单；老备份可能没有。
+    pub integrity: Option<String>,
+}
+
+/// 刚生成的备份。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct BackupCreated {
+    pub path: String,
+    pub encrypted: bool,
+    pub bytes: u64,
+    /// `ok`，或 `PRAGMA integrity_check` 报出的第一个问题。
+    pub integrity: String,
+    /// 因超出保留份数而被删掉的旧备份。
+    pub pruned: Vec<String>,
+}
+
 impl BackupSummary {
-    pub fn to_json(&self) -> Value {
-        json!({
-            "path": self.path.to_string_lossy(),
-            "encrypted": self.encrypted,
-            "bytes": self.bytes,
-            "integrity": self.integrity,
-            "pruned": self.removed.iter().map(|path| path.to_string_lossy().to_string()).collect::<Vec<_>>(),
-        })
+    pub fn to_json(&self) -> BackupCreated {
+        BackupCreated {
+            path: self.path.to_string_lossy().to_string(),
+            encrypted: self.encrypted,
+            bytes: self.bytes,
+            integrity: self.integrity.clone(),
+            pruned: self
+                .removed
+                .iter()
+                .map(|path| path.to_string_lossy().to_string())
+                .collect(),
+        }
     }
 }
 
@@ -274,7 +303,7 @@ pub fn prune(root: &Path, keep: usize, keep_path: Option<&Path>) -> anyhow::Resu
 }
 
 /// List existing backups, newest first.
-pub fn list(root: &Path) -> Vec<Value> {
+pub fn list(root: &Path) -> Vec<BackupEntry> {
     let mut entries: Vec<(String, PathBuf)> = match std::fs::read_dir(root) {
         Ok(read) => read
             .filter_map(|entry| entry.ok())
@@ -299,20 +328,22 @@ pub fn list(root: &Path) -> Vec<Value> {
             let manifest: Option<Value> = std::fs::read_to_string(path.join(MANIFEST))
                 .ok()
                 .and_then(|text| serde_json::from_str(&text).ok());
-            json!({
-                "name": name,
-                "path": path.to_string_lossy(),
-                "encrypted": encrypted,
-                "bytes": bytes,
-                "created_at": manifest
+            BackupEntry {
+                name,
+                path: path.to_string_lossy().to_string(),
+                encrypted,
+                bytes,
+                created_at: manifest
                     .as_ref()
-                    .and_then(|value| value.get("created_at").cloned())
-                    .unwrap_or(Value::Null),
-                "integrity": manifest
+                    .and_then(|value| value.get("created_at"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                integrity: manifest
                     .as_ref()
-                    .and_then(|value| value.get("integrity").cloned())
-                    .unwrap_or(Value::Null),
-            })
+                    .and_then(|value| value.get("integrity"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+            }
         })
         .collect()
 }
