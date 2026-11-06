@@ -165,7 +165,10 @@
   services 两边的 lifecycle_hooks/hook_deliveries SQL 都归它，`HookRow` 挪进 `db/models`
   后由 services 重导出，方法留在服务层；
   批 5 完成 `goals` 域：`routes/goals.rs` 6 → **0** 处，新增 `db/goals.rs`——动态拼接的
-  列表 SQL 换成四条固定查询（参数顺序错位不会报错、只会静默查出错数据））。
+  列表 SQL 换成四条固定查询（参数顺序错位不会报错、只会静默查出错数据）；
+  批 5 完成 `mcp` 域：`routes/mcp.rs` 7 + `services/mcp.rs` 5 → **0**，新增 `db/mcp.rs`
+  ——22 列的写操作收 `McpServerInput` 结构体（位置参数一多，`auth_secret` 与
+  `oauth_client_secret` 这类相邻列绑错不会报错））。
 - 业务代码中无状态字符串字面量比较。
 - 超过 200 行的函数从 19 个降到 ≤5 个。
 - 测试数从 351 增长到 ≥420（当前 377），CI 三 job 全绿。

@@ -105,11 +105,7 @@ fn serialize(row: &McpServerRow) -> Value {
 }
 
 pub async fn list(State(state): State<AppState>, device: Device) -> ApiResult<Json<Value>> {
-    let rows: Vec<McpServerRow> =
-        sqlx::query_as("SELECT * FROM mcp_servers WHERE user_id = ? ORDER BY created_at DESC")
-            .bind(&device.user_id)
-            .fetch_all(&state.db)
-            .await?;
+    let rows = crate::db::mcp::list_for_user(&state.db, &device.user_id).await?;
     Ok(Json(Value::Array(rows.iter().map(serialize).collect())))
 }
 
@@ -160,32 +156,31 @@ pub async fn create(
     if auth_type == "oauth" && transport == "http" {
         require_oauth_config(oauth_token_url.as_deref(), oauth_client_id.as_deref())?;
     }
-    sqlx::query(
-        "INSERT INTO mcp_servers(id, user_id, name, transport, command, args_json, env_json, cwd, url, auth_header, auth_secret, auth_type, oauth_token_url, oauth_client_id, oauth_client_secret, oauth_refresh_token, oauth_scope, oauth_token_auth, enabled, tools_json, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?)",
-    )
-    .bind(&id)
-    .bind(&device.user_id)
-    .bind(body.name.trim())
-    .bind(transport)
-    .bind(command)
-    .bind(serde_json::to_string(&body.args).unwrap_or_else(|_| "[]".into()))
-    .bind(serde_json::to_string(&body.env).unwrap_or_else(|_| "{}".into()))
-    .bind(body.cwd.as_deref().map(str::trim).filter(|value| !value.is_empty()))
-    .bind(url)
-    .bind(clean_header(body.auth_header.as_deref())?)
-    .bind(clean_secret(body.auth_secret.as_deref(), "auth_secret")?)
-    .bind(auth_type)
-    .bind(oauth_token_url)
-    .bind(oauth_client_id)
-    .bind(oauth_client_secret)
-    .bind(oauth_refresh_token)
-    .bind(oauth_scope)
-    .bind(oauth_token_auth)
-    .bind(if body.enabled { 1 } else { 0 })
-    .bind(&created)
-    .bind(&created)
-    .execute(&state.db)
-    .await?;
+    let server = crate::db::mcp::McpServerInput {
+        name: body.name.trim().to_string(),
+        transport: transport.to_string(),
+        command: command.map(str::to_string),
+        args_json: serde_json::to_string(&body.args).unwrap_or_else(|_| "[]".into()),
+        env_json: serde_json::to_string(&body.env).unwrap_or_else(|_| "{}".into()),
+        cwd: body
+            .cwd
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string),
+        url,
+        auth_header: clean_header(body.auth_header.as_deref())?.map(str::to_string),
+        auth_secret: clean_secret(body.auth_secret.as_deref(), "auth_secret")?.map(str::to_string),
+        auth_type: auth_type.to_string(),
+        oauth_token_url,
+        oauth_client_id,
+        oauth_client_secret,
+        oauth_refresh_token,
+        oauth_scope,
+        oauth_token_auth: oauth_token_auth.to_string(),
+        enabled: body.enabled,
+    };
+    crate::db::mcp::create(&state.db, &id, &device.user_id, &server, &created).await?;
     let _ = state.mcp.refresh(&device.user_id).await;
     let row = fetch(&state, &id, &device.user_id).await?;
     let _ = audit::record(
@@ -289,31 +284,26 @@ pub async fn update(
     if auth_type == "oauth" && transport == "http" {
         require_oauth_config(oauth_token_url.as_deref(), oauth_client_id.as_deref())?;
     }
-    sqlx::query(
-        "UPDATE mcp_servers SET name = ?, transport = ?, command = ?, args_json = ?, env_json = ?, cwd = ?, url = ?, auth_header = ?, auth_secret = ?, auth_type = ?, oauth_token_url = ?, oauth_client_id = ?, oauth_client_secret = ?, oauth_refresh_token = ?, oauth_scope = ?, oauth_token_auth = ?, enabled = ?, updated_at = ? WHERE id = ? AND user_id = ?",
-    )
-    .bind(name.trim())
-    .bind(transport)
-    .bind(command.as_deref().map(str::trim))
-    .bind(serde_json::to_string(&args).unwrap_or_else(|_| "[]".into()))
-    .bind(serde_json::to_string(&env).unwrap_or_else(|_| "{}".into()))
-    .bind(cwd)
-    .bind(url)
-    .bind(auth_header)
-    .bind(auth_secret)
-    .bind(&auth_type)
-    .bind(&oauth_token_url)
-    .bind(&oauth_client_id)
-    .bind(&oauth_client_secret)
-    .bind(&oauth_refresh_token)
-    .bind(&oauth_scope)
-    .bind(&oauth_token_auth)
-    .bind(if enabled { 1 } else { 0 })
-    .bind(now_iso())
-    .bind(&server_id)
-    .bind(&device.user_id)
-    .execute(&state.db)
-    .await?;
+    let server = crate::db::mcp::McpServerInput {
+        name: name.trim().to_string(),
+        transport: transport.to_string(),
+        command: command.as_deref().map(str::trim).map(str::to_string),
+        args_json: serde_json::to_string(&args).unwrap_or_else(|_| "[]".into()),
+        env_json: serde_json::to_string(&env).unwrap_or_else(|_| "{}".into()),
+        cwd: cwd.map(|value| value.trim().to_string()),
+        url,
+        auth_header: auth_header.map(str::to_string),
+        auth_secret: auth_secret.map(str::to_string),
+        auth_type: auth_type.to_string(),
+        oauth_token_url,
+        oauth_client_id,
+        oauth_client_secret,
+        oauth_refresh_token,
+        oauth_scope,
+        oauth_token_auth: oauth_token_auth.to_string(),
+        enabled,
+    };
+    crate::db::mcp::update(&state.db, &server_id, &device.user_id, &server, &now_iso()).await?;
     state.mcp.forget_token(&server_id).await;
     let _ = state.mcp.refresh(&device.user_id).await;
     let row = fetch(&state, &server_id, &device.user_id).await?;
@@ -333,12 +323,7 @@ pub async fn delete(
     Path(server_id): Path<String>,
     device: Device,
 ) -> ApiResult<axum::http::StatusCode> {
-    let result = sqlx::query("DELETE FROM mcp_servers WHERE id = ? AND user_id = ?")
-        .bind(&server_id)
-        .bind(&device.user_id)
-        .execute(&state.db)
-        .await?;
-    if result.rows_affected() == 0 {
+    if !crate::db::mcp::delete(&state.db, &server_id, &device.user_id).await? {
         return Err(ApiError::NotFound("MCP server not found".into()));
     }
     state.mcp.forget_token(&server_id).await;
@@ -355,13 +340,9 @@ pub async fn delete(
 }
 
 pub async fn refresh(State(state): State<AppState>, device: Device) -> ApiResult<Json<Value>> {
-    let has_stdio: Option<i64> = sqlx::query_scalar(
-        "SELECT 1 FROM mcp_servers WHERE user_id = ? AND enabled = 1 AND transport = 'stdio' LIMIT 1",
-    )
-    .bind(&device.user_id)
-    .fetch_optional(&state.db)
-    .await?;
-    if has_stdio.is_some() && !user_is_admin(&state, &device.user_id).await? {
+    if crate::db::mcp::has_enabled_stdio(&state.db, &device.user_id).await?
+        && !user_is_admin(&state, &device.user_id).await?
+    {
         return Err(ApiError::Forbidden(
             "only administrators can start stdio MCP servers".into(),
         ));
@@ -409,12 +390,8 @@ pub async fn call(
         .find(|tool| tool.exposed_name == body.name)
         .map(|tool| tool.server_id);
     if let Some(server_id) = server_id {
-        let transport: Option<String> =
-            sqlx::query_scalar("SELECT transport FROM mcp_servers WHERE id = ? AND user_id = ?")
-                .bind(&server_id)
-                .bind(&device.user_id)
-                .fetch_optional(&state.db)
-                .await?;
+        let transport =
+            crate::db::mcp::transport_of(&state.db, &server_id, &device.user_id).await?;
         if transport.as_deref() == Some("stdio") && !user_is_admin(&state, &device.user_id).await? {
             return Err(ApiError::Forbidden(
                 "only administrators can call stdio MCP tools directly".into(),
@@ -533,11 +510,5 @@ async fn fetch_optional(
     id: &str,
     user_id: &str,
 ) -> ApiResult<Option<McpServerRow>> {
-    Ok(
-        sqlx::query_as("SELECT * FROM mcp_servers WHERE id = ? AND user_id = ?")
-            .bind(id)
-            .bind(user_id)
-            .fetch_optional(&state.db)
-            .await?,
-    )
+    Ok(crate::db::mcp::find_for_user(&state.db, id, user_id).await?)
 }

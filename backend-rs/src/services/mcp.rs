@@ -5,38 +5,14 @@ use std::time::{Duration, Instant};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sqlx::{FromRow, SqlitePool};
+use sqlx::SqlitePool;
 use tokio::sync::RwLock;
 
 use crate::agent::executor_client::ExecutorClient;
 use crate::db::now_iso;
 use crate::services::secrets::SecretStore;
 
-#[derive(Clone, Debug, FromRow)]
-pub struct McpServerRow {
-    pub id: String,
-    pub user_id: String,
-    pub name: String,
-    pub transport: String,
-    pub command: Option<String>,
-    pub args_json: String,
-    pub env_json: String,
-    pub cwd: Option<String>,
-    pub url: Option<String>,
-    pub enabled: i64,
-    pub auth_header: Option<String>,
-    pub auth_secret: Option<String>,
-    pub auth_type: String,
-    pub oauth_token_url: Option<String>,
-    pub oauth_client_id: Option<String>,
-    pub oauth_client_secret: Option<String>,
-    pub oauth_refresh_token: Option<String>,
-    pub oauth_scope: Option<String>,
-    pub oauth_token_auth: String,
-    pub tools_json: Option<String>,
-    pub created_at: String,
-    pub updated_at: String,
-}
+pub use crate::db::models::McpServerRow;
 
 #[derive(Clone, Debug)]
 struct CachedToken {
@@ -154,25 +130,20 @@ impl McpHub {
     }
 
     pub async fn refresh_all(&self) -> Result<Vec<McpTool>, String> {
-        let users: Vec<(String,)> = sqlx::query_as("SELECT DISTINCT user_id FROM mcp_servers")
-            .fetch_all(&self.db)
+        let users = crate::db::mcp::user_ids_with_servers(&self.db)
             .await
             .map_err(|error| error.to_string())?;
         let mut all = vec![];
-        for (user_id,) in users {
+        for user_id in users {
             all.extend(self.refresh(&user_id).await?);
         }
         Ok(all)
     }
 
     pub async fn refresh(&self, user_id: &str) -> Result<Vec<McpTool>, String> {
-        let servers: Vec<McpServerRow> = sqlx::query_as(
-            "SELECT * FROM mcp_servers WHERE enabled = 1 AND user_id = ? ORDER BY created_at ASC",
-        )
-        .bind(user_id)
-        .fetch_all(&self.db)
-        .await
-        .map_err(|error| error.to_string())?;
+        let servers = crate::db::mcp::list_enabled(&self.db, user_id)
+            .await
+            .map_err(|error| error.to_string())?;
         let mut all = vec![];
         for server in servers {
             let tools_result: Result<Vec<Value>, String> = if server.transport == "stdio" {
@@ -219,25 +190,19 @@ impl McpHub {
             match tools_result {
                 Ok(tools) => {
                     let exposed = expose_tools(&server, tools);
-                    let _ = sqlx::query(
-                        "UPDATE mcp_servers SET tools_json = ?, updated_at = ? WHERE id = ?",
+                    let _ = crate::db::mcp::set_tools_json(
+                        &self.db,
+                        &server.id,
+                        &serde_json::to_string(&exposed).unwrap_or_else(|_| "[]".into()),
+                        &now_iso(),
                     )
-                    .bind(serde_json::to_string(&exposed).unwrap_or_else(|_| "[]".into()))
-                    .bind(now_iso())
-                    .bind(&server.id)
-                    .execute(&self.db)
                     .await;
                     all.extend(exposed);
                 }
                 Err(error) => {
                     tracing::warn!(server = %server.name, %error, "mcp tools/list failed");
-                    let _ = sqlx::query(
-                        "UPDATE mcp_servers SET tools_json = '[]', updated_at = ? WHERE id = ?",
-                    )
-                    .bind(now_iso())
-                    .bind(&server.id)
-                    .execute(&self.db)
-                    .await;
+                    let _ = crate::db::mcp::set_tools_json(&self.db, &server.id, "[]", &now_iso())
+                        .await;
                 }
             }
         }
@@ -260,14 +225,9 @@ impl McpHub {
             .into_iter()
             .find(|tool| tool.exposed_name == exposed_name)
             .ok_or_else(|| format!("unknown MCP tool: {exposed_name}"))?;
-        let server: Option<McpServerRow> = sqlx::query_as(
-            "SELECT * FROM mcp_servers WHERE id = ? AND user_id = ? AND enabled = 1",
-        )
-        .bind(&tool.server_id)
-        .bind(user_id)
-        .fetch_optional(&self.db)
-        .await
-        .map_err(|error| error.to_string())?;
+        let server = crate::db::mcp::find_enabled(&self.db, &tool.server_id, user_id)
+            .await
+            .map_err(|error| error.to_string())?;
         let server = server.ok_or("MCP server is disabled")?;
         if server.transport == "stdio" {
             let mut payload = self.stdio_payload(&server, "call").await?;

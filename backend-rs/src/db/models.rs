@@ -211,3 +211,35 @@ pub struct GoalRow {
     pub created_at: String,
     pub updated_at: String,
 }
+
+/// `mcp_servers` 表的显式列（22 列，逐列列出以便 schema 变更时 grep 得到）。
+pub const MCP_SERVER_COLUMNS: &str = "id, user_id, name, transport, command, args_json, env_json, \
+cwd, url, auth_header, auth_secret, auth_type, oauth_token_url, oauth_client_id, \
+oauth_client_secret, oauth_refresh_token, oauth_scope, oauth_token_auth, enabled, tools_json, \
+created_at, updated_at";
+
+#[derive(Clone, Debug, sqlx::FromRow)]
+pub struct McpServerRow {
+    pub id: String,
+    pub user_id: String,
+    pub name: String,
+    pub transport: String,
+    pub command: Option<String>,
+    pub args_json: String,
+    pub env_json: String,
+    pub cwd: Option<String>,
+    pub url: Option<String>,
+    pub enabled: i64,
+    pub auth_header: Option<String>,
+    pub auth_secret: Option<String>,
+    pub auth_type: String,
+    pub oauth_token_url: Option<String>,
+    pub oauth_client_id: Option<String>,
+    pub oauth_client_secret: Option<String>,
+    pub oauth_refresh_token: Option<String>,
+    pub oauth_scope: Option<String>,
+    pub oauth_token_auth: String,
+    pub tools_json: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}

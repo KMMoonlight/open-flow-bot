@@ -24,6 +24,7 @@ pub mod events;
 pub mod files;
 pub mod goals;
 pub mod hooks;
+pub mod mcp;
 pub mod messages;
 pub mod metrics;
 pub mod models;
