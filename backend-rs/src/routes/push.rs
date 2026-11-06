@@ -1,7 +1,7 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::auth::Device;
 use crate::error::{ApiError, ApiResult};
@@ -14,12 +14,20 @@ pub struct PushRegistration {
     pub provider: String,
 }
 
+/// 推送令牌注册结果。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct PushRegistered {
+    pub device_id: String,
+    pub provider: String,
+    pub registered: bool,
+}
+
 pub async fn register(
     State(state): State<AppState>,
     Path(device_id): Path<String>,
     _device: Device,
     Json(body): Json<PushRegistration>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<PushRegistered>> {
     if body.token.trim().is_empty() {
         return Err(ApiError::BadRequest("token is required".into()));
     }
@@ -56,7 +64,9 @@ pub async fn register(
         json!({"provider": provider}),
     )
     .await;
-    Ok(Json(
-        json!({"device_id": device_id, "provider": provider, "registered": true}),
-    ))
+    Ok(Json(PushRegistered {
+        device_id,
+        provider,
+        registered: true,
+    }))
 }

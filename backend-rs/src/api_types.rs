@@ -64,6 +64,12 @@ api_types! {
     "UserCreated" => crate::routes::users::UserCreated,
     "UserUpdated" => crate::routes::users::UserUpdated,
     "UserChanges" => crate::routes::users::UserChanges,
+    // metrics / audit / push
+    "MetricsSummary" => crate::routes::metrics::MetricsSummary,
+    "HealthStatus" => crate::routes::metrics::HealthStatus,
+    "AuditEntry" => crate::routes::audit::AuditEntry,
+    "AuditLog" => crate::routes::audit::AuditLog,
+    "PushRegistered" => crate::routes::push::PushRegistered,
     // plugins / 用户删除 / 会话分支
     "PluginInfo" => crate::services::plugins::PluginInfo,
     "PluginList" => crate::routes::plugins::PluginList,

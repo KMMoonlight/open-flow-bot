@@ -1,40 +1,74 @@
 use axum::Json;
 use axum::extract::State;
-use serde_json::{Value, json};
 
 use crate::auth::Device;
 use crate::db::now_iso;
 use crate::error::ApiResult;
 use crate::state::AppState;
 
-pub async fn metrics(State(state): State<AppState>, device: Device) -> ApiResult<Json<Value>> {
-    let counts = crate::db::metrics::user_counts(&state.db, &device.user_id).await?;
-    Ok(Json(json!({
-        "server_time": now_iso(),
-        "version": state.version,
-        "uptime_seconds": state.started_at.elapsed().as_secs(),
-        "devices_active": counts.devices_active,
-        "conversations": counts.conversations,
-        "messages": counts.messages,
-        "turns": counts.turns,
-        "approvals_pending": counts.approvals_pending,
-        "jobs_enabled": counts.jobs_enabled,
-        "subagent_runs": counts.subagent_runs,
-        "mcp_servers": counts.mcp_servers,
-        "total_tokens": counts.total_tokens,
-        "total_cost_usd": counts.total_cost_usd,
-        "audit_events": counts.audit_events,
-    })))
+/// 控制台总览用的计数快照。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct MetricsSummary {
+    pub server_time: String,
+    pub version: String,
+    pub uptime_seconds: u64,
+    pub devices_active: i64,
+    pub conversations: i64,
+    pub messages: i64,
+    pub turns: i64,
+    pub approvals_pending: i64,
+    pub jobs_enabled: i64,
+    pub subagent_runs: i64,
+    pub mcp_servers: i64,
+    pub total_tokens: i64,
+    pub total_cost_usd: f64,
+    pub audit_events: i64,
 }
 
-pub async fn heartbeat(State(state): State<AppState>, _device: Device) -> ApiResult<Json<Value>> {
+/// 存活探测。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct HealthStatus {
+    /// `ok` 或 `degraded`（数据库连不上）。
+    pub status: String,
+    pub time: String,
+    pub version: String,
+    pub database: bool,
+}
+
+pub async fn metrics(
+    State(state): State<AppState>,
+    device: Device,
+) -> ApiResult<Json<MetricsSummary>> {
+    let counts = crate::db::metrics::user_counts(&state.db, &device.user_id).await?;
+    Ok(Json(MetricsSummary {
+        server_time: now_iso(),
+        version: state.version.to_string(),
+        uptime_seconds: state.started_at.elapsed().as_secs(),
+        devices_active: counts.devices_active,
+        conversations: counts.conversations,
+        messages: counts.messages,
+        turns: counts.turns,
+        approvals_pending: counts.approvals_pending,
+        jobs_enabled: counts.jobs_enabled,
+        subagent_runs: counts.subagent_runs,
+        mcp_servers: counts.mcp_servers,
+        total_tokens: counts.total_tokens,
+        total_cost_usd: counts.total_cost_usd,
+        audit_events: counts.audit_events,
+    }))
+}
+
+pub async fn heartbeat(
+    State(state): State<AppState>,
+    _device: Device,
+) -> ApiResult<Json<HealthStatus>> {
     let database = crate::db::metrics::ping(&state.db).await;
-    Ok(Json(json!({
-        "status": if database { "ok" } else { "degraded" },
-        "time": now_iso(),
-        "version": state.version,
-        "database": database,
-    })))
+    Ok(Json(HealthStatus {
+        status: if database { "ok" } else { "degraded" }.to_string(),
+        time: now_iso(),
+        version: state.version.to_string(),
+        database,
+    }))
 }
 
 pub async fn prometheus(
