@@ -43,20 +43,42 @@ fn parse_settings(row: &users::BotRow) -> Value {
         .unwrap_or_else(|| json!({}))
 }
 
-fn serialize(row: &users::BotRow) -> Value {
-    json!({
-        "id": row.id,
-        "user_id": row.user_id,
-        "name": row.name,
-        "description": row.description,
-        "avatar": row.avatar,
-        "system_prompt": row.system_prompt,
-        "model": row.model,
-        "created_at": row.created_at,
-        "updated_at": row.updated_at,
-        "archived_at": row.archived_at,
-        "settings": parse_settings(row),
-    })
+/// 机器人对外的形状。
+///
+/// 这是**对外契约**：字段名、可选性、类型都会生成到 `admin/src/api-types/` 供前端编译期
+/// 校验。改这里必须重新生成（`cargo test export_api_types`），否则前端拿到的是旧类型。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../admin/src/api-types/")]
+pub struct BotResponse {
+    pub id: String,
+    pub user_id: String,
+    pub name: String,
+    pub description: String,
+    pub avatar: Option<String>,
+    pub system_prompt: String,
+    pub model: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+    pub archived_at: Option<String>,
+    /// bot 级配置（开放结构，键的语义由 `services::settings` 解释）。
+    #[ts(type = "Record<string, unknown>")]
+    pub settings: serde_json::Value,
+}
+
+fn serialize(row: &users::BotRow) -> BotResponse {
+    BotResponse {
+        id: row.id.clone(),
+        user_id: row.user_id.clone(),
+        name: row.name.clone(),
+        description: row.description.clone(),
+        avatar: row.avatar.clone(),
+        system_prompt: row.system_prompt.clone(),
+        model: row.model.clone(),
+        created_at: row.created_at.clone(),
+        updated_at: row.updated_at.clone(),
+        archived_at: row.archived_at.clone(),
+        settings: parse_settings(row),
+    }
 }
 
 fn validate_name(name: &str) -> Result<(), ApiError> {
@@ -73,16 +95,16 @@ pub async fn list(
     State(state): State<AppState>,
     Query(query): Query<BotListQuery>,
     device: Device,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<Vec<BotResponse>>> {
     let rows = users::list_bots(&state.db, &device.user_id, query.include_archived).await?;
-    Ok(Json(Value::Array(rows.iter().map(serialize).collect())))
+    Ok(Json(rows.iter().map(serialize).collect::<Vec<_>>()))
 }
 
 pub async fn create(
     State(state): State<AppState>,
     device: Device,
     Json(body): Json<BotCreate>,
-) -> ApiResult<(axum::http::StatusCode, Json<Value>)> {
+) -> ApiResult<(axum::http::StatusCode, Json<BotResponse>)> {
     validate_name(&body.name)?;
     if body.description.chars().count() > 2_000 {
         return Err(ApiError::BadRequest("description is too long".into()));
@@ -120,7 +142,7 @@ pub async fn get(
     State(state): State<AppState>,
     Path(bot_id): Path<String>,
     device: Device,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<BotResponse>> {
     let row = users::bot_for_user(&state.db, &bot_id, &device.user_id)
         .await?
         .ok_or_else(|| ApiError::NotFound("bot not found".into()))?;
@@ -132,7 +154,7 @@ pub async fn update(
     Path(bot_id): Path<String>,
     device: Device,
     Json(body): Json<BotUpdate>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<BotResponse>> {
     if users::bot_for_user(&state.db, &bot_id, &device.user_id)
         .await?
         .is_none()
@@ -380,7 +402,7 @@ pub async fn restore(
     State(state): State<AppState>,
     Path(bot_id): Path<String>,
     device: Device,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<BotResponse>> {
     let row = users::get_bot(&state.db, &bot_id)
         .await?
         .filter(|row| row.user_id == device.user_id)

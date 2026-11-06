@@ -37,6 +37,7 @@ libc = "0.2"
 http-body-util = "0.1"
 pdf-extract = "0.10"
 zip = { version = "2", default-features = false, features = ["deflate"] }
+ts-rs = { version = "12", features = ["serde-compat"] }
 
 [dev-dependencies]
 tokio-tungstenite = "0.29"

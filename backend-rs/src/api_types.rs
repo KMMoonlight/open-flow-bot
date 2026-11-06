@@ -1,0 +1,17 @@
+//! 把响应结构体的 TypeScript 定义导出成文本，供测试与生成脚本使用。
+//!
+//! 只给测试用；运行期不参与任何逻辑。
+
+use ts_rs::TS;
+
+/// 返回某个已声明 `#[ts(export)]` 类型的 TypeScript 源码。
+pub fn api_type_source(name: &str) -> Result<String, String> {
+    match name {
+        "BotResponse" => {
+            let config = ts_rs::Config::default();
+            crate::routes::bots::BotResponse::export_to_string(&config)
+                .map_err(|error| error.to_string())
+        }
+        other => Err(format!("未知的接口类型: {other}")),
+    }
+}

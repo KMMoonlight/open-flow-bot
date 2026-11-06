@@ -1,11 +1,13 @@
+import type { BotResponse } from "./api-types/BotResponse";
+
 // 前端 DTO 类型。
 //
-// ⚠️ 已知欠账：这些类型是**手写**的，契约来源是后端响应，而不是生成出来的。
-// 后端把响应统一返回成 `Json<Value>`（106 处），`openapi.json` 的 200 响应也没有
-// schema，所以目前**没有可生成的源**——后端改一个字段，前端要到运行期才会 `undefined`。
+// 已经有生成类型的（目前是 `Bot` → `api-types/BotResponse.ts`）从后端结构体导出，
+// 后端改字段会让 `npm run typecheck` 立刻报错。
 //
-// 改后端响应字段时，请同时检查这个文件。根治方案见 docs/backlog.md #21
-// （类型化 100 个端点的响应 + ts-rs 生成），那是一整批的工作量。
+// **其余仍是手写**：后端多数响应还是 `Json<Value>`、`openapi.json` 的 200 也没有
+// schema，没有可生成的源。迁移按域进行（见 docs/backlog.md #21），每迁一个域就在
+// `src/api-types/` 多一个文件，这个文件里对应的手写接口换成 re-export。
 
 export interface SetupStatus {
   needs_setup: boolean;
@@ -104,19 +106,9 @@ export interface ModelProfilesResponse {
   profiles: ModelProfile[];
 }
 
-export interface Bot {
-  id: string;
-  user_id: string;
-  name: string;
-  description: string;
-  avatar: string | null;
-  system_prompt: string;
-  model: string | null;
-  created_at: string;
-  updated_at: string;
-  archived_at: string | null;
-  settings: Record<string, unknown>;
-}
+// `Bot` 现在来自后端生成（`src/api-types/BotResponse.ts`），不再手写：
+// 后端改字段 → 重新生成 → `npm run typecheck` 立刻报错。
+export type Bot = BotResponse;
 
 export interface BotCreate {
   name: string;
