@@ -47,23 +47,49 @@ pub struct TestHook {
     pub data: Option<Value>,
 }
 
-fn serialize(row: &hooks::HookRow) -> Value {
-    let mut config = row.config();
-    if let Some(object) = config.as_object_mut() {
-        object.remove("secret_name");
+/// 钩子的对外形状。
+///
+/// `config` 里去掉 `secret_name`——那是内部引用键，签名密钥留在密钥库里，
+/// 接口只回 `has_secret` 这个布尔。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../admin/src/api-types/")]
+pub struct HookResponse {
+    pub id: String,
+    pub bot_id: Option<String>,
+    pub name: String,
+    pub kind: String,
+    pub events: Vec<String>,
+    pub enabled: bool,
+    #[ts(type = "Record<string, unknown>")]
+    pub config: Value,
+    pub has_secret: bool,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+impl From<&hooks::HookRow> for HookResponse {
+    fn from(row: &hooks::HookRow) -> Self {
+        let mut config = row.config();
+        if let Some(object) = config.as_object_mut() {
+            object.remove("secret_name");
+        }
+        Self {
+            id: row.id.clone(),
+            bot_id: row.bot_id.clone(),
+            name: row.name.clone(),
+            kind: row.kind.clone(),
+            events: row.event_patterns(),
+            enabled: row.enabled != 0,
+            config,
+            has_secret: row.has_secret(),
+            created_at: row.created_at.clone(),
+            updated_at: row.updated_at.clone(),
+        }
     }
-    json!({
-        "id": row.id,
-        "bot_id": row.bot_id,
-        "name": row.name,
-        "kind": row.kind,
-        "events": row.event_patterns(),
-        "enabled": row.enabled != 0,
-        "config": config,
-        "has_secret": row.has_secret(),
-        "created_at": row.created_at,
-        "updated_at": row.updated_at,
-    })
+}
+
+fn serialize(row: &hooks::HookRow) -> HookResponse {
+    HookResponse::from(row)
 }
 
 async fn owned(state: &AppState, user_id: &str, hook_id: &str) -> ApiResult<hooks::HookRow> {
@@ -155,17 +181,20 @@ async fn check_deny_commands(state: &AppState, user_id: &str, command: &str) -> 
     Ok(())
 }
 
-pub async fn list(State(state): State<AppState>, device: Device) -> ApiResult<Json<Value>> {
+pub async fn list(
+    State(state): State<AppState>,
+    device: Device,
+) -> ApiResult<Json<Vec<HookResponse>>> {
     let rows: Vec<hooks::HookRow> =
         crate::db::hooks::list_for_user(&state.db, &device.user_id).await?;
-    Ok(Json(Value::Array(rows.iter().map(serialize).collect())))
+    Ok(Json(rows.iter().map(serialize).collect::<Vec<_>>()))
 }
 
 pub async fn create(
     State(state): State<AppState>,
     device: Device,
     Json(body): Json<CreateHook>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<HookResponse>> {
     if hooks::exceeds_limit(&state.db, &device.user_id).await? {
         return Err(ApiError::BadRequest(
             "too many lifecycle hooks for this user".into(),
@@ -268,7 +297,7 @@ pub async fn update(
     Path(hook_id): Path<String>,
     device: Device,
     Json(body): Json<UpdateHook>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<HookResponse>> {
     let row = owned(&state, &device.user_id, &hook_id).await?;
     let name = match body.name.as_deref() {
         Some(name) => check_name(name)?,

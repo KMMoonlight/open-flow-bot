@@ -37,6 +37,21 @@ pub fn api_type_source(name: &str) -> Result<String, String> {
             crate::routes::goals::GoalResponse::export_to_string(&config)
                 .map_err(|error| error.to_string())
         }
+        "HookResponse" => {
+            let config = ts_rs::Config::default();
+            crate::routes::hooks::HookResponse::export_to_string(&config)
+                .map_err(|error| error.to_string())
+        }
+        "McpServerResponse" => {
+            let config = ts_rs::Config::default();
+            crate::routes::mcp::McpServerResponse::export_to_string(&config)
+                .map_err(|error| error.to_string())
+        }
+        "WebhookResponse" => {
+            let config = ts_rs::Config::default();
+            crate::routes::webhooks::WebhookResponse::export_to_string(&config)
+                .map_err(|error| error.to_string())
+        }
         other => Err(format!("未知的接口类型: {other}")),
     }
 }

@@ -51,33 +51,61 @@ fn default_true() -> bool {
     true
 }
 
-fn serialize(row: &WebhookRow) -> Value {
-    json!({
-        "id": row.id,
-        "user_id": row.user_id,
-        "bot_id": row.bot_id,
-        "name": row.name,
-        "secret": row.secret,
-        "prompt_template": row.prompt_template,
-        "conversation_id": row.conversation_id,
-        "job_id": row.job_id,
-        "enabled": row.enabled != 0,
-        "signature_required": row.signature_required != 0,
-        "created_at": row.created_at,
-    })
+/// Webhook 的对外形状。
+///
+/// `secret` 会回给控制台——它是入站 URL 的一部分，用户需要复制出去配置第三方。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../admin/src/api-types/")]
+pub struct WebhookResponse {
+    pub id: String,
+    pub user_id: String,
+    pub bot_id: String,
+    pub name: String,
+    pub secret: String,
+    pub prompt_template: String,
+    pub conversation_id: Option<String>,
+    pub job_id: Option<String>,
+    pub enabled: bool,
+    pub signature_required: bool,
+    pub created_at: String,
 }
 
-pub async fn list(State(state): State<AppState>, device: Device) -> ApiResult<Json<Value>> {
+impl From<&WebhookRow> for WebhookResponse {
+    fn from(row: &WebhookRow) -> Self {
+        Self {
+            id: row.id.clone(),
+            user_id: row.user_id.clone(),
+            bot_id: row.bot_id.clone(),
+            name: row.name.clone(),
+            secret: row.secret.clone(),
+            prompt_template: row.prompt_template.clone(),
+            conversation_id: row.conversation_id.clone(),
+            job_id: row.job_id.clone(),
+            enabled: row.enabled != 0,
+            signature_required: row.signature_required != 0,
+            created_at: row.created_at.clone(),
+        }
+    }
+}
+
+fn serialize(row: &WebhookRow) -> WebhookResponse {
+    WebhookResponse::from(row)
+}
+
+pub async fn list(
+    State(state): State<AppState>,
+    device: Device,
+) -> ApiResult<Json<Vec<WebhookResponse>>> {
     let rows: Vec<WebhookRow> =
         crate::db::webhooks::list_for_user(&state.db, &device.user_id).await?;
-    Ok(Json(Value::Array(rows.iter().map(serialize).collect())))
+    Ok(Json(rows.iter().map(serialize).collect::<Vec<_>>()))
 }
 
 pub async fn create(
     State(state): State<AppState>,
     device: Device,
     Json(body): Json<WebhookCreate>,
-) -> ApiResult<(axum::http::StatusCode, Json<Value>)> {
+) -> ApiResult<(axum::http::StatusCode, Json<WebhookResponse>)> {
     let job_id = body
         .job_id
         .as_deref()
@@ -150,7 +178,7 @@ pub async fn get(
     State(state): State<AppState>,
     Path(webhook_id): Path<String>,
     device: Device,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<WebhookResponse>> {
     Ok(Json(serialize(
         &fetch(&state, &webhook_id, &device.user_id).await?,
     )))
@@ -161,7 +189,7 @@ pub async fn update(
     Path(webhook_id): Path<String>,
     device: Device,
     Json(body): Json<WebhookUpdate>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<WebhookResponse>> {
     let Some(row) = fetch_optional(&state, &webhook_id, &device.user_id).await? else {
         return Err(ApiError::NotFound("webhook not found".into()));
     };

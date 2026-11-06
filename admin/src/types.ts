@@ -1,4 +1,7 @@
 import type { BotResponse } from "./api-types/BotResponse";
+import type { HookResponse } from "./api-types/HookResponse";
+import type { McpServerResponse } from "./api-types/McpServerResponse";
+import type { WebhookResponse } from "./api-types/WebhookResponse";
 import type { GoalResponse } from "./api-types/GoalResponse";
 import type { SubagentRunResponse } from "./api-types/SubagentRunResponse";
 import type { ConversationCreated as ConversationCreatedType } from "./api-types/ConversationCreated";
@@ -296,30 +299,7 @@ export interface AuditResponse {
   entries: AuditEntry[];
 }
 
-export interface McpServer {
-  id: string;
-  user_id: string;
-  name: string;
-  transport: "stdio" | "http";
-  url: string | null;
-  command: string | null;
-  args: string[];
-  env_keys: string[];
-  cwd: string | null;
-  auth_header: string | null;
-  auth_secret: string | null;
-  auth_type: "header" | "oauth";
-  oauth_token_url: string | null;
-  oauth_client_id: string | null;
-  oauth_client_secret: string | null;
-  oauth_refresh_token: string | null;
-  oauth_scope: string | null;
-  oauth_token_auth: "body" | "basic" | null;
-  enabled: boolean;
-  tool_count: number;
-  created_at: string;
-  updated_at: string;
-}
+export type McpServer = McpServerResponse;
 
 export interface McpTool {
   server_id: string;
@@ -578,18 +558,7 @@ export interface BrowserCredentialsResponse {
   credentials: BrowserCredential[];
 }
 
-export interface LifecycleHook {
-  id: string;
-  bot_id: string | null;
-  name: string;
-  kind: "shell" | "webhook" | string;
-  events: string[];
-  enabled: boolean;
-  config: Record<string, unknown>;
-  has_secret: boolean;
-  created_at: string;
-  updated_at: string;
-}
+export type LifecycleHook = HookResponse;
 
 export interface HookDelivery {
   id: string;
@@ -601,19 +570,7 @@ export interface HookDelivery {
   created_at: string;
 }
 
-export interface Webhook {
-  id: string;
-  user_id: string;
-  bot_id: string;
-  name: string;
-  secret: string;
-  prompt_template: string;
-  conversation_id: string | null;
-  job_id: string | null;
-  enabled: boolean;
-  signature_required: boolean;
-  created_at: string;
-}
+export type Webhook = WebhookResponse;
 
 export interface WebhookDelivery {
   id: string;

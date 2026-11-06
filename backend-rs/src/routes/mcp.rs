@@ -69,51 +69,99 @@ pub struct McpCall {
     pub arguments: Value,
 }
 
-fn serialize(row: &McpServerRow) -> Value {
-    let tools: Vec<Value> = row
-        .tools_json
-        .as_deref()
-        .and_then(|raw| serde_json::from_str(raw).ok())
-        .unwrap_or_default();
-    json!({
-        "id": row.id,
-        "user_id": row.user_id,
-        "name": row.name,
-        "transport": row.transport,
-        "url": row.url,
-        "command": row.command,
-        "args": serde_json::from_str::<Value>(&row.args_json).unwrap_or_else(|_| json!([])),
-        "env_keys": serde_json::from_str::<Value>(&row.env_json)
-            .ok()
-            .and_then(|value| value.as_object().map(|object| object.keys().cloned().collect::<Vec<_>>()))
-            .unwrap_or_default(),
-        "cwd": row.cwd,
-        "auth_header": row.auth_header,
-        "auth_secret": row.auth_secret,
-        "auth_type": row.auth_type,
-        "oauth_token_url": row.oauth_token_url,
-        "oauth_client_id": row.oauth_client_id,
-        "oauth_client_secret": row.oauth_client_secret,
-        "oauth_refresh_token": row.oauth_refresh_token,
-        "oauth_scope": row.oauth_scope,
-        "oauth_token_auth": row.oauth_token_auth,
-        "enabled": row.enabled != 0,
-        "tool_count": tools.len(),
-        "created_at": row.created_at,
-        "updated_at": row.updated_at,
-    })
+/// MCP 服务器的对外形状。
+///
+/// 注意 `env_keys`：只回环境变量的**键名**，不回值——值在密钥库里加密保存。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../admin/src/api-types/")]
+pub struct McpServerResponse {
+    pub id: String,
+    pub user_id: String,
+    pub name: String,
+    /// 只可能是 `stdio` 或 `http`（写入时由路由校验），生成到 TS 时保留这个窄类型。
+    #[ts(type = "\"stdio\" | \"http\"")]
+    pub transport: String,
+    pub url: Option<String>,
+    pub command: Option<String>,
+    /// 启动参数（stdio 传输用）；写入时就是字符串数组。
+    pub args: Vec<String>,
+    pub env_keys: Vec<String>,
+    pub cwd: Option<String>,
+    pub auth_header: Option<String>,
+    pub auth_secret: Option<String>,
+    #[ts(type = "\"header\" | \"oauth\"")]
+    pub auth_type: String,
+    pub oauth_token_url: Option<String>,
+    pub oauth_client_id: Option<String>,
+    pub oauth_client_secret: Option<String>,
+    pub oauth_refresh_token: Option<String>,
+    pub oauth_scope: Option<String>,
+    #[ts(type = "\"body\" | \"basic\"")]
+    pub oauth_token_auth: String,
+    pub enabled: bool,
+    pub tool_count: usize,
+    pub created_at: String,
+    pub updated_at: String,
 }
 
-pub async fn list(State(state): State<AppState>, device: Device) -> ApiResult<Json<Value>> {
+impl From<&McpServerRow> for McpServerResponse {
+    fn from(row: &McpServerRow) -> Self {
+        let tools: Vec<Value> = row
+            .tools_json
+            .as_deref()
+            .and_then(|raw| serde_json::from_str(raw).ok())
+            .unwrap_or_default();
+        Self {
+            id: row.id.clone(),
+            user_id: row.user_id.clone(),
+            name: row.name.clone(),
+            transport: row.transport.clone(),
+            url: row.url.clone(),
+            command: row.command.clone(),
+            args: serde_json::from_str::<Vec<String>>(&row.args_json).unwrap_or_default(),
+            env_keys: serde_json::from_str::<Value>(&row.env_json)
+                .ok()
+                .and_then(|value| {
+                    value
+                        .as_object()
+                        .map(|object| object.keys().cloned().collect::<Vec<_>>())
+                })
+                .unwrap_or_default(),
+            cwd: row.cwd.clone(),
+            auth_header: row.auth_header.clone(),
+            auth_secret: row.auth_secret.clone(),
+            auth_type: row.auth_type.clone(),
+            oauth_token_url: row.oauth_token_url.clone(),
+            oauth_client_id: row.oauth_client_id.clone(),
+            oauth_client_secret: row.oauth_client_secret.clone(),
+            oauth_refresh_token: row.oauth_refresh_token.clone(),
+            oauth_scope: row.oauth_scope.clone(),
+            oauth_token_auth: row.oauth_token_auth.clone(),
+            enabled: row.enabled != 0,
+            tool_count: tools.len(),
+            created_at: row.created_at.clone(),
+            updated_at: row.updated_at.clone(),
+        }
+    }
+}
+
+fn serialize(row: &McpServerRow) -> McpServerResponse {
+    McpServerResponse::from(row)
+}
+
+pub async fn list(
+    State(state): State<AppState>,
+    device: Device,
+) -> ApiResult<Json<Vec<McpServerResponse>>> {
     let rows = crate::db::mcp::list_for_user(&state.db, &device.user_id).await?;
-    Ok(Json(Value::Array(rows.iter().map(serialize).collect())))
+    Ok(Json(rows.iter().map(serialize).collect::<Vec<_>>()))
 }
 
 pub async fn create(
     State(state): State<AppState>,
     device: Device,
     Json(body): Json<McpCreate>,
-) -> ApiResult<(axum::http::StatusCode, Json<Value>)> {
+) -> ApiResult<(axum::http::StatusCode, Json<McpServerResponse>)> {
     if body.name.trim().is_empty() {
         return Err(ApiError::BadRequest("name is required".into()));
     }
@@ -198,7 +246,7 @@ pub async fn get(
     State(state): State<AppState>,
     Path(server_id): Path<String>,
     device: Device,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<McpServerResponse>> {
     Ok(Json(serialize(
         &fetch(&state, &server_id, &device.user_id).await?,
     )))
@@ -209,7 +257,7 @@ pub async fn update(
     Path(server_id): Path<String>,
     device: Device,
     Json(body): Json<McpUpdate>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<McpServerResponse>> {
     let Some(row) = fetch_optional(&state, &server_id, &device.user_id).await? else {
         return Err(ApiError::NotFound("MCP server not found".into()));
     };
