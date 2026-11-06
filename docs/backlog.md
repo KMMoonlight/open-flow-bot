@@ -46,6 +46,11 @@
 - **问题**：463 处 `sqlx::query` 分散在 routes / services / agent / CLI；行结构体各自定义，`EventRow` 在 `routes/ws.rs:23` 与 `routes/sync.rs:33` 重复声明；`SELECT *` 与 schema 硬耦合。
 - **动作**：新增 `db/` 层，按领域分文件，先覆盖 turns / messages / events / settings / approvals；行结构体统一到 `db/models.rs`。
 - **完成标准**：`routes/` 下 `sqlx::query` 归零；`SELECT *` 改为显式列；schema 变更只需 grep `db/`。
+- **✅ 批 5 达成全部三条**：`routes/` 下 `sqlx::query` = **0**；`src/` 下真实
+  `SELECT *` = **0**（只剩注释里的说明）；19 张表的列常量由 `tests/columns.rs` 与
+  `PRAGMA table_info` 逐列对齐，schema 变更 grep `db/models.rs` 即可。
+  该守卫抓出过 3 处漏列（`provider_oauth.updated_at`、`devices.ws_ack_seq`、
+  `subagent_runs.worktree_*`），都是编译期与原有测试都看不见的。
 - **详见**：[第一批改造方案](refactor-batch-1.md)。
 
 ## P1 · 类型化
