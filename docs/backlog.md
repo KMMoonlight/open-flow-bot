@@ -6,20 +6,21 @@
 
 ## 现状基线
 
-| 指标 | 数值 |
+| 指标 | 数值（截至第二批改造结束） |
 | --- | --- |
-| Rust 源码 | 47,171 行 / 1,339 个函数 |
-| Rust 测试 | 13,057 行 / 351 个测试 |
-| 前端 TS/TSX | 14,265 行 / 29 个管理页 + 12 个工作区文件 |
-| 数据库迁移 | 44 个（顺序编号，无 down 迁移） |
-| HTTP handler | 149 个 |
-| `sqlx::query` 调用点 | 463 处（routes 195 / services 169 / agent 43 / CLI 17 / 其它 39） |
+| Rust 源码 | 50,651 行 |
+| Rust 测试 | 13,483 行 / 401 个测试 |
+| 前端 TS/TSX | 14,265 行 / 47 个 tsx 文件（29 个管理页 + 12 个工作区文件） |
+| 数据库迁移 | 45 个（顺序编号，无 down 迁移） |
+| HTTP handler | 182 个 |
+| `sqlx::query` 调用点 | 452 处（routes 143 / services 145 / db 95 / agent 52 / CLI 17） |
 | 环境变量 | 109 个（`.env.example`） |
 | 生产代码 `unwrap/expect` | 28 处 |
 | `TODO/FIXME/HACK` | 0 |
-| 超过 200 行的函数 | 19 个 |
+| 超过 200 行的函数 | 17 个（最大：`webhooks::trigger` 366、`stream_provider_call` 349、`settings::update` 315） |
+| `agent/turn/` | 1,982 行 / 8 个文件（`run_loop` 已降到 150 行） |
 
-**总体判断**：架构设计 8/10（信任分层、安全策略、协议契约接近产品级），工程质量 6.5/10，长期可维护性约 6/10。主要短板集中在模块化、类型化和前端基础设施。
+**总体判断**（批 1 时的评估，批 2 后模块化与类型化两项已明显改善）：架构设计 8/10（信任分层、安全策略、协议契约接近产品级），工程质量 6.5/10，长期可维护性约 6/10。主要短板集中在模块化、类型化和前端基础设施。
 
 ## P0 · 结构性重构
 
@@ -104,7 +105,7 @@
 | --- | --- | --- |
 | 12 | executor token 改常量时间比较（`constant_time_eq` 已有实现，提到公共模块） | `executor/routes.rs:71`，`agent/tools.rs:4925` |
 | 13 | `trigger` 中 4 段重复的 `record_delivery(...)` 抽成 `reject()` | `routes/webhooks.rs:334`（365 行） |
-| 14 | 其余超长函数逐个拆 | `routes/settings.rs:24`(311)、`routes/openai.rs:1655`(270)、`config_center.rs:768`(285)、`runtime.rs:2641`(245)、`runtime.rs:1650`(239)、`hooks.rs:401`(184)、`hooks.rs:1003`(173)、`subagents.rs:494`(212)、`tools.rs:4938`(231)、`tools.rs:3878`(228) |
+| 14 | 其余超长函数逐个拆（批 2 后按实测重排） | `routes/webhooks.rs:333`(366 `trigger`)、`agent/turn/stream.rs:62`(349 `stream_provider_call`)、`routes/settings.rs:25`(315)、`agent/tools/browser.rs:12`(304)、`bin/admin.rs:23`(289)、`config_center.rs:768`(286)、`agent/providers.rs:61`(269)、`routes/openai.rs:1640`(265) |
 | 15 | Python 原型（4,781 行）移出主仓或归档到独立分支 | `backend/`、`executor/`、`docker-compose.python.yml` |
 | 16 | 后端 README 单段超长（>4,000 字），拆成 `docs/features.md` | `backend-rs/README.md` |
 | 18 | `agent/turn/` 是 `agent::runtime` 的兄弟模块，导致 `perform_call` / `finish_call` / `add_message` / `complete` / `update_usage` / `update_draft` / `begin_assistant_draft` / `emit_hook` / `suspend` / `smart_review` / `record_*_denial` 等 10 余项从私有变成 `pub(crate)`。可考虑把 `runtime.rs` 里"turn 生命周期"那部分也搬进 `turn/`，让这些 helper 回到子模块可见 | 见左 | 批 2 |
@@ -117,9 +118,10 @@
 | 批次 | 内容 | 前置 | 状态 |
 | --- | --- | --- | --- |
 | 1 | #3 → #4 → #5 | 无 | **已完成**（PR 1.1–1.5）：`db/` 层落地、turns/messages/events 三个域的 SQL 收编、状态枚举化、设置类型化。完成情况对照见[第一批改造方案](refactor-batch-1.md#第一批完成情况) |
-| 2 | #1、#2 | 批 1 | **已完成**（PR 2.1–2.5）：`tools/` 拆 18 个模块 + 声明式 `ToolSpec`；`run_loop` 892 → 212 行。完成情况见[第二批改造方案](refactor-batch-2.md#进度记录) |
-| 3 | #9 → #8 → #10 | 无（可与批 2 并行） | 未开始：前端三件套，codegen 先行以防漂移 |
-| 4 | #6、#7、#11、P3 | 批 2 | 未开始：收尾与清理 |
+| 2 | #1、#2 | 批 1 | **已完成**（PR 2.1–2.5）：`tools/` 拆 18 个模块 + 声明式 `ToolSpec`；`run_loop` 892 → 150 行。完成情况见[第二批改造方案](refactor-batch-2.md#进度记录) |
+| 3 | #7 → #18、#19 → #6 → #12 | 批 2 | 方案就绪：[第三批改造方案](refactor-batch-3.md)。agent 层收口：依赖注入、模块边界、配置数据化 |
+| 4 | #9 → #8 → #10 | 无（可与批 3 并行） | 未开始：前端三件套，codegen 先行以防漂移 |
+| 5 | #11、P3 | 批 3 | 未开始：可扩展性预留与零散清理 |
 
 ## 明确不做
 

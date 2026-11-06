@@ -1,0 +1,137 @@
+# 第三批改造方案：agent 层收口
+
+对应 [技术债务与改进清单](backlog.md) 里的 #7、#18、#19、#6、#12。前两批把 `db/`、`tools/`、`turn/` 立起来之后，`agent/` 这一层留下几处"为了重构而放宽的边"和一处真正会静默失效的坑，这一批把它们收干净。
+
+## 批前基线（实测）
+
+| 指标 | 数值 |
+| --- | --- |
+| Rust 源码 | 50,651 行 |
+| Rust 测试 | 401 个 |
+| `agent/turn/` | 1,982 行 / 8 个文件，`run_loop` 150 行 |
+| `config_center.rs` | 1,598 行，`apply_one` 286 行，`refresh_derived` 手工判断覆盖 |
+| 环境变量 | 109 个 |
+| 超过 200 行的函数 | 17 个 |
+
+## 问题陈述（按证据，不按印象）
+
+**#7 有两条隐患，性质不同。**
+
+1. **静默吞错**：`tools/mod.rs` 的 `let _ = self.runtime.set(runtime);` / `let _ = self.scheduler.set(scheduler);`（`state.rs:100-102` 调用）。启动顺序一变，工具就永远拿不到 runtime，而**没有任何编译或运行期提示**——`subagent` 工具会在被调用时才回一句 `"subagent runtime is not ready"`。
+2. **编译期依赖方向反了**：`tools/` 里 `use crate::agent::runtime::AgentRuntime`，而 `runtime` 又持有 `registry`。实际用到 runtime 的地方只有两处（`subagent.rs:19` 取出来传给 `subagents::run_*`、`mod.rs:329` 的 `provider_router()`），scheduler 只有一处（`jobs_tools.rs:202`）。为了三处用法拖进整个类型。
+
+**#18 是第二批的直接后果。** `agent/turn/` 建成 `agent::runtime` 的兄弟模块后，十几个 helper 从私有被迫提成 `pub(crate)`：`perform_call` / `finish_call` / `add_message` / `complete` / `update_usage` / `update_draft` / `begin_assistant_draft` / `finish_assistant_message` / `drop_message` / `emit_hook` / `suspend` / `smart_review` / `record_smart_denial` / `record_unattended_denial` / `maybe_compress` / `history` / `cancel_if_requested` / `maybe_extract_memories`。这是"模块边界画错了"的症状：这些方法本来就是 turn 生命周期的实现细节。
+
+**#19 有三套模型解析路径。** `base_tool_model`（读 `bots.settings_json` 再回退用户设置）、`tool_model`（在上面叠 vision 覆盖）、`UserSettings::merge_bot`（设置层的合并）。同一个问题三种答案。
+
+**#6 加一个配置键要改三处**：`FieldSpec`（解析）、`apply_one` 的分支（应用）、`refresh_derived`（热更新）。109 个环境变量 × 3。
+
+## 约束
+
+| 约束 | 说明 |
+| --- | --- |
+| 不改对外契约 | `openapi.json` 无非预期 diff；事件 payload、工具 schema 快照不变 |
+| 不改启动行为 | 3.1 之后 `state::build_state` 的构造顺序不变（仍先 registry 后 runtime），只换绑定方式与失败处理 |
+| 一个 PR 一个正交动作 | 3.1 只动依赖注入；3.2 只动模块边界；3.3 只动配置数据化 |
+| 每个 PR 独立可合 | `fmt` / `doc` 零 warning、`clippy` 不超过 32 条基线、`test --all-targets` 401 全绿（含已知的 1 项环境性失败） |
+
+## PR 拆解
+
+| PR | 内容 | 规模 |
+| --- | --- | --- |
+| 3.1 | #7：抽 `ToolHost` / `SubagentRunner` / `SchedulerHandle` 三个 trait，`attach_*` 不再静默吞错 | ~350 行 |
+| 3.2 | #18 + #19：turn 生命周期方法搬进 `turn/`；模型解析合成一条路径 | ~500 行 |
+| 3.3 | #6：`FieldSpec` 承载"解析 + 应用 + 热更新"，补"键 × 覆盖层"矩阵 | ~600 行 |
+| 3.4 | #12 + 收尾：`constant_time_eq` 提公共模块、文档与 backlog 勾账 | ~150 行 |
+
+### PR 3.1 — 依赖注入：把三处用法抽成 trait
+
+```rust
+/// 工具需要的运行时能力。只暴露工具真的会用的东西。
+pub trait ToolHost: Send + Sync {
+    fn providers(&self) -> Arc<ProviderRouter>;
+    fn subagents(&self) -> Arc<dyn SubagentRunner>;
+    fn scheduler(&self) -> Option<Arc<dyn SchedulerHandle>>;
+}
+
+pub trait SubagentRunner: Send + Sync {
+    fn run_one<'a>(&'a self, request: SubagentRequest) -> BoxFuture<'a, Result<SubagentRun>>;
+    fn run_tasks<'a>(&'a self, tasks: Vec<SubagentTask>, ctx: &'a RunContext)
+        -> BoxFuture<'a, Result<Vec<SubagentResult>>>;
+    fn status(&self, run_id: &str) -> Result<SubagentStatus>;
+}
+
+pub trait SchedulerHandle: Send + Sync {
+    fn run_job_now<'a>(&'a self, job_id: &'a str) -> BoxFuture<'a, Result<JobRun>>;
+}
+```
+
+要点：
+
+- **不引入 `async_trait` 依赖**：用 `BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>`。仓库现在没有这个 crate，为三个 trait 引入依赖不值得。
+- **`ToolRegistry` 持有 `Arc<OnceCell<Arc<dyn ToolHost>>>`**，不再持有具体类型 → `tools/` 里不再出现 `use crate::agent::runtime::*`（完成标准之一）。
+- **`attach_*` 改为返回 `Result`**，`state.rs` 用 `?` 传播；重复 attach 返回 `Err` 而不是覆盖。`OnceCell::set` 的 `Err` 分支不能再丢。
+- **如实说明**：这条**不能彻底去掉"先建 registry 后建 runtime"的顺序依赖**——那需要把能力改成"每次调用注入"（`ToolCallContext` 带 `&dyn ToolHost`），改动面覆盖全部 60 多个工具入口。3.1 做到的是：依赖方向从"具体类型"变成"接口"，且失败可见。彻底去环留作评估项（见「明确不做」）。
+- 验收：`grep -rn "agent::runtime" src/agent/tools/` 只剩注释；`grep -c "let _ = self\." src/agent/tools/mod.rs` = 0；新增"重复 attach 返回 Err"的测试。
+
+### PR 3.2 — 模块边界：#18 + #19
+
+**#18**：把 turn 生命周期的方法从 `runtime.rs` 搬进 `agent/turn/`，让它们回到"父模块私有、子模块可见"：
+
+| 方法 | 去处 |
+| --- | --- |
+| `perform_call` / `finish_call` / `suspend` / `smart_review` / `record_*_denial` | `turn/execute.rs`、`turn/approval.rs`（已有的块继续扩） |
+| `add_message` / `begin_assistant_draft` / `update_draft` / `finish_assistant_message` / `drop_message` | `turn/messages.rs`（新建） |
+| `update_usage` / `maybe_extract_memories` / `complete` / `cancel_if_requested` / `maybe_compress` / `history` / `emit_hook` | `turn/session.rs`（新建） |
+
+搬完之后 `runtime.rs` 只留 `run_turn` / `resume_turn` / `run_loop` / 事件发射 / 恢复逻辑，`pub(crate)` 面收缩到"真正跨模块"的少数几个。
+
+**#19**：`base_tool_model` + `tool_model` + `merge_bot` 合成一条解析路径：
+
+```rust
+/// 辅助调用的 provider/model：bot 覆盖 → 用户设置 → 环境配置，一次算清。
+pub(crate) fn resolve_aux_model(settings: &UserSettings, config: &Config) -> (String, String)
+```
+
+vision 覆盖作为**显式的第二参数**（`VisionOverride`），不再藏在 `tool_model` 里读配置。验收：`grep -rn "bots.settings_json" src/agent/` 只剩 `turn/plan.rs` 一处（那里是模型优先级的正当位置）。
+
+### PR 3.3 — 配置优先级数据化（#6）
+
+```rust
+pub struct FieldSpec {
+    pub key: &'static str,
+    pub parse: fn(&str) -> Result<Value>,
+    pub apply: fn(&mut Config, &Value),
+    /// 该键是否允许被 config_overrides（控制台）覆盖。
+    pub overridable: bool,
+}
+pub static FIELDS: &[FieldSpec] = &[ /* 109 条 */ ];
+```
+
+`apply_one` 从 286 行的 `match key { ... }` 变成查表 + 调用 `apply`；`refresh_derived` 用 `overridable` 决定重算哪些派生值。**完成标准**：新增一个配置键 = 加一行 `FieldSpec`，`apply_one` 与 `refresh_derived` 都不用改。
+
+配套：在 `docs/reference.md` 补一张"键 × 可被哪层覆盖（env / 控制台 / bot / turn）"的矩阵——这张表现在是散在代码里的隐式知识。
+
+风险最高的一步是"数据化之后行为漂移"，所以先写一个**解析快照测试**：对 109 个键各给两组合法值 + 一组非法值，记录 `Config` 的 `Debug` 输出，改造后逐字比对。
+
+### PR 3.4 — 收尾
+
+- #12：`constant_time_eq` 提到 `services/crypto.rs`（或 `util.rs`），`executor/routes.rs` 与 `tools/shell.rs` 共用。
+- `backend-rs/README.md` 补 `agent/turn/` 的新模块与 `tools/host.rs`。
+- `docs/backlog.md` 勾掉 #6/#7/#12/#18/#19，登记新债。
+
+## 明确不做
+
+| 事项 | 理由 |
+| --- | --- |
+| 彻底去掉"先 registry 后 runtime"的构造顺序（每次调用注入能力） | 要改 60 多个工具入口的签名与全部调用点，收益是"少一个 OnceCell"，代价是一次全仓改动。等有第二个工具需要运行时能力时再评估，届时动机更清楚。 |
+| 把 `config_center.rs` 拆成多文件 | 1,598 行里 1,200 行是 `FieldSpec` 数据表，拆文件不会让它更好读；真正的收益在 3.3 的数据化。 |
+| 前端三件套（#8/#9/#10） | 独立一批，见 backlog 批次表 |
+
+## 完成标准
+
+- [ ] `tools/` 不再 `use crate::agent::runtime::*`；`attach_*` 失败可见（有测试）
+- [ ] `runtime.rs` 的 `pub(crate)` 项从 18 项降到 ≤6 项
+- [ ] `agent/` 里 `bots.settings_json` 只剩 `turn/plan.rs` 一处
+- [ ] 新增配置键只改一行 `FieldSpec`（有一个 `FieldSpec` 完备性测试守着：109 个键都能被解析+应用）
+- [ ] 测试从 401 增到 ≥415（覆盖：attach 失败、模型解析优先级、FieldSpec 解析快照、覆盖层矩阵）
