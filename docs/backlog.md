@@ -113,10 +113,10 @@
 | # | 事项 | 位置 |
 | --- | --- | --- |
 | 12 | executor token 改常量时间比较（`constant_time_eq` 已有实现，提到公共模块） | `executor/routes.rs:71`，`agent/tools.rs:4925` |
-| 13 | `trigger` 中 4 段重复的 `record_delivery(...)` 抽成 `reject()` | `routes/webhooks.rs:334`（365 行） |
+| 13 | ✅ 批 5：`trigger` 里 **12 段**重复的 `record_delivery + return Err` 抽成 `refuse()`（实际 12 段不是 4 段；`refuse` 把「写投递日志 + 返回错误」绑成一对，新增拒绝分支时不可能只写一半） | `routes/webhooks.rs`（366 → 332 行） |
 | 14 | 其余超长函数逐个拆（批 2 后按实测重排） | `routes/webhooks.rs:333`(366 `trigger`)、`agent/turn/stream.rs:62`(349 `stream_provider_call`)、`routes/settings.rs:25`(315)、`agent/tools/browser.rs:12`(304)、`bin/admin.rs:23`(289)、`config_center.rs:768`(286)、`agent/providers.rs:61`(269)、`routes/openai.rs:1640`(265) |
 | 15 | Python 原型（4,781 行）移出主仓或归档到独立分支 | `backend/`、`executor/`、`docker-compose.python.yml` |
-| 16 | 后端 README 单段超长（>4,000 字），拆成 `docs/features.md` | `backend-rs/README.md` |
+| 16 | ✅ 批 5 核实：已不成立。`backend-rs/README.md` 现在 199 行 / 6 个小节，没有超长单段（批 1–3 陆续重写过） | `backend-rs/README.md` |
 | 18 | ✅ **已完成**（3.2b + 3.2c）：`agent::turn` 成为整条 turn 生命周期的家，`runtime.rs` 3,083 → 534 行、`pub(crate)` 30 → 9，只剩结构体/构造/`start_turn`/`expire_approvals`/`recover_turns`/查询 helper。原描述：`agent/turn/` 是 `agent::runtime` 的兄弟模块，导致 `perform_call` / `finish_call` / `add_message` / `complete` / `update_usage` / `update_draft` / `begin_assistant_draft` / `emit_hook` / `suspend` / `smart_review` / `record_*_denial` 等 10 余项从私有变成 `pub(crate)`。可考虑把 `runtime.rs` 里"turn 生命周期"那部分也搬进 `turn/`，让这些 helper 回到子模块可见 | 见左 | 批 2 |
 | 19 | `tools/base_tool_model` 自己读 `bots.settings_json` 再回退用户设置，与 `UserSettings::merge_bot` 是两套路径；`tool_model` 的 vision 覆盖又是第三套。可考虑并成一次解析 | 见左 | 批 2 |
 | 21 | **类型化 100 个端点的响应**（原 #9 的前提）。实测：`ApiResult<Json<Value>>` 106 处、具名响应 DTO 只有 7 个、`openapi.json` 的 200 响应没有 schema 且是手写静态文件。要"后端改字段→前端编译失败"，必须先给响应定义结构体（`derive(Serialize, TS)`）、把 `Json<Value>` 换成 `Json<T>`，再由 `ts-rs` 生成前端类型。单独一批，约 100 个处理器 | `src/routes/*.rs` | — |
