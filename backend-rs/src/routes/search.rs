@@ -2,7 +2,6 @@ use axum::Json;
 use axum::extract::{Query, State};
 use chrono::{NaiveDate, SecondsFormat, TimeZone, Utc};
 use serde::Deserialize;
-use serde_json::{Value, json};
 use sha2::Digest;
 use sqlx::{FromRow, QueryBuilder, Sqlite};
 
@@ -51,11 +50,39 @@ struct Filters {
     until: Option<String>,
 }
 
+/// 全文/语义检索的一条命中。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct SearchHit {
+    /// 消息序号（会话内自增）。
+    pub seq: i64,
+    pub conversation_id: String,
+    pub conversation_title: String,
+    pub role: String,
+    pub snippet: String,
+    pub created_at: String,
+}
+
+/// 检索结果。`mode` 说明这次实际用了哪条路径：`semantic` / `keyword` / `hybrid`。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct SearchResults {
+    pub query: String,
+    pub mode: String,
+    pub hits: Vec<SearchHit>,
+}
+
+/// 补齐索引的结果。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct IndexResult {
+    pub indexed: i64,
+    pub failed: i64,
+    pub remaining: i64,
+}
+
 pub async fn search(
     State(state): State<AppState>,
     Query(query): Query<SearchQuery>,
     device: Device,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<SearchResults>> {
     let q = query.q.trim();
     if q.chars().count() < 2 {
         return Err(ApiError::BadRequest(
@@ -120,20 +147,22 @@ pub async fn search(
         }
         mode = "hybrid";
     }
-    let hits: Vec<Value> = rows
+    let hits: Vec<SearchHit> = rows
         .into_iter()
-        .map(|row| {
-            json!({
-                "seq": row.seq,
-                "conversation_id": row.conversation_id,
-                "conversation_title": row.conversation_title,
-                "role": row.role,
-                "snippet": row.snippet,
-                "created_at": row.created_at,
-            })
+        .map(|row| SearchHit {
+            seq: row.seq,
+            conversation_id: row.conversation_id,
+            conversation_title: row.conversation_title,
+            role: row.role,
+            snippet: row.snippet,
+            created_at: row.created_at,
         })
         .collect();
-    Ok(Json(json!({"query": q, "mode": mode, "hits": hits})))
+    Ok(Json(SearchResults {
+        query: q.to_string(),
+        mode: mode.to_string(),
+        hits,
+    }))
 }
 
 async fn keyword_search(
@@ -256,7 +285,7 @@ pub async fn index(
     State(state): State<AppState>,
     Query(query): Query<IndexQuery>,
     device: Device,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<IndexResult>> {
     if state.config.openai_api_key.is_none() {
         return Err(ApiError::BadRequest(
             "embeddings require OPENAI_API_KEY (or an OpenAI-compatible endpoint)".into(),
@@ -292,11 +321,11 @@ pub async fn index(
         indexed += 1;
     }
     let remaining = crate::db::search::remaining(&state.db, &device.user_id).await?;
-    Ok(Json(json!({
-        "indexed": indexed,
-        "failed": failed,
-        "remaining": remaining,
-    })))
+    Ok(Json(IndexResult {
+        indexed,
+        failed,
+        remaining,
+    }))
 }
 
 async fn search_fts(

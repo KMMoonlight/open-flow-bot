@@ -64,6 +64,10 @@ api_types! {
     "UserCreated" => crate::routes::users::UserCreated,
     "UserUpdated" => crate::routes::users::UserUpdated,
     "UserChanges" => crate::routes::users::UserChanges,
+    // search
+    "SearchHit" => crate::routes::search::SearchHit,
+    "SearchResults" => crate::routes::search::SearchResults,
+    "IndexResult" => crate::routes::search::IndexResult,
     // browser credentials
     "BrowserCredentialView" => crate::services::browser_credentials::BrowserCredentialView,
     "BrowserCredentialList" => crate::routes::browser_credentials::BrowserCredentialList,
