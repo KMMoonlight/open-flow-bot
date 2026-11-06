@@ -190,15 +190,9 @@ impl MemoryService {
         bot_id: &str,
         limit: i64,
     ) -> Result<Vec<MemoryRow>, String> {
-        sqlx::query_as(
-            &format!("SELECT {} FROM memories WHERE user_id = ? AND bot_id = ? ORDER BY created_at DESC LIMIT ?", crate::db::models::MEMORY_COLUMNS),
-        )
-        .bind(user_id)
-        .bind(bot_id)
-        .bind(limit.clamp(1, 200))
-        .fetch_all(&self.db)
-        .await
-        .map_err(|error| error.to_string())
+        crate::db::memories::list(&self.db, user_id, bot_id, limit)
+            .await
+            .map_err(|error| error.to_string())
     }
 
     pub async fn update(
@@ -221,32 +215,26 @@ impl MemoryService {
             Err(_) => (None, None),
         };
         let updated = now_iso();
-        let result = sqlx::query(
-            "UPDATE memories SET content = ?, embedding_json = COALESCE(?, embedding_json), embedding_model = COALESCE(?, embedding_model), updated_at = ? WHERE id = ? AND user_id = ? AND bot_id = ?",
+        let changed = crate::db::memories::update_content(
+            &self.db,
+            crate::db::memories::ContentUpdate {
+                id,
+                user_id,
+                bot_id,
+                content,
+                embedding_json: embedding_json.as_deref(),
+                embedding_model: embedding_model.as_deref(),
+                updated_at: &updated,
+            },
         )
-        .bind(content)
-        .bind(embedding_json)
-        .bind(embedding_model)
-        .bind(&updated)
-        .bind(id)
-        .bind(user_id)
-        .bind(bot_id)
-        .execute(&self.db)
         .await
         .map_err(|error| error.to_string())?;
-        if result.rows_affected() == 0 {
+        if !changed {
             return Ok(None);
         }
-        let row: MemoryRow = sqlx::query_as(&format!(
-            "SELECT {} FROM memories WHERE id = ? AND user_id = ? AND bot_id = ?",
-            crate::db::models::MEMORY_COLUMNS
-        ))
-        .bind(id)
-        .bind(user_id)
-        .bind(bot_id)
-        .fetch_one(&self.db)
-        .await
-        .map_err(|error| error.to_string())?;
+        let row: MemoryRow = crate::db::memories::find(&self.db, id, user_id, bot_id)
+            .await
+            .map_err(|error| error.to_string())?;
         if self.provider.enabled() {
             let provider = self.provider.clone();
             let user_id = user_id.to_string();
@@ -297,23 +285,12 @@ impl MemoryService {
         bot_id: &str,
         substring: &str,
     ) -> Result<u64, String> {
-        let rows: Vec<(String, String)> = sqlx::query_as(
-            "SELECT id, content FROM memories WHERE user_id = ? AND bot_id = ? AND content LIKE ?",
-        )
-        .bind(user_id)
-        .bind(bot_id)
-        .bind(format!("%{substring}%"))
-        .fetch_all(&self.db)
-        .await
-        .map_err(|error| error.to_string())?;
-        let result =
-            sqlx::query("DELETE FROM memories WHERE user_id = ? AND bot_id = ? AND content LIKE ?")
-                .bind(user_id)
-                .bind(bot_id)
-                .bind(format!("%{substring}%"))
-                .execute(&self.db)
-                .await
-                .map_err(|error| error.to_string())?;
+        let rows = crate::db::memories::matching(&self.db, user_id, bot_id, substring)
+            .await
+            .map_err(|error| error.to_string())?;
+        let affected = crate::db::memories::delete_matching(&self.db, user_id, bot_id, substring)
+            .await
+            .map_err(|error| error.to_string())?;
         if self.provider.enabled() {
             for (id, _) in rows {
                 let provider = self.provider.clone();
@@ -326,7 +303,7 @@ impl MemoryService {
                 });
             }
         }
-        Ok(result.rows_affected())
+        Ok(affected)
     }
 
     pub async fn delete_by_id(
@@ -335,15 +312,9 @@ impl MemoryService {
         bot_id: &str,
         id: &str,
     ) -> Result<bool, String> {
-        let result =
-            sqlx::query("DELETE FROM memories WHERE id = ? AND user_id = ? AND bot_id = ?")
-                .bind(id)
-                .bind(user_id)
-                .bind(bot_id)
-                .execute(&self.db)
-                .await
-                .map_err(|error| error.to_string())?;
-        let deleted = result.rows_affected() == 1;
+        let deleted = crate::db::memories::delete_by_id(&self.db, id, user_id, bot_id)
+            .await
+            .map_err(|error| error.to_string())?;
         if deleted && self.provider.enabled() {
             let provider = self.provider.clone();
             let user_id = user_id.to_string();

@@ -29,6 +29,7 @@ pub mod hooks;
 pub mod job_runs;
 pub mod jobs;
 pub mod mcp;
+pub mod memories;
 pub mod messages;
 pub mod metrics;
 pub mod models;
