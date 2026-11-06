@@ -64,6 +64,9 @@ api_types! {
     "UserCreated" => crate::routes::users::UserCreated,
     "UserUpdated" => crate::routes::users::UserUpdated,
     "UserChanges" => crate::routes::users::UserChanges,
+    // jobs 运行记录
+    "JobRunResponse" => crate::services::jobs::JobRunResponse,
+    "JobTriggered" => crate::routes::jobs::JobTriggered,
     // config
     "ConfigDescription" => crate::config_center::ConfigDescription,
     "ConfigSection" => crate::config_center::ConfigSection,

@@ -70,6 +70,30 @@ pub struct JobUpdate {
     pub catch_up_max: Option<i64>,
 }
 
+/// 一次任务运行记录。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct JobRunResponse {
+    pub id: String,
+    pub job_id: String,
+    pub status: String,
+    pub turn_id: Option<String>,
+    pub trigger: String,
+    pub started_at: String,
+    pub finished_at: Option<String>,
+    pub output: Option<String>,
+    pub error: Option<String>,
+}
+
+/// 手动触发任务的回执。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct JobTriggered {
+    pub status: String,
+    /// 同步执行（`TURN_INLINE`）时是调度器返回的原始运行记录；异步触发时为 null。
+    /// 形状由 `scheduler::run_job` 决定，所以这里保持 unknown，不当成契约。
+    #[ts(type = "unknown")]
+    pub run: Option<Value>,
+}
+
 pub async fn list(
     State(state): State<AppState>,
     device: Device,
@@ -278,7 +302,7 @@ pub async fn runs(
     State(state): State<AppState>,
     Path(job_id): Path<String>,
     device: Device,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<Vec<jobs::JobRunResponse>>> {
     if jobs::get_job(&state.db, &job_id)
         .await
         .map_err(map_error)?
@@ -289,14 +313,14 @@ pub async fn runs(
     let rows = jobs::list_runs(&state.db, &job_id, 20)
         .await
         .map_err(map_error)?;
-    Ok(Json(Value::Array(rows)))
+    Ok(Json(rows))
 }
 
 pub async fn run(
     State(state): State<AppState>,
     Path(job_id): Path<String>,
     device: Device,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<JobTriggered>> {
     let exists = jobs::get_job(&state.db, &job_id).await.map_err(map_error)?;
     if exists.is_none_or(|row| row.user_id != device.user_id) {
         return Err(ApiError::NotFound("job not found".into()));
@@ -320,7 +344,10 @@ pub async fn run(
             .and_then(|value| value.get("status"))
             .and_then(Value::as_str)
             .unwrap_or("triggered");
-        return Ok(Json(json!({"status": status, "run": run})));
+        return Ok(Json(JobTriggered {
+            status: status.to_string(),
+            run,
+        }));
     }
     let scheduler = state.scheduler.clone();
     let id = job_id.clone();
@@ -329,5 +356,8 @@ pub async fn run(
             tracing::error!(%error, "manual job run failed");
         }
     });
-    Ok(Json(json!({"status": "triggered"})))
+    Ok(Json(JobTriggered {
+        status: "triggered".into(),
+        run: None,
+    }))
 }

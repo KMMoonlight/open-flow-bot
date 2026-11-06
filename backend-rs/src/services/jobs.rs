@@ -1,5 +1,5 @@
 use chrono::{DateTime, Utc};
-use serde_json::{Value, json};
+use serde_json::Value;
 use sqlx::{FromRow, SqlitePool};
 use thiserror::Error;
 
@@ -320,7 +320,25 @@ pub async fn update_job(
     get_job(db, id).await
 }
 
-pub async fn list_runs(db: &SqlitePool, job_id: &str, limit: i64) -> Result<Vec<Value>, JobError> {
+/// 一次任务运行记录（对外形状）。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct JobRunResponse {
+    pub id: String,
+    pub job_id: String,
+    pub status: String,
+    pub turn_id: Option<String>,
+    pub trigger: String,
+    pub started_at: String,
+    pub finished_at: Option<String>,
+    pub output: Option<String>,
+    pub error: Option<String>,
+}
+
+pub async fn list_runs(
+    db: &SqlitePool,
+    job_id: &str,
+    limit: i64,
+) -> Result<Vec<JobRunResponse>, JobError> {
     #[derive(FromRow)]
     struct RunRow {
         id: String,
@@ -342,18 +360,16 @@ pub async fn list_runs(db: &SqlitePool, job_id: &str, limit: i64) -> Result<Vec<
     .await?;
     Ok(rows
         .into_iter()
-        .map(|row| {
-            json!({
-                "id": row.id,
-                "job_id": row.job_id,
-                "status": row.status,
-                "turn_id": row.turn_id,
-                "trigger": row.trigger,
-                "started_at": row.started_at,
-                "finished_at": row.finished_at,
-                "output": row.output,
-                "error": row.error,
-            })
+        .map(|row| JobRunResponse {
+            id: row.id,
+            job_id: row.job_id,
+            status: row.status,
+            turn_id: row.turn_id,
+            trigger: row.trigger,
+            started_at: row.started_at,
+            finished_at: row.finished_at,
+            output: row.output,
+            error: row.error,
         })
         .collect())
 }
