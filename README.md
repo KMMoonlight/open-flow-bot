@@ -118,6 +118,7 @@ executor/      Python 执行器参考原型
 - [docs/refactor-batch-1.md](docs/refactor-batch-1.md) —— 第一批改造方案与完成情况（db 层、状态枚举、类型化设置）
 - [docs/refactor-batch-2.md](docs/refactor-batch-2.md) —— 第二批改造方案（拆 `run_loop` 与 `tools.rs`）
 - [docs/refactor-batch-3.md](docs/refactor-batch-3.md) —— 第三批改造方案（agent 层收口：依赖注入、模块边界、配置数据化）
+- [docs/refactor-batch-4.md](docs/refactor-batch-4.md) —— 第四批改造方案（前端：类型 codegen、lint/测试基线、数据层）
 
 ## 现在到什么程度
 
