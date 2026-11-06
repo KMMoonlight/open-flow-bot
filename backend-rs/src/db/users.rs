@@ -6,6 +6,9 @@
 
 use sqlx::SqlitePool;
 
+use crate::db::now_iso;
+use crate::services::users::UserRow;
+
 /// 未被禁用的用户数（首启引导用）。
 pub async fn count_active(pool: &SqlitePool) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE disabled_at IS NULL")
@@ -113,6 +116,115 @@ pub async fn name_taken(pool: &SqlitePool, name: &str) -> Result<bool, sqlx::Err
         .fetch_one(pool)
         .await?;
     Ok(count != 0)
+}
+
+// ---- 用户表读写（原 `services::users`，按分层约定搬到此处）----
+
+pub async fn get_user(db: &SqlitePool, id: &str) -> Result<Option<UserRow>, sqlx::Error> {
+    sqlx::query_as(&format!(
+        "SELECT {}, password_hash IS NOT NULL AS has_password FROM users WHERE id = ?",
+        crate::db::models::USER_COLUMNS
+    ))
+    .bind(id)
+    .fetch_optional(db)
+    .await
+}
+
+pub async fn list_users(db: &SqlitePool) -> Result<Vec<UserRow>, sqlx::Error> {
+    sqlx::query_as(&format!(
+        "SELECT {}, password_hash IS NOT NULL AS has_password FROM users ORDER BY created_at ASC",
+        crate::db::models::USER_COLUMNS
+    ))
+    .fetch_all(db)
+    .await
+}
+
+pub async fn create_user(
+    db: &SqlitePool,
+    name: &str,
+    email: Option<&str>,
+) -> Result<UserRow, sqlx::Error> {
+    create_user_with_password(db, name, email, None).await
+}
+
+pub async fn create_user_with_password(
+    db: &SqlitePool,
+    name: &str,
+    email: Option<&str>,
+    password_hash: Option<&str>,
+) -> Result<UserRow, sqlx::Error> {
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    let created = now_iso();
+    sqlx::query(
+        "INSERT INTO users(id, name, email, role, created_at, password_hash, password_updated_at)
+         SELECT ?, ?, ?, CASE WHEN EXISTS(SELECT 1 FROM users WHERE disabled_at IS NULL) THEN 'user' ELSE 'admin' END, ?, ?, ?
+         WHERE NOT EXISTS(SELECT 1 FROM users WHERE lower(name) = lower(?))",
+    )
+    .bind(&id)
+    .bind(name.trim())
+    .bind(email.map(str::trim).filter(|value| !value.is_empty()))
+    .bind(&created)
+    .bind(password_hash)
+    .bind(password_hash.map(|_| &created))
+    .bind(name.trim())
+    .execute(db)
+    .await?;
+    get_user(db, &id).await?.ok_or(sqlx::Error::RowNotFound)
+}
+
+pub async fn disable_user(db: &SqlitePool, id: &str) -> Result<bool, sqlx::Error> {
+    let result =
+        sqlx::query("UPDATE users SET disabled_at = ? WHERE id = ? AND disabled_at IS NULL")
+            .bind(now_iso())
+            .bind(id)
+            .execute(db)
+            .await?;
+    Ok(result.rows_affected() == 1)
+}
+
+pub async fn enable_user(db: &SqlitePool, id: &str) -> Result<bool, sqlx::Error> {
+    let result =
+        sqlx::query("UPDATE users SET disabled_at = NULL WHERE id = ? AND disabled_at IS NOT NULL")
+            .bind(id)
+            .execute(db)
+            .await?;
+    Ok(result.rows_affected() == 1)
+}
+
+/// Number of enabled admins, optionally ignoring one user.
+///
+/// Used before demoting, disabling or deleting an admin: the last one must
+/// stay, otherwise nobody could reach the console again.
+pub async fn active_admin_count(
+    db: &SqlitePool,
+    exclude: Option<&str>,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT COUNT(*) FROM users WHERE role = 'admin' AND disabled_at IS NULL AND id != COALESCE(?, '')",
+    )
+    .bind(exclude)
+    .fetch_one(db)
+    .await
+}
+
+/// Revoke every device token of a user (disabling is meant to cut access now).
+pub async fn revoke_devices(db: &SqlitePool, user_id: &str) -> Result<u64, sqlx::Error> {
+    let result =
+        sqlx::query("UPDATE devices SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL")
+            .bind(now_iso())
+            .bind(user_id)
+            .execute(db)
+            .await?;
+    Ok(result.rows_affected())
+}
+
+pub async fn set_role(db: &SqlitePool, id: &str, role: &str) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query("UPDATE users SET role = ? WHERE id = ?")
+        .bind(role)
+        .bind(id)
+        .execute(db)
+        .await?;
+    Ok(result.rows_affected() == 1)
 }
 
 #[cfg(test)]
