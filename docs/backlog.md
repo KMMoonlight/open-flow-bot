@@ -114,7 +114,7 @@
 | --- | --- | --- |
 | 12 | executor token 改常量时间比较（`constant_time_eq` 已有实现，提到公共模块） | `executor/routes.rs:71`，`agent/tools.rs:4925` |
 | 13 | ✅ 批 5：`trigger` 里 **12 段**重复的 `record_delivery + return Err` 抽成 `refuse()`（实际 12 段不是 4 段；`refuse` 把「写投递日志 + 返回错误」绑成一对，新增拒绝分支时不可能只写一半） | `routes/webhooks.rs`（366 → 332 行） |
-| 14 | 其余超长函数逐个拆（批 2 后按实测重排；**批 5 已拆 `routes/settings.rs::update` 315 → 239 行**，21 个键的校验改成 `SettingsDraft` 的 flag/int/decimal/text/choice/list 六个方法，一个键一行，另加 6 个单测）；**批 5 已拆 `routes/webhooks.rs::trigger` 332 → 247 行**（86 行的签名/时间窗/nonce 校验抽成 `verify_request`）；**批 5 已拆 `agent/tools/browser.rs::browser` 304 → 65 行**（240 行的 action match 抽成 `browser_payload`，`browser()` 只剩 守卫 → 构请求体 → 执行 → 后处理 四步） | `routes/webhooks.rs:333`(366 `trigger`)、`agent/turn/stream.rs:62`(349 `stream_provider_call`)、`routes/settings.rs:25`(315)、`agent/tools/browser.rs:12`(304)、`bin/admin.rs:23`(289)、`config_center.rs:768`(286)、`agent/providers.rs:61`(269)、`routes/openai.rs:1640`(265) |
+| 14 | 其余超长函数逐个拆（批 2 后按实测重排；**批 5 已拆 `routes/settings.rs::update` 315 → 239 行**，21 个键的校验改成 `SettingsDraft` 的 flag/int/decimal/text/choice/list 六个方法，一个键一行，另加 6 个单测）；**批 5 已拆 `routes/webhooks.rs::trigger` 332 → 247 行**（86 行的签名/时间窗/nonce 校验抽成 `verify_request`）；**批 5 已拆 `agent/tools/browser.rs::browser` 304 → 65 行**（240 行的 action match 抽成 `browser_payload`，`browser()` 只剩 守卫 → 构请求体 → 执行 → 后处理 四步）；**批 5 已拆 `turn/stream.rs::stream_provider_call` 349 → 141 行**（`plan_attempt` 59 + `run_attempt` 207，纯搬移，钩子文案与取消/落盘顺序未改） | `routes/webhooks.rs:333`(366 `trigger`)、`agent/turn/stream.rs:62`(349 `stream_provider_call`)、`routes/settings.rs:25`(315)、`agent/tools/browser.rs:12`(304)、`bin/admin.rs:23`(289)、`config_center.rs:768`(286)、`agent/providers.rs:61`(269)、`routes/openai.rs:1640`(265) |
 | 15 | Python 原型（4,781 行）移出主仓或归档到独立分支 | `backend/`、`executor/`、`docker-compose.python.yml` |
 | 16 | ✅ 批 5 核实：已不成立。`backend-rs/README.md` 现在 199 行 / 6 个小节，没有超长单段（批 1–3 陆续重写过） | `backend-rs/README.md` |
 | 18 | ✅ **已完成**（3.2b + 3.2c）：`agent::turn` 成为整条 turn 生命周期的家，`runtime.rs` 3,083 → 534 行、`pub(crate)` 30 → 9，只剩结构体/构造/`start_turn`/`expire_approvals`/`recover_turns`/查询 helper。原描述：`agent/turn/` 是 `agent::runtime` 的兄弟模块，导致 `perform_call` / `finish_call` / `add_message` / `complete` / `update_usage` / `update_draft` / `begin_assistant_draft` / `emit_hook` / `suspend` / `smart_review` / `record_*_denial` 等 10 余项从私有变成 `pub(crate)`。可考虑把 `runtime.rs` 里"turn 生命周期"那部分也搬进 `turn/`，让这些 helper 回到子模块可见 | 见左 | 批 2 |
@@ -147,4 +147,9 @@
 - 业务代码中无状态字符串字面量比较。
 - 超过 200 行的函数从 19 个降到 ≤5 个。
 - 测试数从 351 增长到 ≥420（当前 377），CI 三 job 全绿。
-- HTTP 契约零变化：`openapi.json` 不出现非新增的 diff。
+- HTTP 契约零变化：`openapi.json` 不出现非新增的 diff。- **批 5 观察：">200 行函数个数"这个指标不移动**。拆掉 `stream_provider_call`（349）后
+  得到 141 + 207 两份，总数仍是 17；拆掉 `browser`（304）后得到 65 + 249，也一样。
+  指标没变，但可读性变了——141 行的 `stream_provider_call` 现在只讲回退与重试，
+  流式细节在 `run_attempt` 里各归各位。**不为让数字下降而继续切碎**（比如把
+  `run_attempt` 按"发钩子/收事件/落草稿"切成三份，那只会多几层参数传递）。
+
