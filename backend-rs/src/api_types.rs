@@ -58,6 +58,10 @@ api_types! {
     "NotificationList" => crate::routes::notifications::NotificationList,
     "UnreadCount" => crate::routes::notifications::UnreadCount,
     "ReadAllResult" => crate::routes::notifications::ReadAllResult,
+    // approvals / files
+    "ApprovalResponse" => crate::routes::approvals::ApprovalResponse,
+    "FileResponse" => crate::routes::files::FileResponse,
+    "FileTextResponse" => crate::routes::files::FileTextResponse,
     // jobs / heartbeats
     "JobResponse" => crate::services::jobs::JobResponse,
     "HeartbeatResponse" => crate::services::heartbeats::HeartbeatResponse,

@@ -39,22 +39,46 @@ pub struct DecisionRequest {
     answer: Option<String>,
 }
 
-pub fn serialize_approval(row: &ApprovalRow) -> Value {
-    let action: Value = serde_json::from_str(&row.action_json).unwrap_or(Value::Null);
-    json!({
-        "id": row.id,
-        "turn_id": row.turn_id,
-        "tool_call_id": row.tool_call_id,
-        "tool": row.tool_name,
-        "action": action,
-        "reason": row.reason,
-        "status": row.status,
-        "decision": row.decision,
-        "answer": row.answer,
-        "expires_at": row.expires_at,
-        "created_at": row.created_at,
-        "decided_at": row.decided_at,
-    })
+/// 一条待审批记录的对外形状。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct ApprovalResponse {
+    pub id: String,
+    pub turn_id: String,
+    pub tool_call_id: String,
+    pub tool: String,
+    /// 工具参数（形状由具体工具决定）。
+    #[ts(type = "unknown")]
+    pub action: Value,
+    pub reason: Option<String>,
+    pub status: String,
+    pub decision: Option<String>,
+    pub answer: Option<String>,
+    pub expires_at: String,
+    pub created_at: String,
+    pub decided_at: Option<String>,
+}
+
+impl From<&ApprovalRow> for ApprovalResponse {
+    fn from(row: &ApprovalRow) -> Self {
+        Self {
+            id: row.id.clone(),
+            turn_id: row.turn_id.clone(),
+            tool_call_id: row.tool_call_id.clone(),
+            tool: row.tool_name.clone(),
+            action: serde_json::from_str(&row.action_json).unwrap_or(Value::Null),
+            reason: row.reason.clone(),
+            status: row.status.as_str().to_string(),
+            decision: row.decision.clone(),
+            answer: row.answer.clone(),
+            expires_at: row.expires_at.clone(),
+            created_at: row.created_at.clone(),
+            decided_at: row.decided_at.clone(),
+        }
+    }
+}
+
+pub fn serialize_approval(row: &ApprovalRow) -> ApprovalResponse {
+    ApprovalResponse::from(row)
 }
 
 pub async fn expire_pending(state: &AppState) -> Result<(), ApiError> {
@@ -66,7 +90,7 @@ pub async fn list(
     State(state): State<AppState>,
     Query(query): Query<ListQuery>,
     device: Device,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<Vec<ApprovalResponse>>> {
     expire_pending(&state).await?;
     let limit = query.limit.clamp(1, 200);
     let offset = query.offset.max(0);
@@ -74,16 +98,16 @@ pub async fn list(
     let rows =
         crate::db::approvals::list_for_user(&state.db, &device.user_id, status, limit, offset)
             .await?;
-    Ok(Json(Value::Array(
-        rows.iter().map(serialize_approval).collect(),
-    )))
+    Ok(Json(
+        rows.iter().map(serialize_approval).collect::<Vec<_>>(),
+    ))
 }
 
 pub async fn get(
     State(state): State<AppState>,
     Path(approval_id): Path<String>,
     device: Device,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<ApprovalResponse>> {
     expire_pending(&state).await?;
     let row = crate::db::approvals::find_for_user(&state.db, &approval_id, &device.user_id).await?;
     row.map(|row| Json(serialize_approval(&row)))
@@ -95,7 +119,7 @@ pub async fn decide(
     Path(approval_id): Path<String>,
     device: Device,
     Json(body): Json<DecisionRequest>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<ApprovalResponse>> {
     if !["allow_once", "allow_always", "deny", "skip"].contains(&body.decision.as_str()) {
         return Err(ApiError::BadRequest(
             "decision must be allow_once, allow_always, deny or skip".into(),

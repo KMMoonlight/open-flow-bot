@@ -1,4 +1,7 @@
+import type { ApprovalResponse } from "./api-types/ApprovalResponse";
 import type { BotResponse } from "./api-types/BotResponse";
+import type { FileResponse } from "./api-types/FileResponse";
+import type { FileTextResponse } from "./api-types/FileTextResponse";
 import type { JobResponse } from "./api-types/JobResponse";
 import type { MemoryHit } from "./api-types/MemoryHit";
 import type { MemoryList } from "./api-types/MemoryList";
@@ -222,20 +225,7 @@ export interface MemoryAddResult {
   deduplicated?: boolean;
 }
 
-export interface Approval {
-  id: string;
-  turn_id: string;
-  tool_call_id: string | null;
-  tool: string;
-  action: unknown;
-  reason: string | null;
-  status: string;
-  decision: string | null;
-  answer: string | null;
-  expires_at: string | null;
-  created_at: string;
-  decided_at: string | null;
-}
+export type Approval = ApprovalResponse;
 
 export type Notification = NotificationResponse;
 
@@ -313,14 +303,7 @@ export interface Settings {
   scheduler_paused: boolean;
 }
 
-export interface FileItem {
-  id: string;
-  name: string;
-  mime: string;
-  size: number;
-  sha256: string;
-  created_at: string;
-}
+export type FileItem = FileResponse;
 
 export interface Snapshot {
   id: string;
@@ -450,16 +433,7 @@ export interface StoredFile {
   created_at: string;
 }
 
-export interface FileText {
-  file_id: string;
-  name: string;
-  mime: string;
-  offset: number;
-  limit: number;
-  total_chars: number;
-  truncated: boolean;
-  text: string;
-}
+export type FileText = FileTextResponse;
 
 export interface Snapshot {
   id: string;

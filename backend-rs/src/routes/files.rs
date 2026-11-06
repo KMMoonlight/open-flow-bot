@@ -23,6 +23,30 @@ pub const MAX_FILE_BYTES: usize = 50 * 1024 * 1024;
 
 pub use crate::db::models::FileRow;
 
+/// 文件列表项。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct FileResponse {
+    pub id: String,
+    pub name: String,
+    pub mime: String,
+    pub size: i64,
+    pub sha256: String,
+    pub created_at: String,
+}
+
+/// 提取出来的文本（分页读取）。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct FileTextResponse {
+    pub file_id: String,
+    pub name: String,
+    pub mime: String,
+    pub offset: usize,
+    pub limit: usize,
+    pub total_chars: usize,
+    pub truncated: bool,
+    pub text: String,
+}
+
 pub async fn upload(
     State(state): State<AppState>,
     device: Device,
@@ -155,24 +179,22 @@ pub async fn list(
     State(state): State<AppState>,
     device: Device,
     Query(query): Query<ListQuery>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<Vec<FileResponse>>> {
     let limit = query.limit.clamp(1, 200);
     let offset = query.offset.max(0);
     let rows = crate::db::files::list_for_user(&state.db, &device.user_id, limit, offset).await?;
-    let items: Vec<Value> = rows
+    let items: Vec<FileResponse> = rows
         .into_iter()
-        .map(|row| {
-            json!({
-                "id": row.id,
-                "name": row.name,
-                "mime": row.mime,
-                "size": row.size,
-                "sha256": row.sha256,
-                "created_at": row.created_at,
-            })
+        .map(|row| FileResponse {
+            id: row.id,
+            name: row.name,
+            mime: row.mime,
+            size: row.size,
+            sha256: row.sha256,
+            created_at: row.created_at,
         })
         .collect();
-    Ok(Json(Value::Array(items)))
+    Ok(Json(items))
 }
 
 pub async fn delete(
@@ -296,7 +318,7 @@ pub async fn text(
     Path(file_id): Path<String>,
     Query(query): Query<TextQuery>,
     device: Device,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<FileTextResponse>> {
     let row = crate::db::files::find_for_user(&state.db, &file_id, &device.user_id).await?;
     let Some(row) = row else {
         return Err(ApiError::NotFound("file not found".into()));
@@ -315,16 +337,16 @@ pub async fn text(
     let total = text.chars().count();
     let limit = query.limit.clamp(1, 100_000);
     let content: String = text.chars().skip(query.offset).take(limit).collect();
-    Ok(Json(json!({
-        "file_id": row.id,
-        "name": row.name,
-        "mime": row.mime,
-        "offset": query.offset,
-        "limit": limit,
-        "total_chars": total,
-        "truncated": query.offset + content.chars().count() < total,
-        "text": content,
-    })))
+    Ok(Json(FileTextResponse {
+        file_id: row.id,
+        name: row.name,
+        mime: row.mime,
+        offset: query.offset,
+        limit,
+        total_chars: total,
+        truncated: query.offset + content.chars().count() < total,
+        text: content,
+    }))
 }
 
 fn parse_range(value: &str, total: usize) -> Option<(usize, usize)> {
