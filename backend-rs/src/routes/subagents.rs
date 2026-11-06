@@ -68,22 +68,51 @@ fn parse_json(raw: &Option<String>) -> Value {
         .unwrap_or(Value::Null)
 }
 
-fn serialize(row: &RunRow) -> Value {
-    json!({
-        "id": row.id,
-        "parent_conversation_id": row.parent_conversation_id,
-        "child_conversation_id": row.child_conversation_id,
-        "goal": row.goal,
-        "status": row.status,
-        "depth": row.depth,
-        "result": row.result,
-        "result_json": parse_json(&row.result_json),
-        "worktree": parse_json(&row.worktree_json),
-        "error": row.error,
-        "output_schema": parse_json(&row.output_schema),
-        "created_at": row.created_at,
-        "finished_at": row.finished_at,
-    })
+/// 子代理运行的对外形状。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../admin/src/api-types/")]
+pub struct SubagentRunResponse {
+    pub id: String,
+    pub parent_conversation_id: String,
+    pub child_conversation_id: String,
+    pub goal: String,
+    pub status: String,
+    pub depth: i64,
+    pub result: Option<String>,
+    /// 结构化结果（若调用方要求了 output_schema）。
+    #[ts(type = "unknown")]
+    pub result_json: Value,
+    #[ts(type = "unknown")]
+    pub worktree: Value,
+    pub error: Option<String>,
+    #[ts(type = "unknown")]
+    pub output_schema: Value,
+    pub created_at: String,
+    pub finished_at: Option<String>,
+}
+
+impl From<&RunRow> for SubagentRunResponse {
+    fn from(row: &RunRow) -> Self {
+        Self {
+            id: row.id.clone(),
+            parent_conversation_id: row.parent_conversation_id.clone(),
+            child_conversation_id: row.child_conversation_id.clone(),
+            goal: row.goal.clone(),
+            status: row.status.clone(),
+            depth: row.depth,
+            result: row.result.clone(),
+            result_json: parse_json(&row.result_json),
+            worktree: parse_json(&row.worktree_json),
+            error: row.error.clone(),
+            output_schema: parse_json(&row.output_schema),
+            created_at: row.created_at.clone(),
+            finished_at: row.finished_at.clone(),
+        }
+    }
+}
+
+fn serialize(row: &RunRow) -> SubagentRunResponse {
+    SubagentRunResponse::from(row)
 }
 
 pub async fn create(
@@ -205,16 +234,19 @@ pub async fn create(
     Ok(Json(result.to_json()))
 }
 
-pub async fn list(State(state): State<AppState>, device: Device) -> ApiResult<Json<Value>> {
+pub async fn list(
+    State(state): State<AppState>,
+    device: Device,
+) -> ApiResult<Json<Vec<SubagentRunResponse>>> {
     let rows = crate::db::subagents::list_for_user(&state.db, &device.user_id, 100).await?;
-    Ok(Json(Value::Array(rows.iter().map(serialize).collect())))
+    Ok(Json(rows.iter().map(serialize).collect::<Vec<_>>()))
 }
 
 pub async fn get(
     State(state): State<AppState>,
     Path(run_id): Path<String>,
     device: Device,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<SubagentRunResponse>> {
     let row = crate::db::subagents::find_for_user(&state.db, &run_id, &device.user_id).await?;
     row.map(|row| Json(serialize(&row)))
         .ok_or_else(|| ApiError::NotFound("subagent run not found".into()))

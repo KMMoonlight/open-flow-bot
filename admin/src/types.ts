@@ -1,4 +1,6 @@
 import type { BotResponse } from "./api-types/BotResponse";
+import type { GoalResponse } from "./api-types/GoalResponse";
+import type { SubagentRunResponse } from "./api-types/SubagentRunResponse";
 import type { ConversationCreated as ConversationCreatedType } from "./api-types/ConversationCreated";
 import type { ConversationListItem } from "./api-types/ConversationListItem";
 import type { ConversationResponse } from "./api-types/ConversationResponse";
@@ -634,32 +636,9 @@ export interface PluginsResponse {
   plugins: PluginInfo[];
 }
 
-export interface Goal {
-  id: string;
-  user_id: string;
-  bot_id: string | null;
-  conversation_id: string;
-  objective: string;
-  status: string;
-  created_at: string;
-  updated_at: string;
-}
+export type Goal = GoalResponse;
 
-export interface SubagentRun {
-  id: string;
-  parent_conversation_id: string | null;
-  child_conversation_id: string;
-  goal: string;
-  status: string;
-  depth: number;
-  result: string | null;
-  result_json: unknown;
-  worktree: unknown;
-  error: string | null;
-  output_schema: unknown;
-  created_at: string;
-  finished_at: string | null;
-}
+export type SubagentRun = SubagentRunResponse;
 
 export interface SearchHit {
   seq: number;

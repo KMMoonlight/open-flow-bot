@@ -1,7 +1,7 @@
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::auth::Device;
 use crate::db::now_iso;
@@ -42,17 +42,37 @@ pub struct GoalUpdate {
     pub status: Option<String>,
 }
 
-fn serialize(row: &GoalRow) -> Value {
-    json!({
-        "id": row.id,
-        "user_id": row.user_id,
-        "bot_id": row.bot_id,
-        "conversation_id": row.conversation_id,
-        "objective": row.objective,
-        "status": row.status,
-        "created_at": row.created_at,
-        "updated_at": row.updated_at,
-    })
+/// 目标的对外形状。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../admin/src/api-types/")]
+pub struct GoalResponse {
+    pub id: String,
+    pub user_id: String,
+    pub bot_id: String,
+    pub conversation_id: String,
+    pub objective: String,
+    pub status: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+impl From<&GoalRow> for GoalResponse {
+    fn from(row: &GoalRow) -> Self {
+        Self {
+            id: row.id.clone(),
+            user_id: row.user_id.clone(),
+            bot_id: row.bot_id.clone(),
+            conversation_id: row.conversation_id.clone(),
+            objective: row.objective.clone(),
+            status: row.status.clone(),
+            created_at: row.created_at.clone(),
+            updated_at: row.updated_at.clone(),
+        }
+    }
+}
+
+fn serialize(row: &GoalRow) -> GoalResponse {
+    GoalResponse::from(row)
 }
 
 fn valid_status(status: &str) -> bool {
@@ -63,7 +83,7 @@ pub async fn list(
     State(state): State<AppState>,
     device: Device,
     Query(query): Query<GoalQuery>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<Vec<GoalResponse>>> {
     if let Some(status) = query.status.as_deref() {
         if !valid_status(status) {
             return Err(ApiError::BadRequest("invalid goal status".into()));
@@ -77,14 +97,14 @@ pub async fn list(
         query.limit.clamp(1, 200),
     )
     .await?;
-    Ok(Json(Value::Array(rows.iter().map(serialize).collect())))
+    Ok(Json(rows.iter().map(serialize).collect::<Vec<_>>()))
 }
 
 pub async fn create(
     State(state): State<AppState>,
     device: Device,
     Json(body): Json<GoalCreate>,
-) -> ApiResult<(axum::http::StatusCode, Json<Value>)> {
+) -> ApiResult<(axum::http::StatusCode, Json<GoalResponse>)> {
     if body.objective.trim().is_empty() || body.objective.chars().count() > 4_000 {
         return Err(ApiError::BadRequest(
             "objective must be 1-4000 characters".into(),
@@ -133,7 +153,7 @@ pub async fn update(
     Path(goal_id): Path<String>,
     device: Device,
     Json(body): Json<GoalUpdate>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<GoalResponse>> {
     let row = fetch(&state, &device.user_id, &goal_id).await?;
     let objective = body.objective.unwrap_or(row.objective);
     let status = body.status.unwrap_or(row.status);
