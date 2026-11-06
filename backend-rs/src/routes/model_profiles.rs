@@ -33,22 +33,37 @@ fn default_true() -> bool {
     true
 }
 
-async fn list_profiles(state: &AppState) -> Result<Vec<Value>, ApiError> {
+async fn list_profiles(state: &AppState) -> Result<Vec<model_profiles::ProfileResponse>, ApiError> {
     model_profiles::list(&state.db)
         .await
         .map(|profiles| profiles.iter().map(model_profiles::view).collect())
         .map_err(ApiError::internal)
 }
 
-pub async fn list(State(state): State<AppState>, _device: Device) -> ApiResult<Json<Value>> {
-    Ok(Json(json!({"profiles": list_profiles(&state).await?})))
+/// 模型配置档列表。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct ProfileList {
+    pub profiles: Vec<model_profiles::ProfileResponse>,
+}
+
+/// 更新后的返回：改动的这一条 + 最新全量列表。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct ProfileUpsertResult {
+    pub profile: model_profiles::ProfileResponse,
+    pub profiles: Vec<model_profiles::ProfileResponse>,
+}
+
+pub async fn list(State(state): State<AppState>, _device: Device) -> ApiResult<Json<ProfileList>> {
+    Ok(Json(ProfileList {
+        profiles: list_profiles(&state).await?,
+    }))
 }
 
 pub async fn upsert(
     State(state): State<AppState>,
     admin: Admin,
     Json(body): Json<UpsertRequest>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<ProfileUpsertResult>> {
     let profile = model_profiles::upsert(
         &state.db,
         Input {
@@ -68,13 +83,13 @@ pub async fn upsert(
         Some(&admin.0.id),
         "model_profile.updated",
         Some(&target),
-        model_profiles::view(&profile),
+        serde_json::to_value(model_profiles::view(&profile)).unwrap_or_default(),
     )
     .await;
-    Ok(Json(json!({
-        "profile": model_profiles::view(&profile),
-        "profiles": list_profiles(&state).await?,
-    })))
+    Ok(Json(ProfileUpsertResult {
+        profile: model_profiles::view(&profile),
+        profiles: list_profiles(&state).await?,
+    }))
 }
 
 pub async fn delete(

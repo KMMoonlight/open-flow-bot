@@ -161,9 +161,7 @@ pub async fn list(secrets: &SecretStore, user_id: &str) -> Result<Vec<Value>, St
     let entries = secrets.list(user_id).await?;
     let mut output = vec![];
     for entry in entries {
-        let Some(name) = entry.get("name").and_then(Value::as_str) else {
-            continue;
-        };
+        let name = entry.name.as_str();
         if !name.starts_with(SECRET_PREFIX) {
             continue;
         }
@@ -180,7 +178,7 @@ pub async fn list(secrets: &SecretStore, user_id: &str) -> Result<Vec<Value>, St
             "port": credential.port,
             "username_selector": credential.username_selector,
             "password_selector": credential.password_selector,
-            "updated_at": entry.get("updated_at").cloned().unwrap_or(Value::Null),
+            "updated_at": entry.updated_at,
         }));
     }
     output.sort_by(|left, right| {

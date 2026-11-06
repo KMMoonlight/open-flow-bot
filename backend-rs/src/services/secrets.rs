@@ -30,6 +30,27 @@ pub struct SecretRow {
     pub updated_at: String,
 }
 
+/// 密钥条目的对外形状：只有元数据，明文从不返回。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct SecretResponse {
+    pub name: String,
+    /// 当前加密所用密钥的标识（轮换后变化）。
+    pub key_id: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+impl From<&SecretRow> for SecretResponse {
+    fn from(row: &SecretRow) -> Self {
+        Self {
+            name: row.name.clone(),
+            key_id: row.key_id.clone(),
+            created_at: row.created_at.clone(),
+            updated_at: row.updated_at.clone(),
+        }
+    }
+}
+
 impl SecretStore {
     pub fn new(db: SqlitePool, current: Option<&str>, previous: Option<&str>) -> Self {
         let mut ciphers = HashMap::new();
@@ -115,7 +136,8 @@ impl SecretStore {
             .map_err(|_| "secret is not UTF-8".to_string())
     }
 
-    pub async fn list(&self, user_id: &str) -> Result<Vec<Value>, String> {
+    /// 列出条目（只回元数据，**不回明文**）。
+    pub async fn list(&self, user_id: &str) -> Result<Vec<SecretResponse>, String> {
         let rows: Vec<SecretRow> = sqlx::query_as(&format!(
             "SELECT {} FROM secrets WHERE user_id = ? ORDER BY name ASC",
             crate::db::models::SECRET_COLUMNS
@@ -124,17 +146,7 @@ impl SecretStore {
         .fetch_all(&self.db)
         .await
         .map_err(|error| error.to_string())?;
-        Ok(rows
-            .into_iter()
-            .map(|row| {
-                json!({
-                    "name": row.name,
-                    "key_id": row.key_id,
-                    "created_at": row.created_at,
-                    "updated_at": row.updated_at,
-                })
-            })
-            .collect())
+        Ok(rows.iter().map(SecretResponse::from).collect())
     }
 
     pub async fn rotate(&self, user_id: &str) -> Result<usize, String> {

@@ -1,4 +1,7 @@
 import type { ApprovalResponse } from "./api-types/ApprovalResponse";
+import type { ProfileList } from "./api-types/ProfileList";
+import type { ProfileResponse } from "./api-types/ProfileResponse";
+import type { SecretResponse } from "./api-types/SecretResponse";
 import type { BotResponse } from "./api-types/BotResponse";
 import type { FileResponse } from "./api-types/FileResponse";
 import type { FileTextResponse } from "./api-types/FileTextResponse";
@@ -109,20 +112,9 @@ export interface ModelsResponse {
   data: ModelInfo[];
 }
 
-export interface ModelProfile {
-  provider: string;
-  model: string;
-  reasoning_effort: string | null;
-  context_window: number | null;
-  max_output_tokens: number | null;
-  supports_images: boolean;
-  created_at: string;
-  updated_at: string;
-}
+export type ModelProfile = ProfileResponse;
 
-export interface ModelProfilesResponse {
-  profiles: ModelProfile[];
-}
+export type ModelProfilesResponse = ProfileList;
 
 // `Bot` 现在来自后端生成（`src/api-types/BotResponse.ts`），不再手写：
 // 后端改字段 → 重新生成 → `npm run typecheck` 立刻报错。
@@ -449,12 +441,7 @@ export interface SnapshotDiff {
   untracked: string[];
 }
 
-export interface SecretEntry {
-  name: string;
-  key_id: string;
-  created_at: string;
-  updated_at: string;
-}
+export type SecretEntry = SecretResponse;
 
 export interface SecretsResponse {
   entries: SecretEntry[];

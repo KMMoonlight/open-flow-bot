@@ -58,6 +58,11 @@ api_types! {
     "NotificationList" => crate::routes::notifications::NotificationList,
     "UnreadCount" => crate::routes::notifications::UnreadCount,
     "ReadAllResult" => crate::routes::notifications::ReadAllResult,
+    // secrets / model profiles
+    "SecretResponse" => crate::services::secrets::SecretResponse,
+    "ProfileResponse" => crate::services::model_profiles::ProfileResponse,
+    "ProfileList" => crate::routes::model_profiles::ProfileList,
+    "ProfileUpsertResult" => crate::routes::model_profiles::ProfileUpsertResult,
     // approvals / files
     "ApprovalResponse" => crate::routes::approvals::ApprovalResponse,
     "FileResponse" => crate::routes::files::FileResponse,

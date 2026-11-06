@@ -1,4 +1,3 @@
-use serde_json::{Value, json};
 use sqlx::{FromRow, SqlitePool};
 
 use crate::db::now_iso;
@@ -160,17 +159,36 @@ pub async fn delete(db: &SqlitePool, provider: &str, model: &str) -> Result<bool
     Ok(result.rows_affected() > 0)
 }
 
-pub fn view(profile: &Profile) -> Value {
-    json!({
-        "provider": profile.provider,
-        "model": profile.model,
-        "reasoning_effort": profile.reasoning_effort,
-        "context_window": profile.context_window,
-        "max_output_tokens": profile.max_output_tokens,
-        "supports_images": profile.images_enabled(),
-        "created_at": profile.created_at,
-        "updated_at": profile.updated_at,
-    })
+/// 模型配置档的对外形状。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct ProfileResponse {
+    pub provider: String,
+    pub model: String,
+    pub reasoning_effort: Option<String>,
+    pub context_window: Option<i64>,
+    pub max_output_tokens: Option<i64>,
+    pub supports_images: bool,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+impl From<&Profile> for ProfileResponse {
+    fn from(profile: &Profile) -> Self {
+        Self {
+            provider: profile.provider.clone(),
+            model: profile.model.clone(),
+            reasoning_effort: profile.reasoning_effort.clone(),
+            context_window: profile.context_window,
+            max_output_tokens: profile.max_output_tokens,
+            supports_images: profile.images_enabled(),
+            created_at: profile.created_at.clone(),
+            updated_at: profile.updated_at.clone(),
+        }
+    }
+}
+
+pub fn view(profile: &Profile) -> ProfileResponse {
+    ProfileResponse::from(profile)
 }
 
 #[cfg(test)]
