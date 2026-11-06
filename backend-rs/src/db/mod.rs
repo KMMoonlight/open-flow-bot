@@ -26,6 +26,7 @@ pub mod events;
 pub mod files;
 pub mod goals;
 pub mod hooks;
+pub mod job_runs;
 pub mod jobs;
 pub mod mcp;
 pub mod messages;

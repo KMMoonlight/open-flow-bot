@@ -541,12 +541,7 @@ impl Scheduler {
         let Some(_job) = jobs::get_job(&self.db, job_id).await? else {
             return Ok(None);
         };
-        let running: Option<(String, String, String)> = sqlx::query_as(
-            "SELECT jr.id, jr.turn_id, t.conversation_id FROM job_runs jr JOIN turns t ON t.id = jr.turn_id WHERE jr.job_id = ? AND jr.status = 'running' AND jr.turn_id IS NOT NULL ORDER BY jr.started_at DESC LIMIT 1",
-        )
-        .bind(job_id)
-        .fetch_optional(&self.db)
-        .await?;
+        let running = crate::db::job_runs::running_for_job(&self.db, job_id).await?;
         if let Some((run_id, turn_id, conversation_id)) = running {
             crate::db::turns::cancel(&self.db, &turn_id, &now_iso(), true).await?;
             sqlx::query(
@@ -555,11 +550,7 @@ impl Scheduler {
             .bind(&turn_id)
             .execute(&self.db)
             .await?;
-            sqlx::query("UPDATE job_runs SET status = 'cancelled', finished_at = ? WHERE id = ?")
-                .bind(now_iso())
-                .bind(&run_id)
-                .execute(&self.db)
-                .await?;
+            crate::db::job_runs::mark_cancelled(&self.db, &run_id).await?;
             let event = record_event(
                 &self.db,
                 "job.cancelled",
@@ -625,22 +616,17 @@ impl Scheduler {
 
         let run_id = uuid::Uuid::new_v4().simple().to_string();
         let started = now_iso();
-        let inserted = sqlx::query(
-            "INSERT INTO job_runs(id, job_id, status, trigger, attempt, started_at) VALUES(?, ?, 'running', ?, ?, ?)",
+        // 返回 false 表示另一个 scheduler/API 已经在跑这个任务——正常去重，不是错误。
+        if !crate::db::job_runs::insert_running(
+            &self.db,
+            &run_id,
+            &job.id,
+            trigger,
+            job.retry_count + 1,
         )
-        .bind(&run_id)
-        .bind(&job.id)
-        .bind(trigger)
-        .bind(job.retry_count + 1)
-        .bind(&started)
-        .execute(&self.db)
-        .await;
-        if let Err(error) = inserted {
-            if error.to_string().contains("UNIQUE constraint failed") {
-                // Another scheduler/API call is already running this job.
-                return Ok(None);
-            }
-            return Err(error.into());
+        .await?
+        {
+            return Ok(None);
         }
         sqlx::query(
             "UPDATE jobs SET last_status = 'running', last_run_at = ?, updated_at = ? WHERE id = ?",
@@ -654,26 +640,22 @@ impl Scheduler {
         let result = self.execute_job(&job, &run_id, &started, payload).await;
         let final_status = match result {
             Ok((status, output, turn_id)) => {
-                sqlx::query(
-                    "UPDATE job_runs SET status = ?, turn_id = ?, finished_at = ?, output = ? WHERE id = ?",
+                crate::db::job_runs::finish(
+                    &self.db,
+                    &run_id,
+                    &status,
+                    turn_id.as_deref(),
+                    output.chars().take(20_000).collect::<String>().as_str(),
                 )
-                .bind(&status)
-                .bind(turn_id.as_deref())
-                .bind(now_iso())
-                .bind(output.chars().take(20_000).collect::<String>())
-                .bind(&run_id)
-                .execute(&self.db)
                 .await?;
                 status
             }
             Err(error) => {
-                sqlx::query(
-                    "UPDATE job_runs SET status = 'failed', finished_at = ?, error = ? WHERE id = ?",
+                crate::db::job_runs::fail(
+                    &self.db,
+                    &run_id,
+                    &format!("{error}").chars().take(2000).collect::<String>(),
                 )
-                .bind(now_iso())
-                .bind(format!("{error}").chars().take(2000).collect::<String>())
-                .bind(&run_id)
-                .execute(&self.db)
                 .await?;
                 "failed".to_string()
             }
@@ -703,39 +685,7 @@ impl Scheduler {
             self.advance(&job, &final_status, advance_from).await?;
         }
 
-        #[derive(sqlx::FromRow)]
-        struct RunRow {
-            id: String,
-            job_id: String,
-            status: String,
-            attempt: i64,
-            turn_id: Option<String>,
-            trigger: String,
-            started_at: String,
-            finished_at: Option<String>,
-            output: Option<String>,
-            error: Option<String>,
-        }
-        let run: Option<RunRow> = sqlx::query_as(
-            "SELECT id, job_id, status, attempt, turn_id, trigger, started_at, finished_at, output, error FROM job_runs WHERE id = ?",
-        )
-        .bind(&run_id)
-        .fetch_optional(&self.db)
-        .await?;
-        let run = run.map(|row| {
-            serde_json::json!({
-                "id": row.id,
-                "job_id": row.job_id,
-                "status": row.status,
-                "attempt": row.attempt,
-                "turn_id": row.turn_id,
-                "trigger": row.trigger,
-                "started_at": row.started_at,
-                "finished_at": row.finished_at,
-                "output": row.output,
-                "error": row.error,
-            })
-        });
+        let run = crate::db::job_runs::get_view(&self.db, &run_id).await?;
         if let Some(value) = &run {
             let _ = audit::record(
                 &self.db,
