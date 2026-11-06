@@ -345,19 +345,15 @@ pub async fn trigger(
         return Err(ApiError::NotFound("webhook not found".into()));
     };
     if !state.rate_limiter.check_webhook(&secret) {
-        record_delivery(
+        return Err(refuse(
             &state,
-            &row.id,
-            &row.user_id,
+            &row,
             "rejected",
             None,
-            None,
             Some("rate limited"),
+            ApiError::TooManyRequests("too many webhook calls; try again later".into()),
         )
-        .await;
-        return Err(ApiError::TooManyRequests(
-            "too many webhook calls; try again later".into(),
-        ));
+        .await);
     }
     if row.signature_required != 0 {
         let supplied = headers
@@ -370,64 +366,54 @@ pub async fn trigger(
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.parse::<i64>().ok())
         else {
-            record_delivery(
+            return Err(refuse(
                 &state,
-                &row.id,
-                &row.user_id,
+                &row,
                 "rejected",
                 None,
-                None,
                 Some("missing webhook timestamp"),
+                ApiError::Unauthorized("missing webhook timestamp".into()),
             )
-            .await;
-            return Err(ApiError::Unauthorized("missing webhook timestamp".into()));
+            .await);
         };
         let now = chrono::Utc::now().timestamp();
         if (now - timestamp).abs() > 300 {
-            record_delivery(
+            return Err(refuse(
                 &state,
-                &row.id,
-                &row.user_id,
+                &row,
                 "rejected",
                 None,
-                None,
                 Some("stale webhook timestamp"),
+                ApiError::Unauthorized("webhook timestamp is outside the allowed window".into()),
             )
-            .await;
-            return Err(ApiError::Unauthorized(
-                "webhook timestamp is outside the allowed window".into(),
-            ));
+            .await);
         }
         let Some(nonce) = headers
             .get("x-webhook-nonce")
             .and_then(|value| value.to_str().ok())
             .filter(|value| !value.is_empty() && value.len() <= 128)
         else {
-            record_delivery(
+            return Err(refuse(
                 &state,
-                &row.id,
-                &row.user_id,
+                &row,
                 "rejected",
                 None,
-                None,
                 Some("missing webhook nonce"),
+                ApiError::Unauthorized("missing webhook nonce".into()),
             )
-            .await;
-            return Err(ApiError::Unauthorized("missing webhook nonce".into()));
+            .await);
         };
         if supplied.is_empty() || !verify_signature(&row.secret, timestamp, nonce, &body, supplied)
         {
-            record_delivery(
+            return Err(refuse(
                 &state,
-                &row.id,
-                &row.user_id,
+                &row,
                 "rejected",
                 None,
-                None,
                 Some("invalid webhook signature"),
+                ApiError::Unauthorized("invalid webhook signature".into()),
             )
-            .await;
-            return Err(ApiError::Unauthorized("invalid webhook signature".into()));
+            .await);
         }
         let inserted = sqlx::query(
             "INSERT OR IGNORE INTO webhook_nonces(nonce, webhook_id, created_at) VALUES(?, ?, ?)",
@@ -438,17 +424,15 @@ pub async fn trigger(
         .execute(&state.db)
         .await?;
         if inserted.rows_affected() == 0 {
-            record_delivery(
+            return Err(refuse(
                 &state,
-                &row.id,
-                &row.user_id,
+                &row,
                 "rejected",
                 None,
-                None,
                 Some("webhook replay detected"),
+                ApiError::Unauthorized("webhook replay detected".into()),
             )
-            .await;
-            return Err(ApiError::Unauthorized("webhook replay detected".into()));
+            .await);
         }
         let cutoff = (chrono::Utc::now() - chrono::Duration::minutes(10))
             .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
@@ -463,35 +447,29 @@ pub async fn trigger(
         match serde_json::from_slice(&body) {
             Ok(value) => value,
             Err(_) => {
-                record_delivery(
+                return Err(refuse(
                     &state,
-                    &row.id,
-                    &row.user_id,
+                    &row,
                     "rejected",
                     None,
-                    None,
                     Some("webhook body must be valid JSON"),
+                    ApiError::BadRequest("webhook body must be valid JSON".into()),
                 )
-                .await;
-                return Err(ApiError::BadRequest(
-                    "webhook body must be valid JSON".into(),
-                ));
+                .await);
             }
         }
     };
     if let Some(job_id) = row.job_id.as_deref() {
         if crate::services::settings::scheduler_paused(&state.db, &row.user_id).await? {
-            record_delivery(
+            return Err(refuse(
                 &state,
-                &row.id,
-                &row.user_id,
+                &row,
                 "rejected",
                 None,
-                None,
                 Some("scheduler is paused"),
+                ApiError::Conflict("scheduler is paused".into()),
             )
-            .await;
-            return Err(ApiError::Conflict("scheduler is paused".into()));
+            .await);
         }
         let input = (!payload.is_null()).then_some(&payload);
         let run = match state
@@ -501,32 +479,26 @@ pub async fn trigger(
         {
             Ok(Some(run)) => run,
             Ok(None) => {
-                record_delivery(
+                return Err(refuse(
                     &state,
-                    &row.id,
-                    &row.user_id,
+                    &row,
                     "rejected",
                     None,
-                    None,
                     Some("job is disabled or already running"),
+                    ApiError::Conflict("job is disabled or already running".into()),
                 )
-                .await;
-                return Err(ApiError::Conflict(
-                    "job is disabled or already running".into(),
-                ));
+                .await);
             }
             Err(error) => {
-                record_delivery(
+                return Err(refuse(
                     &state,
-                    &row.id,
-                    &row.user_id,
+                    &row,
                     "failed",
                     None,
-                    None,
                     Some(&error.to_string()),
+                    ApiError::Internal(error.to_string()),
                 )
-                .await;
-                return Err(ApiError::Internal(error.to_string()));
+                .await);
             }
         };
         let turn_id = run
@@ -579,8 +551,10 @@ pub async fn trigger(
         .replace("{{text}}", &text)
         .replace("{{payload}}", &payload.to_string());
 
-    let conversation_id = match row.conversation_id {
-        Some(id) => id,
+    // 用 `as_deref()` 借用而不是把字段移出 `row`：下面还要 `&row` 记投递日志，
+    // 一旦部分移动就用不了了。
+    let conversation_id = match row.conversation_id.as_deref() {
+        Some(id) => id.to_string(),
         None => {
             let id = uuid::Uuid::new_v4().simple().to_string();
             let created = now_iso();
@@ -603,40 +577,32 @@ pub async fn trigger(
     let create_guard = crate::agent::runtime::TURN_CREATE_LOCK.lock().await;
     if let Some(active) = crate::agent::runtime::active_turn_id(&state.db, &conversation_id).await?
     {
-        record_delivery(
+        return Err(refuse(
             &state,
-            &row.id,
-            &row.user_id,
+            &row,
             "rejected",
-            None,
             Some(&conversation_id),
             Some(&format!(
                 "conversation already has an active turn: {active}"
             )),
+            ApiError::Conflict(format!("conversation already has an active turn: {active}")),
         )
-        .await;
-        return Err(ApiError::Conflict(format!(
-            "conversation already has an active turn: {active}"
-        )));
+        .await);
     }
     let limit = state.config.max_concurrent_turns_per_user;
     if limit > 0
         && crate::agent::runtime::active_user_turn_count(&state.db, &row.user_id).await?
             >= limit as i64
     {
-        record_delivery(
+        return Err(refuse(
             &state,
-            &row.id,
-            &row.user_id,
+            &row,
             "rejected",
-            None,
             Some(&conversation_id),
             Some("user active turn limit reached"),
+            ApiError::TooManyRequests(format!("user already has {limit} active turns")),
         )
-        .await;
-        return Err(ApiError::TooManyRequests(format!(
-            "user already has {limit} active turns"
-        )));
+        .await);
     }
     let client_msg_id = format!("hook:{turn_id}");
     crate::db::turns::insert_queued(
@@ -722,6 +688,35 @@ fn hex_decode(value: &str) -> Option<Vec<u8>> {
         .step_by(2)
         .map(|index| u8::from_str_radix(&value[index..index + 2], 16).ok())
         .collect()
+}
+
+/// 记一次被拒绝的投递，并返回要抛给调用方的错误。
+///
+/// 这两个动作必须成对：只写日志不返回错误，调用方会以为成功；只返回错误不写日志，
+/// 排查时看不到这次调用发生过。抽出来之前这里有 12 处一模一样的两步操作，新增一个
+/// 拒绝分支时很容易只写一半。
+///
+/// `note` 是写进 `webhook_deliveries.error` 的文案，`error` 是返回给调用方的错误——
+/// 两者措辞可以不同（日志要简短、响应要对用户有用），所以分开传。
+async fn refuse(
+    state: &AppState,
+    row: &WebhookRow,
+    status: &str,
+    conversation_id: Option<&str>,
+    note: Option<&str>,
+    error: ApiError,
+) -> ApiError {
+    record_delivery(
+        state,
+        &row.id,
+        &row.user_id,
+        status,
+        None,
+        conversation_id,
+        note,
+    )
+    .await;
+    error
 }
 
 async fn record_delivery(
