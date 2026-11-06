@@ -264,10 +264,12 @@ async fn main() -> anyhow::Result<()> {
             oauth(&pool, &secrets, &config, &args[2..]).await?;
         }
         Some("devices") => {
-            let rows: Vec<Device> =
-                sqlx::query_as("SELECT * FROM devices ORDER BY created_at DESC")
-                    .fetch_all(&pool)
-                    .await?;
+            let rows: Vec<Device> = sqlx::query_as(&format!(
+                "SELECT {} FROM devices ORDER BY created_at DESC",
+                crate::db::models::DEVICE_COLUMNS
+            ))
+            .fetch_all(&pool)
+            .await?;
             if rows.is_empty() {
                 println!("No devices paired. Run: admin pair");
             }

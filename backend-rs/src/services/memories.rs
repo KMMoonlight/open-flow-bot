@@ -169,7 +169,7 @@ impl MemoryService {
         vector: &[f32],
     ) -> Result<Option<MemoryRow>, String> {
         let rows: Vec<MemoryRow> = sqlx::query_as(
-            "SELECT * FROM memories WHERE user_id = ? AND bot_id = ? AND embedding_json IS NOT NULL ORDER BY updated_at DESC LIMIT 500",
+            &format!("SELECT {} FROM memories WHERE user_id = ? AND bot_id = ? AND embedding_json IS NOT NULL ORDER BY updated_at DESC LIMIT 500", crate::db::models::MEMORY_COLUMNS),
         )
         .bind(user_id)
         .bind(bot_id)
@@ -191,7 +191,7 @@ impl MemoryService {
         limit: i64,
     ) -> Result<Vec<MemoryRow>, String> {
         sqlx::query_as(
-            "SELECT * FROM memories WHERE user_id = ? AND bot_id = ? ORDER BY created_at DESC LIMIT ?",
+            &format!("SELECT {} FROM memories WHERE user_id = ? AND bot_id = ? ORDER BY created_at DESC LIMIT ?", crate::db::models::MEMORY_COLUMNS),
         )
         .bind(user_id)
         .bind(bot_id)
@@ -237,14 +237,16 @@ impl MemoryService {
         if result.rows_affected() == 0 {
             return Ok(None);
         }
-        let row: MemoryRow =
-            sqlx::query_as("SELECT * FROM memories WHERE id = ? AND user_id = ? AND bot_id = ?")
-                .bind(id)
-                .bind(user_id)
-                .bind(bot_id)
-                .fetch_one(&self.db)
-                .await
-                .map_err(|error| error.to_string())?;
+        let row: MemoryRow = sqlx::query_as(&format!(
+            "SELECT {} FROM memories WHERE id = ? AND user_id = ? AND bot_id = ?",
+            crate::db::models::MEMORY_COLUMNS
+        ))
+        .bind(id)
+        .bind(user_id)
+        .bind(bot_id)
+        .fetch_one(&self.db)
+        .await
+        .map_err(|error| error.to_string())?;
         if self.provider.enabled() {
             let provider = self.provider.clone();
             let user_id = user_id.to_string();
@@ -275,7 +277,7 @@ impl MemoryService {
             return Err("substring is required".into());
         }
         let row: Option<MemoryRow> = sqlx::query_as(
-            "SELECT * FROM memories WHERE user_id = ? AND bot_id = ? AND instr(content, ?) > 0 ORDER BY updated_at DESC LIMIT 1",
+            &format!("SELECT {} FROM memories WHERE user_id = ? AND bot_id = ? AND instr(content, ?) > 0 ORDER BY updated_at DESC LIMIT 1", crate::db::models::MEMORY_COLUMNS),
         )
         .bind(user_id)
         .bind(bot_id)
@@ -433,7 +435,7 @@ impl MemoryService {
                 .collect());
         }
         let rows: Vec<MemoryRow> = sqlx::query_as(
-            "SELECT * FROM memories WHERE user_id = ? AND bot_id = ? AND content LIKE ? ORDER BY created_at DESC LIMIT ?",
+            &format!("SELECT {} FROM memories WHERE user_id = ? AND bot_id = ? AND content LIKE ? ORDER BY created_at DESC LIMIT ?", crate::db::models::MEMORY_COLUMNS),
         )
         .bind(user_id)
         .bind(bot_id)

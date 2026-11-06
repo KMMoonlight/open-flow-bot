@@ -33,16 +33,20 @@ pub struct BotRow {
 }
 
 pub async fn get_user(db: &SqlitePool, id: &str) -> Result<Option<UserRow>, sqlx::Error> {
-    sqlx::query_as("SELECT *, password_hash IS NOT NULL AS has_password FROM users WHERE id = ?")
-        .bind(id)
-        .fetch_optional(db)
-        .await
+    sqlx::query_as(&format!(
+        "SELECT {}, password_hash IS NOT NULL AS has_password FROM users WHERE id = ?",
+        crate::db::models::USER_COLUMNS
+    ))
+    .bind(id)
+    .fetch_optional(db)
+    .await
 }
 
 pub async fn list_users(db: &SqlitePool) -> Result<Vec<UserRow>, sqlx::Error> {
-    sqlx::query_as(
-        "SELECT *, password_hash IS NOT NULL AS has_password FROM users ORDER BY created_at ASC",
-    )
+    sqlx::query_as(&format!(
+        "SELECT {}, password_hash IS NOT NULL AS has_password FROM users ORDER BY created_at ASC",
+        crate::db::models::USER_COLUMNS
+    ))
     .fetch_all(db)
     .await
 }
@@ -136,10 +140,13 @@ pub async fn set_role(db: &SqlitePool, id: &str, role: &str) -> Result<bool, sql
 }
 
 pub async fn get_bot(db: &SqlitePool, id: &str) -> Result<Option<BotRow>, sqlx::Error> {
-    sqlx::query_as("SELECT * FROM bots WHERE id = ?")
-        .bind(id)
-        .fetch_optional(db)
-        .await
+    sqlx::query_as(&format!(
+        "SELECT {} FROM bots WHERE id = ?",
+        crate::db::models::BOT_COLUMNS
+    ))
+    .bind(id)
+    .fetch_optional(db)
+    .await
 }
 
 pub async fn list_bots(
@@ -148,14 +155,18 @@ pub async fn list_bots(
     include_archived: bool,
 ) -> Result<Vec<BotRow>, sqlx::Error> {
     if include_archived {
-        sqlx::query_as("SELECT * FROM bots WHERE user_id = ? ORDER BY created_at ASC")
-            .bind(user_id)
-            .fetch_all(db)
-            .await
+        sqlx::query_as(&format!(
+            "SELECT {} FROM bots WHERE user_id = ? ORDER BY created_at ASC",
+            crate::db::models::BOT_COLUMNS
+        ))
+        .bind(user_id)
+        .fetch_all(db)
+        .await
     } else {
-        sqlx::query_as(
-            "SELECT * FROM bots WHERE user_id = ? AND archived_at IS NULL ORDER BY created_at ASC",
-        )
+        sqlx::query_as(&format!(
+            "SELECT {} FROM bots WHERE user_id = ? AND archived_at IS NULL ORDER BY created_at ASC",
+            crate::db::models::BOT_COLUMNS
+        ))
         .bind(user_id)
         .fetch_all(db)
         .await
@@ -167,11 +178,14 @@ pub async fn bot_for_user(
     bot_id: &str,
     user_id: &str,
 ) -> Result<Option<BotRow>, sqlx::Error> {
-    sqlx::query_as("SELECT * FROM bots WHERE id = ? AND user_id = ? AND archived_at IS NULL")
-        .bind(bot_id)
-        .bind(user_id)
-        .fetch_optional(db)
-        .await
+    sqlx::query_as(&format!(
+        "SELECT {} FROM bots WHERE id = ? AND user_id = ? AND archived_at IS NULL",
+        crate::db::models::BOT_COLUMNS
+    ))
+    .bind(bot_id)
+    .bind(user_id)
+    .fetch_optional(db)
+    .await
 }
 
 pub async fn default_bot(db: &SqlitePool, user_id: &str) -> Result<Option<String>, sqlx::Error> {

@@ -203,7 +203,7 @@ async fn matching_hooks(
     event: &str,
 ) -> Result<Vec<HookRow>, sqlx::Error> {
     let hooks: Vec<HookRow> = sqlx::query_as(
-        "SELECT * FROM lifecycle_hooks WHERE user_id = ? AND enabled = 1 AND (bot_id IS NULL OR bot_id = ?) ORDER BY created_at ASC, id ASC",
+        &format!("SELECT {} FROM lifecycle_hooks WHERE user_id = ? AND enabled = 1 AND (bot_id IS NULL OR bot_id = ?) ORDER BY created_at ASC, id ASC", crate::db::models::HOOK_COLUMNS),
     )
     .bind(user_id)
     .bind(bot_id.unwrap_or(""))

@@ -81,11 +81,13 @@ impl AgentRuntime {
         if turn.status != TurnStatus::WaitingApproval {
             return Ok(());
         }
-        let approvals: Vec<ApprovalRow> =
-            sqlx::query_as("SELECT * FROM approvals WHERE turn_id = ?")
-                .bind(turn_id)
-                .fetch_all(&self.db)
-                .await?;
+        let approvals: Vec<ApprovalRow> = sqlx::query_as(&format!(
+            "SELECT {} FROM approvals WHERE turn_id = ?",
+            crate::db::models::APPROVAL_COLUMNS
+        ))
+        .bind(turn_id)
+        .fetch_all(&self.db)
+        .await?;
         if approvals
             .iter()
             .any(|row| row.status == ApprovalStatus::Pending)

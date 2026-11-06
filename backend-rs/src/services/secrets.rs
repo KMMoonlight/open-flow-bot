@@ -97,13 +97,15 @@ impl SecretStore {
     }
 
     pub async fn get(&self, user_id: &str, name: &str) -> Result<Option<String>, String> {
-        let row: Option<SecretRow> =
-            sqlx::query_as("SELECT * FROM secrets WHERE user_id = ? AND name = ?")
-                .bind(user_id)
-                .bind(name)
-                .fetch_optional(&self.db)
-                .await
-                .map_err(|error| error.to_string())?;
+        let row: Option<SecretRow> = sqlx::query_as(&format!(
+            "SELECT {} FROM secrets WHERE user_id = ? AND name = ?",
+            crate::db::models::SECRET_COLUMNS
+        ))
+        .bind(user_id)
+        .bind(name)
+        .fetch_optional(&self.db)
+        .await
+        .map_err(|error| error.to_string())?;
         let Some(row) = row else {
             return Ok(None);
         };
@@ -114,12 +116,14 @@ impl SecretStore {
     }
 
     pub async fn list(&self, user_id: &str) -> Result<Vec<Value>, String> {
-        let rows: Vec<SecretRow> =
-            sqlx::query_as("SELECT * FROM secrets WHERE user_id = ? ORDER BY name ASC")
-                .bind(user_id)
-                .fetch_all(&self.db)
-                .await
-                .map_err(|error| error.to_string())?;
+        let rows: Vec<SecretRow> = sqlx::query_as(&format!(
+            "SELECT {} FROM secrets WHERE user_id = ? ORDER BY name ASC",
+            crate::db::models::SECRET_COLUMNS
+        ))
+        .bind(user_id)
+        .fetch_all(&self.db)
+        .await
+        .map_err(|error| error.to_string())?;
         Ok(rows
             .into_iter()
             .map(|row| {
@@ -142,11 +146,14 @@ impl SecretStore {
             .ciphers
             .get(current_id)
             .ok_or("secret vault is not initialized")?;
-        let rows: Vec<SecretRow> = sqlx::query_as("SELECT * FROM secrets WHERE user_id = ?")
-            .bind(user_id)
-            .fetch_all(&self.db)
-            .await
-            .map_err(|error| error.to_string())?;
+        let rows: Vec<SecretRow> = sqlx::query_as(&format!(
+            "SELECT {} FROM secrets WHERE user_id = ?",
+            crate::db::models::SECRET_COLUMNS
+        ))
+        .bind(user_id)
+        .fetch_all(&self.db)
+        .await
+        .map_err(|error| error.to_string())?;
         let mut rotated = 0;
         for row in rows {
             let (plaintext, _) = self.decrypt_row(&row)?;

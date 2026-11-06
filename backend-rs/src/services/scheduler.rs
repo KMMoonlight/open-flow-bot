@@ -229,7 +229,7 @@ impl Scheduler {
             .collect()
         };
         let due: Vec<JobRow> = sqlx::query_as(
-            "SELECT * FROM jobs WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ? ORDER BY next_run_at ASC",
+            &format!("SELECT {} FROM jobs WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ? ORDER BY next_run_at ASC", crate::db::models::JOB_COLUMNS),
         )
         .bind(now_iso())
         .fetch_all(&self.db)
@@ -608,10 +608,13 @@ impl Scheduler {
         advance_from: Option<DateTime<Utc>>,
         payload: Option<&serde_json::Value>,
     ) -> anyhow::Result<Option<serde_json::Value>> {
-        let job: Option<JobRow> = sqlx::query_as("SELECT * FROM jobs WHERE id = ?")
-            .bind(job_id)
-            .fetch_optional(&self.db)
-            .await?;
+        let job: Option<JobRow> = sqlx::query_as(&format!(
+            "SELECT {} FROM jobs WHERE id = ?",
+            crate::db::models::JOB_COLUMNS
+        ))
+        .bind(job_id)
+        .fetch_optional(&self.db)
+        .await?;
         let Some(job) = job else { return Ok(None) };
         if trigger == "schedule" && job.enabled == 0 {
             return Ok(None);

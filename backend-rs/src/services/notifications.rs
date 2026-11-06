@@ -84,11 +84,14 @@ pub async fn get(
     user_id: &str,
     id: &str,
 ) -> Result<Option<NotificationRow>, sqlx::Error> {
-    sqlx::query_as("SELECT * FROM notifications WHERE id = ? AND user_id = ?")
-        .bind(id)
-        .bind(user_id)
-        .fetch_optional(db)
-        .await
+    sqlx::query_as(&format!(
+        "SELECT {} FROM notifications WHERE id = ? AND user_id = ?",
+        crate::db::models::NOTIFICATION_COLUMNS
+    ))
+    .bind(id)
+    .bind(user_id)
+    .fetch_optional(db)
+    .await
 }
 
 pub async fn list(
@@ -99,7 +102,10 @@ pub async fn list(
     limit: i64,
     offset: i64,
 ) -> Result<Vec<NotificationRow>, sqlx::Error> {
-    let mut sql = String::from("SELECT * FROM notifications WHERE user_id = ?");
+    let mut sql = format!(
+        "SELECT {} FROM notifications WHERE user_id = ?",
+        crate::db::models::NOTIFICATION_COLUMNS
+    );
     if unread_only {
         sql.push_str(" AND read_at IS NULL");
     }

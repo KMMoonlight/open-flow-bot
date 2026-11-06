@@ -9,7 +9,7 @@
 
 use sqlx::SqlitePool;
 
-use super::models::ApprovalRow;
+use super::models::{APPROVAL_COLUMNS, ApprovalRow};
 
 pub async fn list_for_user(
     pool: &SqlitePool,
@@ -20,10 +20,11 @@ pub async fn list_for_user(
 ) -> Result<Vec<ApprovalRow>, sqlx::Error> {
     match status {
         Some(status) => {
-            sqlx::query_as(
-                "SELECT * FROM approvals WHERE status = ? AND turn_id IN (SELECT id FROM turns WHERE user_id = ?) \
-                 ORDER BY created_at DESC LIMIT ? OFFSET ?",
-            )
+            sqlx::query_as(&format!(
+                "SELECT {APPROVAL_COLUMNS} FROM approvals WHERE status = ? \
+                   AND turn_id IN (SELECT id FROM turns WHERE user_id = ?) \
+                 ORDER BY created_at DESC LIMIT ? OFFSET ?"
+            ))
             .bind(status)
             .bind(user_id)
             .bind(limit)
@@ -32,10 +33,11 @@ pub async fn list_for_user(
             .await
         }
         None => {
-            sqlx::query_as(
-                "SELECT * FROM approvals WHERE turn_id IN (SELECT id FROM turns WHERE user_id = ?) \
-                 ORDER BY created_at DESC LIMIT ? OFFSET ?",
-            )
+            sqlx::query_as(&format!(
+                "SELECT {APPROVAL_COLUMNS} FROM approvals \
+                 WHERE turn_id IN (SELECT id FROM turns WHERE user_id = ?) \
+                 ORDER BY created_at DESC LIMIT ? OFFSET ?"
+            ))
             .bind(user_id)
             .bind(limit)
             .bind(offset)
@@ -50,9 +52,10 @@ pub async fn find_for_user(
     approval_id: &str,
     user_id: &str,
 ) -> Result<Option<ApprovalRow>, sqlx::Error> {
-    sqlx::query_as(
-        "SELECT * FROM approvals WHERE id = ? AND turn_id IN (SELECT id FROM turns WHERE user_id = ?)",
-    )
+    sqlx::query_as(&format!(
+        "SELECT {APPROVAL_COLUMNS} FROM approvals WHERE id = ? \
+           AND turn_id IN (SELECT id FROM turns WHERE user_id = ?)"
+    ))
     .bind(approval_id)
     .bind(user_id)
     .fetch_optional(pool)
@@ -88,10 +91,12 @@ pub async fn decide(
 
 /// 重新读一行（决策之后回传给客户端用）。
 pub async fn reload(pool: &SqlitePool, approval_id: &str) -> Result<ApprovalRow, sqlx::Error> {
-    sqlx::query_as("SELECT * FROM approvals WHERE id = ?")
-        .bind(approval_id)
-        .fetch_one(pool)
-        .await
+    sqlx::query_as(&format!(
+        "SELECT {APPROVAL_COLUMNS} FROM approvals WHERE id = ?"
+    ))
+    .bind(approval_id)
+    .fetch_one(pool)
+    .await
 }
 
 /// 取消某个 turn 下所有待审批（turn 被取消时用）。
@@ -110,10 +115,10 @@ pub async fn pending_for_user(
     pool: &SqlitePool,
     user_id: &str,
 ) -> Result<Vec<ApprovalRow>, sqlx::Error> {
-    sqlx::query_as(
-        "SELECT * FROM approvals WHERE status = 'pending' \
-           AND turn_id IN (SELECT id FROM turns WHERE user_id = ?) ORDER BY created_at DESC",
-    )
+    sqlx::query_as(&format!(
+        "SELECT {APPROVAL_COLUMNS} FROM approvals WHERE status = 'pending' \
+           AND turn_id IN (SELECT id FROM turns WHERE user_id = ?) ORDER BY created_at DESC"
+    ))
     .bind(user_id)
     .fetch_all(pool)
     .await

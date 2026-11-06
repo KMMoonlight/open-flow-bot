@@ -56,15 +56,18 @@ pub async fn get(
     db: &SqlitePool,
     conversation_id: &str,
 ) -> Result<Option<HeartbeatRow>, sqlx::Error> {
-    sqlx::query_as("SELECT * FROM conversation_heartbeats WHERE conversation_id = ?")
-        .bind(conversation_id)
-        .fetch_optional(db)
-        .await
+    sqlx::query_as(&format!(
+        "SELECT {} FROM conversation_heartbeats WHERE conversation_id = ?",
+        crate::db::models::HEARTBEAT_COLUMNS
+    ))
+    .bind(conversation_id)
+    .fetch_optional(db)
+    .await
 }
 
 pub async fn due(db: &SqlitePool, now: &str) -> Result<Vec<HeartbeatRow>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT * FROM conversation_heartbeats WHERE enabled = 1 AND next_run_at <= ? ORDER BY next_run_at ASC LIMIT ?",
+        &format!("SELECT {} FROM conversation_heartbeats WHERE enabled = 1 AND next_run_at <= ? ORDER BY next_run_at ASC LIMIT ?", crate::db::models::HEARTBEAT_COLUMNS),
     )
     .bind(now)
     .bind(DUE_LIMIT)

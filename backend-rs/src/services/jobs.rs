@@ -141,19 +141,23 @@ pub async fn create_job(
 }
 
 pub async fn get_job(db: &SqlitePool, id: &str) -> Result<Option<JobRow>, JobError> {
-    Ok(sqlx::query_as("SELECT * FROM jobs WHERE id = ?")
-        .bind(id)
-        .fetch_optional(db)
-        .await?)
+    Ok(sqlx::query_as(&format!(
+        "SELECT {} FROM jobs WHERE id = ?",
+        crate::db::models::JOB_COLUMNS
+    ))
+    .bind(id)
+    .fetch_optional(db)
+    .await?)
 }
 
 pub async fn list_jobs(db: &SqlitePool, user_id: &str) -> Result<Vec<JobRow>, JobError> {
-    Ok(
-        sqlx::query_as("SELECT * FROM jobs WHERE user_id = ? ORDER BY created_at DESC")
-            .bind(user_id)
-            .fetch_all(db)
-            .await?,
-    )
+    Ok(sqlx::query_as(&format!(
+        "SELECT {} FROM jobs WHERE user_id = ? ORDER BY created_at DESC",
+        crate::db::models::JOB_COLUMNS
+    ))
+    .bind(user_id)
+    .fetch_all(db)
+    .await?)
 }
 
 pub async fn delete_job(db: &SqlitePool, id: &str) -> Result<bool, JobError> {

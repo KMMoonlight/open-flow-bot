@@ -194,18 +194,24 @@ pub fn refresh_secret_name(provider: &str) -> String {
 }
 
 pub async fn list_profiles(db: &SqlitePool) -> Result<Vec<OAuthProfile>, String> {
-    sqlx::query_as("SELECT * FROM provider_oauth ORDER BY provider ASC")
-        .fetch_all(db)
-        .await
-        .map_err(|error| error.to_string())
+    sqlx::query_as(&format!(
+        "SELECT {} FROM provider_oauth ORDER BY provider ASC",
+        crate::db::models::PROVIDER_OAUTH_COLUMNS
+    ))
+    .fetch_all(db)
+    .await
+    .map_err(|error| error.to_string())
 }
 
 pub async fn get_profile(db: &SqlitePool, provider: &str) -> Result<Option<OAuthProfile>, String> {
-    sqlx::query_as("SELECT * FROM provider_oauth WHERE provider = ?")
-        .bind(provider)
-        .fetch_optional(db)
-        .await
-        .map_err(|error| error.to_string())
+    sqlx::query_as(&format!(
+        "SELECT {} FROM provider_oauth WHERE provider = ?",
+        crate::db::models::PROVIDER_OAUTH_COLUMNS
+    ))
+    .bind(provider)
+    .fetch_optional(db)
+    .await
+    .map_err(|error| error.to_string())
 }
 
 fn valid_provider_name(value: &str) -> bool {
