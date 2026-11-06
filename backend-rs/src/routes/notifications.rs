@@ -1,7 +1,6 @@
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use serde::Deserialize;
-use serde_json::{Value, json};
 
 use crate::auth::Device;
 use crate::error::{ApiError, ApiResult};
@@ -23,11 +22,33 @@ fn default_limit() -> i64 {
     50
 }
 
+/// 通知列表。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../admin/src/api-types/")]
+pub struct NotificationList {
+    pub entries: Vec<crate::services::notifications::NotificationResponse>,
+    pub unread_count: i64,
+}
+
+/// 未读数。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../admin/src/api-types/")]
+pub struct UnreadCount {
+    pub unread_count: i64,
+}
+
+/// 全部标记已读的结果。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../admin/src/api-types/")]
+pub struct ReadAllResult {
+    pub updated: u64,
+}
+
 pub async fn list(
     State(state): State<AppState>,
     device: Device,
     Query(query): Query<ListQuery>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<NotificationList>> {
     let entries = notifications::list(
         &state.db,
         &device.user_id,
@@ -38,15 +59,20 @@ pub async fn list(
     )
     .await?;
     let unread_count = notifications::unread_count(&state.db, &device.user_id).await?;
-    Ok(Json(json!({
-        "entries": entries.iter().map(notifications::serialize).collect::<Vec<_>>(),
-        "unread_count": unread_count,
-    })))
+    Ok(Json(NotificationList {
+        entries: entries.iter().map(notifications::serialize).collect(),
+        unread_count,
+    }))
 }
 
-pub async fn unread_count(State(state): State<AppState>, device: Device) -> ApiResult<Json<Value>> {
+pub async fn unread_count(
+    State(state): State<AppState>,
+    device: Device,
+) -> ApiResult<Json<UnreadCount>> {
     let count = notifications::unread_count(&state.db, &device.user_id).await?;
-    Ok(Json(json!({"unread_count": count})))
+    Ok(Json(UnreadCount {
+        unread_count: count,
+    }))
 }
 
 pub async fn read(
@@ -63,9 +89,12 @@ pub async fn read(
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
-pub async fn read_all(State(state): State<AppState>, device: Device) -> ApiResult<Json<Value>> {
+pub async fn read_all(
+    State(state): State<AppState>,
+    device: Device,
+) -> ApiResult<Json<ReadAllResult>> {
     let updated = notifications::mark_all_read(&state.db, &device.user_id).await?;
-    Ok(Json(json!({"updated": updated})))
+    Ok(Json(ReadAllResult { updated }))
 }
 
 pub async fn unread(

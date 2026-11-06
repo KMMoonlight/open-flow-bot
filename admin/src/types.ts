@@ -1,4 +1,8 @@
 import type { BotResponse } from "./api-types/BotResponse";
+import type { MemoryHit } from "./api-types/MemoryHit";
+import type { MemoryList } from "./api-types/MemoryList";
+import type { MemorySearch } from "./api-types/MemorySearch";
+import type { NotificationResponse } from "./api-types/NotificationResponse";
 import type { TurnResponse } from "./api-types/TurnResponse";
 import type { TurnUsage as TurnUsageGenerated } from "./api-types/TurnUsage";
 import type { HookResponse } from "./api-types/HookResponse";
@@ -226,28 +230,11 @@ export interface JobRunResult {
   run?: JobRun | null;
 }
 
-export interface MemoryEntry {
-  id: string | null;
-  content: string;
-  source: string;
-  source_conversation_id: string | null;
-  has_embedding: boolean;
-  embedding_model: string | null;
-  score: number | null;
-  created_at: string | null;
-  updated_at: string | null;
-}
+export type MemoryEntry = MemoryHit;
 
-export interface MemoriesResponse {
-  bot_id: string;
-  entries: MemoryEntry[];
-}
+export type MemoriesResponse = MemoryList;
 
-export interface MemorySearchResponse {
-  query: string;
-  bot_id: string;
-  hits: MemoryEntry[];
-}
+export type MemorySearchResponse = MemorySearch;
 
 export interface MemoryAddResult {
   content: string;
@@ -271,17 +258,7 @@ export interface Approval {
   decided_at: string | null;
 }
 
-export interface Notification {
-  id: string;
-  user_id: string;
-  bot_id: string | null;
-  type: string;
-  title: string;
-  body: string;
-  data: unknown;
-  read_at: string | null;
-  created_at: string;
-}
+export type Notification = NotificationResponse;
 
 export interface NotificationsResponse {
   entries: Notification[];

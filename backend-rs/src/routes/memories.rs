@@ -60,28 +60,48 @@ async fn resolve_bot(state: &AppState, device: &Device, bot_id: Option<&str>) ->
     }
 }
 
+/// 记忆列表。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../admin/src/api-types/")]
+pub struct MemoryList {
+    pub bot_id: String,
+    pub entries: Vec<crate::services::memories::MemoryResponse>,
+}
+
+/// 记忆检索结果。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../admin/src/api-types/")]
+pub struct MemorySearch {
+    pub query: String,
+    pub bot_id: String,
+    pub hits: Vec<crate::services::memories::MemoryHit>,
+}
+
 pub async fn list(
     State(state): State<AppState>,
     device: Device,
     Query(query): Query<ListQuery>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<MemoryList>> {
     let bot_id = resolve_bot(&state, &device, query.bot_id.as_deref()).await?;
     let rows = state
         .memories
         .list(&device.user_id, &bot_id, query.limit)
         .await
         .map_err(ApiError::Internal)?;
-    Ok(Json(json!({
-        "bot_id": bot_id,
-        "entries": rows.iter().map(|row| memories::serialize(row, None)).collect::<Vec<_>>(),
-    })))
+    Ok(Json(MemoryList {
+        bot_id,
+        entries: rows
+            .iter()
+            .map(|row| memories::MemoryResponse::new(row, None))
+            .collect(),
+    }))
 }
 
 pub async fn search(
     State(state): State<AppState>,
     device: Device,
     Query(query): Query<SearchQuery>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<MemorySearch>> {
     let q = query.q.trim();
     if q.is_empty() {
         return Err(ApiError::BadRequest("q is required".into()));
@@ -92,7 +112,11 @@ pub async fn search(
         .search(&device.user_id, &bot_id, q, query.limit)
         .await
         .map_err(ApiError::Internal)?;
-    Ok(Json(json!({"query": q, "bot_id": bot_id, "hits": hits})))
+    Ok(Json(MemorySearch {
+        query: q.to_string(),
+        bot_id,
+        hits,
+    }))
 }
 
 pub async fn add(

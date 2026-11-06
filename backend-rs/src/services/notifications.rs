@@ -1,4 +1,4 @@
-use serde_json::{Value, json};
+use serde_json::Value;
 use sqlx::{FromRow, SqlitePool};
 
 use crate::db::now_iso;
@@ -16,18 +16,42 @@ pub struct NotificationRow {
     pub created_at: String,
 }
 
-pub fn serialize(row: &NotificationRow) -> Value {
-    json!({
-        "id": row.id,
-        "user_id": row.user_id,
-        "bot_id": row.bot_id,
-        "type": row.r#type,
-        "title": row.title,
-        "body": row.body,
-        "data": serde_json::from_str::<Value>(&row.data_json).unwrap_or(Value::Null),
-        "read_at": row.read_at,
-        "created_at": row.created_at,
-    })
+/// 通知的对外形状。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../admin/src/api-types/")]
+pub struct NotificationResponse {
+    pub id: String,
+    pub user_id: String,
+    pub bot_id: Option<String>,
+    /// 通知类型（`turn.completed` 这类点分标识）。
+    pub r#type: String,
+    pub title: String,
+    pub body: String,
+    /// 附带的机器可读载荷（形状由产生方决定）。
+    #[ts(type = "unknown")]
+    pub data: Value,
+    pub read_at: Option<String>,
+    pub created_at: String,
+}
+
+impl From<&NotificationRow> for NotificationResponse {
+    fn from(row: &NotificationRow) -> Self {
+        Self {
+            id: row.id.clone(),
+            user_id: row.user_id.clone(),
+            bot_id: row.bot_id.clone(),
+            r#type: row.r#type.clone(),
+            title: row.title.clone(),
+            body: row.body.clone(),
+            data: serde_json::from_str::<Value>(&row.data_json).unwrap_or(Value::Null),
+            read_at: row.read_at.clone(),
+            created_at: row.created_at.clone(),
+        }
+    }
+}
+
+pub fn serialize(row: &NotificationRow) -> NotificationResponse {
+    NotificationResponse::from(row)
 }
 
 pub async fn create(

@@ -366,7 +366,7 @@ impl MemoryService {
         bot_id: &str,
         query: &str,
         limit: i64,
-    ) -> Result<Vec<Value>, String> {
+    ) -> Result<Vec<MemoryHit>, String> {
         let limit = limit.clamp(1, 50) as usize;
         let mut results = self
             .search_local(user_id, bot_id, query, limit as i64)
@@ -378,22 +378,21 @@ impl MemoryService {
                         if results.len() >= limit {
                             break;
                         }
-                        if results.iter().any(|row| {
-                            row.get("content").and_then(Value::as_str) == Some(content.as_str())
-                        }) {
+                        // 去重：本地命中的内容与外部提供方返回的重复时只留本地那条。
+                        if results.iter().any(|hit| hit.content == content) {
                             continue;
                         }
-                        results.push(json!({
-                            "id": null,
-                            "content": content,
-                            "source": "external",
-                            "source_conversation_id": null,
-                            "has_embedding": false,
-                            "embedding_model": null,
-                            "score": null,
-                            "created_at": null,
-                            "updated_at": null,
-                        }));
+                        results.push(MemoryHit {
+                            id: None,
+                            content,
+                            source: "external".into(),
+                            source_conversation_id: None,
+                            has_embedding: false,
+                            embedding_model: None,
+                            score: None,
+                            created_at: None,
+                            updated_at: None,
+                        });
                     }
                 }
                 Err(error) => {
@@ -411,7 +410,7 @@ impl MemoryService {
         bot_id: &str,
         query: &str,
         limit: i64,
-    ) -> Result<Vec<Value>, String> {
+    ) -> Result<Vec<MemoryHit>, String> {
         let query = query.trim();
         if query.is_empty() {
             return Ok(vec![]);
@@ -431,7 +430,7 @@ impl MemoryService {
             return Ok(scored
                 .into_iter()
                 .take(limit)
-                .map(|(score, row)| serialize(&row, Some(score)))
+                .map(|(score, row)| MemoryHit::local(&row, Some(score)))
                 .collect());
         }
         let rows: Vec<MemoryRow> = sqlx::query_as(
@@ -444,7 +443,7 @@ impl MemoryService {
         .fetch_all(&self.db)
         .await
         .map_err(|error| error.to_string())?;
-        Ok(rows.iter().map(|row| serialize(row, None)).collect())
+        Ok(rows.iter().map(|row| MemoryHit::local(row, None)).collect())
     }
 
     pub fn embeddings_configured(&self) -> bool {
@@ -493,18 +492,73 @@ impl MemoryService {
     }
 }
 
+/// 语义/关键词检索的一条结果。
+///
+/// 与 [`MemoryResponse`] 的区别：外部记忆提供方返回的条目**没有本地 id 与时间戳**，
+/// 所以这些字段可空；`source` 会是 `external`。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../admin/src/api-types/")]
+pub struct MemoryHit {
+    pub id: Option<String>,
+    pub content: String,
+    pub source: String,
+    pub source_conversation_id: Option<String>,
+    pub has_embedding: bool,
+    pub embedding_model: Option<String>,
+    pub score: Option<f32>,
+    pub created_at: Option<String>,
+    pub updated_at: Option<String>,
+}
+
+impl MemoryHit {
+    fn local(row: &MemoryRow, score: Option<f32>) -> Self {
+        Self {
+            id: Some(row.id.clone()),
+            content: row.content.clone(),
+            source: row.source.clone(),
+            source_conversation_id: row.source_conversation_id.clone(),
+            has_embedding: row.embedding_json.is_some(),
+            embedding_model: row.embedding_model.clone(),
+            score,
+            created_at: Some(row.created_at.clone()),
+            updated_at: Some(row.updated_at.clone()),
+        }
+    }
+}
+
+/// 记忆条目的对外形状（列表 / 新增 / 修改）。`score` 只在检索结果里有值。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../admin/src/api-types/")]
+pub struct MemoryResponse {
+    pub id: String,
+    pub content: String,
+    pub source: String,
+    pub source_conversation_id: Option<String>,
+    pub has_embedding: bool,
+    pub embedding_model: Option<String>,
+    pub score: Option<f32>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+impl MemoryResponse {
+    pub fn new(row: &MemoryRow, score: Option<f32>) -> Self {
+        Self {
+            id: row.id.clone(),
+            content: row.content.clone(),
+            source: row.source.clone(),
+            source_conversation_id: row.source_conversation_id.clone(),
+            has_embedding: row.embedding_json.is_some(),
+            embedding_model: row.embedding_model.clone(),
+            score,
+            created_at: row.created_at.clone(),
+            updated_at: row.updated_at.clone(),
+        }
+    }
+}
+
 pub fn serialize(row: &MemoryRow, score: Option<f32>) -> Value {
-    json!({
-        "id": row.id,
-        "content": row.content,
-        "source": row.source,
-        "source_conversation_id": row.source_conversation_id,
-        "has_embedding": row.embedding_json.is_some(),
-        "embedding_model": row.embedding_model,
-        "score": score,
-        "created_at": row.created_at,
-        "updated_at": row.updated_at,
-    })
+    serde_json::to_value(MemoryResponse::new(row, score)).unwrap_or(Value::Null)
 }
 
 pub(crate) fn cosine(a: &[f32], b: &[f32]) -> f32 {
