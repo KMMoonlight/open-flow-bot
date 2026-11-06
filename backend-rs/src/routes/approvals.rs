@@ -10,6 +10,7 @@ use crate::db::now_iso;
 use crate::db::status::ApprovalStatus;
 use crate::error::{ApiError, ApiResult};
 use crate::events::record_event;
+use crate::services::audit;
 use crate::state::AppState;
 
 #[derive(Deserialize)]
@@ -69,26 +70,10 @@ pub async fn list(
     expire_pending(&state).await?;
     let limit = query.limit.clamp(1, 200);
     let offset = query.offset.max(0);
-    let rows: Vec<ApprovalRow> = if query.status == "all" {
-        sqlx::query_as(
-            "SELECT * FROM approvals WHERE turn_id IN (SELECT id FROM turns WHERE user_id = ?) ORDER BY created_at DESC LIMIT ? OFFSET ?",
-        )
-        .bind(&device.user_id)
-        .bind(limit)
-        .bind(offset)
-        .fetch_all(&state.db)
-        .await?
-    } else {
-        sqlx::query_as(
-            "SELECT * FROM approvals WHERE status = ? AND turn_id IN (SELECT id FROM turns WHERE user_id = ?) ORDER BY created_at DESC LIMIT ? OFFSET ?",
-        )
-        .bind(&query.status)
-        .bind(&device.user_id)
-        .bind(limit)
-        .bind(offset)
-        .fetch_all(&state.db)
-        .await?
-    };
+    let status = (query.status != "all").then_some(query.status.as_str());
+    let rows =
+        crate::db::approvals::list_for_user(&state.db, &device.user_id, status, limit, offset)
+            .await?;
     Ok(Json(Value::Array(
         rows.iter().map(serialize_approval).collect(),
     )))
@@ -100,13 +85,7 @@ pub async fn get(
     device: Device,
 ) -> ApiResult<Json<Value>> {
     expire_pending(&state).await?;
-    let row: Option<ApprovalRow> = sqlx::query_as(
-        "SELECT * FROM approvals WHERE id = ? AND turn_id IN (SELECT id FROM turns WHERE user_id = ?)",
-    )
-    .bind(&approval_id)
-    .bind(&device.user_id)
-    .fetch_optional(&state.db)
-    .await?;
+    let row = crate::db::approvals::find_for_user(&state.db, &approval_id, &device.user_id).await?;
     row.map(|row| Json(serialize_approval(&row)))
         .ok_or_else(|| ApiError::NotFound("approval not found".into()))
 }
@@ -123,13 +102,7 @@ pub async fn decide(
         ));
     }
     expire_pending(&state).await?;
-    let row: Option<ApprovalRow> = sqlx::query_as(
-        "SELECT * FROM approvals WHERE id = ? AND turn_id IN (SELECT id FROM turns WHERE user_id = ?)",
-    )
-    .bind(&approval_id)
-    .bind(&device.user_id)
-    .fetch_optional(&state.db)
-    .await?;
+    let row = crate::db::approvals::find_for_user(&state.db, &approval_id, &device.user_id).await?;
     let Some(row) = row else {
         return Err(ApiError::NotFound("approval not found".into()));
     };
@@ -181,52 +154,47 @@ pub async fn decide(
         .as_deref()
         .map(str::trim)
         .filter(|value| !value.is_empty());
-    sqlx::query(
-        "UPDATE approvals SET status = ?, decision = ?, answer = ?, decided_at = ? WHERE id = ? AND status = 'pending'",
+    crate::db::approvals::decide(
+        &state.db,
+        &approval_id,
+        &device.user_id,
+        status.as_str(),
+        &body.decision,
+        answer,
+        &now_iso(),
     )
-    .bind(status.as_str())
-    .bind(&body.decision)
-    .bind(answer)
-    .bind(now_iso())
-    .bind(&approval_id)
-    .execute(&state.db)
     .await?;
 
     if body.decision == "allow_always" {
         if let Ok(action) = serde_json::from_str::<Value>(&row.action_json) {
             if let Some(key) = crate::agent::policy::approval_allow_key(&row.tool_name, &action) {
-                let current: Option<(String,)> = sqlx::query_as(
-                    "SELECT value FROM user_settings WHERE user_id = ? AND key = 'always_allow_commands'",
-                )
-                .bind(&device.user_id)
-                .fetch_optional(&state.db)
-                .await?;
+                let current =
+                    crate::db::settings::value(&state.db, &device.user_id, "always_allow_commands")
+                        .await?;
                 let mut values: Vec<String> = current
-                    .and_then(|(raw,)| serde_json::from_str(&raw).ok())
+                    .and_then(|raw| serde_json::from_str(&raw).ok())
                     .unwrap_or_default();
                 if !values.iter().any(|item| item == &key) {
                     values.push(key);
                 }
-                sqlx::query(
-                    "INSERT INTO user_settings(user_id, key, value) VALUES(?, 'always_allow_commands', ?) ON CONFLICT(user_id, key) DO UPDATE SET value = excluded.value",
+                crate::db::settings::set(
+                    &state.db,
+                    &device.user_id,
+                    "always_allow_commands",
+                    &serde_json::to_string(&values).unwrap_or_else(|_| "[]".into()),
                 )
-                .bind(&device.user_id)
-                .bind(serde_json::to_string(&values).unwrap_or_else(|_| "[]".into()))
-                .execute(&state.db)
                 .await?;
             }
         }
     }
 
-    let _ = sqlx::query(
-        "INSERT INTO audit_log(device_id, user_id, action, target, detail_json, created_at) VALUES(?, ?, 'approval.decided', ?, ?, ?)",
+    let _ = audit::record(
+        &state.db,
+        Some(&device.id),
+        "approval.decided",
+        Some(&approval_id),
+        json!({"decision": body.decision}),
     )
-    .bind(&device.id)
-    .bind(&device.user_id)
-    .bind(&approval_id)
-    .bind(json!({"decision": body.decision}).to_string())
-    .bind(now_iso())
-    .execute(&state.db)
     .await;
 
     let turn_info = crate::db::turns::execution_scope_of(&state.db, &row.turn_id).await?;
@@ -305,9 +273,6 @@ pub async fn decide(
         });
     }
 
-    let fresh: ApprovalRow = sqlx::query_as("SELECT * FROM approvals WHERE id = ?")
-        .bind(&approval_id)
-        .fetch_one(&state.db)
-        .await?;
+    let fresh: ApprovalRow = crate::db::approvals::reload(&state.db, &approval_id).await?;
     Ok(Json(serialize_approval(&fresh)))
 }
