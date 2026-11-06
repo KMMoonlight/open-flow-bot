@@ -145,6 +145,54 @@ pub async fn revoke_all_in(
     Ok(result.rows_affected())
 }
 
+/// 注册推送令牌（已撤销的设备不接受）。
+pub async fn set_push_token(
+    pool: &SqlitePool,
+    device_id: &str,
+    user_id: &str,
+    token: &str,
+    provider: &str,
+) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query(
+        "UPDATE devices SET push_token = ?, push_provider = ? \
+         WHERE id = ? AND user_id = ? AND revoked_at IS NULL",
+    )
+    .bind(token)
+    .bind(provider)
+    .bind(device_id)
+    .bind(user_id)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() == 1)
+}
+
+/// WS 客户端确认收到的最大事件序号。
+pub async fn set_ws_ack(
+    pool: &SqlitePool,
+    device_id: &str,
+    user_id: &str,
+    seq: i64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE devices SET ws_ack_seq = ? WHERE id = ? AND user_id = ?")
+        .bind(seq)
+        .bind(device_id)
+        .bind(user_id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// 设备是否已被撤销（WS 心跳用它决定是否断开）。
+pub async fn revoked_at(
+    pool: &SqlitePool,
+    device_id: &str,
+) -> Result<Option<Option<String>>, sqlx::Error> {
+    sqlx::query_scalar("SELECT revoked_at FROM devices WHERE id = ?")
+        .bind(device_id)
+        .fetch_optional(pool)
+        .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

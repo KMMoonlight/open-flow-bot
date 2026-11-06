@@ -276,3 +276,25 @@ pub struct SyncConversationRow {
     pub updated_at: String,
     pub archived_at: Option<String>,
 }
+
+/// `subagent_runs` 表的显式列。
+pub const SUBAGENT_RUN_COLUMNS: &str = "id, parent_conversation_id, child_conversation_id, goal, \
+status, result, created_at, finished_at, depth, error, output_schema, worktree_json, result_json, \
+user_id, bot_id, child_turn_id, parent_turn_id";
+
+#[derive(Debug, sqlx::FromRow)]
+pub struct SubagentRunRow {
+    pub id: String,
+    pub parent_conversation_id: String,
+    pub child_conversation_id: String,
+    pub goal: String,
+    pub status: String,
+    pub depth: i64,
+    pub result: Option<String>,
+    pub result_json: Option<String>,
+    pub error: Option<String>,
+    pub output_schema: Option<String>,
+    pub worktree_json: Option<String>,
+    pub created_at: String,
+    pub finished_at: Option<String>,
+}

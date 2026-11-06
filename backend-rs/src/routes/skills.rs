@@ -90,12 +90,9 @@ async fn job_skill_references(
     state: &AppState,
     user_id: &str,
 ) -> Result<std::collections::HashMap<String, i64>, ApiError> {
-    let rows: Vec<(String,)> = sqlx::query_as("SELECT skills_json FROM jobs WHERE user_id = ?")
-        .bind(user_id)
-        .fetch_all(&state.db)
-        .await?;
+    let rows = crate::db::skills::job_skill_lists(&state.db, user_id).await?;
     let mut counts = std::collections::HashMap::new();
-    for (raw,) in rows {
+    for raw in rows {
         let skills: Vec<String> = serde_json::from_str(&raw).unwrap_or_default();
         for skill in skills {
             *counts.entry(skill).or_insert(0) += 1;
@@ -113,11 +110,7 @@ fn epoch_from_iso(value: &str) -> i64 {
 pub async fn curator(State(state): State<AppState>, device: Device) -> ApiResult<Json<Value>> {
     let store = SkillStore::new(state.config.skills_dir_for_user(&device.user_id));
     let references = job_skill_references(&state, &device.user_id).await?;
-    let usage_rows: Vec<(String, i64, String)> =
-        sqlx::query_as("SELECT skill, use_count, last_used_at FROM skill_usage WHERE user_id = ?")
-            .bind(&device.user_id)
-            .fetch_all(&state.db)
-            .await?;
+    let usage_rows = crate::db::skills::usage_rows(&state.db, &device.user_id).await?;
     let usage: std::collections::HashMap<String, (i64, String)> = usage_rows
         .into_iter()
         .map(|(skill, count, last_used)| (skill, (count, last_used)))

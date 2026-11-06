@@ -18,18 +18,22 @@ use crate::config::Config;
 // 清空"这个重要信息。因此也不提供 `delete_for_user` 之类的半个领域 API：按用户
 // 批量清理统一走 `purge_user` 的那份清单。
 pub mod approvals;
+pub mod bots;
 pub mod conversations;
 pub mod devices;
 pub mod events;
 pub mod files;
 pub mod goals;
 pub mod hooks;
+pub mod jobs;
 pub mod mcp;
 pub mod messages;
 pub mod metrics;
 pub mod models;
 pub mod settings;
+pub mod skills;
 pub mod status;
+pub mod subagents;
 pub mod turns;
 pub mod users;
 pub mod webhooks;

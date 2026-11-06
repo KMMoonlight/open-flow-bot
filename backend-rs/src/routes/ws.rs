@@ -114,13 +114,12 @@ async fn handle_socket(mut socket: WebSocket, state: AppState) {
                             }
                             Some("ack") => {
                                 if let Some(seq) = value.get("seq").and_then(Value::as_i64) {
-                                    let _ = sqlx::query(
-                                        "UPDATE devices SET ws_ack_seq = ? WHERE id = ? AND user_id = ?",
+                                    let _ = crate::db::devices::set_ws_ack(
+                                        &state.db,
+                                        &device.id,
+                                        &device.user_id,
+                                        seq,
                                     )
-                                    .bind(seq)
-                                    .bind(&device.id)
-                                    .bind(&device.user_id)
-                                    .execute(&state.db)
                                     .await;
                                     if send_frame(&mut socket, &WsFrame::Ack { seq }).await.is_err() {
                                         break;
@@ -135,9 +134,7 @@ async fn handle_socket(mut socket: WebSocket, state: AppState) {
                 }
             }
             _ = ticker.tick() => {
-                let revoked: Option<Option<String>> = sqlx::query_scalar("SELECT revoked_at FROM devices WHERE id = ?")
-                    .bind(&device.id)
-                    .fetch_optional(&state.db)
+                let revoked = crate::db::devices::revoked_at(&state.db, &device.id)
                     .await
                     .ok()
                     .flatten();

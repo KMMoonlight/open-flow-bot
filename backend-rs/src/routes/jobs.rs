@@ -86,14 +86,13 @@ pub async fn create(
 ) -> ApiResult<(axum::http::StatusCode, Json<Value>)> {
     let mut bot_id = body.bot_id.clone();
     if let Some(conversation_id) = &body.conversation_id {
-        let exists: Option<(String,)> = sqlx::query_as(
-            "SELECT bot_id FROM conversations WHERE id = ? AND user_id = ? AND archived_at IS NULL",
+        let Some(conversation_bot) = crate::db::conversations::bot_id_unarchived(
+            &state.db,
+            conversation_id,
+            &device.user_id,
         )
-        .bind(conversation_id)
-        .bind(&device.user_id)
-        .fetch_optional(&state.db)
-        .await?;
-        let Some((conversation_bot,)) = exists else {
+        .await?
+        else {
             return Err(ApiError::NotFound("conversation not found".into()));
         };
         bot_id = Some(conversation_bot);
@@ -170,13 +169,9 @@ pub async fn update(
     }
     let mut conversation_bot = None;
     if let Some(conversation_id) = body.conversation_id.as_deref() {
-        let row: Option<(String,)> =
-            sqlx::query_as("SELECT bot_id FROM conversations WHERE id = ? AND user_id = ?")
-                .bind(conversation_id)
-                .bind(&device.user_id)
-                .fetch_optional(&state.db)
-                .await?;
-        let Some((bot_id,)) = row else {
+        let Some(bot_id) =
+            crate::db::conversations::bot_id(&state.db, conversation_id, &device.user_id).await?
+        else {
             return Err(ApiError::NotFound("conversation not found".into()));
         };
         conversation_bot = Some(bot_id);
@@ -205,12 +200,7 @@ pub async fn update(
     .map_err(map_error)?
     .ok_or_else(|| ApiError::NotFound("job not found".into()))?;
     if let Some(bot_id) = conversation_bot {
-        sqlx::query("UPDATE jobs SET bot_id = ?, updated_at = ? WHERE id = ?")
-            .bind(&bot_id)
-            .bind(crate::db::now_iso())
-            .bind(&job_id)
-            .execute(&state.db)
-            .await?;
+        crate::db::jobs::set_bot_id(&state.db, &job_id, &bot_id, &crate::db::now_iso()).await?;
     }
     let _ = audit::record(
         &state.db,

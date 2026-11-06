@@ -2,7 +2,6 @@ use axum::Json;
 use axum::extract::{Path, State};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sqlx::FromRow;
 
 use crate::auth::Device;
 use crate::error::{ApiError, ApiResult};
@@ -61,22 +60,7 @@ fn batch_results(
     })
 }
 
-#[derive(FromRow)]
-struct RunRow {
-    id: String,
-    parent_conversation_id: String,
-    child_conversation_id: String,
-    goal: String,
-    status: String,
-    depth: i64,
-    result: Option<String>,
-    result_json: Option<String>,
-    error: Option<String>,
-    output_schema: Option<String>,
-    worktree_json: Option<String>,
-    created_at: String,
-    finished_at: Option<String>,
-}
+pub use crate::db::models::SubagentRunRow as RunRow;
 
 fn parse_json(raw: &Option<String>) -> Value {
     raw.as_deref()
@@ -226,12 +210,7 @@ pub async fn create(
 }
 
 pub async fn list(State(state): State<AppState>, device: Device) -> ApiResult<Json<Value>> {
-    let rows: Vec<RunRow> = sqlx::query_as(
-        "SELECT * FROM subagent_runs WHERE user_id = ? ORDER BY created_at DESC LIMIT 100",
-    )
-    .bind(&device.user_id)
-    .fetch_all(&state.db)
-    .await?;
+    let rows = crate::db::subagents::list_for_user(&state.db, &device.user_id, 100).await?;
     Ok(Json(Value::Array(rows.iter().map(serialize).collect())))
 }
 
@@ -240,12 +219,7 @@ pub async fn get(
     Path(run_id): Path<String>,
     device: Device,
 ) -> ApiResult<Json<Value>> {
-    let row: Option<RunRow> =
-        sqlx::query_as("SELECT * FROM subagent_runs WHERE id = ? AND user_id = ?")
-            .bind(&run_id)
-            .bind(&device.user_id)
-            .fetch_optional(&state.db)
-            .await?;
+    let row = crate::db::subagents::find_for_user(&state.db, &run_id, &device.user_id).await?;
     row.map(|row| Json(serialize(&row)))
         .ok_or_else(|| ApiError::NotFound("subagent run not found".into()))
 }

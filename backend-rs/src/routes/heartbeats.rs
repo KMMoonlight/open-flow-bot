@@ -25,13 +25,8 @@ async fn conversation_bot(
     user_id: &str,
     conversation_id: &str,
 ) -> ApiResult<String> {
-    let row: Option<(String,)> =
-        sqlx::query_as("SELECT bot_id FROM conversations WHERE id = ? AND user_id = ?")
-            .bind(conversation_id)
-            .bind(user_id)
-            .fetch_optional(&state.db)
-            .await?;
-    row.map(|(bot_id,)| bot_id)
+    crate::db::conversations::bot_id(&state.db, conversation_id, user_id)
+        .await?
         .ok_or_else(|| ApiError::NotFound("conversation not found".into()))
 }
 

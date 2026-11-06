@@ -30,13 +30,7 @@ pub async fn compress(
     device: Device,
     Json(body): Json<CompressRequest>,
 ) -> ApiResult<Json<Value>> {
-    let exists: Option<(String,)> =
-        sqlx::query_as("SELECT id FROM conversations WHERE id = ? AND user_id = ?")
-            .bind(&conversation_id)
-            .bind(&device.user_id)
-            .fetch_optional(&state.db)
-            .await?;
-    if exists.is_none() {
+    if !crate::db::conversations::exists(&state.db, &conversation_id, &device.user_id).await? {
         return Err(ApiError::NotFound("conversation not found".into()));
     }
     let summary =

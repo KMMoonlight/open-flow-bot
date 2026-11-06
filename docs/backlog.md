@@ -173,6 +173,8 @@
   `create_in` / `copy_attachments`，列表查询的四条固定变体进 `db/conversations::list`，
   `attachments_for` 的 SQL 进 `db::messages`；
   批 5 再收 `turns`(5) / `users`(3) / `sync`(3) 三域 → 0，路由侧 `sqlx::query` 剩 **26** 处。
+  批 5 又收七域（`health`/`compress`/`heartbeats`/`bots`/`push`/`ws`/`jobs`/`skills`/`subagents`）
+  → 路由侧剩 **11** 处（`openai` 5、`search` 3、`audit` 1、`health` 1、`subagents` 1）。
 - 业务代码中无状态字符串字面量比较。
 - 超过 200 行的函数从 19 个降到 ≤5 个。
 - 测试数从 351 增长到 ≥420（当前 377），CI 三 job 全绿。

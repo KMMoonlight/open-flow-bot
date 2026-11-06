@@ -315,6 +315,32 @@ pub async fn by_ids(
     Ok(rows)
 }
 
+/// 会话归属：`(user_id, bot_id)`——OpenAI 兼容层按会话继承归属时用。
+pub async fn owner(
+    pool: &SqlitePool,
+    conversation_id: &str,
+) -> Result<Option<(String, String)>, sqlx::Error> {
+    sqlx::query_as("SELECT user_id, bot_id FROM conversations WHERE id = ?")
+        .bind(conversation_id)
+        .fetch_optional(pool)
+        .await
+}
+
+/// 建 turn 时要的上下文，且会话必须未归档。
+pub async fn bot_id_unarchived(
+    pool: &SqlitePool,
+    conversation_id: &str,
+    user_id: &str,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT bot_id FROM conversations WHERE id = ? AND user_id = ? AND archived_at IS NULL",
+    )
+    .bind(conversation_id)
+    .bind(user_id)
+    .fetch_optional(pool)
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

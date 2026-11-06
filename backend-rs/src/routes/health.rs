@@ -5,10 +5,7 @@ use serde_json::{Value, json};
 use crate::state::AppState;
 
 pub async fn health(State(state): State<AppState>) -> Json<Value> {
-    let database = sqlx::query_scalar::<_, i64>("SELECT 1")
-        .fetch_one(&state.db)
-        .await
-        .is_ok();
+    let database = crate::db::metrics::ping(&state.db).await;
     let details = state.executor.health_details().await;
     let executor = details.is_some();
     let browser = details

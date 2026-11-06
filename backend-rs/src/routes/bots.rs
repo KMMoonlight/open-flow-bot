@@ -357,13 +357,14 @@ pub async fn update_settings(
     validate_bot_settings(&body, &state.runtime.providers)?;
     let serialized = serde_json::to_string(&body)
         .map_err(|error| ApiError::BadRequest(format!("invalid settings: {error}")))?;
-    sqlx::query("UPDATE bots SET settings_json = ?, updated_at = ? WHERE id = ? AND user_id = ?")
-        .bind(&serialized)
-        .bind(crate::db::now_iso())
-        .bind(&bot_id)
-        .bind(&device.user_id)
-        .execute(&state.db)
-        .await?;
+    crate::db::bots::set_settings_json(
+        &state.db,
+        &bot_id,
+        &device.user_id,
+        &serialized,
+        &crate::db::now_iso(),
+    )
+    .await?;
     let _ = audit::record(
         &state.db,
         Some(&device.id),
