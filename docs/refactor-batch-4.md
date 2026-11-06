@@ -23,31 +23,45 @@
 | 一次搬一个面 | 数据层改造按页面分批，不一次性重写 47 个文件 |
 | 每个 PR 独立可合 | `npm run typecheck` 必过；有 lint/测试后同样必过 |
 
-## PR 拆解
+## ⚠️ 开工前的实测结论：PR 4.1 的前提不成立
+
+按方案要写 codegen 时先核了一遍契约来源，发现 **#9 的描述与事实不符**：
+
+| 检查项 | 实测结果 |
+| --- | --- |
+| `components.schemas` | **只有 12 个**（Error / User / Bot / BotCreate / BotUpdate / Conversation / TurnCreate / Turn / ApprovalDecision / SettingsUpdate 等） |
+| 200 响应是否带 schema | **没有**。形如 `"200": {"description": "成功"}`，只有 4xx 引用 `Error` |
+| 具名响应 DTO（`derive(Serialize)` 的 struct） | 全仓 **7 个**，且 6 个是请求体 |
+| 处理器返回类型 | `ApiResult<Json<Value>>` **106 处**、`Json<Value>` 123 处——响应是运行时拼的 JSON |
+| `openapi.json` 怎么来的 | **手写静态文件**，`include_str!` 进二进制；测试只校验"文档里提到了这些 path" |
+
+也就是说：**codegen 没有可生成的源**。types.ts 那 700 行之所以"手抄"，是因为后端
+响应本身没有类型——不是前端偷懒。
+
+### 因此重新划分
+
+| 原计划 | 调整 |
+| --- | --- |
+| PR 4.1 由 `openapi.json` 生成类型 | **改到后端去做**，见新增 backlog #21「类型化 100 个端点的响应」：为响应定义结构体（`derive(Serialize, TS)`）、把 `Json<Value>` 换成 `Json<T>`、再由 `ts-rs` 生成 `api-types.gen.ts`。这是一整批的量，不是前端一个 PR |
+| PR 4.2 lint/测试基线（#10a） | 不变，先做 |
+| PR 4.3 数据层（#8） | 不变 |
+| PR 4.4 关键分支单测（#10b） | 不变 |
+
+在 #21 完成之前，`types.ts` 保持手写——但会在文件头注明"契约来源是后端响应，
+后端改字段不会让前端编译失败，这是已知欠账（backlog #21）"，让下一个改字段的人
+知道要同步检查前端。
+
+## PR 拆解（调整后）
 
 | PR | 内容 | 规模 |
 | --- | --- | --- |
-| 4.1 | #9 codegen：`openapi.json` → `src/api-types.gen.ts`，`types.ts` 只留 UI 私有类型 | ~700 行替换 + 120 行脚本 |
-| 4.2 | #10a：eslint + vitest 基线（先让现有代码通过） | ~200 行配置 + 修 lint |
-| 4.3 | #8 数据层：引入查询库，`hooks.ts` 的 `useAsync` 退化为适配层，先迁 3 个代表页面 | ~400 行 |
-| 4.4 | #10b：给 `useChatFeed` 与 `api.ts` 补单测（断线重连、200 条窗口、错误映射） | ~300 行 |
-| 4.5 | 收尾：CI 脚本、README、backlog 勾账 | ~100 行 |
+| ~~4.1~~ | ~~#9 codegen~~ → 移交后端，见 backlog #21 | — |
+| 4.1 | #10a：eslint + vitest 基线（先让现有代码通过） | ~200 行配置 + 修 lint |
+| 4.2 | #8 数据层：引入查询库，`hooks.ts` 的 `useAsync` 退化为适配层，先迁 3 个代表页面 | ~400 行 |
+| 4.3 | #10b：给 `useChatFeed` 与 `api.ts` 补单测 | ~300 行 |
+| 4.4 | 收尾：CI 脚本、README、backlog 勾账 + `types.ts` 头部补欠账说明 | ~100 行 |
 
-### PR 4.1 — 类型 codegen（#9）
-
-**不用新依赖**：写 `admin/scripts/gen-api-types.mjs`，用 `node` 直接读
-`../backend-rs/openapi.json`，生成 `src/api-types.gen.ts`：
-
-- 从 `components.schemas` 生成 `export interface X { ... }`；`$ref` 解析成类型名，
-  `nullable` → `| null`，`enum` → 字面量联合，`additionalProperties` → `Record<string, T>`。
-- `paths` 生成一个 `ApiRoutes` 类型表（方法 → path → 请求/响应类型），供 `api.ts` 用。
-- 生成文件头部写死"由 `npm run gen:types` 生成，勿手改"。
-
-**验收**：`npm run typecheck` 在删掉 `types.ts` 里对应 DTO 后仍然通过——这证明生成的
-类型与后端契约一致。再加一件事：`npm run gen:types --check` 在 CI 里跑，
-`openapi.json` 改了但没重新生成时直接失败（防止漂移，这正是 #9 的完成标准）。
-
-### PR 4.2 — lint 与测试基线（#10a）
+### PR 4.1 — lint 与测试基线（#10a）
 
 - 加 `eslint`（`@typescript-eslint` + `react-hooks` 插件）与 `vitest`。
 - 先按"现有代码能过"来定规则：`react-hooks/exhaustive-deps` 设为 warn，避免一上来
@@ -56,7 +70,7 @@
 
 **验收**：`npm run lint` 零 error；`npm test` 能跑起一个空测试并绿。
 
-### PR 4.3 — 数据层（#8）
+### PR 4.2 — 数据层（#8）
 
 - 引入查询库（`@tanstack/react-query`）。理由：缓存失效、重试、并发去重是现在每个
   页面各写一遍的东西，自己造只会更差。
@@ -66,7 +80,7 @@
 
 **验收**：新页面的数据获取不需要再写 `useEffect` + `AbortController`。
 
-### PR 4.4 — 关键分支单测（#10b）
+### PR 4.3 — 关键分支单测（#10b）
 
 `useChatFeed`（断线重连、200 条窗口滚动、draft 合并）与 `api.ts`（错误映射）是前端
 最容易回归的两块，且都能用 vitest + 假 WebSocket 覆盖，不需要浏览器。
@@ -75,7 +89,6 @@
 
 | 风险 | 缓解 |
 | --- | --- |
-| codegen 出的类型与手抄版有细微差异（可选字段、nullable） | 4.1 的验收就是"删掉手抄后 typecheck 仍过"，差异会立刻暴露 |
 | `useAsync` 改成 `useQuery` 后行为变化（重试、聚焦重取） | 适配层里显式关掉重试与 focus refetch，保持与现状一致 |
 | 47 个文件一次性迁移风险大 | 4.3 只迁 3 个代表页面，其余留在适配层上 |
 
@@ -86,3 +99,29 @@
 | 一次性重写 47 个页面的数据获取 | 改动面太大且无法逐个 review；适配层让它们"零改动受益"，再按需推进 |
 | 引入组件库 / 换样式方案 | 与这三件事无关，纯风格偏好 |
 | 文案 i18n 全量抽取（#10 的一半） | 47 个文件里几千条中文字符串，收益是"以后可能支持英文"，成本极高；等有真实需求再做 |
+
+## 进度记录
+
+### PR 4.1 — 已完成（eslint + vitest 基线，#10a）
+
+| 项目 | 结果 |
+| --- | --- |
+| `eslint.config.js` | flat config，`@eslint/js` + `typescript-eslint` + `react-hooks` |
+| `vitest.config.ts` | `environment: node`，只覆盖纯逻辑（`src/**/*.test.ts`） |
+| `package.json` | 新增 `lint` / `test` / `test:watch` |
+| CI | admin job 增加 `npm run lint` 与 `npm test` |
+
+**0 error / 28 warning**。三条 React 19 新规则（`exhaustive-deps`、
+`set-state-in-effect`、`refs`）设成 **warn 而不是 off**：现有代码有 20 多处既有写法会
+触发，设 error 会让 CI 一上来就红；设 off 又等于放弃提示。warn 是"允许继续写，但新
+代码看得见"。
+
+修掉的两个真问题：
+- `scripts/check-web.mjs` 里 `catch {}` 空块 → 补注释说明"连接被拒继续轮询"，空块
+  在 lint 里是 error 是对的（吞掉异常不留痕迹）。
+- `scripts/**` 的 `page.evaluate()` 里跑的是浏览器代码，之前只给了 node 全局 → 补上
+  browser 全局，否则 `window` / `document` / `MediaRecorder` 全是 `no-undef`。
+
+环境坑（不进仓库，记在这里）：本机 `NODE_ENV=production`，直接 `npm install` 会
+**跳过 devDependencies**，表现是 `package.json` 更新了但 `node_modules` 里没有 eslint。
+要 `npm install --include=dev`。CI 里没有这个环境变量，不受影响。

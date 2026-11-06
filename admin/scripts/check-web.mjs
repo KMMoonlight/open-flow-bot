@@ -39,7 +39,12 @@ function start(command, args, options) {
 async function ready(url, process) {
   for (let attempt = 0; attempt < 200; attempt++) {
     if (process.exitCode !== null) throw new Error(process.output());
-    try { if ((await fetch(url)).ok) return; } catch {}
+    // 服务还没起来时 fetch 会抛：忽略，继续轮询。
+    try {
+      if ((await fetch(url)).ok) return;
+    } catch {
+      // 连接被拒——继续等。
+    }
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   throw new Error(`Service did not start: ${url}\n${process.output()}`);
