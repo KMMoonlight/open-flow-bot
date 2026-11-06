@@ -20,6 +20,23 @@ pub enum SubagentError {
     Invalid(String),
 }
 
+/// 取消子代理后返回的运行记录。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct SubagentCancelView {
+    pub id: String,
+    pub child_conversation_id: String,
+    pub goal: String,
+    pub result: Option<String>,
+    pub status: String,
+    pub finished_at: Option<String>,
+    /// 结构化结果（调用方给了 schema 才有）。
+    #[ts(type = "unknown")]
+    pub result_json: Option<Value>,
+    #[ts(type = "unknown")]
+    pub worktree: Option<Value>,
+    pub error: Option<String>,
+}
+
 #[derive(Clone, Debug)]
 pub struct SubagentResult {
     pub id: String,
@@ -34,7 +51,35 @@ pub struct SubagentResult {
     pub worktree: Option<Value>,
 }
 
+/// 单次子代理运行的对外形状。
+#[derive(Debug, Clone, serde::Serialize, ts_rs::TS)]
+pub struct SubagentResultView {
+    pub id: String,
+    pub child_conversation_id: String,
+    pub status: String,
+    pub output: String,
+    /// 调用方给了 schema 且校验通过时的结构化结果。
+    #[ts(type = "unknown")]
+    pub output_json: Option<Value>,
+    pub error: Option<String>,
+    /// 隔离运行时才有。
+    #[ts(type = "unknown")]
+    pub worktree: Option<Value>,
+}
+
 impl SubagentResult {
+    pub fn view(&self) -> SubagentResultView {
+        SubagentResultView {
+            id: self.id.clone(),
+            child_conversation_id: self.child_conversation_id.clone(),
+            status: self.status.clone(),
+            output: self.output.clone(),
+            output_json: self.output_json.clone(),
+            error: self.error.clone(),
+            worktree: self.worktree.clone(),
+        }
+    }
+
     pub fn to_json(&self) -> Value {
         json!({
             "id": self.id,
@@ -839,7 +884,7 @@ pub async fn cancel_run(
     db: &SqlitePool,
     user_id: &str,
     run_id: &str,
-) -> Result<Option<Value>, sqlx::Error> {
+) -> Result<Option<SubagentCancelView>, sqlx::Error> {
     let row: Option<(String, String, String)> = sqlx::query_as(
         "SELECT id, child_turn_id, status FROM subagent_runs WHERE id = ? AND user_id = ?",
     )
@@ -882,17 +927,19 @@ pub async fn cancel_run(
             error,
             worktree_json,
         )| {
-            json!({
-                "id": id,
-                "child_conversation_id": child_conversation_id,
-                "goal": goal,
-                "result": result,
-                "result_json": result_json.and_then(|value| serde_json::from_str::<Value>(&value).ok()),
-                "worktree": worktree_json.and_then(|value| serde_json::from_str::<Value>(&value).ok()),
-                "error": error,
-                "status": status,
-                "finished_at": finished_at,
-            })
+            SubagentCancelView {
+                id,
+                child_conversation_id,
+                goal,
+                result,
+                status,
+                finished_at,
+                result_json: result_json
+                    .and_then(|value| serde_json::from_str::<Value>(&value).ok()),
+                worktree: worktree_json
+                    .and_then(|value| serde_json::from_str::<Value>(&value).ok()),
+                error,
+            }
         },
     ))
 }

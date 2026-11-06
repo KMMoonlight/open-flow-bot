@@ -64,6 +64,12 @@ api_types! {
     "UserCreated" => crate::routes::users::UserCreated,
     "UserUpdated" => crate::routes::users::UserUpdated,
     "UserChanges" => crate::routes::users::UserChanges,
+    // 子代理结果
+    "SubagentResultView" => crate::services::subagents::SubagentResultView,
+    "SubagentCancelView" => crate::services::subagents::SubagentCancelView,
+    "SubagentBatchEntry" => crate::routes::subagents::SubagentBatchEntry,
+    "SubagentBatch" => crate::routes::subagents::SubagentBatch,
+    "SubagentCreateResponse" => crate::routes::subagents::SubagentCreateResponse,
     // 消息与增量同步
     "MessageAttachment" => crate::routes::conversations::MessageAttachment,
     "MessageResponse" => crate::routes::conversations::MessageResponse,

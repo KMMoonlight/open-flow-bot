@@ -41,22 +41,69 @@ fn map_error(error: subagents::SubagentError) -> ApiError {
     }
 }
 
+/// 批量模式下一个条目的成功形状。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct SubagentBatchOk {
+    pub id: String,
+    pub child_conversation_id: String,
+    pub status: String,
+    pub output: String,
+    #[ts(type = "unknown")]
+    pub output_json: Option<Value>,
+    pub error: Option<String>,
+    #[ts(type = "unknown")]
+    pub worktree: Option<Value>,
+}
+
+/// 批量模式下失败的条目：只有序号和原因，没有运行记录。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct SubagentBatchFailed {
+    pub index: usize,
+    pub status: String,
+    pub error: String,
+}
+
+/// 批量模式的一条结果——成功或失败。
+///
+/// 用 untagged 联合而不是"所有字段都可选的结构体"：前端按 `index` 是否存在就能分辨，
+/// 而可选字段拼出来的结构体会让"成功项其实没有 error"这类事实丢失。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+#[serde(untagged)]
+pub enum SubagentBatchEntry {
+    Ok(subagents::SubagentResultView),
+    Failed(SubagentBatchFailed),
+}
+
+/// 批量创建子代理的结果。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct SubagentBatch {
+    pub results: Vec<SubagentBatchEntry>,
+}
+
+/// 创建子代理的响应：单个执行时直接回运行结果，批量时回 `{ results: [...] }`。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+#[serde(untagged)]
+pub enum SubagentCreateResponse {
+    Single(subagents::SubagentResultView),
+    Batch(SubagentBatch),
+}
+
 fn batch_results(
     results: Vec<Result<subagents::SubagentResult, subagents::SubagentError>>,
-) -> Value {
-    json!({
-        "results": results
+) -> SubagentCreateResponse {
+    SubagentCreateResponse::Batch(SubagentBatch {
+        results: results
             .into_iter()
             .enumerate()
             .map(|(index, result)| match result {
-                Ok(result) => result.to_json(),
-                Err(error) => json!({
-                    "index": index,
-                    "status": "failed",
-                    "error": error.to_string(),
+                Ok(result) => SubagentBatchEntry::Ok(result.view()),
+                Err(error) => SubagentBatchEntry::Failed(SubagentBatchFailed {
+                    index,
+                    status: "failed".into(),
+                    error: error.to_string(),
                 }),
             })
-            .collect::<Vec<_>>()
+            .collect(),
     })
 }
 
@@ -118,7 +165,7 @@ pub async fn create(
     State(state): State<AppState>,
     device: Device,
     Json(body): Json<CreateSubagent>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<SubagentCreateResponse>> {
     let single_goal = body.goal.as_deref().unwrap_or_default().trim();
     if body.tasks.is_some() && !single_goal.is_empty() {
         return Err(ApiError::BadRequest(
@@ -230,7 +277,7 @@ pub async fn create(
         }),
     )
     .await;
-    Ok(Json(result.to_json()))
+    Ok(Json(SubagentCreateResponse::Single(result.view())))
 }
 
 pub async fn list(
@@ -255,7 +302,7 @@ pub async fn cancel(
     State(state): State<AppState>,
     Path(run_id): Path<String>,
     device: Device,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<subagents::SubagentCancelView>> {
     let row = subagents::cancel_run(&state.db, &device.user_id, &run_id)
         .await?
         .ok_or_else(|| ApiError::NotFound("subagent run not found".into()))?;
