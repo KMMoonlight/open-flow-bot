@@ -64,6 +64,9 @@ api_types! {
     "UserCreated" => crate::routes::users::UserCreated,
     "UserUpdated" => crate::routes::users::UserUpdated,
     "UserChanges" => crate::routes::users::UserChanges,
+    // browser credentials
+    "BrowserCredentialView" => crate::services::browser_credentials::BrowserCredentialView,
+    "BrowserCredentialList" => crate::routes::browser_credentials::BrowserCredentialList,
     // metrics / audit / push
     "MetricsSummary" => crate::routes::metrics::MetricsSummary,
     "HealthStatus" => crate::routes::metrics::HealthStatus,

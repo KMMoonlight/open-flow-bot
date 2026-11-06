@@ -33,19 +33,28 @@ fn vault(state: &AppState) -> Result<(), ApiError> {
     Ok(())
 }
 
-pub async fn list(State(state): State<AppState>, device: Device) -> ApiResult<Json<Value>> {
+/// 浏览器凭据列表。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct BrowserCredentialList {
+    pub credentials: Vec<browser_credentials::BrowserCredentialView>,
+}
+
+pub async fn list(
+    State(state): State<AppState>,
+    device: Device,
+) -> ApiResult<Json<BrowserCredentialList>> {
     vault(&state)?;
     let credentials = browser_credentials::list(&state.secrets, &device.user_id)
         .await
         .map_err(ApiError::Internal)?;
-    Ok(Json(json!({"credentials": credentials})))
+    Ok(Json(BrowserCredentialList { credentials }))
 }
 
 pub async fn put(
     State(state): State<AppState>,
     device: Device,
     Json(body): Json<CredentialPut>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<browser_credentials::BrowserCredentialView>> {
     vault(&state)?;
     let saved = browser_credentials::save(
         &state.secrets,
@@ -66,8 +75,8 @@ pub async fn put(
         &state.db,
         Some(&device.id),
         "browser.credential_saved",
-        saved.get("site").and_then(Value::as_str),
-        json!({"site": saved.get("site")}),
+        Some(&saved.site),
+        serde_json::json!({"site": saved.site}),
     )
     .await;
     Ok(Json(saved))
@@ -93,5 +102,5 @@ pub async fn delete(
         json!({"site": query.site}),
     )
     .await;
-    Ok(Json(json!({"deleted": true})))
+    Ok(Json(serde_json::json!({"deleted": deleted})))
 }

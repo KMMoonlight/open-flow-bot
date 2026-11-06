@@ -7,7 +7,6 @@
 //! fill action.
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::services::secrets::SecretStore;
@@ -124,23 +123,47 @@ fn validate(credential: &BrowserCredential) -> Result<BrowserCredential, String>
     })
 }
 
+/// 浏览器凭据的对外形状。
+///
+/// **`password` 永不出现**——它是写进密钥库的，读出来只用于自动填充。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct BrowserCredentialView {
+    pub site: String,
+    pub username: String,
+    /// 保存时记住的 origin 组件；老条目可能没有。
+    pub scheme: Option<String>,
+    pub port: Option<u16>,
+    pub username_selector: Option<String>,
+    pub password_selector: Option<String>,
+    /// `list` 才有；`save` 的回执里没有这一项。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<String>,
+}
+
+impl BrowserCredentialView {
+    fn from_credential(credential: &BrowserCredential) -> Self {
+        Self {
+            site: credential.site.clone(),
+            username: credential.username.clone(),
+            scheme: credential.scheme.clone(),
+            port: credential.port,
+            username_selector: credential.username_selector.clone(),
+            password_selector: credential.password_selector.clone(),
+            updated_at: None,
+        }
+    }
+}
+
 pub async fn save(
     secrets: &SecretStore,
     user_id: &str,
     credential: BrowserCredential,
-) -> Result<Value, String> {
+) -> Result<BrowserCredentialView, String> {
     let credential = validate(&credential)?;
     let encoded = serde_json::to_string(&credential).map_err(|error| error.to_string())?;
     let name = secret_name(&credential.site);
     secrets.put(user_id, &name, &encoded).await?;
-    Ok(json!({
-        "site": credential.site,
-        "username": credential.username,
-        "scheme": credential.scheme,
-        "port": credential.port,
-        "username_selector": credential.username_selector,
-        "password_selector": credential.password_selector,
-    }))
+    Ok(BrowserCredentialView::from_credential(&credential))
 }
 
 pub async fn get(
@@ -157,7 +180,10 @@ pub async fn get(
     Ok(Some(credential))
 }
 
-pub async fn list(secrets: &SecretStore, user_id: &str) -> Result<Vec<Value>, String> {
+pub async fn list(
+    secrets: &SecretStore,
+    user_id: &str,
+) -> Result<Vec<BrowserCredentialView>, String> {
     let entries = secrets.list(user_id).await?;
     let mut output = vec![];
     for entry in entries {
@@ -171,21 +197,11 @@ pub async fn list(secrets: &SecretStore, user_id: &str) -> Result<Vec<Value>, St
         let Ok(credential) = serde_json::from_str::<BrowserCredential>(&raw) else {
             continue;
         };
-        output.push(json!({
-            "site": credential.site,
-            "username": credential.username,
-            "scheme": credential.scheme,
-            "port": credential.port,
-            "username_selector": credential.username_selector,
-            "password_selector": credential.password_selector,
-            "updated_at": entry.updated_at,
-        }));
+        let mut view = BrowserCredentialView::from_credential(&credential);
+        view.updated_at = Some(entry.updated_at.clone());
+        output.push(view);
     }
-    output.sort_by(|left, right| {
-        left.get("site")
-            .and_then(Value::as_str)
-            .cmp(&right.get("site").and_then(Value::as_str))
-    });
+    output.sort_by(|left, right| left.site.cmp(&right.site));
     Ok(output)
 }
 
