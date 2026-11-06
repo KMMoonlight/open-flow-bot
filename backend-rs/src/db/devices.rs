@@ -1,0 +1,169 @@
+//! `devices` 表的读写。
+//!
+//! 设备令牌只存哈希（`token_hash`）。凡是"按设备 id 操作"的路径都必须同时限定
+//! `user_id`：设备 id 是可见的，只按 id 更新会让一个用户改到别人的设备。
+//! 轮换令牌额外要求 `revoked_at IS NULL`——已撤销的设备不该被复活。
+
+use sqlx::SqlitePool;
+
+use super::models::DeviceRow;
+
+/// 未撤销的设备数（首启引导用）。
+pub async fn count_active(pool: &SqlitePool) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar("SELECT COUNT(*) FROM devices WHERE revoked_at IS NULL")
+        .fetch_one(pool)
+        .await
+}
+
+pub async fn create(
+    pool: &SqlitePool,
+    id: &str,
+    user_id: &str,
+    name: &str,
+    platform: &str,
+    token_hash: &str,
+    created_at: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO devices(id, user_id, name, platform, token_hash, created_at, last_seen_at) \
+         VALUES(?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(id)
+    .bind(user_id)
+    .bind(name)
+    .bind(platform)
+    .bind(token_hash)
+    .bind(created_at)
+    .bind(created_at)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn touch(pool: &SqlitePool, device_id: &str, seen_at: &str) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE devices SET last_seen_at = ? WHERE id = ?")
+        .bind(seen_at)
+        .bind(device_id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+pub async fn list_for_user(
+    pool: &SqlitePool,
+    user_id: &str,
+) -> Result<Vec<DeviceRow>, sqlx::Error> {
+    sqlx::query_as(&format!(
+        "SELECT {} FROM devices WHERE user_id = ? ORDER BY created_at DESC",
+        super::models::DEVICE_COLUMNS
+    ))
+    .bind(user_id)
+    .fetch_all(pool)
+    .await
+}
+
+/// 轮换令牌。返回 `false` 表示设备不存在、不属于该用户或已撤销。
+pub async fn rotate_token(
+    pool: &SqlitePool,
+    device_id: &str,
+    user_id: &str,
+    token_hash: &str,
+    seen_at: &str,
+) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query(
+        "UPDATE devices SET token_hash = ?, last_seen_at = ? \
+         WHERE id = ? AND user_id = ? AND revoked_at IS NULL",
+    )
+    .bind(token_hash)
+    .bind(seen_at)
+    .bind(device_id)
+    .bind(user_id)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() == 1)
+}
+
+/// 撤销设备。返回 `false` 表示设备不存在或不属于该用户。
+pub async fn revoke(
+    pool: &SqlitePool,
+    device_id: &str,
+    user_id: &str,
+    revoked_at: &str,
+) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query("UPDATE devices SET revoked_at = ? WHERE id = ? AND user_id = ?")
+        .bind(revoked_at)
+        .bind(device_id)
+        .bind(user_id)
+        .execute(pool)
+        .await?;
+    Ok(result.rows_affected() == 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Config;
+    use crate::db;
+
+    async fn pool() -> (tempfile::TempDir, SqlitePool) {
+        let dir = tempfile::TempDir::new().unwrap();
+        let config = Config::build(dir.path().to_path_buf()).unwrap();
+        let pool = db::connect(&config).await.unwrap();
+        (dir, pool)
+    }
+
+    #[tokio::test]
+    async fn rotating_and_revoking_are_scoped_to_the_owner() {
+        let (_dir, pool) = pool().await;
+        for user in ["u-1", "u-2"] {
+            sqlx::query(
+                "INSERT INTO users(id, name, role, created_at) VALUES(?, ?, 'user', '2024-01-01T00:00:00Z')",
+            )
+            .bind(user)
+            .bind(user)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        create(
+            &pool,
+            "d-1",
+            "u-1",
+            "laptop",
+            "web",
+            "h-1",
+            "2024-01-01T00:00:00Z",
+        )
+        .await
+        .unwrap();
+
+        // 别人拿同一个设备 id 改不动：设备 id 是可见的。
+        assert!(
+            !rotate_token(&pool, "d-1", "u-2", "h-x", "2024-02-01T00:00:00Z")
+                .await
+                .unwrap()
+        );
+        assert!(
+            !revoke(&pool, "d-1", "u-2", "2024-02-01T00:00:00Z")
+                .await
+                .unwrap()
+        );
+        // 本人可以。
+        assert!(
+            rotate_token(&pool, "d-1", "u-1", "h-2", "2024-02-01T00:00:00Z")
+                .await
+                .unwrap()
+        );
+        assert!(
+            revoke(&pool, "d-1", "u-1", "2024-02-02T00:00:00Z")
+                .await
+                .unwrap()
+        );
+        // 已撤销的设备不能被轮换复活。
+        assert!(
+            !rotate_token(&pool, "d-1", "u-1", "h-3", "2024-02-03T00:00:00Z")
+                .await
+                .unwrap()
+        );
+    }
+}

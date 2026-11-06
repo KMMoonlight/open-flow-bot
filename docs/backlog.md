@@ -145,7 +145,10 @@
 
 - `routes/` 下 `sqlx::query` 为 0（第一批完成了 turns / messages / events 三个域，195 → 143；
   批 5 完成 `conversations` 域：`routes/conversations.rs` 22 → 9 处，新增 `db/conversations.rs`
-  ——读写都带 `user_id`、删除走事务级联、`SELECT *` 换成显式 `COLUMNS`）。
+  ——读写都带 `user_id`、删除走事务级联、`SELECT *` 换成显式 `COLUMNS`；
+  批 5 完成 `auth` 域：`routes/auth.rs` 16 → **0** 处，新增 `db/users.rs` + `db/devices.rs`
+  ——所有按设备 id 的操作都限定 `user_id`、轮换令牌要求未撤销、首启认领密码的并发仲裁
+  留在 SQL 里）。
 - 业务代码中无状态字符串字面量比较。
 - 超过 200 行的函数从 19 个降到 ≤5 个。
 - 测试数从 351 增长到 ≥420（当前 377），CI 三 job 全绿。

@@ -114,3 +114,20 @@ pub struct ConversationRow {
     pub updated_at: String,
     pub archived_at: Option<String>,
 }
+
+/// `devices` 表的显式列（避免 `SELECT *` 与 schema 硬耦合）。
+pub const DEVICE_COLUMNS: &str = "id, user_id, name, platform, token_hash, push_token, push_provider, created_at, last_seen_at, revoked_at";
+
+#[derive(Debug, sqlx::FromRow)]
+pub struct DeviceRow {
+    pub id: String,
+    pub user_id: String,
+    pub name: String,
+    pub platform: String,
+    pub token_hash: String,
+    pub push_token: Option<String>,
+    pub push_provider: Option<String>,
+    pub created_at: String,
+    pub last_seen_at: Option<String>,
+    pub revoked_at: Option<String>,
+}

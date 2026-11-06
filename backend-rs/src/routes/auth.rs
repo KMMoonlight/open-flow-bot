@@ -44,17 +44,9 @@ pub struct ChangePasswordRequest {
 }
 
 pub async fn setup_status(State(state): State<AppState>) -> ApiResult<Json<Value>> {
-    let users: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE disabled_at IS NULL")
-        .fetch_one(&state.db)
-        .await?;
-    let with_password: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM users WHERE disabled_at IS NULL AND password_hash IS NOT NULL",
-    )
-    .fetch_one(&state.db)
-    .await?;
-    let devices: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM devices WHERE revoked_at IS NULL")
-        .fetch_one(&state.db)
-        .await?;
+    let users = crate::db::users::count_active(&state.db).await?;
+    let with_password = crate::db::users::count_with_password(&state.db).await?;
+    let devices = crate::db::devices::count_active(&state.db).await?;
     Ok(Json(json!({
         "needs_setup": users == 0,
         "needs_pairing": devices == 0,
@@ -72,16 +64,15 @@ async fn create_web_device(
     let device_id = uuid::Uuid::new_v4().simple().to_string();
     let token = new_token();
     let created = now_iso();
-    sqlx::query(
-        "INSERT INTO devices(id, user_id, name, platform, token_hash, created_at, last_seen_at) VALUES(?, ?, ?, 'web', ?, ?, ?)",
+    crate::db::devices::create(
+        &state.db,
+        &device_id,
+        user_id,
+        device_name.trim(),
+        "web",
+        &crate::auth::hash_token(&token),
+        &created,
     )
-    .bind(&device_id)
-    .bind(user_id)
-    .bind(device_name.trim())
-    .bind(crate::auth::hash_token(&token))
-    .bind(&created)
-    .bind(&created)
-    .execute(&state.db)
     .await?;
     Ok((device_id, token))
 }
@@ -97,12 +88,7 @@ pub async fn login(
             "too many login attempts; try again later".into(),
         ));
     }
-    let row: Option<(String, Option<String>)> = sqlx::query_as(
-        "SELECT id, password_hash FROM users WHERE lower(name) = lower(?) AND disabled_at IS NULL",
-    )
-    .bind(body.username.trim())
-    .fetch_optional(&state.db)
-    .await?;
+    let row = crate::db::users::find_by_name(&state.db, body.username.trim()).await?;
     let Some((user_id, Some(hash))) = row else {
         return Err(ApiError::Unauthorized(
             "invalid username or password".into(),
@@ -131,11 +117,7 @@ pub async fn login(
         json!({"ip": ip}),
     )
     .await;
-    sqlx::query("UPDATE devices SET last_seen_at = ? WHERE id = ?")
-        .bind(now_iso())
-        .bind(&device_id)
-        .execute(&state.db)
-        .await?;
+    crate::db::devices::touch(&state.db, &device_id, &now_iso()).await?;
     Ok(Json(json!({
         "device_id": device_id,
         "user_id": user_id,
@@ -156,13 +138,13 @@ pub async fn setup_password(
         ));
     }
     password::validate(&body.password).map_err(|err| ApiError::BadRequest(err.into()))?;
-    let claimed =
-        sqlx::query("UPDATE users SET password_hash = ?, password_updated_at = ? WHERE id = (SELECT id FROM users WHERE disabled_at IS NULL ORDER BY created_at LIMIT 1) AND password_hash IS NULL AND NOT EXISTS (SELECT 1 FROM users WHERE disabled_at IS NULL AND password_hash IS NOT NULL)")
-            .bind(password::hash_password(&body.password))
-            .bind(now_iso())
-            .execute(&state.db)
-            .await?;
-    if claimed.rows_affected() != 1 {
+    let claimed = crate::db::users::claim_initial_password(
+        &state.db,
+        &password::hash_password(&body.password),
+        &now_iso(),
+    )
+    .await?;
+    if !claimed {
         return Err(ApiError::Conflict("password is already set".into()));
     }
     let _ = audit::record(
@@ -173,11 +155,9 @@ pub async fn setup_password(
         json!({"ip": ip}),
     )
     .await;
-    let username: String = sqlx::query_scalar(
-        "SELECT name FROM users WHERE disabled_at IS NULL ORDER BY created_at LIMIT 1",
-    )
-    .fetch_one(&state.db)
-    .await?;
+    let username = crate::db::users::first_active_name(&state.db)
+        .await?
+        .ok_or_else(|| ApiError::Internal("no active user".into()))?;
     Ok(Json(json!({ "ok": true, "username": username })))
 }
 
@@ -186,11 +166,7 @@ pub async fn change_password(
     device: Device,
     Json(body): Json<ChangePasswordRequest>,
 ) -> ApiResult<Json<Value>> {
-    let current: Option<Option<String>> =
-        sqlx::query_scalar("SELECT password_hash FROM users WHERE id = ?")
-            .bind(&device.user_id)
-            .fetch_optional(&state.db)
-            .await?;
+    let current = crate::db::users::password_hash(&state.db, &device.user_id).await?;
     let Some(Some(hash)) = current else {
         return Err(ApiError::BadRequest("password is not set".into()));
     };
@@ -198,12 +174,13 @@ pub async fn change_password(
         return Err(ApiError::BadRequest("current password is wrong".into()));
     }
     password::validate(&body.new).map_err(|err| ApiError::BadRequest(err.into()))?;
-    sqlx::query("UPDATE users SET password_hash = ?, password_updated_at = ? WHERE id = ?")
-        .bind(password::hash_password(&body.new))
-        .bind(now_iso())
-        .bind(&device.user_id)
-        .execute(&state.db)
-        .await?;
+    crate::db::users::set_password(
+        &state.db,
+        &device.user_id,
+        &password::hash_password(&body.new),
+        &now_iso(),
+    )
+    .await?;
     let _ = audit::record(
         &state.db,
         Some(&device.id),
@@ -245,11 +222,7 @@ pub async fn pair(
 }
 
 pub async fn me(State(state): State<AppState>, device: Device) -> ApiResult<Json<Value>> {
-    let user: Option<(String, String, Option<String>, String)> =
-        sqlx::query_as("SELECT id, name, email, role FROM users WHERE id = ?")
-            .bind(&device.user_id)
-            .fetch_optional(&state.db)
-            .await?;
+    let user = crate::db::users::profile(&state.db, &device.user_id).await?;
     let Some((user_id, user_name, email, role)) = user else {
         return Err(ApiError::Unauthorized("user is disabled or missing".into()));
     };
@@ -269,11 +242,7 @@ pub async fn me(State(state): State<AppState>, device: Device) -> ApiResult<Json
 }
 
 pub async fn list_devices(State(state): State<AppState>, device: Device) -> ApiResult<Json<Value>> {
-    let rows: Vec<Device> =
-        sqlx::query_as("SELECT * FROM devices WHERE user_id = ? ORDER BY created_at DESC")
-            .bind(&device.user_id)
-            .fetch_all(&state.db)
-            .await?;
+    let rows = crate::db::devices::list_for_user(&state.db, &device.user_id).await?;
     let items: Vec<Value> = rows
         .into_iter()
         .map(|row| {
@@ -297,16 +266,15 @@ pub async fn rotate_device_token(
     device: Device,
 ) -> ApiResult<Json<Value>> {
     let token = new_token();
-    let result = sqlx::query(
-        "UPDATE devices SET token_hash = ?, last_seen_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL",
+    let rotated = crate::db::devices::rotate_token(
+        &state.db,
+        &device_id,
+        &device.user_id,
+        &crate::auth::hash_token(&token),
+        &now_iso(),
     )
-    .bind(crate::auth::hash_token(&token))
-    .bind(now_iso())
-    .bind(&device_id)
-    .bind(&device.user_id)
-    .execute(&state.db)
     .await?;
-    if result.rows_affected() != 1 {
+    if !rotated {
         return Err(ApiError::NotFound("device not found".into()));
     }
     let _ = audit::record(
@@ -325,30 +293,17 @@ pub async fn revoke_device(
     axum::extract::Path(device_id): axum::extract::Path<String>,
     device: Device,
 ) -> ApiResult<axum::http::StatusCode> {
-    let row: Option<(String,)> =
-        sqlx::query_as("SELECT id FROM devices WHERE id = ? AND user_id = ?")
-            .bind(&device_id)
-            .bind(&device.user_id)
-            .fetch_optional(&state.db)
-            .await?;
-    if row.is_none() {
+    let revoked = now_iso();
+    if !crate::db::devices::revoke(&state.db, &device_id, &device.user_id, &revoked).await? {
         return Err(ApiError::NotFound("device not found".into()));
     }
-    let revoked = now_iso();
-    sqlx::query("UPDATE devices SET revoked_at = ? WHERE id = ? AND user_id = ?")
-        .bind(&revoked)
-        .bind(&device_id)
-        .bind(&device.user_id)
-        .execute(&state.db)
-        .await?;
-    let _ = sqlx::query(
-        "INSERT INTO audit_log(device_id, user_id, action, target, created_at) VALUES(?, ?, 'device.revoked', ?, ?)",
+    let _ = audit::record(
+        &state.db,
+        Some(&device.id),
+        "device.revoked",
+        Some(&device_id),
+        json!({}),
     )
-    .bind(&device.id)
-    .bind(&device.user_id)
-    .bind(&device_id)
-    .bind(&revoked)
-    .execute(&state.db)
     .await;
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
