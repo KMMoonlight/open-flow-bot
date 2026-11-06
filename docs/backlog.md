@@ -23,7 +23,7 @@
 
 ## P0 · 结构性重构
 
-### 1. 拆 `run_loop`
+### 1. 拆 `run_loop` ✅（第二批 2.2–2.3c：892 → 212 行）
 
 - **问题**：`backend-rs/src/agent/runtime.rs:566-1480`，914 行单体函数。provider 选择、预算校验、审批决策、上下文压缩、记忆注入、生命周期钩子、消息落库全部在一个函数体内，30 个以上局部变量跨段共享。
 - **动作**：拆成显式流水线，用 `TurnCtx` 承载跨段状态：
@@ -34,7 +34,7 @@
   - `persist()`：消息与 turn 落库、用量记账
 - **完成标准**：单函数 ≤150 行；`prepare_context` 与 `build_prompt` 可在不起完整 turn 的情况下单测。
 
-### 2. 拆 `agent/tools.rs`
+### 2. 拆 `agent/tools.rs` ✅（第二批 2.1、2.4：5,316 行单文件 → 18 个模块，最大 735 行）
 
 - **问题**：单文件 5,319 行；`impl ToolRegistry` 横跨 140-4694 行；`schemas()` 726 行纯 `json!` 字面量；工具分发表写了两份（`execute_in_context` 与 `execute_bridge_tool`），目前靠注释解释"为什么必须重复"。
 - **动作**：拆成 `tools/{fs,shell,web,media,agent,mcp,schema}.rs`；schema 改为声明式 `ToolSpec { name, description, params }`；由同一份声明生成函数 schema、`execute_code` bridge allowlist 与审批分类表。
@@ -107,6 +107,9 @@
 | 14 | 其余超长函数逐个拆 | `routes/settings.rs:24`(311)、`routes/openai.rs:1655`(270)、`config_center.rs:768`(285)、`runtime.rs:2641`(245)、`runtime.rs:1650`(239)、`hooks.rs:401`(184)、`hooks.rs:1003`(173)、`subagents.rs:494`(212)、`tools.rs:4938`(231)、`tools.rs:3878`(228) |
 | 15 | Python 原型（4,781 行）移出主仓或归档到独立分支 | `backend/`、`executor/`、`docker-compose.python.yml` |
 | 16 | 后端 README 单段超长（>4,000 字），拆成 `docs/features.md` | `backend-rs/README.md` |
+| 18 | `agent/turn/` 是 `agent::runtime` 的兄弟模块，导致 `perform_call` / `finish_call` / `add_message` / `complete` / `update_usage` / `update_draft` / `begin_assistant_draft` / `emit_hook` / `suspend` / `smart_review` / `record_*_denial` 等 10 余项从私有变成 `pub(crate)`。可考虑把 `runtime.rs` 里"turn 生命周期"那部分也搬进 `turn/`，让这些 helper 回到子模块可见 | 见左 | 批 2 |
+| 19 | `tools/base_tool_model` 自己读 `bots.settings_json` 再回退用户设置，与 `UserSettings::merge_bot` 是两套路径；`tool_model` 的 vision 覆盖又是第三套。可考虑并成一次解析 | 见左 | 批 2 |
+| 20 | `schemas()` 里 MCP 渐进披露的三件套（`tool_search`/`tool_describe`/`tool_call`）仍是内联 `json!`，没进 `TOOL_SPECS`——`Exposure` 只有一个变体时是否值得加一个 `McpDeferred` 待评估 | 见左 | 批 2 |
 | 17 | 4 处仍绕过 `UserSettings` 直接 `raw_user_settings` + 手写解析：`runtime.rs:1608`（deny_commands）、`tools.rs:2297`、`tools.rs:5067`、`scheduler.rs:767`。其中 `tools.rs` 两处随[第二批](refactor-batch-2.md) PR 2.1 的搬迁一并解决 | 见左 |
 
 ## 批次计划
@@ -114,7 +117,7 @@
 | 批次 | 内容 | 前置 | 状态 |
 | --- | --- | --- | --- |
 | 1 | #3 → #4 → #5 | 无 | **已完成**（PR 1.1–1.5）：`db/` 层落地、turns/messages/events 三个域的 SQL 收编、状态枚举化、设置类型化。完成情况对照见[第一批改造方案](refactor-batch-1.md#第一批完成情况) |
-| 2 | #1、#2 | 批 1 | 方案就绪：[第二批改造方案](refactor-batch-2.md)。拆 `run_loop`（892 行）与 `tools.rs`（5,316 行 / `impl` 4,550 行），五个 PR |
+| 2 | #1、#2 | 批 1 | **已完成**（PR 2.1–2.5）：`tools/` 拆 18 个模块 + 声明式 `ToolSpec`；`run_loop` 892 → 212 行。完成情况见[第二批改造方案](refactor-batch-2.md#进度记录) |
 | 3 | #9 → #8 → #10 | 无（可与批 2 并行） | 未开始：前端三件套，codegen 先行以防漂移 |
 | 4 | #6、#7、#11、P3 | 批 2 | 未开始：收尾与清理 |
 

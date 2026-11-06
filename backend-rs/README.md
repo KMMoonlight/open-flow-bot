@@ -130,10 +130,33 @@ db/events.rs    events 表读写：写入、重放、增量游标
 `db/` 只允许依赖 `config` 与 `events::Event`（事件是广播 payload 的既有类型，
 下沉会牵动 WS 层）。
 
-### 现状与欠账（截至第一批改造结束）
+`agent/` 内部（第二批之后）：
+
+```
+runtime.rs      turn 生命周期编排：run_turn / resume_turn / run_loop（212 行）
+turn/plan.rs    TurnPlan::prepare：设置合并、provider/model/profile、预算、首轮判定
+turn/stream.rs  stream_provider_call：provider 回退与重试、流式 delta、transform 钩子
+turn/approval.rs resolve_calls：白名单、deny 短路、钩子覆盖、Smart 裁决、挂起
+turn/execute.rs execute_calls：并发执行（上限 4）+ 按调用顺序落库
+turn/finish.rs  finish_without_tools：pre-verify 打回或收尾（StepEnd::{Continue,Done}）
+tools/mod.rs    ToolContext / ToolRegistry / execute_in_context 分发 / SSRF 守卫
+tools/spec.rs   工具声明表：schema / 暴露条件 / execute_code 桥白名单的唯一来源
+tools/schema/*.json  每个工具一个 schema 文件（include_str! 引入）
+tools/{fs,shell,web,browser,media,images,video,video_generate,agent,goal,
+       skills,jobs_tools,subagent,mcp,manage}.rs   按领域的实现
+```
+
+`turn/` 的每个阶段用枚举表达出口（`StepEnd` / `ExecEnd` / `Resolved`），而不是布尔：
+"回到循环"和"结束本轮"是两种控制流，`bool` 读不出方向。
+
+### 现状与欠账（截至第二批改造结束）
 
 上表是目标，不是既成事实。当前实际状态：
 
+- `agent/` 里仍有若干净化项：`runtime.rs` 的 `pub(crate)` 面因 `turn/` 是兄弟模块而
+  变宽（`perform_call` / `finish_call` / `complete` 等 10 余项），只为 `agent::turn`
+  开放；`base_tool_model` 仍自己读 bot settings_json 再回退用户设置，可考虑并进
+  `UserSettings`。
 - `routes/` 直连 `crate::db::` 读取行结构体与调用查询函数是**允许的**（79 处）；
   但 `routes/` 里仍有 **143 处 `sqlx::query`**（approvals / files / auth / mcp /
   hooks / jobs / search 等域），turns / messages / events 三域已清零。

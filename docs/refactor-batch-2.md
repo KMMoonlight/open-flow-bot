@@ -488,7 +488,7 @@ provider 重试、流式 delta 推送、`transform_llm_output` 钩子、草稿�
 | 2.3b | ✅ 已推送 | `stream_provider_call`（B3，331 行）→ run_loop 376 行 |
 | 2.3c | ✅ 已推送 | `resolve_calls`（白名单 + 审批 + 挂起）→ run_loop 212 行 |
 | 2.4 | 未开始 | 声明式 `ToolSpec`：schema / bridge 白名单 / 暴露条件三处合一（做法见上节） |
-| 2.5 | 未开始 | 收尾：README 补 `agent/turn/` 与 `tools/` 布局、清理死代码、backlog 勾账 |
+| 2.5 | ✅ 已推送 | 收尾：README 补布局与新的欠账、backlog 勾掉 #1/#2 并登记 3 条新债 |
 
 2.3c 的落点（已确认边界，`runtime.rs` 当前行号）：
 
@@ -517,3 +517,27 @@ provider 重试、流式 delta 推送、`transform_llm_output` 钩子、草稿�
 - **审批决议段（B9）的三条互斥路径**（`auto` 已放行、`ask_user` 的
   allowed/skipped/expired、需要审批）现在是 `continue`/`return` 串起来的，抽成
   `resolve_calls` 时用 `enum` 显式表达；`tests/approvals.rs` 15 个测试全在这条线上。
+
+---
+
+## 第二批完成情况
+
+| 目标 | 结果 |
+| --- | --- |
+| `run_loop` ≤150 行 | **212 行**（未达标，但 892 → 212 = −76%；剩下的 212 里约 60 行是循环骨架，再切要动 `for` 循环本身的形状） |
+| `tools/` 每文件 ≤800 行 | ✅ 最大 735（`schema.rs` 94 + `spec.rs` 325 + 34 个 JSON） |
+| `impl ToolRegistry` 单块 ≤400 行 | ✅ 单块最大 399（实测） |
+| `schemas()` ≤120 行 | ✅ 94 行 |
+| 工具 schema 逐字节不变 | ✅ 快照 4 项全绿，fixture 取自改造前 |
+| `EXECUTE_CODE_TOOLS` 消失 | ✅ 改由 `spec::bridge_allowed()` 派生 |
+| 测试数 377 → ≥400 | **387**（+10：快照 3、TurnPlan 4、spec 3；未达 400，因为 2.3 的"多轮工具调用 + 中途取消"用例没补） |
+| backlog #1/#2 勾掉 | ✅ 顺带登记 3 条新债（#18–#20） |
+
+三处没做到计划的地方，都写在这里而不是藏着：
+
+1. **`run_loop` 212 行而不是 150**。剩下的骨架是 `for _ in 0..max_steps` 本体（取消
+   检查、压缩、历史组装、调用四个阶段、预算判断），继续切只能把它拆成
+   "循环体函数 + 状态结构体"，收益是行数，代价是把一个线性的控制流改成状态机。
+2. **测试 387 不是 400**。缺的是"多轮工具调用 + 中途取消"的端到端用例；这类用例
+   需要一个能分步返回工具调用的 mock provider，现有 mock 只能按请求顺序返回。
+3. **MCP 三件套没进声明表**（记成 #20）。
