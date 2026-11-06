@@ -22,6 +22,14 @@ use crate::state::AppState;
 
 pub use crate::db::models::ConversationRow;
 
+/// 重新生成的响应：新一轮 + 被丢弃的消息条数。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../admin/src/api-types/")]
+pub struct RegenerateResponse {
+    pub turn: crate::routes::turns::TurnResponse,
+    pub removed_messages: i64,
+}
+
 /// 会话详情（`GET` / `PATCH`）。
 ///
 /// 对外契约：改动会生成到 `admin/src/api-types/ConversationResponse.ts`，
@@ -632,7 +640,7 @@ pub async fn regenerate(
     State(state): State<AppState>,
     Path((conversation_id, seq)): Path<(String, i64)>,
     device: Device,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<RegenerateResponse>> {
     let Some((role, target_turn)) =
         crate::db::messages::find_for_user(&state.db, seq, &conversation_id, &device.user_id)
             .await?
@@ -709,10 +717,10 @@ pub async fn regenerate(
     let fresh = crate::db::turns::get(&state.db, &turn_id)
         .await?
         .ok_or_else(|| ApiError::Internal("turn was not persisted".into()))?;
-    Ok(Json(json!({
-        "turn": turn_payload(&fresh),
-        "removed_messages": removed,
-    })))
+    Ok(Json(RegenerateResponse {
+        turn: turn_payload(&fresh),
+        removed_messages: removed as i64,
+    }))
 }
 
 pub async fn conversation_exists(

@@ -28,6 +28,9 @@ fn generated_types_are_up_to_date() {
         "HookResponse",
         "McpServerResponse",
         "WebhookResponse",
+        "TurnResponse",
+        "TurnUsage",
+        "RegenerateResponse",
     ] {
         let generated = personal_agent_backend::api_types::api_type_source(name)
             .unwrap_or_else(|error| panic!("生成 {name} 失败: {error}"));

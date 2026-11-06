@@ -1,7 +1,7 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::agent::runtime::{active_turn_id, active_user_turn_count};
 use crate::auth::Device;
@@ -20,25 +20,58 @@ pub struct CreateTurn {
     pub attachments: Vec<String>,
 }
 
-pub fn turn_payload(row: &TurnRow) -> Value {
-    json!({
-        "id": row.id,
-        "conversation_id": row.conversation_id,
-        "user_id": row.user_id,
-        "bot_id": row.bot_id,
-        "status": row.status,
-        "origin": row.origin,
-        "error": row.error,
-        "created_at": row.created_at,
-        "started_at": row.started_at,
-        "finished_at": row.finished_at,
-        "usage": {
-            "input_tokens": row.input_tokens,
-            "output_tokens": row.output_tokens,
-            "total_tokens": row.total_tokens,
-            "cost_usd": row.cost_usd,
-        },
-    })
+/// 一轮对话的用量统计。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../admin/src/api-types/")]
+pub struct TurnUsage {
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    pub total_tokens: i64,
+    pub cost_usd: f64,
+}
+
+/// 一轮对话的对外形状（列表、详情、创建与取消共用）。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../admin/src/api-types/")]
+pub struct TurnResponse {
+    pub id: String,
+    pub conversation_id: String,
+    pub user_id: String,
+    pub bot_id: String,
+    pub status: String,
+    pub origin: String,
+    pub error: Option<String>,
+    pub created_at: String,
+    pub started_at: Option<String>,
+    pub finished_at: Option<String>,
+    pub usage: TurnUsage,
+}
+
+impl From<&TurnRow> for TurnResponse {
+    fn from(row: &TurnRow) -> Self {
+        Self {
+            id: row.id.clone(),
+            conversation_id: row.conversation_id.clone(),
+            user_id: row.user_id.clone(),
+            bot_id: row.bot_id.clone(),
+            status: row.status.as_str().to_string(),
+            origin: row.origin.clone(),
+            error: row.error.clone(),
+            created_at: row.created_at.clone(),
+            started_at: row.started_at.clone(),
+            finished_at: row.finished_at.clone(),
+            usage: TurnUsage {
+                input_tokens: row.input_tokens,
+                output_tokens: row.output_tokens,
+                total_tokens: row.total_tokens,
+                cost_usd: row.cost_usd,
+            },
+        }
+    }
+}
+
+pub fn turn_payload(row: &TurnRow) -> TurnResponse {
+    TurnResponse::from(row)
 }
 
 pub async fn create(
@@ -46,7 +79,7 @@ pub async fn create(
     Path(conversation_id): Path<String>,
     device: Device,
     Json(body): Json<CreateTurn>,
-) -> ApiResult<(axum::http::StatusCode, Json<Value>)> {
+) -> ApiResult<(axum::http::StatusCode, Json<TurnResponse>)> {
     if body.text.trim().is_empty() {
         return Err(ApiError::BadRequest("text is required".into()));
     }
@@ -200,7 +233,7 @@ pub async fn get_one(
     State(state): State<AppState>,
     Path(turn_id): Path<String>,
     device: Device,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<TurnResponse>> {
     let row = crate::db::turns::get_for_user(&state.db, &turn_id, &device.user_id).await?;
     row.map(|row| Json(turn_payload(&row)))
         .ok_or_else(|| ApiError::NotFound("turn not found".into()))
@@ -210,7 +243,7 @@ pub async fn cancel(
     State(state): State<AppState>,
     Path(turn_id): Path<String>,
     device: Device,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<TurnResponse>> {
     let Some(row) = crate::db::turns::get_for_user(&state.db, &turn_id, &device.user_id).await?
     else {
         return Err(ApiError::NotFound("turn not found".into()));

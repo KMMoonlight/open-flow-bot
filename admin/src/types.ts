@@ -1,4 +1,6 @@
 import type { BotResponse } from "./api-types/BotResponse";
+import type { TurnResponse } from "./api-types/TurnResponse";
+import type { TurnUsage as TurnUsageGenerated } from "./api-types/TurnUsage";
 import type { HookResponse } from "./api-types/HookResponse";
 import type { McpServerResponse } from "./api-types/McpServerResponse";
 import type { WebhookResponse } from "./api-types/WebhookResponse";
@@ -374,24 +376,8 @@ export interface SnapshotList {
   snapshots: Snapshot[];
 }
 
-export interface Turn {
-  id: string;
-  conversation_id: string;
-  user_id: string;
-  bot_id: string;
-  status: string;
-  origin: string;
-  error: string | null;
-  created_at: string;
-  started_at: string | null;
-  finished_at: string | null;
-  usage: {
-    input_tokens: number;
-    output_tokens: number;
-    total_tokens: number;
-    cost_usd: number;
-  };
-}
+export type Turn = TurnResponse;
+export type TurnUsage = TurnUsageGenerated;
 
 export type ConfigFieldKind =
   | "text"
