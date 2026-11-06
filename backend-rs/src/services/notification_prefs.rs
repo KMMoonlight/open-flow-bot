@@ -39,6 +39,19 @@ impl Default for Prefs {
     }
 }
 
+/// 通知偏好的对外形状。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct NotificationPrefsView {
+    pub push_enabled: bool,
+    /// 被静音的通知类型。
+    pub muted_types: Vec<String>,
+    /// `HH:MM`，未设置时为 null。
+    pub quiet_hours_start: Option<String>,
+    pub quiet_hours_end: Option<String>,
+    pub timezone: String,
+    pub daily_limit: i64,
+}
+
 impl Prefs {
     /// `*` mutes everything; otherwise the type must match exactly.
     pub fn is_muted(&self, kind: &str) -> bool {
@@ -65,6 +78,17 @@ impl Prefs {
             (start..end).contains(&minutes)
         } else {
             minutes >= start || minutes < end
+        }
+    }
+
+    pub fn view(&self) -> NotificationPrefsView {
+        NotificationPrefsView {
+            push_enabled: self.push_enabled,
+            muted_types: self.muted.clone(),
+            quiet_hours_start: self.quiet_start.map(|(h, m)| format!("{h:02}:{m:02}")),
+            quiet_hours_end: self.quiet_end.map(|(h, m)| format!("{h:02}:{m:02}")),
+            timezone: self.timezone.name().to_string(),
+            daily_limit: self.daily_limit,
         }
     }
 

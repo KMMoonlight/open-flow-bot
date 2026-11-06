@@ -15,7 +15,7 @@
 
 use std::collections::HashMap;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use sqlx::SqlitePool;
 
 use crate::services::notification_prefs::Prefs as NotificationPrefs;
@@ -101,6 +101,30 @@ pub struct UserSettings {
     pub notifications: NotificationPrefs,
 }
 
+/// 用户设置的对外形状。
+///
+/// 字段与 `to_json()` 一一对应；`to_json()` 现在就是 `view()` 序列化的结果，
+/// 所以类型和实际输出不会各自漂移。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct UserSettingsView {
+    pub model_provider: String,
+    pub model: String,
+    pub approval_mode: String,
+    pub approval_enabled: bool,
+    pub auto_memory: bool,
+    pub max_steps: i64,
+    pub max_context_tokens: i64,
+    pub max_turn_tokens: i64,
+    pub daily_token_budget: i64,
+    pub input_cost_per_million: f64,
+    pub output_cost_per_million: f64,
+    pub system_prompt: String,
+    pub always_allow_commands: Vec<String>,
+    pub deny_commands: Vec<String>,
+    pub scheduler_paused: bool,
+    pub notifications: crate::services::notification_prefs::NotificationPrefsView,
+}
+
 impl UserSettings {
     /// 从原始键值对构造。缺省值全部集中在这里，与改造前的 `serialize()` 一致。
     pub fn from_raw(raw: HashMap<String, String>) -> Self {
@@ -177,28 +201,33 @@ impl UserSettings {
     ///
     /// `approval_mode` 故意输出**原始字符串**而不是解析后的枚举：脏值要原样回显，
     /// 否则控制台会把它悄悄改写成 `dangerous`。
-    pub fn to_json(&self) -> Value {
-        json!({
-            "model_provider": self.model_provider,
-            "model": self.model,
-            "approval_mode": self
+    pub fn view(&self) -> UserSettingsView {
+        UserSettingsView {
+            model_provider: self.model_provider.clone(),
+            model: self.model.clone(),
+            approval_mode: self
                 .raw("approval_mode")
                 .map(str::to_owned)
                 .unwrap_or_else(|| ApprovalMode::Dangerous.as_str().to_string()),
-            "approval_enabled": self.approval_enabled,
-            "auto_memory": self.auto_memory,
-            "max_steps": self.max_steps,
-            "max_context_tokens": self.max_context_tokens,
-            "max_turn_tokens": self.max_turn_tokens,
-            "daily_token_budget": self.daily_token_budget,
-            "input_cost_per_million": self.input_cost_per_million,
-            "output_cost_per_million": self.output_cost_per_million,
-            "system_prompt": self.system_prompt,
-            "always_allow_commands": self.always_allow_commands,
-            "deny_commands": self.deny_commands,
-            "scheduler_paused": self.scheduler_paused,
-            "notifications": self.notifications.to_json(),
-        })
+            approval_enabled: self.approval_enabled,
+            auto_memory: self.auto_memory,
+            max_steps: self.max_steps,
+            max_context_tokens: self.max_context_tokens,
+            max_turn_tokens: self.max_turn_tokens,
+            daily_token_budget: self.daily_token_budget,
+            input_cost_per_million: self.input_cost_per_million,
+            output_cost_per_million: self.output_cost_per_million,
+            system_prompt: self.system_prompt.clone(),
+            always_allow_commands: self.always_allow_commands.clone(),
+            deny_commands: self.deny_commands.clone(),
+            scheduler_paused: self.scheduler_paused,
+            notifications: self.notifications.view(),
+        }
+    }
+
+    /// 保留 `Value` 版本给旧调用点；实现就是 `view()` 的序列化。
+    pub fn to_json(&self) -> Value {
+        serde_json::to_value(self.view()).unwrap_or(Value::Null)
     }
 
     fn reparse(&mut self) {

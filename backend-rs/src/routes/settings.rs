@@ -9,7 +9,7 @@ use crate::auth::Device;
 use crate::error::{ApiError, ApiResult};
 use crate::services::audit;
 use crate::services::settings::ApprovalMode;
-use crate::services::settings::{raw_user_settings, serialize, set_user_settings};
+use crate::services::settings::{raw_user_settings, set_user_settings};
 use crate::state::AppState;
 
 #[derive(Deserialize)]
@@ -17,16 +17,21 @@ pub struct UpdateRequest {
     pub values: HashMap<String, Value>,
 }
 
-pub async fn get(State(state): State<AppState>, device: Device) -> ApiResult<Json<Value>> {
+pub async fn get(
+    State(state): State<AppState>,
+    device: Device,
+) -> ApiResult<Json<crate::services::settings::types::UserSettingsView>> {
     let raw = raw_user_settings(&state.db, &device.user_id).await?;
-    Ok(Json(serialize(&raw)))
+    Ok(Json(
+        crate::services::settings::types::UserSettings::from_raw(raw).view(),
+    ))
 }
 
 pub async fn update(
     State(state): State<AppState>,
     device: Device,
     Json(body): Json<UpdateRequest>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<crate::services::settings::types::UserSettingsView>> {
     let allowed = [
         "model_provider",
         "model",
@@ -259,7 +264,9 @@ pub async fn update(
     )
     .await;
     let raw = raw_user_settings(&state.db, &device.user_id).await?;
-    Ok(Json(serialize(&raw)))
+    Ok(Json(
+        crate::services::settings::types::UserSettings::from_raw(raw).view(),
+    ))
 }
 
 /// 校验通过的设置项（键 → 归一化后的字符串）。

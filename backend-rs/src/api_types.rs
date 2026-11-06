@@ -64,6 +64,9 @@ api_types! {
     "UserCreated" => crate::routes::users::UserCreated,
     "UserUpdated" => crate::routes::users::UserUpdated,
     "UserChanges" => crate::routes::users::UserChanges,
+    // settings
+    "UserSettingsView" => crate::services::settings::types::UserSettingsView,
+    "NotificationPrefsView" => crate::services::notification_prefs::NotificationPrefsView,
     // backups
     "BackupEntry" => crate::services::backup::BackupEntry,
     "BackupCreated" => crate::services::backup::BackupCreated,
