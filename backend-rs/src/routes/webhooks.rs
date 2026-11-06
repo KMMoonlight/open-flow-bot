@@ -17,6 +17,33 @@ use crate::state::AppState;
 
 pub use crate::db::models::WebhookRow;
 
+/// 一次投递记录。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct WebhookDeliveryResponse {
+    pub id: String,
+    pub status: String,
+    pub turn_id: Option<String>,
+    pub conversation_id: Option<String>,
+    pub error: Option<String>,
+    pub created_at: String,
+}
+
+/// 投递历史（带分页回显）。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct WebhookDeliveries {
+    pub deliveries: Vec<WebhookDeliveryResponse>,
+    pub limit: i64,
+    pub offset: i64,
+}
+
+/// 轮换 secret 的结果：新 secret 只在这里回一次。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct WebhookSecretRotated {
+    pub id: String,
+    pub secret: String,
+    pub rotated_at: String,
+}
+
 #[derive(Deserialize)]
 pub struct WebhookCreate {
     pub bot_id: Option<String>,
@@ -265,7 +292,7 @@ pub async fn rotate_secret(
     State(state): State<AppState>,
     Path(webhook_id): Path<String>,
     device: Device,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<WebhookSecretRotated>> {
     let row = fetch(&state, &webhook_id, &device.user_id).await?;
     let secret = uuid::Uuid::new_v4().simple().to_string();
     crate::db::webhooks::set_secret(&state.db, &webhook_id, &device.user_id, &secret).await?;
@@ -279,11 +306,11 @@ pub async fn rotate_secret(
         json!({"name": row.name}),
     )
     .await;
-    Ok(Json(json!({
-        "id": row.id,
-        "secret": secret,
-        "rotated_at": now_iso(),
-    })))
+    Ok(Json(WebhookSecretRotated {
+        id: row.id,
+        secret,
+        rotated_at: now_iso(),
+    }))
 }
 
 pub async fn deliveries(
@@ -291,28 +318,32 @@ pub async fn deliveries(
     Path(webhook_id): Path<String>,
     Query(query): Query<DeliveryQuery>,
     device: Device,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<WebhookDeliveries>> {
     fetch(&state, &webhook_id, &device.user_id).await?;
     let limit = query.limit.unwrap_or(50).clamp(1, 200);
     let offset = query.offset.unwrap_or(0).max(0);
     let rows =
         crate::db::webhooks::deliveries(&state.db, &webhook_id, &device.user_id, limit, offset)
             .await?;
-    Ok(Json(json!({
-        "deliveries": rows
+    Ok(Json(WebhookDeliveries {
+        deliveries: rows
             .into_iter()
-            .map(|(id, status, turn_id, conversation_id, error, created_at)| json!({
-                "id": id,
-                "status": status,
-                "turn_id": turn_id,
-                "conversation_id": conversation_id,
-                "error": error,
-                "created_at": created_at,
-            }))
-            .collect::<Vec<_>>(),
-        "limit": limit,
-        "offset": offset,
-    })))
+            .map(
+                |(id, status, turn_id, conversation_id, error, created_at)| {
+                    WebhookDeliveryResponse {
+                        id,
+                        status,
+                        turn_id,
+                        conversation_id,
+                        error,
+                        created_at,
+                    }
+                },
+            )
+            .collect(),
+        limit,
+        offset,
+    }))
 }
 
 pub async fn trigger(

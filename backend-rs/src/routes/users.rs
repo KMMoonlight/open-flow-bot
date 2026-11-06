@@ -29,16 +29,76 @@ pub struct DeleteQuery {
     pub confirm: Option<String>,
 }
 
-pub async fn list(State(state): State<AppState>, _admin: Admin) -> ApiResult<Json<Value>> {
+/// 用户条目（管理端）。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct UserResponse {
+    pub id: String,
+    pub name: String,
+    pub email: Option<String>,
+    pub role: String,
+    pub has_password: bool,
+    pub created_at: String,
+    pub disabled_at: Option<String>,
+}
+
+impl From<&users::UserRow> for UserResponse {
+    fn from(row: &users::UserRow) -> Self {
+        Self {
+            id: row.id.clone(),
+            name: row.name.clone(),
+            email: row.email.clone(),
+            role: row.role.clone(),
+            has_password: row.has_password,
+            created_at: row.created_at.clone(),
+            disabled_at: row.disabled_at.clone(),
+        }
+    }
+}
+
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct UserList {
+    pub users: Vec<UserResponse>,
+}
+
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct UserCreated {
+    pub user: UserResponse,
+}
+
+/// 一次更新实际改了哪些东西。
+///
+/// 用结构体而不是 `json!`：键集合是已知的（role / disabled / revoked_devices /
+/// password_reset），拼 JSON 只会让前端拿到一个 `unknown`。
+#[derive(Debug, Default, serde::Serialize, ts_rs::TS)]
+pub struct UserChanges {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub disabled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revoked_devices: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub password_reset: Option<bool>,
+}
+
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct UserUpdated {
+    pub user: UserResponse,
+    pub changes: UserChanges,
+}
+
+pub async fn list(State(state): State<AppState>, _admin: Admin) -> ApiResult<Json<UserList>> {
     let rows = users::list_users(&state.db).await?;
-    Ok(Json(json!({"users": rows})))
+    Ok(Json(UserList {
+        users: rows.iter().map(UserResponse::from).collect(),
+    }))
 }
 
 pub async fn create(
     State(state): State<AppState>,
     admin: Admin,
     Json(body): Json<CreateUser>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<UserCreated>> {
     let name = body.name.trim();
     if name.is_empty() || name.chars().count() > 100 {
         return Err(ApiError::BadRequest("name must be 1-100 characters".into()));
@@ -78,7 +138,9 @@ pub async fn create(
         json!({"name": user.name, "email": user.email, "role": user.role}),
     )
     .await;
-    Ok(Json(json!({"user": user})))
+    Ok(Json(UserCreated {
+        user: UserResponse::from(&user),
+    }))
 }
 
 pub async fn update(
@@ -86,7 +148,7 @@ pub async fn update(
     admin: Admin,
     Path(user_id): Path<String>,
     Json(body): Json<PatchUser>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<UserUpdated>> {
     let password_hash = body
         .password
         .as_deref()
@@ -104,7 +166,7 @@ pub async fn update(
         return Err(ApiError::NotFound("user not found".into()));
     };
     let self_id = admin.0.user_id.as_str();
-    let mut changes = json!({});
+    let mut changes = UserChanges::default();
 
     if let Some(role) = body.role.as_deref() {
         if role != "admin" && role != "user" {
@@ -121,7 +183,7 @@ pub async fn update(
             ));
         }
         users::set_role(&state.db, &user_id, role).await?;
-        changes["role"] = json!(role);
+        changes.role = Some(role.to_string());
     }
 
     if let Some(disabled) = body.disabled {
@@ -141,11 +203,11 @@ pub async fn update(
             if users::disable_user(&state.db, &user_id).await? {
                 // Disabling must cut access immediately, not at token expiry.
                 let revoked = users::revoke_devices(&state.db, &user_id).await?;
-                changes["disabled"] = json!(true);
-                changes["revoked_devices"] = json!(revoked);
+                changes.disabled = Some(true);
+                changes.revoked_devices = Some(revoked);
             }
         } else if users::enable_user(&state.db, &user_id).await? {
-            changes["disabled"] = json!(false);
+            changes.disabled = Some(false);
         }
     }
 
@@ -155,8 +217,8 @@ pub async fn update(
         crate::db::devices::set_password_in(&mut transaction, &user_id, &hash, &now).await?;
         let revoked = crate::db::devices::revoke_all_in(&mut transaction, &user_id, &now).await?;
         transaction.commit().await?;
-        changes["password_reset"] = json!(true);
-        changes["revoked_devices"] = json!(revoked);
+        changes.password_reset = Some(true);
+        changes.revoked_devices = Some(revoked);
     }
     let user = users::get_user(&state.db, &user_id)
         .await?
@@ -166,10 +228,13 @@ pub async fn update(
         Some(&admin.0.id),
         "user.updated",
         Some(&user_id),
-        changes.clone(),
+        serde_json::to_value(&changes).unwrap_or_default(),
     )
     .await;
-    Ok(Json(json!({"user": user, "changes": changes})))
+    Ok(Json(UserUpdated {
+        user: UserResponse::from(&user),
+        changes,
+    }))
 }
 
 pub async fn delete(

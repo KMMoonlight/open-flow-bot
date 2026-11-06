@@ -1,4 +1,6 @@
 import type { ApprovalResponse } from "./api-types/ApprovalResponse";
+import type { UserResponse } from "./api-types/UserResponse";
+import type { WebhookDeliveryResponse } from "./api-types/WebhookDeliveryResponse";
 import type { AuthResult } from "./api-types/AuthResult";
 import type { DeviceResponse } from "./api-types/DeviceResponse";
 import type { MeResponse } from "./api-types/MeResponse";
@@ -363,15 +365,8 @@ export interface ProvidersResponse {
   vault_enabled: boolean;
 }
 
-export interface AdminUser {
-  has_password: boolean;
-  id: string;
-  name: string;
-  email: string | null;
-  role: "admin" | "user" | string;
-  created_at: string;
-  disabled_at: string | null;
-}
+export type AdminUser = UserResponse;
+export type AdminUsersResponse = import("./api-types/UserList").UserList;
 
 export interface UsersResponse {
   users: AdminUser[];
@@ -453,14 +448,7 @@ export interface HookDelivery {
 
 export type Webhook = WebhookResponse;
 
-export interface WebhookDelivery {
-  id: string;
-  status: string;
-  turn_id: string | null;
-  conversation_id: string | null;
-  error: string | null;
-  created_at: string;
-}
+export type WebhookDelivery = WebhookDeliveryResponse;
 
 export interface PluginInfo {
   name: string;

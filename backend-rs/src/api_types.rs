@@ -58,6 +58,12 @@ api_types! {
     "NotificationList" => crate::routes::notifications::NotificationList,
     "UnreadCount" => crate::routes::notifications::UnreadCount,
     "ReadAllResult" => crate::routes::notifications::ReadAllResult,
+    // users
+    "UserResponse" => crate::routes::users::UserResponse,
+    "UserList" => crate::routes::users::UserList,
+    "UserCreated" => crate::routes::users::UserCreated,
+    "UserUpdated" => crate::routes::users::UserUpdated,
+    "UserChanges" => crate::routes::users::UserChanges,
     // auth
     "SetupStatus" => crate::routes::auth::SetupStatus,
     "AuthResult" => crate::routes::auth::AuthResult,
@@ -70,6 +76,12 @@ api_types! {
     "PairingCode" => crate::routes::auth::PairingCode,
     // secrets / model profiles
     "SecretResponse" => crate::services::secrets::SecretResponse,
+    "SecretWritten" => crate::services::secrets::SecretWritten,
+    "SecretList" => crate::routes::secrets::SecretList,
+    "RotateResult" => crate::routes::secrets::RotateResult,
+    "WebhookDeliveryResponse" => crate::routes::webhooks::WebhookDeliveryResponse,
+    "WebhookDeliveries" => crate::routes::webhooks::WebhookDeliveries,
+    "WebhookSecretRotated" => crate::routes::webhooks::WebhookSecretRotated,
     "ProfileResponse" => crate::services::model_profiles::ProfileResponse,
     "ProfileList" => crate::routes::model_profiles::ProfileList,
     "ProfileUpsertResult" => crate::routes::model_profiles::ProfileUpsertResult,

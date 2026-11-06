@@ -5,7 +5,6 @@ use aes_gcm::{Aes256Gcm, Nonce};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use rand::RngCore;
-use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::{FromRow, SqlitePool};
 
@@ -27,6 +26,14 @@ pub struct SecretRow {
     pub value_ciphertext: String,
     pub key_id: String,
     pub created_at: String,
+    pub updated_at: String,
+}
+
+/// 写入密钥后的回执（不回明文）。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct SecretWritten {
+    pub name: String,
+    pub key_id: String,
     pub updated_at: String,
 }
 
@@ -80,7 +87,12 @@ impl SecretStore {
         self.current_id.is_some()
     }
 
-    pub async fn put(&self, user_id: &str, name: &str, value: &str) -> Result<Value, String> {
+    pub async fn put(
+        &self,
+        user_id: &str,
+        name: &str,
+        value: &str,
+    ) -> Result<SecretWritten, String> {
         let current_id = self
             .current_id
             .as_deref()
@@ -114,7 +126,11 @@ impl SecretStore {
         .execute(&self.db)
         .await
         .map_err(|error| error.to_string())?;
-        Ok(json!({"name": name, "key_id": current_id, "updated_at": now}))
+        Ok(SecretWritten {
+            name: name.to_string(),
+            key_id: current_id.to_string(),
+            updated_at: now,
+        })
     }
 
     pub async fn get(&self, user_id: &str, name: &str) -> Result<Option<String>, String> {
@@ -149,7 +165,7 @@ impl SecretStore {
         Ok(rows.iter().map(SecretResponse::from).collect())
     }
 
-    pub async fn rotate(&self, user_id: &str) -> Result<usize, String> {
+    pub async fn rotate(&self, user_id: &str) -> Result<u64, String> {
         let current_id = self
             .current_id
             .as_deref()

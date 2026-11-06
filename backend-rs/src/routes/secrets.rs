@@ -1,7 +1,7 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::auth::Device;
 use crate::error::{ApiError, ApiResult};
@@ -27,7 +27,19 @@ fn validate_name(name: &str) -> Result<(), ApiError> {
     Ok(())
 }
 
-pub async fn list(State(state): State<AppState>, device: Device) -> ApiResult<Json<Value>> {
+/// 密钥列表。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct SecretList {
+    pub entries: Vec<crate::services::secrets::SecretResponse>,
+}
+
+/// 轮换密钥的结果。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct RotateResult {
+    pub rotated: u64,
+}
+
+pub async fn list(State(state): State<AppState>, device: Device) -> ApiResult<Json<SecretList>> {
     if !state.secrets.enabled() {
         return Err(ApiError::ServiceUnavailable(
             "secret vault is disabled; set SECRETS_KEY".into(),
@@ -38,7 +50,7 @@ pub async fn list(State(state): State<AppState>, device: Device) -> ApiResult<Js
         .list(&device.user_id)
         .await
         .map_err(ApiError::Internal)?;
-    Ok(Json(json!({"entries": entries})))
+    Ok(Json(SecretList { entries }))
 }
 
 pub async fn put(
@@ -46,7 +58,7 @@ pub async fn put(
     Path(name): Path<String>,
     device: Device,
     Json(body): Json<SecretPut>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<crate::services::secrets::SecretWritten>> {
     if !state.secrets.enabled() {
         return Err(ApiError::ServiceUnavailable(
             "secret vault is disabled; set SECRETS_KEY".into(),
@@ -69,7 +81,10 @@ pub async fn put(
     Ok(Json(value))
 }
 
-pub async fn rotate(State(state): State<AppState>, device: Device) -> ApiResult<Json<Value>> {
+pub async fn rotate(
+    State(state): State<AppState>,
+    device: Device,
+) -> ApiResult<Json<RotateResult>> {
     if !state.secrets.enabled() {
         return Err(ApiError::ServiceUnavailable(
             "secret vault is disabled; set SECRETS_KEY".into(),
@@ -88,7 +103,7 @@ pub async fn rotate(State(state): State<AppState>, device: Device) -> ApiResult<
         json!({"rotated": rotated}),
     )
     .await;
-    Ok(Json(json!({"rotated": rotated})))
+    Ok(Json(RotateResult { rotated }))
 }
 
 pub async fn delete(
