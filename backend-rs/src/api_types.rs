@@ -68,6 +68,7 @@ api_types! {
     "SubagentResultView" => crate::services::subagents::SubagentResultView,
     "SubagentCancelView" => crate::services::subagents::SubagentCancelView,
     "SubagentBatchEntry" => crate::routes::subagents::SubagentBatchEntry,
+    "SubagentBatchFailed" => crate::routes::subagents::SubagentBatchFailed,
     "SubagentBatch" => crate::routes::subagents::SubagentBatch,
     "SubagentCreateResponse" => crate::routes::subagents::SubagentCreateResponse,
     // 消息与增量同步

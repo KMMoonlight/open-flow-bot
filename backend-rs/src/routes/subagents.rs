@@ -41,20 +41,6 @@ fn map_error(error: subagents::SubagentError) -> ApiError {
     }
 }
 
-/// 批量模式下一个条目的成功形状。
-#[derive(Debug, serde::Serialize, ts_rs::TS)]
-pub struct SubagentBatchOk {
-    pub id: String,
-    pub child_conversation_id: String,
-    pub status: String,
-    pub output: String,
-    #[ts(type = "unknown")]
-    pub output_json: Option<Value>,
-    pub error: Option<String>,
-    #[ts(type = "unknown")]
-    pub worktree: Option<Value>,
-}
-
 /// 批量模式下失败的条目：只有序号和原因，没有运行记录。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct SubagentBatchFailed {
