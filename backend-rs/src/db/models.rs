@@ -166,3 +166,32 @@ pub struct FileRow {
     pub path: String,
     pub created_at: String,
 }
+
+/// `lifecycle_hooks` 表的显式列。
+pub const HOOK_COLUMNS: &str = "id, user_id, bot_id, name, kind, events, config_json, \
+enabled, created_at, updated_at";
+
+#[derive(Clone, Debug, sqlx::FromRow)]
+pub struct HookRow {
+    pub id: String,
+    pub user_id: String,
+    pub bot_id: Option<String>,
+    pub name: String,
+    pub kind: String,
+    pub events: String,
+    pub config_json: String,
+    pub enabled: i64,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, sqlx::FromRow)]
+pub struct HookDeliveryRow {
+    pub id: String,
+    pub event: String,
+    pub status: String,
+    pub response_code: Option<i64>,
+    pub error: Option<String>,
+    pub duration_ms: i64,
+    pub created_at: String,
+}

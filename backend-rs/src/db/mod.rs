@@ -22,6 +22,7 @@ pub mod conversations;
 pub mod devices;
 pub mod events;
 pub mod files;
+pub mod hooks;
 pub mod messages;
 pub mod metrics;
 pub mod models;

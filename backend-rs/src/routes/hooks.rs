@@ -4,7 +4,6 @@ use axum::Json;
 use axum::extract::{Path, State};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sqlx::FromRow;
 
 use crate::auth::Device;
 use crate::error::{ApiError, ApiResult};
@@ -12,17 +11,6 @@ use crate::services::audit;
 use crate::services::hooks;
 use crate::services::users;
 use crate::state::AppState;
-
-#[derive(FromRow)]
-struct DeliveryRow {
-    id: String,
-    event: String,
-    status: String,
-    response_code: Option<i64>,
-    error: Option<String>,
-    duration_ms: i64,
-    created_at: String,
-}
 
 #[derive(Deserialize)]
 pub struct CreateHook {
@@ -79,10 +67,7 @@ fn serialize(row: &hooks::HookRow) -> Value {
 }
 
 async fn owned(state: &AppState, user_id: &str, hook_id: &str) -> ApiResult<hooks::HookRow> {
-    sqlx::query_as("SELECT * FROM lifecycle_hooks WHERE id = ? AND user_id = ?")
-        .bind(hook_id)
-        .bind(user_id)
-        .fetch_optional(&state.db)
+    crate::db::hooks::find_for_user(&state.db, hook_id, user_id)
         .await?
         .ok_or_else(|| ApiError::NotFound("hook not found".into()))
 }
@@ -156,14 +141,9 @@ fn timeout_seconds(value: Option<u64>) -> u64 {
 }
 
 async fn check_deny_commands(state: &AppState, user_id: &str, command: &str) -> ApiResult<()> {
-    let raw: Option<(String,)> = sqlx::query_as(
-        "SELECT value FROM user_settings WHERE user_id = ? AND key = 'deny_commands'",
-    )
-    .bind(user_id)
-    .fetch_optional(&state.db)
-    .await?;
+    let raw = crate::db::settings::value(&state.db, user_id, "deny_commands").await?;
     let patterns: Vec<String> = raw
-        .and_then(|(value,)| serde_json::from_str(&value).ok())
+        .and_then(|value| serde_json::from_str(&value).ok())
         .unwrap_or_default();
     if let Some(reason) =
         crate::agent::policy::deny_list_violation("shell", &json!({"command": command}), &patterns)
@@ -177,10 +157,7 @@ async fn check_deny_commands(state: &AppState, user_id: &str, command: &str) -> 
 
 pub async fn list(State(state): State<AppState>, device: Device) -> ApiResult<Json<Value>> {
     let rows: Vec<hooks::HookRow> =
-        sqlx::query_as("SELECT * FROM lifecycle_hooks WHERE user_id = ? ORDER BY created_at ASC")
-            .bind(&device.user_id)
-            .fetch_all(&state.db)
-            .await?;
+        crate::db::hooks::list_for_user(&state.db, &device.user_id).await?;
     Ok(Json(Value::Array(rows.iter().map(serialize).collect())))
 }
 
@@ -252,20 +229,18 @@ pub async fn create(
         }
     };
     let now = crate::db::now_iso();
-    sqlx::query(
-        "INSERT INTO lifecycle_hooks(id, user_id, bot_id, name, kind, events, config_json, enabled, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    crate::db::hooks::create(
+        &state.db,
+        &id,
+        &device.user_id,
+        bot_id.as_deref(),
+        &name,
+        &kind,
+        &serde_json::to_string(&events).unwrap_or_else(|_| "[]".into()),
+        &config.to_string(),
+        enabled,
+        &now,
     )
-    .bind(&id)
-    .bind(&device.user_id)
-    .bind(&bot_id)
-    .bind(&name)
-    .bind(&kind)
-    .bind(serde_json::to_string(&events).unwrap_or_else(|_| "[]".into()))
-    .bind(config.to_string())
-    .bind(if enabled { 1 } else { 0 })
-    .bind(&now)
-    .bind(&now)
-    .execute(&state.db)
     .await?;
     if let (Some(secret), true) = (secret, kind == "webhook") {
         if !secret.is_empty() {
@@ -362,19 +337,19 @@ pub async fn update(
             }
         }
     }
-    sqlx::query(
-        "UPDATE lifecycle_hooks SET name = ?, bot_id = ?, events = ?, config_json = ?, enabled = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+    crate::db::hooks::update(
+        &state.db,
+        &hook_id,
+        &device.user_id,
+        &name,
+        bot_id.as_deref(),
+        &serde_json::to_string(&events).unwrap_or_else(|_| "[]".into()),
+        &config.to_string(),
+        enabled,
+        &crate::db::now_iso(),
     )
-    .bind(&name)
-    .bind(&bot_id)
-    .bind(serde_json::to_string(&events).unwrap_or_else(|_| "[]".into()))
-    .bind(config.to_string())
-    .bind(if enabled { 1 } else { 0 })
-    .bind(crate::db::now_iso())
-    .bind(&hook_id)
-    .bind(&device.user_id)
-    .execute(&state.db)
     .await?;
+
     let _ = audit::record(
         &state.db,
         Some(&device.id),
@@ -393,15 +368,7 @@ pub async fn delete(
     device: Device,
 ) -> ApiResult<Json<Value>> {
     let row = owned(&state, &device.user_id, &hook_id).await?;
-    sqlx::query("DELETE FROM lifecycle_hooks WHERE id = ? AND user_id = ?")
-        .bind(&hook_id)
-        .bind(&device.user_id)
-        .execute(&state.db)
-        .await?;
-    sqlx::query("DELETE FROM hook_deliveries WHERE hook_id = ?")
-        .bind(&hook_id)
-        .execute(&state.db)
-        .await?;
+    crate::db::hooks::delete(&state.db, &hook_id, &device.user_id).await?;
     if row.has_secret() {
         let _ = state
             .secrets
@@ -425,13 +392,7 @@ pub async fn deliveries(
     device: Device,
 ) -> ApiResult<Json<Value>> {
     owned(&state, &device.user_id, &hook_id).await?;
-    let rows: Vec<DeliveryRow> = sqlx::query_as(
-        "SELECT id, event, status, response_code, error, duration_ms, created_at FROM hook_deliveries WHERE hook_id = ? AND user_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 50",
-    )
-    .bind(&hook_id)
-    .bind(&device.user_id)
-    .fetch_all(&state.db)
-    .await?;
+    let rows = crate::db::hooks::deliveries(&state.db, &hook_id, &device.user_id, 50).await?;
     Ok(Json(Value::Array(
         rows.into_iter()
             .map(|row| {

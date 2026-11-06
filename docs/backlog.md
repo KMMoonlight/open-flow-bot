@@ -160,7 +160,10 @@
   控制台与 Prometheus 共用；
   批 5 完成 `approvals` 域：`routes/approvals.rs` 9 → **0** 处，新增 `db/approvals.rs`
   + `db/settings.rs`——审批表没有 `user_id`，归属跟 turn 走，连 `UPDATE` 也带
-  `turn_id IN (SELECT id FROM turns WHERE user_id = ?)`）。
+  `turn_id IN (SELECT id FROM turns WHERE user_id = ?)`；
+  批 5 完成 `hooks` 域：`routes/hooks.rs` 8 → **0** 处，新增 `db/hooks.rs`（routes 与
+  services 两边的 lifecycle_hooks/hook_deliveries SQL 都归它，`HookRow` 挪进 `db/models`
+  后由 services 重导出，方法留在服务层）。
 - 业务代码中无状态字符串字面量比较。
 - 超过 200 行的函数从 19 个降到 ≤5 个。
 - 测试数从 351 增长到 ≥420（当前 377），CI 三 job 全绿。

@@ -20,7 +20,7 @@ use hmac::{Hmac, Mac};
 use reqwest::redirect::Policy;
 use serde_json::{Value, json};
 use sha2::Sha256;
-use sqlx::{FromRow, SqlitePool};
+use sqlx::SqlitePool;
 
 use crate::agent::executor_client::ExecutorClient;
 use crate::agent::policy;
@@ -73,19 +73,7 @@ const MAX_DELIVERY_REQUEST_CHARS: usize = 20_000;
 const WEBHOOK_TIMEOUT_SECONDS: u64 = 10;
 const MAX_HOOKS_PER_USER: usize = 50;
 
-#[derive(Clone, Debug, FromRow)]
-pub struct HookRow {
-    pub id: String,
-    pub user_id: String,
-    pub bot_id: Option<String>,
-    pub name: String,
-    pub kind: String,
-    pub events: String,
-    pub config_json: String,
-    pub enabled: i64,
-    pub created_at: String,
-    pub updated_at: String,
-}
+pub use crate::db::models::HookRow;
 
 impl HookRow {
     pub fn event_patterns(&self) -> Vec<String> {
