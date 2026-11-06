@@ -273,7 +273,7 @@ pub async fn cancel(
     State(state): State<AppState>,
     Path(job_id): Path<String>,
     device: Device,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<jobs::JobResponse>> {
     if jobs::get_job(&state.db, &job_id)
         .await
         .map_err(map_error)?

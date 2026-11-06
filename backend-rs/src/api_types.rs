@@ -64,6 +64,9 @@ api_types! {
     "UserCreated" => crate::routes::users::UserCreated,
     "UserUpdated" => crate::routes::users::UserUpdated,
     "UserChanges" => crate::routes::users::UserChanges,
+    // 其余零散
+    "BrowserCredentialDeleted" => crate::routes::browser_credentials::BrowserCredentialDeleted,
+    "WebhookTriggered" => crate::routes::webhooks::WebhookTriggered,
     // search
     "SearchHit" => crate::routes::search::SearchHit,
     "SearchResults" => crate::routes::search::SearchResults,

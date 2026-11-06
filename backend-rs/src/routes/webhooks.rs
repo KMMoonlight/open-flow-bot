@@ -17,6 +17,26 @@ use crate::state::AppState;
 
 pub use crate::db::models::WebhookRow;
 
+/// 触发 webhook 的受理回执。
+///
+/// 两条路径共用这个形状：任务型（`job_id` + `run`）与会话型（`turn_id`）。没走到的
+/// 字段直接不出现（`skip_serializing_if`），所以前端应该按"有没有这个键"判断走了哪条路。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct WebhookTriggered {
+    /// 目前恒为 `accepted`；拒绝走 4xx，不进这个形状。
+    pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub job_id: Option<String>,
+    /// 调度器的原始运行记录，形状由 `scheduler::run_job` 决定。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(type = "unknown")]
+    pub run: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conversation_id: Option<String>,
+}
+
 /// 一次投递记录。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct WebhookDeliveryResponse {
@@ -351,7 +371,7 @@ pub async fn trigger(
     Path(secret): Path<String>,
     headers: HeaderMap,
     body: Bytes,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<WebhookTriggered>> {
     let row: Option<WebhookRow> = crate::db::webhooks::find_by_secret(&state.db, &secret).await?;
     let Some(row) = row else {
         return Err(ApiError::NotFound("webhook not found".into()));
@@ -459,13 +479,13 @@ pub async fn trigger(
             None,
         )
         .await;
-        return Ok(Json(json!({
-            "status": "accepted",
-            "job_id": job_id,
-            "run": run,
-            "turn_id": turn_id,
-            "conversation_id": conversation_id,
-        })));
+        return Ok(Json(WebhookTriggered {
+            status: "accepted".into(),
+            job_id: Some(job_id.to_string()),
+            run: Some(run),
+            turn_id,
+            conversation_id,
+        }));
     }
 
     let text = payload
@@ -580,11 +600,13 @@ pub async fn trigger(
     } else {
         state.runtime.start_turn(turn_id.clone());
     }
-    Ok(Json(json!({
-        "status": "accepted",
-        "turn_id": turn_id,
-        "conversation_id": conversation_id,
-    })))
+    Ok(Json(WebhookTriggered {
+        status: "accepted".into(),
+        job_id: None,
+        run: None,
+        turn_id: Some(turn_id),
+        conversation_id: Some(conversation_id),
+    }))
 }
 
 fn verify_signature(

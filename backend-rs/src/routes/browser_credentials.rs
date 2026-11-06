@@ -1,7 +1,7 @@
 use axum::Json;
 use axum::extract::{Query, State};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::auth::Device;
 use crate::error::{ApiError, ApiResult};
@@ -37,6 +37,12 @@ fn vault(state: &AppState) -> Result<(), ApiError> {
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct BrowserCredentialList {
     pub credentials: Vec<browser_credentials::BrowserCredentialView>,
+}
+
+/// 删除回执（删不到会直接 404，所以成功时恒为 true）。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct BrowserCredentialDeleted {
+    pub deleted: bool,
 }
 
 pub async fn list(
@@ -86,7 +92,7 @@ pub async fn delete(
     State(state): State<AppState>,
     Query(query): Query<SiteQuery>,
     device: Device,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<BrowserCredentialDeleted>> {
     vault(&state)?;
     let deleted = browser_credentials::delete(&state.secrets, &device.user_id, &query.site)
         .await
@@ -102,5 +108,5 @@ pub async fn delete(
         json!({"site": query.site}),
     )
     .await;
-    Ok(Json(serde_json::json!({"deleted": deleted})))
+    Ok(Json(BrowserCredentialDeleted { deleted }))
 }

@@ -534,7 +534,10 @@ impl Scheduler {
         Ok(runs)
     }
 
-    pub async fn cancel_job(&self, job_id: &str) -> anyhow::Result<Option<serde_json::Value>> {
+    pub async fn cancel_job(
+        &self,
+        job_id: &str,
+    ) -> anyhow::Result<Option<crate::services::jobs::JobResponse>> {
         let Some(_job) = jobs::get_job(&self.db, job_id).await? else {
             return Ok(None);
         };
@@ -576,7 +579,7 @@ impl Scheduler {
         .execute(&self.db)
         .await?;
         let fresh = jobs::get_job(&self.db, job_id).await?;
-        Ok(fresh.as_ref().map(jobs::serialize_job))
+        Ok(fresh.as_ref().map(jobs::JobResponse::from))
     }
 
     pub async fn run_job(
