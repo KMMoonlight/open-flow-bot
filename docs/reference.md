@@ -409,6 +409,128 @@ curl -sS https://agent.example.com/v1/chat/completions \
 - 请求正文中的 `@` 引用同样会展开。该入口的 turn 记为无人值守（`openai_api`），需要人工审批的危险操作按 fail-closed 拒绝，不会无限等待。
 - 错误统一为 OpenAI 错误信封：`{"error":{"message":"...","type":"...","code":"..."}}`。
 
+## 配置键与覆盖层
+
+配置有四层，从低到高：**环境变量 → 控制台覆盖（`config_overrides`）→ bot 的
+`settings_json` → 逐轮覆盖**。`config_center` 负责中间两层，`turn/plan.rs` 负责
+最后两层（模型、上下文、审批相关的键）。
+
+- `apply_one`（env/控制台 → `Config`）与 `field_value`（`Config` → 控制台展示）是
+  写/读一对，**104 个键在这两处各有一个分支**。Rust 没有字段反射，这是唯一直白的
+  写法；把 104 个键收进数据表的收益评估过，见 `apply_one` 的注释。
+- 只有 **78 个键**出现在控制台（`SECTIONS`）；其余是环境变量专属（部署时定，不热改）。
+- `refresh_derived` 只处理 4 组派生（responses API 继承 openai 的 key / base_url /
+  model，以及 key pool 取第一个当单 key）。
+- 行为护栏：`tests/config_specs.rs` 对 104 个键 × 3 个探针值做"应用 → 读回"快照，
+  改动 `apply_one` / `field_value` 时先看它。
+
+| 键 | env | 控制台 | 派生 |
+| --- | --- | --- | --- |
+| `ALLOW_PRIVATE_URLS` | env | 控制台 | — |
+| `ANTHROPIC_API_KEY` | env | 控制台 | — |
+| `ANTHROPIC_API_KEYS` | env | 控制台 | — |
+| `ANTHROPIC_BASE_URL` | env | 控制台 | — |
+| `ANTHROPIC_CACHE_TTL` | env | — | — |
+| `ANTHROPIC_MAX_TOKENS` | env | — | — |
+| `ANTHROPIC_MODEL` | env | 控制台 | — |
+| `ANTHROPIC_THINKING_BUDGET_TOKENS` | env | — | — |
+| `API_RATE_LIMIT` | env | — | — |
+| `API_RATE_WINDOW_SECONDS` | env | — | — |
+| `APPROVE_ALL_SHELL` | env | 控制台 | — |
+| `AWS_ACCESS_KEY_ID` | env | 控制台 | — |
+| `AWS_REGION` | env | 控制台 | — |
+| `AWS_SECRET_ACCESS_KEY` | env | 控制台 | — |
+| `AWS_SESSION_TOKEN` | env | 控制台 | — |
+| `AZURE_OPENAI_API_KEY` | env | 控制台 | — |
+| `AZURE_OPENAI_API_KEYS` | env | 控制台 | — |
+| `AZURE_OPENAI_API_VERSION` | env | 控制台 | — |
+| `AZURE_OPENAI_BASE_URL` | env | 控制台 | — |
+| `AZURE_OPENAI_MODEL` | env | 控制台 | — |
+| `BACKUP_DIR` | env | 控制台 | — |
+| `BACKUP_ENABLED` | env | 控制台 | — |
+| `BACKUP_ENCRYPTION_KEY` | env | 控制台 | — |
+| `BACKUP_INTERVAL_HOURS` | env | — | — |
+| `BACKUP_KEEP` | env | 控制台 | — |
+| `BEDROCK_MODEL` | env | 控制台 | — |
+| `BROWSER_ENABLED` | env | 控制台 | — |
+| `COMPRESSION_FALLBACK_MODEL` | env | 控制台 | — |
+| `COMPRESSION_FALLBACK_PROVIDER` | env | 控制台 | — |
+| `COMPRESSION_MODEL` | env | 控制台 | — |
+| `COMPRESSION_PROVIDER` | env | 控制台 | — |
+| `EMBEDDING_MODEL` | env | 控制台 | — |
+| `EVENT_RETENTION_DAYS` | env | — | — |
+| `EXECUTE_CODE_BRIDGE_HOST` | env | 控制台 | — |
+| `EXECUTOR_URL` | env | 控制台 | — |
+| `FAL_BASE_URL` | env | 控制台 | — |
+| `FAL_IMAGE_MODEL` | env | 控制台 | — |
+| `FAL_KEY` | env | 控制台 | — |
+| `GEMINI_API_KEY` | env | 控制台 | — |
+| `GEMINI_API_KEYS` | env | 控制台 | — |
+| `GEMINI_BASE_URL` | env | 控制台 | — |
+| `GEMINI_MODEL` | env | 控制台 | — |
+| `IMAGE_PROVIDER` | env | 控制台 | — |
+| `JOB_RUN_RETENTION_DAYS` | env | — | — |
+| `MAX_CONCURRENT_JOBS` | env | — | — |
+| `MAX_CONCURRENT_TURNS_PER_USER` | env | — | — |
+| `MAX_SUBAGENT_DEPTH` | env | 控制台 | — |
+| `MAX_SUBAGENT_RUNS_PER_TURN` | env | — | — |
+| `MEMORY_PROVIDER` | env | 控制台 | — |
+| `MEMORY_PROVIDER_KEY` | env | 控制台 | — |
+| `MEMORY_PROVIDER_TIMEOUT_SECONDS` | env | — | — |
+| `MEMORY_PROVIDER_URL` | env | 控制台 | — |
+| `MEMORY_SNAPSHOT_SECONDS` | env | — | — |
+| `MESSAGE_EMBEDDINGS_ENABLED` | env | 控制台 | — |
+| `MODEL_FALLBACK` | env | 控制台 | — |
+| `NOTIFICATION_RETENTION_DAYS` | env | — | — |
+| `OPENAI_API_KEY` | env | 控制台 | — |
+| `OPENAI_API_KEYS` | env | 控制台 | — |
+| `OPENAI_BASE_URL` | env | 控制台 | — |
+| `OPENAI_IMAGE_MODEL` | env | 控制台 | — |
+| `OPENAI_MODEL` | env | 控制台 | — |
+| `OPENAI_RESPONSES_API_KEY` | env | 控制台 | 派生 |
+| `OPENAI_RESPONSES_API_KEYS` | env | 控制台 | 派生 |
+| `OPENAI_RESPONSES_BASE_URL` | env | 控制台 | 派生 |
+| `OPENAI_RESPONSES_MODEL` | env | 控制台 | 派生 |
+| `OPENAI_STREAM_USAGE` | env | 控制台 | — |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | env | 控制台 | — |
+| `PAIR_RATE_LIMIT` | env | — | — |
+| `PAIR_RATE_WINDOW_SECONDS` | env | — | — |
+| `PROVIDER_RETRIES` | env | 控制台 | — |
+| `PROVIDER_ROUTING_DATA_COLLECTION` | env | — | — |
+| `PROVIDER_ROUTING_IGNORE` | env | 控制台 | — |
+| `PROVIDER_ROUTING_MODELS` | env | 控制台 | — |
+| `PROVIDER_ROUTING_ONLY` | env | 控制台 | — |
+| `PROVIDER_ROUTING_ORDER` | env | 控制台 | — |
+| `PROVIDER_ROUTING_REQUIRE_PARAMETERS` | env | — | — |
+| `PROVIDER_ROUTING_SORT` | env | 控制台 | — |
+| `PUBLIC_BASE_URL` | env | 控制台 | — |
+| `PUSH_WEBHOOK_URL` | env | 控制台 | — |
+| `RATE_LIMIT_ENABLED` | env | 控制台 | — |
+| `SCHEDULER_ENABLED` | env | 控制台 | — |
+| `SCHEDULER_INTERVAL_SECONDS` | env | — | — |
+| `SEARXNG_URL` | env | 控制台 | — |
+| `SKILL_SNAPSHOT_SECONDS` | env | — | — |
+| `SNAPSHOT_RETENTION_DAYS` | env | — | — |
+| `SUBAGENT_RUN_RETENTION_DAYS` | env | — | — |
+| `SUBAGENT_WORKTREE_CLEANUP_DAYS` | env | — | — |
+| `SUBAGENT_WORKTREE_ISOLATION` | env | — | — |
+| `TOOL_SEARCH_ENABLED` | env | 控制台 | — |
+| `TURN_INLINE` | env | 控制台 | — |
+| `USER_STORAGE_QUOTA_BYTES` | env | — | — |
+| `VIDEO_GENERATION_API_KEY` | env | 控制台 | — |
+| `VIDEO_GENERATION_MODEL` | env | 控制台 | — |
+| `VIDEO_GENERATION_URL` | env | 控制台 | — |
+| `VIDEO_PROVIDER` | env | 控制台 | — |
+| `VISION_FALLBACK_MODEL` | env | 控制台 | — |
+| `VISION_FALLBACK_PROVIDER` | env | 控制台 | — |
+| `VISION_MODEL` | env | 控制台 | — |
+| `VISION_PROVIDER` | env | 控制台 | — |
+| `WEBHOOK_DELIVERY_RETENTION_DAYS` | env | — | — |
+| `WEB_BLOCKLIST` | env | 控制台 | — |
+| `XAI_API_KEY` | env | 控制台 | — |
+| `XAI_BASE_URL` | env | 控制台 | — |
+| `XAI_VIDEO_MODEL` | env | 控制台 | — |
+
 ## 审批
 
 审批模块有一个总开关 `approval_enabled`，默认开启。关闭后所有工具调用直接执行，不再产生审批请求：

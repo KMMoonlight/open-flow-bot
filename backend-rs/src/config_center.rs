@@ -765,6 +765,19 @@ pub fn apply_overrides(config: &mut Config, overrides: &HashMap<String, String>)
     refresh_derived(config, overrides);
 }
 
+/// 把一条 `KEY=value` 写进 `Config`。
+///
+/// 与 `field_value` 是**写/读一对**：每个键在这两处各有一个分支。看起来像重复，
+/// 但没有更好的写法——Rust 没有字段反射，要"按键名写字段/读字段"只能逐键列出。
+///
+/// 评估过把 104 个键收进一张 `(key, apply_fn, read_fn)` 数据表：实测只有 45 个臂
+/// 是"非空才写 / 布尔 / 列表"这类规整形态，其余 59 个各带判断（空串回退、枚举映射、
+/// JSON 解析、多字段联动）。收表之后这 59 个仍要写成闭包，新增键仍要同时提供
+/// apply 与 read 两份实现——只是从两个 `match` 挪进一个表，可读性没变好，还多了一层
+/// 间接。所以这里保留直白的分支写法，用 `tests/config_specs.rs` 的快照守住行为
+/// （104 个键 × 3 个探针值，应用后读回比对）。
+///
+/// 键名即环境变量名；未知键静默忽略（历史行为，`apply_overrides` 依赖它）。
 fn apply_one(config: &mut Config, key: &str, value: &str) {
     match key {
         "OPENAI_API_KEY" => config.openai_api_key = nonempty(value),
@@ -1098,6 +1111,10 @@ pub enum FieldValue {
     Secret(bool),
 }
 
+/// 读回一个键的当前值（控制台展示用）。
+///
+/// 与私有的 `apply_one` 成对：Secret 类键只返回"是否已设置"，不落明文。
+/// 未登记的键返回空文本（历史行为）。
 pub fn field_value(config: &Config, key: &str) -> FieldValue {
     let text = |value: String| FieldValue::Text(value);
     match key {

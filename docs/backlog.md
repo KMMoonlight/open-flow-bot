@@ -65,8 +65,12 @@
 ### 6. 配置优先级收敛
 
 - **问题**：四层叠加（env → `config_overrides` → bot `settings_json` → turn override），`config_center.rs` 1,598 行、`apply_one` 285 行、`refresh_derived` 手工判断哪个键被覆盖、109 个环境变量。新增一个配置键要改三处代码。
-- **动作**：用 `FieldSpec` 承载"解析 + 应用 + 热更新"三件套，把 `apply_one` 的分支数据化；在 `docs/reference.md` 补一张"键 × 可被哪层覆盖"的矩阵。
-- **完成标准**：新增配置键 = 加一行 `FieldSpec`。
+- **动作**：~~用 `FieldSpec` 承载"解析 + 应用 + 热更新"三件套，把 `apply_one` 的分支数据化~~；在 `docs/reference.md` 补一张"键 × 可被哪层覆盖"的矩阵。
+- **完成标准**：~~新增配置键 = 加一行 `FieldSpec`~~ → 改为"矩阵文档 + 行为护栏"。
+- **结项情况（批 3 PR 3.3）**：数据表**评估后不做**——实测 104 个臂里只有 45 个是
+  "非空/布尔/列表"这类规整形态，59 个各带判断；而每个键在 `field_value` 里还有一份
+  读取实现，收表只是把两份 `match` 挪进一张表。已交付：`docs/reference.md` 的
+  「配置键与覆盖层」矩阵 + `tests/config_specs.rs`（104 键 × 3 探针快照）。
 
 ### 7. 解掉 `OnceCell` 循环依赖
 
