@@ -166,6 +166,11 @@ pub static FIELDS: &[FieldSpec] = &[ /* 109 条 */ ];
   `auxiliary_route_list` 进 `agent::model_route`。这样 `grep -rn "agent::runtime"
   src/agent/tools/` **只剩注释**——完成了方案里的验收口径，而不是只做到"大部分"。
 
+复核（无阻断、无应修）后按建议补的三处说明：`SubagentCall` 一个结构体服务两条路径
+（批量不读 `goal`、单次不读 `tasks`），字段上写清各自归属；`ToolRegistry::host()`
+为何只对 crate 内开放读取；两个 trait 的错误类型不一致（`anyhow` vs
+`SubagentError`）以及那是将来统一错误约定的第一个改点。
+
 如实说明：**"先建 registry 后建 runtime"的顺序依赖仍在**（`OnceCell` 还在）。3.1 做到的是
 依赖从具体类型变成接口、失败可见。彻底去环需要把能力改成每次调用注入，要动 60 多个
 工具入口，这条仍按方案写在「明确不做」里。

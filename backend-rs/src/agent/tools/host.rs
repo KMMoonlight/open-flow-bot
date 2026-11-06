@@ -25,9 +25,16 @@ use crate::services::subagents::{SubagentError, SubagentResult, SubagentTask};
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// 一次子代理调用需要的全部上下文（拥有所有权，省掉与 trait 对象的生命周期纠缠）。
+///
+/// 同一个结构体服务两条路径：批量（`tasks` 非空）与单次（`goal` 非空）。
+/// **批量路径不读 `goal`**，调用方传空串即可；反过来单次路径不读 `tasks`。
+/// 没有拆成两个结构体是因为两条路径的其余六个字段完全相同，拆开要在工具侧
+/// 写两遍构造逻辑，得不偿失——但新增字段时务必想清楚它属于哪条路径。
 #[derive(Clone)]
 pub struct SubagentCall {
+    /// 单次路径的目标。批量路径忽略。
     pub goal: String,
+    /// 批量路径的任务列表。单次路径为空。
     pub tasks: Vec<SubagentTask>,
     pub output_schema: Option<Value>,
     /// 后台跑：立刻返回 run id，不阻塞当前轮。
@@ -62,6 +69,10 @@ pub trait ToolHost: Send + Sync {
 ///
 /// 与 `ToolHost` 分开：调度器是独立对象（`Scheduler`），生命周期和 runtime 不绑定，
 /// 而且部分部署（只跑 API 不跑调度）可能永远不 attach。
+///
+/// 错误类型与 `ToolHost` 不一致（这里转发 `anyhow`，`ToolHost` 转发
+/// `subagents::SubagentError`）：两者各自转发下层既有签名，没有做统一包装。
+/// 将来若要给"工具侧能力接口"定统一错误约定，这里是第一个要改的地方。
 pub trait SchedulerHandle: Send + Sync {
     fn run_job_now<'a>(
         &'a self,

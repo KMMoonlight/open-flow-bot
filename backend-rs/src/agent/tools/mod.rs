@@ -149,6 +149,9 @@ impl ToolRegistry {
     }
 
     /// 当前绑定的宿主，未绑定时返回 `None`（只有单测与构造期会走到）。
+    ///
+    /// 读取刻意只对本 crate 开放：`attach_host` 是 `pub` 供 `state.rs` 注入，
+    /// 但外部不该拿到宿主引用自己调用子代理——那会绕过 turn 的生命周期管理。
     pub(crate) fn host(&self) -> Option<Arc<dyn ToolHost>> {
         self.host.get().cloned()
     }
