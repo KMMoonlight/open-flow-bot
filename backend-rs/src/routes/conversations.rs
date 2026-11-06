@@ -149,7 +149,50 @@ fn default_limit() -> i64 {
     100
 }
 
-pub fn serialize_message(row: &MessageRow) -> Value {
+/// 消息附件（指向一个已上传文件）。
+#[derive(Debug, Clone, serde::Serialize, ts_rs::TS)]
+pub struct MessageAttachment {
+    pub id: String,
+    pub name: String,
+    pub mime: String,
+    pub size: i64,
+    pub sha256: String,
+}
+
+/// 一条消息的对外形状。
+#[derive(Debug, Clone, serde::Serialize, ts_rs::TS)]
+pub struct MessageResponse {
+    pub seq: i64,
+    pub id: String,
+    pub conversation_id: String,
+    pub turn_id: Option<String>,
+    pub role: String,
+    pub content: String,
+    /// 流式生成中的草稿文本；`is_draft` 为 false 时无意义。
+    pub draft_content: Option<String>,
+    pub is_draft: bool,
+    /// 工具调用载荷，形状由具体工具决定。
+    #[ts(type = "unknown")]
+    pub tool_calls: Option<Value>,
+    pub tool_call_id: Option<String>,
+    /// 推理内容（部分模型才有）。
+    #[ts(type = "unknown")]
+    pub reasoning: Option<Value>,
+    pub created_at: String,
+    /// 由调用方按 `seq` 关联填入；`serialize_message` 里恒为空数组。
+    pub attachments: Vec<MessageAttachment>,
+}
+
+/// 一页消息。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct MessagesPage {
+    pub messages: Vec<MessageResponse>,
+    pub first_seq: i64,
+    pub last_seq: i64,
+    pub has_more: bool,
+}
+
+pub fn serialize_message(row: &MessageRow) -> MessageResponse {
     let tool_calls = row
         .tool_calls_json
         .as_deref()
@@ -158,20 +201,21 @@ pub fn serialize_message(row: &MessageRow) -> Value {
         .reasoning_json
         .as_deref()
         .and_then(|raw| serde_json::from_str::<Value>(raw).ok());
-    json!({
-        "seq": row.seq,
-        "id": row.id,
-        "conversation_id": row.conversation_id,
-        "turn_id": row.turn_id,
-        "role": row.role,
-        "content": row.content,
-        "draft_content": row.draft_content,
-        "is_draft": row.draft_content.is_some(),
-        "tool_calls": tool_calls,
-        "tool_call_id": row.tool_call_id,
-        "reasoning": reasoning,
-        "created_at": row.created_at,
-    })
+    MessageResponse {
+        seq: row.seq,
+        id: row.id.clone(),
+        conversation_id: row.conversation_id.clone(),
+        turn_id: row.turn_id.clone(),
+        role: row.role.clone(),
+        content: row.content.clone(),
+        draft_content: row.draft_content.clone(),
+        is_draft: row.draft_content.is_some(),
+        tool_calls,
+        tool_call_id: row.tool_call_id.clone(),
+        reasoning,
+        created_at: row.created_at.clone(),
+        attachments: Vec::new(),
+    }
 }
 
 pub async fn list(
@@ -276,7 +320,7 @@ pub async fn messages(
     Path(conversation_id): Path<String>,
     Query(query): Query<MessagesQuery>,
     device: Device,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<MessagesPage>> {
     if !crate::db::conversations::exists(&state.db, &conversation_id, &device.user_id).await? {
         return Err(ApiError::NotFound("conversation not found".into()));
     }
@@ -302,24 +346,20 @@ pub async fn messages(
         &rows.iter().map(|row| row.seq).collect::<Vec<_>>(),
     )
     .await?;
-    let messages: Vec<Value> = rows
+    let messages: Vec<MessageResponse> = rows
         .iter()
         .map(|row| {
             let mut value = serialize_message(row);
-            value["attachments"] = attachments
-                .get(&row.seq)
-                .cloned()
-                .map(Value::Array)
-                .unwrap_or_else(|| Value::Array(vec![]));
+            value.attachments = attachments.get(&row.seq).cloned().unwrap_or_default();
             value
         })
         .collect();
-    Ok(Json(json!({
-        "messages": messages,
-        "first_seq": first_seq,
-        "last_seq": last_seq,
-        "has_more": has_more > 0,
-    })))
+    Ok(Json(MessagesPage {
+        messages,
+        first_seq,
+        last_seq,
+        has_more: has_more > 0,
+    }))
 }
 
 pub async fn export(
@@ -352,15 +392,11 @@ pub async fn export(
     .await?;
     let exported_at = now_iso();
     let (content_type, body, extension) = if format == "json" {
-        let messages: Vec<Value> = rows
+        let messages: Vec<MessageResponse> = rows
             .iter()
             .map(|row| {
                 let mut value = serialize_message(row);
-                value["attachments"] = attachments
-                    .get(&row.seq)
-                    .cloned()
-                    .map(Value::Array)
-                    .unwrap_or_else(|| Value::Array(vec![]));
+                value.attachments = attachments.get(&row.seq).cloned().unwrap_or_default();
                 value
             })
             .collect();
@@ -399,9 +435,7 @@ pub async fn export(
                 if !items.is_empty() {
                     text.push_str("### attachments\n\n");
                     for item in items {
-                        let id = item.get("id").and_then(Value::as_str).unwrap_or("?");
-                        let name = item.get("name").and_then(Value::as_str).unwrap_or("file");
-                        text.push_str(&format!("- {} (`{}`)\n", name, id));
+                        text.push_str(&format!("- {} (`{}`)\n", item.name, item.id));
                     }
                     text.push('\n');
                 }
@@ -744,16 +778,19 @@ pub async fn conversation_exists(
 pub async fn attachments_for(
     db: &SqlitePool,
     seqs: &[i64],
-) -> Result<HashMap<i64, Vec<Value>>, sqlx::Error> {
-    let mut result: HashMap<i64, Vec<Value>> = HashMap::new();
+) -> Result<HashMap<i64, Vec<MessageAttachment>>, sqlx::Error> {
+    let mut result: HashMap<i64, Vec<MessageAttachment>> = HashMap::new();
     for row in crate::db::messages::attachments_for(db, seqs).await? {
-        result.entry(row.message_seq).or_default().push(json!({
-            "id": row.file_id,
-            "name": row.name,
-            "mime": row.mime,
-            "size": row.size,
-            "sha256": row.sha256,
-        }));
+        result
+            .entry(row.message_seq)
+            .or_default()
+            .push(MessageAttachment {
+                id: row.file_id,
+                name: row.name,
+                mime: row.mime,
+                size: row.size,
+                sha256: row.sha256,
+            });
     }
     Ok(result)
 }

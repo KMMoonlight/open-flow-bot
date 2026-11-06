@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use axum::Json;
 use axum::extract::{Query, State};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::auth::Device;
 use crate::db::events;
@@ -14,7 +14,7 @@ use crate::services::settings::{raw_user_settings, serialize as serialize_settin
 use crate::state::AppState;
 
 use super::approvals::{expire_pending, serialize_approval};
-use super::conversations::{attachments_for, serialize_message};
+use super::conversations::{MessageResponse, attachments_for, serialize_message};
 
 #[derive(Deserialize)]
 pub struct SyncQuery {
@@ -28,11 +28,54 @@ fn default_limit() -> i64 {
     500
 }
 
+/// 增量同步里的会话（只含客户端需要的字段）。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct SyncConversation {
+    pub id: String,
+    pub bot_id: String,
+    pub title: String,
+    pub created_at: String,
+    pub updated_at: String,
+    pub archived_at: Option<String>,
+}
+
+/// 增量同步里的轮次（`usage` 与 turn 详情一致）。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct SyncTurn {
+    pub id: String,
+    pub conversation_id: String,
+    pub status: String,
+    pub origin: String,
+    pub error: Option<String>,
+    pub created_at: String,
+    pub started_at: Option<String>,
+    pub finished_at: Option<String>,
+    pub usage: crate::routes::turns::TurnUsage,
+}
+
+/// 一次增量同步的全部内容。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct SyncPayload {
+    pub server_version: String,
+    pub server_time: String,
+    pub last_seq: i64,
+    pub has_more: bool,
+    pub conversations: Vec<SyncConversation>,
+    pub messages: Vec<MessageResponse>,
+    pub turns: Vec<SyncTurn>,
+    pub approvals: Vec<crate::routes::approvals::ApprovalResponse>,
+    pub notifications: Vec<crate::services::notifications::NotificationResponse>,
+    pub unread_notifications: i64,
+    /// 用户设置（形状见 `UserSettingsView`）。
+    #[ts(type = "import('./UserSettingsView').UserSettingsView")]
+    pub settings: Value,
+}
+
 pub async fn sync(
     State(state): State<AppState>,
     Query(query): Query<SyncQuery>,
     device: Device,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<SyncPayload>> {
     expire_pending(&state).await?;
     let limit = query.limit.clamp(1, 1000);
     let events = events::cursors(&state.db, &device.user_id, query.since_seq, limit).await?;
@@ -65,32 +108,26 @@ pub async fn sync(
         &message_rows.iter().map(|row| row.seq).collect::<Vec<_>>(),
     )
     .await?;
-    let messages: Vec<Value> = message_rows
+    let messages: Vec<MessageResponse> = message_rows
         .iter()
         .map(|row| {
             let mut value = serialize_message(row);
-            value["attachments"] = attachment_map
-                .get(&row.seq)
-                .cloned()
-                .map(Value::Array)
-                .unwrap_or_else(|| Value::Array(vec![]));
+            value.attachments = attachment_map.get(&row.seq).cloned().unwrap_or_default();
             value
         })
         .collect();
 
-    let conversations: Vec<Value> = if query.since_seq == 0 {
+    let conversations: Vec<SyncConversation> = if query.since_seq == 0 {
         let rows =
             crate::db::conversations::recent_unarchived(&state.db, &device.user_id, 100).await?;
         rows.into_iter()
-            .map(|row| {
-                json!({
-                    "id": row.id,
-                    "bot_id": row.bot_id,
-                    "title": row.title,
-                    "created_at": row.created_at,
-                    "updated_at": row.updated_at,
-                    "archived_at": row.archived_at,
-                })
+            .map(|row| SyncConversation {
+                id: row.id,
+                bot_id: row.bot_id,
+                title: row.title,
+                created_at: row.created_at,
+                updated_at: row.updated_at,
+                archived_at: row.archived_at,
             })
             .collect()
     } else {
@@ -99,38 +136,38 @@ pub async fn sync(
             crate::db::conversations::by_ids(&state.db, &conversation_ids, &device.user_id).await?
         {
             {
-                result.push(json!({
-                    "id": row.id,
-                    "bot_id": row.bot_id,
-                    "title": row.title,
-                    "created_at": row.created_at,
-                    "updated_at": row.updated_at,
-                    "archived_at": row.archived_at,
-                }));
+                result.push(SyncConversation {
+                    id: row.id,
+                    bot_id: row.bot_id,
+                    title: row.title,
+                    created_at: row.created_at,
+                    updated_at: row.updated_at,
+                    archived_at: row.archived_at,
+                });
             }
         }
         result
     };
 
-    let mut turns = vec![];
+    let mut turns: Vec<SyncTurn> = vec![];
     for chunk in turn_ids.chunks(400) {
         for row in crate::db::turns::get_many(&state.db, chunk).await? {
-            turns.push(json!({
-                "id": row.id,
-                "conversation_id": row.conversation_id,
-                "status": row.status,
-                "origin": row.origin,
-                "error": row.error,
-                "created_at": row.created_at,
-                "started_at": row.started_at,
-                "finished_at": row.finished_at,
-                "usage": {
-                    "input_tokens": row.input_tokens,
-                    "output_tokens": row.output_tokens,
-                    "total_tokens": row.total_tokens,
-                    "cost_usd": row.cost_usd,
+            turns.push(SyncTurn {
+                id: row.id,
+                conversation_id: row.conversation_id,
+                status: row.status.as_str().to_string(),
+                origin: row.origin,
+                error: row.error,
+                created_at: row.created_at,
+                started_at: row.started_at,
+                finished_at: row.finished_at,
+                usage: crate::routes::turns::TurnUsage {
+                    input_tokens: row.input_tokens,
+                    output_tokens: row.output_tokens,
+                    total_tokens: row.total_tokens,
+                    cost_usd: row.cost_usd,
                 },
-            }));
+            });
         }
     }
 
@@ -141,17 +178,20 @@ pub async fn sync(
     let settings = raw_user_settings(&state.db, &device.user_id).await?;
     let max_seq = events::max_seq(&state.db, &device.user_id).await?;
 
-    Ok(Json(json!({
-        "server_version": state.version,
-        "server_time": now_iso(),
-        "last_seq": max_seq,
-        "has_more": events.len() >= limit as usize,
-        "conversations": conversations,
-        "messages": messages,
-        "turns": turns,
-        "approvals": approvals.iter().map(serialize_approval).collect::<Vec<_>>(),
-        "notifications": notification_entries.iter().map(notifications::serialize).collect::<Vec<_>>(),
-        "unread_notifications": unread_notifications,
-        "settings": serialize_settings(&settings),
-    })))
+    Ok(Json(SyncPayload {
+        server_version: state.version.to_string(),
+        server_time: now_iso(),
+        last_seq: max_seq,
+        has_more: events.len() >= limit as usize,
+        conversations,
+        messages,
+        turns,
+        approvals: approvals.iter().map(serialize_approval).collect(),
+        notifications: notification_entries
+            .iter()
+            .map(notifications::serialize)
+            .collect(),
+        unread_notifications,
+        settings: serialize_settings(&settings),
+    }))
 }

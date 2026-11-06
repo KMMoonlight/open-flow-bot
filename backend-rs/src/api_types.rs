@@ -64,6 +64,13 @@ api_types! {
     "UserCreated" => crate::routes::users::UserCreated,
     "UserUpdated" => crate::routes::users::UserUpdated,
     "UserChanges" => crate::routes::users::UserChanges,
+    // 消息与增量同步
+    "MessageAttachment" => crate::routes::conversations::MessageAttachment,
+    "MessageResponse" => crate::routes::conversations::MessageResponse,
+    "MessagesPage" => crate::routes::conversations::MessagesPage,
+    "SyncConversation" => crate::routes::sync::SyncConversation,
+    "SyncTurn" => crate::routes::sync::SyncTurn,
+    "SyncPayload" => crate::routes::sync::SyncPayload,
     // 其余零散
     "BrowserCredentialDeleted" => crate::routes::browser_credentials::BrowserCredentialDeleted,
     "WebhookTriggered" => crate::routes::webhooks::WebhookTriggered,
