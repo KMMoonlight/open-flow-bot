@@ -9,7 +9,7 @@
 
 use sqlx::{SqliteConnection, SqlitePool};
 
-use super::models::ConversationRow;
+use super::models::{ConversationListRow, ConversationRow};
 use crate::db::now_iso;
 
 /// `SELECT *` 的显式替代，顺序与 [`ConversationRow`] 一致。
@@ -65,6 +65,27 @@ pub async fn create(
     title: &str,
     created_at: &str,
 ) -> Result<(), sqlx::Error> {
+    let mut conn = pool.acquire().await?;
+    create_in(
+        &mut conn,
+        conversation_id,
+        user_id,
+        bot_id,
+        title,
+        created_at,
+    )
+    .await
+}
+
+/// 事务内建会话（分支复制要在同一个事务里建）。
+pub async fn create_in(
+    conn: &mut SqliteConnection,
+    conversation_id: &str,
+    user_id: &str,
+    bot_id: &str,
+    title: &str,
+    created_at: &str,
+) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO conversations(id, user_id, bot_id, title, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?)",
     )
@@ -74,7 +95,7 @@ pub async fn create(
     .bind(title)
     .bind(created_at)
     .bind(created_at)
-    .execute(pool)
+    .execute(&mut *conn)
     .await?;
     Ok(())
 }
@@ -148,6 +169,83 @@ pub async fn touch(pool: &SqlitePool, conversation_id: &str) -> Result<(), sqlx:
         .execute(pool)
         .await?;
     Ok(())
+}
+
+/// 会话列表：可过滤归档与 bot。四种组合各一条固定查询（动态拼接的绑定顺序极易错位）。
+pub async fn list(
+    pool: &SqlitePool,
+    user_id: &str,
+    include_archived: bool,
+    bot_id: Option<&str>,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<ConversationListRow>, sqlx::Error> {
+    const BASE: &str = "SELECT c.id, c.title, c.bot_id, c.created_at, c.updated_at, \
+         (SELECT m.content FROM messages m \
+          WHERE m.conversation_id = c.id AND m.role IN ('user', 'assistant') \
+          ORDER BY m.seq DESC LIMIT 1) AS last_message \
+         FROM conversations c WHERE c.user_id = ?";
+    let archived = " AND c.archived_at IS NULL";
+    let by_bot = " AND c.bot_id = ?";
+    let tail = " ORDER BY c.updated_at DESC LIMIT ? OFFSET ?";
+    match (include_archived, bot_id) {
+        (true, Some(bot_id)) => {
+            sqlx::query_as(&format!("{BASE}{by_bot}{tail}"))
+                .bind(user_id)
+                .bind(bot_id)
+                .bind(limit)
+                .bind(offset)
+                .fetch_all(pool)
+                .await
+        }
+        (true, None) => {
+            sqlx::query_as(&format!("{BASE}{tail}"))
+                .bind(user_id)
+                .bind(limit)
+                .bind(offset)
+                .fetch_all(pool)
+                .await
+        }
+        (false, Some(bot_id)) => {
+            sqlx::query_as(&format!("{BASE}{archived}{by_bot}{tail}"))
+                .bind(user_id)
+                .bind(bot_id)
+                .bind(limit)
+                .bind(offset)
+                .fetch_all(pool)
+                .await
+        }
+        (false, None) => {
+            sqlx::query_as(&format!("{BASE}{archived}{tail}"))
+                .bind(user_id)
+                .bind(limit)
+                .bind(offset)
+                .fetch_all(pool)
+                .await
+        }
+    }
+}
+
+/// 分支复制要的源会话信息：`(title, bot_id)`。
+pub async fn branch_source(
+    pool: &SqlitePool,
+    conversation_id: &str,
+    user_id: &str,
+) -> Result<Option<(String, String)>, sqlx::Error> {
+    sqlx::query_as("SELECT title, bot_id FROM conversations WHERE id = ? AND user_id = ?")
+        .bind(conversation_id)
+        .bind(user_id)
+        .fetch_optional(pool)
+        .await
+}
+
+/// 只判断会话存在（不限定用户）——WS 重连、事件回放等内部路径用。
+pub async fn exists_any(pool: &SqlitePool, conversation_id: &str) -> Result<bool, sqlx::Error> {
+    let row: Option<(String,)> = sqlx::query_as("SELECT id FROM conversations WHERE id = ?")
+        .bind(conversation_id)
+        .fetch_optional(pool)
+        .await?;
+    Ok(row.is_some())
 }
 
 #[cfg(test)]

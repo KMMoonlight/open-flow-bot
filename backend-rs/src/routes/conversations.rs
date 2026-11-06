@@ -7,7 +7,7 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::Response;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sqlx::{FromRow, SqlitePool};
+use sqlx::SqlitePool;
 
 use super::turns::turn_payload;
 use crate::agent::runtime::active_turn_id;
@@ -19,16 +19,6 @@ use crate::services::audit;
 use crate::services::hooks;
 use crate::services::users;
 use crate::state::AppState;
-
-#[derive(Debug, FromRow)]
-struct ConversationListRow {
-    id: String,
-    title: String,
-    bot_id: String,
-    created_at: String,
-    updated_at: String,
-    last_message: Option<String>,
-}
 
 pub use crate::db::models::ConversationRow;
 
@@ -115,32 +105,15 @@ pub async fn list(
     device: Device,
     Query(query): Query<ListQuery>,
 ) -> ApiResult<Json<Value>> {
-    let mut sql = String::from(
-        r#"
-        SELECT c.id, c.title, c.bot_id, c.created_at, c.updated_at,
-               (SELECT m.content FROM messages m
-                WHERE m.conversation_id = c.id AND m.role IN ('user', 'assistant')
-                ORDER BY m.seq DESC LIMIT 1) AS last_message
-        FROM conversations c
-        WHERE c.user_id = ?
-        "#,
-    );
-    if !query.include_archived {
-        sql.push_str(" AND c.archived_at IS NULL");
-    }
-    if query.bot_id.is_some() {
-        sql.push_str(" AND c.bot_id = ?");
-    }
-    sql.push_str(" ORDER BY c.updated_at DESC LIMIT ? OFFSET ?");
-    let mut request = sqlx::query_as::<_, ConversationListRow>(&sql).bind(&device.user_id);
-    if let Some(bot_id) = query.bot_id.as_deref() {
-        request = request.bind(bot_id);
-    }
-    let rows = request
-        .bind(query.limit.clamp(1, 200))
-        .bind(query.offset.max(0))
-        .fetch_all(&state.db)
-        .await?;
+    let rows = crate::db::conversations::list(
+        &state.db,
+        &device.user_id,
+        query.include_archived,
+        query.bot_id.as_deref(),
+        query.limit.clamp(1, 200),
+        query.offset.max(0),
+    )
+    .await?;
     let items: Vec<Value> = rows
         .into_iter()
         .map(|row| {
@@ -482,14 +455,10 @@ pub async fn branch(
     device: Device,
     Json(body): Json<BranchConversation>,
 ) -> ApiResult<Json<Value>> {
-    let source: Option<(String, String, String, Option<String>)> = sqlx::query_as(
-        "SELECT title, bot_id, created_at, archived_at FROM conversations WHERE id = ? AND user_id = ?",
-    )
-    .bind(&conversation_id)
-    .bind(&device.user_id)
-    .fetch_optional(&state.db)
-    .await?;
-    let Some((source_title, bot_id, _, _)) = source else {
+    let Some((source_title, bot_id)) =
+        crate::db::conversations::branch_source(&state.db, &conversation_id, &device.user_id)
+            .await?
+    else {
         return Err(ApiError::NotFound("conversation not found".into()));
     };
     let max_seq = crate::db::messages::max_seq(&state.db, &conversation_id).await?;
@@ -507,16 +476,14 @@ pub async fn branch(
             )
         });
     let mut tx = state.db.begin().await?;
-    sqlx::query(
-        "INSERT INTO conversations(id, user_id, bot_id, title, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?)",
+    crate::db::conversations::create_in(
+        &mut tx,
+        &new_id,
+        &device.user_id,
+        &bot_id,
+        &title,
+        &created,
     )
-    .bind(&new_id)
-    .bind(&device.user_id)
-    .bind(&bot_id)
-    .bind(&title)
-    .bind(&created)
-    .bind(&created)
-    .execute(&mut *tx)
     .await?;
     // 在事务内读源会话的快照：复制过程不能看到复制开始后新写入的消息。
     let rows =
@@ -540,13 +507,7 @@ pub async fn branch(
             },
         )
         .await?;
-        sqlx::query(
-            "INSERT OR IGNORE INTO message_attachments(message_seq, file_id) SELECT ?, file_id FROM message_attachments WHERE message_seq = ?",
-        )
-        .bind(new_seq)
-        .bind(row.seq)
-        .execute(&mut *tx)
-        .await?;
+        crate::db::messages::copy_attachments(&mut tx, row.seq, new_seq).await?;
         copied += 1;
     }
     tx.commit().await?;
@@ -587,10 +548,7 @@ pub async fn delete_message(
         ));
     }
     let mut tx = state.db.begin().await?;
-    sqlx::query("DELETE FROM message_attachments WHERE message_seq = ?")
-        .bind(seq)
-        .execute(&mut *tx)
-        .await?;
+    crate::db::messages::delete_attachments(&mut tx, seq).await?;
     crate::db::messages::delete_one(&mut *tx, seq, &conversation_id).await?;
     tx.commit().await?;
     let event = record_event(
@@ -636,13 +594,7 @@ pub async fn regenerate(
         )));
     }
     let mut tx = state.db.begin().await?;
-    sqlx::query(
-        "DELETE FROM message_attachments WHERE message_seq IN (SELECT seq FROM messages WHERE conversation_id = ? AND seq >= ?)",
-    )
-    .bind(&conversation_id)
-    .bind(seq)
-    .execute(&mut *tx)
-    .await?;
+    crate::db::messages::delete_attachments_from(&mut tx, &conversation_id, seq).await?;
     let removed = crate::db::messages::delete_from_seq(&mut *tx, &conversation_id, seq).await?;
     let turn_id = uuid::Uuid::new_v4().simple().to_string();
     let client_msg_id = format!("regen:{seq}:{turn_id}");
@@ -655,12 +607,8 @@ pub async fn regenerate(
     )
     .await?;
     tx.commit().await?;
-    let bot_id: Option<String> =
-        sqlx::query_scalar("SELECT bot_id FROM conversations WHERE id = ? AND user_id = ?")
-            .bind(&conversation_id)
-            .bind(&device.user_id)
-            .fetch_optional(&state.db)
-            .await?;
+    let bot_id =
+        crate::db::conversations::bot_id(&state.db, &conversation_id, &device.user_id).await?;
     hooks::emit_now(
         &state.db,
         state.config.clone(),
@@ -715,21 +663,7 @@ pub async fn conversation_exists(
     db: &SqlitePool,
     conversation_id: &str,
 ) -> Result<bool, sqlx::Error> {
-    let row: Option<(String,)> = sqlx::query_as("SELECT id FROM conversations WHERE id = ?")
-        .bind(conversation_id)
-        .fetch_optional(db)
-        .await?;
-    Ok(row.is_some())
-}
-
-#[derive(sqlx::FromRow)]
-struct AttachmentRow {
-    message_seq: i64,
-    file_id: String,
-    name: String,
-    mime: String,
-    size: i64,
-    sha256: String,
+    crate::db::conversations::exists_any(db, conversation_id).await
 }
 
 pub async fn attachments_for(
@@ -737,26 +671,14 @@ pub async fn attachments_for(
     seqs: &[i64],
 ) -> Result<HashMap<i64, Vec<Value>>, sqlx::Error> {
     let mut result: HashMap<i64, Vec<Value>> = HashMap::new();
-    for chunk in seqs.chunks(400) {
-        let placeholders = vec!["?"; chunk.len()].join(",");
-        let sql = format!(
-            "SELECT ma.message_seq, f.id AS file_id, f.name, f.mime, f.size, f.sha256 \
-             FROM message_attachments ma JOIN files f ON f.id = ma.file_id \
-             WHERE ma.message_seq IN ({placeholders})"
-        );
-        let mut request = sqlx::query_as::<_, AttachmentRow>(&sql);
-        for seq in chunk {
-            request = request.bind(seq);
-        }
-        for row in request.fetch_all(db).await? {
-            result.entry(row.message_seq).or_default().push(json!({
-                "id": row.file_id,
-                "name": row.name,
-                "mime": row.mime,
-                "size": row.size,
-                "sha256": row.sha256,
-            }));
-        }
+    for row in crate::db::messages::attachments_for(db, seqs).await? {
+        result.entry(row.message_seq).or_default().push(json!({
+            "id": row.file_id,
+            "name": row.name,
+            "mime": row.mime,
+            "size": row.size,
+            "sha256": row.sha256,
+        }));
     }
     Ok(result)
 }

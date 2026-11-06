@@ -168,7 +168,10 @@
   列表 SQL 换成四条固定查询（参数顺序错位不会报错、只会静默查出错数据）；
   批 5 完成 `mcp` 域：`routes/mcp.rs` 7 + `services/mcp.rs` 5 → **0**，新增 `db/mcp.rs`
   ——22 列的写操作收 `McpServerInput` 结构体（位置参数一多，`auth_secret` 与
-  `oauth_client_secret` 这类相邻列绑错不会报错））。
+  `oauth_client_secret` 这类相邻列绑错不会报错）；
+  批 5 收尾 `conversations` 域剩余 9 处 → **0**（分支复制的建会话/附件挂载改走事务版
+  `create_in` / `copy_attachments`，列表查询的四条固定变体进 `db/conversations::list`，
+  `attachments_for` 的 SQL 进 `db::messages`）。
 - 业务代码中无状态字符串字面量比较。
 - 超过 200 行的函数从 19 个降到 ≤5 个。
 - 测试数从 351 增长到 ≥420（当前 377），CI 三 job 全绿。

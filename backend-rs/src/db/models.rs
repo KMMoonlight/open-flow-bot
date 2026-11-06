@@ -243,3 +243,25 @@ pub struct McpServerRow {
     pub created_at: String,
     pub updated_at: String,
 }
+
+/// 会话列表一行：附带最后一条消息的预览（子查询得出）。
+#[derive(Debug, sqlx::FromRow)]
+pub struct ConversationListRow {
+    pub id: String,
+    pub title: String,
+    pub bot_id: String,
+    pub created_at: String,
+    pub updated_at: String,
+    pub last_message: Option<String>,
+}
+
+/// 一条消息附件的文件元信息。
+#[derive(Debug, sqlx::FromRow)]
+pub struct MessageAttachmentRow {
+    pub message_seq: i64,
+    pub file_id: String,
+    pub name: String,
+    pub mime: String,
+    pub size: i64,
+    pub sha256: String,
+}

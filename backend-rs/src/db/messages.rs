@@ -461,6 +461,74 @@ where
     Ok(result.rows_affected())
 }
 
+/// 分支复制时把源消息的附件挂到新消息上。
+pub async fn copy_attachments(
+    conn: &mut sqlx::SqliteConnection,
+    from_seq: i64,
+    to_seq: i64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT OR IGNORE INTO message_attachments(message_seq, file_id) \
+         SELECT ?, file_id FROM message_attachments WHERE message_seq = ?",
+    )
+    .bind(to_seq)
+    .bind(from_seq)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+/// 删除单条消息的附件关联。
+pub async fn delete_attachments(
+    conn: &mut sqlx::SqliteConnection,
+    seq: i64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM message_attachments WHERE message_seq = ?")
+        .bind(seq)
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
+/// 删除某会话从 `seq` 起所有消息的附件关联（重新生成、截断）。
+pub async fn delete_attachments_from(
+    conn: &mut sqlx::SqliteConnection,
+    conversation_id: &str,
+    seq: i64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "DELETE FROM message_attachments \
+         WHERE message_seq IN (SELECT seq FROM messages WHERE conversation_id = ? AND seq >= ?)",
+    )
+    .bind(conversation_id)
+    .bind(seq)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+/// 按消息序号批量取附件（`seqs` 会分块，避免超出 SQLite 的参数上限）。
+pub async fn attachments_for(
+    pool: &SqlitePool,
+    seqs: &[i64],
+) -> Result<Vec<super::models::MessageAttachmentRow>, sqlx::Error> {
+    let mut rows = Vec::new();
+    for chunk in seqs.chunks(400) {
+        let placeholders = vec!["?"; chunk.len()].join(",");
+        let sql = format!(
+            "SELECT ma.message_seq, f.id AS file_id, f.name, f.mime, f.size, f.sha256 \
+             FROM message_attachments ma JOIN files f ON f.id = ma.file_id \
+             WHERE ma.message_seq IN ({placeholders})"
+        );
+        let mut request = sqlx::query_as::<_, super::models::MessageAttachmentRow>(&sql);
+        for seq in chunk {
+            request = request.bind(seq);
+        }
+        rows.extend(request.fetch_all(pool).await?);
+    }
+    Ok(rows)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
