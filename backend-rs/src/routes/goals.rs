@@ -2,7 +2,6 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sqlx::FromRow;
 
 use crate::auth::Device;
 use crate::db::now_iso;
@@ -11,17 +10,7 @@ use crate::services::audit;
 use crate::services::injection;
 use crate::state::AppState;
 
-#[derive(FromRow)]
-struct GoalRow {
-    id: String,
-    user_id: String,
-    bot_id: String,
-    conversation_id: String,
-    objective: String,
-    status: String,
-    created_at: String,
-    updated_at: String,
-}
+pub use crate::db::models::GoalRow;
 
 #[derive(Deserialize)]
 pub struct GoalQuery {
@@ -75,28 +64,19 @@ pub async fn list(
     device: Device,
     Query(query): Query<GoalQuery>,
 ) -> ApiResult<Json<Value>> {
-    let mut sql = String::from("SELECT * FROM goals WHERE user_id = ?");
-    if query.bot_id.is_some() {
-        sql.push_str(" AND bot_id = ?");
-    }
-    if query.status.is_some() {
-        sql.push_str(" AND status = ?");
-    }
-    sql.push_str(" ORDER BY created_at DESC LIMIT ?");
-    let mut request = sqlx::query_as::<_, GoalRow>(&sql).bind(&device.user_id);
-    if let Some(bot_id) = query.bot_id.as_deref() {
-        request = request.bind(bot_id);
-    }
     if let Some(status) = query.status.as_deref() {
         if !valid_status(status) {
             return Err(ApiError::BadRequest("invalid goal status".into()));
         }
-        request = request.bind(status);
     }
-    let rows = request
-        .bind(query.limit.clamp(1, 200))
-        .fetch_all(&state.db)
-        .await?;
+    let rows = crate::db::goals::list(
+        &state.db,
+        &device.user_id,
+        query.bot_id.as_deref(),
+        query.status.as_deref(),
+        query.limit.clamp(1, 200),
+    )
+    .await?;
     Ok(Json(Value::Array(rows.iter().map(serialize).collect())))
 }
 
@@ -118,29 +98,23 @@ pub async fn create(
     if !valid_status(&body.status) {
         return Err(ApiError::BadRequest("invalid goal status".into()));
     }
-    let conversation: Option<(String,)> =
-        sqlx::query_as("SELECT bot_id FROM conversations WHERE id = ? AND user_id = ?")
-            .bind(&body.conversation_id)
-            .bind(&device.user_id)
-            .fetch_optional(&state.db)
-            .await?;
-    let Some((bot_id,)) = conversation else {
+    let Some(bot_id) =
+        crate::db::conversations::bot_id(&state.db, &body.conversation_id, &device.user_id).await?
+    else {
         return Err(ApiError::NotFound("conversation not found".into()));
     };
     let id = uuid::Uuid::new_v4().simple().to_string();
     let now = now_iso();
-    sqlx::query(
-        "INSERT INTO goals(id, user_id, bot_id, conversation_id, objective, status, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
+    crate::db::goals::create(
+        &state.db,
+        &id,
+        &device.user_id,
+        &bot_id,
+        &body.conversation_id,
+        body.objective.trim(),
+        &body.status,
+        &now,
     )
-    .bind(&id)
-    .bind(&device.user_id)
-    .bind(&bot_id)
-    .bind(&body.conversation_id)
-    .bind(body.objective.trim())
-    .bind(&body.status)
-    .bind(&now)
-    .bind(&now)
-    .execute(&state.db)
     .await?;
     let _ = audit::record(
         &state.db,
@@ -176,15 +150,14 @@ pub async fn update(
     if !valid_status(&status) {
         return Err(ApiError::BadRequest("invalid goal status".into()));
     }
-    sqlx::query(
-        "UPDATE goals SET objective = ?, status = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+    crate::db::goals::update(
+        &state.db,
+        &goal_id,
+        &device.user_id,
+        objective.trim(),
+        &status,
+        &now_iso(),
     )
-    .bind(objective.trim())
-    .bind(&status)
-    .bind(now_iso())
-    .bind(&goal_id)
-    .bind(&device.user_id)
-    .execute(&state.db)
     .await?;
     let _ = audit::record(
         &state.db,
@@ -203,12 +176,7 @@ pub async fn delete(
     Path(goal_id): Path<String>,
     device: Device,
 ) -> ApiResult<axum::http::StatusCode> {
-    let result = sqlx::query("DELETE FROM goals WHERE id = ? AND user_id = ?")
-        .bind(&goal_id)
-        .bind(&device.user_id)
-        .execute(&state.db)
-        .await?;
-    if result.rows_affected() == 0 {
+    if !crate::db::goals::delete(&state.db, &goal_id, &device.user_id).await? {
         return Err(ApiError::NotFound("goal not found".into()));
     }
     let _ = audit::record(
@@ -223,10 +191,7 @@ pub async fn delete(
 }
 
 async fn fetch(state: &AppState, user_id: &str, goal_id: &str) -> ApiResult<GoalRow> {
-    sqlx::query_as("SELECT * FROM goals WHERE id = ? AND user_id = ?")
-        .bind(goal_id)
-        .bind(user_id)
-        .fetch_optional(&state.db)
+    crate::db::goals::find_for_user(&state.db, goal_id, user_id)
         .await?
         .ok_or_else(|| ApiError::NotFound("goal not found".into()))
 }

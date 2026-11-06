@@ -195,3 +195,19 @@ pub struct HookDeliveryRow {
     pub duration_ms: i64,
     pub created_at: String,
 }
+
+/// `goals` 表的显式列。
+pub const GOAL_COLUMNS: &str =
+    "id, user_id, bot_id, conversation_id, objective, status, created_at, updated_at";
+
+#[derive(Debug, sqlx::FromRow)]
+pub struct GoalRow {
+    pub id: String,
+    pub user_id: String,
+    pub bot_id: String,
+    pub conversation_id: String,
+    pub objective: String,
+    pub status: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
