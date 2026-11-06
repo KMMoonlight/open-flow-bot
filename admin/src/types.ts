@@ -1,3 +1,12 @@
+// 前端 DTO 类型。
+//
+// ⚠️ 已知欠账：这些类型是**手写**的，契约来源是后端响应，而不是生成出来的。
+// 后端把响应统一返回成 `Json<Value>`（106 处），`openapi.json` 的 200 响应也没有
+// schema，所以目前**没有可生成的源**——后端改一个字段，前端要到运行期才会 `undefined`。
+//
+// 改后端响应字段时，请同时检查这个文件。根治方案见 docs/backlog.md #21
+// （类型化 100 个端点的响应 + ts-rs 生成），那是一整批的工作量。
+
 export interface SetupStatus {
   needs_setup: boolean;
   needs_pairing: boolean;
