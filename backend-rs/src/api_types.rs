@@ -64,6 +64,10 @@ api_types! {
     "UserCreated" => crate::routes::users::UserCreated,
     "UserUpdated" => crate::routes::users::UserUpdated,
     "UserChanges" => crate::routes::users::UserChanges,
+    // model profiles 删除 / 压缩
+    "ProfileDeleted" => crate::routes::model_profiles::ProfileDeleted,
+    "SummaryResponse" => crate::services::compression::SummaryResponse,
+    "CompressResult" => crate::routes::compress::CompressResult,
     // settings
     "UserSettingsView" => crate::services::settings::types::UserSettingsView,
     "NotificationPrefsView" => crate::services::notification_prefs::NotificationPrefsView,

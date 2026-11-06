@@ -144,7 +144,7 @@ pub async fn update(
     Path(memory_id): Path<String>,
     device: Device,
     Json(body): Json<UpdateMemory>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<crate::services::memories::MemoryResponse>> {
     let bot_id = resolve_bot(&state, &device, body.bot_id.as_deref()).await?;
     let value = state
         .memories

@@ -109,6 +109,27 @@ pub async fn compress(
     get_summary(db, conversation_id).await
 }
 
+/// 一次压缩产生的摘要。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct SummaryResponse {
+    pub conversation_id: String,
+    /// 覆盖到哪一条消息序号。
+    pub through_seq: i64,
+    pub summary: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+pub fn view(row: &SummaryRow) -> SummaryResponse {
+    SummaryResponse {
+        conversation_id: row.conversation_id.clone(),
+        through_seq: row.through_seq,
+        summary: row.summary.clone(),
+        created_at: row.created_at.clone(),
+        updated_at: row.updated_at.clone(),
+    }
+}
+
 pub fn serialize(row: &SummaryRow) -> Value {
     json!({
         "conversation_id": row.conversation_id,

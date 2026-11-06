@@ -1,7 +1,6 @@
 use axum::Json;
 use axum::extract::{Query, State};
 use serde::Deserialize;
-use serde_json::{Value, json};
 
 use crate::auth::{Admin, Device};
 use crate::error::{ApiError, ApiResult};
@@ -43,6 +42,13 @@ async fn list_profiles(state: &AppState) -> Result<Vec<model_profiles::ProfileRe
 /// 模型配置档列表。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct ProfileList {
+    pub profiles: Vec<model_profiles::ProfileResponse>,
+}
+
+/// 删除后的返回：被删的 `provider/model` + 剩余全量列表。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct ProfileDeleted {
+    pub deleted: String,
     pub profiles: Vec<model_profiles::ProfileResponse>,
 }
 
@@ -96,7 +102,7 @@ pub async fn delete(
     State(state): State<AppState>,
     admin: Admin,
     Query(key): Query<KeyQuery>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<ProfileDeleted>> {
     let deleted = model_profiles::delete(&state.db, &key.provider, &key.model)
         .await
         .map_err(ApiError::internal)?;
@@ -109,11 +115,11 @@ pub async fn delete(
         Some(&admin.0.id),
         "model_profile.deleted",
         Some(&target),
-        json!({"provider": key.provider, "model": key.model}),
+        serde_json::json!({"provider": key.provider, "model": key.model}),
     )
     .await;
-    Ok(Json(json!({
-        "deleted": target,
-        "profiles": list_profiles(&state).await?,
-    })))
+    Ok(Json(ProfileDeleted {
+        deleted: target,
+        profiles: list_profiles(&state).await?,
+    }))
 }

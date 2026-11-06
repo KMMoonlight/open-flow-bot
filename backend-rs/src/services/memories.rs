@@ -207,7 +207,7 @@ impl MemoryService {
         bot_id: &str,
         id: &str,
         content: &str,
-    ) -> Result<Option<Value>, String> {
+    ) -> Result<Option<MemoryResponse>, String> {
         let content = content.trim();
         if content.is_empty() || content.chars().count() > 4_000 {
             return Err("memory content must be 1-4000 characters".into());
@@ -259,7 +259,7 @@ impl MemoryService {
                 }
             });
         }
-        Ok(Some(serialize(&row, None)))
+        Ok(Some(MemoryResponse::new(&row, None)))
     }
 
     /// Replace the first memory containing `substring` with new content. This
@@ -271,7 +271,7 @@ impl MemoryService {
         bot_id: &str,
         substring: &str,
         content: &str,
-    ) -> Result<Option<Value>, String> {
+    ) -> Result<Option<MemoryResponse>, String> {
         let substring = substring.trim();
         if substring.is_empty() {
             return Err("substring is required".into());
