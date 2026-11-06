@@ -1,0 +1,35 @@
+{
+  "type": "function",
+  "function": {
+    "name": "tool_call",
+    "description": "Invoke one or more deferred MCP tools. Each entry names a tool returned by tool_search or tool_describe. Calls still pass through the normal approval and bot allowlist checks.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "calls": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "arguments": {
+                "type": "object"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "calls"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

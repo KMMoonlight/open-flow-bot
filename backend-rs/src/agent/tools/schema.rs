@@ -1,4 +1,4 @@
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::services::plugins;
 
@@ -7,85 +7,23 @@ use super::spec::{Exposure, TOOL_SPECS, ToolSpec};
 
 impl ToolRegistry {
     pub fn schemas(&self, user_id: &str) -> Vec<Value> {
+        // MCP 工具要在前一步算出来：桥接三件套是否暴露取决于"到底有没有 MCP 工具"。
+        let mcp_schemas = self.context.mcp.schemas(user_id);
+        let deferred = self.context.config.tool_search_enabled && !mcp_schemas.is_empty();
+
         // 静态工具全部来自 `spec.rs` 的声明表；顺序即模型看到的顺序。
         let mut schemas: Vec<Value> = TOOL_SPECS
             .iter()
-            .filter(|spec| {
-                spec.exposure != Exposure::BrowserEnabled || self.context.config.browser_enabled
+            .filter(|spec| match spec.exposure {
+                Exposure::Always => true,
+                Exposure::BrowserEnabled => self.context.config.browser_enabled,
+                Exposure::McpDeferred => deferred,
             })
             .map(ToolSpec::value)
             .collect();
-        let mcp_schemas = self.context.mcp.schemas(user_id);
-        if self.context.config.tool_search_enabled && !mcp_schemas.is_empty() {
-            // Progressive disclosure: keep the provider request small when
-            // many MCP tools are configured. The model searches for a tool,
-            // loads its schema, then invokes it through the bridge; the
-            // runtime expands tool_call into real calls before approval and
-            // execution, so the wrapper cannot bypass policy.
-            schemas.push(json!({
-                "type": "function",
-                "function": {
-                    "name": "tool_search",
-                    "description": "Search deferred MCP tools by name, server or description. MCP tool schemas are not loaded by default; search here, inspect matches with tool_describe, then invoke them with tool_call.",
-                    "parameters": {
-                        "type": "object",
-                        "properties": {
-                            "query": {"type": "string", "description": "Words to match against tool names, servers and descriptions."},
-                            "limit": {"type": "integer", "description": "Maximum results (1-25, default 5)."}
-                        },
-                        "required": ["query"],
-                        "additionalProperties": false
-                    }
-                }
-            }));
-            schemas.push(json!({
-                "type": "function",
-                "function": {
-                    "name": "tool_describe",
-                    "description": "Load the full JSON schema for one or more deferred MCP tools returned by tool_search.",
-                    "parameters": {
-                        "type": "object",
-                        "properties": {
-                            "names": {
-                                "type": "array",
-                                "items": {"type": "string"},
-                                "maxItems": 25,
-                                "description": "Exposed MCP tool names, for example mcp__server__tool."
-                            }
-                        },
-                        "required": ["names"],
-                        "additionalProperties": false
-                    }
-                }
-            }));
-            schemas.push(json!({
-                "type": "function",
-                "function": {
-                    "name": "tool_call",
-                    "description": "Invoke one or more deferred MCP tools. Each entry names a tool returned by tool_search or tool_describe. Calls still pass through the normal approval and bot allowlist checks.",
-                    "parameters": {
-                        "type": "object",
-                        "properties": {
-                            "calls": {
-                                "type": "array",
-                                "maxItems": 10,
-                                "items": {
-                                    "type": "object",
-                                    "properties": {
-                                        "name": {"type": "string"},
-                                        "arguments": {"type": "object"}
-                                    },
-                                    "required": ["name"],
-                                    "additionalProperties": false
-                                }
-                            }
-                        },
-                        "required": ["calls"],
-                        "additionalProperties": false
-                    }
-                }
-            }));
-        } else {
+        // 渐进式披露：MCP 工具多的时候不把全部 schema 塞进请求，模型先搜、再看、
+        // 再用桥调用；运行期会把 tool_call 展开成真实调用，审批与 bot 白名单照常。
+        if !deferred {
             schemas.extend(mcp_schemas);
         }
         schemas.extend(plugins::tool_schemas());

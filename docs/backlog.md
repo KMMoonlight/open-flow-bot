@@ -120,7 +120,7 @@
 | 18 | ✅ **已完成**（3.2b + 3.2c）：`agent::turn` 成为整条 turn 生命周期的家，`runtime.rs` 3,083 → 534 行、`pub(crate)` 30 → 9，只剩结构体/构造/`start_turn`/`expire_approvals`/`recover_turns`/查询 helper。原描述：`agent/turn/` 是 `agent::runtime` 的兄弟模块，导致 `perform_call` / `finish_call` / `add_message` / `complete` / `update_usage` / `update_draft` / `begin_assistant_draft` / `emit_hook` / `suspend` / `smart_review` / `record_*_denial` 等 10 余项从私有变成 `pub(crate)`。可考虑把 `runtime.rs` 里"turn 生命周期"那部分也搬进 `turn/`，让这些 helper 回到子模块可见 | 见左 | 批 2 |
 | 19 | `tools/base_tool_model` 自己读 `bots.settings_json` 再回退用户设置，与 `UserSettings::merge_bot` 是两套路径；`tool_model` 的 vision 覆盖又是第三套。可考虑并成一次解析 | 见左 | 批 2 |
 | 21 | **类型化 100 个端点的响应**（原 #9 的前提）。实测：`ApiResult<Json<Value>>` 106 处、具名响应 DTO 只有 7 个、`openapi.json` 的 200 响应没有 schema 且是手写静态文件。要"后端改字段→前端编译失败"，必须先给响应定义结构体（`derive(Serialize, TS)`）、把 `Json<Value>` 换成 `Json<T>`，再由 `ts-rs` 生成前端类型。单独一批，约 100 个处理器 | `src/routes/*.rs` | — |
-| 20 | `schemas()` 里 MCP 渐进披露的三件套（`tool_search`/`tool_describe`/`tool_call`）仍是内联 `json!`，没进 `TOOL_SPECS`——`Exposure` 只有一个变体时是否值得加一个 `McpDeferred` 待评估 | 见左 | 批 2 |
+| 20 | ✅ 批 5：MCP 渐进披露三件套已进 `TOOL_SPECS`，新增 `Exposure::McpDeferred`（仅在 `TOOL_SEARCH_ENABLED` 且确有 MCP 工具时暴露）。schema 落成 `tools/schema/tool_{search,describe,call}.json`，`schemas()` 32 行、不再有内联 JSON。`tests/mcp.rs` 原有的「三件套出现 + mcp__ 被推迟」断言继续守着 | 见左 | 批 2 |
 | 17 | 4 处仍绕过 `UserSettings` 直接 `raw_user_settings` + 手写解析：`runtime.rs:1608`（deny_commands）、`tools.rs:2297`、`tools.rs:5067`、`scheduler.rs:767`。其中 `tools.rs` 两处随[第二批](refactor-batch-2.md) PR 2.1 的搬迁一并解决 | 见左 |
 
 ## 批次计划
@@ -131,7 +131,7 @@
 | 2 | #1、#2 | 批 1 | **已完成**（PR 2.1–2.5）：`tools/` 拆 18 个模块 + 声明式 `ToolSpec`；`run_loop` 892 → 150 行。完成情况见[第二批改造方案](refactor-batch-2.md#进度记录) |
 | 3 | #7 → #18、#19 → #6 → #12 | 批 2 | **已完成**（PR 3.1–3.4）：`tools/` 与 runtime 解耦、`runtime.rs` 3,083 → 534 行、`pub(crate)` 30 → 9、模型解析合一、配置矩阵与护栏。完成情况见[第三批方案](refactor-batch-3.md#第三批完成情况) |
 | 4 | #10 → #9(→#21) → #8 | 无 | **已完成**（PR 4.1–4.3）：eslint + vitest 基线并接入 CI；`api.ts` 与 `useChatFeed` 的关键分支 12 个测试；#9 因前提不成立拆出 #21，#8 评估后不做。见[第四批方案](refactor-batch-4.md) |
-| 5 | P3 清理 → #11 → #21 | 批 4 | **进行中**：#13 ✅（12 段投递记录抽成 `refuse()`）、#16 ✅（核实不成立）、#14 部分 ✅（`settings::update` 315→239、`webhooks::trigger` 332→247、`tools::browser` 304→65）。剩 #14 的流式函数（`stream_provider_call` 349、`providers::stream` 269、`chat_completions` 265）、#3 SQL 收编续篇、#20 MCP 三件套、#11 TurnQueue、#15 Python 原型、#21 后端类型化 |
+| 5 | P3 清理 → #11 → #21 | 批 4 | **进行中**：#13 ✅（12 段投递记录抽成 `refuse()`）、#16 ✅（核实不成立）、#14 部分 ✅（`settings::update` 315→239、`webhooks::trigger` 332→247、`tools::browser` 304→65）。`turn/stream.rs::stream_provider_call` ✅（349 → 141）、#20 ✅（MCP 三件套进 `TOOL_SPECS`）。剩 `providers::stream` 269（是 `MockProvider` 的脚本分支，测试脚手架）、`chat_completions` 265、`bin/admin main` 289（CLI dispatch）、#3 SQL 收编续篇、#11 TurnQueue、#15 Python 原型、#21 后端类型化 |
 
 ## 明确不做
 

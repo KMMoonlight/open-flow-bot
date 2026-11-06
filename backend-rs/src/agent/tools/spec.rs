@@ -14,6 +14,8 @@ pub(super) enum Exposure {
     Always,
     /// 仅在 `BROWSER_ENABLED` 打开时暴露（浏览器 sidecar 才可用）。
     BrowserEnabled,
+    /// 仅在开了渐进式披露（`TOOL_SEARCH_ENABLED`）且确实有 MCP 工具时暴露。
+    McpDeferred,
 }
 
 pub(super) struct ToolSpec {
@@ -236,6 +238,24 @@ pub(super) const TOOL_SPECS: &[ToolSpec] = &[
         exposure: Exposure::BrowserEnabled,
         bridge: false,
     },
+    ToolSpec {
+        name: "tool_search",
+        schema: include_str!("schema/tool_search.json"),
+        exposure: Exposure::McpDeferred,
+        bridge: false,
+    },
+    ToolSpec {
+        name: "tool_describe",
+        schema: include_str!("schema/tool_describe.json"),
+        exposure: Exposure::McpDeferred,
+        bridge: false,
+    },
+    ToolSpec {
+        name: "tool_call",
+        schema: include_str!("schema/tool_call.json"),
+        exposure: Exposure::McpDeferred,
+        bridge: false,
+    },
 ];
 
 impl ToolSpec {
@@ -332,15 +352,25 @@ mod tests {
         assert!(bridge_allowed("shell"));
     }
 
-    /// `BrowserEnabled` 只用在 browser 上——它对应 `BROWSER_ENABLED` 这一个开关，
-    /// 多挂一个工具就意味着多一处"开关打开才有"的隐式行为。
+    /// 条件暴露只有两组，各自对应一个开关：
+    /// - `BrowserEnabled` → `BROWSER_ENABLED`，只有 browser；
+    /// - `McpDeferred` → `TOOL_SEARCH_ENABLED` 且确有 MCP 工具，只有桥接三件套。
+    ///
+    /// 多挂一个工具就意味着多一处"开关打开才有"的隐式行为，所以把清单钉死。
     #[test]
-    fn only_the_browser_tool_is_conditionally_exposed() {
-        let conditional: Vec<&str> = TOOL_SPECS
+    fn conditional_exposure_is_limited_to_known_switches() {
+        let browser: Vec<&str> = TOOL_SPECS
             .iter()
-            .filter(|spec| spec.exposure != Exposure::Always)
+            .filter(|spec| spec.exposure == Exposure::BrowserEnabled)
             .map(|spec| spec.name)
             .collect();
-        assert_eq!(conditional, vec!["browser"]);
+        assert_eq!(browser, vec!["browser"]);
+
+        let deferred: Vec<&str> = TOOL_SPECS
+            .iter()
+            .filter(|spec| spec.exposure == Exposure::McpDeferred)
+            .map(|spec| spec.name)
+            .collect();
+        assert_eq!(deferred, vec!["tool_search", "tool_describe", "tool_call"]);
     }
 }

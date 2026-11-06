@@ -1,0 +1,24 @@
+{
+  "type": "function",
+  "function": {
+    "name": "tool_describe",
+    "description": "Load the full JSON schema for one or more deferred MCP tools returned by tool_search.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "names": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 25,
+          "description": "Exposed MCP tool names, for example mcp__server__tool."
+        }
+      },
+      "required": [
+        "names"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

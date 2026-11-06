@@ -1,0 +1,24 @@
+{
+  "type": "function",
+  "function": {
+    "name": "tool_search",
+    "description": "Search deferred MCP tools by name, server or description. MCP tool schemas are not loaded by default; search here, inspect matches with tool_describe, then invoke them with tool_call.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "Words to match against tool names, servers and descriptions."
+        },
+        "limit": {
+          "type": "integer",
+          "description": "Maximum results (1-25, default 5)."
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "additionalProperties": false
+    }
+  }
+}
