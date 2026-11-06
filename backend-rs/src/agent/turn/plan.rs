@@ -22,7 +22,6 @@ use crate::db::models::TurnRow;
 use crate::services::hooks;
 use crate::services::model_profiles;
 use crate::services::settings::{ApprovalMode, UserSettings};
-use crate::services::users;
 
 /// 一轮的审批策略。
 pub(crate) struct ApprovalPolicy {
@@ -64,14 +63,13 @@ impl TurnPlan {
     /// `None` 表示准备阶段已经失败并把失败落库（`fail()` 写过消息与终态），
     /// 调用方直接结束这一轮。
     pub(crate) async fn prepare(runtime: &AgentRuntime, turn: &TurnRow) -> Result<Option<Self>> {
-        let mut settings = UserSettings::load(&runtime.db, &turn.user_id).await?;
-        let bot = users::get_bot(&runtime.db, &turn.bot_id).await?;
-        let bot_settings = bot
-            .as_ref()
-            .and_then(|bot| {
-                serde_json::from_str::<serde_json::Map<String, Value>>(&bot.settings_json).ok()
-            })
-            .unwrap_or_default();
+        // 四层设置一次取齐：`bot_json` 的解析只在 settings 层发生。
+        let layers =
+            crate::services::settings::load_layers(&runtime.db, &turn.user_id, &turn.bot_id)
+                .await?;
+        let mut settings = layers.merged.clone();
+        let bot_settings = layers.bot_json.clone();
+        let bot = layers.bot.clone();
         // `model` 的优先级：逐轮覆盖 > bot 的 settings_json > bots.model 列 >
         // 用户设置。bot 的 settings_json 会被原样合并进设置，因此这里要在合并
         // 之前先取到它。
@@ -99,7 +97,6 @@ impl TurnPlan {
                     Value::String(value) => value.parse().ok(),
                     _ => None,
                 });
-        settings.merge_bot(&bot_settings);
         // OpenAI-compatible turns may pin a provider/model per request; the
         // override also steers auxiliary calls (memory extraction, compression,
         // smart approval) because they read from the same settings.

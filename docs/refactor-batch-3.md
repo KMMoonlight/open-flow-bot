@@ -174,3 +174,24 @@ pub static FIELDS: &[FieldSpec] = &[ /* 109 条 */ ];
 如实说明：**"先建 registry 后建 runtime"的顺序依赖仍在**（`OnceCell` 还在）。3.1 做到的是
 依赖从具体类型变成接口、失败可见。彻底去环需要把能力改成每次调用注入，要动 60 多个
 工具入口，这条仍按方案写在「明确不做」里。
+
+### PR 3.2a — 已完成（#19 模型解析合一）
+
+同一件事原来有三套解法：`base_tool_model`（读 `bots.settings_json` 再回退用户设置）、
+`tool_model`（在上面叠 vision 覆盖）、`UserSettings::merge_bot`（设置层合并）。现在：
+
+| 项目 | 结果 |
+| --- | --- |
+| `services::settings::load_layers()` | 四层设置一次取齐，返回 `user` / `merged` / `bot` / `bot_json` |
+| `agent::model_route::resolve_aux_model()` | 唯一的辅助模型解析入口（bot → 用户 → 环境配置） |
+| `tools/base_tool_model` | 退化成"调上面的函数 + 补 provider 默认模型" |
+| `agent/` 里 `bots.settings_json` 的解析 | **1 处**（且不在 `agent/`，在 `services/settings`） |
+| 测试 | 406（新增 2 个：三级优先级、`mock-1` 丢弃） |
+
+为什么 `load_layers` 要同时返回四份视图（而不是只给合并结果）：**模型优先级需要区分
+"这个值是 bot 写的还是用户写的"**。规则是 `逐轮覆盖 > bot.settings_json > bots.model
+列 > 用户设置`，只看合并结果会把后两级压成一级——`bots.model` 列就会被跳过。
+所以 `bot_json` 与 `user` 必须各自可读，而解析仍然只发生一次。
+
+`plan.rs` 与 `policy.rs::tool_permissions` 都改用它：前者少了 8 行手写合并，后者从
+"自己 `from_str` + 手写 global→user→bot" 变成一次 `load_layers`。

@@ -282,64 +282,26 @@ impl ToolRegistry {
         (provider, model)
     }
 
-    /// Resolve the provider/model a bot uses for its main chat route.
+    /// 辅助调用（vision / 记忆 / 审批）该用的 provider 与 model。
+    ///
+    /// 解析逻辑统一在 `agent::model_route::resolve_aux_model`（bot → 用户 → 环境配置），
+    /// 这里只补 provider 的默认模型兜底。
     async fn base_tool_model(&self, context: &ToolCallContext) -> (String, String) {
-        let mut provider = self.context.config.model_provider.clone();
-        let mut model: Option<String> = None;
-        if let Ok(Some(raw)) = sqlx::query_scalar::<_, String>(
-            "SELECT settings_json FROM bots WHERE id = ? AND user_id = ?",
+        let resolved = crate::agent::model_route::resolve_aux_model(
+            &self.context.db,
+            &self.context.config,
+            &context.user_id,
+            &context.bot_id,
         )
-        .bind(&context.bot_id)
-        .bind(&context.user_id)
-        .fetch_optional(&self.context.db)
-        .await
-        {
-            if let Ok(Value::Object(settings)) = serde_json::from_str::<Value>(&raw) {
-                if let Some(value) = settings
-                    .get("model_provider")
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|value| !value.is_empty())
-                {
-                    provider = value.to_string();
-                }
-                model = settings
-                    .get("model")
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|value| !value.is_empty() && *value != "mock-1")
-                    .map(str::to_string);
-            }
-        }
-        // 走类型化设置视图（global + user 两层），不再自己拼 KV map。
-        if let Ok(settings) =
-            crate::services::settings::UserSettings::load(&self.context.db, &context.user_id).await
-        {
-            if model.is_none() {
-                model = settings
-                    .raw("model")
-                    .map(|value| value.trim())
-                    .filter(|value| !value.is_empty() && *value != "mock-1")
-                    .map(str::to_string);
-            }
-            if let Some(value) = settings
-                .raw("model_provider")
-                .map(|value| value.trim())
-                .filter(|value| !value.is_empty())
-            {
-                if provider == self.context.config.model_provider {
-                    provider = value.to_string();
-                }
-            }
-        }
-        let providers = self.provider_router();
-        let model = model
-            .map(|value| value.trim().to_string())
-            .filter(|value| !value.is_empty() && value != "mock-1")
-            .or_else(|| providers.default_model(&provider))
-            .filter(|value| !value.trim().is_empty())
-            .unwrap_or_default();
-        (provider, model)
+        .await;
+        let model = if resolved.model.is_empty() {
+            self.provider_router()
+                .default_model(&resolved.provider)
+                .unwrap_or_default()
+        } else {
+            resolved.model
+        };
+        (resolved.provider, model)
     }
 
     /// Prefer the process-wide router so OAuth-registered providers are

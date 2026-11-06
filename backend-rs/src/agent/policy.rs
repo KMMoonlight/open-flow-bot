@@ -4,8 +4,7 @@ use regex::Regex;
 use serde_json::Value;
 use sqlx::SqlitePool;
 
-use crate::services::settings::{ApprovalMode, UserSettings};
-use crate::services::users;
+use crate::services::settings::ApprovalMode;
 
 use super::clarification;
 
@@ -1078,16 +1077,9 @@ pub(crate) async fn tool_permissions(
     user_id: &str,
     bot_id: &str,
 ) -> Result<(Vec<String>, Vec<String>), sqlx::Error> {
-    // 走同一套四层合并，别再在这里手写一遍 global → user → bot。
-    let mut settings = UserSettings::load(db, user_id).await?;
-    if let Some(bot) = users::get_bot(db, bot_id).await? {
-        if let Ok(bot_settings) =
-            serde_json::from_str::<serde_json::Map<String, Value>>(&bot.settings_json)
-        {
-            settings.merge_bot(&bot_settings);
-        }
-    }
-    Ok((settings.allowed_tools, settings.disabled_tools))
+    // 走分层视图（global → user → bot），`bots.settings_json` 的解析只在 settings 层。
+    let layers = crate::services::settings::load_layers(db, user_id, bot_id).await?;
+    Ok((layers.merged.allowed_tools, layers.merged.disabled_tools))
 }
 
 pub(crate) fn tool_permitted(name: &str, allowed: &[String], disabled: &[String]) -> bool {

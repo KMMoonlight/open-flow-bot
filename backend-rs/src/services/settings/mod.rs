@@ -87,6 +87,49 @@ pub fn serialize(raw: &HashMap<String, String>) -> Value {
     UserSettings::from_raw(raw.clone()).to_json()
 }
 
+/// 设置的四层合并结果，供"模型/能力来自哪一层"这类判断使用。
+///
+/// 合并顺序 global → user → bot（`bots.settings_json`）。同时保留 `user` 与
+/// `bot_json` 两层原始视图，是因为少数优先级规则需要区分"这个值是 bot 写的还是
+/// 用户写的"——例如模型：逐轮覆盖 > bot settings_json > `bots.model` 列 > 用户设置，
+/// 只看合并结果会把后两级压成一级。
+///
+/// **`bots.settings_json` 的解析只发生在这一处**（`agent/` 里不再各自 `from_str`）。
+pub struct SettingsLayers {
+    /// 仅 global + user 的合并结果。
+    pub user: UserSettings,
+    /// global + user + bot 的合并结果。
+    pub merged: UserSettings,
+    /// bot 行本身（要读 `model`、`system_prompt` 等列时用）。
+    pub bot: Option<crate::services::users::BotRow>,
+    /// bot 的 `settings_json` 解析结果；坏 JSON 时为空。
+    pub bot_json: serde_json::Map<String, Value>,
+}
+
+/// 一次性取齐四层设置。`bot_id` 不存在时 `bot`/`bot_json` 为空，`merged` 等于 `user`。
+pub async fn load_layers(
+    db: &SqlitePool,
+    user_id: &str,
+    bot_id: &str,
+) -> Result<SettingsLayers, sqlx::Error> {
+    let user = UserSettings::load(db, user_id).await?;
+    let bot = crate::services::users::get_bot(db, bot_id).await?;
+    let bot_json = bot
+        .as_ref()
+        .and_then(|bot| {
+            serde_json::from_str::<serde_json::Map<String, Value>>(&bot.settings_json).ok()
+        })
+        .unwrap_or_default();
+    let mut merged = user.clone();
+    merged.merge_bot(&bot_json);
+    Ok(SettingsLayers {
+        user,
+        merged,
+        bot,
+        bot_json,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
