@@ -25,6 +25,7 @@ pub mod models;
 pub mod status;
 pub mod turns;
 pub mod users;
+pub mod webhooks;
 
 pub fn now_iso() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)

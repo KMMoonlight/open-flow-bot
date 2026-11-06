@@ -6,7 +6,6 @@ use hmac::{Hmac, Mac};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::Sha256;
-use sqlx::FromRow;
 
 use crate::auth::Device;
 use crate::db::now_iso;
@@ -16,21 +15,7 @@ use crate::services::jobs;
 use crate::services::users;
 use crate::state::AppState;
 
-#[derive(FromRow)]
-struct WebhookRow {
-    id: String,
-    user_id: String,
-    bot_id: String,
-    name: String,
-    secret: String,
-    prompt_template: String,
-    conversation_id: Option<String>,
-    /// When set, triggers this scheduled job instead of creating a turn.
-    job_id: Option<String>,
-    enabled: i64,
-    signature_required: i64,
-    created_at: String,
-}
+pub use crate::db::models::WebhookRow;
 
 #[derive(Deserialize)]
 pub struct WebhookCreate {
@@ -84,10 +69,7 @@ fn serialize(row: &WebhookRow) -> Value {
 
 pub async fn list(State(state): State<AppState>, device: Device) -> ApiResult<Json<Value>> {
     let rows: Vec<WebhookRow> =
-        sqlx::query_as("SELECT * FROM webhooks WHERE user_id = ? ORDER BY created_at DESC")
-            .bind(&device.user_id)
-            .fetch_all(&state.db)
-            .await?;
+        crate::db::webhooks::list_for_user(&state.db, &device.user_id).await?;
     Ok(Json(Value::Array(rows.iter().map(serialize).collect())))
 }
 
@@ -116,13 +98,9 @@ pub async fn create(
     }
     let mut bot_id = body.bot_id.clone();
     if let Some(conversation_id) = &body.conversation_id {
-        let exists: Option<(String,)> =
-            sqlx::query_as("SELECT bot_id FROM conversations WHERE id = ? AND user_id = ?")
-                .bind(conversation_id)
-                .bind(&device.user_id)
-                .fetch_optional(&state.db)
-                .await?;
-        let Some((conversation_bot,)) = exists else {
+        let Some(conversation_bot) =
+            crate::db::conversations::bot_id(&state.db, conversation_id, &device.user_id).await?
+        else {
             return Err(ApiError::NotFound("conversation not found".into()));
         };
         bot_id = Some(conversation_bot);
@@ -141,21 +119,20 @@ pub async fn create(
     };
     let id = uuid::Uuid::new_v4().simple().to_string();
     let secret = uuid::Uuid::new_v4().simple().to_string();
-    sqlx::query(
-        "INSERT INTO webhooks(id, user_id, bot_id, name, secret, prompt_template, conversation_id, job_id, enabled, signature_required, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    crate::db::webhooks::create(
+        &state.db,
+        &id,
+        &device.user_id,
+        &bot_id,
+        body.name.trim(),
+        &secret,
+        body.prompt_template.trim(),
+        body.conversation_id.as_deref(),
+        job_id,
+        body.enabled,
+        body.signature_required,
+        &now_iso(),
     )
-    .bind(&id)
-    .bind(&device.user_id)
-    .bind(&bot_id)
-    .bind(body.name.trim())
-    .bind(&secret)
-    .bind(body.prompt_template.trim())
-    .bind(&body.conversation_id)
-    .bind(job_id)
-    .bind(if body.enabled { 1 } else { 0 })
-    .bind(if body.signature_required { 1 } else { 0 })
-    .bind(now_iso())
-    .execute(&state.db)
     .await?;
     let row = fetch(&state, &id, &device.user_id).await?;
     let _ = audit::record(
@@ -214,17 +191,17 @@ pub async fn update(
             return Err(ApiError::NotFound("job not found".into()));
         }
     }
-    sqlx::query(
-        "UPDATE webhooks SET name = ?, prompt_template = ?, job_id = ?, enabled = ?, signature_required = ? WHERE id = ?",
+    crate::db::webhooks::update(
+        &state.db,
+        &webhook_id,
+        &device.user_id,
+        name.trim(),
+        prompt.trim(),
+        job_id.as_deref(),
+        enabled,
+        signature_required,
     )
-        .bind(name.trim())
-        .bind(prompt.trim())
-        .bind(&job_id)
-        .bind(if enabled { 1 } else { 0 })
-        .bind(if signature_required { 1 } else { 0 })
-        .bind(&webhook_id)
-        .execute(&state.db)
-        .await?;
+    .await?;
     let row = fetch(&state, &webhook_id, &device.user_id).await?;
     let _ = audit::record(
         &state.db,
@@ -242,12 +219,8 @@ pub async fn delete(
     Path(webhook_id): Path<String>,
     device: Device,
 ) -> ApiResult<axum::http::StatusCode> {
-    let result = sqlx::query("DELETE FROM webhooks WHERE id = ? AND user_id = ?")
-        .bind(&webhook_id)
-        .bind(&device.user_id)
-        .execute(&state.db)
-        .await?;
-    if result.rows_affected() == 0 {
+    let deleted = crate::db::webhooks::delete(&state.db, &webhook_id, &device.user_id).await?;
+    if !deleted {
         return Err(ApiError::NotFound("webhook not found".into()));
     }
     let _ = audit::record(
@@ -268,17 +241,9 @@ pub async fn rotate_secret(
 ) -> ApiResult<Json<Value>> {
     let row = fetch(&state, &webhook_id, &device.user_id).await?;
     let secret = uuid::Uuid::new_v4().simple().to_string();
-    sqlx::query("UPDATE webhooks SET secret = ? WHERE id = ? AND user_id = ?")
-        .bind(&secret)
-        .bind(&webhook_id)
-        .bind(&device.user_id)
-        .execute(&state.db)
-        .await?;
-    // Nonces issued under the old secret are no longer meaningful.
-    let _ = sqlx::query("DELETE FROM webhook_nonces WHERE webhook_id = ?")
-        .bind(&webhook_id)
-        .execute(&state.db)
-        .await;
+    crate::db::webhooks::set_secret(&state.db, &webhook_id, &device.user_id, &secret).await?;
+    // 旧 secret 签发的 nonce 不再有意义（删 webhook 时也会清）。
+    let _ = crate::db::webhooks::delete_nonces(&state.db, &webhook_id).await;
     let _ = audit::record(
         &state.db,
         Some(&device.id),
@@ -303,16 +268,9 @@ pub async fn deliveries(
     fetch(&state, &webhook_id, &device.user_id).await?;
     let limit = query.limit.unwrap_or(50).clamp(1, 200);
     let offset = query.offset.unwrap_or(0).max(0);
-    let rows: Vec<(String, String, Option<String>, Option<String>, Option<String>, String)> =
-        sqlx::query_as(
-            "SELECT id, status, turn_id, conversation_id, error, created_at FROM webhook_deliveries WHERE webhook_id = ? AND user_id = ? ORDER BY created_at DESC LIMIT ? OFFSET ?",
-        )
-        .bind(&webhook_id)
-        .bind(&device.user_id)
-        .bind(limit)
-        .bind(offset)
-        .fetch_all(&state.db)
-        .await?;
+    let rows =
+        crate::db::webhooks::deliveries(&state.db, &webhook_id, &device.user_id, limit, offset)
+            .await?;
     Ok(Json(json!({
         "deliveries": rows
             .into_iter()
@@ -336,11 +294,7 @@ pub async fn trigger(
     headers: HeaderMap,
     body: Bytes,
 ) -> ApiResult<Json<Value>> {
-    let row: Option<WebhookRow> =
-        sqlx::query_as("SELECT * FROM webhooks WHERE secret = ? AND enabled = 1")
-            .bind(&secret)
-            .fetch_optional(&state.db)
-            .await?;
+    let row: Option<WebhookRow> = crate::db::webhooks::find_by_secret(&state.db, &secret).await?;
     let Some(row) = row else {
         return Err(ApiError::NotFound("webhook not found".into()));
     };
@@ -472,17 +426,14 @@ pub async fn trigger(
         Some(id) => id.to_string(),
         None => {
             let id = uuid::Uuid::new_v4().simple().to_string();
-            let created = now_iso();
-            sqlx::query(
-                "INSERT INTO conversations(id, user_id, bot_id, title, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?)",
+            crate::db::conversations::create(
+                &state.db,
+                &id,
+                &row.user_id,
+                &row.bot_id,
+                &format!("Webhook · {}", row.name),
+                &now_iso(),
             )
-            .bind(&id)
-            .bind(&row.user_id)
-            .bind(&row.bot_id)
-            .bind(format!("Webhook · {}", row.name))
-            .bind(&created)
-            .bind(&created)
-            .execute(&state.db)
             .await?;
             id
         }
@@ -677,15 +628,7 @@ async fn verify_request(
         )
         .await);
     }
-    let inserted = sqlx::query(
-        "INSERT OR IGNORE INTO webhook_nonces(nonce, webhook_id, created_at) VALUES(?, ?, ?)",
-    )
-    .bind(nonce)
-    .bind(&row.id)
-    .bind(now_iso())
-    .execute(&state.db)
-    .await?;
-    if inserted.rows_affected() == 0 {
+    if !crate::db::webhooks::claim_nonce(&state.db, nonce, &row.id, &now_iso()).await? {
         return Err(refuse(
             state,
             row,
@@ -698,10 +641,7 @@ async fn verify_request(
     }
     let cutoff = (chrono::Utc::now() - chrono::Duration::minutes(10))
         .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-    let _ = sqlx::query("DELETE FROM webhook_nonces WHERE created_at < ?")
-        .bind(cutoff)
-        .execute(&state.db)
-        .await;
+    let _ = crate::db::webhooks::prune_nonces(&state.db, &cutoff).await;
     Ok(())
 }
 
@@ -744,18 +684,17 @@ async fn record_delivery(
     error: Option<&str>,
 ) {
     let id = uuid::Uuid::new_v4().simple().to_string();
-    let _ = sqlx::query(
-        "INSERT INTO webhook_deliveries(id, webhook_id, user_id, status, turn_id, conversation_id, error, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
+    let _ = crate::db::webhooks::record_delivery(
+        &state.db,
+        &id,
+        webhook_id,
+        user_id,
+        status,
+        turn_id,
+        conversation_id,
+        error,
+        &now_iso(),
     )
-    .bind(&id)
-    .bind(webhook_id)
-    .bind(user_id)
-    .bind(status)
-    .bind(turn_id)
-    .bind(conversation_id)
-    .bind(error)
-    .bind(now_iso())
-    .execute(&state.db)
     .await;
 }
 
@@ -770,11 +709,5 @@ async fn fetch_optional(
     id: &str,
     user_id: &str,
 ) -> ApiResult<Option<WebhookRow>> {
-    Ok(
-        sqlx::query_as("SELECT * FROM webhooks WHERE id = ? AND user_id = ?")
-            .bind(id)
-            .bind(user_id)
-            .fetch_optional(&state.db)
-            .await?,
-    )
+    Ok(crate::db::webhooks::find_for_user(&state.db, id, user_id).await?)
 }

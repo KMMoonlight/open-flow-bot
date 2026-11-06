@@ -131,3 +131,23 @@ pub struct DeviceRow {
     pub last_seen_at: Option<String>,
     pub revoked_at: Option<String>,
 }
+
+/// `webhooks` 表的显式列（避免 `SELECT *` 与 schema 硬耦合）。
+pub const WEBHOOK_COLUMNS: &str = "id, user_id, bot_id, name, secret, prompt_template, \
+conversation_id, job_id, enabled, signature_required, created_at";
+
+#[derive(Debug, sqlx::FromRow)]
+pub struct WebhookRow {
+    pub id: String,
+    pub user_id: String,
+    pub bot_id: String,
+    pub name: String,
+    pub secret: String,
+    pub prompt_template: String,
+    pub conversation_id: Option<String>,
+    /// 设置后触发这个定时任务，而不是新建一轮对话。
+    pub job_id: Option<String>,
+    pub enabled: i64,
+    pub signature_required: i64,
+    pub created_at: String,
+}

@@ -148,7 +148,10 @@
   ——读写都带 `user_id`、删除走事务级联、`SELECT *` 换成显式 `COLUMNS`；
   批 5 完成 `auth` 域：`routes/auth.rs` 16 → **0** 处，新增 `db/users.rs` + `db/devices.rs`
   ——所有按设备 id 的操作都限定 `user_id`、轮换令牌要求未撤销、首启认领密码的并发仲裁
-  留在 SQL 里）。
+  留在 SQL 里；
+  批 5 完成 `webhooks` 域：`routes/webhooks.rs` 14 → **0** 处，新增 `db/webhooks.rs`
+  ——管理类查询带 `user_id`、入站投递是唯一按 secret 定位 owner 的入口且要求 `enabled=1`、
+  nonce 用 `INSERT OR IGNORE` 把「占用 = 判断重放」合成一条语句）。
 - 业务代码中无状态字符串字面量比较。
 - 超过 200 行的函数从 19 个降到 ≤5 个。
 - 测试数从 351 增长到 ≥420（当前 377），CI 三 job 全绿。
