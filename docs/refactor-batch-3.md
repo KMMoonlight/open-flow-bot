@@ -229,3 +229,30 @@ pub static FIELDS: &[FieldSpec] = &[ /* 109 条 */ ];
 搬到一半就停下来的理由：step 已经把 `runtime.rs` 砍掉近一半（3,027 → 1,585），
 这个收益是真的；而"再搬 1,000 行让可见性收敛"需要重新设计 `AgentRuntime` 与
 `turn/` 的边界，值得单独一轮而不是顺带做。
+
+### PR 3.2c — 已完成（#18 真正收口）
+
+上一节写的"#18 只完成一半"在这一步解决了：把 `run_turn` / `resume_turn` / `run_loop`
+以及它们直接用到的事件发射、文本补全、记忆与技能快照搬进 `turn/core.rs`；把 17 个
+纯 helper 与数据结构（`PendingState` / `MemorySnapshot` / `ToolExecution` /
+`SmartVerdict` / `apply_*_transform` / `strip_images` / `call_tokens_for` /
+`model_for_provider` / `compression_split` / `prune_*`）搬进 `turn/lifecycle.rs`。
+
+| 指标 | 批 3 起点 | 3.2b 之后 | 现在 |
+| --- | --- | --- | --- |
+| `runtime.rs` | 3,083 行 | 1,585 | **534** |
+| `runtime.rs` 的 `pub(crate)` | 30 | 29 | **9** |
+| `turn/` 合计 | 1,982 行 | 3,000 | 3,100（`core` 817 + `lifecycle` 1,760 + 其余） |
+| 测试 | 401 | 406 | 406 |
+
+`runtime.rs` 现在只剩：`AgentRuntime` 结构体与构造、`start_turn`（spawn 入口）、
+`expire_approvals`、`recover_turns`、`active_turn_id` / `active_user_turn_count`、
+`boxed_provider`、`TURN_CREATE_LOCK`。**turn 的实现细节不再通过 `runtime.rs` 暴露。**
+
+回头看，3.2b 那次"只搬方法"的尝试之所以是白搬，是因为我把"可见性"当成了可以独立调节
+的旋钮——实际上它由**调用方向**决定。把调用方（`run_loop` 等）也搬过去之后，可见性
+自然就收回来了。这条写在这里，下次想"只搬一半"时先看看。
+
+顺带修掉一个测试自身的竞态：`tests/subagents.rs` 在状态落库后立刻断言通知行，
+而后台任务是"先写状态、再写通知"，并行跑全量时曾偶发失败（单独跑必过）。改成轮询
+200ms 上限，并在注释里写清这是测试的竞态而不是产品行为。

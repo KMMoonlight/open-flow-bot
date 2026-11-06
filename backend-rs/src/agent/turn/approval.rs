@@ -19,9 +19,10 @@ use std::collections::HashMap;
 use anyhow::Result;
 use serde_json::json;
 
+use super::lifecycle::SmartVerdict;
 use crate::agent::policy::requires_approval;
 use crate::agent::policy::tool_permitted;
-use crate::agent::runtime::{AgentRuntime, SmartVerdict, is_unattended_origin, turn_scope};
+use crate::agent::runtime::{AgentRuntime, is_unattended_origin, turn_scope};
 use crate::agent::types::ToolCall;
 use crate::db::models::TurnRow;
 use crate::services::settings::{ApprovalMode, UserSettings, deny_commands};

@@ -4,6 +4,7 @@
 //! 块里，边界见 `docs/refactor-batch-2.md`。
 
 pub(crate) mod approval;
+pub(crate) mod core;
 pub(crate) mod execute;
 pub(crate) mod finish;
 pub(crate) mod hooks;

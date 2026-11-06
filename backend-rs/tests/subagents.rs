@@ -141,12 +141,22 @@ async fn background_subagent_returns_run_and_completes() {
     assert_eq!(latest["status"], "completed", "{latest}");
     assert_eq!(latest["result"], "bg-ok");
 
-    let notification: Option<String> = sqlx::query_scalar(
-        "SELECT type FROM notifications WHERE user_id = 'default' AND type = 'subagent.completed' LIMIT 1",
-    )
-    .fetch_optional(&state.db)
-    .await
-    .unwrap();
+    // 通知由后台任务在状态落库**之后**写，二者之间有一个很短的窗口。这里轮询
+    // 而不是一次性断言：整套测试并行跑时曾经偶发失败过一次（全量跑挂了、单独跑
+    // 又过），属于测试自身的竞态，不是产品行为。
+    let mut notification: Option<String> = None;
+    for _ in 0..100 {
+        notification = sqlx::query_scalar(
+            "SELECT type FROM notifications WHERE user_id = 'default' AND type = 'subagent.completed' LIMIT 1",
+        )
+        .fetch_optional(&state.db)
+        .await
+        .unwrap();
+        if notification.is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
     assert_eq!(notification.as_deref(), Some("subagent.completed"));
 }
 

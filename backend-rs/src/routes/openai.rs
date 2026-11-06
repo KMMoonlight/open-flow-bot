@@ -16,7 +16,8 @@ use sha2::{Digest, Sha256};
 use tokio::sync::{broadcast, mpsc};
 
 use crate::agent::providers::{Provider, RequestOptions};
-use crate::agent::runtime::{active_turn_id, active_user_turn_count, strip_images};
+use crate::agent::runtime::{active_turn_id, active_user_turn_count};
+use crate::agent::turn::lifecycle::strip_images;
 use crate::agent::types::{ImageInput, Message, ProviderEvent, ToolCall};
 use crate::auth::Device;
 use crate::db::models::TurnRow;

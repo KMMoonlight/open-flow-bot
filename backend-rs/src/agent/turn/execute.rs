@@ -9,7 +9,8 @@ use std::collections::HashMap;
 use anyhow::Result;
 use futures_util::StreamExt;
 
-use crate::agent::runtime::{AgentRuntime, ToolExecution, edited_paths, result_edited_paths};
+use super::lifecycle::ToolExecution;
+use crate::agent::runtime::{AgentRuntime, edited_paths, result_edited_paths};
 use crate::agent::types::ToolCall;
 
 /// 执行阶段的结束方式。

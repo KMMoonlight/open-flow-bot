@@ -13,12 +13,10 @@ use anyhow::Result;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use super::lifecycle::{apply_text_transform, call_tokens_for, model_for_provider, strip_images};
 use crate::agent::policy::tool_permitted;
 use crate::agent::providers::RequestOptions;
-use crate::agent::runtime::{
-    AgentRuntime, apply_text_transform, call_tokens_for, model_for_provider, push_reasoning_block,
-    strip_images, turn_scope,
-};
+use crate::agent::runtime::{AgentRuntime, push_reasoning_block, turn_scope};
 use crate::agent::types::ProviderEvent;
 use crate::agent::types::{Message, ToolCall};
 use crate::db::models::TurnRow;
