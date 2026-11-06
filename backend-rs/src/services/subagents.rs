@@ -601,7 +601,7 @@ async fn drive_created(
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(35 * 60);
     while !status.is_terminal() {
         if std::time::Instant::now() >= deadline {
-            cancel_child(db, &turn_id, &run_id).await?;
+            crate::db::subagents::cancel_child(db, &turn_id, &run_id).await?;
             status = TurnStatus::Cancelled;
             break;
         }
@@ -611,7 +611,7 @@ async fn drive_created(
                 .fetch_optional(db)
                 .await?;
         if run_state.as_ref().map(|(value,)| value.as_str()) == Some("cancelled") {
-            cancel_child(db, &turn_id, &run_id).await?;
+            crate::db::subagents::cancel_child(db, &turn_id, &run_id).await?;
             status = TurnStatus::Cancelled;
             break;
         }
@@ -620,7 +620,7 @@ async fn drive_created(
                 let parent_cancelled =
                     crate::db::turns::cancel_requested(db, parent_turn_id).await?;
                 if parent_cancelled.unwrap_or(0) != 0 {
-                    cancel_child(db, &turn_id, &run_id).await?;
+                    crate::db::subagents::cancel_child(db, &turn_id, &run_id).await?;
                     status = TurnStatus::Cancelled;
                     break;
                 }
@@ -861,85 +861,17 @@ pub async fn run_status(
     }
 }
 
-async fn cancel_child(db: &SqlitePool, turn_id: &str, run_id: &str) -> Result<(), sqlx::Error> {
-    let now = now_iso();
-    crate::db::turns::cancel(db, turn_id, &now, true).await?;
-    sqlx::query(
-        "UPDATE approvals SET status = 'cancelled' WHERE turn_id = ? AND status = 'pending'",
-    )
-    .bind(turn_id)
-    .execute(db)
-    .await?;
-    sqlx::query(
-        "UPDATE subagent_runs SET status = 'cancelled', finished_at = ? WHERE id = ? AND status NOT IN ('completed','failed','cancelled','interrupted')",
-    )
-    .bind(&now)
-    .bind(run_id)
-    .execute(db)
-    .await?;
-    Ok(())
-}
-
 pub async fn cancel_run(
     db: &SqlitePool,
     user_id: &str,
     run_id: &str,
 ) -> Result<Option<SubagentCancelView>, sqlx::Error> {
-    let row: Option<(String, String, String)> = sqlx::query_as(
-        "SELECT id, child_turn_id, status FROM subagent_runs WHERE id = ? AND user_id = ?",
-    )
-    .bind(run_id)
-    .bind(user_id)
-    .fetch_optional(db)
-    .await?;
+    let row = crate::db::subagents::find_for_cancel(db, run_id, user_id).await?;
     let Some((id, child_turn_id, status)) = row else {
         return Ok(None);
     };
     if !run_status_is_terminal(&status) {
-        cancel_child(db, &child_turn_id, &id).await?;
+        crate::db::subagents::cancel_child(db, &child_turn_id, &id).await?;
     }
-    let row: Option<(
-        String,
-        String,
-        String,
-        Option<String>,
-        String,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-    )> = sqlx::query_as(
-        "SELECT id, child_conversation_id, goal, result, status, finished_at, result_json, error, worktree_json FROM subagent_runs WHERE id = ? AND user_id = ?",
-    )
-    .bind(&id)
-    .bind(user_id)
-    .fetch_optional(db)
-    .await?;
-    Ok(row.map(
-        |(
-            id,
-            child_conversation_id,
-            goal,
-            result,
-            status,
-            finished_at,
-            result_json,
-            error,
-            worktree_json,
-        )| {
-            SubagentCancelView {
-                id,
-                child_conversation_id,
-                goal,
-                result,
-                status,
-                finished_at,
-                result_json: result_json
-                    .and_then(|value| serde_json::from_str::<Value>(&value).ok()),
-                worktree: worktree_json
-                    .and_then(|value| serde_json::from_str::<Value>(&value).ok()),
-                error,
-            }
-        },
-    ))
+    crate::db::subagents::cancel_view(db, &id, user_id).await
 }

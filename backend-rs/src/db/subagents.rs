@@ -63,3 +63,87 @@ mod tests {
         assert!(find_for_user(&pool, "r-1", "u-2").await.unwrap().is_none());
     }
 }
+
+/// 取消一次子代理运行：连带取消它的 turn 与该 turn 上的待审批项。
+pub async fn cancel_child(db: &SqlitePool, turn_id: &str, run_id: &str) -> Result<(), sqlx::Error> {
+    let now = crate::db::now_iso();
+    crate::db::turns::cancel(db, turn_id, &now, true).await?;
+    sqlx::query(
+        "UPDATE approvals SET status = 'cancelled' WHERE turn_id = ? AND status = 'pending'",
+    )
+    .bind(turn_id)
+    .execute(db)
+    .await?;
+    sqlx::query(
+        "UPDATE subagent_runs SET status = 'cancelled', finished_at = ? WHERE id = ? AND status NOT IN ('completed','failed','cancelled','interrupted')",
+    )
+    .bind(&now)
+    .bind(run_id)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// 取取消所需的三个字段：run id、它的子 turn id、当前状态。
+pub async fn find_for_cancel(
+    db: &SqlitePool,
+    run_id: &str,
+    user_id: &str,
+) -> Result<Option<(String, String, String)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT id, child_turn_id, status FROM subagent_runs WHERE id = ? AND user_id = ?",
+    )
+    .bind(run_id)
+    .bind(user_id)
+    .fetch_optional(db)
+    .await
+}
+
+/// 取消后回读那条运行记录。
+pub async fn cancel_view(
+    db: &SqlitePool,
+    id: &str,
+    user_id: &str,
+) -> Result<Option<crate::services::subagents::SubagentCancelView>, sqlx::Error> {
+    #[allow(clippy::type_complexity)]
+    let row: Option<(
+        String,
+        String,
+        String,
+        Option<String>,
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    )> = sqlx::query_as(
+        "SELECT id, child_conversation_id, goal, result, status, finished_at, result_json, error, worktree_json FROM subagent_runs WHERE id = ? AND user_id = ?",
+    )
+    .bind(id)
+    .bind(user_id)
+    .fetch_optional(db)
+    .await?;
+    Ok(row.map(
+        |(
+            id,
+            child_conversation_id,
+            goal,
+            result,
+            status,
+            finished_at,
+            result_json,
+            error,
+            worktree_json,
+        )| crate::services::subagents::SubagentCancelView {
+            id,
+            child_conversation_id,
+            goal,
+            result,
+            status,
+            finished_at,
+            result_json: result_json.and_then(|value| serde_json::from_str(&value).ok()),
+            worktree: worktree_json.and_then(|value| serde_json::from_str(&value).ok()),
+            error,
+        },
+    ))
+}
