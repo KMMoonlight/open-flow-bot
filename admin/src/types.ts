@@ -1,4 +1,7 @@
 import type { BotResponse } from "./api-types/BotResponse";
+import type { ConversationCreated as ConversationCreatedType } from "./api-types/ConversationCreated";
+import type { ConversationListItem } from "./api-types/ConversationListItem";
+import type { ConversationResponse } from "./api-types/ConversationResponse";
 
 // 前端 DTO 类型。
 //
@@ -136,24 +139,11 @@ export interface BotSettings {
   disabled_tools?: string[];
 }
 
-export interface ConversationSummary {
-  id: string;
-  title: string;
-  bot_id: string;
-  created_at: string;
-  updated_at: string;
-  last_message: string;
-}
+// 会话三个形状都来自后端生成，见 `src/api-types/`。
+export type ConversationSummary = ConversationListItem;
+export type ConversationCreated = ConversationCreatedType;
 
-export interface Conversation {
-  id: string;
-  user_id: string;
-  bot_id: string;
-  title: string;
-  created_at: string;
-  updated_at: string;
-  archived_at: string | null;
-}
+export type Conversation = ConversationResponse;
 
 export interface Attachment {
   id: string;

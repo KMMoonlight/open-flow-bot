@@ -12,6 +12,21 @@ pub fn api_type_source(name: &str) -> Result<String, String> {
             crate::routes::bots::BotResponse::export_to_string(&config)
                 .map_err(|error| error.to_string())
         }
+        "ConversationResponse" => {
+            let config = ts_rs::Config::default();
+            crate::routes::conversations::ConversationResponse::export_to_string(&config)
+                .map_err(|error| error.to_string())
+        }
+        "ConversationListItem" => {
+            let config = ts_rs::Config::default();
+            crate::routes::conversations::ConversationListItem::export_to_string(&config)
+                .map_err(|error| error.to_string())
+        }
+        "ConversationCreated" => {
+            let config = ts_rs::Config::default();
+            crate::routes::conversations::ConversationCreated::export_to_string(&config)
+                .map_err(|error| error.to_string())
+        }
         other => Err(format!("未知的接口类型: {other}")),
     }
 }

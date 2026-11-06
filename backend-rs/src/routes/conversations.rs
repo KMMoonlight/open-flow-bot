@@ -22,6 +22,61 @@ use crate::state::AppState;
 
 pub use crate::db::models::ConversationRow;
 
+/// 会话详情（`GET` / `PATCH`）。
+///
+/// 对外契约：改动会生成到 `admin/src/api-types/ConversationResponse.ts`，
+/// 前端编译期就会报错。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../admin/src/api-types/")]
+pub struct ConversationResponse {
+    pub id: String,
+    pub user_id: String,
+    pub bot_id: String,
+    pub title: String,
+    pub created_at: String,
+    pub updated_at: String,
+    pub archived_at: Option<String>,
+}
+
+impl From<crate::db::models::ConversationRow> for ConversationResponse {
+    fn from(row: crate::db::models::ConversationRow) -> Self {
+        Self {
+            id: row.id,
+            user_id: row.user_id,
+            bot_id: row.bot_id,
+            title: row.title,
+            created_at: row.created_at,
+            updated_at: row.updated_at,
+            archived_at: row.archived_at,
+        }
+    }
+}
+
+/// 会话列表项：多一个最后消息预览（截断到 200 字符）。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../admin/src/api-types/")]
+pub struct ConversationListItem {
+    pub id: String,
+    pub title: String,
+    pub bot_id: String,
+    pub created_at: String,
+    pub updated_at: String,
+    pub last_message: String,
+}
+
+/// 新建会话的响应：列表项形状再加 `user_id`。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../admin/src/api-types/")]
+pub struct ConversationCreated {
+    pub id: String,
+    pub user_id: String,
+    pub bot_id: String,
+    pub title: String,
+    pub created_at: String,
+    pub updated_at: String,
+    pub last_message: String,
+}
+
 use crate::db::models::MessageRow;
 
 #[derive(Deserialize)]
@@ -104,7 +159,7 @@ pub async fn list(
     State(state): State<AppState>,
     device: Device,
     Query(query): Query<ListQuery>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<Vec<ConversationListItem>>> {
     let rows = crate::db::conversations::list(
         &state.db,
         &device.user_id,
@@ -114,27 +169,28 @@ pub async fn list(
         query.offset.max(0),
     )
     .await?;
-    let items: Vec<Value> = rows
+    let items: Vec<ConversationListItem> = rows
         .into_iter()
-        .map(|row| {
-            json!({
-                "id": row.id,
-                "title": row.title,
-                "bot_id": row.bot_id,
-                "created_at": row.created_at,
-                "updated_at": row.updated_at,
-                "last_message": row.last_message.map(|v| v.chars().take(200).collect::<String>()).unwrap_or_default(),
-            })
+        .map(|row| ConversationListItem {
+            id: row.id,
+            title: row.title,
+            bot_id: row.bot_id,
+            created_at: row.created_at,
+            updated_at: row.updated_at,
+            last_message: row
+                .last_message
+                .map(|value| value.chars().take(200).collect::<String>())
+                .unwrap_or_default(),
         })
         .collect();
-    Ok(Json(Value::Array(items)))
+    Ok(Json(items))
 }
 
 pub async fn create(
     State(state): State<AppState>,
     device: Device,
     Json(body): Json<CreateConversation>,
-) -> ApiResult<(axum::http::StatusCode, Json<Value>)> {
+) -> ApiResult<(axum::http::StatusCode, Json<ConversationCreated>)> {
     let bot_id = match body.bot_id.as_deref() {
         Some(bot_id) => {
             if users::bot_for_user(&state.db, bot_id, &device.user_id)
@@ -174,15 +230,15 @@ pub async fn create(
     .await;
     Ok((
         axum::http::StatusCode::CREATED,
-        Json(json!({
-            "id": conversation_id,
-            "user_id": device.user_id,
-            "bot_id": bot_id,
-            "title": title,
-            "created_at": created,
-            "updated_at": created,
-            "last_message": "",
-        })),
+        Json(ConversationCreated {
+            id: conversation_id,
+            user_id: device.user_id,
+            bot_id,
+            title,
+            created_at: created.clone(),
+            updated_at: created,
+            last_message: String::new(),
+        }),
     ))
 }
 
@@ -190,9 +246,9 @@ pub async fn get_one(
     State(state): State<AppState>,
     Path(conversation_id): Path<String>,
     device: Device,
-) -> ApiResult<Json<ConversationRow>> {
+) -> ApiResult<Json<ConversationResponse>> {
     let row = crate::db::conversations::find(&state.db, &conversation_id, &device.user_id).await?;
-    row.map(Json)
+    row.map(|row| Json(row.into()))
         .ok_or_else(|| ApiError::NotFound("conversation not found".into()))
 }
 

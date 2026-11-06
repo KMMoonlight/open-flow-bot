@@ -18,7 +18,12 @@ fn generated_types_are_up_to_date() {
     let tmp = tempfile::TempDir::new().unwrap();
 
     let _ = &tmp;
-    for name in ["BotResponse"] {
+    for name in [
+        "BotResponse",
+        "ConversationResponse",
+        "ConversationListItem",
+        "ConversationCreated",
+    ] {
         let generated = personal_agent_backend::api_types::api_type_source(name)
             .unwrap_or_else(|error| panic!("生成 {name} 失败: {error}"));
         let path = dir.join(format!("{name}.ts"));
