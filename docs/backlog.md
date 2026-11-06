@@ -154,7 +154,10 @@
   nonce 用 `INSERT OR IGNORE` 把「占用 = 判断重放」合成一条语句；
   批 5 完成 `files` 域：`routes/files.rs` 10 → **0** 处，新增 `db/files.rs`——按 id 取
   元数据/删除一律带 `user_id`（file id 在 URL 里可见）、配额按 sha256 去重后求和、
-  删除时「还有几行引用同一 blob」决定物理文件能否 remove）。
+  删除时「还有几行引用同一 blob」决定物理文件能否 remove；
+  批 5 完成 `metrics` 域：`routes/metrics.rs` 14 → **0** 处，新增 `db/metrics.rs`
+  ——`user_counts` / `global_counts` 两个结构体把「数哪张表的哪些行」的口径收在一处，
+  控制台与 Prometheus 共用）。
 - 业务代码中无状态字符串字面量比较。
 - 超过 200 行的函数从 19 个降到 ≤5 个。
 - 测试数从 351 增长到 ≥420（当前 377），CI 三 job 全绿。

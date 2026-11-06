@@ -8,68 +8,27 @@ use crate::error::ApiResult;
 use crate::state::AppState;
 
 pub async fn metrics(State(state): State<AppState>, device: Device) -> ApiResult<Json<Value>> {
-    let user_id = &device.user_id;
-    let devices: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM devices WHERE revoked_at IS NULL AND user_id = ?")
-            .bind(user_id)
-            .fetch_one(&state.db)
-            .await?;
-    let conversations: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM conversations WHERE user_id = ?")
-            .bind(user_id)
-            .fetch_one(&state.db)
-            .await?;
-    let messages = crate::db::messages::count_for_user(&state.db, user_id).await?;
-    let turns = crate::db::turns::count_for_user(&state.db, user_id).await?;
-    let approvals_pending: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM approvals WHERE status = 'pending' AND turn_id IN (SELECT id FROM turns WHERE user_id = ?)",
-    )
-    .bind(user_id)
-    .fetch_one(&state.db)
-    .await?;
-    let jobs_enabled: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM jobs WHERE enabled = 1 AND user_id = ?")
-            .bind(user_id)
-            .fetch_one(&state.db)
-            .await?;
-    let subagents: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM subagent_runs WHERE user_id = ?")
-        .bind(user_id)
-        .fetch_one(&state.db)
-        .await?;
-    let mcp_servers: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM mcp_servers WHERE enabled = 1 AND user_id = ?")
-            .bind(user_id)
-            .fetch_one(&state.db)
-            .await?;
-    let (total_tokens, total_cost_usd) =
-        crate::db::turns::totals_for_user(&state.db, user_id).await?;
-    let audit_events: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM audit_log WHERE user_id = ?")
-        .bind(user_id)
-        .fetch_one(&state.db)
-        .await?;
+    let counts = crate::db::metrics::user_counts(&state.db, &device.user_id).await?;
     Ok(Json(json!({
         "server_time": now_iso(),
         "version": state.version,
         "uptime_seconds": state.started_at.elapsed().as_secs(),
-        "devices_active": devices,
-        "conversations": conversations,
-        "messages": messages,
-        "turns": turns,
-        "approvals_pending": approvals_pending,
-        "jobs_enabled": jobs_enabled,
-        "subagent_runs": subagents,
-        "mcp_servers": mcp_servers,
-        "total_tokens": total_tokens,
-        "total_cost_usd": total_cost_usd,
-        "audit_events": audit_events,
+        "devices_active": counts.devices_active,
+        "conversations": counts.conversations,
+        "messages": counts.messages,
+        "turns": counts.turns,
+        "approvals_pending": counts.approvals_pending,
+        "jobs_enabled": counts.jobs_enabled,
+        "subagent_runs": counts.subagent_runs,
+        "mcp_servers": counts.mcp_servers,
+        "total_tokens": counts.total_tokens,
+        "total_cost_usd": counts.total_cost_usd,
+        "audit_events": counts.audit_events,
     })))
 }
 
 pub async fn heartbeat(State(state): State<AppState>, _device: Device) -> ApiResult<Json<Value>> {
-    let database = sqlx::query_scalar::<_, i64>("SELECT 1")
-        .fetch_one(&state.db)
-        .await
-        .is_ok();
+    let database = crate::db::metrics::ping(&state.db).await;
     Ok(Json(json!({
         "status": if database { "ok" } else { "degraded" },
         "time": now_iso(),
@@ -82,29 +41,7 @@ pub async fn prometheus(
     State(state): State<AppState>,
     _device: Device,
 ) -> ApiResult<impl axum::response::IntoResponse> {
-    let users: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE disabled_at IS NULL")
-        .fetch_one(&state.db)
-        .await?;
-    let devices: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM devices WHERE revoked_at IS NULL")
-        .fetch_one(&state.db)
-        .await?;
-    let conversations: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM conversations")
-        .fetch_one(&state.db)
-        .await?;
-    let messages = crate::db::messages::count_all(&state.db).await?;
-    let turns = crate::db::turns::count_all(&state.db).await?;
-    let running_turns = crate::db::turns::count_running(&state.db).await?;
-    let approvals_pending: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM approvals WHERE status = 'pending'")
-            .fetch_one(&state.db)
-            .await?;
-    let jobs_enabled: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM jobs WHERE enabled = 1")
-        .fetch_one(&state.db)
-        .await?;
-    let (total_tokens, total_cost_usd) = crate::db::turns::totals_all(&state.db).await?;
-    let audit_events: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM audit_log")
-        .fetch_one(&state.db)
-        .await?;
+    let counts = crate::db::metrics::global_counts(&state.db).await?;
     let body = format!(
         "# HELP pa_uptime_seconds Process uptime.\n# TYPE pa_uptime_seconds gauge\npa_uptime_seconds {}\n\
          # HELP pa_users Active users.\n# TYPE pa_users gauge\npa_users {}\n\
@@ -119,17 +56,17 @@ pub async fn prometheus(
          # HELP pa_cost_usd_total Estimated cost in USD.\n# TYPE pa_cost_usd_total counter\npa_cost_usd_total {}\n\
          # HELP pa_audit_events Audit entries.\n# TYPE pa_audit_events counter\npa_audit_events {}\n",
         state.started_at.elapsed().as_secs(),
-        users,
-        devices,
-        conversations,
-        messages,
-        turns,
-        running_turns,
-        approvals_pending,
-        jobs_enabled,
-        total_tokens,
-        total_cost_usd,
-        audit_events,
+        counts.users,
+        counts.devices_active,
+        counts.conversations,
+        counts.messages,
+        counts.turns,
+        counts.running_turns,
+        counts.approvals_pending,
+        counts.jobs_enabled,
+        counts.total_tokens,
+        counts.total_cost_usd,
+        counts.audit_events,
     );
     Ok((
         [(
