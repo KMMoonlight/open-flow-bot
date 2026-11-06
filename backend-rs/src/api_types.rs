@@ -64,6 +64,19 @@ api_types! {
     "UserCreated" => crate::routes::users::UserCreated,
     "UserUpdated" => crate::routes::users::UserUpdated,
     "UserChanges" => crate::routes::users::UserChanges,
+    // skills
+    "SkillSummary" => crate::routes::skills::SkillSummary,
+    "SkillDetail" => crate::routes::skills::SkillDetail,
+    "SkillReport" => crate::routes::skills::SkillReport,
+    "CuratorReport" => crate::routes::skills::CuratorReport,
+    // bots 设置
+    "BotSettingsResponse" => crate::routes::bots::BotSettingsResponse,
+    // providers
+    "ConnectionResponse" => crate::services::provider_connections::ConnectionResponse,
+    "ProviderKind" => crate::services::provider_connections::ProviderKind,
+    "ProviderConnectionList" => crate::routes::providers::ProviderConnectionList,
+    "ProviderConnectionResult" => crate::routes::providers::ProviderConnectionResult,
+    "ProviderDeleted" => crate::routes::providers::ProviderDeleted,
     // jobs 运行记录
     "JobRunResponse" => crate::services::jobs::JobRunResponse,
     "JobTriggered" => crate::routes::jobs::JobTriggered,

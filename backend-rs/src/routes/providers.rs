@@ -1,7 +1,7 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::auth::Admin;
 use crate::error::{ApiError, ApiResult};
@@ -71,22 +71,46 @@ fn input(
     }
 }
 
-pub async fn list(State(state): State<AppState>, _admin: Admin) -> ApiResult<Json<Value>> {
+/// provider 连接列表（含类型目录）。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct ProviderConnectionList {
+    pub connections: Vec<provider_connections::ConnectionResponse>,
+    pub kinds: Vec<provider_connections::ProviderKind>,
+    pub vault_enabled: bool,
+}
+
+/// 单条连接的操作回执。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct ProviderConnectionResult {
+    pub connection: provider_connections::ConnectionResponse,
+    pub vault_enabled: bool,
+}
+
+/// 删除回执：带上被删的名字，界面据此提示删了哪个。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct ProviderDeleted {
+    pub deleted: String,
+}
+
+pub async fn list(
+    State(state): State<AppState>,
+    _admin: Admin,
+) -> ApiResult<Json<ProviderConnectionList>> {
     let connections = provider_connections::views(&state.db, &state.secrets)
         .await
         .map_err(ApiError::Internal)?;
-    Ok(Json(json!({
-        "connections": connections,
-        "kinds": provider_connections::kinds_json(),
-        "vault_enabled": state.secrets.enabled(),
-    })))
+    Ok(Json(ProviderConnectionList {
+        connections,
+        kinds: provider_connections::kinds_json(),
+        vault_enabled: state.secrets.enabled(),
+    }))
 }
 
 pub async fn create(
     State(state): State<AppState>,
     admin: Admin,
     Json(body): Json<CreateRequest>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<ProviderConnectionResult>> {
     let _guard = state.config_save_lock.lock().await;
     let row = provider_connections::create(
         &state.db,
@@ -120,10 +144,10 @@ pub async fn create(
         json!({"name": row.name, "kind": row.kind, "enabled": row.enabled != 0}),
     )
     .await;
-    Ok(Json(json!({
-        "connection": provider_connections::view(&row, configured),
-        "vault_enabled": state.secrets.enabled(),
-    })))
+    Ok(Json(ProviderConnectionResult {
+        connection: provider_connections::view(&row, configured),
+        vault_enabled: state.secrets.enabled(),
+    }))
 }
 
 pub async fn update(
@@ -131,7 +155,7 @@ pub async fn update(
     Path(name): Path<String>,
     admin: Admin,
     Json(body): Json<UpdateRequest>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<ProviderConnectionResult>> {
     let _guard = state.config_save_lock.lock().await;
     provider_connections::get(&state.db, &name)
         .await
@@ -170,17 +194,17 @@ pub async fn update(
         json!({"name": row.name, "kind": row.kind, "enabled": row.enabled != 0}),
     )
     .await;
-    Ok(Json(json!({
-        "connection": provider_connections::view(&row, configured),
-        "vault_enabled": state.secrets.enabled(),
-    })))
+    Ok(Json(ProviderConnectionResult {
+        connection: provider_connections::view(&row, configured),
+        vault_enabled: state.secrets.enabled(),
+    }))
 }
 
 pub async fn delete(
     State(state): State<AppState>,
     Path(name): Path<String>,
     admin: Admin,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<ProviderDeleted>> {
     let _guard = state.config_save_lock.lock().await;
     let row = provider_connections::delete(&state.db, &state.secrets, &name)
         .await
@@ -200,5 +224,7 @@ pub async fn delete(
         json!({"name": row.name, "kind": row.kind}),
     )
     .await;
-    Ok(Json(json!({"deleted": row.name})))
+    Ok(Json(ProviderDeleted {
+        deleted: row.name.clone(),
+    }))
 }

@@ -352,18 +352,29 @@ fn validate_bot_settings(
     Ok(())
 }
 
+/// bot 的逐项设置覆盖。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct BotSettingsResponse {
+    pub bot_id: String,
+    /// 键集合由 `settings` 白名单校验，值为同名设置项——这里给 `Record<string, unknown>`
+    /// 而不是 `unknown`，是因为"是个键值映射"这件事本身是确定的。
+    #[ts(type = "Record<string, unknown>")]
+    pub settings: Value,
+}
+
 pub async fn get_settings(
     State(state): State<AppState>,
     Path(bot_id): Path<String>,
     device: Device,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<BotSettingsResponse>> {
     let row = users::bot_for_user(&state.db, &bot_id, &device.user_id)
         .await?
         .ok_or_else(|| ApiError::NotFound("bot not found".into()))?;
-    Ok(Json(json!({
-        "bot_id": row.id,
-        "settings": parse_settings(&row),
-    })))
+    let settings = parse_settings(&row);
+    Ok(Json(BotSettingsResponse {
+        bot_id: row.id,
+        settings,
+    }))
 }
 
 pub async fn update_settings(
@@ -371,7 +382,7 @@ pub async fn update_settings(
     Path(bot_id): Path<String>,
     device: Device,
     Json(body): Json<Value>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<BotSettingsResponse>> {
     users::bot_for_user(&state.db, &bot_id, &device.user_id)
         .await?
         .ok_or_else(|| ApiError::NotFound("bot not found".into()))?;
@@ -394,7 +405,10 @@ pub async fn update_settings(
         json!({"keys": body.as_object().map(|object| object.keys().cloned().collect::<Vec<_>>())}),
     )
     .await;
-    Ok(Json(json!({"bot_id": bot_id, "settings": body})))
+    Ok(Json(BotSettingsResponse {
+        bot_id,
+        settings: body,
+    }))
 }
 
 pub async fn restore(

@@ -1,7 +1,6 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use serde_json::{Value, json};
 use sqlx::{FromRow, SqlitePool};
 
 use crate::agent::Provider;
@@ -413,23 +412,59 @@ pub fn kind_spec(kind: &str) -> Option<KindSpec> {
     KINDS.iter().copied().find(|spec| spec.value == kind)
 }
 
-pub fn kinds_json() -> Value {
-    Value::Array(
-        KINDS
-            .iter()
-            .map(|spec| {
-                json!({
-                    "value": spec.value,
-                    "label": spec.label,
-                    "default_base_url": spec.default_base_url,
-                    "needs_api_version": spec.needs_api_version,
-                    "group": spec.group,
-                })
-            })
-            .collect(),
-    )
+/// 已配置的 provider 连接（对外形状，**不含 API key**）。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct ConnectionResponse {
+    pub name: String,
+    pub kind: String,
+    pub base_url: String,
+    pub model: String,
+    pub api_version: String,
+    pub enabled: bool,
+    /// 是否已经填过 API key（只回布尔，不回密钥）。
+    pub configured: bool,
+    pub created_at: String,
+    pub updated_at: String,
 }
 
+impl From<(&Connection, bool)> for ConnectionResponse {
+    fn from((row, configured): (&Connection, bool)) -> Self {
+        Self {
+            name: row.name.clone(),
+            kind: row.kind.clone(),
+            base_url: row.base_url.clone(),
+            model: row.model.clone(),
+            api_version: row.api_version.clone(),
+            enabled: row.enabled != 0,
+            configured,
+            created_at: row.created_at.clone(),
+            updated_at: row.updated_at.clone(),
+        }
+    }
+}
+
+/// provider 类型目录的一项。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct ProviderKind {
+    pub value: String,
+    pub label: String,
+    pub default_base_url: String,
+    pub needs_api_version: bool,
+    pub group: String,
+}
+
+pub fn kinds_json() -> Vec<ProviderKind> {
+    KINDS
+        .iter()
+        .map(|spec| ProviderKind {
+            value: spec.value.to_string(),
+            label: spec.label.to_string(),
+            default_base_url: spec.default_base_url.to_string(),
+            needs_api_version: spec.needs_api_version,
+            group: spec.group.to_string(),
+        })
+        .collect()
+}
 #[derive(Clone, Debug, FromRow)]
 pub struct Connection {
     pub name: String,
@@ -705,7 +740,10 @@ pub async fn delete(
     Ok(existing)
 }
 
-pub async fn views(db: &SqlitePool, secrets: &SecretStore) -> Result<Vec<Value>, String> {
+pub async fn views(
+    db: &SqlitePool,
+    secrets: &SecretStore,
+) -> Result<Vec<ConnectionResponse>, String> {
     let rows = list(db).await?;
     let mut views = Vec::with_capacity(rows.len());
     for row in rows {
@@ -721,18 +759,8 @@ pub async fn views(db: &SqlitePool, secrets: &SecretStore) -> Result<Vec<Value>,
     Ok(views)
 }
 
-pub fn view(row: &Connection, configured: bool) -> Value {
-    json!({
-        "name": row.name,
-        "kind": row.kind,
-        "base_url": row.base_url,
-        "model": row.model,
-        "api_version": row.api_version,
-        "enabled": row.enabled != 0,
-        "configured": configured,
-        "created_at": row.created_at,
-        "updated_at": row.updated_at,
-    })
+pub fn view(row: &Connection, configured: bool) -> ConnectionResponse {
+    ConnectionResponse::from((row, configured))
 }
 
 pub async fn register_all(

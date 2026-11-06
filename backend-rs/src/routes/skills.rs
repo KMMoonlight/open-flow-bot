@@ -1,7 +1,7 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::auth::Device;
 use crate::error::{ApiError, ApiResult};
@@ -22,47 +22,90 @@ pub struct SkillUpsert {
     pub pinned: Option<bool>,
 }
 
-pub async fn list(State(state): State<AppState>, device: Device) -> Json<Value> {
+pub async fn list(State(state): State<AppState>, device: Device) -> Json<Vec<SkillSummary>> {
     let store = SkillStore::new(state.config.skills_dir_for_user(&device.user_id));
-    let skills: Vec<Value> = store
+    let skills: Vec<SkillSummary> = store
         .list()
         .into_iter()
-        .map(|skill| {
-            json!({
-                "name": skill.name,
-                "description": skill.description,
-                "updated_at": skill.updated_at,
-                "pinned": skill.pinned,
-            })
+        .map(|skill| SkillSummary {
+            name: skill.name,
+            description: skill.description,
+            updated_at: skill.updated_at,
+            pinned: skill.pinned,
         })
         .collect();
-    Json(Value::Array(skills))
+    Json(skills)
+}
+
+/// 技能列表项（不含正文）。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct SkillSummary {
+    pub name: String,
+    pub description: String,
+    pub updated_at: String,
+    pub pinned: bool,
+}
+
+/// 技能详情。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct SkillDetail {
+    pub name: String,
+    pub description: String,
+    pub content: String,
+    /// 技能文件在用户目录下的相对路径。
+    pub path: String,
+    pub updated_at: String,
+    pub pinned: bool,
+}
+
+/// 技能仓库里的一条（带使用统计与清理建议）。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct SkillReport {
+    pub name: String,
+    pub description: String,
+    pub updated_at: String,
+    pub age_days: i64,
+    pub pinned: bool,
+    pub referenced_by_jobs: i64,
+    pub use_count: i64,
+    pub last_used_at: Option<String>,
+    pub stale: bool,
+    /// `keep` / `review` / `archive`。
+    pub suggested_action: String,
+}
+
+/// 技能整理报告。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct CuratorReport {
+    pub skills: Vec<SkillReport>,
+    pub stale_after_days: i64,
+    pub archive_after_days: i64,
 }
 
 pub async fn get(
     State(state): State<AppState>,
     Path(name): Path<String>,
     device: Device,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<SkillDetail>> {
     let store = SkillStore::new(state.config.skills_dir_for_user(&device.user_id));
     let skill = store
         .get(&name)
         .ok_or_else(|| ApiError::NotFound("skill not found".into()))?;
-    Ok(Json(json!({
-        "name": skill.name,
-        "description": skill.description,
-        "content": skill.content,
-        "path": skill.path,
-        "updated_at": skill.updated_at,
-        "pinned": skill.pinned,
-    })))
+    Ok(Json(SkillDetail {
+        name: skill.name,
+        description: skill.description,
+        content: skill.content,
+        path: skill.path,
+        updated_at: skill.updated_at,
+        pinned: skill.pinned,
+    }))
 }
 
 pub async fn upsert(
     State(state): State<AppState>,
     device: Device,
     Json(body): Json<SkillUpsert>,
-) -> ApiResult<(axum::http::StatusCode, Json<Value>)> {
+) -> ApiResult<(axum::http::StatusCode, Json<SkillDetail>)> {
     let store = SkillStore::new(state.config.skills_dir_for_user(&device.user_id));
     let skill = store
         .upsert(&body.name, &body.description, &body.content, body.pinned)
@@ -77,12 +120,14 @@ pub async fn upsert(
     .await;
     Ok((
         axum::http::StatusCode::CREATED,
-        Json(json!({
-            "name": skill.name,
-            "description": skill.description,
-            "updated_at": skill.updated_at,
-            "pinned": skill.pinned,
-        })),
+        Json(SkillDetail {
+            name: skill.name,
+            description: skill.description,
+            content: skill.content,
+            path: skill.path,
+            updated_at: skill.updated_at,
+            pinned: skill.pinned,
+        }),
     ))
 }
 
@@ -107,7 +152,10 @@ fn epoch_from_iso(value: &str) -> i64 {
         .unwrap_or(0)
 }
 
-pub async fn curator(State(state): State<AppState>, device: Device) -> ApiResult<Json<Value>> {
+pub async fn curator(
+    State(state): State<AppState>,
+    device: Device,
+) -> ApiResult<Json<CuratorReport>> {
     let store = SkillStore::new(state.config.skills_dir_for_user(&device.user_id));
     let references = job_skill_references(&state, &device.user_id).await?;
     let usage_rows = crate::db::skills::usage_rows(&state.db, &device.user_id).await?;
@@ -119,7 +167,7 @@ pub async fn curator(State(state): State<AppState>, device: Device) -> ApiResult
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_secs() as i64)
         .unwrap_or(0);
-    let skills: Vec<Value> = store
+    let skills: Vec<SkillReport> = store
         .list()
         .into_iter()
         .map(|skill| {
@@ -148,25 +196,29 @@ pub async fn curator(State(state): State<AppState>, device: Device) -> ApiResult
             } else {
                 "keep"
             };
-            json!({
-                "name": skill.name,
-                "description": skill.description,
-                "updated_at": skill.updated_at,
-                "age_days": age_days,
-                "pinned": skill.pinned,
-                "referenced_by_jobs": referenced_by_jobs,
-                "use_count": use_count,
-                "last_used_at": if last_used_at.is_empty() { Value::Null } else { Value::String(last_used_at) },
-                "stale": stale,
-                "suggested_action": suggested_action,
-            })
+            SkillReport {
+                name: skill.name,
+                description: skill.description,
+                updated_at: skill.updated_at,
+                age_days,
+                pinned: skill.pinned,
+                referenced_by_jobs,
+                use_count,
+                last_used_at: if last_used_at.is_empty() {
+                    None
+                } else {
+                    Some(last_used_at)
+                },
+                stale,
+                suggested_action: suggested_action.to_string(),
+            }
         })
         .collect();
-    Ok(Json(json!({
-        "skills": skills,
-        "stale_after_days": STALE_AFTER_DAYS,
-        "archive_after_days": ARCHIVE_AFTER_DAYS,
-    })))
+    Ok(Json(CuratorReport {
+        skills,
+        stale_after_days: STALE_AFTER_DAYS,
+        archive_after_days: ARCHIVE_AFTER_DAYS,
+    }))
 }
 
 pub async fn archive(
