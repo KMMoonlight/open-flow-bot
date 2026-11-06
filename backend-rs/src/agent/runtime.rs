@@ -521,32 +521,21 @@ impl AgentRuntime {
         let mut edited_paths_seen: Vec<String> = vec![];
         let mut verify_rounds = 0usize;
         for _ in 0..max_steps {
-            if self.cancel_if_requested(&turn).await? {
+            let prepared = crate::agent::turn::step::StepContextInputs {
+                settings: &settings,
+                model: &model,
+                max_context_tokens,
+                supports_images,
+                memory_vector: memory_vector.as_deref(),
+                context_files: &context_files,
+                hook_context: &hook_context,
+            };
+            let Some(step) = self.prepare_step_messages(&turn, prepared).await? else {
                 return Ok(());
-            }
-            self.maybe_compress(&turn, settings.raw_map(), &model, max_context_tokens)
-                .await?;
-            let messages = self
-                .history(
-                    &turn,
-                    settings.raw_map(),
-                    max_context_tokens,
-                    supports_images,
-                    memory_vector.as_deref(),
-                    &context_files,
-                    &hook_context,
-                )
-                .await?;
-            let estimated_input_tokens = tokens::estimate_messages(&messages);
-            // Transform hooks need the complete answer, so only suppress
-            // streaming when one is configured.
-            let transform_llm_output = hooks::has_hooks(
-                &self.db,
-                &turn.user_id,
-                Some(&turn.bot_id),
-                "transform_llm_output",
-            )
-            .await;
+            };
+            let messages = step.messages;
+            let estimated_input_tokens = step.estimated_input_tokens;
+            let transform_llm_output = step.transform_hooks;
             let inputs = crate::agent::turn::stream::StreamInputs {
                 model: &model,
                 primary_provider: &primary_provider,
@@ -579,75 +568,24 @@ impl AgentRuntime {
                 mut calls,
                 reasoning,
             } = call;
-            // Deferred MCP schemas are invoked through the tool_call bridge.
-            // Expand it before the assistant message is persisted so approval
-            // decisions, allowlists, hardline checks and audit all see the
-            // concrete MCP tool rather than an opaque wrapper.
-            self.registry.expand_bridge_calls(&turn.user_id, &mut calls);
-            // Shell hooks run before the assistant message is persisted and
-            // before approval policy, so modified arguments are what the user
-            // approves and what the model's history shows. Hardline and the
-            // deny list are evaluated again on the final arguments below.
-            let mut hook_blocked: HashMap<String, String> = HashMap::new();
-            let mut hook_approved: HashMap<String, String> = HashMap::new();
-            if !calls.is_empty() {
-                let scope = turn_scope(&turn);
-                for call in calls.iter_mut() {
-                    if !tool_permitted(&call.name, &allowed_tools, &disabled_tools) {
-                        continue;
-                    }
-                    let outcome = hooks::pre_tool_call(
-                        &self.db,
-                        self.config.clone(),
-                        self.registry.executor(),
-                        &turn.user_id,
-                        Some(&turn.bot_id),
-                        &scope,
-                        json!({
-                            "tool_name": call.name,
-                            "args": call.arguments,
-                            "tool_call_id": call.id,
-                            "turn_id": turn.id,
-                            "conversation_id": turn.conversation_id,
-                        }),
-                    )
-                    .await;
-                    if let Some(message) = outcome.block {
-                        hook_blocked.insert(call.id.clone(), message);
-                        continue;
-                    }
-                    if outcome.args != call.arguments {
-                        call.arguments = outcome.args;
-                        call.raw_arguments = call.arguments.to_string();
-                    }
-                    if let Some(message) = outcome.approve {
-                        hook_approved.insert(call.id.clone(), message);
-                    }
-                }
-            }
-            if !text.is_empty() || !calls.is_empty() {
-                self.finish_assistant_message(
-                    &turn,
-                    message_seq,
-                    &message_id,
-                    &text,
-                    calls.clone(),
-                    &reasoning,
-                )
+            let preface = self
+                .prepare_tool_calls(&turn, &mut calls, &allowed_tools, &disabled_tools)
                 .await?;
-            } else {
-                self.drop_message(&turn, message_seq).await?;
-            }
-            self.update_usage(
-                &turn,
+            let hook_blocked = preface.blocked;
+            let hook_approved = preface.approved;
+            let persisted = crate::agent::turn::PersistInputs {
+                message_id: &message_id,
+                message_seq,
+                text: &text,
+                calls: &calls,
+                reasoning: &reasoning,
                 input_tokens_total,
                 output_tokens_total,
                 input_price,
                 output_price,
-            )
-            .await?;
-            if max_turn_tokens > 0 && input_tokens_total + output_tokens_total > max_turn_tokens {
-                self.fail(&turn, "turn token budget exceeded").await?;
+                max_turn_tokens,
+            };
+            if let crate::agent::turn::StepFlow::Done = self.persist_step(&turn, persisted).await? {
                 return Ok(());
             }
             if calls.is_empty() {
@@ -1497,7 +1435,7 @@ impl AgentRuntime {
         Ok(())
     }
 
-    async fn finish_assistant_message(
+    pub(crate) async fn finish_assistant_message(
         &self,
         turn: &TurnRow,
         seq: i64,
@@ -1544,7 +1482,7 @@ impl AgentRuntime {
         Ok(())
     }
 
-    async fn drop_message(&self, turn: &TurnRow, seq: i64) -> Result<()> {
+    pub(crate) async fn drop_message(&self, turn: &TurnRow, seq: i64) -> Result<()> {
         crate::db::messages::delete(&self.db, seq).await?;
         let event = record_event(
             &self.db,
@@ -1626,7 +1564,7 @@ impl AgentRuntime {
         )
     }
 
-    async fn maybe_compress(
+    pub(crate) async fn maybe_compress(
         &self,
         turn: &TurnRow,
         settings: &HashMap<String, String>,
@@ -1833,7 +1771,7 @@ impl AgentRuntime {
     }
 
     #[allow(clippy::too_many_arguments)]
-    async fn history(
+    pub(crate) async fn history(
         &self,
         turn: &TurnRow,
         settings: &HashMap<String, String>,

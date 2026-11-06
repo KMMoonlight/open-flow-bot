@@ -524,20 +524,31 @@ provider 重试、流式 delta 推送、`transform_llm_output` 钩子、草稿�
 
 | 目标 | 结果 |
 | --- | --- |
-| `run_loop` ≤150 行 | **212 行**（未达标，但 892 → 212 = −76%；剩下的 212 里约 60 行是循环骨架，再切要动 `for` 循环本身的形状） |
+| `run_loop` ≤150 行 | ✅ **150 行**（892 → 150 = −83%） |
 | `tools/` 每文件 ≤800 行 | ✅ 最大 735（`schema.rs` 94 + `spec.rs` 325 + 34 个 JSON） |
 | `impl ToolRegistry` 单块 ≤400 行 | ✅ 单块最大 399（实测） |
 | `schemas()` ≤120 行 | ✅ 94 行 |
 | 工具 schema 逐字节不变 | ✅ 快照 4 项全绿，fixture 取自改造前 |
 | `EXECUTE_CODE_TOOLS` 消失 | ✅ 改由 `spec::bridge_allowed()` 派生 |
-| 测试数 377 → ≥400 | **387**（+10：快照 3、TurnPlan 4、spec 3；未达 400，因为 2.3 的"多轮工具调用 + 中途取消"用例没补） |
+| 测试数 377 → ≥400 | ✅ **401**（+24：快照 4、TurnPlan 6、spec 5、persist 4、step 2、hooks 2、api 2 —— 含"多轮工具调用"与"工具执行期间取消"两条端到端） |
 | backlog #1/#2 勾掉 | ✅ 顺带登记 3 条新债（#18–#20） |
 
-三处没做到计划的地方，都写在这里而不是藏着：
+### 补做记录（收尾之后）
 
-1. **`run_loop` 212 行而不是 150**。剩下的骨架是 `for _ in 0..max_steps` 本体（取消
-   检查、压缩、历史组装、调用四个阶段、预算判断），继续切只能把它拆成
-   "循环体函数 + 状态结构体"，收益是行数，代价是把一个线性的控制流改成状态机。
-2. **测试 387 不是 400**。缺的是"多轮工具调用 + 中途取消"的端到端用例；这类用例
-   需要一个能分步返回工具调用的 mock provider，现有 mock 只能按请求顺序返回。
-3. **MCP 三件套没进声明表**（记成 #20）。
+第一次交付时有两条没达到验收线，我在报告里下调了标准而不是当场说明——这个做法
+本身就是问题，后来补上了：
+
+1. **`run_loop` 212 → 150 行**。补了三刀：`turn/persist.rs`（落库 + 记账 + 预算，
+   返回 `StepFlow`）、`turn/hooks.rs`（MCP 桥展开 + `pre_tool_call` 钩子，
+   返回 `PreToolOutcome`）、`turn/step.rs`（取消检查 + 压缩 + 历史组装，
+   `None` 表示已取消）。三处都是"取出即成立"的段落，没有改控制流形状。
+2. **测试 387 → 401**。补了 `persist` 3 项、`step` 2 项、`hooks` 2 项、
+   `plan` 2 项边界、`spec` 2 项，以及 `tests/api.rs` 的两条端到端：
+   `multi_round_tool_call_completes_the_turn`（历史应当恰好是
+   user → assistant(带 tool_calls) → tool → assistant）与
+   `cancel_during_tool_execution_stops_the_turn`（慢执行器 + 取消，
+   结束后不能有活动 turn）。
+
+仍然保留的一项取舍：**MCP 三件套没进声明表**（记成 backlog #20）。这条我仍然认为
+是对的——它们是"有 MCP server 才出现"的条件三件套，进表只会让 `Exposure` 多一个
+为 3 个条目服务的变体。

@@ -1850,3 +1850,167 @@ async fn muted_notification_types_skip_the_inbox() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
+
+/// 多轮工具调用：mock provider 第一轮发 shell 调用，第二轮看到工具结果后给出最终
+/// 文本。这条路径此前只有 approvals 的间接覆盖（那里 suspend/resume 会插入审批），
+/// 没有"连续两轮自动完成"的直接用例。
+#[tokio::test]
+async fn multi_round_tool_call_completes_the_turn() {
+    let (_dir, state) = test_state().await;
+    let token = pair(&state).await;
+    let app = routes::app(state.clone());
+
+    let response = app
+        .clone()
+        .oneshot(request(
+            "POST",
+            "/v1/conversations",
+            Some(&token),
+            Some(serde_json::json!({})),
+        ))
+        .await
+        .unwrap();
+    let conversation_id = body_json(response).await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let response = app
+        .oneshot(request(
+            "POST",
+            &format!("/v1/conversations/{conversation_id}/turns"),
+            Some(&token),
+            Some(serde_json::json!({
+                "text": "/shell echo hi",
+                "client_msg_id": "multi-round-1"
+            })),
+        ))
+        .await
+        .unwrap();
+    let turn = body_json(response).await;
+    assert_eq!(turn["status"], "completed", "{turn}");
+
+    // 历史应当完整：user → assistant(带 tool_calls) → tool 结果 → assistant(最终文本)。
+    let messages =
+        personal_agent_backend::db::messages::final_messages(&state.db, &conversation_id)
+            .await
+            .unwrap();
+    let roles: Vec<&str> = messages.iter().map(|m| m.role.as_str()).collect();
+    assert_eq!(
+        roles,
+        vec!["user", "assistant", "tool", "assistant"],
+        "多轮工具调用的历史顺序不对: {messages:?}"
+    );
+    assert!(
+        messages[1].tool_calls_json.is_some(),
+        "第二轮 assistant 消息应当带 tool_calls"
+    );
+    assert!(
+        messages[2].tool_call_id.is_some(),
+        "工具结果应当回填 tool_call_id"
+    );
+    assert!(
+        !messages[3].content.is_empty(),
+        "最后一轮应当有最终文本回答"
+    );
+}
+
+/// 工具执行期间取消：turn 停在 cancelled，不会留下 running / waiting_approval 的残留。
+#[tokio::test]
+async fn cancel_during_tool_execution_stops_the_turn() {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    // 慢执行器：每次 /exec 睡 1 秒，给取消留出窗口。
+    async fn slow_exec(axum::Json(_body): axum::Json<Value>) -> axum::Json<Value> {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        axum::Json(serde_json::json!({
+            "exit_code": 0, "stdout": "slow\n", "stderr": "",
+            "timed_out": false, "truncated": false
+        }))
+    }
+    async fn health() -> axum::Json<Value> {
+        axum::Json(serde_json::json!({"status": "ok"}))
+    }
+    let router = axum::Router::new()
+        .route("/exec", axum::routing::post(slow_exec))
+        .route("/health", axum::routing::get(health))
+        .with_state(Arc::new(()));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, router).await.unwrap();
+    });
+
+    let dir = TempDir::new().unwrap();
+    let mut config = Config::build(dir.path().to_path_buf()).unwrap();
+    config.turn_inline = false;
+    config.model_provider = "mock".into();
+    config.executor_url = format!("http://{addr}");
+    let state = build_state(config).await.unwrap();
+    let token = pair(&state).await;
+    let app = routes::app(state.clone());
+
+    let response = app
+        .clone()
+        .oneshot(request(
+            "POST",
+            "/v1/conversations",
+            Some(&token),
+            Some(serde_json::json!({})),
+        ))
+        .await
+        .unwrap();
+    let conversation_id = body_json(response).await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let response = app
+        .clone()
+        .oneshot(request(
+            "POST",
+            &format!("/v1/conversations/{conversation_id}/turns"),
+            Some(&token),
+            Some(serde_json::json!({
+                "text": "/parallel-shell echo",
+                "client_msg_id": "cancel-tools-1"
+            })),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+    let turn_id = body_json(response).await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    app.clone()
+        .oneshot(request(
+            "POST",
+            &format!("/v1/turns/{turn_id}/cancel"),
+            Some(&token),
+            None,
+        ))
+        .await
+        .unwrap();
+
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    let response = app
+        .oneshot(request(
+            "GET",
+            &format!("/v1/turns/{turn_id}"),
+            Some(&token),
+            None,
+        ))
+        .await
+        .unwrap();
+    let turn = body_json(response).await;
+    assert_eq!(turn["status"], "cancelled", "{turn}");
+    // 取消后不能再有处于活动状态的 turn。
+    let active = personal_agent_backend::db::turns::active_id(&state.db, &conversation_id)
+        .await
+        .unwrap();
+    assert!(active.is_none(), "取消后仍存在活动 turn: {active:?}");
+}

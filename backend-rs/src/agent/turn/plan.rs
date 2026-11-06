@@ -450,4 +450,38 @@ mod tests {
             .unwrap();
         assert!(plan.approval.enabled);
     }
+
+    /// 日预算的边界是 `used >= budget`：刚好用完也应当拦住（不是 `>`）。
+    #[tokio::test]
+    async fn daily_budget_boundary_is_inclusive() {
+        let (_dir, state, turn) = setup("mock").await;
+        sqlx::query(
+            "INSERT INTO user_settings(user_id, key, value) VALUES('default', 'daily_token_budget', '10')",
+        )
+        .execute(&state.db)
+        .await
+        .unwrap();
+        crate::db::turns::add_usage(&state.db, "turn-1", 5, 5, 10, 0.0)
+            .await
+            .unwrap();
+        let plan = TurnPlan::prepare(&state.runtime, &turn).await.unwrap();
+        assert!(plan.is_none(), "用满预算就应当拦住");
+    }
+
+    /// provider 配了但没注册：错误消息与"没配模型"要能区分开，否则排查时看不出是
+    /// 环境变量写错还是注册表里没这个 provider。
+    #[tokio::test]
+    async fn prepare_reports_an_unavailable_provider() {
+        let (_dir, state, turn) = setup("nope-not-registered").await;
+        let plan = TurnPlan::prepare(&state.runtime, &turn).await.unwrap();
+        assert!(plan.is_none());
+        let stored = crate::db::turns::get(&state.db, "turn-1")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            stored.error.as_deref(),
+            Some("model provider 'nope-not-registered' is not configured")
+        );
+    }
 }

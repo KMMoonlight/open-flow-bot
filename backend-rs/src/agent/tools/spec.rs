@@ -322,4 +322,25 @@ mod tests {
         names.dedup();
         assert_eq!(names.len(), total, "TOOL_SPECS 里有重名工具");
     }
+
+    /// 白名单之外的调用一律不放行（未知工具名、常驻但非桥工具）。
+    #[test]
+    fn bridge_rejects_names_outside_the_list() {
+        assert!(!bridge_allowed("browser"), "浏览器工具不应当能从脚本调用");
+        assert!(!bridge_allowed("subagent"));
+        assert!(!bridge_allowed("no-such-tool"));
+        assert!(bridge_allowed("shell"));
+    }
+
+    /// `BrowserEnabled` 只用在 browser 上——它对应 `BROWSER_ENABLED` 这一个开关，
+    /// 多挂一个工具就意味着多一处"开关打开才有"的隐式行为。
+    #[test]
+    fn only_the_browser_tool_is_conditionally_exposed() {
+        let conditional: Vec<&str> = TOOL_SPECS
+            .iter()
+            .filter(|spec| spec.exposure != Exposure::Always)
+            .map(|spec| spec.name)
+            .collect();
+        assert_eq!(conditional, vec!["browser"]);
+    }
 }
