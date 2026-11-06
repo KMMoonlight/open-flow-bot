@@ -28,6 +28,63 @@ impl ToolRegistry {
         if action == "vault" {
             return self.browser_vault(arguments, context, session).await;
         }
+        let payload = self.browser_payload(action, arguments, session).await?;
+        let result = self.context.executor.browser(payload).await?;
+        if action == "screenshot" {
+            let encoded = result
+                .get("png_base64")
+                .and_then(Value::as_str)
+                .ok_or("browser returned no screenshot")?;
+            let data = STANDARD
+                .decode(encoded)
+                .map_err(|error| format!("invalid screenshot data: {error}"))?;
+            let name = format!("browser-{}.png", uuid::Uuid::new_v4().simple());
+            let file = self.store_file(context, &name, "image/png", &data).await?;
+            return Ok(json!({
+                "file": file,
+                "url": result.get("url").cloned().unwrap_or(Value::Null),
+                "title": result.get("title").cloned().unwrap_or(Value::Null),
+                "width": result.get("width").cloned().unwrap_or(Value::Null),
+                "height": result.get("height").cloned().unwrap_or(Value::Null),
+            }));
+        }
+        if action == "download" {
+            let encoded = result
+                .get("data_base64")
+                .and_then(Value::as_str)
+                .ok_or("browser returned no download data")?;
+            let data = STANDARD
+                .decode(encoded)
+                .map_err(|error| format!("invalid download data: {error}"))?;
+            let raw_name = result
+                .get("filename")
+                .and_then(Value::as_str)
+                .unwrap_or("download.bin");
+            let name = std::path::Path::new(raw_name)
+                .file_name()
+                .and_then(|value| value.to_str())
+                .unwrap_or("download.bin")
+                .to_string();
+            let mime = mime_guess::from_path(&name)
+                .first_or_octet_stream()
+                .to_string();
+            let file = self.store_file(context, &name, &mime, &data).await?;
+            return Ok(json!({"file": file, "bytes": data.len()}));
+        }
+        Ok(result)
+    }
+
+    /// 把工具参数翻译成浏览器 sidecar 的请求体。
+    ///
+    /// 与 `browser()` 分开：这里只做"参数 → 请求体"的翻译与校验（含 `open` 的
+    /// SSRF 检查），不碰执行与结果后处理。动作清单是扁平的，加一个动作只需要在
+    /// 这里加一支。
+    async fn browser_payload(
+        &self,
+        action: &str,
+        arguments: &Value,
+        session: &str,
+    ) -> Result<Value, String> {
         let mut payload = json!({"action": action, "session": session});
         match action {
             "open" => {
@@ -269,49 +326,7 @@ impl ToolRegistry {
                 );
             }
         }
-        let result = self.context.executor.browser(payload).await?;
-        if action == "screenshot" {
-            let encoded = result
-                .get("png_base64")
-                .and_then(Value::as_str)
-                .ok_or("browser returned no screenshot")?;
-            let data = STANDARD
-                .decode(encoded)
-                .map_err(|error| format!("invalid screenshot data: {error}"))?;
-            let name = format!("browser-{}.png", uuid::Uuid::new_v4().simple());
-            let file = self.store_file(context, &name, "image/png", &data).await?;
-            return Ok(json!({
-                "file": file,
-                "url": result.get("url").cloned().unwrap_or(Value::Null),
-                "title": result.get("title").cloned().unwrap_or(Value::Null),
-                "width": result.get("width").cloned().unwrap_or(Value::Null),
-                "height": result.get("height").cloned().unwrap_or(Value::Null),
-            }));
-        }
-        if action == "download" {
-            let encoded = result
-                .get("data_base64")
-                .and_then(Value::as_str)
-                .ok_or("browser returned no download data")?;
-            let data = STANDARD
-                .decode(encoded)
-                .map_err(|error| format!("invalid download data: {error}"))?;
-            let raw_name = result
-                .get("filename")
-                .and_then(Value::as_str)
-                .unwrap_or("download.bin");
-            let name = std::path::Path::new(raw_name)
-                .file_name()
-                .and_then(|value| value.to_str())
-                .unwrap_or("download.bin")
-                .to_string();
-            let mime = mime_guess::from_path(&name)
-                .first_or_octet_stream()
-                .to_string();
-            let file = self.store_file(context, &name, &mime, &data).await?;
-            return Ok(json!({"file": file, "bytes": data.len()}));
-        }
-        Ok(result)
+        Ok(payload)
     }
 
     /// Browser credential operations. Passwords are decrypted only for the
