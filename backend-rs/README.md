@@ -130,10 +130,13 @@ db/events.rs    events 表读写：写入、重放、增量游标
 `db/` 只允许依赖 `config` 与 `events::Event`（事件是广播 payload 的既有类型，
 下沉会牵动 WS 层）。
 
-`agent/` 内部（第二批之后）：
+`agent/` 内部（第三批之后）：
 
 ```
-runtime.rs      turn 生命周期编排：run_turn / resume_turn / run_loop（212 行）
+runtime.rs      AgentRuntime 结构体与构造、start_turn、expire_approvals、恢复与查询
+                （534 行；turn 的实现细节都在 turn/ 下）
+turn/core.rs    run_turn / resume_turn / run_loop / 事件发射 / 文本补全 / 快照 machinery
+turn/lifecycle.rs  消息与用量、压缩与历史、单次调用与挂起、Smart 审批、纯 helper
 turn/plan.rs    TurnPlan::prepare：设置合并、provider/model/profile、预算、首轮判定
 turn/stream.rs  stream_provider_call：provider 回退与重试、流式 delta、transform 钩子
 turn/approval.rs resolve_calls：白名单、deny 短路、钩子覆盖、Smart 裁决、挂起
@@ -153,10 +156,10 @@ tools/{fs,shell,web,browser,media,images,video,video_generate,agent,goal,
 
 上表是目标，不是既成事实。当前实际状态：
 
-- `agent/` 里仍有若干净化项：`runtime.rs` 的 `pub(crate)` 面因 `turn/` 是兄弟模块而
-  变宽（`perform_call` / `finish_call` / `complete` 等 10 余项），只为 `agent::turn`
-  开放；`base_tool_model` 仍自己读 bot settings_json 再回退用户设置，可考虑并进
-  `UserSettings`。
+- `agent/` 的两条已在第三批解决：`runtime.rs` 只剩 9 个 `pub(crate)`（结构体、构造、
+  `start_turn`、`expire_approvals`、恢复与查询 helper），turn 的实现细节全部收回
+  `turn/`；辅助模型解析合并到 `model_route::resolve_aux_model`，`bot.settings_json`
+  的解析全仓只剩 `services::settings` 一处。
 - `routes/` 直连 `crate::db::` 读取行结构体与调用查询函数是**允许的**（79 处）；
   但 `routes/` 里仍有 **143 处 `sqlx::query`**（approvals / files / auth / mcp /
   hooks / jobs / search 等域），turns / messages / events 三域已清零。

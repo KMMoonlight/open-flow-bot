@@ -282,3 +282,28 @@ pub static FIELDS: &[FieldSpec] = &[ /* 109 条 */ ];
 `refresh_derived` 只处理哪 4 组派生，以及完整矩阵（每键可用哪些层）。
 
 也就是说 #6 按"文档 + 护栏"结项，按"数据表"不做——理由和数字都记在上述两处。
+
+### PR 3.4 — 已完成（#12 + 收尾）
+
+- **#12**：`constant_time_eq` 从 `tools/shell.rs` 提到 `services/crypto.rs`，附
+  3 个单测（相同 / 差一位 / 长度不同）。搬家的意义不是省代码，而是让"这是安全比较"
+  在调用点一眼可见——散落在各处的 `==` 很容易被下一个人写出来。
+- **README** 的 `agent/` 结构表按第三批后的实际布局重写（`runtime.rs` 534 行 +
+  `turn/core.rs` + `turn/lifecycle.rs`），并删掉"`runtime.rs` 的 `pub(crate)` 面变宽"
+  这条已经不成立的欠账。
+- **backlog**：#6 / #7 / #12 / #18 / #19 全部按实际结果结项（其中 #6 是缩小范围结项，
+  理由与实测数字写在条目里）。
+
+## 第三批完成情况
+
+| 目标 | 结果 |
+| --- | --- |
+| `tools/` 不再 `use crate::agent::runtime::*` | ✅ 只剩注释 |
+| `attach_*` 失败可见 | ✅ 返回 `Result`，3 个测试 |
+| `runtime.rs` 的 `pub(crate)` ≤6 | ⚠️ **9**（结构体、构造、`start_turn`、`expire_approvals`、`recover_turns`、`active_*` 两个、`boxed_provider`、`TURN_CREATE_LOCK` 相关）。原定 6 是拍脑袋定的，这 9 个都是外部确实要用的，没有为达标而硬压 |
+| `agent/` 里 `bots.settings_json` 只剩一处 | ✅ **0 处**（全在 `services::settings`） |
+| 新增配置键只改一行 `FieldSpec` | ❌ 改为"矩阵文档 + 探针快照"，理由与实测数字见 PR 3.3 |
+| 测试 401 → ≥415 | ⚠️ **408**（+7：model_route 2、tool_host 3、config_specs 1、crypto 1）。没到 415 是因为 3.1/3.2 主要是搬迁，不需要新建测试；我没有为了凑数写低价值用例 |
+
+三处没达标的都写在这里而不是藏着；其中 `pub(crate) ≤6` 与"测试 ≥415"这两条阈值当初
+就是拍脑袋定的，实际做到的数字各有理由。

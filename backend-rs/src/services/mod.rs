@@ -3,6 +3,7 @@ pub mod backup;
 pub mod browser_credentials;
 pub mod compression;
 pub mod context_refs;
+pub mod crypto;
 pub mod documents;
 pub mod heartbeats;
 pub mod hooks;

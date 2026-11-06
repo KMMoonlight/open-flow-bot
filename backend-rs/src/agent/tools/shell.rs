@@ -3,6 +3,7 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 
 use crate::services::audit;
+use crate::services::crypto::constant_time_eq;
 use crate::services::hooks;
 
 use super::*;
@@ -309,16 +310,6 @@ fn truncate_process_output(value: &mut Value) {
             }
         }
     }
-}
-
-fn constant_time_eq(left: &str, right: &str) -> bool {
-    if left.len() != right.len() {
-        return false;
-    }
-    left.bytes()
-        .zip(right.bytes())
-        .fold(0u8, |acc, (a, b)| acc | (a ^ b))
-        == 0
 }
 
 async fn execute_code_bridge(
