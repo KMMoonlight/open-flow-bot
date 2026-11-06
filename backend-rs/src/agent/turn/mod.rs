@@ -7,6 +7,7 @@ pub(crate) mod approval;
 pub(crate) mod execute;
 pub(crate) mod finish;
 pub(crate) mod hooks;
+pub(crate) mod lifecycle;
 pub(crate) mod persist;
 pub(crate) mod plan;
 pub(crate) mod step;

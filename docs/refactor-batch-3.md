@@ -195,3 +195,37 @@ pub static FIELDS: &[FieldSpec] = &[ /* 109 条 */ ];
 
 `plan.rs` 与 `policy.rs::tool_permissions` 都改用它：前者少了 8 行手写合并，后者从
 "自己 `from_str` + 手写 global→user→bot" 变成一次 `load_layers`。
+
+### PR 3.2b — 已完成，但**没达成 #18 的原定目标**（如实记录）
+
+把 turn 生命周期的 21 个实现细节方法从 `runtime.rs` 搬到 `turn/lifecycle.rs`：
+`history` / `perform_call` / `suspend` / `smart_review` / `maybe_compress` /
+`maybe_extract_memories` / `finish_call` / `add_message` / `finish_assistant_message` /
+`fail` / `complete` / `record_*_denial` / `load_context_files` /
+`begin_assistant_draft` / `memory_query_vector` / `update_usage` /
+`cancel_if_requested` / `drop_message` / `emit_hook` / `update_draft`。
+
+| 项目 | 结果 |
+| --- | --- |
+| `runtime.rs` | 3,027 → **1,585 行** |
+| `agent/turn/lifecycle.rs` | 新增 1,493 行 |
+| 测试 | 406（不变，纯搬迁） |
+
+**如实说明：`pub(crate)` 面没有缩小。** 实测 `runtime.rs` 从 30 处变成 29 处，
+而 `lifecycle.rs` 又必须对外开 6 处——因为这两个方向是互相调用的：
+
+- `turn/` 的方法要调 `runtime` 的 `emit` / `emit_hook` / `complete_text` /
+  `memory_for_prompt` / `skill_index_for_prompt` / `compression_routes` /
+  `goal_notes` 字段；
+- `runtime.rs` 的 `run_loop` / `resume_turn` 又要调 `add_message` / `fail` /
+  `emit_hook` / `perform_call` / `finish_call`。
+
+结果是可见性在两边来回搬了一次。**#18 的正确解法不是"按可见性切"，而是让
+`agent::turn` 成为整条 turn 生命周期的家**：把 `run_loop`、`resume_turn` 以及记忆/
+技能快照那套 machinery 一起搬进去，`runtime.rs` 只保留构造与对外 API
+（`run_turn` / `resume_turn` / `expire_approvals` / `recover_turns`）。那是 3.2c，
+已登记在 backlog #18 里，不在这里假装完成。
+
+搬到一半就停下来的理由：step 已经把 `runtime.rs` 砍掉近一半（3,027 → 1,585），
+这个收益是真的；而"再搬 1,000 行让可见性收敛"需要重新设计 `AgentRuntime` 与
+`turn/` 的边界，值得单独一轮而不是顺带做。
