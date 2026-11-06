@@ -1,0 +1,23 @@
+{
+  "function": {
+    "description": "Read a skill's SKILL.md, or one supplementary file inside its directory (e.g. references/api.md).",
+    "name": "skill_view",
+    "parameters": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "description": "Optional file path relative to the skill directory; omit to read SKILL.md.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    }
+  },
+  "type": "function"
+}

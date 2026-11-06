@@ -1,0 +1,27 @@
+{
+  "function": {
+    "description": "List workspace files whose relative path matches a glob pattern (supports *, ? and **).",
+    "name": "glob",
+    "parameters": {
+      "additionalProperties": false,
+      "properties": {
+        "max_results": {
+          "description": "1-1000, defaults to 200.",
+          "type": "integer"
+        },
+        "path": {
+          "description": "Directory to search under; defaults to the workspace root.",
+          "type": "string"
+        },
+        "pattern": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "pattern"
+      ],
+      "type": "object"
+    }
+  },
+  "type": "function"
+}

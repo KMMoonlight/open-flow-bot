@@ -1,0 +1,27 @@
+{
+  "function": {
+    "description": "Read a text file from the workspace.",
+    "name": "read_file",
+    "parameters": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "description": "Max characters.",
+          "type": "integer"
+        },
+        "offset": {
+          "description": "Line offset, 0-based.",
+          "type": "integer"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    }
+  },
+  "type": "function"
+}

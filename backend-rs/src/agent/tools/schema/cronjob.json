@@ -1,0 +1,68 @@
+{
+  "function": {
+    "description": "Create and manage scheduled tasks for this bot. Jobs run a prompt in a fresh conversation, can attach skills, and support cron expressions, 'every 2h', 'in 30m' or 'at <ISO time>'. Actions: create, list, get, update, pause, resume, run, runs, remove.",
+    "name": "cronjob",
+    "parameters": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "create",
+            "list",
+            "get",
+            "update",
+            "pause",
+            "resume",
+            "run",
+            "runs",
+            "remove"
+          ],
+          "type": "string"
+        },
+        "catch_up_max": {
+          "description": "Run up to this many missed occurrences after downtime; 0 disables catch-up.",
+          "type": "integer"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "job_id": {
+          "type": "string"
+        },
+        "max_retries": {
+          "type": "integer"
+        },
+        "name": {
+          "description": "Job name; defaults to the first line of prompt.",
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "retry_backoff_seconds": {
+          "type": "integer"
+        },
+        "schedule": {
+          "description": "Cron expression, 'every 2h', 'in 30m' or 'at 2026-11-01T09:00'.",
+          "type": "string"
+        },
+        "skills": {
+          "description": "Skill names attached to each run.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "timezone": {
+          "description": "IANA timezone for schedules; defaults to UTC.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "type": "object"
+    }
+  },
+  "type": "function"
+}

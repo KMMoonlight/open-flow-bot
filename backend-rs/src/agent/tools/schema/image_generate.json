@@ -1,0 +1,35 @@
+{
+  "function": {
+    "description": "Generate an image from a text prompt, or edit/transform an existing image with image_url. Uses the configured OpenAI-compatible image model. Returns a stored file with a file id and URL.",
+    "name": "image_generate",
+    "parameters": {
+      "additionalProperties": false,
+      "properties": {
+        "image_url": {
+          "description": "Public image URL to edit instead of generating from scratch.",
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "reference_image_urls": {
+          "description": "Optional reference images for style or subject guidance.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 4,
+          "type": "array"
+        },
+        "size": {
+          "description": "Optional size such as 1024x1024, 1536x1024 or auto.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "prompt"
+      ],
+      "type": "object"
+    }
+  },
+  "type": "function"
+}

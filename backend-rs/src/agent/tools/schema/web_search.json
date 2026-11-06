@@ -1,0 +1,23 @@
+{
+  "function": {
+    "description": "Search the web through the configured SearXNG instance.",
+    "name": "web_search",
+    "parameters": {
+      "additionalProperties": false,
+      "properties": {
+        "count": {
+          "description": "1-10 results.",
+          "type": "integer"
+        },
+        "query": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "type": "object"
+    }
+  },
+  "type": "function"
+}

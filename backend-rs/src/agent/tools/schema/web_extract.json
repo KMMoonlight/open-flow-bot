@@ -1,0 +1,19 @@
+{
+  "function": {
+    "description": "Fetch a public web page and return its readable text.",
+    "name": "web_extract",
+    "parameters": {
+      "additionalProperties": false,
+      "properties": {
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "type": "object"
+    }
+  },
+  "type": "function"
+}

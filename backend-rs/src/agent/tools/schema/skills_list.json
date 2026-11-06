@@ -1,0 +1,12 @@
+{
+  "function": {
+    "description": "List skills available to this agent.",
+    "name": "skills_list",
+    "parameters": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    }
+  },
+  "type": "function"
+}

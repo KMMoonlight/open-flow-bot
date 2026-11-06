@@ -1,0 +1,40 @@
+{
+  "function": {
+    "description": "Search file contents recursively in the workspace. Skips .git, node_modules, target and other build directories; skips binary files.",
+    "name": "grep",
+    "parameters": {
+      "additionalProperties": false,
+      "properties": {
+        "case_sensitive": {
+          "description": "Defaults to true.",
+          "type": "boolean"
+        },
+        "glob": {
+          "description": "Only search files whose relative path matches this glob, e.g. **/*.rs.",
+          "type": "string"
+        },
+        "max_results": {
+          "description": "1-500, defaults to 100.",
+          "type": "integer"
+        },
+        "path": {
+          "description": "File or directory relative to /workspace; defaults to the workspace root.",
+          "type": "string"
+        },
+        "pattern": {
+          "description": "Literal text, or a regex when regex=true.",
+          "type": "string"
+        },
+        "regex": {
+          "description": "Treat pattern as a regular expression.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "pattern"
+      ],
+      "type": "object"
+    }
+  },
+  "type": "function"
+}

@@ -1,0 +1,27 @@
+{
+  "function": {
+    "description": "Run a shell command inside the agent workspace. Use for inspecting files, running scripts and installing packages. Destructive commands require user approval.",
+    "name": "shell",
+    "parameters": {
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "cwd": {
+          "description": "Working directory relative to /workspace.",
+          "type": "string"
+        },
+        "timeout": {
+          "description": "Seconds before the process is killed (1-300).",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "command"
+      ],
+      "type": "object"
+    }
+  },
+  "type": "function"
+}

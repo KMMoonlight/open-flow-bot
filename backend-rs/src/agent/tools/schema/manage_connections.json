@@ -1,0 +1,31 @@
+{
+  "function": {
+    "description": "Inspect or enable MCP connections for this user. Actions: status lists configured MCP servers without secrets; enable turns a disabled server on and refreshes its tools. Hosted connectors are not available in API mode.",
+    "name": "manage_connections",
+    "parameters": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "status",
+            "enable"
+          ],
+          "type": "string"
+        },
+        "mcp": {
+          "description": "Must be true for MCP targets.",
+          "type": "boolean"
+        },
+        "name": {
+          "description": "Server name or id for enable.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "type": "object"
+    }
+  },
+  "type": "function"
+}

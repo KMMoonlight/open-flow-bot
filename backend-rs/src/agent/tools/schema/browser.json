@@ -1,0 +1,141 @@
+{
+  "function": {
+    "description": "Control a persistent headless browser for this conversation. State (cookies, tabs and the current page) persists across calls. Navigate with open/back/forward, inspect with snapshot/console/get_images, interact with click/type/press/scroll, run JavaScript with exec, use raw CDP for DevTools inspection, handle dialogs, fill saved logins with vault, capture with screenshot/download, and manage tabs.",
+    "name": "browser",
+    "parameters": {
+      "additionalProperties": false,
+      "properties": {
+        "accept": {
+          "description": "For dialog once: accept the next dialog instead of dismissing it.",
+          "type": "boolean"
+        },
+        "action": {
+          "enum": [
+            "open",
+            "back",
+            "forward",
+            "snapshot",
+            "click",
+            "type",
+            "press",
+            "scroll",
+            "console",
+            "get_images",
+            "screenshot",
+            "download",
+            "tabs",
+            "tab_new",
+            "tab_switch",
+            "tab_close",
+            "exec",
+            "cdp",
+            "dialog",
+            "vault",
+            "close"
+          ],
+          "type": "string"
+        },
+        "amount": {
+          "description": "Scroll distance in pixels (1-20000, default 600).",
+          "type": "integer"
+        },
+        "code": {
+          "description": "JavaScript expression or statements for exec, evaluated in the page. The return value must be JSON-serializable.",
+          "type": "string"
+        },
+        "direction": {
+          "description": "Scroll direction.",
+          "enum": [
+            "up",
+            "down"
+          ],
+          "type": "string"
+        },
+        "format": {
+          "description": "Snapshot format; defaults to text.",
+          "enum": [
+            "text",
+            "html"
+          ],
+          "type": "string"
+        },
+        "full_page": {
+          "description": "Capture the full page for screenshot.",
+          "type": "boolean"
+        },
+        "index": {
+          "description": "Tab index for tab_switch/tab_close.",
+          "type": "integer"
+        },
+        "key": {
+          "description": "Keyboard key for press, e.g. Enter, Tab or Control+A.",
+          "type": "string"
+        },
+        "limit": {
+          "description": "Maximum console entries or images to return.",
+          "type": "integer"
+        },
+        "method": {
+          "description": "CDP method for cdp, for example DOM.getDocument or Runtime.getProperties. Network, cookie, storage and navigation methods are blocked.",
+          "type": "string"
+        },
+        "operation": {
+          "description": "Dialog operation for dialog (list/once/clear) or credential operation for vault (list/fill/delete).",
+          "enum": [
+            "list",
+            "once",
+            "clear",
+            "fill",
+            "delete"
+          ],
+          "type": "string"
+        },
+        "params": {
+          "description": "CDP parameters for cdp.",
+          "type": "object"
+        },
+        "password_selector": {
+          "description": "Optional CSS selector overriding the saved password field.",
+          "type": "string"
+        },
+        "prompt_text": {
+          "description": "Text for a prompt dialog accepted by a one-shot handler.",
+          "type": "string"
+        },
+        "selector": {
+          "description": "CSS selector for click, type or download.",
+          "type": "string"
+        },
+        "site": {
+          "description": "Site hostname or URL for vault fill/delete, for example example.com.",
+          "type": "string"
+        },
+        "submit": {
+          "description": "Press Enter after typing.",
+          "type": "boolean"
+        },
+        "text": {
+          "description": "Text to fill for type.",
+          "type": "string"
+        },
+        "url": {
+          "description": "http(s) URL for open or tab_new.",
+          "type": "string"
+        },
+        "username_selector": {
+          "description": "Optional CSS selector overriding the saved username field.",
+          "type": "string"
+        },
+        "wait_ms": {
+          "description": "Extra wait after open, 0-10000 ms.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "type": "object"
+    }
+  },
+  "type": "function"
+}

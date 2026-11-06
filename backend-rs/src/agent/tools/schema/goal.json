@@ -1,0 +1,43 @@
+{
+  "function": {
+    "description": "Create and manage persistent goals for this conversation. Goals are announced to the agent once when the active set changes, so keep them short and outcome-oriented.",
+    "name": "goal",
+    "parameters": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "create",
+            "list",
+            "update",
+            "remove"
+          ],
+          "type": "string"
+        },
+        "goal_id": {
+          "description": "Goal id for update or remove.",
+          "type": "string"
+        },
+        "objective": {
+          "description": "Goal text for create or update (max 4000 chars).",
+          "type": "string"
+        },
+        "status": {
+          "description": "New status for update.",
+          "enum": [
+            "active",
+            "paused",
+            "completed",
+            "cancelled"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "type": "object"
+    }
+  },
+  "type": "function"
+}

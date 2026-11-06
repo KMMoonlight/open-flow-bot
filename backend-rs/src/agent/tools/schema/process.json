@@ -1,0 +1,47 @@
+{
+  "function": {
+    "description": "Start and manage background processes in the workspace, for example a dev server or a long build. start returns an id; status reads the last 200KB of output, wait blocks until exit (or timeout), write sends text to stdin, and kill stops it.",
+    "name": "process",
+    "parameters": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "start",
+            "status",
+            "list",
+            "wait",
+            "write",
+            "kill"
+          ],
+          "type": "string"
+        },
+        "command": {
+          "description": "Shell command for start.",
+          "type": "string"
+        },
+        "cwd": {
+          "description": "Working directory for start, relative to /workspace.",
+          "type": "string"
+        },
+        "data": {
+          "description": "Raw text to write to the process stdin (max 64KB).",
+          "type": "string"
+        },
+        "id": {
+          "description": "Process id for status, wait, write or kill.",
+          "type": "string"
+        },
+        "timeout": {
+          "description": "Seconds to wait for wait (1-300, default 30).",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "type": "object"
+    }
+  },
+  "type": "function"
+}

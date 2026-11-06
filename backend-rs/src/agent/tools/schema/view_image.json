@@ -1,0 +1,21 @@
+{
+  "function": {
+    "description": "View an image (PNG/JPEG/WebP/GIF) from the workspace or an uploaded/generated file. Use this to inspect browser screenshots, photos, charts or design files. The image is attached to the tool result so you can see it.",
+    "name": "view_image",
+    "parameters": {
+      "additionalProperties": false,
+      "properties": {
+        "file_id": {
+          "description": "ID of an uploaded or generated file, such as the file returned by a browser screenshot. Use this instead of path.",
+          "type": "string"
+        },
+        "path": {
+          "description": "Image path relative to the workspace.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "type": "function"
+}

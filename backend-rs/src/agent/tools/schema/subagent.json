@@ -1,0 +1,50 @@
+{
+  "function": {
+    "description": "Delegate a self-contained goal to a child agent with its own conversation. By default the call waits and returns the child's final answer. Set background=true to return immediately with a run id that can be checked with subagent_status. Pass output_schema to require a validated JSON result. Pass `tasks` (max 10) to delegate a batch concurrently; omit `goal` in that case.",
+    "name": "subagent",
+    "parameters": {
+      "additionalProperties": false,
+      "properties": {
+        "background": {
+          "description": "Run the child without blocking this turn.",
+          "type": "boolean"
+        },
+        "goal": {
+          "description": "Single goal. Omit when using tasks.",
+          "type": "string"
+        },
+        "output_schema": {
+          "description": "Optional JSON Schema for the child's final answer. Supported: type, enum, required, properties, additionalProperties (boolean), items. The result is returned as output_json; a mismatch fails the run with an error.",
+          "type": "object"
+        },
+        "tasks": {
+          "description": "Batch of goals run concurrently. Returns {results: [...]} in input order.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "context": {
+                "description": "Optional background material appended to the child's goal.",
+                "type": "string"
+              },
+              "goal": {
+                "type": "string"
+              },
+              "output_schema": {
+                "description": "Per-task JSON Schema for structured output.",
+                "type": "object"
+              }
+            },
+            "required": [
+              "goal"
+            ],
+            "type": "object"
+          },
+          "maxItems": 10,
+          "type": "array"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "type": "function"
+}

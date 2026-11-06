@@ -164,7 +164,42 @@ impl AgentRuntime {
 4. **B10 的并发上限 4 与"结果按调用顺序落库"必须一起搬**：并发执行、顺序持久化是两条独立约束，拆开会让历史顺序变得不确定（`docs/reference.md` 已承诺按序）。
 5. 验收：`run_loop` ≤150 行、四个新函数各 ≤130 行；`tests/approvals.rs`（15 个）、`tests/tools.rs`、`tests/api.rs`、`tests/openai_api.rs` 全绿；新增"多轮工具调用 + 中途取消"的用例（现在这块只有间接覆盖）。
 
-### PR 2.4 — 声明式 `ToolSpec`
+### PR 2.4 — 已完成（声明式 `ToolSpec`）
+
+`schemas()` 的 726 行 `json!` 大数组拆成"声明表 + 每工具一个 JSON 文件"：
+
+| 项目 | 结果 |
+| --- | --- |
+| `tools/spec.rs` | 325 行（声明表 34 条 + 3 个一致性测试） |
+| `tools/schema/<tool>.json` | 34 个文件，每个是一个完整 schema 元素 |
+| `tools/schema.rs` | 735 → **94 行** |
+| `EXECUTE_CODE_TOOLS` | 删除，白名单改由 `bridge_allowed()` 从声明表派生 |
+
+**关键决定：没有写 `json!` → JSON 的转换器。** 宏语法和 JSON 不是一回事，转换器本身
+会成为新的 bug 来源。改成先把改造前 `schemas()` 的真实输出按工具拆成文件（一次性
+快照），再让 `ToolSpec` 用 `include_str!` 引它们——这样"逐字节一致"是构造出来的，
+不是验证出来的。
+
+三个一致性测试补住 `include_str!` 特有的失误面：
+
+- `every_schema_declares_its_own_name`：把 `shell.json` 挂到 `process` 条目上照样能
+  编译，只有比对 `function.name` 才看得出。
+- `bridge_allowlist_matches_the_legacy_list`：白名单派生结果与原 `EXECUTE_CODE_TOOLS`
+  的**集合**一致（比集合不比顺序——顺序只影响 `contains` 的遍历，没有语义）。
+- `tool_names_are_unique` + 集成测试 `every_declared_tool_is_dispatchable`：声明了却
+  没实现的工具会让模型"看得见、一调就 unknown"，这条用空参数逐个调一遍守住。
+
+一处刻意保留：MCP 渐进披露的 `tool_search` / `tool_describe` / `tool_call` 三个
+schema 仍在 `schemas()` 里用 `json!` 内联。它们是"有 MCP server 才出现"的三件套，
+没有进声明表的收益，反而会让 `Exposure` 多一个只为 3 个条目服务的变体。
+
+验证：`test --all-targets` 387 通过 / 1 失败（已知环境性）；**schema 快照 4 项全绿
+且逐字节未变**（fixture 取自改造前）；`fmt` 干净、`clippy` 32 条 = 基线、`doc` 零
+warning。顺带修掉搬迁时留下的两处副作用：`EXECUTE_CODE_TOOLS` 删除后它的 doc 注释
+悬空（clippy 的 `empty_line_after_doc_comments` 抓到），已把内容搬进 `bridge` 字段的
+注释；`bridge_allowed(&name)` 的多余借用。
+
+#### 原计划
 
 把 726 行 `json!` 与两处手写名单合成一份声明：
 

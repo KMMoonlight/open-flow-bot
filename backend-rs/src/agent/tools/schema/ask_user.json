@@ -1,0 +1,73 @@
+{
+  "function": {
+    "description": "Ask the user one or more clarification questions and wait for the answers. Use when a required detail is missing or several interpretations are possible. Do not use for confirmation of a tool call; that is handled by approvals. Prefer a small batch of questions over several round trips.",
+    "name": "ask_user",
+    "parameters": {
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "question"
+          ]
+        },
+        {
+          "required": [
+            "questions"
+          ]
+        }
+      ],
+      "properties": {
+        "allow_skip": {
+          "description": "Whether the user may skip the questions. Defaults to true.",
+          "type": "boolean"
+        },
+        "options": {
+          "description": "Optional short answers for the legacy single question.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "question": {
+          "description": "Single question (legacy form). Use instead of questions.",
+          "type": "string"
+        },
+        "questions": {
+          "description": "One to five questions answered in a single request.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "multi_select": {
+                "description": "Allow several options to be selected. Requires options.",
+                "type": "boolean"
+              },
+              "options": {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 10,
+                "type": "array"
+              },
+              "question": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "question"
+            ],
+            "type": "object"
+          },
+          "maxItems": 5,
+          "minItems": 1,
+          "type": "array"
+        },
+        "timeout_seconds": {
+          "description": "How long to wait before the questions expire (5-1800, default 1800).",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "type": "function"
+}

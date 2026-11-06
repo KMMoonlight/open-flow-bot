@@ -1,0 +1,44 @@
+{
+  "function": {
+    "description": "Create, update or delete a skill (SKILL.md), or write/delete supplementary files such as references/api.md inside a skill directory.",
+    "name": "skill_manage",
+    "parameters": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "create",
+            "update",
+            "delete",
+            "write_file",
+            "delete_file"
+          ],
+          "type": "string"
+        },
+        "content": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "description": "Required for write_file/delete_file: a normal relative path inside the skill directory. SKILL.md must be edited with create/update.",
+          "type": "string"
+        },
+        "pinned": {
+          "description": "Protect this skill from the curator.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "action",
+        "name"
+      ],
+      "type": "object"
+    }
+  },
+  "type": "function"
+}

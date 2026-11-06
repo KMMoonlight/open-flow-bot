@@ -1,0 +1,20 @@
+{
+  "function": {
+    "description": "Create a directory (and any missing parents) in the workspace.",
+    "name": "make_dir",
+    "parameters": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "description": "Directory path relative to /workspace.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    }
+  },
+  "type": "function"
+}

@@ -1,0 +1,29 @@
+{
+  "function": {
+    "description": "Analyze a video from the workspace or a public URL. Extracts metadata and sampled frames with ffmpeg, then describes each frame with a vision model. Requires ffmpeg on the executor host.",
+    "name": "video_analyze",
+    "parameters": {
+      "additionalProperties": false,
+      "properties": {
+        "max_frames": {
+          "description": "Frames to sample, 1-8 (default 6).",
+          "type": "integer"
+        },
+        "path": {
+          "description": "Video path relative to the workspace.",
+          "type": "string"
+        },
+        "prompt": {
+          "description": "What to look for in the video.",
+          "type": "string"
+        },
+        "url": {
+          "description": "Public http(s) video URL.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "type": "function"
+}

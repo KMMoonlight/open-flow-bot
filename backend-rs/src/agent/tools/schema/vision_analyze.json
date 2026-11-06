@@ -1,0 +1,38 @@
+{
+  "function": {
+    "description": "Analyze an image with a vision-capable model and return text. Use for detailed inspection, OCR, charts or screenshots when a textual answer is enough. Accepts a workspace path, an uploaded/generated file_id, or a public image URL.",
+    "name": "vision_analyze",
+    "parameters": {
+      "additionalProperties": false,
+      "properties": {
+        "detail": {
+          "description": "Optional detail hint.",
+          "enum": [
+            "low",
+            "high",
+            "auto"
+          ],
+          "type": "string"
+        },
+        "file_id": {
+          "description": "Uploaded or generated file id.",
+          "type": "string"
+        },
+        "image_url": {
+          "description": "Public http(s) image URL.",
+          "type": "string"
+        },
+        "path": {
+          "description": "Image path relative to the workspace.",
+          "type": "string"
+        },
+        "prompt": {
+          "description": "Question or instruction for the vision model.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "type": "function"
+}

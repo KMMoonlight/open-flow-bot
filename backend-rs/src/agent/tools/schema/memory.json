@@ -1,0 +1,32 @@
+{
+  "function": {
+    "description": "Manage long-term memory entries: add, list, patch (correct the first entry containing a substring) or remove.",
+    "name": "memory",
+    "parameters": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "add",
+            "list",
+            "patch",
+            "remove"
+          ],
+          "type": "string"
+        },
+        "content": {
+          "type": "string"
+        },
+        "substring": {
+          "description": "Substring used to locate an entry for patch or remove.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "type": "object"
+    }
+  },
+  "type": "function"
+}

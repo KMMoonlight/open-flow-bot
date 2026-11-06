@@ -1,0 +1,43 @@
+{
+  "function": {
+    "description": "Maintain a short task list for the current conversation. Add items before starting a multi-step task, mark them in_progress/completed as you go, and list them to recover state.",
+    "name": "todo",
+    "parameters": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "add",
+            "list",
+            "update",
+            "remove",
+            "clear"
+          ],
+          "type": "string"
+        },
+        "content": {
+          "description": "Task text for add or update.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Todo id for update or remove.",
+          "type": "string"
+        },
+        "status": {
+          "description": "New status for update.",
+          "enum": [
+            "pending",
+            "in_progress",
+            "completed"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "type": "object"
+    }
+  },
+  "type": "function"
+}

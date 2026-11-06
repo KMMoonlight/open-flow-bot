@@ -1,0 +1,27 @@
+{
+  "function": {
+    "description": "Replace one exact substring in a workspace file.",
+    "name": "patch",
+    "parameters": {
+      "additionalProperties": false,
+      "properties": {
+        "new": {
+          "type": "string"
+        },
+        "old": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "old",
+        "new"
+      ],
+      "type": "object"
+    }
+  },
+  "type": "function"
+}

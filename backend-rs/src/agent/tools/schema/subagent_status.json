@@ -1,0 +1,17 @@
+{
+  "function": {
+    "description": "Check background subagent runs. Pass run_id for one run, or omit it to list recent runs for this bot.",
+    "name": "subagent_status",
+    "parameters": {
+      "additionalProperties": false,
+      "properties": {
+        "run_id": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    }
+  },
+  "type": "function"
+}

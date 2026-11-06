@@ -1,0 +1,36 @@
+{
+  "function": {
+    "description": "Generate a video from a text prompt, animate a still image with image_url, or edit/extend an existing video with video_url (xAI). Uses the configured server-side video provider. Returns a stored video file.",
+    "name": "video_generate",
+    "parameters": {
+      "additionalProperties": false,
+      "properties": {
+        "image_url": {
+          "description": "Optional public image URL to animate.",
+          "type": "string"
+        },
+        "operation": {
+          "description": "Defaults to generate. edit and extend require the xAI provider.",
+          "enum": [
+            "generate",
+            "edit",
+            "extend"
+          ],
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "video_url": {
+          "description": "Public video URL to edit or extend (xAI only).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "prompt"
+      ],
+      "type": "object"
+    }
+  },
+  "type": "function"
+}

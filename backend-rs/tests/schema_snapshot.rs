@@ -9,10 +9,11 @@
 
 use std::sync::Arc;
 
+use serde_json::json;
 use tempfile::TempDir;
 
 use personal_agent_backend::agent::executor_client::ExecutorClient;
-use personal_agent_backend::agent::tools::{ToolContext, ToolRegistry};
+use personal_agent_backend::agent::tools::{ToolCallContext, ToolContext, ToolRegistry};
 use personal_agent_backend::config::Config;
 use personal_agent_backend::db;
 use personal_agent_backend::services::mcp::McpHub;
@@ -123,4 +124,52 @@ async fn snapshot_covers_every_declared_tool() {
     let mut with_browser = with_browser;
     with_browser.retain(|name| name != "browser");
     assert_eq!(with_browser, without_browser);
+}
+
+/// 声明表与分发表必须一一对应：每条 spec 都能被 `execute_in_context` 认出来。
+///
+/// 用空参数调用，只看"是不是 unknown tool"——参数校验失败、工具自己报错都算通过，
+/// 因为这个测试要守的是"声明了却没实现"（模型看得见但一调就报 unknown）。
+#[tokio::test]
+async fn every_declared_tool_is_dispatchable() {
+    let dir = TempDir::new().unwrap();
+    let mut config = Config::build(dir.path().to_path_buf()).unwrap();
+    config.browser_enabled = true;
+    let pool = db::connect(&config).await.unwrap();
+    let executor = ExecutorClient::new(&config);
+    let registry = ToolRegistry::new(ToolContext {
+        config: Arc::new(config.clone()),
+        db: pool.clone(),
+        executor: executor.clone(),
+        memory: MemoryStore::new(config.memory_path(), None),
+        skills: SkillStore::new(config.skills_dir()),
+        mcp: McpHub::new(
+            pool.clone(),
+            SecretStore::new(pool.clone(), None, None),
+            executor,
+        ),
+    });
+    let context = ToolCallContext {
+        conversation_id: "conv-1".into(),
+        turn_id: "turn-1".into(),
+        user_id: "default".into(),
+        bot_id: "default".into(),
+        workspace_subdir: None,
+    };
+    let schemas = registry.schemas("default");
+    for schema in &schemas {
+        let name = schema
+            .pointer("/function/name")
+            .and_then(|name| name.as_str())
+            .unwrap();
+        // `execute_in_context` 直接返回 String：失败时是错误消息，成功时是结果 JSON。
+        // 空参数下多数工具会返回校验错误或列表结果，只有"没实现"才含 unknown tool。
+        let error = registry
+            .execute_in_context(name, &json!({}), &context)
+            .await;
+        assert!(
+            !error.contains("unknown tool"),
+            "工具 {name} 出现在 schema 里但没有实现：{error}"
+        );
+    }
 }

@@ -32,6 +32,7 @@ mod media;
 mod schema;
 mod shell;
 mod skills;
+mod spec;
 mod subagent;
 mod video;
 mod video_generate;
@@ -48,25 +49,6 @@ const MAX_EXECUTE_CODE_TOOL_CALLS: usize = 50;
 const MAX_EXECUTE_CODE_TOOL_ARGS_CHARS: usize = 200_000;
 const MAX_EXECUTE_CODE_STDOUT_CHARS: usize = 50_000;
 const MAX_EXECUTE_CODE_STDERR_CHARS: usize = 10_000;
-
-/// Tools a script may call. Shell is included for parity with the terminal
-/// tool, but stays foreground-only, is screened by the same hardline and
-/// deny-list policy, and passes through `pre_command` hooks. Interactive or
-/// externally visible tools (process, browser, MCP, subagent) are excluded so
-/// code cannot start side effects that outlive the approved execution.
-const EXECUTE_CODE_TOOLS: &[&str] = &[
-    "shell",
-    "read_file",
-    "write_file",
-    "patch",
-    "list_dir",
-    "grep",
-    "glob",
-    "web_search",
-    "web_extract",
-    "session_search",
-    "view_image",
-];
 
 /// Raw CDP methods exposed by the browser tool. Fetch/network interception,
 /// cookie/storage access, navigation and target management are deliberately

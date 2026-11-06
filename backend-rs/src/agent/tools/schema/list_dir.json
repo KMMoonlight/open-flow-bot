@@ -1,0 +1,17 @@
+{
+  "function": {
+    "description": "List files and directories under a workspace path.",
+    "name": "list_dir",
+    "parameters": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    }
+  },
+  "type": "function"
+}

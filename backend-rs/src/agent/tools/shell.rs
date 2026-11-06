@@ -353,7 +353,7 @@ async fn execute_code_bridge(
         .and_then(Value::as_str)
         .unwrap_or_default()
         .trim();
-    if !EXECUTE_CODE_TOOLS.contains(&name) {
+    if !super::spec::bridge_allowed(name) {
         return (
             StatusCode::FORBIDDEN,
             axum::Json(json!({"error": format!("tool '{name}' is not available to execute_code")})),

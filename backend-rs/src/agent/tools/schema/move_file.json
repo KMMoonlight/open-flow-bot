@@ -1,0 +1,25 @@
+{
+  "function": {
+    "description": "Move or rename a workspace file or directory. Missing parent directories are created. Requires approval.",
+    "name": "move_file",
+    "parameters": {
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "description": "Existing path relative to /workspace.",
+          "type": "string"
+        },
+        "to": {
+          "description": "Destination path relative to /workspace; overwrites an existing file.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ],
+      "type": "object"
+    }
+  },
+  "type": "function"
+}
