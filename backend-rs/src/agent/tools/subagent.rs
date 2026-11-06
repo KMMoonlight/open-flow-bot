@@ -15,11 +15,7 @@ impl ToolRegistry {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .trim();
-        let runtime = self
-            .runtime
-            .get()
-            .ok_or("subagent runtime is not ready")?
-            .clone();
+        let host = self.host().ok_or("subagent runtime is not ready")?;
         let background = arguments
             .get("background")
             .and_then(Value::as_bool)
@@ -46,18 +42,20 @@ impl ToolRegistry {
                     })
                 })
                 .collect::<Result<Vec<_>, String>>()?;
-            let results = subagents::run_tasks(
-                &runtime,
-                &self.context.db,
-                &tasks,
-                Some(&context.conversation_id),
-                Some(&context.turn_id),
-                &context.user_id,
-                &context.bot_id,
+            let call = super::SubagentCall {
+                goal: String::new(),
+                tasks,
+                output_schema: None,
                 background,
-            )
-            .await
-            .map_err(|error| error.to_string())?;
+                parent_conversation_id: Some(context.conversation_id.clone()),
+                parent_turn_id: Some(context.turn_id.clone()),
+                user_id: context.user_id.clone(),
+                bot_id: context.bot_id.clone(),
+            };
+            let results = host
+                .run_subagent_tasks(call)
+                .await
+                .map_err(|error| error.to_string())?;
             let results: Vec<Value> = results
                 .into_iter()
                 .enumerate()
@@ -72,33 +70,20 @@ impl ToolRegistry {
                 .collect();
             return Ok(json!({"results": results}));
         }
-        let output_schema = arguments.get("output_schema");
-        let result = if background {
-            subagents::start_background_subagent(
-                &runtime,
-                &self.context.db,
-                goal,
-                Some(&context.conversation_id),
-                Some(&context.turn_id),
-                &context.user_id,
-                &context.bot_id,
-                output_schema,
-            )
+        let call = super::SubagentCall {
+            goal: goal.to_string(),
+            tasks: Vec::new(),
+            output_schema: arguments.get("output_schema").cloned(),
+            background,
+            parent_conversation_id: Some(context.conversation_id.clone()),
+            parent_turn_id: Some(context.turn_id.clone()),
+            user_id: context.user_id.clone(),
+            bot_id: context.bot_id.clone(),
+        };
+        let result = host
+            .run_subagent(call)
             .await
-        } else {
-            subagents::run_subagent(
-                &runtime,
-                &self.context.db,
-                goal,
-                Some(&context.conversation_id),
-                Some(&context.turn_id),
-                &context.user_id,
-                &context.bot_id,
-                output_schema,
-            )
-            .await
-        }
-        .map_err(|error| error.to_string())?;
+            .map_err(|error| error.to_string())?;
         Ok(result.to_json())
     }
 

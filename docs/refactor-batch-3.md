@@ -135,3 +135,37 @@ pub static FIELDS: &[FieldSpec] = &[ /* 109 条 */ ];
 - [ ] `agent/` 里 `bots.settings_json` 只剩 `turn/plan.rs` 一处
 - [ ] 新增配置键只改一行 `FieldSpec`（有一个 `FieldSpec` 完备性测试守着：109 个键都能被解析+应用）
 - [ ] 测试从 401 增到 ≥415（覆盖：attach 失败、模型解析优先级、FieldSpec 解析快照、覆盖层矩阵）
+
+---
+
+## 进度记录
+
+### PR 3.1 — 已完成
+
+`tools/` 与 `agent::runtime` 之间的具体类型依赖断开，attach 失败不再静默。
+
+| 项目 | 结果 |
+| --- | --- |
+| `tools/host.rs` | 71 行：`ToolHost` / `SchedulerHandle` / `SubagentCall` / `BoxFuture` |
+| `agent/model_route.rs` | 117 行：`auxiliary_route_list` + 4 个测试（从 `runtime.rs` 搬出） |
+| `runtime.rs` | 3,083 → **3,027 行** |
+| 测试 | 401 → **406** |
+
+做法：
+
+- **一个 `ToolHost` trait 承载三件事**：`providers()`、`run_subagent_tasks()`、
+  `run_subagent()`。子代理那两个方法用 `self: Arc<Self>` 接收者——后台模式要
+  `tokio::spawn` 持有宿主强引用，`&self` 拿不到 `Arc`。`SchedulerHandle` 单独一个
+  trait，因为调度器是独立对象且部分部署永远不 attach。
+- **不引入 `async_trait`**：`BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>`，
+  为三个 trait 加一个依赖不划算。
+- **`attach_*` 返回 `Result`**：重复 attach 是启动流程被改坏的信号，`state.rs` 用 `?`
+  传播。有 3 个测试钉住（重复 attach 报错、调度器同理、未 attach 时退回 config 路由）。
+- **把三个 helper 搬出 `runtime.rs`**：`tool_permissions` / `tool_permitted` /
+  `tool_pattern_matches` 进 `agent::policy`（本来就是策略判定），
+  `auxiliary_route_list` 进 `agent::model_route`。这样 `grep -rn "agent::runtime"
+  src/agent/tools/` **只剩注释**——完成了方案里的验收口径，而不是只做到"大部分"。
+
+如实说明：**"先建 registry 后建 runtime"的顺序依赖仍在**（`OnceCell` 还在）。3.1 做到的是
+依赖从具体类型变成接口、失败可见。彻底去环需要把能力改成每次调用注入，要动 60 多个
+工具入口，这条仍按方案写在「明确不做」里。

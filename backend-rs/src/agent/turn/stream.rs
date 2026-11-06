@@ -13,10 +13,11 @@ use anyhow::Result;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use crate::agent::policy::tool_permitted;
 use crate::agent::providers::RequestOptions;
 use crate::agent::runtime::{
     AgentRuntime, apply_text_transform, call_tokens_for, model_for_provider, push_reasoning_block,
-    strip_images, tool_permitted, turn_scope,
+    strip_images, turn_scope,
 };
 use crate::agent::types::ProviderEvent;
 use crate::agent::types::{Message, ToolCall};

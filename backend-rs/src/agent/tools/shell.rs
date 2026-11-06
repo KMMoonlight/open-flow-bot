@@ -378,7 +378,7 @@ async fn execute_code_bridge(
     let mut arguments = arguments;
     // The top-level allowlist only contains execute_code, so nested calls must
     // be checked against the Bot's own tool allow/deny lists as well.
-    let (allowed, disabled) = match crate::agent::runtime::tool_permissions(
+    let (allowed, disabled) = match crate::agent::policy::tool_permissions(
         &bridge.registry.context.db,
         &bridge.context.user_id,
         &bridge.context.bot_id,
@@ -393,7 +393,7 @@ async fn execute_code_bridge(
             );
         }
     };
-    if !crate::agent::runtime::tool_permitted(name, &allowed, &disabled) {
+    if !crate::agent::policy::tool_permitted(name, &allowed, &disabled) {
         return (
             StatusCode::FORBIDDEN,
             axum::Json(json!({"error": format!("tool '{name}' is disabled for this bot")})),

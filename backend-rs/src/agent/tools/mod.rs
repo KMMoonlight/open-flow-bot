@@ -8,12 +8,10 @@ use crate::config::Config;
 use crate::services::mcp::McpHub;
 use crate::services::memory::MemoryStore;
 use crate::services::plugins;
-use crate::services::scheduler::Scheduler;
 use crate::services::skills::SkillStore;
 
 use crate::agent::executor_client::ExecutorClient;
 use crate::agent::providers::ProviderRouter;
-use crate::agent::runtime::AgentRuntime;
 
 // 工具实现按领域拆在下面的子模块里，每个子模块都能用一个 `impl ToolRegistry`
 // 块继续加方法。子模块里的 `use super::*;` 是为了拿本模块的私有常量
@@ -24,6 +22,9 @@ mod agent;
 mod browser;
 mod fs;
 mod goal;
+mod host;
+
+pub use host::{BoxFuture, SchedulerHandle, SubagentCall, ToolHost};
 mod images;
 mod jobs_tools;
 mod manage;
@@ -121,29 +122,45 @@ impl ToolCallContext {
 #[derive(Clone)]
 pub struct ToolRegistry {
     context: ToolContext,
-    runtime: Arc<OnceCell<Arc<AgentRuntime>>>,
-    scheduler: Arc<OnceCell<Arc<Scheduler>>>,
+    /// 宿主能力（provider 路由 + 子代理）。晚绑定：registry 先建、runtime 后建。
+    host: Arc<OnceCell<Arc<dyn ToolHost>>>,
+    /// 调度器能力。部分部署可能永远不 attach，所以是 `Option` 语义。
+    scheduler: Arc<OnceCell<Arc<dyn SchedulerHandle>>>,
 }
 
 impl ToolRegistry {
     pub fn new(context: ToolContext) -> Self {
         Self {
             context,
-            runtime: Arc::new(OnceCell::new()),
+            host: Arc::new(OnceCell::new()),
             scheduler: Arc::new(OnceCell::new()),
         }
     }
 
-    pub fn attach_runtime(&self, runtime: Arc<AgentRuntime>) {
-        let _ = self.runtime.set(runtime);
+    /// 绑定宿主能力。
+    ///
+    /// 返回 `Err` 而不是静默覆盖：重复 attach 说明启动流程被改坏了（曾经是
+    /// `let _ = self.runtime.set(..)`，绑不上时工具只会在被调用时回一句
+    /// "runtime is not ready"，没有任何启动期提示）。
+    pub fn attach_host(&self, host: Arc<dyn ToolHost>) -> anyhow::Result<()> {
+        self.host
+            .set(host)
+            .map_err(|_| anyhow::anyhow!("tool host already attached"))
+    }
+
+    /// 当前绑定的宿主，未绑定时返回 `None`（只有单测与构造期会走到）。
+    pub(crate) fn host(&self) -> Option<Arc<dyn ToolHost>> {
+        self.host.get().cloned()
     }
 
     pub fn executor(&self) -> &ExecutorClient {
         &self.context.executor
     }
 
-    pub fn attach_scheduler(&self, scheduler: Arc<Scheduler>) {
-        let _ = self.scheduler.set(scheduler);
+    pub fn attach_scheduler(&self, scheduler: Arc<dyn SchedulerHandle>) -> anyhow::Result<()> {
+        self.scheduler
+            .set(scheduler)
+            .map_err(|_| anyhow::anyhow!("scheduler already attached"))
     }
 
     pub async fn execute(&self, name: &str, arguments: &Value) -> String {
@@ -326,9 +343,8 @@ impl ToolRegistry {
     /// visible to auxiliary calls; fall back to a config-only router in unit
     /// tests and before the runtime is attached.
     fn provider_router(&self) -> Arc<ProviderRouter> {
-        self.runtime
-            .get()
-            .map(|runtime| runtime.providers.clone())
+        self.host()
+            .map(|host| host.providers())
             .unwrap_or_else(|| ProviderRouter::new(&self.context.config))
     }
 }

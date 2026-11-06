@@ -201,8 +201,8 @@ impl ToolRegistry {
                 let scheduler = self
                     .scheduler
                     .get()
-                    .ok_or("scheduler is not ready")?
-                    .clone();
+                    .cloned()
+                    .ok_or("scheduler is not ready")?;
                 self.audit_job(
                     context,
                     "job.triggered",
@@ -215,7 +215,7 @@ impl ToolRegistry {
                 // Run inline (rather than tokio::spawn) so the tool future
                 // stays non-Send like the rest of the recursive turn loop.
                 let run = scheduler
-                    .run_job(&job.id, "manual")
+                    .run_job_now(&job.id, "manual")
                     .await
                     .map_err(|error| error.to_string())?;
                 let status = run

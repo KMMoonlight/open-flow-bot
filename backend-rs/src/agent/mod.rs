@@ -4,6 +4,7 @@ pub mod clarification;
 pub mod executor_client;
 pub mod gemini;
 pub mod keys;
+pub mod model_route;
 pub mod oauth_provider;
 pub mod openai;
 pub mod policy;

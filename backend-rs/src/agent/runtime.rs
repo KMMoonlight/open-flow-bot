@@ -29,7 +29,7 @@ use crate::services::notifications;
 use crate::services::otel::{self, OtelExporter};
 use crate::services::push;
 use crate::services::redact;
-use crate::services::settings::{self, UserSettings, deny_commands, raw_user_settings};
+use crate::services::settings::{self, deny_commands, raw_user_settings};
 use crate::services::skills::SkillStore;
 use crate::services::tokens;
 use crate::services::users;
@@ -1554,7 +1554,7 @@ impl AgentRuntime {
         primary_provider: &str,
         primary_model: &str,
     ) -> Vec<(String, String)> {
-        auxiliary_route_list(
+        crate::agent::model_route::auxiliary_route_list(
             self.config.compression_provider.as_deref(),
             self.config.compression_model.as_deref(),
             self.config.compression_fallback_provider.as_deref(),
@@ -2484,45 +2484,6 @@ pub(crate) fn is_unattended_origin(origin: &str) -> bool {
     matches!(origin, "job" | "webhook" | "heartbeat" | "openai_api")
 }
 
-/// Ordered provider/model routes for an auxiliary task. An explicitly
-/// configured task provider defaults to the primary provider; a configured
-/// fallback model without a provider does the same. The primary chat route is
-/// always last and duplicates are removed, so a misconfigured route cannot
-/// make the caller retry the same endpoint.
-pub(crate) fn auxiliary_route_list(
-    provider: Option<&str>,
-    model: Option<&str>,
-    fallback_provider: Option<&str>,
-    fallback_model: Option<&str>,
-    primary_provider: &str,
-    primary_model: &str,
-) -> Vec<(String, String)> {
-    let mut routes: Vec<(String, String)> = vec![];
-    if let Some(model) = model {
-        routes.push((
-            provider.unwrap_or(primary_provider).to_string(),
-            model.to_string(),
-        ));
-    }
-    if let Some(model) = fallback_model {
-        routes.push((
-            fallback_provider.unwrap_or(primary_provider).to_string(),
-            model.to_string(),
-        ));
-    }
-    routes.push((primary_provider.to_string(), primary_model.to_string()));
-    let mut deduped = Vec::with_capacity(routes.len());
-    for route in routes {
-        if !deduped
-            .iter()
-            .any(|existing: &(String, String)| existing == &route)
-        {
-            deduped.push(route);
-        }
-    }
-    deduped
-}
-
 /// Decide how much of the active (not-yet-summarized) transcript to keep when
 /// the context engine compacts. Compression triggers at 50% of the configured
 /// context window; the tail is capped at roughly another 50%, so a summary is
@@ -2566,56 +2527,8 @@ pub(crate) fn call_tokens_for(calls: &[ToolCall]) -> i64 {
         .sum()
 }
 
-fn tool_pattern_matches(pattern: &str, name: &str) -> bool {
-    match pattern.strip_suffix('*') {
-        Some(prefix) => name.starts_with(prefix),
-        None => pattern == name,
-    }
-}
-
 /// Effective allow/deny tool lists for a bot, after user settings are
 /// overlaid with bot settings. Used both when building schemas and when
-/// `execute_code` dispatches nested tool calls.
-pub(crate) async fn tool_permissions(
-    db: &SqlitePool,
-    user_id: &str,
-    bot_id: &str,
-) -> Result<(Vec<String>, Vec<String>), sqlx::Error> {
-    // 走同一套四层合并，别再在这里手写一遍 global → user → bot。
-    let mut settings = UserSettings::load(db, user_id).await?;
-    if let Some(bot) = users::get_bot(db, bot_id).await? {
-        if let Ok(bot_settings) =
-            serde_json::from_str::<serde_json::Map<String, Value>>(&bot.settings_json)
-        {
-            settings.merge_bot(&bot_settings);
-        }
-    }
-    Ok((settings.allowed_tools, settings.disabled_tools))
-}
-
-pub(crate) fn tool_permitted(name: &str, allowed: &[String], disabled: &[String]) -> bool {
-    if disabled
-        .iter()
-        .any(|pattern| tool_pattern_matches(pattern, name))
-    {
-        return false;
-    }
-    if allowed.is_empty()
-        || allowed
-            .iter()
-            .any(|pattern| tool_pattern_matches(pattern, name))
-    {
-        return true;
-    }
-    // The tool-search bridge exposes deferred MCP tools. Keep it available
-    // when the bot allowlist mentions any MCP tool; the concrete call is
-    // checked again after expansion, so this cannot broaden what executes.
-    matches!(name, "tool_search" | "tool_describe" | "tool_call")
-        && allowed
-            .iter()
-            .any(|pattern| pattern.trim_start().starts_with("mcp__"))
-}
-
 /// The requested model belongs to the primary provider. Fallback providers
 /// have their own model namespaces, so they use their configured defaults
 /// unless the fallback is the primary provider itself.
@@ -2828,9 +2741,90 @@ pub(crate) fn result_edited_paths(result: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// 工具侧的宿主能力实现。
+///
+/// `tools/` 只依赖 `ToolHost` 这个接口，不再 `use` 本类型；方向是单向的
+/// （runtime → tools），`Arc<AgentRuntime>` 可以直接强制成 `Arc<dyn ToolHost>`。
+impl crate::agent::tools::ToolHost for AgentRuntime {
+    // 子代理执行走 services 层的既有实现，这里只做转发。
+    fn providers(&self) -> Arc<ProviderRouter> {
+        self.providers.clone()
+    }
+
+    fn run_subagent_tasks(
+        self: Arc<Self>,
+        call: crate::agent::tools::SubagentCall,
+    ) -> crate::agent::tools::BoxFuture<
+        'static,
+        Result<
+            Vec<
+                Result<
+                    crate::services::subagents::SubagentResult,
+                    crate::services::subagents::SubagentError,
+                >,
+            >,
+            crate::services::subagents::SubagentError,
+        >,
+    > {
+        Box::pin(async move {
+            crate::services::subagents::run_tasks(
+                &self,
+                &self.db,
+                &call.tasks,
+                call.parent_conversation_id.as_deref(),
+                call.parent_turn_id.as_deref(),
+                &call.user_id,
+                &call.bot_id,
+                call.background,
+            )
+            .await
+        })
+    }
+
+    fn run_subagent(
+        self: Arc<Self>,
+        call: crate::agent::tools::SubagentCall,
+    ) -> crate::agent::tools::BoxFuture<
+        'static,
+        Result<
+            crate::services::subagents::SubagentResult,
+            crate::services::subagents::SubagentError,
+        >,
+    > {
+        Box::pin(async move {
+            if call.background {
+                crate::services::subagents::start_background_subagent(
+                    &self,
+                    &self.db,
+                    &call.goal,
+                    call.parent_conversation_id.as_deref(),
+                    call.parent_turn_id.as_deref(),
+                    &call.user_id,
+                    &call.bot_id,
+                    call.output_schema.as_ref(),
+                )
+                .await
+            } else {
+                crate::services::subagents::run_subagent(
+                    &self,
+                    &self.db,
+                    &call.goal,
+                    call.parent_conversation_id.as_deref(),
+                    call.parent_turn_id.as_deref(),
+                    &call.user_id,
+                    &call.bot_id,
+                    call.output_schema.as_ref(),
+                )
+                .await
+            }
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent::policy::tool_permitted;
 
     #[test]
     fn reasoning_deltas_merge_into_one_block() {
@@ -3029,54 +3023,5 @@ mod tests {
         assert_eq!(parse_smart_verdict("DENY\n"), SmartVerdict::Deny);
         assert_eq!(parse_smart_verdict("I think allow"), SmartVerdict::Ask);
         assert_eq!(parse_smart_verdict(""), SmartVerdict::Ask);
-    }
-
-    #[test]
-    fn auxiliary_routes_try_task_then_fallback_then_primary() {
-        let routes = auxiliary_route_list(
-            Some("openai"),
-            Some("gpt-4o-mini"),
-            Some("anthropic"),
-            Some("claude-haiku-5-5"),
-            "anthropic",
-            "claude-sonnet-5-5",
-        );
-        assert_eq!(
-            routes,
-            vec![
-                ("openai".to_string(), "gpt-4o-mini".to_string()),
-                ("anthropic".to_string(), "claude-haiku-5-5".to_string()),
-                ("anthropic".to_string(), "claude-sonnet-5-5".to_string()),
-            ]
-        );
-    }
-
-    #[test]
-    fn auxiliary_routes_inherit_the_primary_provider_and_dedupe() {
-        // A model without a provider uses the chat provider.
-        let routes = auxiliary_route_list(
-            None,
-            Some("gpt-4o-mini"),
-            None,
-            Some("claude-sonnet-5-5"),
-            "anthropic",
-            "claude-sonnet-5-5",
-        );
-        assert_eq!(
-            routes,
-            vec![
-                ("anthropic".to_string(), "gpt-4o-mini".to_string()),
-                ("anthropic".to_string(), "claude-sonnet-5-5".to_string()),
-            ]
-        );
-
-        // An unconfigured task leaves only the primary route.
-        let routes = auxiliary_route_list(None, None, None, None, "openai", "gpt-5");
-        assert_eq!(routes, vec![("openai".to_string(), "gpt-5".to_string())]);
-
-        // A task route identical to the primary route is not retried.
-        let routes =
-            auxiliary_route_list(Some("openai"), Some("gpt-5"), None, None, "openai", "gpt-5");
-        assert_eq!(routes, vec![("openai".to_string(), "gpt-5".to_string())]);
     }
 }

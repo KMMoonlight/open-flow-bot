@@ -9,7 +9,8 @@ use std::collections::HashMap;
 use anyhow::Result;
 use serde_json::json;
 
-use crate::agent::runtime::{AgentRuntime, tool_permitted, turn_scope};
+use crate::agent::policy::tool_permitted;
+use crate::agent::runtime::{AgentRuntime, turn_scope};
 use crate::agent::types::ToolCall;
 use crate::db::models::TurnRow;
 use crate::services::hooks;

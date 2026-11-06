@@ -2,8 +2,10 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 use serde_json::Value;
+use sqlx::SqlitePool;
 
-use crate::services::settings::ApprovalMode;
+use crate::services::settings::{ApprovalMode, UserSettings};
+use crate::services::users;
 
 use super::clarification;
 
@@ -1068,5 +1070,52 @@ mod hardline_tests {
                 .is_none()
         );
         assert!(deny_list_violation("shell", &json!({"command": "ls -la"}), &patterns).is_none());
+    }
+}
+
+pub(crate) async fn tool_permissions(
+    db: &SqlitePool,
+    user_id: &str,
+    bot_id: &str,
+) -> Result<(Vec<String>, Vec<String>), sqlx::Error> {
+    // 走同一套四层合并，别再在这里手写一遍 global → user → bot。
+    let mut settings = UserSettings::load(db, user_id).await?;
+    if let Some(bot) = users::get_bot(db, bot_id).await? {
+        if let Ok(bot_settings) =
+            serde_json::from_str::<serde_json::Map<String, Value>>(&bot.settings_json)
+        {
+            settings.merge_bot(&bot_settings);
+        }
+    }
+    Ok((settings.allowed_tools, settings.disabled_tools))
+}
+
+pub(crate) fn tool_permitted(name: &str, allowed: &[String], disabled: &[String]) -> bool {
+    if disabled
+        .iter()
+        .any(|pattern| tool_pattern_matches(pattern, name))
+    {
+        return false;
+    }
+    if allowed.is_empty()
+        || allowed
+            .iter()
+            .any(|pattern| tool_pattern_matches(pattern, name))
+    {
+        return true;
+    }
+    // The tool-search bridge exposes deferred MCP tools. Keep it available
+    // when the bot allowlist mentions any MCP tool; the concrete call is
+    // checked again after expansion, so this cannot broaden what executes.
+    matches!(name, "tool_search" | "tool_describe" | "tool_call")
+        && allowed
+            .iter()
+            .any(|pattern| pattern.trim_start().starts_with("mcp__"))
+}
+
+fn tool_pattern_matches(pattern: &str, name: &str) -> bool {
+    match pattern.strip_suffix('*') {
+        Some(prefix) => name.starts_with(prefix),
+        None => pattern == name,
     }
 }

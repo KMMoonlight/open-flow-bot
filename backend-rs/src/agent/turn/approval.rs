@@ -20,9 +20,8 @@ use anyhow::Result;
 use serde_json::json;
 
 use crate::agent::policy::requires_approval;
-use crate::agent::runtime::{
-    AgentRuntime, SmartVerdict, is_unattended_origin, tool_permitted, turn_scope,
-};
+use crate::agent::policy::tool_permitted;
+use crate::agent::runtime::{AgentRuntime, SmartVerdict, is_unattended_origin, turn_scope};
 use crate::agent::types::ToolCall;
 use crate::db::models::TurnRow;
 use crate::services::settings::{ApprovalMode, UserSettings, deny_commands};

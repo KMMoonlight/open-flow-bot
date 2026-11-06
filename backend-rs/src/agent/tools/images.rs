@@ -247,7 +247,7 @@ impl ToolRegistry {
         prompt: &str,
     ) -> Result<String, String> {
         let (primary_provider, primary_model) = self.base_tool_model(context).await;
-        let routes = crate::agent::runtime::auxiliary_route_list(
+        let routes = crate::agent::model_route::auxiliary_route_list(
             self.context.config.vision_provider.as_deref(),
             self.context.config.vision_model.as_deref(),
             self.context.config.vision_fallback_provider.as_deref(),

@@ -967,6 +967,17 @@ fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
+/// 工具侧的调度器能力实现：只暴露"立即跑一次"这一件事。
+impl crate::agent::tools::SchedulerHandle for Scheduler {
+    fn run_job_now<'a>(
+        &'a self,
+        job_id: &'a str,
+        trigger: &'a str,
+    ) -> crate::agent::tools::BoxFuture<'a, anyhow::Result<Option<serde_json::Value>>> {
+        Box::pin(async move { self.run_job(job_id, trigger).await })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::shell_quote;

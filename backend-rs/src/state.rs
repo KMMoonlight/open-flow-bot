@@ -97,9 +97,13 @@ pub async fn build_state(config: Config) -> Result<AppState> {
         otel.clone(),
         registry.clone(),
     );
-    registry.attach_runtime(runtime.clone());
+    // 宿主能力通过 trait 对象注入；attach 失败是启动流程被改坏的信号，直接报错
+    // （以前是 `let _ = ...set(...)`，绑不上时工具只会在被调用时回一句 not ready）。
+    let host: Arc<dyn crate::agent::tools::ToolHost> = runtime.clone();
+    registry.attach_host(host)?;
     let scheduler = Scheduler::new(db.clone(), runtime.clone(), config.clone());
-    registry.attach_scheduler(scheduler.clone());
+    let scheduler_handle: Arc<dyn crate::agent::tools::SchedulerHandle> = scheduler.clone();
+    registry.attach_scheduler(scheduler_handle)?;
     let rate_limiter = Arc::new(RateLimiter::new(
         config.rate_limit_enabled,
         config.pair_rate_limit,
