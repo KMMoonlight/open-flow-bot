@@ -1,4 +1,8 @@
 import type { ApprovalResponse } from "./api-types/ApprovalResponse";
+import type { AuthResult } from "./api-types/AuthResult";
+import type { DeviceResponse } from "./api-types/DeviceResponse";
+import type { MeResponse } from "./api-types/MeResponse";
+import type { SetupStatus as SetupStatusGenerated } from "./api-types/SetupStatus";
 import type { ProfileList } from "./api-types/ProfileList";
 import type { ProfileResponse } from "./api-types/ProfileResponse";
 import type { SecretResponse } from "./api-types/SecretResponse";
@@ -30,39 +34,13 @@ import type { ConversationResponse } from "./api-types/ConversationResponse";
 // schema，没有可生成的源。迁移按域进行（见 docs/backlog.md #21），每迁一个域就在
 // `src/api-types/` 多一个文件，这个文件里对应的手写接口换成 re-export。
 
-export interface SetupStatus {
-  needs_setup: boolean;
-  needs_pairing: boolean;
-  needs_password: boolean;
-  users: number;
-  devices: number;
-}
+export type SetupStatus = SetupStatusGenerated;
 
-export interface PairResult {
-  device_id: string;
-  user_id: string;
-  token: string;
-  server_version: string;
-}
+export type PairResult = AuthResult;
 
-export interface Me {
-  device_id: string;
-  user: { id: string; name: string; email: string | null; role: "admin" | "user" };
-  name: string;
-  platform: string;
-  created_at: string;
-  last_seen_at: string | null;
-}
+export type Me = MeResponse;
 
-export interface Device {
-  id: string;
-  name: string;
-  platform: string;
-  created_at: string;
-  last_seen_at: string | null;
-  revoked_at: string | null;
-  has_push: boolean;
-}
+export type Device = DeviceResponse;
 
 export interface Health {
   status: "ok" | "degraded";

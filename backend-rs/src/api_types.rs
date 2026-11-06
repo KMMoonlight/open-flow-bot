@@ -58,6 +58,16 @@ api_types! {
     "NotificationList" => crate::routes::notifications::NotificationList,
     "UnreadCount" => crate::routes::notifications::UnreadCount,
     "ReadAllResult" => crate::routes::notifications::ReadAllResult,
+    // auth
+    "SetupStatus" => crate::routes::auth::SetupStatus,
+    "AuthResult" => crate::routes::auth::AuthResult,
+    "OkResponse" => crate::routes::auth::OkResponse,
+    "PasswordSetResult" => crate::routes::auth::PasswordSetResult,
+    "MeResponse" => crate::routes::auth::MeResponse,
+    "MeUser" => crate::routes::auth::MeUser,
+    "DeviceResponse" => crate::routes::auth::DeviceResponse,
+    "RotateTokenResult" => crate::routes::auth::RotateTokenResult,
+    "PairingCode" => crate::routes::auth::PairingCode,
     // secrets / model profiles
     "SecretResponse" => crate::services::secrets::SecretResponse,
     "ProfileResponse" => crate::services::model_profiles::ProfileResponse,
