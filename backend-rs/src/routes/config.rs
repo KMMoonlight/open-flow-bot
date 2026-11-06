@@ -25,7 +25,16 @@ pub struct RestartRequest {
     pub confirm: bool,
 }
 
-pub async fn get(State(state): State<AppState>, _admin: Admin) -> ApiResult<Json<Value>> {
+/// 重启请求的回执。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct Restarting {
+    pub restarting: bool,
+}
+
+pub async fn get(
+    State(state): State<AppState>,
+    _admin: Admin,
+) -> ApiResult<Json<config_center::ConfigDescription>> {
     let overrides = config_center::load_overrides(&state.db, &state.secrets)
         .await
         .map_err(ApiError::Internal)?;
@@ -46,7 +55,7 @@ pub async fn update(
     State(state): State<AppState>,
     admin: Admin,
     Json(body): Json<UpdateRequest>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<config_center::ConfigDescription>> {
     if body.values.is_empty() {
         return Err(ApiError::BadRequest("values must not be empty".into()));
     }
@@ -103,7 +112,7 @@ pub async fn restart(
     State(state): State<AppState>,
     admin: Admin,
     Json(body): Json<RestartRequest>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<Restarting>> {
     if !body.confirm {
         return Err(ApiError::BadRequest("confirm must be true".into()));
     }
@@ -125,5 +134,5 @@ pub async fn restart(
         tokio::time::sleep(std::time::Duration::from_millis(900)).await;
         std::process::exit(0);
     });
-    Ok(Json(json!({"restarting": true})))
+    Ok(Json(Restarting { restarting: true }))
 }

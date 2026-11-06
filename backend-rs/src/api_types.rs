@@ -64,6 +64,19 @@ api_types! {
     "UserCreated" => crate::routes::users::UserCreated,
     "UserUpdated" => crate::routes::users::UserUpdated,
     "UserChanges" => crate::routes::users::UserChanges,
+    // config
+    "ConfigDescription" => crate::config_center::ConfigDescription,
+    "ConfigSection" => crate::config_center::ConfigSection,
+    "ConfigGroup" => crate::config_center::ConfigGroup,
+    "ConfigField" => crate::config_center::ConfigField,
+    "ConfigFieldKind" => crate::config_center::ConfigFieldKind,
+    "ConfigFieldSource" => crate::config_center::ConfigFieldSource,
+    "ConfigOption" => crate::config_center::ConfigOption,
+    "Restarting" => crate::routes::config::Restarting,
+    // hooks 剩余
+    "Deleted" => crate::routes::hooks::Deleted,
+    "HookDeliveryResponse" => crate::routes::hooks::HookDeliveryResponse,
+    "HookTestResult" => crate::routes::hooks::HookTestResult,
     // auth
     "SetupStatus" => crate::routes::auth::SetupStatus,
     "AuthResult" => crate::routes::auth::AuthResult,

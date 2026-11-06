@@ -390,11 +390,37 @@ pub async fn update(
     Ok(Json(serialize(&row)))
 }
 
+/// 删除回执。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct Deleted {
+    pub deleted: bool,
+}
+
+/// 一条钩子投递记录。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct HookDeliveryResponse {
+    pub id: String,
+    pub event: String,
+    pub status: String,
+    pub response_code: Option<i64>,
+    pub error: Option<String>,
+    pub duration_ms: i64,
+    pub created_at: String,
+}
+
+/// 手动测试钩子的结果。`result` 是被调用方的原始回包。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct HookTestResult {
+    pub event: String,
+    #[ts(type = "unknown")]
+    pub result: Value,
+}
+
 pub async fn delete(
     State(state): State<AppState>,
     Path(hook_id): Path<String>,
     device: Device,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<Deleted>> {
     let row = owned(&state, &device.user_id, &hook_id).await?;
     crate::db::hooks::delete(&state.db, &hook_id, &device.user_id).await?;
     if row.has_secret() {
@@ -411,31 +437,29 @@ pub async fn delete(
         json!({"kind": row.kind, "name": row.name}),
     )
     .await;
-    Ok(Json(json!({"deleted": true})))
+    Ok(Json(Deleted { deleted: true }))
 }
 
 pub async fn deliveries(
     State(state): State<AppState>,
     Path(hook_id): Path<String>,
     device: Device,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<Vec<HookDeliveryResponse>>> {
     owned(&state, &device.user_id, &hook_id).await?;
     let rows = crate::db::hooks::deliveries(&state.db, &hook_id, &device.user_id, 50).await?;
-    Ok(Json(Value::Array(
+    Ok(Json(
         rows.into_iter()
-            .map(|row| {
-                json!({
-                    "id": row.id,
-                    "event": row.event,
-                    "status": row.status,
-                    "response_code": row.response_code,
-                    "error": row.error,
-                    "duration_ms": row.duration_ms,
-                    "created_at": row.created_at,
-                })
+            .map(|row| HookDeliveryResponse {
+                id: row.id,
+                event: row.event,
+                status: row.status,
+                response_code: row.response_code,
+                error: row.error,
+                duration_ms: row.duration_ms,
+                created_at: row.created_at,
             })
-            .collect(),
-    )))
+            .collect::<Vec<_>>(),
+    ))
 }
 
 pub async fn test(
@@ -443,7 +467,7 @@ pub async fn test(
     Path(hook_id): Path<String>,
     device: Device,
     Json(body): Json<TestHook>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<HookTestResult>> {
     let row = owned(&state, &device.user_id, &hook_id).await?;
     let event = body
         .event
@@ -475,5 +499,8 @@ pub async fn test(
         &data,
     )
     .await;
-    Ok(Json(json!({"event": event, "result": value})))
+    Ok(Json(HookTestResult {
+        event: event.to_string(),
+        result: value,
+    }))
 }

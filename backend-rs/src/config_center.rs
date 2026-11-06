@@ -1259,75 +1259,151 @@ pub fn field_value(config: &Config, key: &str) -> FieldValue {
     }
 }
 
+/// 配置页的完整描述：分节 → 分组 → 字段。
+///
+/// 这些类型是控制台配置页的契约；`fields` 的口径（`overridden` / `source` /
+/// `configured`）决定界面怎么显示"这个值从哪来、是不是被控制台改过"。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct ConfigDescription {
+    pub sections: Vec<ConfigSection>,
+    /// 有非热更新键被改过，需要重启进程才生效。
+    pub restart_pending: bool,
+    pub vault_enabled: bool,
+}
+
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct ConfigSection {
+    pub id: String,
+    pub label: String,
+    pub groups: Vec<ConfigGroup>,
+}
+
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct ConfigGroup {
+    pub id: String,
+    pub label: String,
+    /// 组内所有键都支持热更新。
+    pub hot: bool,
+    pub fields: Vec<ConfigField>,
+}
+
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct ConfigField {
+    pub key: String,
+    pub label: String,
+    pub kind: ConfigFieldKind,
+    pub hot: bool,
+    pub advanced: bool,
+    /// 这个键的值是否被控制台覆盖（而不是来自环境变量）。
+    pub overridden: bool,
+    pub source: ConfigFieldSource,
+    /// 文本类键的当前值；密钥类为 null。
+    pub value: Option<String>,
+    /// 密钥类键是否已设置（其余为 null）。
+    pub configured: Option<bool>,
+    pub placeholder: String,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    pub options: Vec<ConfigOption>,
+}
+
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ConfigFieldKind {
+    Text,
+    Secret,
+    Bool,
+    Int,
+    Enum,
+    List,
+    Json,
+}
+
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ConfigFieldSource {
+    Console,
+    Env,
+}
+
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct ConfigOption {
+    pub value: String,
+    pub label: String,
+}
+
 pub fn describe(
     config: &Config,
     overrides: &HashMap<String, String>,
     restart_pending: bool,
     vault_enabled: bool,
-) -> Value {
-    let sections: Vec<Value> = SECTIONS
+) -> ConfigDescription {
+    let sections = SECTIONS
         .iter()
-        .map(|section| {
-            let groups: Vec<Value> = section
+        .map(|section| ConfigSection {
+            id: section.id.to_string(),
+            label: section.label.to_string(),
+            groups: section
                 .groups
                 .iter()
-                .map(|group| {
-                    let fields: Vec<Value> = group
+                .map(|group| ConfigGroup {
+                    id: group.id.to_string(),
+                    label: group.label.to_string(),
+                    hot: group.fields.iter().all(|field| field.hot),
+                    fields: group
                         .fields
                         .iter()
                         .map(|field| {
                             let overridden = overrides.contains_key(field.key);
                             let (value, configured) = match field_value(config, field.key) {
-                                FieldValue::Text(value) => (Value::String(value), None),
-                                FieldValue::Secret(configured) => (Value::Null, Some(configured)),
+                                FieldValue::Text(value) => (Some(value), None),
+                                FieldValue::Secret(configured) => (None, Some(configured)),
                             };
-                            json!({
-                                "key": field.key,
-                                "label": field.label,
-                                "kind": match field.kind {
-                                    FieldKind::Text => "text",
-                                    FieldKind::Secret => "secret",
-                                    FieldKind::Bool => "bool",
-                                    FieldKind::Int => "int",
-                                    FieldKind::Enum => "enum",
-                                    FieldKind::List => "list",
-                                    FieldKind::Json => "json",
+                            ConfigField {
+                                key: field.key.to_string(),
+                                label: field.label.to_string(),
+                                kind: match field.kind {
+                                    FieldKind::Text => ConfigFieldKind::Text,
+                                    FieldKind::Secret => ConfigFieldKind::Secret,
+                                    FieldKind::Bool => ConfigFieldKind::Bool,
+                                    FieldKind::Int => ConfigFieldKind::Int,
+                                    FieldKind::Enum => ConfigFieldKind::Enum,
+                                    FieldKind::List => ConfigFieldKind::List,
+                                    FieldKind::Json => ConfigFieldKind::Json,
                                 },
-                                "hot": field.hot,
-                                "advanced": field.advanced,
-                                "overridden": overridden,
-                                "source": if overridden { "console" } else { "env" },
-                                "value": value,
-                                "configured": configured,
-                                "placeholder": field.placeholder,
-                                "min": field.min,
-                                "max": field.max,
-                                "options": field.options.iter().map(|(value, label)| {
-                                    json!({"value": value, "label": label})
-                                }).collect::<Vec<_>>(),
-                            })
+                                hot: field.hot,
+                                advanced: field.advanced,
+                                overridden,
+                                source: if overridden {
+                                    ConfigFieldSource::Console
+                                } else {
+                                    ConfigFieldSource::Env
+                                },
+                                value,
+                                configured,
+                                placeholder: field.placeholder.to_string(),
+                                min: field.min,
+                                max: field.max,
+                                options: field
+                                    .options
+                                    .iter()
+                                    .map(|(value, label)| ConfigOption {
+                                        value: value.to_string(),
+                                        label: label.to_string(),
+                                    })
+                                    .collect(),
+                            }
                         })
-                        .collect();
-                    json!({
-                        "id": group.id,
-                        "label": group.label,
-                        "hot": group.fields.iter().all(|field| field.hot),
-                        "fields": fields,
-                    })
+                        .collect(),
                 })
-                .collect();
-            json!({
-                "id": section.id,
-                "label": section.label,
-                "groups": groups,
-            })
+                .collect(),
         })
         .collect();
-    json!({
-        "sections": sections,
-        "restart_pending": restart_pending,
-        "vault_enabled": vault_enabled,
-    })
+    ConfigDescription {
+        sections,
+        restart_pending,
+        vault_enabled,
+    }
 }
 
 pub async fn load_overrides(
@@ -1587,12 +1663,10 @@ mod tests {
             &HashMap::from([("ANTHROPIC_API_KEY".into(), "secret".into())]),
         );
         let view = describe(&config, &HashMap::new(), false, true);
-        let anthropic = view["sections"][0]["groups"][2]["fields"][0]
-            .as_object()
-            .unwrap();
-        assert_eq!(anthropic["key"], "ANTHROPIC_API_KEY");
-        assert!(anthropic["value"].is_null());
-        assert_eq!(anthropic["configured"], true);
+        let anthropic = &view.sections[0].groups[2].fields[0];
+        assert_eq!(anthropic.key, "ANTHROPIC_API_KEY");
+        assert!(anthropic.value.is_none());
+        assert_eq!(anthropic.configured, Some(true));
     }
 
     #[test]
