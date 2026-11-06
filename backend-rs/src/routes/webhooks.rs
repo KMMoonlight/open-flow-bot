@@ -55,7 +55,6 @@ fn default_true() -> bool {
 ///
 /// `secret` 会回给控制台——它是入站 URL 的一部分，用户需要复制出去配置第三方。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
-#[ts(export, export_to = "../../admin/src/api-types/")]
 pub struct WebhookResponse {
     pub id: String,
     pub user_id: String,

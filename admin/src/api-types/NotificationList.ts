@@ -4,4 +4,4 @@ import type { NotificationResponse } from "./NotificationResponse";
 /**
  * 通知列表。
  */
-export type NotificationList = { entries: Array<NotificationResponse>, unread_count: bigint, };
+export type NotificationList = { entries: Array<NotificationResponse>, unread_count: number, };

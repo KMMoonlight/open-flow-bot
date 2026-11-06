@@ -52,7 +52,6 @@ pub struct TestHook {
 /// `config` 里去掉 `secret_name`——那是内部引用键，签名密钥留在密钥库里，
 /// 接口只回 `has_secret` 这个布尔。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
-#[ts(export, export_to = "../../admin/src/api-types/")]
 pub struct HookResponse {
     pub id: String,
     pub bot_id: Option<String>,

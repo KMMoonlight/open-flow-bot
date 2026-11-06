@@ -2,7 +2,7 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::auth::Device;
 use crate::error::{ApiError, ApiResult};
@@ -34,7 +34,7 @@ pub async fn get(
     State(state): State<AppState>,
     Path(conversation_id): Path<String>,
     device: Device,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<heartbeats::HeartbeatResponse>> {
     conversation_bot(&state, &device.user_id, &conversation_id).await?;
     let row = heartbeats::get(&state.db, &conversation_id)
         .await?
@@ -47,7 +47,7 @@ pub async fn set(
     Path(conversation_id): Path<String>,
     device: Device,
     Json(body): Json<SetRequest>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<heartbeats::HeartbeatResponse>> {
     let bot_id = conversation_bot(&state, &device.user_id, &conversation_id).await?;
     let prompt = body.prompt.trim();
     if prompt.is_empty() {
@@ -117,7 +117,7 @@ pub async fn pause(
     State(state): State<AppState>,
     Path(conversation_id): Path<String>,
     device: Device,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<heartbeats::HeartbeatResponse>> {
     toggle(&state, &device, &conversation_id, false).await
 }
 
@@ -125,7 +125,7 @@ pub async fn resume(
     State(state): State<AppState>,
     Path(conversation_id): Path<String>,
     device: Device,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<heartbeats::HeartbeatResponse>> {
     toggle(&state, &device, &conversation_id, true).await
 }
 
@@ -134,7 +134,7 @@ async fn toggle(
     device: &Device,
     conversation_id: &str,
     enabled: bool,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<heartbeats::HeartbeatResponse>> {
     conversation_bot(state, &device.user_id, conversation_id).await?;
     let row = heartbeats::set_enabled(&state.db, conversation_id, enabled)
         .await?

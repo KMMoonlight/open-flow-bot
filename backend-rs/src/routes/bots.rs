@@ -48,7 +48,6 @@ fn parse_settings(row: &users::BotRow) -> Value {
 /// 这是**对外契约**：字段名、可选性、类型都会生成到 `admin/src/api-types/` 供前端编译期
 /// 校验。改这里必须重新生成（`cargo test export_api_types`），否则前端拿到的是旧类型。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
-#[ts(export, export_to = "../../admin/src/api-types/")]
 pub struct BotResponse {
     pub id: String,
     pub user_id: String,

@@ -1,5 +1,5 @@
 use chrono::{Duration, SecondsFormat, Utc};
-use serde_json::{Value, json};
+
 use sqlx::{FromRow, SqlitePool};
 
 use crate::db::now_iso;
@@ -29,18 +29,39 @@ pub struct HeartbeatRow {
     pub updated_at: String,
 }
 
-pub fn serialize(row: &HeartbeatRow) -> Value {
-    json!({
-        "conversation_id": row.conversation_id,
-        "prompt": row.prompt,
-        "interval_seconds": row.interval_seconds,
-        "enabled": row.enabled != 0,
-        "paused": row.enabled == 0,
-        "next_run_at": row.next_run_at,
-        "last_run_at": row.last_run_at,
-        "created_at": row.created_at,
-        "updated_at": row.updated_at,
-    })
+/// 心跳配置的对外形状。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct HeartbeatResponse {
+    pub conversation_id: String,
+    pub prompt: String,
+    pub interval_seconds: i64,
+    pub enabled: bool,
+    /// `enabled` 的反面，方便界面直接绑定"已暂停"。
+    pub paused: bool,
+    pub next_run_at: String,
+    pub last_run_at: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+impl From<&HeartbeatRow> for HeartbeatResponse {
+    fn from(row: &HeartbeatRow) -> Self {
+        Self {
+            conversation_id: row.conversation_id.clone(),
+            prompt: row.prompt.clone(),
+            interval_seconds: row.interval_seconds,
+            enabled: row.enabled != 0,
+            paused: row.enabled == 0,
+            next_run_at: row.next_run_at.clone(),
+            last_run_at: row.last_run_at.clone(),
+            created_at: row.created_at.clone(),
+            updated_at: row.updated_at.clone(),
+        }
+    }
+}
+
+pub fn serialize(row: &HeartbeatRow) -> HeartbeatResponse {
+    HeartbeatResponse::from(row)
 }
 
 pub fn clamp_interval(interval_seconds: i64) -> i64 {

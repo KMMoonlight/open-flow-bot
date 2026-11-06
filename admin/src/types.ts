@@ -1,4 +1,5 @@
 import type { BotResponse } from "./api-types/BotResponse";
+import type { JobResponse } from "./api-types/JobResponse";
 import type { MemoryHit } from "./api-types/MemoryHit";
 import type { MemoryList } from "./api-types/MemoryList";
 import type { MemorySearch } from "./api-types/MemorySearch";
@@ -187,29 +188,7 @@ export interface MessagesPage {
   has_more: boolean;
 }
 
-export interface Job {
-  id: string;
-  user_id: string;
-  bot_id: string;
-  name: string;
-  schedule: string;
-  kind: string;
-  timezone: string;
-  prompt: string;
-  command: string | null;
-  conversation_id: string | null;
-  skills: string[];
-  enabled: boolean;
-  max_retries: number;
-  retry_backoff_seconds: number;
-  retry_count: number;
-  catch_up_max: number;
-  next_run_at: string | null;
-  last_run_at: string | null;
-  last_status: string | null;
-  created_at: string;
-  updated_at: string;
-}
+export type Job = JobResponse;
 
 export interface JobRun {
   id: string;

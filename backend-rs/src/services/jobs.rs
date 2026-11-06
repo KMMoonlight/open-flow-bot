@@ -44,31 +44,64 @@ pub struct JobRow {
     pub updated_at: String,
 }
 
+/// 定时任务的对外形状。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct JobResponse {
+    pub id: String,
+    pub user_id: String,
+    pub bot_id: String,
+    pub name: String,
+    pub schedule: String,
+    pub kind: String,
+    pub timezone: String,
+    pub prompt: String,
+    /// 命令行任务（与 `prompt` 二选一）。
+    pub command: Option<String>,
+    pub conversation_id: Option<String>,
+    pub skills: Vec<String>,
+    pub enabled: bool,
+    pub max_retries: i64,
+    pub retry_backoff_seconds: i64,
+    pub retry_count: i64,
+    pub catch_up_max: i64,
+    pub next_run_at: Option<String>,
+    pub last_run_at: Option<String>,
+    pub last_status: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+impl From<&JobRow> for JobResponse {
+    fn from(row: &JobRow) -> Self {
+        Self {
+            id: row.id.clone(),
+            user_id: row.user_id.clone(),
+            bot_id: row.bot_id.clone(),
+            name: row.name.clone(),
+            schedule: row.schedule.clone(),
+            kind: row.kind.clone(),
+            timezone: row.timezone.clone(),
+            prompt: row.prompt.clone(),
+            command: row.command.clone(),
+            conversation_id: row.conversation_id.clone(),
+            skills: serde_json::from_str(&row.skills_json).unwrap_or_default(),
+            enabled: row.enabled != 0,
+            max_retries: row.max_retries,
+            retry_backoff_seconds: row.retry_backoff_seconds,
+            retry_count: row.retry_count,
+            catch_up_max: row.catch_up_max,
+            next_run_at: row.next_run_at.clone(),
+            last_run_at: row.last_run_at.clone(),
+            last_status: row.last_status.clone(),
+            created_at: row.created_at.clone(),
+            updated_at: row.updated_at.clone(),
+        }
+    }
+}
+
+/// 给模型工具用（它们返回 `Value`）。控制台走 [`JobResponse`] 的强类型路径。
 pub fn serialize_job(row: &JobRow) -> Value {
-    let skills: Vec<String> = serde_json::from_str(&row.skills_json).unwrap_or_default();
-    json!({
-        "id": row.id,
-        "user_id": row.user_id,
-        "bot_id": row.bot_id,
-        "name": row.name,
-        "schedule": row.schedule,
-        "kind": row.kind,
-        "timezone": row.timezone,
-        "prompt": row.prompt,
-        "command": row.command,
-        "conversation_id": row.conversation_id,
-        "skills": skills,
-        "enabled": row.enabled != 0,
-        "max_retries": row.max_retries,
-        "retry_backoff_seconds": row.retry_backoff_seconds,
-        "retry_count": row.retry_count,
-        "catch_up_max": row.catch_up_max,
-        "next_run_at": row.next_run_at,
-        "last_run_at": row.last_run_at,
-        "last_status": row.last_status,
-        "created_at": row.created_at,
-        "updated_at": row.updated_at,
-    })
+    serde_json::to_value(JobResponse::from(row)).unwrap_or(Value::Null)
 }
 
 pub async fn create_job(

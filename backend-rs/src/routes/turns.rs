@@ -22,7 +22,6 @@ pub struct CreateTurn {
 
 /// 一轮对话的用量统计。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
-#[ts(export, export_to = "../../admin/src/api-types/")]
 pub struct TurnUsage {
     pub input_tokens: i64,
     pub output_tokens: i64,
@@ -32,7 +31,6 @@ pub struct TurnUsage {
 
 /// 一轮对话的对外形状（列表、详情、创建与取消共用）。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
-#[ts(export, export_to = "../../admin/src/api-types/")]
 pub struct TurnResponse {
     pub id: String,
     pub conversation_id: String,

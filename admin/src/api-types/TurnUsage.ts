@@ -3,4 +3,4 @@
 /**
  * 一轮对话的用量统计。
  */
-export type TurnUsage = { input_tokens: bigint, output_tokens: bigint, total_tokens: bigint, cost_usd: number, };
+export type TurnUsage = { input_tokens: number, output_tokens: number, total_tokens: number, cost_usd: number, };

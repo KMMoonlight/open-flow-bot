@@ -3,4 +3,4 @@
 /**
  * 未读数。
  */
-export type UnreadCount = { unread_count: bigint, };
+export type UnreadCount = { unread_count: number, };

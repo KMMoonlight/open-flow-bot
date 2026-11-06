@@ -3,7 +3,7 @@
 /**
  * 子代理运行的对外形状。
  */
-export type SubagentRunResponse = { id: string, parent_conversation_id: string, child_conversation_id: string, goal: string, status: string, depth: bigint, result: string | null, 
+export type SubagentRunResponse = { id: string, parent_conversation_id: string, child_conversation_id: string, goal: string, status: string, depth: number, result: string | null, 
 /**
  * 结构化结果（若调用方要求了 output_schema）。
  */

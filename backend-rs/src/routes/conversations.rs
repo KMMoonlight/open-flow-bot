@@ -24,7 +24,6 @@ pub use crate::db::models::ConversationRow;
 
 /// 重新生成的响应：新一轮 + 被丢弃的消息条数。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
-#[ts(export, export_to = "../../admin/src/api-types/")]
 pub struct RegenerateResponse {
     pub turn: crate::routes::turns::TurnResponse,
     pub removed_messages: i64,
@@ -35,7 +34,6 @@ pub struct RegenerateResponse {
 /// 对外契约：改动会生成到 `admin/src/api-types/ConversationResponse.ts`，
 /// 前端编译期就会报错。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
-#[ts(export, export_to = "../../admin/src/api-types/")]
 pub struct ConversationResponse {
     pub id: String,
     pub user_id: String,
@@ -62,7 +60,6 @@ impl From<crate::db::models::ConversationRow> for ConversationResponse {
 
 /// 会话列表项：多一个最后消息预览（截断到 200 字符）。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
-#[ts(export, export_to = "../../admin/src/api-types/")]
 pub struct ConversationListItem {
     pub id: String,
     pub title: String,
@@ -74,7 +71,6 @@ pub struct ConversationListItem {
 
 /// 新建会话的响应：列表项形状再加 `user_id`。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
-#[ts(export, export_to = "../../admin/src/api-types/")]
 pub struct ConversationCreated {
     pub id: String,
     pub user_id: String,

@@ -18,7 +18,6 @@ pub struct NotificationRow {
 
 /// 通知的对外形状。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
-#[ts(export, export_to = "../../admin/src/api-types/")]
 pub struct NotificationResponse {
     pub id: String,
     pub user_id: String,

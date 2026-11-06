@@ -70,7 +70,6 @@ fn parse_json(raw: &Option<String>) -> Value {
 
 /// 子代理运行的对外形状。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
-#[ts(export, export_to = "../../admin/src/api-types/")]
 pub struct SubagentRunResponse {
     pub id: String,
     pub parent_conversation_id: String,

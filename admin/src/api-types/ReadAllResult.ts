@@ -3,4 +3,4 @@
 /**
  * 全部标记已读的结果。
  */
-export type ReadAllResult = { updated: bigint, };
+export type ReadAllResult = { updated: number, };

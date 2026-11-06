@@ -70,20 +70,23 @@ pub struct JobUpdate {
     pub catch_up_max: Option<i64>,
 }
 
-pub async fn list(State(state): State<AppState>, device: Device) -> ApiResult<Json<Value>> {
+pub async fn list(
+    State(state): State<AppState>,
+    device: Device,
+) -> ApiResult<Json<Vec<jobs::JobResponse>>> {
     let rows = jobs::list_jobs(&state.db, &device.user_id)
         .await
         .map_err(map_error)?;
-    Ok(Json(Value::Array(
-        rows.iter().map(jobs::serialize_job).collect(),
-    )))
+    Ok(Json(
+        rows.iter().map(jobs::JobResponse::from).collect::<Vec<_>>(),
+    ))
 }
 
 pub async fn create(
     State(state): State<AppState>,
     device: Device,
     Json(body): Json<JobCreate>,
-) -> ApiResult<(axum::http::StatusCode, Json<Value>)> {
+) -> ApiResult<(axum::http::StatusCode, Json<jobs::JobResponse>)> {
     let mut bot_id = body.bot_id.clone();
     if let Some(conversation_id) = &body.conversation_id {
         let Some(conversation_bot) = crate::db::conversations::bot_id_unarchived(
@@ -137,7 +140,7 @@ pub async fn create(
     .await;
     Ok((
         axum::http::StatusCode::CREATED,
-        Json(jobs::serialize_job(&row)),
+        Json(jobs::JobResponse::from(&row)),
     ))
 }
 
@@ -145,13 +148,13 @@ pub async fn get(
     State(state): State<AppState>,
     Path(job_id): Path<String>,
     device: Device,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<jobs::JobResponse>> {
     let row = jobs::get_job(&state.db, &job_id)
         .await
         .map_err(map_error)?
         .filter(|row| row.user_id == device.user_id)
         .ok_or_else(|| ApiError::NotFound("job not found".into()))?;
-    Ok(Json(jobs::serialize_job(&row)))
+    Ok(Json(jobs::JobResponse::from(&row)))
 }
 
 pub async fn update(
@@ -159,7 +162,7 @@ pub async fn update(
     Path(job_id): Path<String>,
     device: Device,
     Json(body): Json<JobUpdate>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<jobs::JobResponse>> {
     if jobs::get_job(&state.db, &job_id)
         .await
         .map_err(map_error)?
@@ -210,7 +213,7 @@ pub async fn update(
         json!({"name": row.name, "enabled": row.enabled != 0}),
     )
     .await;
-    Ok(Json(jobs::serialize_job(&row)))
+    Ok(Json(jobs::JobResponse::from(&row)))
 }
 
 pub async fn delete(

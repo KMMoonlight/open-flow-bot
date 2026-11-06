@@ -62,7 +62,6 @@ async fn resolve_bot(state: &AppState, device: &Device, bot_id: Option<&str>) ->
 
 /// 记忆列表。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
-#[ts(export, export_to = "../../admin/src/api-types/")]
 pub struct MemoryList {
     pub bot_id: String,
     pub entries: Vec<crate::services::memories::MemoryResponse>,
@@ -70,7 +69,6 @@ pub struct MemoryList {
 
 /// 记忆检索结果。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
-#[ts(export, export_to = "../../admin/src/api-types/")]
 pub struct MemorySearch {
     pub query: String,
     pub bot_id: String,

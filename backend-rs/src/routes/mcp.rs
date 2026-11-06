@@ -73,7 +73,6 @@ pub struct McpCall {
 ///
 /// 注意 `env_keys`：只回环境变量的**键名**，不回值——值在密钥库里加密保存。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
-#[ts(export, export_to = "../../admin/src/api-types/")]
 pub struct McpServerResponse {
     pub id: String,
     pub user_id: String,

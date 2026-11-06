@@ -12,7 +12,7 @@ macro_rules! api_types {
 
         /// 返回某个类型的 TypeScript 源码。
         pub fn api_type_source(name: &str) -> Result<String, String> {
-            let config = ts_rs::Config::default();
+            let config = config();
             match name {
                 $(
                     $name => <$ty>::export_to_string(&config).map_err(|error| error.to_string()),
@@ -24,6 +24,16 @@ macro_rules! api_types {
 }
 
 use ts_rs::TS;
+
+/// 导出配置。
+///
+/// **`i64` 映射成 `number` 而不是默认的 `bigint`**：JSON 里没有 bigint，`serde_json`
+/// 把 i64 写成普通数字，JS 解析出来就是 `number`。生成 `bigint` 会让前端以为要按
+/// BigInt 处理，而线上根本收不到这种类型——这是生成配置与传输格式不一致，不是精度问题
+/// （本项目的 i64 都是计数、时长、序数，远未触及 2^53）。
+fn config() -> ts_rs::Config {
+    ts_rs::Config::default().with_large_int("number")
+}
 
 api_types! {
     // bots
@@ -48,6 +58,9 @@ api_types! {
     "NotificationList" => crate::routes::notifications::NotificationList,
     "UnreadCount" => crate::routes::notifications::UnreadCount,
     "ReadAllResult" => crate::routes::notifications::ReadAllResult,
+    // jobs / heartbeats
+    "JobResponse" => crate::services::jobs::JobResponse,
+    "HeartbeatResponse" => crate::services::heartbeats::HeartbeatResponse,
     // memories
     "MemoryResponse" => crate::services::memories::MemoryResponse,
     "MemoryHit" => crate::services::memories::MemoryHit,

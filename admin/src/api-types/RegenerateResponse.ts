@@ -4,4 +4,4 @@ import type { TurnResponse } from "./TurnResponse";
 /**
  * 重新生成的响应：新一轮 + 被丢弃的消息条数。
  */
-export type RegenerateResponse = { turn: TurnResponse, removed_messages: bigint, };
+export type RegenerateResponse = { turn: TurnResponse, removed_messages: number, };

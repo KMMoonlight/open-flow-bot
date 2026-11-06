@@ -24,7 +24,6 @@ fn default_limit() -> i64 {
 
 /// 通知列表。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
-#[ts(export, export_to = "../../admin/src/api-types/")]
 pub struct NotificationList {
     pub entries: Vec<crate::services::notifications::NotificationResponse>,
     pub unread_count: i64,
@@ -32,14 +31,12 @@ pub struct NotificationList {
 
 /// 未读数。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
-#[ts(export, export_to = "../../admin/src/api-types/")]
 pub struct UnreadCount {
     pub unread_count: i64,
 }
 
 /// 全部标记已读的结果。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
-#[ts(export, export_to = "../../admin/src/api-types/")]
 pub struct ReadAllResult {
     pub updated: u64,
 }

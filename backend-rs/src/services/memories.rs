@@ -497,7 +497,6 @@ impl MemoryService {
 /// 与 [`MemoryResponse`] 的区别：外部记忆提供方返回的条目**没有本地 id 与时间戳**，
 /// 所以这些字段可空；`source` 会是 `external`。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
-#[ts(export, export_to = "../../admin/src/api-types/")]
 pub struct MemoryHit {
     pub id: Option<String>,
     pub content: String,
@@ -528,7 +527,6 @@ impl MemoryHit {
 
 /// 记忆条目的对外形状（列表 / 新增 / 修改）。`score` 只在检索结果里有值。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
-#[ts(export, export_to = "../../admin/src/api-types/")]
 pub struct MemoryResponse {
     pub id: String,
     pub content: String,
