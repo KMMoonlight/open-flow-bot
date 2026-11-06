@@ -131,7 +131,7 @@
 | 2 | #1、#2 | 批 1 | **已完成**（PR 2.1–2.5）：`tools/` 拆 18 个模块 + 声明式 `ToolSpec`；`run_loop` 892 → 150 行。完成情况见[第二批改造方案](refactor-batch-2.md#进度记录) |
 | 3 | #7 → #18、#19 → #6 → #12 | 批 2 | **已完成**（PR 3.1–3.4）：`tools/` 与 runtime 解耦、`runtime.rs` 3,083 → 534 行、`pub(crate)` 30 → 9、模型解析合一、配置矩阵与护栏。完成情况见[第三批方案](refactor-batch-3.md#第三批完成情况) |
 | 4 | #10 → #9(→#21) → #8 | 无 | **已完成**（PR 4.1–4.3）：eslint + vitest 基线并接入 CI；`api.ts` 与 `useChatFeed` 的关键分支 12 个测试；#9 因前提不成立拆出 #21，#8 评估后不做。见[第四批方案](refactor-batch-4.md) |
-| 5 | P3 清理 → #11 → #21 | 批 4 | **进行中**：#13 ✅（12 段投递记录抽成 `refuse()`）、#16 ✅（核实不成立）。剩 #14 超长函数、#3 SQL 收编续篇、#20 MCP 三件套、#11 TurnQueue、#15 Python 原型、#21 后端类型化 |
+| 5 | P3 清理 → #11 → #21 | 批 4 | **进行中**：#13 ✅（12 段投递记录抽成 `refuse()`）、#16 ✅（核实不成立）、#14 部分 ✅（`settings::update` 315→239、`webhooks::trigger` 332→247、`tools::browser` 304→65）。剩 #14 的流式函数（`stream_provider_call` 349、`providers::stream` 269、`chat_completions` 265）、#3 SQL 收编续篇、#20 MCP 三件套、#11 TurnQueue、#15 Python 原型、#21 后端类型化 |
 
 ## 明确不做
 
