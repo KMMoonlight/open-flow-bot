@@ -386,7 +386,32 @@ pub async fn delete(
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
-pub async fn refresh(State(state): State<AppState>, device: Device) -> ApiResult<Json<Value>> {
+/// 一个已发现的 MCP 工具。
+///
+/// 外层字段（服务器、暴露名）由本仓库决定；`input_schema` 是外部服务器给的 JSON
+/// Schema，所以标 unknown——**不要把别人的 schema 抄成我们的类型**。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct McpToolView {
+    pub server_id: String,
+    pub server_name: String,
+    pub name: String,
+    /// 注册给模型的完整工具名（`mcp__server__tool` 形式）。
+    pub exposed_name: String,
+    pub description: String,
+    #[ts(type = "unknown")]
+    pub input_schema: Value,
+}
+
+/// 工具列表（刷新后与缓存读取共用）。
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct McpToolList {
+    pub tools: Vec<McpToolView>,
+}
+
+pub async fn refresh(
+    State(state): State<AppState>,
+    device: Device,
+) -> ApiResult<Json<McpToolList>> {
     if crate::db::mcp::has_enabled_stdio(&state.db, &device.user_id).await?
         && !user_is_admin(&state, &device.user_id).await?
     {
@@ -399,26 +424,25 @@ pub async fn refresh(State(state): State<AppState>, device: Device) -> ApiResult
         .refresh(&device.user_id)
         .await
         .map_err(ApiError::Internal)?;
-    Ok(Json(json!({"tools": tools})))
+    Ok(Json(McpToolList {
+        tools: tools.iter().map(mcp_tool_view).collect(),
+    }))
 }
 
-pub async fn tools(State(state): State<AppState>, device: Device) -> Json<Value> {
+pub async fn tools(State(state): State<AppState>, device: Device) -> Json<Vec<McpToolView>> {
     let tools = state.mcp.tools(&device.user_id).await;
-    Json(Value::Array(
-        tools
-            .into_iter()
-            .map(|tool| {
-                json!({
-                    "server_id": tool.server_id,
-                    "server_name": tool.server_name,
-                    "name": tool.name,
-                    "exposed_name": tool.exposed_name,
-                    "description": tool.description,
-                    "input_schema": tool.input_schema,
-                })
-            })
-            .collect(),
-    ))
+    Json(tools.iter().map(mcp_tool_view).collect())
+}
+
+fn mcp_tool_view(tool: &crate::services::mcp::McpTool) -> McpToolView {
+    McpToolView {
+        server_id: tool.server_id.clone(),
+        server_name: tool.server_name.clone(),
+        name: tool.name.clone(),
+        exposed_name: tool.exposed_name.clone(),
+        description: tool.description.clone(),
+        input_schema: tool.input_schema.clone(),
+    }
 }
 
 pub async fn call(
@@ -450,6 +474,9 @@ pub async fn call(
         .call(&device.user_id, &body.name, &body.arguments)
         .await
         .map_err(ApiError::BadRequest)?;
+    // **原样透传**：这是外部 MCP 工具自己的响应体，本仓库不解析、不改写。
+    // 包一层 `{result: ...}` 会改变线上契约（集成测试断言的是 `result["content"]`），
+    // 而形状又由对端决定，包了也换不来类型安全。
     Ok(Json(result))
 }
 

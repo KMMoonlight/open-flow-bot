@@ -64,6 +64,9 @@ api_types! {
     "UserCreated" => crate::routes::users::UserCreated,
     "UserUpdated" => crate::routes::users::UserUpdated,
     "UserChanges" => crate::routes::users::UserChanges,
+    // mcp 工具
+    "McpToolView" => crate::routes::mcp::McpToolView,
+    "McpToolList" => crate::routes::mcp::McpToolList,
     // 子代理结果
     "SubagentResultView" => crate::services::subagents::SubagentResultView,
     "SubagentCancelView" => crate::services::subagents::SubagentCancelView,
