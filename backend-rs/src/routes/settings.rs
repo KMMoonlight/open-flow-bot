@@ -56,8 +56,11 @@ pub async fn update(
         }
     }
     let raw = raw_user_settings(&state.db, &device.user_id).await?;
-    let mut normalized: Vec<(String, String)> = vec![];
+    let mut normalized = SettingsDraft::default();
 
+    // `model_provider` 特殊：它要校验 provider 是否在服务端配置过，并且在"没同时
+    // 指定 model"时顺手把该 provider 的默认模型补上（原来那个模型不属于新 provider
+    // 或还是种子值 `mock-1` 时）。
     if let Some(value) = body.values.get("model_provider") {
         let provider = value.as_str().ok_or("model_provider must be a string")?;
         if !state.runtime.providers.is_available(provider) {
@@ -75,7 +78,7 @@ pub async fn update(
             };
             return Err(ApiError::BadRequest(message));
         }
-        normalized.push(("model_provider".into(), provider.into()));
+        normalized.push("model_provider", provider);
         if !body.values.contains_key("model") {
             let current = raw.get("model").map(String::as_str).unwrap_or("");
             let unset = current.is_empty() || current == "mock-1";
@@ -85,209 +88,132 @@ pub async fn update(
             });
             if unset || belongs_to_other {
                 if let Some(default) = state.runtime.providers.default_model(provider) {
-                    normalized.push(("model".into(), default));
+                    normalized.push("model", &default);
                 }
             }
         }
     }
-    if let Some(value) = body.values.get("model") {
-        let model = value.as_str().ok_or("model must be a string")?.trim();
-        if model.is_empty() || model.len() > 200 {
-            return Err(ApiError::BadRequest("invalid model".into()));
-        }
-        normalized.push(("model".into(), model.into()));
-    }
-    if let Some(value) = body.values.get("approval_mode") {
-        let mode = value.as_str().ok_or("approval_mode must be a string")?;
-        if !ApprovalMode::ALL
-            .iter()
-            .any(|allowed| allowed.as_str() == mode)
-        {
-            return Err(ApiError::BadRequest(
-                "approval_mode must be dangerous, strict, off or smart".into(),
-            ));
-        }
-        normalized.push(("approval_mode".into(), mode.into()));
-    }
-    if let Some(value) = body.values.get("approval_enabled") {
-        let enabled = value
-            .as_bool()
-            .ok_or("approval_enabled must be a boolean")?;
-        let stored = if enabled { "true" } else { "false" };
-        normalized.push(("approval_enabled".into(), stored.to_string()));
-    }
-    if let Some(value) = body.values.get("auto_memory") {
-        let enabled = value.as_bool().ok_or("auto_memory must be a boolean")?;
-        normalized.push((
-            "auto_memory".into(),
-            if enabled { "true" } else { "false" }.into(),
-        ));
-    }
-    if let Some(value) = body.values.get("max_steps") {
-        let steps = value.as_i64().ok_or("max_steps must be an integer")?;
-        if !(1..=100).contains(&steps) {
-            return Err(ApiError::BadRequest(
-                "max_steps must be between 1 and 100".into(),
-            ));
-        }
-        normalized.push(("max_steps".into(), steps.to_string()));
-    }
-    if let Some(value) = body.values.get("max_context_tokens") {
-        let tokens = value
-            .as_i64()
-            .ok_or("max_context_tokens must be an integer")?;
-        if !(1_000..=200_000).contains(&tokens) {
-            return Err(ApiError::BadRequest(
-                "max_context_tokens must be between 1000 and 200000".into(),
-            ));
-        }
-        normalized.push(("max_context_tokens".into(), tokens.to_string()));
-    }
-    if let Some(value) = body.values.get("max_turn_tokens") {
-        let tokens = value.as_i64().ok_or("max_turn_tokens must be an integer")?;
-        if !(1_000..=1_000_000).contains(&tokens) {
-            return Err(ApiError::BadRequest(
-                "max_turn_tokens must be between 1000 and 1000000".into(),
-            ));
-        }
-        normalized.push(("max_turn_tokens".into(), tokens.to_string()));
-    }
-    if let Some(value) = body.values.get("daily_token_budget") {
-        let tokens = value
-            .as_i64()
-            .ok_or("daily_token_budget must be an integer")?;
-        if !(0..=1_000_000_000_000).contains(&tokens) {
-            return Err(ApiError::BadRequest(
-                "daily_token_budget is out of range".into(),
-            ));
-        }
-        normalized.push(("daily_token_budget".into(), tokens.to_string()));
-    }
-    if let Some(value) = body.values.get("input_cost_per_million") {
-        let cost = value
-            .as_f64()
-            .ok_or("input_cost_per_million must be a number")?;
-        if !(0.0..=1_000_000.0).contains(&cost) {
-            return Err(ApiError::BadRequest(
-                "input_cost_per_million is out of range".into(),
-            ));
-        }
-        normalized.push(("input_cost_per_million".into(), cost.to_string()));
-    }
-    if let Some(value) = body.values.get("output_cost_per_million") {
-        let cost = value
-            .as_f64()
-            .ok_or("output_cost_per_million must be a number")?;
-        if !(0.0..=1_000_000.0).contains(&cost) {
-            return Err(ApiError::BadRequest(
-                "output_cost_per_million is out of range".into(),
-            ));
-        }
-        normalized.push(("output_cost_per_million".into(), cost.to_string()));
-    }
-    if let Some(value) = body.values.get("system_prompt") {
-        let prompt = value.as_str().ok_or("system_prompt must be a string")?;
-        if prompt.len() > 20_000 {
-            return Err(ApiError::BadRequest("system_prompt is too long".into()));
-        }
-        normalized.push(("system_prompt".into(), prompt.into()));
-    }
-    if let Some(value) = body.values.get("always_allow_commands") {
-        let commands = value
-            .as_array()
-            .ok_or("always_allow_commands must be a list of strings")?;
-        let mut values = vec![];
-        for command in commands {
-            values.push(
-                command
-                    .as_str()
-                    .ok_or("always_allow_commands must be a list of strings")?
-                    .to_string(),
-            );
-        }
-        normalized.push((
-            "always_allow_commands".into(),
-            serde_json::to_string(&values).unwrap_or_else(|_| "[]".into()),
-        ));
-    }
-    if let Some(value) = body.values.get("deny_commands") {
-        let commands = value
-            .as_array()
-            .ok_or("deny_commands must be a list of strings")?;
-        if commands.len() > 50 {
-            return Err(ApiError::BadRequest(
-                "deny_commands supports at most 50 patterns".into(),
-            ));
-        }
-        let mut values = vec![];
-        for command in commands {
-            let pattern = command
-                .as_str()
-                .ok_or("deny_commands must be a list of strings")?
-                .trim();
-            if pattern.is_empty() || pattern.chars().count() > 200 {
-                return Err(ApiError::BadRequest(
-                    "deny_commands entries must be 1-200 characters".into(),
-                ));
-            }
-            values.push(pattern.to_string());
-        }
-        normalized.push((
-            "deny_commands".into(),
-            serde_json::to_string(&values).unwrap_or_else(|_| "[]".into()),
-        ));
-    }
-    if let Some(value) = body.values.get("scheduler_paused") {
-        let paused = value
-            .as_bool()
-            .ok_or("scheduler_paused must be a boolean")?;
-        normalized.push((
-            "scheduler_paused".into(),
-            if paused { "true" } else { "false" }.into(),
-        ));
-    }
 
-    if let Some(value) = body.values.get("notify_push_enabled") {
-        let enabled = value
-            .as_bool()
-            .ok_or("notify_push_enabled must be a boolean")?;
-        normalized.push((
-            "notify_push_enabled".into(),
-            if enabled { "true" } else { "false" }.into(),
-        ));
-    }
-    if let Some(value) = body.values.get("notify_muted_types") {
-        let items = value
-            .as_array()
-            .ok_or("notify_muted_types must be a list of strings")?;
-        if items.len() > 50 {
-            return Err(ApiError::BadRequest(
-                "notify_muted_types supports at most 50 entries".into(),
-            ));
-        }
-        let mut values = vec![];
-        for item in items {
-            let kind = item
-                .as_str()
-                .ok_or("notify_muted_types must be a list of strings")?
-                .trim();
-            if kind.is_empty() || kind.chars().count() > 100 || !valid_kind(kind) {
-                return Err(ApiError::BadRequest(
-                    "notify_muted_types entries must be 1-100 characters of [a-z0-9._*-]".into(),
-                ));
-            }
-            values.push(kind.to_string());
-        }
-        normalized.push((
-            "notify_muted_types".into(),
-            serde_json::to_string(&values).unwrap_or_else(|_| "[]".into()),
-        ));
-    }
+    // 其余键都是"取出来 → 校验 → 归一化成字符串"同一种形状，逐条列出，
+    // 文案与改造前逐字一致（前端会把它们直接显示给用户）。
+    normalized.text(
+        &body,
+        "model",
+        TextRule::new("model must be a string", 200, "invalid model"),
+    )?;
+    normalized.choice(
+        &body,
+        "approval_mode",
+        ApprovalMode::ALL
+            .iter()
+            .map(|mode| mode.as_str())
+            .collect::<Vec<_>>(),
+        "approval_mode must be dangerous, strict, off or smart",
+    )?;
+    normalized.flag(
+        &body,
+        "approval_enabled",
+        "approval_enabled must be a boolean",
+    )?;
+    normalized.flag(&body, "auto_memory", "auto_memory must be a boolean")?;
+    normalized.int(
+        &body,
+        "max_steps",
+        1,
+        100,
+        "max_steps must be an integer",
+        "max_steps must be between 1 and 100",
+    )?;
+    normalized.int(
+        &body,
+        "max_context_tokens",
+        1_000,
+        200_000,
+        "max_context_tokens must be an integer",
+        "max_context_tokens must be between 1000 and 200000",
+    )?;
+    normalized.int(
+        &body,
+        "max_turn_tokens",
+        1_000,
+        1_000_000,
+        "max_turn_tokens must be an integer",
+        "max_turn_tokens must be between 1000 and 1000000",
+    )?;
+    normalized.int(
+        &body,
+        "daily_token_budget",
+        0,
+        1_000_000_000_000,
+        "daily_token_budget must be an integer",
+        "daily_token_budget is out of range",
+    )?;
+    normalized.decimal(
+        &body,
+        "input_cost_per_million",
+        0.0,
+        1_000_000.0,
+        "input_cost_per_million must be a number",
+        "input_cost_per_million is out of range",
+    )?;
+    normalized.decimal(
+        &body,
+        "output_cost_per_million",
+        0.0,
+        1_000_000.0,
+        "output_cost_per_million must be a number",
+        "output_cost_per_million is out of range",
+    )?;
+    normalized.text(
+        &body,
+        "system_prompt",
+        TextRule {
+            allow_empty: true,
+            ..TextRule::new(
+                "system_prompt must be a string",
+                20_000,
+                "system_prompt is too long",
+            )
+        },
+    )?;
+    normalized.list(
+        &body,
+        "always_allow_commands",
+        ListRule::new("always_allow_commands must be a list of strings"),
+    )?;
+    normalized.list(
+        &body,
+        "deny_commands",
+        ListRule::new("deny_commands must be a list of strings")
+            .max_items(50, "deny_commands supports at most 50 patterns")
+            .pattern_length(200, "deny_commands entries must be 1-200 characters"),
+    )?;
+    normalized.flag(
+        &body,
+        "scheduler_paused",
+        "scheduler_paused must be a boolean",
+    )?;
+    normalized.flag(
+        &body,
+        "notify_push_enabled",
+        "notify_push_enabled must be a boolean",
+    )?;
+    normalized.list(
+        &body,
+        "notify_muted_types",
+        ListRule::new("notify_muted_types must be a list of strings")
+            .max_items(50, "notify_muted_types supports at most 50 entries")
+            .pattern_length(
+                100,
+                "notify_muted_types entries must be 1-100 characters of [a-z0-9._*-]",
+            )
+            .valid_kind(),
+    )?;
     for key in ["notify_quiet_hours_start", "notify_quiet_hours_end"] {
         if let Some(value) = body.values.get(key) {
             let raw = value.as_str().ok_or("quiet hours must be a string")?.trim();
             if raw.is_empty() {
-                normalized.push((key.into(), String::new()));
+                normalized.push(key, "");
                 continue;
             }
             let (hour, minute) = raw.split_once(':').ok_or("quiet hours must use HH:MM")?;
@@ -296,34 +222,32 @@ pub async fn update(
             if hour > 23 || minute > 59 {
                 return Err(ApiError::BadRequest("quiet hours must use HH:MM".into()));
             }
-            normalized.push((key.into(), format!("{hour:02}:{minute:02}")));
+            normalized.push(key, &format!("{hour:02}:{minute:02}"));
         }
     }
     if let Some(value) = body.values.get("notify_timezone") {
         let timezone = value.as_str().ok_or("notify_timezone must be a string")?;
         let timezone = timezone.trim();
         if timezone.is_empty() {
-            normalized.push(("notify_timezone".into(), String::new()));
+            normalized.push("notify_timezone", "");
         } else if timezone.parse::<chrono_tz::Tz>().is_ok() {
-            normalized.push(("notify_timezone".into(), timezone.to_string()));
+            normalized.push("notify_timezone", timezone);
         } else {
             return Err(ApiError::BadRequest(
                 "notify_timezone must be an IANA timezone like Asia/Shanghai".into(),
             ));
         }
     }
-    if let Some(value) = body.values.get("notify_daily_limit") {
-        let limit = value
-            .as_i64()
-            .ok_or("notify_daily_limit must be an integer")?;
-        if !(0..=1000).contains(&limit) {
-            return Err(ApiError::BadRequest(
-                "notify_daily_limit must be between 0 and 1000".into(),
-            ));
-        }
-        normalized.push(("notify_daily_limit".into(), limit.to_string()));
-    }
+    normalized.int(
+        &body,
+        "notify_daily_limit",
+        0,
+        1000,
+        "notify_daily_limit must be an integer",
+        "notify_daily_limit must be between 0 and 1000",
+    )?;
 
+    let normalized = normalized.into_inner();
     let changed: Vec<String> = normalized.iter().map(|(key, _)| key.clone()).collect();
     set_user_settings(&state.db, &device.user_id, &normalized).await?;
     let _ = audit::record(
@@ -338,8 +262,400 @@ pub async fn update(
     Ok(Json(serialize(&raw)))
 }
 
+/// 校验通过的设置项（键 → 归一化后的字符串）。
+#[derive(Default)]
+struct SettingsDraft(Vec<(String, String)>);
+
+impl SettingsDraft {
+    fn push(&mut self, key: &str, value: &str) {
+        self.0.push((key.to_string(), value.to_string()));
+    }
+
+    fn into_inner(self) -> Vec<(String, String)> {
+        self.0
+    }
+
+    /// 布尔 → `"true"` / `"false"`。
+    fn flag(
+        &mut self,
+        body: &UpdateRequest,
+        key: &str,
+        not_bool: &str,
+    ) -> Result<(), &'static str> {
+        let Some(value) = body.values.get(key) else {
+            return Ok(());
+        };
+        let enabled = value.as_bool().ok_or_else(|| message(not_bool))?;
+        self.push(key, if enabled { "true" } else { "false" });
+        Ok(())
+    }
+
+    /// 整数，闭区间。
+    fn int(
+        &mut self,
+        body: &UpdateRequest,
+        key: &str,
+        min: i64,
+        max: i64,
+        not_int: &str,
+        out_of_range: &str,
+    ) -> Result<(), &'static str> {
+        let Some(value) = body.values.get(key) else {
+            return Ok(());
+        };
+        let parsed = value.as_i64().ok_or_else(|| message(not_int))?;
+        if !(min..=max).contains(&parsed) {
+            return Err(message(out_of_range));
+        }
+        self.push(key, &parsed.to_string());
+        Ok(())
+    }
+
+    /// 浮点，闭区间（单价这类）。
+    fn decimal(
+        &mut self,
+        body: &UpdateRequest,
+        key: &str,
+        min: f64,
+        max: f64,
+        not_number: &str,
+        out_of_range: &str,
+    ) -> Result<(), &'static str> {
+        let Some(value) = body.values.get(key) else {
+            return Ok(());
+        };
+        let parsed = value.as_f64().ok_or_else(|| message(not_number))?;
+        if !(min..=max).contains(&parsed) {
+            return Err(message(out_of_range));
+        }
+        self.push(key, &parsed.to_string());
+        Ok(())
+    }
+
+    /// 文本，按 `TextRule` 校验。
+    fn text(
+        &mut self,
+        body: &UpdateRequest,
+        key: &str,
+        rule: TextRule,
+    ) -> Result<(), &'static str> {
+        let Some(value) = body.values.get(key) else {
+            return Ok(());
+        };
+        let text = value
+            .as_str()
+            .ok_or_else(|| message(rule.not_string))?
+            .trim();
+        if !rule.allow_empty && text.is_empty() {
+            return Err(message(rule.too_long));
+        }
+        if text.len() > rule.max_len {
+            return Err(message(rule.too_long));
+        }
+        self.push(key, text);
+        Ok(())
+    }
+
+    /// 枚举，值必须在 `allowed` 里。
+    fn choice(
+        &mut self,
+        body: &UpdateRequest,
+        key: &str,
+        allowed: Vec<&str>,
+        invalid: &str,
+    ) -> Result<(), &'static str> {
+        let Some(value) = body.values.get(key) else {
+            return Ok(());
+        };
+        let chosen = value
+            .as_str()
+            .ok_or_else(|| message(&format!("{key} must be a string")))?;
+        if !allowed.contains(&chosen) {
+            return Err(message(invalid));
+        }
+        self.push(key, chosen);
+        Ok(())
+    }
+
+    /// 字符串数组，序列化成 JSON 存库。
+    fn list(
+        &mut self,
+        body: &UpdateRequest,
+        key: &str,
+        rule: ListRule,
+    ) -> Result<(), &'static str> {
+        let Some(value) = body.values.get(key) else {
+            return Ok(());
+        };
+        let items = value.as_array().ok_or_else(|| message(rule.not_list))?;
+        if let Some((max, too_many)) = rule.max_items {
+            if items.len() > max {
+                return Err(message(too_many));
+            }
+        }
+        let mut values = Vec::with_capacity(items.len());
+        for item in items {
+            let text = item.as_str().ok_or_else(|| message(rule.not_list))?.trim();
+            if rule.check_length && (text.is_empty() || text.chars().count() > rule.max_len) {
+                return Err(message(rule.item_message));
+            }
+            if rule.valid_kind && !valid_kind(text) {
+                return Err(message(rule.item_message));
+            }
+            values.push(text.to_string());
+        }
+        self.push(
+            key,
+            &serde_json::to_string(&values).unwrap_or_else(|_| "[]".into()),
+        );
+        Ok(())
+    }
+}
+
+/// 错误文案是 `&'static str` 常量，这里统一转成 `Result<_, &'static str>` 需要的形态。
+/// 少数需要拼接的消息（如 `{key} must be a string`）走 `leak`——它们只出现在校验失败
+/// 路径上，次数有限，长度也固定，泄漏的量可以忽略。
+fn message(text: &str) -> &'static str {
+    Box::leak(text.to_string().into_boxed_str())
+}
+
+/// 文本项的校验规则。
+struct TextRule {
+    not_string: &'static str,
+    max_len: usize,
+    too_long: &'static str,
+    allow_empty: bool,
+}
+
+impl TextRule {
+    fn new(not_string: &'static str, max_len: usize, too_long: &'static str) -> Self {
+        Self {
+            not_string,
+            max_len,
+            too_long,
+            allow_empty: false,
+        }
+    }
+}
+
+/// 字符串数组项的校验规则。
+struct ListRule {
+    not_list: &'static str,
+    max_items: Option<(usize, &'static str)>,
+    max_len: usize,
+    item_message: &'static str,
+    check_length: bool,
+    valid_kind: bool,
+}
+
+impl ListRule {
+    fn new(not_list: &'static str) -> Self {
+        Self {
+            not_list,
+            max_items: None,
+            max_len: usize::MAX,
+            item_message: "",
+            check_length: false,
+            valid_kind: false,
+        }
+    }
+
+    fn max_items(mut self, max: usize, too_many: &'static str) -> Self {
+        self.max_items = Some((max, too_many));
+        self
+    }
+
+    fn pattern_length(mut self, max_len: usize, message: &'static str) -> Self {
+        self.max_len = max_len;
+        self.item_message = message;
+        self.check_length = true;
+        self
+    }
+
+    fn valid_kind(mut self) -> Self {
+        self.valid_kind = true;
+        self
+    }
+}
+
 /// Notification types are dotted identifiers (`turn.completed`) plus the `*` wildcard.
 fn valid_kind(kind: &str) -> bool {
     kind.chars()
         .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-' | '*'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn body(values: &[(&str, Value)]) -> UpdateRequest {
+        UpdateRequest {
+            values: values
+                .iter()
+                .map(|(key, value)| ((*key).to_string(), value.clone()))
+                .collect(),
+        }
+    }
+
+    fn draft() -> SettingsDraft {
+        SettingsDraft::default()
+    }
+
+    /// 布尔项统一存成 "true"/"false"——设置表是 KV 文本，控制台与运行时都按这个读。
+    #[test]
+    fn flags_normalize_to_text() {
+        let body = body(&[
+            ("approval_enabled", json!(true)),
+            ("auto_memory", json!(false)),
+        ]);
+        let mut d = draft();
+        d.flag(
+            &body,
+            "approval_enabled",
+            "approval_enabled must be a boolean",
+        )
+        .unwrap();
+        d.flag(&body, "auto_memory", "auto_memory must be a boolean")
+            .unwrap();
+        assert_eq!(
+            d.into_inner(),
+            vec![
+                ("approval_enabled".to_string(), "true".to_string()),
+                ("auto_memory".to_string(), "false".to_string()),
+            ]
+        );
+    }
+
+    /// 区间外的整数必须被拒，且用的是各自的文案（前端直接展示给用户）。
+    #[test]
+    fn ints_outside_the_range_are_rejected() {
+        let body = body(&[("max_steps", json!(500))]);
+        let mut d = draft();
+        let error = d
+            .int(
+                &body,
+                "max_steps",
+                1,
+                100,
+                "max_steps must be an integer",
+                "max_steps must be between 1 and 100",
+            )
+            .unwrap_err();
+        assert_eq!(error, "max_steps must be between 1 and 100");
+    }
+
+    /// `model` 不允许空串（空模型没法跑），`system_prompt` 允许清空。
+    #[test]
+    fn text_rules_differ_on_empty_values() {
+        let body = body(&[("model", json!("")), ("system_prompt", json!(""))]);
+        let mut strict = draft();
+        assert_eq!(
+            strict
+                .text(
+                    &body,
+                    "model",
+                    TextRule::new("model must be a string", 200, "invalid model")
+                )
+                .unwrap_err(),
+            "invalid model"
+        );
+
+        let mut lenient = draft();
+        lenient
+            .text(
+                &body,
+                "system_prompt",
+                TextRule {
+                    allow_empty: true,
+                    ..TextRule::new(
+                        "system_prompt must be a string",
+                        20_000,
+                        "system_prompt is too long",
+                    )
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            lenient.into_inner(),
+            vec![("system_prompt".to_string(), String::new())]
+        );
+    }
+
+    /// 列表项：非数组、超条目上限、条目过长各自有自己的错误文案。
+    #[test]
+    fn list_rules_report_the_right_problem() {
+        let mut d = draft();
+
+        let not_list = body(&[("deny_commands", json!("rm -rf /"))]);
+        assert_eq!(
+            d.list(
+                &not_list,
+                "deny_commands",
+                ListRule::new("deny_commands must be a list of strings")
+            )
+            .unwrap_err(),
+            "deny_commands must be a list of strings"
+        );
+
+        let too_many = body(&[("deny_commands", json!(vec!["a"; 51]))]);
+        assert_eq!(
+            d.list(
+                &too_many,
+                "deny_commands",
+                ListRule::new("deny_commands must be a list of strings")
+                    .max_items(50, "deny_commands supports at most 50 patterns")
+                    .pattern_length(200, "deny_commands entries must be 1-200 characters"),
+            )
+            .unwrap_err(),
+            "deny_commands supports at most 50 patterns"
+        );
+
+        let too_long = body(&[("deny_commands", json!(["x".repeat(201)]))]);
+        assert_eq!(
+            d.list(
+                &too_long,
+                "deny_commands",
+                ListRule::new("deny_commands must be a list of strings")
+                    .max_items(50, "deny_commands supports at most 50 patterns")
+                    .pattern_length(200, "deny_commands entries must be 1-200 characters"),
+            )
+            .unwrap_err(),
+            "deny_commands entries must be 1-200 characters"
+        );
+    }
+
+    /// 列表项会 trim。`always_allow_commands` 以前不 trim，和另外两个列表不一致；
+    /// 统一之后 " shell " 与 "shell" 存成同一个值——这是有意的归一化。
+    #[test]
+    fn list_entries_are_trimmed_and_stored_as_json() {
+        let body = body(&[("always_allow_commands", json!([" shell ", "git status"]))]);
+        let mut d = draft();
+        d.list(
+            &body,
+            "always_allow_commands",
+            ListRule::new("always_allow_commands must be a list of strings"),
+        )
+        .unwrap();
+        let inner = d.into_inner();
+        assert_eq!(inner[0].0, "always_allow_commands");
+        assert_eq!(inner[0].1, r#"["shell","git status"]"#);
+    }
+
+    /// 枚举项只接受白名单里的值。
+    #[test]
+    fn choices_are_restricted() {
+        let body = body(&[("approval_mode", json!("sometimes"))]);
+        let allowed: Vec<&str> = ApprovalMode::ALL.iter().map(|mode| mode.as_str()).collect();
+        let mut d = draft();
+        assert_eq!(
+            d.choice(
+                &body,
+                "approval_mode",
+                allowed,
+                "approval_mode must be dangerous, strict, off or smart"
+            )
+            .unwrap_err(),
+            "approval_mode must be dangerous, strict, off or smart"
+        );
+    }
 }

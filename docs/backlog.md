@@ -114,7 +114,7 @@
 | --- | --- | --- |
 | 12 | executor token 改常量时间比较（`constant_time_eq` 已有实现，提到公共模块） | `executor/routes.rs:71`，`agent/tools.rs:4925` |
 | 13 | ✅ 批 5：`trigger` 里 **12 段**重复的 `record_delivery + return Err` 抽成 `refuse()`（实际 12 段不是 4 段；`refuse` 把「写投递日志 + 返回错误」绑成一对，新增拒绝分支时不可能只写一半） | `routes/webhooks.rs`（366 → 332 行） |
-| 14 | 其余超长函数逐个拆（批 2 后按实测重排） | `routes/webhooks.rs:333`(366 `trigger`)、`agent/turn/stream.rs:62`(349 `stream_provider_call`)、`routes/settings.rs:25`(315)、`agent/tools/browser.rs:12`(304)、`bin/admin.rs:23`(289)、`config_center.rs:768`(286)、`agent/providers.rs:61`(269)、`routes/openai.rs:1640`(265) |
+| 14 | 其余超长函数逐个拆（批 2 后按实测重排；**批 5 已拆 `routes/settings.rs::update` 315 → 239 行**，21 个键的校验改成 `SettingsDraft` 的 flag/int/decimal/text/choice/list 六个方法，一个键一行，另加 6 个单测） | `routes/webhooks.rs:333`(366 `trigger`)、`agent/turn/stream.rs:62`(349 `stream_provider_call`)、`routes/settings.rs:25`(315)、`agent/tools/browser.rs:12`(304)、`bin/admin.rs:23`(289)、`config_center.rs:768`(286)、`agent/providers.rs:61`(269)、`routes/openai.rs:1640`(265) |
 | 15 | Python 原型（4,781 行）移出主仓或归档到独立分支 | `backend/`、`executor/`、`docker-compose.python.yml` |
 | 16 | ✅ 批 5 核实：已不成立。`backend-rs/README.md` 现在 199 行 / 6 个小节，没有超长单段（批 1–3 陆续重写过） | `backend-rs/README.md` |
 | 18 | ✅ **已完成**（3.2b + 3.2c）：`agent::turn` 成为整条 turn 生命周期的家，`runtime.rs` 3,083 → 534 行、`pub(crate)` 30 → 9，只剩结构体/构造/`start_turn`/`expire_approvals`/`recover_turns`/查询 helper。原描述：`agent/turn/` 是 `agent::runtime` 的兄弟模块，导致 `perform_call` / `finish_call` / `add_message` / `complete` / `update_usage` / `update_draft` / `begin_assistant_draft` / `emit_hook` / `suspend` / `smart_review` / `record_*_denial` 等 10 余项从私有变成 `pub(crate)`。可考虑把 `runtime.rs` 里"turn 生命周期"那部分也搬进 `turn/`，让这些 helper 回到子模块可见 | 见左 | 批 2 |
