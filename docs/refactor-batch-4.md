@@ -125,3 +125,47 @@
 环境坑（不进仓库，记在这里）：本机 `NODE_ENV=production`，直接 `npm install` 会
 **跳过 devDependencies**，表现是 `package.json` 更新了但 `node_modules` 里没有 eslint。
 要 `npm install --include=dev`。CI 里没有这个环境变量，不受影响。
+
+### PR 4.2 — 已完成（api 与 chat feed 的关键分支单测，#10b）
+
+12 个测试，覆盖两块最容易静默回归的逻辑：
+
+**`api.ts`（9 个）**——它是所有页面共用的请求层，出错时前端只看到一句模糊文案，所以
+错误映射必须钉住：
+
+- `204` → `undefined`；正常 JSON 解析
+- 结构化错误 → `ApiError{status, code, message}`（`detail` / `error.message` /
+  纯文本 body / 空 body 回退到 `Request failed with status N` 四级）
+- `401` 必须派发 `wency:unauthorized`（会话清理靠它）
+- 请求头与 body 的序列化
+- `errorMessage` 的三级回退；`formatBytes/Duration/Number/Usd` 的边界值
+
+**`useChatFeed`（3 个）**——`turnFinished` 决定"还能不能收流式 delta"：
+`completed/failed/cancelled/interrupted` 之后晚到的 delta 必须丢弃，否则断线重连会把
+已落库的消息再拼一遍。
+
+写测试时发现的两处**现状而非 bug**，按实际行为断言并注明：
+- `formatDuration(59)` 是 `"0m"`（只到分钟粒度，turn 时长按分钟看是有意的）
+- `formatNumber` 依赖运行环境 ICU（`1234` 不缩写、`1500000` → `"150万"`），断言取稳定点
+
+**顺带**：`vitest.config.ts` 补了 `@ → src` 别名（与 `vite.config.ts` 一致），否则
+测试里 `import "@/api"` 解析不到；`environment` 改 `jsdom`（`api.ts` 会 dispatch
+window 事件）。
+
+### PR 4.3 — 决定不做（#8 数据层），理由见下
+
+按方案要引入 react-query，动手前先核了一遍实情：
+
+| 检查项 | 实测 |
+| --- | --- |
+| #8 的完成标准"新页面不用写 `useEffect` + `AbortController`" | **已满足**：`useAsync`（80 行）就是那个抽象，46 处调用都在用它 |
+| 手工 reload | 74 处 `reload()`，每处 mutation 后重载它自己知道的那个列表 |
+| 引入 react-query 的真实收益 | 跨页缓存 + mutation 失效（74 处 reload 可以逐步省掉） |
+| 引入的成本 | 一个新依赖 + 46 个调用点的重试/聚焦重取语义变化要逐个核对 |
+
+也就是说 #8 描述的是"没有查询库"，但**真正缺的能力只有跨页缓存与失效**，而那 74 处
+reload 今天都工作正常。在这个前提下换掉整层数据获取，风险与收益不成比例。
+
+所以这一批只交付了 #10b 的测试（它保护的正是这层最脆弱的地方），#8 留作独立评估：
+如果将来要动，正确做法是先在 `useAsync` 上加一个带 key 的失效总线（几十行、零依赖、
+行为不变），让页面逐步迁移，而不是一次性换库。这条写进 backlog #8 的备注。
