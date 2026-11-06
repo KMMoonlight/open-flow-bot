@@ -355,92 +355,7 @@ pub async fn trigger(
         )
         .await);
     }
-    if row.signature_required != 0 {
-        let supplied = headers
-            .get("x-webhook-signature")
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.strip_prefix("sha256="))
-            .unwrap_or_default();
-        let Some(timestamp) = headers
-            .get("x-webhook-timestamp")
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.parse::<i64>().ok())
-        else {
-            return Err(refuse(
-                &state,
-                &row,
-                "rejected",
-                None,
-                Some("missing webhook timestamp"),
-                ApiError::Unauthorized("missing webhook timestamp".into()),
-            )
-            .await);
-        };
-        let now = chrono::Utc::now().timestamp();
-        if (now - timestamp).abs() > 300 {
-            return Err(refuse(
-                &state,
-                &row,
-                "rejected",
-                None,
-                Some("stale webhook timestamp"),
-                ApiError::Unauthorized("webhook timestamp is outside the allowed window".into()),
-            )
-            .await);
-        }
-        let Some(nonce) = headers
-            .get("x-webhook-nonce")
-            .and_then(|value| value.to_str().ok())
-            .filter(|value| !value.is_empty() && value.len() <= 128)
-        else {
-            return Err(refuse(
-                &state,
-                &row,
-                "rejected",
-                None,
-                Some("missing webhook nonce"),
-                ApiError::Unauthorized("missing webhook nonce".into()),
-            )
-            .await);
-        };
-        if supplied.is_empty() || !verify_signature(&row.secret, timestamp, nonce, &body, supplied)
-        {
-            return Err(refuse(
-                &state,
-                &row,
-                "rejected",
-                None,
-                Some("invalid webhook signature"),
-                ApiError::Unauthorized("invalid webhook signature".into()),
-            )
-            .await);
-        }
-        let inserted = sqlx::query(
-            "INSERT OR IGNORE INTO webhook_nonces(nonce, webhook_id, created_at) VALUES(?, ?, ?)",
-        )
-        .bind(nonce)
-        .bind(&row.id)
-        .bind(now_iso())
-        .execute(&state.db)
-        .await?;
-        if inserted.rows_affected() == 0 {
-            return Err(refuse(
-                &state,
-                &row,
-                "rejected",
-                None,
-                Some("webhook replay detected"),
-                ApiError::Unauthorized("webhook replay detected".into()),
-            )
-            .await);
-        }
-        let cutoff = (chrono::Utc::now() - chrono::Duration::minutes(10))
-            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-        let _ = sqlx::query("DELETE FROM webhook_nonces WHERE created_at < ?")
-            .bind(cutoff)
-            .execute(&state.db)
-            .await;
-    }
+    verify_request(&state, &row, &headers, &body, row.signature_required != 0).await?;
     let payload: Value = if body.is_empty() {
         Value::Null
     } else {
@@ -688,6 +603,106 @@ fn hex_decode(value: &str) -> Option<Vec<u8>> {
         .step_by(2)
         .map(|index| u8::from_str_radix(&value[index..index + 2], 16).ok())
         .collect()
+}
+
+/// 校验 webhook 的签名头、时间窗与 nonce 重放；`signature_required` 为假时直接放行。
+///
+/// 抽出来的理由：这一段原本嵌在 `trigger` 里、占掉近 90 行缩进四层的代码，而它
+/// 本身是一条独立的安全链（头解析 → 时间窗 → nonce 占用 → 清理过期 nonce）。
+async fn verify_request(
+    state: &AppState,
+    row: &WebhookRow,
+    headers: &HeaderMap,
+    body: &Bytes,
+    signature_required: bool,
+) -> ApiResult<()> {
+    if !signature_required {
+        return Ok(());
+    }
+    let supplied = headers
+        .get("x-webhook-signature")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("sha256="))
+        .unwrap_or_default();
+    let Some(timestamp) = headers
+        .get("x-webhook-timestamp")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<i64>().ok())
+    else {
+        return Err(refuse(
+            state,
+            row,
+            "rejected",
+            None,
+            Some("missing webhook timestamp"),
+            ApiError::Unauthorized("missing webhook timestamp".into()),
+        )
+        .await);
+    };
+    let now = chrono::Utc::now().timestamp();
+    if (now - timestamp).abs() > 300 {
+        return Err(refuse(
+            state,
+            row,
+            "rejected",
+            None,
+            Some("stale webhook timestamp"),
+            ApiError::Unauthorized("webhook timestamp is outside the allowed window".into()),
+        )
+        .await);
+    }
+    let Some(nonce) = headers
+        .get("x-webhook-nonce")
+        .and_then(|value| value.to_str().ok())
+        .filter(|value| !value.is_empty() && value.len() <= 128)
+    else {
+        return Err(refuse(
+            state,
+            row,
+            "rejected",
+            None,
+            Some("missing webhook nonce"),
+            ApiError::Unauthorized("missing webhook nonce".into()),
+        )
+        .await);
+    };
+    if supplied.is_empty() || !verify_signature(&row.secret, timestamp, nonce, body, supplied) {
+        return Err(refuse(
+            state,
+            row,
+            "rejected",
+            None,
+            Some("invalid webhook signature"),
+            ApiError::Unauthorized("invalid webhook signature".into()),
+        )
+        .await);
+    }
+    let inserted = sqlx::query(
+        "INSERT OR IGNORE INTO webhook_nonces(nonce, webhook_id, created_at) VALUES(?, ?, ?)",
+    )
+    .bind(nonce)
+    .bind(&row.id)
+    .bind(now_iso())
+    .execute(&state.db)
+    .await?;
+    if inserted.rows_affected() == 0 {
+        return Err(refuse(
+            state,
+            row,
+            "rejected",
+            None,
+            Some("webhook replay detected"),
+            ApiError::Unauthorized("webhook replay detected".into()),
+        )
+        .await);
+    }
+    let cutoff = (chrono::Utc::now() - chrono::Duration::minutes(10))
+        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let _ = sqlx::query("DELETE FROM webhook_nonces WHERE created_at < ?")
+        .bind(cutoff)
+        .execute(&state.db)
+        .await;
+    Ok(())
 }
 
 /// 记一次被拒绝的投递，并返回要抛给调用方的错误。
