@@ -1089,18 +1089,17 @@ async fn store_image(
     }
     let file_id = uuid::Uuid::new_v4().simple().to_string();
     let name = format!("inline-{}.{}", &file_id[..8], image_extension(mime));
-    sqlx::query(
-        "INSERT INTO files(id, user_id, sha256, name, mime, size, path, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
+    crate::db::files::create(
+        &state.db,
+        &file_id,
+        user_id,
+        &digest,
+        &name,
+        mime,
+        data.len() as i64,
+        &path.to_string_lossy(),
+        &now_iso(),
     )
-    .bind(&file_id)
-    .bind(user_id)
-    .bind(&digest)
-    .bind(&name)
-    .bind(mime)
-    .bind(data.len() as i64)
-    .bind(path.to_string_lossy().to_string())
-    .bind(now_iso())
-    .execute(&state.db)
     .await?;
     Ok((file_id, name, path.to_string_lossy().to_string()))
 }
@@ -1113,22 +1112,16 @@ async fn ensure_conversation(
 ) -> Result<String, OpenAiError> {
     let bot_id = users::ensure_default_bot(&state.db, &device.user_id).await?;
     let created = now_iso();
-    sqlx::query(
-        "INSERT OR IGNORE INTO conversations(id, user_id, bot_id, title, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?)",
+    crate::db::conversations::create_ignore(
+        &state.db,
+        conversation_id,
+        &device.user_id,
+        &bot_id,
+        title,
+        &created,
     )
-    .bind(conversation_id)
-    .bind(&device.user_id)
-    .bind(&bot_id)
-    .bind(title)
-    .bind(&created)
-    .bind(&created)
-    .execute(&state.db)
     .await?;
-    let owner: Option<(String, String)> =
-        sqlx::query_as("SELECT user_id, bot_id FROM conversations WHERE id = ?")
-            .bind(conversation_id)
-            .fetch_optional(&state.db)
-            .await?;
+    let owner = crate::db::conversations::owner(&state.db, conversation_id).await?;
     let Some((user_id, bot_id)) = owner else {
         return Err(OpenAiError::internal("failed to create conversation"));
     };
@@ -1196,11 +1189,7 @@ async fn create_turn(
     drop(_guard);
     let seq = state.runtime.append_user_message(&turn, text).await?;
     for (id, _, _) in attachments {
-        sqlx::query("INSERT OR IGNORE INTO message_attachments(message_seq, file_id) VALUES(?, ?)")
-            .bind(seq)
-            .bind(id)
-            .execute(&state.db)
-            .await?;
+        crate::db::messages::attach_file(&state.db, seq, id).await?;
     }
     let title: String = text
         .lines()
@@ -1209,16 +1198,12 @@ async fn create_turn(
         .chars()
         .take(60)
         .collect();
-    sqlx::query("UPDATE conversations SET title = ?, updated_at = ? WHERE id = ?")
-        .bind(if title.trim().is_empty() {
-            "API request"
-        } else {
-            title.trim()
-        })
-        .bind(&created)
-        .bind(conversation_id)
-        .execute(&state.db)
-        .await?;
+    let title = if title.trim().is_empty() {
+        "API request"
+    } else {
+        title.trim()
+    };
+    crate::db::conversations::set_title(&state.db, conversation_id, title, &created).await?;
     let _ = audit::record(
         &state.db,
         Some(&device.id),

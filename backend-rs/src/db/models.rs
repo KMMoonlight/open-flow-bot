@@ -298,3 +298,13 @@ pub struct SubagentRunRow {
     pub created_at: String,
     pub finished_at: Option<String>,
 }
+
+#[derive(Debug, sqlx::FromRow)]
+pub struct AuditRow {
+    pub id: i64,
+    pub device_id: Option<String>,
+    pub action: String,
+    pub target: Option<String>,
+    pub detail_json: Option<String>,
+    pub created_at: String,
+}

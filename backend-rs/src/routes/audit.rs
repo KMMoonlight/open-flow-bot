@@ -2,7 +2,6 @@ use axum::Json;
 use axum::extract::{Query, State};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sqlx::FromRow;
 
 use crate::auth::Device;
 use crate::error::ApiResult;
@@ -20,16 +19,6 @@ fn default_limit() -> i64 {
     100
 }
 
-#[derive(FromRow)]
-struct AuditRow {
-    id: i64,
-    device_id: Option<String>,
-    action: String,
-    target: Option<String>,
-    detail_json: Option<String>,
-    created_at: String,
-}
-
 pub async fn list(
     State(state): State<AppState>,
     Query(query): Query<AuditQuery>,
@@ -38,25 +27,14 @@ pub async fn list(
     let limit = query.limit.clamp(1, 500);
     let action = query.action.filter(|value| !value.trim().is_empty());
     let since_id = query.since_id;
-    let mut sql = String::from(
-        "SELECT id, device_id, action, target, detail_json, created_at FROM audit_log WHERE user_id = ?",
-    );
-    if action.is_some() {
-        sql.push_str(" AND action = ?");
-    }
-    if since_id.is_some() {
-        sql.push_str(" AND id > ?");
-    }
-    sql.push_str(" ORDER BY id DESC LIMIT ?");
-
-    let mut request = sqlx::query_as::<_, AuditRow>(&sql).bind(&device.user_id);
-    if let Some(action) = action.as_deref() {
-        request = request.bind(action);
-    }
-    if let Some(since_id) = since_id {
-        request = request.bind(since_id);
-    }
-    let rows = request.bind(limit).fetch_all(&state.db).await?;
+    let rows = crate::db::audit::list(
+        &state.db,
+        &device.user_id,
+        action.as_deref(),
+        since_id,
+        limit,
+    )
+    .await?;
     let entries: Vec<Value> = rows
         .into_iter()
         .map(|row| {

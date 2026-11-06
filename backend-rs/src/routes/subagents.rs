@@ -102,13 +102,9 @@ pub async fn create(
     }
     let mut bot_id = body.bot_id.clone();
     if let Some(parent) = &body.parent_conversation_id {
-        let row: Option<(String,)> =
-            sqlx::query_as("SELECT bot_id FROM conversations WHERE id = ? AND user_id = ?")
-                .bind(parent)
-                .bind(&device.user_id)
-                .fetch_optional(&state.db)
-                .await?;
-        let Some((parent_bot,)) = row else {
+        let Some(parent_bot) =
+            crate::db::conversations::bot_id(&state.db, parent, &device.user_id).await?
+        else {
             return Err(ApiError::NotFound("parent conversation not found".into()));
         };
         bot_id = Some(parent_bot);

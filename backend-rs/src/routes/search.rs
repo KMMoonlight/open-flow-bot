@@ -263,18 +263,7 @@ pub async fn index(
         ));
     }
     let limit = query.limit.unwrap_or(20).clamp(1, 100);
-    let rows: Vec<(i64, String, String, String, String)> = sqlx::query_as(
-        "SELECT m.seq, m.content, c.bot_id, c.id, c.user_id FROM messages m \
-         JOIN conversations c ON c.id = m.conversation_id \
-         WHERE c.user_id = ? AND m.role IN ('user','assistant') AND m.draft_content IS NULL \
-           AND m.content <> '' \
-           AND NOT EXISTS (SELECT 1 FROM message_embeddings e WHERE e.message_seq = m.seq) \
-         ORDER BY m.seq DESC LIMIT ?",
-    )
-    .bind(&device.user_id)
-    .bind(limit)
-    .fetch_all(&state.db)
-    .await?;
+    let rows = crate::db::search::unindexed(&state.db, &device.user_id, limit).await?;
     let mut indexed = 0;
     let mut failed = 0;
     for (seq, content, bot_id, conversation_id, _user_id) in rows {
@@ -288,30 +277,21 @@ pub async fn index(
             continue;
         };
         let content_hash = format!("{:x}", sha2::Sha256::digest(text.as_bytes()));
-        sqlx::query(
-            "INSERT INTO message_embeddings(message_seq, user_id, bot_id, conversation_id, content_hash, embedding_json, model, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(message_seq) DO UPDATE SET content_hash = excluded.content_hash, embedding_json = excluded.embedding_json, model = excluded.model, created_at = excluded.created_at",
+        crate::db::search::upsert_embedding(
+            &state.db,
+            seq,
+            &device.user_id,
+            &bot_id,
+            &conversation_id,
+            &content_hash,
+            &embedding_json,
+            &state.config.embedding_model,
+            &crate::db::now_iso(),
         )
-        .bind(seq)
-        .bind(&device.user_id)
-        .bind(&bot_id)
-        .bind(&conversation_id)
-        .bind(&content_hash)
-        .bind(&embedding_json)
-        .bind(&state.config.embedding_model)
-        .bind(crate::db::now_iso())
-        .execute(&state.db)
         .await?;
         indexed += 1;
     }
-    let remaining: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM messages m JOIN conversations c ON c.id = m.conversation_id \
-         WHERE c.user_id = ? AND m.role IN ('user','assistant') AND m.draft_content IS NULL \
-           AND m.content <> '' \
-           AND NOT EXISTS (SELECT 1 FROM message_embeddings e WHERE e.message_seq = m.seq)",
-    )
-    .bind(&device.user_id)
-    .fetch_one(&state.db)
-    .await?;
+    let remaining = crate::db::search::remaining(&state.db, &device.user_id).await?;
     Ok(Json(json!({
         "indexed": indexed,
         "failed": failed,

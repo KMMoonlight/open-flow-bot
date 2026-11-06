@@ -341,6 +341,30 @@ pub async fn bot_id_unarchived(
     .await
 }
 
+/// `INSERT OR IGNORE` 版建会话：已存在就沿用（OpenAI 兼容层按客户端给的 id 建）。
+pub async fn create_ignore(
+    pool: &SqlitePool,
+    conversation_id: &str,
+    user_id: &str,
+    bot_id: &str,
+    title: &str,
+    created_at: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT OR IGNORE INTO conversations(id, user_id, bot_id, title, created_at, updated_at) \
+         VALUES(?, ?, ?, ?, ?, ?)",
+    )
+    .bind(conversation_id)
+    .bind(user_id)
+    .bind(bot_id)
+    .bind(title)
+    .bind(created_at)
+    .bind(created_at)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
