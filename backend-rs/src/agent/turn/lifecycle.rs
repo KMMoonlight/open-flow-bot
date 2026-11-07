@@ -33,7 +33,7 @@ use crate::services::notifications;
 use crate::services::otel::{self, OtelExporter};
 use crate::services::push;
 use crate::services::redact;
-use crate::services::settings::{self, deny_commands, raw_user_settings};
+use crate::services::settings::{self, raw_user_settings};
 use crate::services::tokens;
 use crate::services::users;
 
@@ -350,9 +350,11 @@ impl AgentRuntime {
             };
         }
         if matches!(call.name.as_str(), "shell" | "process") {
+            // 走 `UserSettings` 的解析路径，而不是自己再解一遍 raw map——
+            // 后者的坏 JSON 回退与默认值规则会随实现漂移。
             let patterns = raw_user_settings(&self.db, &turn.user_id)
                 .await
-                .map(|settings| deny_commands(&settings))
+                .map(|raw| settings::UserSettings::from_raw(raw).deny_commands)
                 .unwrap_or_default();
             if let Some(reason) =
                 crate::agent::policy::deny_list_violation(&call.name, &call.arguments, &patterns)

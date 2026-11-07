@@ -166,10 +166,11 @@ fn timeout_seconds(value: Option<u64>) -> u64 {
 }
 
 async fn check_deny_commands(state: &AppState, user_id: &str, command: &str) -> ApiResult<()> {
-    let raw = crate::db::settings::value(&state.db, user_id, "deny_commands").await?;
-    let patterns: Vec<String> = raw
-        .and_then(|value| serde_json::from_str(&value).ok())
-        .unwrap_or_default();
+    // 走 `UserSettings` 的解析路径，别自己再解一次 JSON——坏数据的回退规则只有一处。
+    let patterns = crate::services::settings::UserSettings::from_raw(
+        crate::services::settings::raw_user_settings(&state.db, user_id).await?,
+    )
+    .deny_commands;
     if let Some(reason) =
         crate::agent::policy::deny_list_violation("shell", &json!({"command": command}), &patterns)
     {

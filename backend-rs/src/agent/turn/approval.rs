@@ -25,7 +25,7 @@ use crate::agent::policy::tool_permitted;
 use crate::agent::runtime::{AgentRuntime, is_unattended_origin, turn_scope};
 use crate::agent::types::ToolCall;
 use crate::db::models::TurnRow;
-use crate::services::settings::{ApprovalMode, UserSettings, deny_commands};
+use crate::services::settings::{ApprovalMode, UserSettings};
 use crate::services::{audit, hooks};
 
 /// 决议阶段需要的外部输入。
@@ -100,7 +100,9 @@ impl AgentRuntime {
         }
         let mut calls = permitted;
 
-        let deny_patterns = deny_commands(inputs.settings.raw_map());
+        // 用类型化字段而不是重新解析 raw_map：`UserSettings::reparse` 里已经把
+        // `deny_commands` 解析成 Vec<String>（坏 JSON 回退空），两处逻辑相同但只有这一份。
+        let deny_patterns = inputs.settings.deny_commands.clone();
         let mut decisions: Vec<(bool, Option<String>)> = calls
             .iter()
             .map(|call| {
