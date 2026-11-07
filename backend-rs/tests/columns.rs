@@ -68,3 +68,78 @@ async fn every_column_constant_matches_the_schema() {
         );
     }
 }
+
+/// `bin/admin.rs::export_user()` 的导出查询用的是**显式列名子集**（故意只导出该导的，
+/// 比如不导 `password_hash`、`token_hash`、密文）。所以它不能复用 `*_COLUMNS` 常量——
+/// 但它同样会被表结构变更悄悄打断：列改名后导出会**少一个字段而不报错**。
+///
+/// 这里从源码里把每条 `SELECT ... FROM <table>` 的列名抽出来，逐个对 `PRAGMA
+/// table_info` 核验。只处理"整条语句是一个普通列清单"的形状；带函数、`*` 或子查询的
+/// 查询跳过（它们不是这次要守的东西）。
+#[tokio::test]
+async fn cli_export_columns_exist_in_the_schema() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let config = Config::build(dir.path().to_path_buf()).unwrap();
+    let pool = db::connect(&config).await.unwrap();
+
+    let source = include_str!("../src/bin/admin.rs");
+    let mut checked = 0;
+    let mut problems = Vec::new();
+
+    for chunk in source.split("\"SELECT ").skip(1) {
+        let Some(sql) = chunk.split('"').next() else {
+            continue;
+        };
+        let Some((select, rest)) = sql.split_once(" FROM ") else {
+            continue;
+        };
+        // 只处理纯列清单：带函数、`*` 或 `{}` 插值（那是 `*_COLUMNS` 常量，已被
+        // 上面那个测试守着了）都跳过。
+        if select.contains('(') || select.contains('*') || select.contains('{') {
+            continue;
+        }
+        let table: String = rest
+            .split_whitespace()
+            .next()
+            .unwrap_or_default()
+            .trim_matches('"')
+            .to_string();
+        if table.is_empty() || table.contains('(') {
+            continue;
+        }
+        let Some(existing) = pragma_columns(&pool, &table).await else {
+            continue;
+        };
+        checked += 1;
+        for column in select.split(',') {
+            let column = column.trim();
+            if column.is_empty() {
+                continue;
+            }
+            if !existing.contains(column) {
+                problems.push(format!(
+                    "export 查询用了 {table}.{column}，但表上没有这一列"
+                ));
+            }
+        }
+    }
+
+    assert!(
+        checked >= 12,
+        "只解析出 {checked} 条导出查询，抽取逻辑可能失效"
+    );
+    assert!(
+        problems.is_empty(),
+        "bin/admin.rs 的导出查询与 schema 不一致:\n  {}",
+        problems.join("\n  ")
+    );
+}
+
+async fn pragma_columns(pool: &sqlx::SqlitePool, table: &str) -> Option<BTreeSet<String>> {
+    let rows: Result<Vec<(i64, String)>, _> =
+        sqlx::query_as(&format!("PRAGMA table_info({table})"))
+            .fetch_all(pool)
+            .await;
+    let rows = rows.ok()?;
+    (!rows.is_empty()).then(|| rows.into_iter().map(|(_, name)| name).collect())
+}
