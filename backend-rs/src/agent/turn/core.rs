@@ -19,7 +19,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::mpsc;
 
 use crate::agent::turn::TurnPlan;
-use crate::db::models::{ApprovalRow, TurnRow};
+use crate::db::models::TurnRow;
 use crate::db::now_iso;
 use crate::db::status::{ApprovalStatus, TurnStatus};
 use crate::events::record_event;
@@ -81,13 +81,7 @@ impl AgentRuntime {
         if turn.status != TurnStatus::WaitingApproval {
             return Ok(());
         }
-        let approvals: Vec<ApprovalRow> = sqlx::query_as(&format!(
-            "SELECT {} FROM approvals WHERE turn_id = ?",
-            crate::db::models::APPROVAL_COLUMNS
-        ))
-        .bind(turn_id)
-        .fetch_all(&self.db)
-        .await?;
+        let approvals = crate::db::approvals::for_turn(&self.db, turn_id).await?;
         if approvals
             .iter()
             .any(|row| row.status == ApprovalStatus::Pending)
@@ -532,13 +526,7 @@ impl AgentRuntime {
         query: Option<&[f32]>,
         limit: usize,
     ) -> Result<Vec<String>> {
-        let rows: Vec<(String, Option<String>)> = sqlx::query_as(
-            "SELECT content, embedding_json FROM memories WHERE user_id = ? AND bot_id = ? ORDER BY created_at DESC LIMIT 500",
-        )
-        .bind(user_id)
-        .bind(bot_id)
-        .fetch_all(&self.db)
-        .await?;
+        let rows = crate::db::memories::content_and_embeddings(&self.db, user_id, bot_id).await?;
         if let Some(query) = query {
             let mut scored: Vec<(f32, String)> = vec![];
             let mut unscored: Vec<String> = vec![];

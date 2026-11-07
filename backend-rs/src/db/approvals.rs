@@ -124,6 +124,17 @@ pub async fn pending_for_user(
     .await
 }
 
+/// 某个 turn 的全部审批记录（不筛状态）。
+pub async fn for_turn(pool: &SqlitePool, turn_id: &str) -> Result<Vec<ApprovalRow>, sqlx::Error> {
+    sqlx::query_as(&format!(
+        "SELECT {} FROM approvals WHERE turn_id = ?",
+        crate::db::models::APPROVAL_COLUMNS
+    ))
+    .bind(turn_id)
+    .fetch_all(pool)
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

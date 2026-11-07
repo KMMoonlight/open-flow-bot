@@ -28,12 +28,12 @@
 - **内部自动写**（`user_settings`/`bots`）：是路由决策的副产物，不是模型直接意图。
 - **只读**（`messages`）：读不需要收编。
 
-## 进度
+## 结论
 
 | 表 | 状态 |
 |---|---|
 | `goals` | ✅ 收编（6 处 → 0），新增 `count_open` / `list_for_conversation` / `objective_and_status` / `update_for_conversation` / `delete_for_conversation`，并复用既有 `create` |
 | `todos` | ✅ 收编（7 处 → 0），新建 `db/todos.rs`：`count_open` / `create` / `list_for_conversation` / `content_and_status` / `update` / `delete` / `clear` |
 | `files` / `message_attachments` | ✅ 收编（9 处 → 0）：`db/files.rs` 补 `find_id_by_digest` / `attach` / `meta_for_user` / `find_by_digest`，其余复用既有 `create` / `used_bytes` |
-| `mcp_servers` | 待办 |
-| `message_embeddings` | 待办 |
+| `mcp_servers` | ✅ 收编（2 处 → 0）：`db/mcp.rs` 补 `summaries`（模型侧精简列表）与 `enable_by_id_or_name` |
+| `message_embeddings` | ⏸ 保留：唯一一处是向量回填的后台任务，与 embeddings 客户端强耦合，搬开会让"什么时候补索引"分散两处 |

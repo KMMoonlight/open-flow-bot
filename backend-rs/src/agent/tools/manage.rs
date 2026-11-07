@@ -20,13 +20,9 @@ impl ToolRegistry {
         }
         match action {
             "status" => {
-                let rows: Vec<(String, String, String, Option<String>, i64)> = sqlx::query_as(
-                    "SELECT id, name, transport, url, enabled FROM mcp_servers WHERE user_id = ? ORDER BY created_at ASC",
-                )
-                .bind(&context.user_id)
-                .fetch_all(&self.context.db)
-                .await
-                .map_err(|error| error.to_string())?;
+                let rows = crate::db::mcp::summaries(&self.context.db, &context.user_id)
+                    .await
+                    .map_err(|error| error.to_string())?;
                 let tools = self.context.mcp.tools(&context.user_id).await;
                 let connections: Vec<Value> = rows
                     .into_iter()
@@ -52,17 +48,15 @@ impl ToolRegistry {
                     .map(str::trim)
                     .filter(|value| !value.is_empty())
                     .ok_or("name is required for enable")?;
-                let result = sqlx::query(
-                    "UPDATE mcp_servers SET enabled = 1, updated_at = ? WHERE user_id = ? AND (id = ? OR name = ?)",
+                let enabled = crate::db::mcp::enable_by_id_or_name(
+                    &self.context.db,
+                    &context.user_id,
+                    target,
+                    &now_iso(),
                 )
-                .bind(now_iso())
-                .bind(&context.user_id)
-                .bind(target)
-                .bind(target)
-                .execute(&self.context.db)
                 .await
                 .map_err(|error| error.to_string())?;
-                if result.rows_affected() == 0 {
+                if !enabled {
                     return Err(format!("MCP connection not found: {target}"));
                 }
                 let tools = self

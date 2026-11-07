@@ -261,3 +261,17 @@ pub async fn search_like(
     .fetch_all(pool)
     .await
 }
+/// 某 bot 最近 500 条记忆的 `(content, embedding_json)`，供向量检索打分。
+pub async fn content_and_embeddings(
+    pool: &SqlitePool,
+    user_id: &str,
+    bot_id: &str,
+) -> Result<Vec<(String, Option<String>)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT content, embedding_json FROM memories WHERE user_id = ? AND bot_id = ? ORDER BY created_at DESC LIMIT 500",
+    )
+    .bind(user_id)
+    .bind(bot_id)
+    .fetch_all(pool)
+    .await
+}

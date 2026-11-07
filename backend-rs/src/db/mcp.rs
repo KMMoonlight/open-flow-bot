@@ -227,6 +227,40 @@ pub async fn transport_of(
         .await
 }
 
+/// 模型侧 `manage` 工具用的精简列表：只要 id / name / transport / url / enabled。
+pub async fn summaries(
+    pool: &SqlitePool,
+    user_id: &str,
+) -> Result<Vec<(String, String, String, Option<String>, i64)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT id, name, transport, url, enabled FROM mcp_servers WHERE user_id = ? ORDER BY created_at ASC",
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await
+}
+
+/// 按 **id 或名字** 启用一个服务器（模型手里可能只有名字）。
+///
+/// 返回 `false` 表示没找到——调用方据此报"connection not found"，不要吞掉。
+pub async fn enable_by_id_or_name(
+    pool: &SqlitePool,
+    user_id: &str,
+    target: &str,
+    updated_at: &str,
+) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query(
+        "UPDATE mcp_servers SET enabled = 1, updated_at = ? WHERE user_id = ? AND (id = ? OR name = ?)",
+    )
+    .bind(updated_at)
+    .bind(user_id)
+    .bind(target)
+    .bind(target)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() > 0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
