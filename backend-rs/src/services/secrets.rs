@@ -112,18 +112,18 @@ impl SecretStore {
             .map_err(|_| "encrypt secret failed".to_string())?;
         let now = now_iso();
         let id = uuid::Uuid::new_v4().simple().to_string();
-        sqlx::query(
-            "INSERT INTO secrets(id, user_id, name, value_nonce, value_ciphertext, key_id, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(user_id, name) DO UPDATE SET value_nonce = excluded.value_nonce, value_ciphertext = excluded.value_ciphertext, key_id = excluded.key_id, updated_at = excluded.updated_at",
+        crate::db::secrets::upsert(
+            &self.db,
+            crate::db::secrets::SecretWrite {
+                id: &id,
+                user_id,
+                name,
+                value_nonce: &STANDARD.encode(nonce_bytes),
+                value_ciphertext: &STANDARD.encode(ciphertext),
+                key_id: current_id,
+                now: &now,
+            },
         )
-        .bind(&id)
-        .bind(user_id)
-        .bind(name)
-        .bind(STANDARD.encode(nonce_bytes))
-        .bind(STANDARD.encode(ciphertext))
-        .bind(current_id)
-        .bind(&now)
-        .bind(&now)
-        .execute(&self.db)
         .await
         .map_err(|error| error.to_string())?;
         Ok(SecretWritten {
@@ -134,15 +134,9 @@ impl SecretStore {
     }
 
     pub async fn get(&self, user_id: &str, name: &str) -> Result<Option<String>, String> {
-        let row: Option<SecretRow> = sqlx::query_as(&format!(
-            "SELECT {} FROM secrets WHERE user_id = ? AND name = ?",
-            crate::db::models::SECRET_COLUMNS
-        ))
-        .bind(user_id)
-        .bind(name)
-        .fetch_optional(&self.db)
-        .await
-        .map_err(|error| error.to_string())?;
+        let row = crate::db::secrets::find(&self.db, user_id, name)
+            .await
+            .map_err(|error| error.to_string())?;
         let Some(row) = row else {
             return Ok(None);
         };
@@ -154,14 +148,9 @@ impl SecretStore {
 
     /// 列出条目（只回元数据，**不回明文**）。
     pub async fn list(&self, user_id: &str) -> Result<Vec<SecretResponse>, String> {
-        let rows: Vec<SecretRow> = sqlx::query_as(&format!(
-            "SELECT {} FROM secrets WHERE user_id = ? ORDER BY name ASC",
-            crate::db::models::SECRET_COLUMNS
-        ))
-        .bind(user_id)
-        .fetch_all(&self.db)
-        .await
-        .map_err(|error| error.to_string())?;
+        let rows = crate::db::secrets::list(&self.db, user_id)
+            .await
+            .map_err(|error| error.to_string())?;
         Ok(rows.iter().map(SecretResponse::from).collect())
     }
 
@@ -174,14 +163,10 @@ impl SecretStore {
             .ciphers
             .get(current_id)
             .ok_or("secret vault is not initialized")?;
-        let rows: Vec<SecretRow> = sqlx::query_as(&format!(
-            "SELECT {} FROM secrets WHERE user_id = ?",
-            crate::db::models::SECRET_COLUMNS
-        ))
-        .bind(user_id)
-        .fetch_all(&self.db)
-        .await
-        .map_err(|error| error.to_string())?;
+        // 与 `list` 是同一条查询（只差 ORDER BY，轮换不需要顺序）。
+        let rows = crate::db::secrets::list(&self.db, user_id)
+            .await
+            .map_err(|error| error.to_string())?;
         let mut rotated = 0;
         for row in rows {
             let (plaintext, _) = self.decrypt_row(&row)?;
@@ -191,15 +176,14 @@ impl SecretStore {
             let ciphertext = cipher
                 .encrypt(nonce, plaintext.as_slice())
                 .map_err(|_| "encrypt secret failed".to_string())?;
-            sqlx::query(
-                "UPDATE secrets SET value_nonce = ?, value_ciphertext = ?, key_id = ?, updated_at = ? WHERE id = ?",
+            crate::db::secrets::rewrite(
+                &self.db,
+                &row.id,
+                &STANDARD.encode(nonce_bytes),
+                &STANDARD.encode(ciphertext),
+                current_id,
+                &now_iso(),
             )
-            .bind(STANDARD.encode(nonce_bytes))
-            .bind(STANDARD.encode(ciphertext))
-            .bind(current_id)
-            .bind(now_iso())
-            .bind(&row.id)
-            .execute(&self.db)
             .await
             .map_err(|error| error.to_string())?;
             rotated += 1;
@@ -208,13 +192,10 @@ impl SecretStore {
     }
 
     pub async fn delete(&self, user_id: &str, name: &str) -> Result<bool, String> {
-        let result = sqlx::query("DELETE FROM secrets WHERE user_id = ? AND name = ?")
-            .bind(user_id)
-            .bind(name)
-            .execute(&self.db)
+        let deleted = crate::db::secrets::delete(&self.db, user_id, name)
             .await
             .map_err(|error| error.to_string())?;
-        Ok(result.rows_affected() == 1)
+        Ok(deleted)
     }
 
     fn decrypt_row(&self, row: &SecretRow) -> Result<(Vec<u8>, bool), String> {
