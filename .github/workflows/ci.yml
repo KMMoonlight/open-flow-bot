@@ -32,6 +32,17 @@ jobs:
           # Tests must not depend on a developer's local .env; pin the values
           # that change behaviour instead of inheriting ambient settings.
           RUST_LOG: warn
+      # 文档注释里的坏链接、坏代码块只有 doc 才会发现。当前是 0 warning，所以钉死成
+      # 硬失败——否则它会慢慢涨回去，而没人会手动跑 `cargo doc`。
+      - name: Docs
+        run: cargo doc --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
+      # 不在 CI 里加 `-D warnings`：仓库现有 30 条 clippy warning（历史遗留），
+      # 钉死会让 CI 立刻红。这一步只挡住"lint 层面的硬错误"（比如 deny 级 lint、
+      # unsafe 用法），顺带保证 clippy 至少还能跑通。
+      - name: Clippy
+        run: cargo clippy --all-targets
 
   admin:
     name: admin (typecheck + build)
