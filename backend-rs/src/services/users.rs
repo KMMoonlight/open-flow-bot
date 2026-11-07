@@ -66,10 +66,7 @@ pub async fn purge_user(
     let user = get_user(db, user_id)
         .await?
         .ok_or_else(|| anyhow::anyhow!("user not found"))?;
-    let bot_ids: Vec<(String,)> = sqlx::query_as("SELECT id FROM bots WHERE user_id = ?")
-        .bind(user_id)
-        .fetch_all(db)
-        .await?;
+    let bot_ids = crate::db::bots::ids_for_user(db, user_id).await?;
     let mut tx = db.begin().await?;
     let statements = [
         "DELETE FROM message_attachments WHERE message_seq IN (SELECT seq FROM messages WHERE conversation_id IN (SELECT id FROM conversations WHERE user_id = ?))",
@@ -111,7 +108,7 @@ pub async fn purge_user(
     let _ = std::fs::remove_dir_all(config.files_dir_for_user(user_id));
     let _ = std::fs::remove_dir_all(config.workspace_dir_for_user(user_id));
     let _ = std::fs::remove_dir_all(config.skills_dir_for_user(user_id));
-    for (bot_id,) in &bot_ids {
+    for bot_id in &bot_ids {
         let _ = std::fs::remove_dir_all(config.data_dir.join("memory").join(safe_scope(bot_id)));
     }
     // Snapshots normally live next to the executor (a container path that the

@@ -605,22 +605,15 @@ async fn ensure_name_available(
 }
 
 pub async fn list(db: &SqlitePool) -> Result<Vec<Connection>, String> {
-    sqlx::query_as(
-        "SELECT name, kind, base_url, model, api_version, enabled, created_at, updated_at FROM provider_connections ORDER BY name ASC",
-    )
-    .fetch_all(db)
-    .await
-    .map_err(|error| error.to_string())
+    crate::db::provider_connections::list(db)
+        .await
+        .map_err(|error| error.to_string())
 }
 
 pub async fn get(db: &SqlitePool, name: &str) -> Result<Option<Connection>, String> {
-    sqlx::query_as(
-        "SELECT name, kind, base_url, model, api_version, enabled, created_at, updated_at FROM provider_connections WHERE name = ?",
-    )
-    .bind(name)
-    .fetch_optional(db)
-    .await
-    .map_err(|error| error.to_string())
+    crate::db::provider_connections::find(db, name)
+        .await
+        .map_err(|error| error.to_string())
 }
 
 pub async fn create(

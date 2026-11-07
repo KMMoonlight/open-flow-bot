@@ -184,14 +184,9 @@ pub async fn push_allowed(db: &SqlitePool, user_id: &str, kind: &str) -> bool {
         return true;
     }
     let start = day_start(prefs.timezone, now);
-    let count: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM notifications WHERE user_id = ? AND created_at >= ?",
-    )
-    .bind(user_id)
-    .bind(start)
-    .fetch_one(db)
-    .await
-    .unwrap_or(0);
+    let count: i64 = crate::db::notifications::count_since(db, user_id, &start)
+        .await
+        .unwrap_or(0);
     count <= prefs.daily_limit
 }
 

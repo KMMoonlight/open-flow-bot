@@ -200,6 +200,15 @@ pub async fn unarchive_bot(db: &SqlitePool, bot_id: &str) -> Result<bool, sqlx::
     Ok(result.rows_affected() == 1)
 }
 
+/// 某用户所有 bot 的 id（删除用户时逐个清理工作树用）。
+pub async fn ids_for_user(pool: &SqlitePool, user_id: &str) -> Result<Vec<String>, sqlx::Error> {
+    let rows: Vec<(String,)> = sqlx::query_as("SELECT id FROM bots WHERE user_id = ?")
+        .bind(user_id)
+        .fetch_all(pool)
+        .await?;
+    Ok(rows.into_iter().map(|(id,)| id).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

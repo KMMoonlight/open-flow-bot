@@ -82,3 +82,22 @@ pub async fn delete(pool: &SqlitePool, name: &str) -> Result<(), sqlx::Error> {
         .await?;
     Ok(())
 }
+const SELECT: &str = "SELECT name, kind, base_url, model, api_version, enabled, created_at, updated_at FROM provider_connections";
+
+pub async fn list(
+    pool: &SqlitePool,
+) -> Result<Vec<crate::services::provider_connections::Connection>, sqlx::Error> {
+    sqlx::query_as(&format!("{SELECT} ORDER BY name ASC"))
+        .fetch_all(pool)
+        .await
+}
+
+pub async fn find(
+    pool: &SqlitePool,
+    name: &str,
+) -> Result<Option<crate::services::provider_connections::Connection>, sqlx::Error> {
+    sqlx::query_as(&format!("{SELECT} WHERE name = ?"))
+        .bind(name)
+        .fetch_optional(pool)
+        .await
+}

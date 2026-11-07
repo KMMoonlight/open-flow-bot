@@ -193,6 +193,17 @@ pub async fn revoked_at(
         .await
 }
 
+/// 读一台设备（配对成功后回读用）。
+pub async fn find(pool: &SqlitePool, id: &str) -> Result<crate::auth::Device, sqlx::Error> {
+    sqlx::query_as(&format!(
+        "SELECT {} FROM devices WHERE id = ?",
+        crate::db::models::DEVICE_COLUMNS
+    ))
+    .bind(id)
+    .fetch_one(pool)
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

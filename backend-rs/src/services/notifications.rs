@@ -70,18 +70,19 @@ pub async fn create(
 ) -> Result<NotificationRow, sqlx::Error> {
     let id = uuid::Uuid::new_v4().simple().to_string();
     let created = now_iso();
-    sqlx::query(
-        "INSERT INTO notifications(id, user_id, bot_id, type, title, body, data_json, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
+    crate::db::notifications::create(
+        db,
+        crate::db::notifications::NotificationWrite {
+            id: &id,
+            user_id,
+            bot_id,
+            kind,
+            title,
+            body,
+            data_json: &data.to_string(),
+            created_at: &created,
+        },
     )
-    .bind(&id)
-    .bind(user_id)
-    .bind(bot_id)
-    .bind(kind)
-    .bind(title)
-    .bind(body)
-    .bind(data.to_string())
-    .bind(&created)
-    .execute(db)
     .await?;
     get(db, user_id, &id).await?.ok_or(sqlx::Error::RowNotFound)
 }

@@ -97,3 +97,46 @@ pub async fn delete(db: &SqlitePool, user_id: &str, id: &str) -> Result<bool, sq
         .await?;
     Ok(result.rows_affected() == 1)
 }
+/// 一条要写入的通知。
+pub struct NotificationWrite<'a> {
+    pub id: &'a str,
+    pub user_id: &'a str,
+    pub bot_id: Option<&'a str>,
+    pub kind: &'a str,
+    pub title: &'a str,
+    pub body: &'a str,
+    /// 已序列化的 `data_json`。
+    pub data_json: &'a str,
+    pub created_at: &'a str,
+}
+
+/// 写入一条通知。
+pub async fn create(pool: &SqlitePool, write: NotificationWrite<'_>) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO notifications(id, user_id, bot_id, type, title, body, data_json, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(write.id)
+    .bind(write.user_id)
+    .bind(write.bot_id)
+    .bind(write.kind)
+    .bind(write.title)
+    .bind(write.body)
+    .bind(write.data_json)
+    .bind(write.created_at)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// 某个时间点之后写入的通知条数（每日上限判断）。
+pub async fn count_since(
+    pool: &SqlitePool,
+    user_id: &str,
+    since: &str,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar("SELECT COUNT(*) FROM notifications WHERE user_id = ? AND created_at >= ?")
+        .bind(user_id)
+        .bind(since)
+        .fetch_one(pool)
+        .await
+}

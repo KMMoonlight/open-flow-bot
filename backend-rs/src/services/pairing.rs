@@ -99,12 +99,6 @@ pub async fn consume_pairing_code(
     )
     .await;
 
-    let device: Device = sqlx::query_as(&format!(
-        "SELECT {} FROM devices WHERE id = ?",
-        crate::db::models::DEVICE_COLUMNS
-    ))
-    .bind(&device_id)
-    .fetch_one(db)
-    .await?;
+    let device: Device = crate::db::devices::find(db, &device_id).await?;
     Ok((device, token))
 }
