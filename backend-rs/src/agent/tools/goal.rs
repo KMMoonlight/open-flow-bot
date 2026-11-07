@@ -34,29 +34,24 @@ impl ToolRegistry {
                 if injection::looks_suspicious(objective) {
                     return Err("goal objective contains injection-like instructions".into());
                 }
-                let open: i64 = sqlx::query_scalar(
-                    "SELECT COUNT(*) FROM goals WHERE conversation_id = ? AND status IN ('active', 'paused')",
-                )
-                .bind(conversation_id)
-                .fetch_one(&self.context.db)
-                .await
-                .map_err(|error| error.to_string())?;
+                let open = crate::db::goals::count_open(&self.context.db, conversation_id)
+                    .await
+                    .map_err(|error| error.to_string())?;
                 if open >= 20 {
                     return Err("too many active goals (max 20); complete or remove some".into());
                 }
                 let id = uuid::Uuid::new_v4().simple().to_string();
                 let now = now_iso();
-                sqlx::query(
-                    "INSERT INTO goals(id, user_id, bot_id, conversation_id, objective, status, created_at, updated_at) VALUES(?, ?, ?, ?, ?, 'active', ?, ?)",
+                crate::db::goals::create(
+                    &self.context.db,
+                    &id,
+                    &context.user_id,
+                    &context.bot_id,
+                    conversation_id,
+                    objective,
+                    "active",
+                    &now,
                 )
-                .bind(&id)
-                .bind(&context.user_id)
-                .bind(&context.bot_id)
-                .bind(conversation_id)
-                .bind(objective)
-                .bind(&now)
-                .bind(&now)
-                .execute(&self.context.db)
                 .await
                 .map_err(|error| error.to_string())?;
                 let _ = audit::record_scoped(
@@ -77,12 +72,11 @@ impl ToolRegistry {
                 }}))
             }
             "list" => {
-                let rows: Vec<(String, String, String, String, String)> = sqlx::query_as(
-                    "SELECT id, objective, status, created_at, updated_at FROM goals WHERE conversation_id = ? AND user_id = ? ORDER BY created_at ASC",
+                let rows = crate::db::goals::list_for_conversation(
+                    &self.context.db,
+                    conversation_id,
+                    &context.user_id,
                 )
-                .bind(conversation_id)
-                .bind(&context.user_id)
-                .fetch_all(&self.context.db)
                 .await
                 .map_err(|error| error.to_string())?;
                 Ok(json!({
@@ -129,13 +123,12 @@ impl ToolRegistry {
                         return Err("status must be active, paused, completed or cancelled".into());
                     }
                 }
-                let existing: Option<(String, String)> = sqlx::query_as(
-                    "SELECT objective, status FROM goals WHERE id = ? AND conversation_id = ? AND user_id = ?",
+                let existing = crate::db::goals::objective_and_status(
+                    &self.context.db,
+                    id,
+                    conversation_id,
+                    &context.user_id,
                 )
-                .bind(id)
-                .bind(conversation_id)
-                .bind(&context.user_id)
-                .fetch_optional(&self.context.db)
                 .await
                 .map_err(|error| error.to_string())?;
                 let Some((old_objective, old_status)) = existing else {
@@ -143,16 +136,15 @@ impl ToolRegistry {
                 };
                 let objective = objective.unwrap_or(&old_objective);
                 let status = status.unwrap_or(&old_status);
-                sqlx::query(
-                    "UPDATE goals SET objective = ?, status = ?, updated_at = ? WHERE id = ? AND conversation_id = ? AND user_id = ?",
+                crate::db::goals::update_for_conversation(
+                    &self.context.db,
+                    id,
+                    conversation_id,
+                    &context.user_id,
+                    objective,
+                    status,
+                    &now_iso(),
                 )
-                .bind(objective)
-                .bind(status)
-                .bind(now_iso())
-                .bind(id)
-                .bind(conversation_id)
-                .bind(&context.user_id)
-                .execute(&self.context.db)
                 .await
                 .map_err(|error| error.to_string())?;
                 let _ = audit::record_scoped(
@@ -179,16 +171,15 @@ impl ToolRegistry {
                     .map(str::trim)
                     .filter(|value| !value.is_empty())
                     .ok_or("goal_id is required")?;
-                let result = sqlx::query(
-                    "DELETE FROM goals WHERE id = ? AND conversation_id = ? AND user_id = ?",
+                let removed = crate::db::goals::delete_for_conversation(
+                    &self.context.db,
+                    id,
+                    conversation_id,
+                    &context.user_id,
                 )
-                .bind(id)
-                .bind(conversation_id)
-                .bind(&context.user_id)
-                .execute(&self.context.db)
                 .await
                 .map_err(|error| error.to_string())?;
-                if result.rows_affected() == 0 {
+                if !removed {
                     return Err("goal not found".into());
                 }
                 let _ = audit::record_scoped(

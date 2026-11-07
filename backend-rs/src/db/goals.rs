@@ -138,6 +138,89 @@ pub async fn delete(pool: &SqlitePool, goal_id: &str, user_id: &str) -> Result<b
     Ok(result.rows_affected() == 1)
 }
 
+/// 这个会话里还没结束的目标数（模型侧上限 20）。
+pub async fn count_open(pool: &SqlitePool, conversation_id: &str) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT COUNT(*) FROM goals WHERE conversation_id = ? AND status IN ('active', 'paused')",
+    )
+    .bind(conversation_id)
+    .fetch_one(pool)
+    .await
+}
+
+/// 会话内目标（含已结束），按创建时间升序。
+pub async fn list_for_conversation(
+    pool: &SqlitePool,
+    conversation_id: &str,
+    user_id: &str,
+) -> Result<Vec<(String, String, String, String, String)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT id, objective, status, created_at, updated_at FROM goals WHERE conversation_id = ? AND user_id = ? ORDER BY created_at ASC",
+    )
+    .bind(conversation_id)
+    .bind(user_id)
+    .fetch_all(pool)
+    .await
+}
+
+/// 会话内单条目标的目标与状态（模型改目标前先读旧值）。
+pub async fn objective_and_status(
+    pool: &SqlitePool,
+    id: &str,
+    conversation_id: &str,
+    user_id: &str,
+) -> Result<Option<(String, String)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT objective, status FROM goals WHERE id = ? AND conversation_id = ? AND user_id = ?",
+    )
+    .bind(id)
+    .bind(conversation_id)
+    .bind(user_id)
+    .fetch_optional(pool)
+    .await
+}
+
+/// 会话内改目标。
+pub async fn update_for_conversation(
+    pool: &SqlitePool,
+    id: &str,
+    conversation_id: &str,
+    user_id: &str,
+    objective: &str,
+    status: &str,
+    updated_at: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE goals SET objective = ?, status = ?, updated_at = ? WHERE id = ? AND conversation_id = ? AND user_id = ?",
+    )
+    .bind(objective)
+    .bind(status)
+    .bind(updated_at)
+    .bind(id)
+    .bind(conversation_id)
+    .bind(user_id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// 会话内删目标。返回是否真的删掉。
+pub async fn delete_for_conversation(
+    pool: &SqlitePool,
+    id: &str,
+    conversation_id: &str,
+    user_id: &str,
+) -> Result<bool, sqlx::Error> {
+    let result =
+        sqlx::query("DELETE FROM goals WHERE id = ? AND conversation_id = ? AND user_id = ?")
+            .bind(id)
+            .bind(conversation_id)
+            .bind(user_id)
+            .execute(pool)
+            .await?;
+    Ok(result.rows_affected() > 0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
