@@ -318,13 +318,22 @@ SQL。这一续篇把主体搬完：
 | `routes/` | 0 | **0** |
 | `services/` | 149 | **14** |
 | `agent/` | 54 | **28** |
+| `bin/admin.rs`（运维 CLI） | 17 | **17**（见下） |
 | `db/` | ~200 | **386** |
+
+**`bin/admin.rs` 的 17 处是有意留下的**，其中 13 处集中在 `export_user()`——一条"把某个
+用户的全部数据导出成 JSON"的路径，每张表一条 `SELECT`，**每条只用一次**。搬进 `db/` 会
+变成 13 个单点调用的函数，收益小于阅读成本。
+
+**但要记下它的风险**：这些查询写的是**显式列名**而不是 `*_COLUMNS` 常量，所以表结构改了
+CLI 导出不会编译失败——`tests/columns.rs` 只守 `*_COLUMNS`，守不到这里。真出问题时的
+表现是导出的 JSON 少字段，而不是报错。剩下 4 处是运维动作（改角色、吊销设备、清审计）。
 
 **新增 `db/` 模块 13 个**：`job_runs`、`memories`、`notifications`、`heartbeats`、`pairing`、
 `secrets`、`provider_connections`、`provider_oauth`、`model_profiles`、
 `conversation_summaries`、`todos`、`agent-sql-surface`（文档，见下）。其余收编进既有模块。
 
-#### 保留在原处的 42 处，逐条给理由
+#### 保留在原处的 59 处，逐条给理由
 
 | 位置 | 处数 | 为什么留 |
 | --- | --- | --- |
@@ -338,6 +347,7 @@ SQL。这一续篇把主体搬完：
 | 回合生命周期（`agent/turn/*`、`runtime.rs`） | 20 | `conversations`/`turns`/`approvals` 的写与状态机绑死，搬开会让"状态怎么变"分散两处 |
 | 路由决策落库（`plan.rs`、`model_route.rs`） | 6 | `user_settings`/`bots` 的写是内部推论，不是模型意图 |
 | 只读路径（`tools/web.rs`、`core.rs`） | 2 | 读不需要收编 |
+| 运维 CLI `export_user` 与 4 个运维动作（`bin/admin.rs`） | 17 | 导出路径每张表一条 SELECT、各只用一次；**风险已记：显式列名不受 `tests/columns.rs` 保护** |
 
 #### 副产品：字符串键访问被消灭
 
