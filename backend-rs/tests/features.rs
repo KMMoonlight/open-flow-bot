@@ -205,8 +205,12 @@ fn openapi_is_consistent_for_the_docs_page() {
             let security = op["security"].as_array().expect("explicit security");
             let responses = op["responses"].as_object().expect("responses");
             if security.is_empty() {
+                // 例外：登录接口 401 表示"账号或密码错"，不是"缺 token"。
+                // 这是唯一一个既公开又该回 401 的路径——放行必须写明理由，否则这个守卫
+                // 会慢慢被"反正加个例外"侵蚀掉。
+                let credential_rejection = path == "/v1/auth/login";
                 assert!(
-                    !responses.contains_key("401"),
+                    credential_rejection || !responses.contains_key("401"),
                     "{method} {path} is public but documents a 401"
                 );
             } else {
@@ -777,4 +781,43 @@ async fn browser_credentials_are_encrypted_and_listed_without_passwords() {
     .await;
     assert_eq!(status, StatusCode::OK, "{deleted}");
     assert_eq!(deleted["deleted"], true);
+}
+
+/// OpenAPI 覆盖性守卫：`src/routes/mod.rs` 里注册的每条路径都要在 `openapi.json` 里出现。
+///
+/// 原来的 `openapi_documents_new_endpoints` 只检查一张**手写的 18 条清单**——新增路由时
+/// 忘了写文档，那条测试照样绿。这里改成从源码里抽路径，**新加路由不写文档就会红**。
+///
+/// 已知限制（也是本文件存在的原因）：`openapi.json` 的 200 响应**没有 schema**，
+/// 目前只有路径、摘要与认证要求。响应形状的权威契约是生成的
+/// `admin/src/api-types/*.ts`（见 `tests/api_types.rs`），两边一起才是完整描述。
+#[test]
+fn openapi_documents_every_route() {
+    let spec: Value =
+        serde_json::from_str(include_str!("../openapi.json")).expect("valid OpenAPI JSON");
+    let paths = spec["paths"].as_object().expect("paths object");
+
+    let source = include_str!("../src/routes/mod.rs");
+    let mut missing = Vec::new();
+    let mut checked = 0;
+    for chunk in source.split(".route(\"").skip(1) {
+        let Some(path) = chunk.split('"').next() else {
+            continue;
+        };
+        // 两个 openapi 端点是文档自身的发布口，不需要自我描述。
+        if path.ends_with("openapi.json") {
+            continue;
+        }
+        checked += 1;
+        if !paths.contains_key(path) {
+            missing.push(path.to_string());
+        }
+    }
+
+    assert!(checked > 50, "只解析出 {checked} 条路由，抽取逻辑可能失效");
+    assert!(
+        missing.is_empty(),
+        "openapi.json 缺少这些已注册的路由:\n  {}",
+        missing.join("\n  ")
+    );
 }

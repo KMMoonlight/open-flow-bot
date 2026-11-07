@@ -101,6 +101,10 @@
 - **动作**：CI 内由 `openapi.json` 生成 `types.gen.ts`，手写类型只保留 UI 私有结构。
 - **批 4 实测结论：前提不成立**——`openapi.json` 的 200 响应没有 schema（只有 4xx 引用 `Error`），且它是手写静态文件；后端响应用的是 `Json<Value>`（106 处）、具名响应 DTO 只有 7 个。没有可生成的源，所以拆出 #21 先做后端类型化。
 - **完成标准**：后端改字段 → 前端 `tsc` 失败，而不是运行期 `undefined`。
+- ✅ **批 6 达成**（#21）：112 个 TS 类型由 Rust 结构体生成，`tests/api_types.rs` 三条守卫守着。
+  **补充（批 8）**：`openapi.json` 仍是手写静态文件、**200 响应没有 schema**——响应形状的权威
+  契约是生成的 TS。已补 `openapi_documents_every_route` 守卫（从 `routes/mod.rs` 抽路径，
+  新增路由不写文档就红），并给漏掉的 4 条 auth 路由补了文档。
 
 ### 10. 前端质量基线 ✅（批 4：eslint + vitest + CI 两步）
 
