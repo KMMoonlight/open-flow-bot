@@ -30,25 +30,19 @@ pub async fn create_pairing_code_for_user(
     user_id: &str,
     ttl_minutes: i64,
 ) -> Result<String, ApiError> {
-    let user: Option<(String,)> =
-        sqlx::query_as("SELECT id FROM users WHERE id = ? AND disabled_at IS NULL")
-            .bind(user_id)
-            .fetch_optional(db)
-            .await?;
-    if user.is_none() {
+    if !crate::db::pairing::user_is_active(db, user_id).await? {
         return Err(ApiError::NotFound("user not found or disabled".into()));
     }
     let code = new_pairing_code();
     let created = Utc::now();
     let expires = created + Duration::minutes(ttl_minutes);
-    sqlx::query(
-        "INSERT INTO pairing_codes(code, user_id, created_at, expires_at) VALUES(?, ?, ?, ?)",
+    crate::db::pairing::insert_code(
+        db,
+        &code,
+        user_id,
+        &created.to_rfc3339(),
+        &expires.to_rfc3339(),
     )
-    .bind(&code)
-    .bind(user_id)
-    .bind(created.to_rfc3339())
-    .bind(expires.to_rfc3339())
-    .execute(db)
     .await?;
     Ok(code)
 }
@@ -60,13 +54,8 @@ pub async fn consume_pairing_code(
     platform: &str,
 ) -> Result<(Device, String), ApiError> {
     let normalized = code.trim().to_ascii_uppercase();
-    let row: Option<(String, String, Option<String>, String)> = sqlx::query_as(
-        "SELECT code, expires_at, used_at, user_id FROM pairing_codes WHERE code = ?",
-    )
-    .bind(&normalized)
-    .fetch_optional(db)
-    .await?;
-    let Some((_, expires_at, used_at, user_id)) = row else {
+    let row = crate::db::pairing::find_code(db, &normalized).await?;
+    let Some((expires_at, used_at, user_id)) = row else {
         return Err(ApiError::Unauthorized(
             "invalid or expired pairing code".into(),
         ));
@@ -77,13 +66,7 @@ pub async fn consume_pairing_code(
         ));
     }
 
-    let claimed =
-        sqlx::query("UPDATE pairing_codes SET used_at = ? WHERE code = ? AND used_at IS NULL")
-            .bind(now_iso())
-            .bind(&normalized)
-            .execute(db)
-            .await?;
-    if claimed.rows_affected() != 1 {
+    if !crate::db::pairing::claim_code(db, &normalized, &now_iso()).await? {
         return Err(ApiError::Unauthorized(
             "invalid or expired pairing code".into(),
         ));
@@ -92,27 +75,23 @@ pub async fn consume_pairing_code(
     let device_id = uuid::Uuid::new_v4().simple().to_string();
     let token = new_token();
     let created = now_iso();
-    sqlx::query(
-        "INSERT INTO devices(id, user_id, name, platform, token_hash, created_at, last_seen_at) VALUES(?, ?, ?, ?, ?, ?, ?)",
+    crate::db::devices::create(
+        db,
+        &device_id,
+        &user_id,
+        device_name.trim(),
+        platform.trim(),
+        &hash_token(&token),
+        &created,
     )
-    .bind(&device_id)
-    .bind(&user_id)
-    .bind(device_name.trim())
-    .bind(platform.trim())
-    .bind(hash_token(&token))
-    .bind(&created)
-    .bind(&created)
-    .execute(db)
     .await?;
-    let _ = sqlx::query(
-        "INSERT INTO audit_log(device_id, user_id, action, target, detail_json, created_at) VALUES(?, ?, 'device.paired', ?, ?, ?)",
+    let _ = crate::services::audit::record(
+        db,
+        Some(&device_id),
+        "device.paired",
+        Some(&device_id),
+        serde_json::json!({"platform": platform.trim(), "user_id": user_id}),
     )
-    .bind(&device_id)
-    .bind(&user_id)
-    .bind(&device_id)
-    .bind(serde_json::json!({"platform": platform.trim(), "user_id": user_id}).to_string())
-    .bind(&created)
-    .execute(db)
     .await;
 
     let device: Device = sqlx::query_as(&format!(
