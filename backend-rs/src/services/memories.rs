@@ -88,16 +88,15 @@ impl MemoryService {
         if let Some(raw) = embedding_json.as_deref() {
             if let Ok(vector) = serde_json::from_str::<Vec<f32>>(raw) {
                 if let Some(existing) = self.semantic_duplicate(user_id, bot_id, &vector).await? {
-                    sqlx::query(
-                        "UPDATE memories SET source = ?, source_conversation_id = ?, updated_at = ? WHERE id = ? AND user_id = ? AND bot_id = ?",
+                    crate::db::memories::retarget(
+                        &self.db,
+                        &existing.id,
+                        user_id,
+                        bot_id,
+                        source,
+                        conversation_id,
+                        &now,
                     )
-                    .bind(source)
-                    .bind(conversation_id)
-                    .bind(&now)
-                    .bind(&existing.id)
-                    .bind(user_id)
-                    .bind(bot_id)
-                    .execute(&self.db)
                     .await
                     .map_err(|error| error.to_string())?;
                     return Ok(json!({
@@ -110,20 +109,20 @@ impl MemoryService {
             }
         }
         let id = uuid::Uuid::new_v4().simple().to_string();
-        sqlx::query(
-            "INSERT INTO memories(id, user_id, bot_id, content, source, source_conversation_id, embedding_json, embedding_model, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(user_id, bot_id, content) DO UPDATE SET source = excluded.source, source_conversation_id = excluded.source_conversation_id, embedding_json = COALESCE(excluded.embedding_json, memories.embedding_json), embedding_model = COALESCE(excluded.embedding_model, memories.embedding_model), updated_at = excluded.updated_at",
+        crate::db::memories::upsert(
+            &self.db,
+            crate::db::memories::MemoryWrite {
+                id: &id,
+                user_id,
+                bot_id,
+                content,
+                source,
+                conversation_id,
+                embedding_json: embedding_json.as_deref(),
+                embedding_model: embedding_model.as_deref(),
+                now: &now,
+            },
         )
-        .bind(&id)
-        .bind(user_id)
-        .bind(bot_id)
-        .bind(content)
-        .bind(source)
-        .bind(conversation_id)
-        .bind(embedding_json)
-        .bind(embedding_model)
-        .bind(&now)
-        .bind(&now)
-        .execute(&self.db)
         .await
         .map_err(|error| error.to_string())?;
         // The local store is authoritative; mirror the fact to the external
@@ -138,17 +137,12 @@ impl MemoryService {
             // The upsert may have matched an existing row, whose id differs
             // from the freshly generated one; mirror the id the local store
             // actually uses so later updates/deletes address the same entry.
-            let memory_id: String = sqlx::query_scalar(
-                "SELECT id FROM memories WHERE user_id = ? AND bot_id = ? AND content = ?",
-            )
-            .bind(&user_id)
-            .bind(&bot_id)
-            .bind(&content)
-            .fetch_optional(&self.db)
-            .await
-            .ok()
-            .flatten()
-            .unwrap_or_else(|| id.clone());
+            let memory_id =
+                crate::db::memories::id_for_content(&self.db, &user_id, &bot_id, &content)
+                    .await
+                    .ok()
+                    .flatten()
+                    .unwrap_or_else(|| id.clone());
             let id = memory_id;
             tokio::spawn(async move {
                 if let Err(error) = provider
@@ -168,14 +162,9 @@ impl MemoryService {
         bot_id: &str,
         vector: &[f32],
     ) -> Result<Option<MemoryRow>, String> {
-        let rows: Vec<MemoryRow> = sqlx::query_as(
-            &format!("SELECT {} FROM memories WHERE user_id = ? AND bot_id = ? AND embedding_json IS NOT NULL ORDER BY updated_at DESC LIMIT 500", crate::db::models::MEMORY_COLUMNS),
-        )
-        .bind(user_id)
-        .bind(bot_id)
-        .fetch_all(&self.db)
-        .await
-        .map_err(|error| error.to_string())?;
+        let rows = crate::db::memories::with_embeddings(&self.db, user_id, bot_id)
+            .await
+            .map_err(|error| error.to_string())?;
         Ok(rows.into_iter().find(|row| {
             row.embedding_json
                 .as_deref()
@@ -264,15 +253,9 @@ impl MemoryService {
         if substring.is_empty() {
             return Err("substring is required".into());
         }
-        let row: Option<MemoryRow> = sqlx::query_as(
-            &format!("SELECT {} FROM memories WHERE user_id = ? AND bot_id = ? AND instr(content, ?) > 0 ORDER BY updated_at DESC LIMIT 1", crate::db::models::MEMORY_COLUMNS),
-        )
-        .bind(user_id)
-        .bind(bot_id)
-        .bind(substring)
-        .fetch_optional(&self.db)
-        .await
-        .map_err(|error| error.to_string())?;
+        let row = crate::db::memories::find_containing(&self.db, user_id, bot_id, substring)
+            .await
+            .map_err(|error| error.to_string())?;
         let Some(row) = row else {
             return Ok(None);
         };
@@ -404,16 +387,9 @@ impl MemoryService {
                 .map(|(score, row)| MemoryHit::local(&row, Some(score)))
                 .collect());
         }
-        let rows: Vec<MemoryRow> = sqlx::query_as(
-            &format!("SELECT {} FROM memories WHERE user_id = ? AND bot_id = ? AND content LIKE ? ORDER BY created_at DESC LIMIT ?", crate::db::models::MEMORY_COLUMNS),
-        )
-        .bind(user_id)
-        .bind(bot_id)
-        .bind(format!("%{query}%"))
-        .bind(limit as i64)
-        .fetch_all(&self.db)
-        .await
-        .map_err(|error| error.to_string())?;
+        let rows = crate::db::memories::search_like(&self.db, user_id, bot_id, query, limit as i64)
+            .await
+            .map_err(|error| error.to_string())?;
         Ok(rows.iter().map(|row| MemoryHit::local(row, None)).collect())
     }
 
