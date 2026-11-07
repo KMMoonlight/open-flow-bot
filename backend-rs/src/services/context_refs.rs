@@ -6,9 +6,9 @@ use serde_json::Value;
 use crate::agent::executor_client::ExecutorClient;
 use crate::config::Config;
 
-const MAX_REFS: usize = 10;
-const MAX_REF_CHARS: usize = 20_000;
-const MAX_TOTAL_CHARS: usize = 60_000;
+pub(crate) const MAX_REFS: usize = 10;
+pub(crate) const MAX_REF_CHARS: usize = 20_000;
+pub(crate) const MAX_TOTAL_CHARS: usize = 60_000;
 const MAX_URL_BYTES: usize = 2_000_000;
 
 static MENTION_RE: LazyLock<Regex> = LazyLock::new(|| {

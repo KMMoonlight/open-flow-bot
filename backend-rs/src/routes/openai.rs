@@ -309,8 +309,8 @@ fn idempotent_conversation_id(device_id: &str, key: &str) -> String {
 const MAX_TOOLS: usize = 128;
 const MAX_TOOL_SCHEMA_BYTES: usize = 256 * 1024;
 const MAX_TOOL_DESCRIPTION_CHARS: usize = 2_000;
-const MAX_EMBEDDING_INPUTS: usize = 64;
-const MAX_EMBEDDING_CHARS: usize = 200_000;
+pub(crate) const MAX_EMBEDDING_INPUTS: usize = 64;
+pub(crate) const MAX_EMBEDDING_CHARS: usize = 200_000;
 
 fn valid_tool_name(name: &str) -> bool {
     !name.is_empty()

@@ -12,7 +12,7 @@ use crate::state::AppState;
 
 /// 握手重放的上限。判定 `replay_truncated` 和实际拉取共用这个值：只改一处会
 /// 让客户端误判"还有更多"或"已完整"。
-const REPLAY_LIMIT: i64 = 200;
+pub(crate) const REPLAY_LIMIT: i64 = 200;
 
 #[derive(Deserialize)]
 struct ClientHello {

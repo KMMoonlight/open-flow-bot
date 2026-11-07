@@ -12,10 +12,10 @@ use crate::db::now_iso;
 
 use super::hooks::{self, HookRow};
 
-const MAX_PLUGINS: usize = 32;
-const MAX_HOOKS_PER_PLUGIN: usize = 16;
-const MAX_TOOLS_PER_PLUGIN: usize = 32;
-const MAX_TOOLS_TOTAL: usize = 128;
+pub(crate) const MAX_PLUGINS: usize = 32;
+pub(crate) const MAX_HOOKS_PER_PLUGIN: usize = 16;
+pub(crate) const MAX_TOOLS_PER_PLUGIN: usize = 32;
+pub(crate) const MAX_TOOLS_TOTAL: usize = 128;
 const MAX_TOOL_DESCRIPTION_CHARS: usize = 2_000;
 const MAX_TOOL_RESPONSE_CHARS: usize = 50_000;
 const MAX_TOOL_TIMEOUT_SECONDS: u64 = 120;

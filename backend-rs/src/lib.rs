@@ -4,6 +4,7 @@ pub mod auth;
 pub mod config;
 pub mod config_center;
 pub mod db;
+pub mod doc_claims;
 pub mod error;
 pub mod events;
 pub mod executor;
