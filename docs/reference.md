@@ -418,7 +418,7 @@ curl -sS https://agent.example.com/v1/chat/completions \
 - `apply_one`（env/控制台 → `Config`）与 `field_value`（`Config` → 控制台展示）是
   写/读一对，**104 个键在这两处各有一个分支**。Rust 没有字段反射，这是唯一直白的
   写法；把 104 个键收进数据表的收益评估过，见 `apply_one` 的注释。
-- 只有 **78 个键**出现在控制台（`SECTIONS`）；其余是环境变量专属（部署时定，不热改）。
+- **全部 104 个键都出现在控制台**（`SECTIONS`）——没有"只给环境变量"的隐藏键。其中 73 个标了 `advanced`，界面默认折叠在"高级"里；39 个标了 `hot`，改完立即生效，其余要靠重启容器。**这三个数字由 `tests/config_specs.rs::reference_doc_key_counts_match_the_code` 盯着**，代码改了不更新文档就会红。
 - `refresh_derived` 只处理 4 组派生（responses API 继承 openai 的 key / base_url /
   model，以及 key pool 取第一个当单 key）。
 - 行为护栏：`tests/config_specs.rs` 对 104 个键 × 3 个探针值做"应用 → 读回"快照，

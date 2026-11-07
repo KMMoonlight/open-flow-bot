@@ -172,3 +172,75 @@ fn applying_every_key_round_trips_through_field_value() {
         path.display()
     );
 }
+
+/// 文档里的配置键数量必须和代码一致。
+///
+/// `docs/reference.md` 写着"104 个键在 `apply_one` / `field_value` 各有一个分支"
+/// 和"只有 78 个键出现在控制台（`SECTIONS`）"。这两个数字是给人看的地图，
+/// **改代码不改文档就会变成假地图**——所以让测试盯着它们。
+#[test]
+fn reference_doc_key_counts_match_the_code() {
+    use personal_agent_backend::config::Config;
+    use std::collections::HashMap;
+
+    // 1) 环境变量键总数：以快照 fixture 为准（它由全量键生成）。
+    let fixture = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/config_fields.txt"),
+    )
+    .unwrap();
+    let total: std::collections::BTreeSet<&str> = fixture
+        .lines()
+        .filter_map(|line| line.split('|').next())
+        .filter(|key| !key.is_empty())
+        .collect();
+
+    // 2) 控制台可见键数：`describe()` 的输出就是控制台实际渲染的东西。
+    let description = personal_agent_backend::config_center::describe(
+        &Config::build(std::env::temp_dir()).expect("config builds"),
+        &HashMap::new(),
+        false,
+        false,
+    );
+    let console: usize = description
+        .sections
+        .iter()
+        .flat_map(|section| &section.groups)
+        .map(|group| group.fields.len())
+        .sum();
+
+    let doc = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/reference.md"),
+    )
+    .unwrap();
+    // 从 "**104 个键在这两处…" 这样的**行内**取数字：找到标记，再往回取数字。
+    let number_before = |marker: &str| -> usize {
+        let at = doc
+            .find(marker)
+            .unwrap_or_else(|| panic!("reference.md 缺少 `{marker}`"));
+        doc[..at]
+            .chars()
+            .rev()
+            .skip_while(|c| c.is_whitespace())
+            .take_while(char::is_ascii_digit)
+            .collect::<String>()
+            .chars()
+            .rev()
+            .collect::<String>()
+            .parse()
+            .unwrap_or_else(|_| panic!("`{marker}` 前面的不是数字"))
+    };
+    let claimed_total = number_before(" 个键在这两处各有一个分支");
+    // 控制台键数现在写成"全部 **104 个键都出现在控制台**"，标记取"个键都出现在控制台"。
+    let claimed_console = number_before(" 个键都出现在控制台");
+
+    assert_eq!(
+        total.len(),
+        claimed_total,
+        "reference.md 说 {claimed_total} 个环境变量键，实际 {} 个",
+        total.len()
+    );
+    assert_eq!(
+        console, claimed_console,
+        "reference.md 说控制台有 {claimed_console} 个键，实际 {console} 个"
+    );
+}
