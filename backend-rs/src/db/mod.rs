@@ -25,6 +25,7 @@ pub mod devices;
 pub mod events;
 pub mod files;
 pub mod goals;
+pub mod heartbeats;
 pub mod hooks;
 pub mod job_runs;
 pub mod jobs;
