@@ -181,10 +181,7 @@ pub async fn check_webhook_url(config: &Config, url: &str) -> Result<(), String>
 }
 
 pub async fn count_for_user(db: &SqlitePool, user_id: &str) -> Result<i64, sqlx::Error> {
-    sqlx::query_scalar("SELECT COUNT(*) FROM lifecycle_hooks WHERE user_id = ?")
-        .bind(user_id)
-        .fetch_one(db)
-        .await
+    crate::db::hooks::count_for_user(db, user_id).await
 }
 
 fn hook_limit_error(count: i64) -> Option<String> {
@@ -202,13 +199,7 @@ async fn matching_hooks(
     bot_id: Option<&str>,
     event: &str,
 ) -> Result<Vec<HookRow>, sqlx::Error> {
-    let hooks: Vec<HookRow> = sqlx::query_as(
-        &format!("SELECT {} FROM lifecycle_hooks WHERE user_id = ? AND enabled = 1 AND (bot_id IS NULL OR bot_id = ?) ORDER BY created_at ASC, id ASC", crate::db::models::HOOK_COLUMNS),
-    )
-    .bind(user_id)
-    .bind(bot_id.unwrap_or(""))
-    .fetch_all(db)
-    .await?;
+    let hooks = crate::db::hooks::candidates(db, user_id, bot_id).await?;
     let mut matched: Vec<HookRow> = hooks
         .into_iter()
         .filter(|hook| matches_event(&hook.event_patterns(), event))
@@ -369,20 +360,23 @@ async fn record_delivery(
     error: Option<&str>,
     duration_ms: i64,
 ) {
-    let _ = sqlx::query(
-        "INSERT INTO hook_deliveries(id, hook_id, user_id, event, status, request_json, response_code, error, duration_ms, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    let _ = crate::db::hooks::record_delivery(
+        db,
+        &uuid::Uuid::new_v4().simple().to_string(),
+        &hook.id,
+        &hook.user_id,
+        event,
+        status,
+        request
+            .map(|value| truncate(&value.to_string(), MAX_DELIVERY_REQUEST_CHARS))
+            .as_deref(),
+        response_code,
+        error
+            .map(|value| truncate(value, MAX_MESSAGE_CHARS))
+            .as_deref(),
+        duration_ms,
+        &now_iso(),
     )
-    .bind(uuid::Uuid::new_v4().simple().to_string())
-    .bind(&hook.id)
-    .bind(&hook.user_id)
-    .bind(event)
-    .bind(status)
-    .bind(request.map(|value| truncate(&value.to_string(), MAX_DELIVERY_REQUEST_CHARS)))
-    .bind(response_code)
-    .bind(error.map(|value| truncate(value, MAX_MESSAGE_CHARS)))
-    .bind(duration_ms)
-    .bind(now_iso())
-    .execute(db)
     .await;
 }
 
@@ -573,15 +567,11 @@ async fn run_shell_hook(
 }
 
 async fn deny_list_violation(db: &SqlitePool, user_id: &str, command: &str) -> Option<String> {
-    let raw: Option<(String,)> = sqlx::query_as(
-        "SELECT value FROM user_settings WHERE user_id = ? AND key = 'deny_commands'",
-    )
-    .bind(user_id)
-    .fetch_optional(db)
-    .await
-    .ok()?;
+    let raw = crate::db::settings::value(db, user_id, "deny_commands")
+        .await
+        .ok()?;
     let patterns: Vec<String> = raw
-        .and_then(|(value,)| serde_json::from_str(&value).ok())
+        .and_then(|value| serde_json::from_str(&value).ok())
         .unwrap_or_default();
     policy::deny_list_violation("shell", &json!({"command": command}), &patterns)
 }
@@ -1227,13 +1217,9 @@ pub async fn test_hook(
         }
         "webhook" => {
             deliver_webhook(db, config, hook, event, bot_id, data).await;
-            let row: Option<(String, Option<i64>, Option<String>, i64)> = sqlx::query_as(
-                "SELECT status, response_code, error, duration_ms FROM hook_deliveries WHERE hook_id = ? ORDER BY rowid DESC LIMIT 1",
-            )
-            .bind(&hook.id)
-            .fetch_optional(db)
-            .await
-            .unwrap_or(None);
+            let row = crate::db::hooks::latest_delivery(db, &hook.id)
+                .await
+                .unwrap_or(None);
             match row {
                 Some((status, response_code, error, duration_ms)) => json!({
                     "status": status,

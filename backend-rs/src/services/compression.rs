@@ -32,12 +32,7 @@ pub async fn get_summary(
     db: &SqlitePool,
     conversation_id: &str,
 ) -> Result<Option<SummaryRow>, CompressionError> {
-    Ok(sqlx::query_as(
-        "SELECT conversation_id, through_seq, summary, created_at, updated_at FROM conversation_summaries WHERE conversation_id = ?",
-    )
-    .bind(conversation_id)
-    .fetch_optional(db)
-    .await?)
+    Ok(crate::db::conversation_summaries::find(db, conversation_id).await?)
 }
 
 pub async fn store_summary(
@@ -51,15 +46,14 @@ pub async fn store_summary(
         .as_ref()
         .map(|row| row.created_at.clone())
         .unwrap_or_else(now_iso);
-    sqlx::query(
-        "INSERT INTO conversation_summaries(conversation_id, through_seq, summary, created_at, updated_at) VALUES(?, ?, ?, ?, ?) ON CONFLICT(conversation_id) DO UPDATE SET through_seq = excluded.through_seq, summary = excluded.summary, updated_at = excluded.updated_at",
+    crate::db::conversation_summaries::upsert(
+        db,
+        conversation_id,
+        through_seq,
+        summary,
+        &created,
+        &now_iso(),
     )
-    .bind(conversation_id)
-    .bind(through_seq)
-    .bind(summary)
-    .bind(&created)
-    .bind(now_iso())
-    .execute(db)
     .await?;
     get_summary(db, conversation_id).await
 }
@@ -96,15 +90,14 @@ pub async fn compress(
         .as_ref()
         .map(|row| row.created_at.clone())
         .unwrap_or_else(now_iso);
-    sqlx::query(
-        "INSERT INTO conversation_summaries(conversation_id, through_seq, summary, created_at, updated_at) VALUES(?, ?, ?, ?, ?) ON CONFLICT(conversation_id) DO UPDATE SET through_seq = excluded.through_seq, summary = excluded.summary, updated_at = excluded.updated_at",
+    crate::db::conversation_summaries::upsert(
+        db,
+        conversation_id,
+        through_seq,
+        &summary,
+        &created,
+        &now_iso(),
     )
-    .bind(conversation_id)
-    .bind(through_seq)
-    .bind(&summary)
-    .bind(&created)
-    .bind(now_iso())
-    .execute(db)
     .await?;
     get_summary(db, conversation_id).await
 }

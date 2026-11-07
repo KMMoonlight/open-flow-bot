@@ -198,6 +198,37 @@ pub async fn last_delivery(
     .await
 }
 
+/// 可能匹配某个事件的钩子候选（启用中、bot 范围覆盖）。
+///
+/// **事件模式匹配留在服务层**：`event_patterns` 是钩子语义，db 层只负责把候选捞出来。
+pub async fn candidates(
+    pool: &SqlitePool,
+    user_id: &str,
+    bot_id: Option<&str>,
+) -> Result<Vec<HookRow>, sqlx::Error> {
+    sqlx::query_as(&format!(
+        "SELECT {} FROM lifecycle_hooks WHERE user_id = ? AND enabled = 1 AND (bot_id IS NULL OR bot_id = ?) ORDER BY created_at ASC, id ASC",
+        crate::db::models::HOOK_COLUMNS
+    ))
+    .bind(user_id)
+    .bind(bot_id.unwrap_or(""))
+    .fetch_all(pool)
+    .await
+}
+
+/// 某钩子最近一条投递的概要（webhook 钩子同步返回用）。
+pub async fn latest_delivery(
+    pool: &SqlitePool,
+    hook_id: &str,
+) -> Result<Option<(String, Option<i64>, Option<String>, i64)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT status, response_code, error, duration_ms FROM hook_deliveries WHERE hook_id = ? ORDER BY rowid DESC LIMIT 1",
+    )
+    .bind(hook_id)
+    .fetch_optional(pool)
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

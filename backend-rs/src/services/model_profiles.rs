@@ -39,13 +39,13 @@ pub struct Input {
 }
 
 #[derive(Clone, Debug)]
-struct Normalized {
-    provider: String,
-    model: String,
-    reasoning_effort: Option<String>,
-    context_window: Option<i64>,
-    max_output_tokens: Option<i64>,
-    supports_images: bool,
+pub(crate) struct Normalized {
+    pub(crate) provider: String,
+    pub(crate) model: String,
+    pub(crate) reasoning_effort: Option<String>,
+    pub(crate) context_window: Option<i64>,
+    pub(crate) max_output_tokens: Option<i64>,
+    pub(crate) supports_images: bool,
 }
 
 fn normalize(input: Input) -> Result<Normalized, String> {
@@ -106,11 +106,7 @@ fn normalize(input: Input) -> Result<Normalized, String> {
 }
 
 pub async fn list(db: &SqlitePool) -> Result<Vec<Profile>, sqlx::Error> {
-    sqlx::query_as(
-        "SELECT provider, model, reasoning_effort, context_window, max_output_tokens, supports_images, created_at, updated_at FROM model_profiles ORDER BY provider, model",
-    )
-    .fetch_all(db)
-    .await
+    crate::db::model_profiles::list(db).await
 }
 
 pub async fn get(
@@ -118,32 +114,15 @@ pub async fn get(
     provider: &str,
     model: &str,
 ) -> Result<Option<Profile>, sqlx::Error> {
-    sqlx::query_as(
-        "SELECT provider, model, reasoning_effort, context_window, max_output_tokens, supports_images, created_at, updated_at FROM model_profiles WHERE provider = ? AND model = ?",
-    )
-    .bind(provider.trim())
-    .bind(model.trim())
-    .fetch_optional(db)
-    .await
+    crate::db::model_profiles::find(db, provider.trim(), model.trim()).await
 }
 
 pub async fn upsert(db: &SqlitePool, input: Input) -> Result<Profile, String> {
     let input = normalize(input)?;
     let now = now_iso();
-    sqlx::query(
-        "INSERT INTO model_profiles(provider, model, reasoning_effort, context_window, max_output_tokens, supports_images, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(provider, model) DO UPDATE SET reasoning_effort = excluded.reasoning_effort, context_window = excluded.context_window, max_output_tokens = excluded.max_output_tokens, supports_images = excluded.supports_images, updated_at = excluded.updated_at",
-    )
-    .bind(&input.provider)
-    .bind(&input.model)
-    .bind(&input.reasoning_effort)
-    .bind(input.context_window)
-    .bind(input.max_output_tokens)
-    .bind(if input.supports_images { 1 } else { 0 })
-    .bind(&now)
-    .bind(&now)
-    .execute(db)
-    .await
-    .map_err(|error| error.to_string())?;
+    crate::db::model_profiles::upsert(db, &input, &now)
+        .await
+        .map_err(|error| error.to_string())?;
     get(db, &input.provider, &input.model)
         .await
         .map_err(|error| error.to_string())?
@@ -151,12 +130,7 @@ pub async fn upsert(db: &SqlitePool, input: Input) -> Result<Profile, String> {
 }
 
 pub async fn delete(db: &SqlitePool, provider: &str, model: &str) -> Result<bool, sqlx::Error> {
-    let result = sqlx::query("DELETE FROM model_profiles WHERE provider = ? AND model = ?")
-        .bind(provider.trim())
-        .bind(model.trim())
-        .execute(db)
-        .await?;
-    Ok(result.rows_affected() > 0)
+    crate::db::model_profiles::delete(db, provider.trim(), model.trim()).await
 }
 
 /// 模型配置档的对外形状。
