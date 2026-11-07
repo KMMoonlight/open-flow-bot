@@ -180,11 +180,9 @@ impl Scheduler {
         if self.config.snapshot_retention_days > 0 {
             let cutoff = (now - Duration::days(self.config.snapshot_retention_days))
                 .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-            let users: Vec<(String,)> = sqlx::query_as("SELECT id FROM users")
-                .fetch_all(&self.db)
-                .await?;
+            let users = crate::db::users::list_ids(&self.db).await?;
             let executor = ExecutorClient::new(&self.config);
-            for (user_id,) in users {
+            for user_id in users {
                 match executor.snapshot_prune(&user_id, &cutoff).await {
                     Ok(value) => {
                         if value
@@ -287,11 +285,8 @@ impl Scheduler {
         &self,
         heartbeat: &HeartbeatRow,
     ) -> anyhow::Result<Option<serde_json::Value>> {
-        let conversation: Option<(String, String)> =
-            sqlx::query_as("SELECT user_id, bot_id FROM conversations WHERE id = ?")
-                .bind(&heartbeat.conversation_id)
-                .fetch_optional(&self.db)
-                .await?;
+        let conversation =
+            crate::db::conversations::owner(&self.db, &heartbeat.conversation_id).await?;
         let Some((user_id, bot_id)) = conversation else {
             // The conversation was removed outside the normal delete path.
             heartbeats::delete(&self.db, &heartbeat.conversation_id).await?;
@@ -520,12 +515,7 @@ impl Scheduler {
         let running = crate::db::job_runs::running_for_job(&self.db, job_id).await?;
         if let Some((run_id, turn_id, conversation_id)) = running {
             crate::db::turns::cancel(&self.db, &turn_id, &now_iso(), true).await?;
-            sqlx::query(
-                "UPDATE approvals SET status = 'cancelled' WHERE turn_id = ? AND status = 'pending'",
-            )
-            .bind(&turn_id)
-            .execute(&self.db)
-            .await?;
+            crate::db::approvals::cancel_pending_for_turn(&self.db, &turn_id).await?;
             crate::db::job_runs::mark_cancelled(&self.db, &run_id).await?;
             let event = record_event(
                 &self.db,
@@ -538,13 +528,7 @@ impl Scheduler {
             .await?;
             self.runtime.bus.publish_event(event);
         }
-        sqlx::query(
-            "UPDATE jobs SET enabled = 0, retry_count = 0, last_status = 'cancelled', next_run_at = NULL, updated_at = ? WHERE id = ?",
-        )
-        .bind(now_iso())
-        .bind(job_id)
-        .execute(&self.db)
-        .await?;
+        crate::db::jobs::mark_cancelled(&self.db, job_id, &now_iso()).await?;
         let fresh = jobs::get_job(&self.db, job_id).await?;
         Ok(fresh.as_ref().map(jobs::JobResponse::from))
     }
@@ -598,14 +582,7 @@ impl Scheduler {
         {
             return Ok(None);
         }
-        sqlx::query(
-            "UPDATE jobs SET last_status = 'running', last_run_at = ?, updated_at = ? WHERE id = ?",
-        )
-        .bind(&started)
-        .bind(&started)
-        .bind(&job.id)
-        .execute(&self.db)
-        .await?;
+        crate::db::jobs::mark_running(&self.db, &job.id, &started).await?;
 
         let result = self.execute_job(&job, &run_id, &started, payload).await;
         let final_status = match result {
@@ -639,19 +616,9 @@ impl Scheduler {
                 .min(86_400);
             let next = (Utc::now() + chrono::Duration::seconds(delay))
                 .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-            sqlx::query(
-                "UPDATE jobs SET retry_count = retry_count + 1, last_status = 'retrying', next_run_at = ?, updated_at = ? WHERE id = ?",
-            )
-            .bind(&next)
-            .bind(now_iso())
-            .bind(&job.id)
-            .execute(&self.db)
-            .await?;
+            crate::db::jobs::schedule_retry(&self.db, &job.id, &next, &now_iso()).await?;
         } else {
-            sqlx::query("UPDATE jobs SET retry_count = 0 WHERE id = ?")
-                .bind(&job.id)
-                .execute(&self.db)
-                .await?;
+            crate::db::jobs::reset_retries(&self.db, &job.id).await?;
             self.advance(&job, &final_status, advance_from).await?;
         }
 
@@ -834,28 +801,24 @@ impl Scheduler {
 
     async fn conversation_for(&self, job: &JobRow) -> anyhow::Result<String> {
         if let Some(conversation_id) = &job.conversation_id {
-            let exists: Option<(String,)> =
-                sqlx::query_as("SELECT id FROM conversations WHERE id = ?")
-                    .bind(conversation_id)
-                    .fetch_optional(&self.db)
-                    .await?;
-            if exists.is_some() {
+            if crate::db::conversations::find(&self.db, conversation_id, &job.user_id)
+                .await?
+                .is_some()
+            {
                 return Ok(conversation_id.clone());
             }
         }
         let conversation_id = uuid::Uuid::new_v4().simple().to_string();
         let created = now_iso();
         let title = format!("{} · {}", job.name, Utc::now().format("%Y-%m-%d %H:%M"));
-        sqlx::query(
-            "INSERT INTO conversations(id, user_id, bot_id, title, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?)",
+        crate::db::conversations::create(
+            &self.db,
+            &conversation_id,
+            &job.user_id,
+            &job.bot_id,
+            &title.chars().take(200).collect::<String>(),
+            &created,
         )
-        .bind(&conversation_id)
-        .bind(&job.user_id)
-        .bind(&job.bot_id)
-        .bind(title.chars().take(200).collect::<String>())
-        .bind(&created)
-        .bind(&created)
-        .execute(&self.db)
         .await?;
         Ok(conversation_id)
     }
@@ -873,15 +836,16 @@ impl Scheduler {
             jobs::next_for_job(job, base).ok().flatten()
         };
         let enabled = job.enabled != 0 && next.is_some();
-        sqlx::query(
-            "UPDATE jobs SET last_status = ?, next_run_at = ?, enabled = ?, updated_at = ? WHERE id = ?",
+        let next_run_at =
+            next.map(|value| value.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+        crate::db::jobs::advance(
+            &self.db,
+            &job.id,
+            status,
+            next_run_at.as_deref(),
+            enabled,
+            &now_iso(),
         )
-        .bind(status)
-        .bind(next.map(|value| value.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)))
-        .bind(if enabled { 1 } else { 0 })
-        .bind(now_iso())
-        .bind(&job.id)
-        .execute(&self.db)
         .await?;
         Ok(())
     }

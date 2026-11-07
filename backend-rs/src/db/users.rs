@@ -227,6 +227,14 @@ pub async fn set_role(db: &SqlitePool, id: &str, role: &str) -> Result<bool, sql
     Ok(result.rows_affected() == 1)
 }
 
+/// 全部用户 id（快照清理要按用户逐个调 executor）。
+pub async fn list_ids(pool: &SqlitePool) -> Result<Vec<String>, sqlx::Error> {
+    let rows: Vec<(String,)> = sqlx::query_as("SELECT id FROM users")
+        .fetch_all(pool)
+        .await?;
+    Ok(rows.into_iter().map(|(id,)| id).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

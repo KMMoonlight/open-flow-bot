@@ -187,3 +187,84 @@ pub async fn runs(
         })
         .collect())
 }
+/// 标记任务开始运行。
+pub async fn mark_running(
+    pool: &SqlitePool,
+    id: &str,
+    started_at: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE jobs SET last_status = 'running', last_run_at = ?, updated_at = ? WHERE id = ?",
+    )
+    .bind(started_at)
+    .bind(started_at)
+    .bind(id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// 记下本轮状态并推进下次运行时间（`advance` 用）。
+pub async fn advance(
+    pool: &SqlitePool,
+    id: &str,
+    status: &str,
+    next_run_at: Option<&str>,
+    enabled: bool,
+    updated_at: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE jobs SET last_status = ?, next_run_at = ?, enabled = ?, updated_at = ? WHERE id = ?",
+    )
+    .bind(status)
+    .bind(next_run_at)
+    .bind(if enabled { 1 } else { 0 })
+    .bind(updated_at)
+    .bind(id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// 进入重试等待：计数 +1、状态 retrying、下次时间推后。
+pub async fn schedule_retry(
+    pool: &SqlitePool,
+    id: &str,
+    next_run_at: &str,
+    updated_at: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE jobs SET retry_count = retry_count + 1, last_status = 'retrying', next_run_at = ?, updated_at = ? WHERE id = ?",
+    )
+    .bind(next_run_at)
+    .bind(updated_at)
+    .bind(id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// 取消后清空重试计数并禁用。
+pub async fn mark_cancelled(
+    pool: &SqlitePool,
+    id: &str,
+    updated_at: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE jobs SET enabled = 0, retry_count = 0, last_status = 'cancelled', next_run_at = NULL, updated_at = ? WHERE id = ?",
+    )
+    .bind(updated_at)
+    .bind(id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// 成功后清零重试计数。
+pub async fn reset_retries(pool: &SqlitePool, id: &str) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE jobs SET retry_count = 0 WHERE id = ?")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
