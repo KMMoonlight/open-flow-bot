@@ -77,3 +77,113 @@ pub async fn set_next_run(
     }
     Ok(())
 }
+/// 某个用户的任务（新→旧）。
+pub async fn list_for_user(
+    pool: &SqlitePool,
+    user_id: &str,
+) -> Result<Vec<crate::services::jobs::JobRow>, sqlx::Error> {
+    sqlx::query_as(&format!(
+        "SELECT {} FROM jobs WHERE user_id = ? ORDER BY created_at DESC",
+        crate::db::models::JOB_COLUMNS
+    ))
+    .bind(user_id)
+    .fetch_all(pool)
+    .await
+}
+
+pub async fn delete(pool: &SqlitePool, id: &str) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query("DELETE FROM jobs WHERE id = ?")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(result.rows_affected() == 1)
+}
+
+/// 新建任务时要写进去的字段。
+pub struct JobInsert<'a> {
+    pub id: &'a str,
+    pub user_id: &'a str,
+    pub bot_id: &'a str,
+    pub name: &'a str,
+    pub schedule: &'a str,
+    pub kind: &'a str,
+    pub timezone: &'a str,
+    pub prompt: &'a str,
+    pub command: Option<&'a str>,
+    pub conversation_id: Option<&'a str>,
+    /// 已序列化的 `skills_json`。
+    pub skills_json: &'a str,
+    pub enabled: bool,
+    pub max_retries: i64,
+    pub retry_backoff_seconds: i64,
+    pub catch_up_max: i64,
+    pub next_run_at: Option<&'a str>,
+    pub now: &'a str,
+}
+
+pub async fn insert(pool: &SqlitePool, job: JobInsert<'_>) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO jobs(id, user_id, bot_id, name, schedule, kind, timezone, prompt, command, conversation_id, skills_json, enabled, max_retries, retry_backoff_seconds, catch_up_max, next_run_at, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(job.id)
+    .bind(job.user_id)
+    .bind(job.bot_id)
+    .bind(job.name)
+    .bind(job.schedule)
+    .bind(job.kind)
+    .bind(job.timezone)
+    .bind(job.prompt)
+    .bind(job.command)
+    .bind(job.conversation_id)
+    .bind(job.skills_json)
+    .bind(if job.enabled { 1 } else { 0 })
+    .bind(job.max_retries)
+    .bind(job.retry_backoff_seconds)
+    .bind(job.catch_up_max)
+    .bind(job.next_run_at)
+    .bind(job.now)
+    .bind(job.now)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+/// 一次任务的运行历史。
+pub async fn runs(
+    pool: &SqlitePool,
+    job_id: &str,
+    limit: i64,
+) -> Result<Vec<crate::services::jobs::JobRunResponse>, sqlx::Error> {
+    #[derive(sqlx::FromRow)]
+    struct RunRow {
+        id: String,
+        job_id: String,
+        status: String,
+        turn_id: Option<String>,
+        trigger: String,
+        started_at: String,
+        finished_at: Option<String>,
+        output: Option<String>,
+        error: Option<String>,
+    }
+    let rows: Vec<RunRow> = sqlx::query_as(
+        "SELECT id, job_id, status, turn_id, trigger, started_at, finished_at, output, error FROM job_runs WHERE job_id = ? ORDER BY started_at DESC LIMIT ?",
+    )
+    .bind(job_id)
+    .bind(limit.clamp(1, 100))
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| crate::services::jobs::JobRunResponse {
+            id: row.id,
+            job_id: row.job_id,
+            status: row.status,
+            turn_id: row.turn_id,
+            trigger: row.trigger,
+            started_at: row.started_at,
+            finished_at: row.finished_at,
+            output: row.output,
+            error: row.error,
+        })
+        .collect())
+}

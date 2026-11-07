@@ -145,28 +145,30 @@ pub async fn create_job(
     }
     let id = uuid::Uuid::new_v4().simple().to_string();
     let created = now_iso();
-    sqlx::query(
-        "INSERT INTO jobs(id, user_id, bot_id, name, schedule, kind, timezone, prompt, command, conversation_id, skills_json, enabled, max_retries, retry_backoff_seconds, catch_up_max, next_run_at, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    crate::db::jobs::insert(
+        db,
+        crate::db::jobs::JobInsert {
+            id: &id,
+            user_id,
+            bot_id,
+            name,
+            schedule: schedule.trim(),
+            kind: parsed.kind.as_str(),
+            timezone: timezone.trim(),
+            prompt,
+            command,
+            conversation_id,
+            skills_json: &serde_json::to_string(skills).unwrap_or_else(|_| "[]".into()),
+            enabled,
+            max_retries: max_retries.clamp(0, 10),
+            retry_backoff_seconds: retry_backoff_seconds.clamp(1, 86_400),
+            catch_up_max: catch_up_max.clamp(0, 20),
+            next_run_at: next
+                .map(|value| value.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
+                .as_deref(),
+            now: &created,
+        },
     )
-    .bind(&id)
-    .bind(user_id)
-    .bind(bot_id)
-    .bind(name)
-    .bind(schedule.trim())
-    .bind(parsed.kind.as_str())
-    .bind(timezone.trim())
-    .bind(prompt)
-    .bind(command)
-    .bind(conversation_id)
-    .bind(serde_json::to_string(skills).unwrap_or_else(|_| "[]".into()))
-    .bind(if enabled { 1 } else { 0 })
-    .bind(max_retries.clamp(0, 10))
-    .bind(retry_backoff_seconds.clamp(1, 86_400))
-    .bind(catch_up_max.clamp(0, 20))
-    .bind(next.map(|value| value.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)))
-    .bind(&created)
-    .bind(&created)
-    .execute(db)
     .await?;
     get_job(db, &id)
         .await?
@@ -174,31 +176,15 @@ pub async fn create_job(
 }
 
 pub async fn get_job(db: &SqlitePool, id: &str) -> Result<Option<JobRow>, JobError> {
-    Ok(sqlx::query_as(&format!(
-        "SELECT {} FROM jobs WHERE id = ?",
-        crate::db::models::JOB_COLUMNS
-    ))
-    .bind(id)
-    .fetch_optional(db)
-    .await?)
+    Ok(crate::db::jobs::find(db, id).await?)
 }
 
 pub async fn list_jobs(db: &SqlitePool, user_id: &str) -> Result<Vec<JobRow>, JobError> {
-    Ok(sqlx::query_as(&format!(
-        "SELECT {} FROM jobs WHERE user_id = ? ORDER BY created_at DESC",
-        crate::db::models::JOB_COLUMNS
-    ))
-    .bind(user_id)
-    .fetch_all(db)
-    .await?)
+    Ok(crate::db::jobs::list_for_user(db, user_id).await?)
 }
 
 pub async fn delete_job(db: &SqlitePool, id: &str) -> Result<bool, JobError> {
-    let result = sqlx::query("DELETE FROM jobs WHERE id = ?")
-        .bind(id)
-        .execute(db)
-        .await?;
-    Ok(result.rows_affected() == 1)
+    Ok(crate::db::jobs::delete(db, id).await?)
 }
 
 pub struct JobChanges {
@@ -339,39 +325,7 @@ pub async fn list_runs(
     job_id: &str,
     limit: i64,
 ) -> Result<Vec<JobRunResponse>, JobError> {
-    #[derive(FromRow)]
-    struct RunRow {
-        id: String,
-        job_id: String,
-        status: String,
-        turn_id: Option<String>,
-        trigger: String,
-        started_at: String,
-        finished_at: Option<String>,
-        output: Option<String>,
-        error: Option<String>,
-    }
-    let rows: Vec<RunRow> = sqlx::query_as(
-        "SELECT id, job_id, status, turn_id, trigger, started_at, finished_at, output, error FROM job_runs WHERE job_id = ? ORDER BY started_at DESC LIMIT ?",
-    )
-    .bind(job_id)
-    .bind(limit.clamp(1, 100))
-    .fetch_all(db)
-    .await?;
-    Ok(rows
-        .into_iter()
-        .map(|row| JobRunResponse {
-            id: row.id,
-            job_id: row.job_id,
-            status: row.status,
-            turn_id: row.turn_id,
-            trigger: row.trigger,
-            started_at: row.started_at,
-            finished_at: row.finished_at,
-            output: row.output,
-            error: row.error,
-        })
-        .collect())
+    Ok(crate::db::jobs::runs(db, job_id, limit).await?)
 }
 
 pub fn next_for_job(row: &JobRow, after: DateTime<Utc>) -> Result<Option<DateTime<Utc>>, JobError> {
