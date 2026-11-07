@@ -586,24 +586,17 @@ async fn ensure_name_available(
     name: &str,
     allow_existing: bool,
 ) -> Result<(), String> {
-    if !allow_existing {
-        let exists: Option<String> =
-            sqlx::query_scalar("SELECT name FROM provider_connections WHERE name = ?")
-                .bind(name)
-                .fetch_optional(db)
-                .await
-                .map_err(|error| error.to_string())?;
-        if exists.is_some() {
-            return Err(format!("provider '{name}' already exists"));
-        }
-    }
-    let oauth: Option<String> =
-        sqlx::query_scalar("SELECT provider FROM provider_oauth WHERE provider = ?")
-            .bind(name)
-            .fetch_optional(db)
+    if !allow_existing
+        && crate::db::provider_connections::connection_exists(db, name)
             .await
-            .map_err(|error| error.to_string())?;
-    if oauth.is_some() {
+            .map_err(|error| error.to_string())?
+    {
+        return Err(format!("provider '{name}' already exists"));
+    }
+    if crate::db::provider_connections::oauth_taken(db, name)
+        .await
+        .map_err(|error| error.to_string())?
+    {
         return Err(format!(
             "provider '{name}' is already used by an OAuth profile"
         ));
@@ -646,18 +639,18 @@ pub async fn create(
         .ok_or_else(|| "API key is required".to_string())?;
     secrets.put(SECRET_SCOPE, &normalized.name, api_key).await?;
     let now = now_iso();
-    let inserted = sqlx::query(
-        "INSERT INTO provider_connections(name, kind, base_url, model, api_version, enabled, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
+    let inserted = crate::db::provider_connections::insert(
+        db,
+        crate::db::provider_connections::ConnectionWrite {
+            name: &normalized.name,
+            kind: &normalized.kind,
+            base_url: &normalized.base_url,
+            model: &normalized.model,
+            api_version: &normalized.api_version,
+            enabled: if normalized.enabled { 1 } else { 0 },
+            now: &now,
+        },
     )
-    .bind(&normalized.name)
-    .bind(&normalized.kind)
-    .bind(&normalized.base_url)
-    .bind(&normalized.model)
-    .bind(&normalized.api_version)
-    .bind(if normalized.enabled { 1 } else { 0 })
-    .bind(&now)
-    .bind(&now)
-    .execute(db)
     .await;
     if let Err(error) = inserted {
         let _ = secrets.delete(SECRET_SCOPE, &normalized.name).await;
@@ -705,17 +698,18 @@ pub async fn update(
     if let Some(api_key) = normalized.api_key.as_deref() {
         secrets.put(SECRET_SCOPE, &normalized.name, api_key).await?;
     }
-    sqlx::query(
-        "UPDATE provider_connections SET kind = ?, base_url = ?, model = ?, api_version = ?, enabled = ?, updated_at = ? WHERE name = ?",
+    crate::db::provider_connections::update(
+        db,
+        crate::db::provider_connections::ConnectionWrite {
+            name: &normalized.name,
+            kind: &normalized.kind,
+            base_url: &normalized.base_url,
+            model: &normalized.model,
+            api_version: &normalized.api_version,
+            enabled: if normalized.enabled { 1 } else { 0 },
+            now: &now_iso(),
+        },
     )
-    .bind(&normalized.kind)
-    .bind(&normalized.base_url)
-    .bind(&normalized.model)
-    .bind(&normalized.api_version)
-    .bind(if normalized.enabled { 1 } else { 0 })
-    .bind(now_iso())
-    .bind(&normalized.name)
-    .execute(db)
     .await
     .map_err(|error| error.to_string())?;
     get(db, &normalized.name)
@@ -731,9 +725,7 @@ pub async fn delete(
     let existing = get(db, name)
         .await?
         .ok_or_else(|| format!("provider '{name}' was not found"))?;
-    sqlx::query("DELETE FROM provider_connections WHERE name = ?")
-        .bind(name)
-        .execute(db)
+    crate::db::provider_connections::delete(db, name)
         .await
         .map_err(|error| error.to_string())?;
     let _ = secrets.delete(SECRET_SCOPE, name).await;

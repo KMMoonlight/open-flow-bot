@@ -36,6 +36,7 @@ pub mod metrics;
 pub mod models;
 pub mod notifications;
 pub mod pairing;
+pub mod provider_connections;
 pub mod search;
 pub mod secrets;
 pub mod settings;
