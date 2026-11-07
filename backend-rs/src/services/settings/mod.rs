@@ -8,10 +8,7 @@ use serde_json::Value;
 use sqlx::SqlitePool;
 
 pub async fn raw_settings(db: &SqlitePool) -> Result<HashMap<String, String>, sqlx::Error> {
-    let rows: Vec<(String, String)> = sqlx::query_as("SELECT key, value FROM settings")
-        .fetch_all(db)
-        .await?;
-    Ok(rows.into_iter().collect())
+    crate::db::settings::all_global(db).await
 }
 
 pub async fn raw_user_settings(
@@ -19,12 +16,7 @@ pub async fn raw_user_settings(
     user_id: &str,
 ) -> Result<HashMap<String, String>, sqlx::Error> {
     let mut merged = raw_settings(db).await?;
-    let rows: Vec<(String, String)> =
-        sqlx::query_as("SELECT key, value FROM user_settings WHERE user_id = ?")
-            .bind(user_id)
-            .fetch_all(db)
-            .await?;
-    merged.extend(rows);
+    merged.extend(crate::db::settings::all_for_user(db, user_id).await?);
     Ok(merged)
 }
 
@@ -34,14 +26,7 @@ pub async fn set_user_settings(
     values: &[(String, String)],
 ) -> Result<(), sqlx::Error> {
     for (key, value) in values {
-        sqlx::query(
-            "INSERT INTO user_settings(user_id, key, value) VALUES(?, ?, ?) ON CONFLICT(user_id, key) DO UPDATE SET value = excluded.value",
-        )
-        .bind(user_id)
-        .bind(key)
-        .bind(value)
-        .execute(db)
-        .await?;
+        crate::db::settings::set(db, user_id, key, value).await?;
     }
     Ok(())
 }
@@ -63,19 +48,11 @@ pub fn deny_commands(raw: &HashMap<String, String>) -> Vec<String> {
 /// applies. Pausing stops new scheduled and webhook-triggered runs, while
 /// in-flight turns are left alone and manual runs remain available.
 pub async fn scheduler_paused(db: &SqlitePool, user_id: &str) -> Result<bool, sqlx::Error> {
-    let global: Option<String> =
-        sqlx::query_scalar("SELECT value FROM settings WHERE key = 'scheduler_paused'")
-            .fetch_optional(db)
-            .await?;
+    let global = crate::db::settings::global_value(db, "scheduler_paused").await?;
     if global.as_deref().is_some_and(setting_truthy) {
         return Ok(true);
     }
-    let user: Option<String> = sqlx::query_scalar(
-        "SELECT value FROM user_settings WHERE user_id = ? AND key = 'scheduler_paused'",
-    )
-    .bind(user_id)
-    .fetch_optional(db)
-    .await?;
+    let user = crate::db::settings::value(db, user_id, "scheduler_paused").await?;
     Ok(user.as_deref().is_some_and(setting_truthy))
 }
 

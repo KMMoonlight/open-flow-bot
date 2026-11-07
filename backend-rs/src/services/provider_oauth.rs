@@ -194,24 +194,15 @@ pub fn refresh_secret_name(provider: &str) -> String {
 }
 
 pub async fn list_profiles(db: &SqlitePool) -> Result<Vec<OAuthProfile>, String> {
-    sqlx::query_as(&format!(
-        "SELECT {} FROM provider_oauth ORDER BY provider ASC",
-        crate::db::models::PROVIDER_OAUTH_COLUMNS
-    ))
-    .fetch_all(db)
-    .await
-    .map_err(|error| error.to_string())
+    crate::db::provider_oauth::list(db)
+        .await
+        .map_err(|error| error.to_string())
 }
 
 pub async fn get_profile(db: &SqlitePool, provider: &str) -> Result<Option<OAuthProfile>, String> {
-    sqlx::query_as(&format!(
-        "SELECT {} FROM provider_oauth WHERE provider = ?",
-        crate::db::models::PROVIDER_OAUTH_COLUMNS
-    ))
-    .bind(provider)
-    .fetch_optional(db)
-    .await
-    .map_err(|error| error.to_string())
+    crate::db::provider_oauth::find(db, provider)
+        .await
+        .map_err(|error| error.to_string())
 }
 
 fn valid_provider_name(value: &str) -> bool {
@@ -418,9 +409,7 @@ pub async fn delete_profile(
     secrets: &SecretStore,
     provider: &str,
 ) -> Result<bool, String> {
-    let removed = sqlx::query("DELETE FROM provider_oauth WHERE provider = ?")
-        .bind(provider)
-        .execute(db)
+    let removed = crate::db::provider_oauth::delete(db, provider)
         .await
         .map_err(|error| error.to_string())?;
     secrets
@@ -429,7 +418,7 @@ pub async fn delete_profile(
     secrets
         .delete(SERVER_SCOPE, &refresh_secret_name(provider))
         .await?;
-    Ok(removed.rows_affected() > 0)
+    Ok(removed > 0)
 }
 
 fn token_is_fresh(expires_at: Option<&str>) -> bool {
@@ -569,14 +558,13 @@ async fn persist_refreshed_token(
         secrets.put(SERVER_SCOPE, &refresh_name, &refresh).await?;
     }
     let expires_at = expiry_from_response(token);
-    sqlx::query(
-        "UPDATE provider_oauth SET refresh_secret = ?, expires_at = ?, updated_at = ? WHERE provider = ?",
+    crate::db::provider_oauth::set_refresh_state(
+        db,
+        &profile.provider,
+        Some(&refresh_name),
+        expires_at.as_deref(),
+        &now_iso(),
     )
-    .bind(&refresh_name)
-    .bind(expires_at.as_deref())
-    .bind(now_iso())
-    .bind(&profile.provider)
-    .execute(db)
     .await
     .map_err(|error| error.to_string())?;
     Ok(access)

@@ -58,6 +58,29 @@ pub async fn users_with_truthy(pool: &SqlitePool, key: &str) -> Result<Vec<Strin
     Ok(rows.into_iter().map(|(user_id,)| user_id).collect())
 }
 
+/// 全局键值对（`settings` 表全量）。
+pub async fn all_global(
+    pool: &SqlitePool,
+) -> Result<std::collections::HashMap<String, String>, sqlx::Error> {
+    let rows: Vec<(String, String)> = sqlx::query_as("SELECT key, value FROM settings")
+        .fetch_all(pool)
+        .await?;
+    Ok(rows.into_iter().collect())
+}
+
+/// 某个用户的键值对（`user_settings` 表）。
+pub async fn all_for_user(
+    pool: &SqlitePool,
+    user_id: &str,
+) -> Result<std::collections::HashMap<String, String>, sqlx::Error> {
+    let rows: Vec<(String, String)> =
+        sqlx::query_as("SELECT key, value FROM user_settings WHERE user_id = ?")
+            .bind(user_id)
+            .fetch_all(pool)
+            .await?;
+    Ok(rows.into_iter().collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
