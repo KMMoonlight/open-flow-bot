@@ -193,25 +193,18 @@ impl ToolRegistry {
             return Err("file is larger than 50MB".into());
         }
         let digest = format!("{:x}", Sha256::digest(&data));
-        let existing: Option<(String,)> =
-            sqlx::query_as("SELECT id FROM files WHERE user_id = ? AND sha256 = ? LIMIT 1")
-                .bind(&context.user_id)
-                .bind(&digest)
-                .fetch_optional(&self.context.db)
+        let existing =
+            crate::db::files::find_id_by_digest(&self.context.db, &context.user_id, &digest)
                 .await
                 .map_err(|error| error.to_string())?;
-        let file_id = if let Some((id,)) = existing {
+        let file_id = if let Some(id) = existing {
             id
         } else {
             let quota = self.context.config.user_storage_quota_bytes;
             if quota > 0 {
-                let used: i64 = sqlx::query_scalar(
-                    "SELECT COALESCE(SUM(size), 0) FROM (SELECT DISTINCT sha256, size FROM files WHERE user_id = ?)",
-                )
-                .bind(&context.user_id)
-                .fetch_one(&self.context.db)
-                .await
-                .map_err(|error| error.to_string())?;
+                let used = crate::db::files::used_bytes(&self.context.db, &context.user_id)
+                    .await
+                    .map_err(|error| error.to_string())?;
                 if used + data.len() as i64 > quota {
                     return Err(format!(
                         "user storage quota exceeded ({used}/{quota} bytes)"
@@ -243,18 +236,17 @@ impl ToolRegistry {
                 let _ = tokio::fs::write(&text_path, document.text).await;
             }
             let id = uuid::Uuid::new_v4().simple().to_string();
-            sqlx::query(
-                "INSERT INTO files(id, user_id, sha256, name, mime, size, path, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
+            crate::db::files::create(
+                &self.context.db,
+                &id,
+                &context.user_id,
+                &digest,
+                &name,
+                &mime,
+                data.len() as i64,
+                &stored.to_string_lossy(),
+                &now_iso(),
             )
-            .bind(&id)
-            .bind(&context.user_id)
-            .bind(&digest)
-            .bind(&name)
-            .bind(&mime)
-            .bind(data.len() as i64)
-            .bind(stored.to_string_lossy().to_string())
-            .bind(now_iso())
-            .execute(&self.context.db)
             .await
             .map_err(|error| error.to_string())?;
             id
@@ -264,14 +256,9 @@ impl ToolRegistry {
                 .await
                 .map_err(|error| error.to_string())?;
         if let Some(seq) = message_seq {
-            sqlx::query(
-                "INSERT OR IGNORE INTO message_attachments(message_seq, file_id) VALUES(?, ?)",
-            )
-            .bind(seq)
-            .bind(&file_id)
-            .execute(&self.context.db)
-            .await
-            .map_err(|error| error.to_string())?;
+            crate::db::files::attach(&self.context.db, seq, &file_id)
+                .await
+                .map_err(|error| error.to_string())?;
         }
         Ok(json!({
             "file_id": file_id,
@@ -301,18 +288,17 @@ impl ToolRegistry {
         }
         let file_id = uuid::Uuid::new_v4().simple().to_string();
         let created = crate::db::now_iso();
-        sqlx::query(
-            "INSERT INTO files(id, user_id, sha256, name, mime, size, path, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
+        crate::db::files::create(
+            &self.context.db,
+            &file_id,
+            &context.user_id,
+            &digest,
+            name,
+            mime,
+            data.len() as i64,
+            &path.to_string_lossy(),
+            &created,
         )
-        .bind(&file_id)
-        .bind(&context.user_id)
-        .bind(&digest)
-        .bind(name)
-        .bind(mime)
-        .bind(data.len() as i64)
-        .bind(path.to_string_lossy().to_string())
-        .bind(&created)
-        .execute(&self.context.db)
         .await
         .map_err(|error| error.to_string())?;
         let url = format!("/v1/files/{file_id}");

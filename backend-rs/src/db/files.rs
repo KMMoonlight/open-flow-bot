@@ -127,6 +127,59 @@ pub async fn delete(pool: &SqlitePool, file_id: &str, user_id: &str) -> Result<b
     Ok(result.rows_affected() == 1)
 }
 
+/// 按摘要找已存在的文件 id（同内容只存一份 blob）。
+pub async fn find_id_by_digest(
+    pool: &SqlitePool,
+    user_id: &str,
+    sha256: &str,
+) -> Result<Option<String>, sqlx::Error> {
+    let row: Option<(String,)> =
+        sqlx::query_as("SELECT id FROM files WHERE user_id = ? AND sha256 = ? LIMIT 1")
+            .bind(user_id)
+            .bind(sha256)
+            .fetch_optional(pool)
+            .await?;
+    Ok(row.map(|(id,)| id))
+}
+
+/// 把文件挂到一条消息上。
+///
+/// 用 `INSERT OR IGNORE`：同一条消息重复挂同一个文件是幂等的，不是错误。
+pub async fn attach(pool: &SqlitePool, message_seq: i64, file_id: &str) -> Result<(), sqlx::Error> {
+    sqlx::query("INSERT OR IGNORE INTO message_attachments(message_seq, file_id) VALUES(?, ?)")
+        .bind(message_seq)
+        .bind(file_id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// 取文件的名字/mime/落盘路径/大小（媒体工具读图用）。
+pub async fn meta_for_user(
+    pool: &SqlitePool,
+    file_id: &str,
+    user_id: &str,
+) -> Result<Option<(String, String, String, i64)>, sqlx::Error> {
+    sqlx::query_as("SELECT name, mime, path, size FROM files WHERE id = ? AND user_id = ?")
+        .bind(file_id)
+        .bind(user_id)
+        .fetch_optional(pool)
+        .await
+}
+
+/// 按摘要找已存在的文件（id / 名字 / 大小），媒体工具复用同内容文件用。
+pub async fn find_by_digest(
+    pool: &SqlitePool,
+    user_id: &str,
+    sha256: &str,
+) -> Result<Option<(String, String, i64)>, sqlx::Error> {
+    sqlx::query_as("SELECT id, name, size FROM files WHERE user_id = ? AND sha256 = ? LIMIT 1")
+        .bind(user_id)
+        .bind(sha256)
+        .fetch_optional(pool)
+        .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

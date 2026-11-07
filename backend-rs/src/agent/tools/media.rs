@@ -27,14 +27,9 @@ impl ToolRegistry {
             return Err("provide either path or file_id, not both".into());
         }
         if let Some(file_id) = file_id {
-            let row: Option<(String, String, String, i64)> = sqlx::query_as(
-                "SELECT name, mime, path, size FROM files WHERE id = ? AND user_id = ?",
-            )
-            .bind(file_id)
-            .bind(&context.user_id)
-            .fetch_optional(&self.context.db)
-            .await
-            .map_err(|error| error.to_string())?;
+            let row = crate::db::files::meta_for_user(&self.context.db, file_id, &context.user_id)
+                .await
+                .map_err(|error| error.to_string())?;
             let Some((name, mime, stored_path, size)) = row else {
                 return Err("file not found".into());
             };
@@ -89,26 +84,18 @@ impl ToolRegistry {
             .unwrap_or("image")
             .to_string();
         let digest = format!("{:x}", Sha256::digest(&data));
-        let existing: Option<(String, String, i64)> = sqlx::query_as(
-            "SELECT id, name, size FROM files WHERE user_id = ? AND sha256 = ? LIMIT 1",
-        )
-        .bind(&context.user_id)
-        .bind(&digest)
-        .fetch_optional(&self.context.db)
-        .await
-        .map_err(|error| error.to_string())?;
+        let existing =
+            crate::db::files::find_by_digest(&self.context.db, &context.user_id, &digest)
+                .await
+                .map_err(|error| error.to_string())?;
         let (file_id, name, size) = if let Some((id, existing_name, size)) = existing {
             (id, existing_name, size)
         } else {
             let quota = self.context.config.user_storage_quota_bytes;
             if quota > 0 {
-                let used: i64 = sqlx::query_scalar(
-                    "SELECT COALESCE(SUM(size), 0) FROM (SELECT DISTINCT sha256, size FROM files WHERE user_id = ?)",
-                )
-                .bind(&context.user_id)
-                .fetch_one(&self.context.db)
-                .await
-                .map_err(|error| error.to_string())?;
+                let used = crate::db::files::used_bytes(&self.context.db, &context.user_id)
+                    .await
+                    .map_err(|error| error.to_string())?;
                 if used + data.len() as i64 > quota {
                     return Err(format!(
                         "user storage quota exceeded ({used}/{quota} bytes)"
@@ -170,14 +157,9 @@ impl ToolRegistry {
             return Err("provide exactly one of path, file_id or image_url".into());
         }
         if let Some(file_id) = file_id {
-            let row: Option<(String, String, String, i64)> = sqlx::query_as(
-                "SELECT name, mime, path, size FROM files WHERE id = ? AND user_id = ?",
-            )
-            .bind(file_id)
-            .bind(&context.user_id)
-            .fetch_optional(&self.context.db)
-            .await
-            .map_err(|error| error.to_string())?;
+            let row = crate::db::files::meta_for_user(&self.context.db, file_id, &context.user_id)
+                .await
+                .map_err(|error| error.to_string())?;
             let Some((name, mime, stored_path, size)) = row else {
                 return Err("file not found".into());
             };

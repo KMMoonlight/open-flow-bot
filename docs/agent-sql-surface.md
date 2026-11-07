@@ -34,6 +34,6 @@
 |---|---|
 | `goals` | ✅ 收编（6 处 → 0），新增 `count_open` / `list_for_conversation` / `objective_and_status` / `update_for_conversation` / `delete_for_conversation`，并复用既有 `create` |
 | `todos` | ✅ 收编（7 处 → 0），新建 `db/todos.rs`：`count_open` / `create` / `list_for_conversation` / `content_and_status` / `update` / `delete` / `clear` |
-| `files` / `message_attachments` | 待办 |
+| `files` / `message_attachments` | ✅ 收编（9 处 → 0）：`db/files.rs` 补 `find_id_by_digest` / `attach` / `meta_for_user` / `find_by_digest`，其余复用既有 `create` / `used_bytes` |
 | `mcp_servers` | 待办 |
 | `message_embeddings` | 待办 |
