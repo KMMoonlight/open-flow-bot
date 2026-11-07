@@ -37,33 +37,6 @@ pub async fn find_for_user(
     .await
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::config::Config;
-    use crate::db;
-
-    #[tokio::test]
-    async fn reads_are_scoped_to_the_owner() {
-        let dir = tempfile::TempDir::new().unwrap();
-        let config = Config::build(dir.path().to_path_buf()).unwrap();
-        let pool = db::connect(&config).await.unwrap();
-        sqlx::query(
-            "INSERT INTO subagent_runs(id, parent_conversation_id, child_conversation_id, goal, status, created_at, user_id, bot_id) \
-             VALUES('r-1', 'pc', 'cc', 'do it', 'completed', '2024-01-01T00:00:00Z', 'u-1', 'b-1')",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-
-        assert_eq!(list_for_user(&pool, "u-1", 100).await.unwrap().len(), 1);
-        // run id 出现在 URL 里，只按 id 查就是跨用户读。
-        assert!(list_for_user(&pool, "u-2", 100).await.unwrap().is_empty());
-        assert!(find_for_user(&pool, "r-1", "u-1").await.unwrap().is_some());
-        assert!(find_for_user(&pool, "r-1", "u-2").await.unwrap().is_none());
-    }
-}
-
 /// 取消一次子代理运行：连带取消它的 turn 与该 turn 上的待审批项。
 pub async fn cancel_child(db: &SqlitePool, turn_id: &str, run_id: &str) -> Result<(), sqlx::Error> {
     let now = crate::db::now_iso();
@@ -146,4 +119,31 @@ pub async fn cancel_view(
             error,
         },
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Config;
+    use crate::db;
+
+    #[tokio::test]
+    async fn reads_are_scoped_to_the_owner() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let config = Config::build(dir.path().to_path_buf()).unwrap();
+        let pool = db::connect(&config).await.unwrap();
+        sqlx::query(
+            "INSERT INTO subagent_runs(id, parent_conversation_id, child_conversation_id, goal, status, created_at, user_id, bot_id) \
+             VALUES('r-1', 'pc', 'cc', 'do it', 'completed', '2024-01-01T00:00:00Z', 'u-1', 'b-1')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        assert_eq!(list_for_user(&pool, "u-1", 100).await.unwrap().len(), 1);
+        // run id 出现在 URL 里，只按 id 查就是跨用户读。
+        assert!(list_for_user(&pool, "u-2", 100).await.unwrap().is_empty());
+        assert!(find_for_user(&pool, "r-1", "u-1").await.unwrap().is_some());
+        assert!(find_for_user(&pool, "r-1", "u-2").await.unwrap().is_none());
+    }
 }

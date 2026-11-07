@@ -210,30 +210,19 @@ impl Scheduler {
 
     pub async fn tick(&self) -> anyhow::Result<Vec<serde_json::Value>> {
         self.runtime.expire_approvals().await?;
-        let global_paused: Option<String> =
-            sqlx::query_scalar("SELECT value FROM settings WHERE key = 'scheduler_paused'")
-                .fetch_optional(&self.db)
-                .await?;
+        let global_paused = crate::db::settings::global_value(&self.db, "scheduler_paused").await?;
         let global_paused = global_paused
             .as_deref()
             .is_some_and(crate::services::settings::setting_truthy);
         let paused_users: HashSet<String> = if global_paused {
             HashSet::new()
         } else {
-            sqlx::query_scalar(
-                "SELECT user_id FROM user_settings WHERE key = 'scheduler_paused' AND lower(trim(value)) IN ('1','true','yes','on')",
-            )
-            .fetch_all(&self.db)
-            .await?
-            .into_iter()
-            .collect()
+            crate::db::settings::users_with_truthy(&self.db, "scheduler_paused")
+                .await?
+                .into_iter()
+                .collect()
         };
-        let due: Vec<JobRow> = sqlx::query_as(
-            &format!("SELECT {} FROM jobs WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ? ORDER BY next_run_at ASC", crate::db::models::JOB_COLUMNS),
-        )
-        .bind(now_iso())
-        .fetch_all(&self.db)
-        .await?;
+        let due: Vec<JobRow> = crate::db::jobs::due(&self.db, &now_iso()).await?;
         // A paused scheduler leaves due jobs untouched; they run (or catch up)
         // after resume. In-flight runs are never interrupted.
         let due: Vec<JobRow> = if global_paused {
@@ -514,22 +503,9 @@ impl Scheduler {
             .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
             .is_some_and(|value| value.with_timezone(&Utc) <= Utc::now());
         if behind {
-            let next = next_run(&parsed, &job.timezone, Utc::now())?;
-            sqlx::query(
-                "UPDATE jobs SET next_run_at = ?, enabled = ?, updated_at = ? WHERE id = ?",
-            )
-            .bind(next.map(|value| value.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)))
-            .bind(if next.is_some() { 1 } else { 0 })
-            .bind(now_iso())
-            .bind(&job.id)
-            .execute(&self.db)
-            .await?;
-            if next.is_none() {
-                sqlx::query("UPDATE jobs SET last_status = 'completed' WHERE id = ?")
-                    .bind(&job.id)
-                    .execute(&self.db)
-                    .await?;
-            }
+            let next = next_run(&parsed, &job.timezone, Utc::now())?
+                .map(|value| value.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+            crate::db::jobs::set_next_run(&self.db, &job.id, next.as_deref(), &now_iso()).await?;
         }
         Ok(runs)
     }
@@ -602,13 +578,7 @@ impl Scheduler {
         advance_from: Option<DateTime<Utc>>,
         payload: Option<&serde_json::Value>,
     ) -> anyhow::Result<Option<serde_json::Value>> {
-        let job: Option<JobRow> = sqlx::query_as(&format!(
-            "SELECT {} FROM jobs WHERE id = ?",
-            crate::db::models::JOB_COLUMNS
-        ))
-        .bind(job_id)
-        .fetch_optional(&self.db)
-        .await?;
+        let job: Option<JobRow> = crate::db::jobs::find(&self.db, job_id).await?;
         let Some(job) = job else { return Ok(None) };
         if trigger == "schedule" && job.enabled == 0 {
             return Ok(None);

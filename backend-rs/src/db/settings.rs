@@ -38,6 +38,26 @@ pub async fn set(
     Ok(())
 }
 
+/// 全局键（`settings` 表，非按用户）。
+pub async fn global_value(pool: &SqlitePool, key: &str) -> Result<Option<String>, sqlx::Error> {
+    let row: Option<(String,)> = sqlx::query_as("SELECT value FROM settings WHERE key = ?")
+        .bind(key)
+        .fetch_optional(pool)
+        .await?;
+    Ok(row.map(|(value,)| value))
+}
+
+/// 某个键为真的所有用户（调度的暂停名单）。
+pub async fn users_with_truthy(pool: &SqlitePool, key: &str) -> Result<Vec<String>, sqlx::Error> {
+    let rows: Vec<(String,)> = sqlx::query_as(
+        "SELECT user_id FROM user_settings WHERE key = ? AND lower(trim(value)) IN ('1','true','yes','on')",
+    )
+    .bind(key)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(|(user_id,)| user_id).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

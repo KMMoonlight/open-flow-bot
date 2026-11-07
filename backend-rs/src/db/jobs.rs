@@ -28,3 +28,52 @@ pub async fn count_enabled(pool: &SqlitePool, user_id: &str) -> Result<i64, sqlx
         .fetch_one(pool)
         .await
 }
+/// 已到期、需要执行的任务。
+pub async fn due(
+    pool: &SqlitePool,
+    now: &str,
+) -> Result<Vec<crate::services::jobs::JobRow>, sqlx::Error> {
+    sqlx::query_as(&format!(
+        "SELECT {} FROM jobs WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ? ORDER BY next_run_at ASC",
+        crate::db::models::JOB_COLUMNS
+    ))
+    .bind(now)
+    .fetch_all(pool)
+    .await
+}
+/// 读一个任务。
+pub async fn find(
+    pool: &SqlitePool,
+    id: &str,
+) -> Result<Option<crate::services::jobs::JobRow>, sqlx::Error> {
+    sqlx::query_as(&format!(
+        "SELECT {} FROM jobs WHERE id = ?",
+        crate::db::models::JOB_COLUMNS
+    ))
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+}
+
+/// 把下次运行时间推到 `next`（`None` 表示跑完了，顺手禁用并标记 completed）。
+pub async fn set_next_run(
+    pool: &SqlitePool,
+    id: &str,
+    next: Option<&str>,
+    updated_at: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE jobs SET next_run_at = ?, enabled = ?, updated_at = ? WHERE id = ?")
+        .bind(next)
+        .bind(if next.is_some() { 1 } else { 0 })
+        .bind(updated_at)
+        .bind(id)
+        .execute(pool)
+        .await?;
+    if next.is_none() {
+        sqlx::query("UPDATE jobs SET last_status = 'completed' WHERE id = ?")
+            .bind(id)
+            .execute(pool)
+            .await?;
+    }
+    Ok(())
+}
