@@ -30,41 +30,32 @@ impl ToolRegistry {
                 if content.chars().count() > 500 {
                     return Err("todo content is too long (max 500 chars)".into());
                 }
-                let count: i64 = sqlx::query_scalar(
-                    "SELECT COUNT(*) FROM todos WHERE conversation_id = ? AND status != 'completed'",
-                )
-                .bind(conversation_id)
-                .fetch_one(&self.context.db)
-                .await
-                .map_err(|error| error.to_string())?;
+                let count = crate::db::todos::count_open(&self.context.db, conversation_id)
+                    .await
+                    .map_err(|error| error.to_string())?;
                 if count >= 100 {
                     return Err("too many open todos (max 100); complete or remove some".into());
                 }
                 let id = uuid::Uuid::new_v4().simple().to_string();
                 let now = now_iso();
-                sqlx::query(
-                    "INSERT INTO todos(id, conversation_id, user_id, bot_id, content, status, created_at, updated_at) VALUES(?, ?, ?, ?, ?, 'pending', ?, ?)",
+                crate::db::todos::create(
+                    &self.context.db,
+                    &id,
+                    conversation_id,
+                    &context.user_id,
+                    &context.bot_id,
+                    content,
+                    &now,
                 )
-                .bind(&id)
-                .bind(conversation_id)
-                .bind(&context.user_id)
-                .bind(&context.bot_id)
-                .bind(content)
-                .bind(&now)
-                .bind(&now)
-                .execute(&self.context.db)
                 .await
                 .map_err(|error| error.to_string())?;
                 Ok(json!({"todo": {"id": id, "content": content, "status": "pending"}}))
             }
             "list" => {
-                let rows: Vec<(String, String, String, String, String)> = sqlx::query_as(
-                    "SELECT id, content, status, created_at, updated_at FROM todos WHERE conversation_id = ? ORDER BY CASE status WHEN 'in_progress' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END, created_at",
-                )
-                .bind(conversation_id)
-                .fetch_all(&self.context.db)
-                .await
-                .map_err(|error| error.to_string())?;
+                let rows =
+                    crate::db::todos::list_for_conversation(&self.context.db, conversation_id)
+                        .await
+                        .map_err(|error| error.to_string())?;
                 let todos: Vec<Value> = rows
                     .into_iter()
                     .map(|(id, content, status, created_at, updated_at)| {
@@ -104,28 +95,23 @@ impl ToolRegistry {
                         return Err("status must be pending, in_progress or completed".into());
                     }
                 }
-                let existing: Option<(String, String)> = sqlx::query_as(
-                    "SELECT content, status FROM todos WHERE id = ? AND conversation_id = ?",
-                )
-                .bind(id)
-                .bind(conversation_id)
-                .fetch_optional(&self.context.db)
-                .await
-                .map_err(|error| error.to_string())?;
+                let existing =
+                    crate::db::todos::content_and_status(&self.context.db, id, conversation_id)
+                        .await
+                        .map_err(|error| error.to_string())?;
                 let Some((old_content, old_status)) = existing else {
                     return Err("todo not found".into());
                 };
                 let content = content.unwrap_or(&old_content);
                 let status = status.unwrap_or(&old_status);
-                sqlx::query(
-                    "UPDATE todos SET content = ?, status = ?, updated_at = ? WHERE id = ? AND conversation_id = ?",
+                crate::db::todos::update(
+                    &self.context.db,
+                    id,
+                    conversation_id,
+                    content,
+                    status,
+                    &now_iso(),
                 )
-                .bind(content)
-                .bind(status)
-                .bind(now_iso())
-                .bind(id)
-                .bind(conversation_id)
-                .execute(&self.context.db)
                 .await
                 .map_err(|error| error.to_string())?;
                 Ok(json!({"todo": {"id": id, "content": content, "status": status}}))
@@ -137,24 +123,19 @@ impl ToolRegistry {
                     .map(str::trim)
                     .filter(|value| !value.is_empty())
                     .ok_or("id is required")?;
-                let result = sqlx::query("DELETE FROM todos WHERE id = ? AND conversation_id = ?")
-                    .bind(id)
-                    .bind(conversation_id)
-                    .execute(&self.context.db)
+                let removed = crate::db::todos::delete(&self.context.db, id, conversation_id)
                     .await
                     .map_err(|error| error.to_string())?;
-                if result.rows_affected() == 0 {
+                if !removed {
                     return Err("todo not found".into());
                 }
                 Ok(json!({"removed": id}))
             }
             "clear" => {
-                let result = sqlx::query("DELETE FROM todos WHERE conversation_id = ?")
-                    .bind(conversation_id)
-                    .execute(&self.context.db)
+                let removed = crate::db::todos::clear(&self.context.db, conversation_id)
                     .await
                     .map_err(|error| error.to_string())?;
-                Ok(json!({"removed": result.rows_affected()}))
+                Ok(json!({"removed": removed}))
             }
             other => Err(format!("unknown todo action: {other}")),
         }

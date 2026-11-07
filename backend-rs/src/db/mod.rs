@@ -46,6 +46,7 @@ pub mod settings;
 pub mod skills;
 pub mod status;
 pub mod subagents;
+pub mod todos;
 pub mod turns;
 pub mod users;
 pub mod webhooks;
