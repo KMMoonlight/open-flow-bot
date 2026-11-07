@@ -307,3 +307,57 @@ pub static FIELDS: &[FieldSpec] = &[ /* 109 条 */ ];
 
 三处没达标的都写在这里而不是藏着；其中 `pub(crate) ≤6` 与"测试 ≥415"这两条阈值当初
 就是拍脑袋定的，实际做到的数字各有理由。
+
+### PR 3.5 — #3 续篇：SQL 收编（部分完成，边界见下）
+
+第三批当时只做到"`routes/` 里没有 `sqlx::query`"，`services/` 与 `agent/` 还在各自持有
+SQL。这一续篇把主体搬完：
+
+| 位置 | 开工 | 现在 |
+| --- | --- | --- |
+| `routes/` | 0 | **0** |
+| `services/` | 149 | **14** |
+| `agent/` | 54 | **28** |
+| `db/` | ~200 | **386** |
+
+**新增 `db/` 模块 13 个**：`job_runs`、`memories`、`notifications`、`heartbeats`、`pairing`、
+`secrets`、`provider_connections`、`provider_oauth`、`model_profiles`、
+`conversation_summaries`、`todos`、`agent-sql-surface`（文档，见下）。其余收编进既有模块。
+
+#### 保留在原处的 42 处，逐条给理由
+
+| 位置 | 处数 | 为什么留 |
+| --- | --- | --- |
+| 保留期清扫（`scheduler.rs`） | 3 | SQL 片段来自配置数组（表名+天数+语句放一起），搬进 db 会变成"清扫规则表" |
+| OAuth upsert（`provider_oauth.rs`） | 1 | 17 个字段、单点调用，造结构体是形式主义 |
+| 任务大 UPDATE（`jobs.rs`） | 1 | 15 个字段、同上 |
+| 用户级联删除（`users.rs`） | 1 | 多表 DELETE 序列，是"删除用户"这一个事务的两半 |
+| `VACUUM INTO` / `PRAGMA integrity_check`（`backup.rs`） | 2 | 数据库维护操作，不是表 CRUD |
+| 子代理工具列表（`subagents.rs`） | 2 | 由 agent 侧调用 |
+| 其余零散（`services/`） | 4 | 单点调用，搬动收益小于阅读成本 |
+| 回合生命周期（`agent/turn/*`、`runtime.rs`） | 20 | `conversations`/`turns`/`approvals` 的写与状态机绑死，搬开会让"状态怎么变"分散两处 |
+| 路由决策落库（`plan.rs`、`model_route.rs`） | 6 | `user_settings`/`bots` 的写是内部推论，不是模型意图 |
+| 只读路径（`tools/web.rs`、`core.rs`） | 2 | 读不需要收编 |
+
+#### 副产品：字符串键访问被消灭
+
+`row.get("content").and_then(Value::as_str)`、`entry["bytes"].as_u64().unwrap_or(0)` 这类
+写法**字段名拼错只会在运行期静默返回默认值**。改成读结构体字段后变成编译错误。涉及的
+文件：`services/memories.rs`、`services/browser_credentials.rs`、`bin/admin.rs`、
+`agent/tools/manage.rs`、`routes/conversations.rs`、`routes/browser_credentials.rs`。
+
+（具体处数我没有逐条记账，只记了文件——写一个精确总数会变成猜测。）
+
+#### 副产品：5 处重复 SQL 被合并
+
+同一个操作在两层各写一份的情况：`db::files::used_bytes`（两个工具各抄一份配额查询）、
+`conversation_summaries` 的 upsert（compression 里写了两遍）、`db::hooks::count_for_user`
+与 `record_delivery`（services 里又写了一遍）、`services/pairing.rs` 的设备插入与审计插入
+（绕过 `db::devices::create` 和 `audit::record`）。
+
+#### 一条没有达成的预期
+
+**这条债从头到尾没有发现任何 bug。** 收益是结构性的：`routes/` 里 SQL 为 0，
+`services/` 主体在 `db/`，`agent/` 的模型写权限面在
+[`agent-sql-surface.md`](agent-sql-surface.md) 里可一次查清。如果当初预期它顺带修 bug，
+那个预期是错的。
