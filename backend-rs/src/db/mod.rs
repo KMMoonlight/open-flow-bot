@@ -33,6 +33,7 @@ pub mod memories;
 pub mod messages;
 pub mod metrics;
 pub mod models;
+pub mod notifications;
 pub mod search;
 pub mod settings;
 pub mod skills;
