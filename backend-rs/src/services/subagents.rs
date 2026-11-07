@@ -340,13 +340,10 @@ async fn create_run(
     };
     let create_guard = CREATE_LOCK.lock().await;
     let depth: i64 = if let Some(parent_turn_id) = parent_turn_id {
-        let parent: Option<i64> = sqlx::query_scalar(
-            "SELECT depth FROM subagent_runs WHERE child_turn_id = ? ORDER BY created_at DESC LIMIT 1",
-        )
-        .bind(parent_turn_id)
-        .fetch_optional(db)
-        .await?;
-        parent.unwrap_or(0) + 1
+        crate::db::subagents::depth_of_child_turn(db, parent_turn_id)
+            .await?
+            .unwrap_or(0)
+            + 1
     } else {
         0
     };
@@ -357,11 +354,7 @@ async fn create_run(
         )));
     }
     if let Some(parent_turn_id) = parent_turn_id {
-        let count: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM subagent_runs WHERE parent_turn_id = ?")
-                .bind(parent_turn_id)
-                .fetch_one(db)
-                .await?;
+        let count = crate::db::subagents::count_for_parent_turn(db, parent_turn_id).await?;
         if count >= runtime.config.max_subagent_runs_per_turn as i64 {
             return Err(SubagentError::Invalid(
                 "subagent run limit for this turn exceeded".into(),
@@ -389,16 +382,14 @@ async fn create_run(
         .chars()
         .take(80)
         .collect();
-    sqlx::query(
-        "INSERT INTO conversations(id, user_id, bot_id, title, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?)",
+    crate::db::conversations::create(
+        db,
+        &child_id,
+        user_id,
+        bot_id,
+        &format!("Subagent · {title}"),
+        &created,
     )
-    .bind(&child_id)
-    .bind(user_id)
-    .bind(bot_id)
-    .bind(format!("Subagent · {title}"))
-    .bind(&created)
-    .bind(&created)
-    .execute(db)
     .await?;
     let client_msg_id = format!("subagent:{turn_id}");
     crate::db::turns::insert_queued(
@@ -423,21 +414,23 @@ async fn create_run(
     // Register the run before the child starts so clients can cancel a
     // long-running subagent while it is still working or waiting for an
     // approval.
-    sqlx::query(
-        "INSERT INTO subagent_runs(id, user_id, bot_id, parent_conversation_id, child_conversation_id, child_turn_id, parent_turn_id, depth, goal, status, result, output_schema, created_at, finished_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', NULL, ?, ?, NULL)",
+    let schema_json = output_schema.as_ref().map(|schema| schema.to_string());
+    crate::db::subagents::insert_run(
+        db,
+        crate::db::subagents::RunInsert {
+            id: &run_id,
+            user_id,
+            bot_id,
+            parent_conversation_id: parent_conversation_id.unwrap_or(&child_id),
+            child_conversation_id: &child_id,
+            child_turn_id: &turn_id,
+            parent_turn_id,
+            depth,
+            goal,
+            output_schema: schema_json.as_deref(),
+            created_at: &created,
+        },
     )
-    .bind(&run_id)
-    .bind(user_id)
-    .bind(bot_id)
-    .bind(parent_conversation_id.unwrap_or(&child_id))
-    .bind(&child_id)
-    .bind(&turn_id)
-    .bind(parent_turn_id)
-    .bind(depth)
-    .bind(goal)
-    .bind(output_schema.as_ref().map(|schema| schema.to_string()))
-    .bind(&created)
-    .execute(db)
     .await?;
     drop(create_guard);
     let worktree = if runtime.config.subagent_worktree_isolation && depth == 0 {
@@ -513,15 +506,7 @@ async fn create_worktree(
         return None;
     }
     let turn_update = crate::db::turns::set_workspace_subdir(db, turn_id, &path).await;
-    let run_update = sqlx::query(
-        "UPDATE subagent_runs SET worktree_path = ?, worktree_branch = ?, worktree_base = ? WHERE id = ?",
-    )
-    .bind(&path)
-    .bind(&branch)
-    .bind(&base)
-    .bind(run_id)
-    .execute(db)
-    .await;
+    let run_update = crate::db::subagents::set_worktree(db, run_id, &path, &branch, &base).await;
     if let Err(error) = turn_update.and(run_update) {
         tracing::warn!(%error, "failed to persist subagent worktree; using shared workspace");
         let _ = runtime
@@ -605,12 +590,8 @@ async fn drive_created(
             status = TurnStatus::Cancelled;
             break;
         }
-        let run_state: Option<(String,)> =
-            sqlx::query_as("SELECT status FROM subagent_runs WHERE id = ?")
-                .bind(&run_id)
-                .fetch_optional(db)
-                .await?;
-        if run_state.as_ref().map(|(value,)| value.as_str()) == Some("cancelled") {
+        let run_state = crate::db::subagents::status_of(db, &run_id).await?;
+        if run_state.as_deref() == Some("cancelled") {
             crate::db::subagents::cancel_child(db, &turn_id, &run_id).await?;
             status = TurnStatus::Cancelled;
             break;
@@ -675,17 +656,24 @@ async fn drive_created(
         ),
         None => None,
     };
-    sqlx::query(
-        "UPDATE subagent_runs SET status = ?, result = ?, result_json = ?, error = ?, finished_at = ?, worktree_json = ? WHERE id = ?",
+    crate::db::subagents::finish_run(
+        db,
+        crate::db::subagents::RunFinish {
+            id: &run_id,
+            status: status.as_str(),
+            result: &output,
+            result_json: output_json
+                .as_ref()
+                .map(|value| value.to_string())
+                .as_deref(),
+            error: validation_error.as_deref(),
+            finished_at: &now_iso(),
+            worktree_json: worktree_json
+                .as_ref()
+                .map(|value| value.to_string())
+                .as_deref(),
+        },
     )
-    .bind(status)
-    .bind(&output)
-    .bind(output_json.as_ref().map(|value| value.to_string()))
-    .bind(&validation_error)
-    .bind(now_iso())
-    .bind(worktree_json.as_ref().map(|value| value.to_string()))
-    .bind(&run_id)
-    .execute(db)
     .await?;
     if notify {
         notify_completion(
