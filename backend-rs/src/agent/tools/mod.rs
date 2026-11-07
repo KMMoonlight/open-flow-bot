@@ -263,7 +263,19 @@ impl ToolRegistry {
     fn shell_quote(value: &str) -> String {
         format!("'{}'", value.replace('\'', "'\\''"))
     }
-    /// Resolve the provider/model reported for auxiliary multimodal calls.
+    /// 辅助多模态调用（vision）该用的 provider/model。
+    ///
+    /// 在 [`Self::base_tool_model`] 之上叠一层**环境级** vision 配置，优先级最高：
+    ///
+    /// | 配置 | 效果 |
+    /// | --- | --- |
+    /// | `VISION_PROVIDER` | 连 provider 一起换，model 用 `VISION_MODEL` 或该 provider 的默认 |
+    /// | 只设 `VISION_MODEL` | 只换 model，provider 沿用基础解析结果 |
+    /// | 都没设 | 完全用基础解析（bot → 用户 → 环境） |
+    ///
+    /// 这不是"第三套解析路径"：分层解析只在 `model_route::resolve_aux_model` 里发生一次，
+    /// 这里只是**允许部署方用一个环境变量把 vision 整体指到别的端点**——比如主模型不支持
+    /// 图像时把它指到能看图的服务。这条优先于 bot/用户设置是刻意的。
     async fn tool_model(&self, context: &ToolCallContext) -> (String, String) {
         let (mut provider, mut model) = self.base_tool_model(context).await;
         if let Some(vision_provider) = self.context.config.vision_provider.as_deref() {
