@@ -122,6 +122,7 @@
 
 | # | 事项 | 位置 |
 | --- | --- | --- |
+| 25 | ✅ **已完成**（批 8）：`browser_tool_uses_conversation_session` 一直是红的，原因不是环境噪音——`ensure_public_url` 会真的做 DNS 解析（防 SSRF 的一环），测试却用 `https://example.com`，**等于要求跑测试的机器能上外网**。改成文档保留网段 IP 字面量 `http://203.0.113.10/`（走"不需要解析"那条分支，校验语义不变）。**`cargo test --all-targets` 现在 453 全绿、退出码 0**——本次会话里第一次没有已知失败 | `backend-rs/tests/tools.rs` |
 | 24 | 🔶 **部分完成**（批 8）：admin lint **28 → 14**。已修：7 处未使用导入/变量、4 处依赖数组导致的"侥幸正确"（`WorkspaceContext::refresh`、`AppShell` 的 30 秒轮询、`WorkspaceShell`、`useChatFeed` 的 cleanup）、**2 处渲染期写 ref**（`useDialog`、`useAsync`——并发渲染下渲染可能被丢弃，写着没提交的那次的回调会留在 ref 里）。
 
 剩 **13 处 `react-hooks/set-state-in-effect` + 1 处 `react-hooks/refs`**：全是"effect 里把取回的数据/表单同步进 state"的写法。**没有继续清**，因为：① 这是 React 官方文档仍在用的取数模式，规则的诉求是改成"渲染期派生"，逐处改要重排页面的状态结构；② 规则是 warn 级，CI 不会红；③ 其中 `Chat.tsx` 的 `initialSeq` 若把 ref 换成 state，只是把 `refs` 警告换成 `set-state-in-effect` 警告，问题没消失。要真正清掉得做一次 React Compiler 迁移，属于单独一批 | `admin/src/**` |

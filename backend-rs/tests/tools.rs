@@ -131,6 +131,13 @@ async fn shell_tool_calls_executor() {
     assert_eq!(result["stdout"], "mock-ok\n");
 }
 
+/// 用**文档保留网段**的 IP 字面量，而不是 `example.com`。
+///
+/// `ensure_public_url` 会真的做 DNS 解析（防 SSRF 的一部分），所以拿域名写测试等于
+/// 要求跑测试的机器能上外网——离线环境必红。IP 字面量走的是"不需要解析"那条分支，
+/// 校验语义一样，测试变成自足的。
+const TEST_URL: &str = "http://203.0.113.10/";
+
 #[tokio::test]
 async fn browser_tool_uses_conversation_session() {
     let dir = TempDir::new().unwrap();
@@ -168,7 +175,7 @@ async fn browser_tool_uses_conversation_session() {
         &registry
             .execute_in_context(
                 "browser",
-                &json!({"action": "open", "url": "https://example.com"}),
+                &json!({"action": "open", "url": TEST_URL}),
                 &context,
             )
             .await,
@@ -225,7 +232,7 @@ async fn browser_tool_uses_conversation_session() {
         json!({"action": "tabs"}),
         json!({"action": "console", "limit": 10}),
         json!({"action": "get_images", "limit": 10}),
-        json!({"action": "tab_new", "url": "https://example.com"}),
+        json!({"action": "tab_new", "url": TEST_URL}),
         json!({"action": "tab_switch", "index": 1}),
         json!({"action": "tab_close", "index": 0}),
     ] {
