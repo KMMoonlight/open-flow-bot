@@ -7,7 +7,11 @@ export function useDialog(
   onClose: () => void,
 ) {
   const close = useRef(onClose);
-  close.current = onClose;
+  // 在 effect 里同步，而不是渲染期间直接赋值：并发渲染下渲染可能被丢弃或重复，
+  // 渲染期写 ref 会把"没提交的那次渲染"的回调留在 ref 里。
+  useEffect(() => {
+    close.current = onClose;
+  });
 
   useEffect(() => {
     if (!open) return;

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import {
   Brain,
   Pencil,
@@ -75,12 +75,6 @@ export function MemoriesPage() {
   const entries = searching ? (search.data?.hits ?? []) : (list.data?.entries ?? []);
   const loading = searching ? search.loading : list.loading;
   const error = searching ? search.error : list.error;
-  const names = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const bot of bots.data ?? []) map.set(bot.id, bot.name);
-    return map;
-  }, [bots.data]);
-
   useEffect(() => {
     if (!editing) return;
     setContent(editing.content);

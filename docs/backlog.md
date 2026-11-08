@@ -122,6 +122,9 @@
 
 | # | 事项 | 位置 |
 | --- | --- | --- |
+| 24 | 🔶 **部分完成**（批 8）：admin lint **28 → 14**。已修：7 处未使用导入/变量、4 处依赖数组导致的"侥幸正确"（`WorkspaceContext::refresh`、`AppShell` 的 30 秒轮询、`WorkspaceShell`、`useChatFeed` 的 cleanup）、**2 处渲染期写 ref**（`useDialog`、`useAsync`——并发渲染下渲染可能被丢弃，写着没提交的那次的回调会留在 ref 里）。
+
+剩 **13 处 `react-hooks/set-state-in-effect` + 1 处 `react-hooks/refs`**：全是"effect 里把取回的数据/表单同步进 state"的写法。**没有继续清**，因为：① 这是 React 官方文档仍在用的取数模式，规则的诉求是改成"渲染期派生"，逐处改要重排页面的状态结构；② 规则是 warn 级，CI 不会红；③ 其中 `Chat.tsx` 的 `initialSeq` 若把 ref 换成 state，只是把 `refs` 警告换成 `set-state-in-effect` 警告，问题没消失。要真正清掉得做一次 React Compiler 迁移，属于单独一批 | `admin/src/**` |
 | 23 | ✅ **已完成**（批 8）：clippy **30 → 0**，CI 的 clippy 步已钉死 `RUSTFLAGS=-D warnings`。做法：`HookEvent`（钩子 5 个入口 8 参 → 4–5）、`ParentScope` + `CompletionNotice`（子代理）、`JobInput`（`create_job` 14 → 2）、`SpanRecord`（`record_span` 9 → 2）、`DeliveryOutcome`（`record_delivery` 8 → 4）、6 个复杂类型别名、5 处零散风格，另删掉一个无调用者的 `ScheduleKind::from_str`。**共同的取舍**：这些函数的参数里都有多个相邻的 `&str`，按位置传写反编译器不拦——收进结构体不只是消警告 | `backend-rs/src/**` |
 | 12 | ✅ **已完成**。两处都改了：`agent/tools/shell.rs:326`（bash 桥接令牌）和 **`backend-rs/src/executor/routes.rs:73`**（执行器自己的 `x-executor-token` 校验）都改用 `services::crypto::constant_time_eq`。
 

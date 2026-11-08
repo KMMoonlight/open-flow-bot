@@ -22,6 +22,9 @@ export function useChatFeed(id: string, token: string, initialTurn: Turn | null)
   const refresh = useCallback(() => reload.current(), []);
 
   useEffect(() => {
+    // 就地捕获这个 Map：cleanup 里跑的时候 `drafts.current` 可能已经指向别的实例，
+    // 而这里要清的是"本轮 effect 持有的那个"。
+    const draftsMap = drafts.current;
     const controller = new AbortController();
     let disposed = false;
     let running = false;
@@ -109,7 +112,7 @@ export function useChatFeed(id: string, token: string, initialTurn: Turn | null)
       socket.onerror = () => socket?.close();
       socket.onclose = () => {
         if (disposed) return;
-        drafts.current.clear();
+        draftsMap.clear();
         setReconnecting(true);
         socketTimer = window.setTimeout(connect, Math.min(1000 * 2 ** attempts++, 10000));
       };
@@ -127,7 +130,7 @@ export function useChatFeed(id: string, token: string, initialTurn: Turn | null)
       reload.current = () => {};
       window.clearTimeout(socketTimer); window.clearTimeout(syncTimer); window.clearInterval(timer);
       if (socket) { socket.onclose = null; socket.onerror = null; socket.close(); }
-      drafts.current.clear();
+      draftsMap.clear();
       window.removeEventListener("online", visible);
       document.removeEventListener("visibilitychange", visible);
     };

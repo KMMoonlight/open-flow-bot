@@ -63,7 +63,10 @@ function Shell() {
   const chat = location.pathname === "/" || /^\/conversations\/[^/]+$/.test(location.pathname);
   useDialog(drawerPresence.present, drawerRef, () => setDrawer(false));
   useDialog(detailsPresence.present && !desktop, detailsRef, () => setDetails(false));
-  useEffect(() => { setDrawer(false); if (!chat) setDetails(false); }, [location.pathname]);
+  useEffect(() => {
+    setDrawer(false);
+    if (!chat) setDetails(false);
+  }, [location.pathname, chat]);
   useEffect(() => {
     const query = window.matchMedia("(min-width: 1024px)");
     const resize = () => { setDesktop(query.matches); if (query.matches) setDrawer(false); };

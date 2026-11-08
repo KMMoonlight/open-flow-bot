@@ -247,10 +247,13 @@ export function AppShell() {
     };
   }, []);
 
+  // 取出稳定的 reload 再进依赖数组：`health` 对象每次渲染都是新的，
+  // 直接依赖它会让这个 30 秒轮询每隔一次渲染就重建。
+  const reloadHealth = health.reload;
   useEffect(() => {
-    const timer = window.setInterval(() => health.reload(), 30000);
+    const timer = window.setInterval(() => reloadHealth(), 30000);
     return () => window.clearInterval(timer);
-  }, [health.reload]);
+  }, [reloadHealth]);
 
   const sidebarProps = {
     statusLabel,

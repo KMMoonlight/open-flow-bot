@@ -10,7 +10,7 @@ import {
   Unlock,
 } from "lucide-react";
 import { useAuth } from "@/auth";
-import { api, errorMessage } from "@/api";
+import { api } from "@/api";
 import { useAsync, useDocumentTitle } from "@/hooks";
 import {
   Badge,

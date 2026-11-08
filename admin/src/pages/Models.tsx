@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Cpu, RefreshCw, Save, Settings2, Trash2 } from "lucide-react";
 import { useAuth } from "@/auth";
@@ -26,11 +26,6 @@ import type {
   ModelsResponse,
   Settings,
 } from "@/types";
-
-interface ProviderGroup {
-  name: string;
-  models: string[];
-}
 
 interface ModelRow {
   provider: string;
@@ -187,9 +182,20 @@ export function ModelsPage() {
       );
   }, [groups, profiles.data, profileMap]);
 
+  // 只在**服务端的值真的变了**时把表单拉过去。
+  //
+  // 原来是 `[settings.data]` 一变就同步：后台刷新一次（哪怕是同样的值）就会把用户正在
+  // 选但还没保存的 provider/model 冲掉。用 ref 记住上次同步过的服务端值，值没变就不动表单。
+  //
+  // 保留"服务端是 wency 就留空"的规则——空表单表示"还没配过自定义 provider"，
+  // 不是缺陷。
+  const syncedRef = useRef("");
   useEffect(() => {
     const current = settings.data;
     if (!current) return;
+    const key = `${current.model_provider}|${current.model ?? ""}`;
+    if (syncedRef.current === key) return;
+    syncedRef.current = key;
     if (
       current.model_provider !== "wency" &&
       Boolean(current.model) &&

@@ -24,7 +24,11 @@ export function useAsync<T>(
   const [loading, setLoading] = useState(true);
   const [nonce, setNonce] = useState(0);
   const loaderRef = useRef(loader);
-  loaderRef.current = loader;
+  // 同理：渲染期写 ref 在并发渲染下不可靠。这个 effect 必须排在取数 effect **之前**，
+  // 这样切换依赖时，取数用的是本次渲染的 loader。
+  useEffect(() => {
+    loaderRef.current = loader;
+  });
 
   useEffect(() => {
     const controller = new AbortController();

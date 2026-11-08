@@ -1,6 +1,5 @@
 import { useMemo, useState, type FormEvent } from "react";
 import {
-  CalendarClock,
   Clock3,
   History,
   Pause,
@@ -28,7 +27,6 @@ import {
   PageHeader,
   Select,
   Textarea,
-  cn,
   useToast,
 } from "@/components/ui";
 import type { Bot, Job, JobRun, JobRunResult } from "@/types";
