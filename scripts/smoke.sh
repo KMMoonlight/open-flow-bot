@@ -10,4 +10,4 @@ echo "setup status:"
 curl -fsS "$BASE/v1/setup/status"
 echo
 echo "pairing code:"
-docker compose exec api python -m app.cli pair
+docker compose exec api admin pair

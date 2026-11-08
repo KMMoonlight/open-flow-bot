@@ -1,6 +1,6 @@
 # Personal Agent — Backend
 
-> **2026-10-19：后端目标实现为 Rust。** 主实现在 [backend-rs](backend-rs/README.md)，`docker-compose.yml` 已切到 Rust 多阶段构建；`backend/`、`executor/` 和 `docker-compose.python.yml` 是 Python 参考原型，不再作为部署目标。
+> **后端实现为 Rust。** 主实现在 [backend-rs](backend-rs/README.md)，`docker-compose.yml` 用 Rust 多阶段构建。早期的 Python 原型已于 2026-11 删除（git 历史里仍可查）。
 >
 一个自托管的多用户 personal agent 后端。每个用户可以拥有多个 Bot：Bot 有独立身份、人格、会话和记忆，但共享该用户的 workspace、文件、技能和 MCP 配置。
 
@@ -46,10 +46,7 @@ Web console (React)
 backend-rs/       Rust API、agent loop、工具、executor 服务
 admin/            Web 管理控制台（React + Vite + Tailwind）
 browser/          Playwright 浏览器侧车（Node.js）
-backend/          Python 参考原型（已冻结，不再开发，仅作行为对照）
-executor/         Python 参考执行器（已冻结，不再开发）
 docker-compose.yml        Rust 部署（唯一受支持的部署方式）
-docker-compose.python.yml Python 原型的旧部署文件（保留以便考古，不再修复）
 Caddyfile
 .env.example
 data-rs/          运行时卷：db、files、workspace、snapshots、memory、skills、plugins、logs、backups

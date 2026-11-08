@@ -1,6 +1,6 @@
 # 技术债务与改进清单
 
-本文件记录架构评审结论与后续改进计划。范围是 `backend-rs/` 与 `admin/`；`backend/`、`executor/`（Python 原型）不在改造范围内。
+本文件记录架构评审结论与后续改进计划。范围是 `backend-rs/` 与 `admin/`。（早期的 Python 原型已按 #15 删除。）
 
 关联阅读：[架构设计](../design/two-tier-architecture.md)、[后端参考](reference.md)、[第一批改造方案](refactor-batch-1.md)。
 
@@ -137,7 +137,7 @@
 | 13 | ✅ 批 5：`trigger` 里 **12 段**重复的 `record_delivery + return Err` 抽成 `refuse()`（实际 12 段不是 4 段；`refuse` 把「写投递日志 + 返回错误」绑成一对，新增拒绝分支时不可能只写一半） | `routes/webhooks.rs`（366 → 332 行） |
 | 14 | 🔶 **部分完成**（批 5 拆了 4 个：`settings::update` 315→239、`webhooks::trigger` 332→247、`tools::browser` 304→65、`stream_provider_call` 349→141）。实测剩余超长函数 4 个：`bin/admin main` 289（CLI dispatch，天然是长 match）、`config_center::describe` 286（已改成结构体构造，行数来自 109 个键的映射）、`providers::stream` 269（`MockProvider` 的脚本分支，测试脚手架）、`openai::chat_completions` 265（协议适配）。**这 4 个都是"结构上就该长"**，再拆只会把一处逻辑切成两半——批 5 之后我没有继续追这条指标，理由记在这里 | `bin/admin.rs`、`config_center.rs`、`agent/providers.rs`、`routes/openai.rs` |
 | 22 | ✅ **已完成**：`tests/columns.rs::cli_export_columns_exist_in_the_schema` 从 `bin/admin.rs` 源码里抽出每条导出 `SELECT` 的列名，逐个对 `PRAGMA table_info` 核验（跳过 `*_COLUMNS` 插值、函数与 `*`）。**不能改用 `*_COLUMNS`**——导出是刻意的列子集（不导 `password_hash` / `token_hash` / 密文）。守卫用"故意写错一个列名"验证过会红 | `backend-rs/src/bin/admin.rs:315` |
-| 15 | Python 原型（实测 `backend/` 4,459 行 + `executor/` 322 行）移出主仓或归档。**待决策**：四个方案、实测事实与"保留现状的成本"见 [`docs/decision-pending-two.md`](decision-pending-two.md) | `backend/`、`executor/`、`docker-compose.python.yml` |
+| 15 | ✅ **已完成**（批 9，用户决策=删除）：`backend/`（4,459 行）+ `executor/`（322 行）+ `docker-compose.python.yml` 已删除（63 个文件）。6 处文档引用同步更新；`backend-rs/README.md` 补了"用 git 查历史行为"的做法。**注意**：删除不丢历史——`git show <commit>^:backend/…` 仍可查。原先的取舍与实测事实见 [`docs/decision-pending-two.md`](decision-pending-two.md) | `backend/`、`executor/`、`docker-compose.python.yml` |
 | 16 | ✅ 批 5 核实：已不成立。`backend-rs/README.md` 现在 199 行 / 6 个小节，没有超长单段（批 1–3 陆续重写过） | `backend-rs/README.md` |
 | 18 | ✅ **已完成**（3.2b + 3.2c）：`agent::turn` 成为整条 turn 生命周期的家，`runtime.rs` 3,083 → 534 行、`pub(crate)` 30 → 9，只剩结构体/构造/`start_turn`/`expire_approvals`/`recover_turns`/查询 helper。原描述：`agent/turn/` 是 `agent::runtime` 的兄弟模块，导致 `perform_call` / `finish_call` / `add_message` / `complete` / `update_usage` / `update_draft` / `begin_assistant_draft` / `emit_hook` / `suspend` / `smart_review` / `record_*_denial` 等 10 余项从私有变成 `pub(crate)`。可考虑把 `runtime.rs` 里"turn 生命周期"那部分也搬进 `turn/`，让这些 helper 回到子模块可见 | 见左 | 批 2 |
 | 19 | ✅ **批 3 PR 3.2a 已完成，本行此前漏标**。核实：`agent/` 里 `bots.settings_json` 的解析现为 **0 处**（只在 `services/settings` 的 `load_layers` 里发生一次）；`tools/base_tool_model` 退化为"调 `model_route::resolve_aux_model` + 补 provider 默认模型"。唯一剩下的 `tool_model` 的 vision 覆盖**不是第三套解析**，是在基础结果上叠环境级 `VISION_PROVIDER`/`VISION_MODEL`（部署方要把看图请求指到别的端点时用），优先级高于 bot/用户设置是刻意的——这条优先级已写进该函数的文档 | 见左 | 批 3 |

@@ -1,6 +1,6 @@
 # Personal Agent — Rust Backend
 
-后端目标实现。Axum + Tokio + SQLx/SQLite，保持与 Python 原型相同的 REST/WS 契约。
+后端目标实现。Axum + Tokio + SQLx/SQLite。
 
 ## 状态
 
@@ -55,7 +55,7 @@ mkdir -p data-rs/{db,files,workspace,snapshots,memory,skills,plugins,logs,backup
 docker compose up -d --build
 ```
 
-当前根目录 `docker-compose.yml` 是 Rust 版；Python 原型保留在 `docker-compose.python.yml`。
+部署用根目录的 `docker-compose.yml`。
 
 ## 本地运行
 
@@ -192,8 +192,15 @@ tools/{fs,shell,web,browser,media,images,video,video_generate,agent,goal,
 - **`draft_content IS NULL` 是"落库消息"的判定**。所有喂给模型的查询都必须带它，
   否则会把半截流式回答读回去。
 
-## 与 Python 原型的关系
+## 关于早期的 Python 原型
 
-`../backend/` 是可运行的 Python 版，仅作为行为参考；根目录 `docker-compose.yml` 已经切到 `backend-rs`，Python 版用 `docker-compose.python.yml` 单独启动。
+这个项目最初是 Python 实现（`backend/` + `executor/`），后来用 Rust 重写。Python 版冻结了
+一段时间后，在 2026-11 按 backlog #15 删除——它不在 CI 里、依赖全是无上界的 `>=`，
+作为“行为参考”并不可靠。
 
-Python 原型已冻结：新功能只进 `backend-rs`，原型的依赖与镜像不再更新，也不接受功能修复。它保留在仓库里只为对照历史行为；`docker-compose.python.yml` 同理。
+需要查历史行为时用 git：
+
+```bash
+git log --diff-filter=D -- backend/ | head    # 找到删除它的提交
+git show <commit>^:backend/app/agent/loop.py  # 看删除前的文件
+```

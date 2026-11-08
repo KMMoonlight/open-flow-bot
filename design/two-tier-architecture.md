@@ -90,8 +90,6 @@ scripts/       部署与冒烟检查
 docs/          API 与运维参考
 design/        架构设计
 research/      第三方产品调研与模块对比
-backend/       冻结的 Python 参考原型
-executor/      Python 执行器参考原型
 ```
 
 CI 验证 Rust 格式与全部测试，以及控制台类型检查和生产构建。后续实现以 Rust 后端和 Web 控制台为准；第三方调研中的入口与平台对比不代表本项目的开发计划。

@@ -103,8 +103,6 @@ data-rs/       运行数据与工作区（不入库）
 design/        架构设计文档
 research/      模块调研与笔记
 docs/          详细参考文档
-backend/       冻结的 Python 后端参考原型
-executor/      Python 执行器参考原型
 ```
 
 ## 文档
@@ -122,7 +120,7 @@ executor/      Python 执行器参考原型
 
 ## 现在到什么程度
 
-当前维护 Rust 后端、用户 Web 与管理 Web，根目录 `docker-compose.yml` 使用这套实现。Python 原型仅供历史行为对照。
+当前维护 Rust 后端、用户 Web 与管理 Web，根目录 `docker-compose.yml` 使用这套实现。早期的 Python 原型已删除（git 历史里仍可查）。
 
 已支持多用户多 Bot、流式回复与工具调用、审批与审计、定时任务与 Webhook、MCP 与插件、技能与记忆、浏览器自动化、快照与备份、通知收件箱与 Webhook 通知、OpenAI 兼容接口。
 
