@@ -171,14 +171,23 @@ impl SubagentTask {
 /// Delegate a batch concurrently. All tasks are validated before the first
 /// child is created so a bad schema cannot leave a partial batch behind.
 /// Per-task failures after that point are returned in place.
+/// 子代理的发起上下文：谁发起的、挂在哪个会话与回合下。
+///
+/// 这四个值在四个入口上完全一样，而且 `parent_conversation_id` / `parent_turn_id`
+/// 都是 `Option<&str>`——按位置传写反了编译器不拦，只会让子代理挂到错的地方。
+#[derive(Clone, Copy)]
+pub struct ParentScope<'a> {
+    pub parent_conversation_id: Option<&'a str>,
+    pub parent_turn_id: Option<&'a str>,
+    pub user_id: &'a str,
+    pub bot_id: &'a str,
+}
+
 pub async fn run_tasks(
     runtime: &Arc<AgentRuntime>,
     db: &SqlitePool,
     tasks: &[SubagentTask],
-    parent_conversation_id: Option<&str>,
-    parent_turn_id: Option<&str>,
-    user_id: &str,
-    bot_id: &str,
+    scope: ParentScope<'_>,
     background: bool,
 ) -> Result<Vec<Result<SubagentResult, SubagentError>>, SubagentError> {
     if tasks.is_empty() {
@@ -197,29 +206,9 @@ pub async fn run_tasks(
         let schema = task.output_schema.clone();
         async move {
             if background {
-                start_background_subagent(
-                    runtime,
-                    db,
-                    &goal,
-                    parent_conversation_id,
-                    parent_turn_id,
-                    user_id,
-                    bot_id,
-                    schema.as_ref(),
-                )
-                .await
+                start_background_subagent(runtime, db, &goal, scope, schema.as_ref()).await
             } else {
-                run_subagent(
-                    runtime,
-                    db,
-                    &goal,
-                    parent_conversation_id,
-                    parent_turn_id,
-                    user_id,
-                    bot_id,
-                    schema.as_ref(),
-                )
-                .await
+                run_subagent(runtime, db, &goal, scope, schema.as_ref()).await
             }
         }
     });
@@ -245,23 +234,10 @@ pub async fn run_subagent(
     runtime: &Arc<AgentRuntime>,
     db: &SqlitePool,
     goal: &str,
-    parent_conversation_id: Option<&str>,
-    parent_turn_id: Option<&str>,
-    user_id: &str,
-    bot_id: &str,
+    scope: ParentScope<'_>,
     output_schema: Option<&Value>,
 ) -> Result<SubagentResult, SubagentError> {
-    let created = create_run(
-        runtime,
-        db,
-        goal,
-        parent_conversation_id,
-        parent_turn_id,
-        user_id,
-        bot_id,
-        output_schema,
-    )
-    .await?;
+    let created = create_run(runtime, db, goal, scope, output_schema).await?;
     drive_created(runtime, db, created, true, false).await
 }
 
@@ -272,23 +248,10 @@ pub async fn start_background_subagent(
     runtime: &Arc<AgentRuntime>,
     db: &SqlitePool,
     goal: &str,
-    parent_conversation_id: Option<&str>,
-    parent_turn_id: Option<&str>,
-    user_id: &str,
-    bot_id: &str,
+    scope: ParentScope<'_>,
     output_schema: Option<&Value>,
 ) -> Result<SubagentResult, SubagentError> {
-    let created = create_run(
-        runtime,
-        db,
-        goal,
-        parent_conversation_id,
-        parent_turn_id,
-        user_id,
-        bot_id,
-        output_schema,
-    )
-    .await?;
+    let created = create_run(runtime, db, goal, scope, output_schema).await?;
     let run_id = created.run_id.clone();
     let child_id = created.child_conversation_id.clone();
     let worktree = created.worktree.as_ref().map(WorktreeRef::to_json);
@@ -318,10 +281,7 @@ async fn create_run(
     runtime: &Arc<AgentRuntime>,
     db: &SqlitePool,
     goal: &str,
-    parent_conversation_id: Option<&str>,
-    parent_turn_id: Option<&str>,
-    user_id: &str,
-    bot_id: &str,
+    scope: ParentScope<'_>,
     output_schema: Option<&Value>,
 ) -> Result<CreatedRun, SubagentError> {
     let goal = goal.trim();
@@ -339,7 +299,7 @@ async fn create_run(
         None => None,
     };
     let create_guard = CREATE_LOCK.lock().await;
-    let depth: i64 = if let Some(parent_turn_id) = parent_turn_id {
+    let depth: i64 = if let Some(parent_turn_id) = scope.parent_turn_id {
         crate::db::subagents::depth_of_child_turn(db, parent_turn_id)
             .await?
             .unwrap_or(0)
@@ -353,7 +313,7 @@ async fn create_run(
             runtime.config.max_subagent_depth
         )));
     }
-    if let Some(parent_turn_id) = parent_turn_id {
+    if let Some(parent_turn_id) = scope.parent_turn_id {
         let count = crate::db::subagents::count_for_parent_turn(db, parent_turn_id).await?;
         if count >= runtime.config.max_subagent_runs_per_turn as i64 {
             return Err(SubagentError::Invalid(
@@ -368,7 +328,7 @@ async fn create_run(
     // A child agent cannot ask the user anything its parent could not ask.
     // Propagate the parent's origin so a subagent started by a job/webhook is
     // also treated as unattended.
-    let origin: String = if let Some(parent_turn_id) = parent_turn_id {
+    let origin: String = if let Some(parent_turn_id) = scope.parent_turn_id {
         crate::db::turns::origin_of(db, parent_turn_id)
             .await?
             .unwrap_or_else(|| "interactive".into())
@@ -385,8 +345,8 @@ async fn create_run(
     crate::db::conversations::create(
         db,
         &child_id,
-        user_id,
-        bot_id,
+        scope.user_id,
+        scope.bot_id,
         &format!("Subagent · {title}"),
         &created,
     )
@@ -397,8 +357,8 @@ async fn create_run(
         crate::db::turns::NewTurn {
             id: &turn_id,
             conversation_id: &child_id,
-            user_id,
-            bot_id,
+            user_id: scope.user_id,
+            bot_id: scope.bot_id,
             client_msg_id: Some(&client_msg_id),
             origin: &origin,
             system_prompt: None,
@@ -419,12 +379,12 @@ async fn create_run(
         db,
         crate::db::subagents::RunInsert {
             id: &run_id,
-            user_id,
-            bot_id,
-            parent_conversation_id: parent_conversation_id.unwrap_or(&child_id),
+            user_id: scope.user_id,
+            bot_id: scope.bot_id,
+            parent_conversation_id: scope.parent_conversation_id.unwrap_or(&child_id),
             child_conversation_id: &child_id,
             child_turn_id: &turn_id,
-            parent_turn_id,
+            parent_turn_id: scope.parent_turn_id,
             depth,
             goal,
             output_schema: schema_json.as_deref(),
@@ -434,7 +394,7 @@ async fn create_run(
     .await?;
     drop(create_guard);
     let worktree = if runtime.config.subagent_worktree_isolation && depth == 0 {
-        create_worktree(runtime, db, &run_id, &turn_id, user_id).await
+        create_worktree(runtime, db, &run_id, &turn_id, scope.user_id).await
     } else {
         None
     };
@@ -454,10 +414,10 @@ async fn create_run(
         run_id,
         child_conversation_id: child_id,
         child_turn_id: turn_id,
-        parent_turn_id: parent_turn_id.map(str::to_string),
-        parent_conversation_id: parent_conversation_id.map(str::to_string),
-        user_id: user_id.to_string(),
-        bot_id: bot_id.to_string(),
+        parent_turn_id: scope.parent_turn_id.map(str::to_string),
+        parent_conversation_id: scope.parent_conversation_id.map(str::to_string),
+        user_id: scope.user_id.to_string(),
+        bot_id: scope.bot_id.to_string(),
         goal: goal.to_string(),
         output_schema,
         worktree,
@@ -682,12 +642,14 @@ async fn drive_created(
             runtime,
             db,
             &run_id,
-            &user_id,
-            &bot_id,
-            &child_id,
-            status.as_str(),
-            &output,
-            validation_error.as_deref(),
+            CompletionNotice {
+                user_id: &user_id,
+                bot_id: &bot_id,
+                child_conversation_id: &child_id,
+                status: status.as_str(),
+                output: &output,
+                error: validation_error.as_deref(),
+            },
         )
         .await;
     }
@@ -723,46 +685,51 @@ async fn drive_created(
     })
 }
 
+/// 子代理结束时通知发起方的材料。
+pub struct CompletionNotice<'a> {
+    pub user_id: &'a str,
+    pub bot_id: &'a str,
+    pub child_conversation_id: &'a str,
+    pub status: &'a str,
+    pub output: &'a str,
+    pub error: Option<&'a str>,
+}
+
 async fn notify_completion(
     runtime: &AgentRuntime,
     db: &SqlitePool,
     run_id: &str,
-    user_id: &str,
-    bot_id: &str,
-    child_conversation_id: &str,
-    status: &str,
-    output: &str,
-    error: Option<&str>,
+    notice: CompletionNotice<'_>,
 ) {
-    let kind = if status == "completed" {
+    let kind = if notice.status == "completed" {
         "subagent.completed"
     } else {
         "subagent.failed"
     };
-    let title = if status == "completed" {
+    let title = if notice.status == "completed" {
         "Background subagent completed"
     } else {
         "Background subagent stopped"
     };
-    let preview: String = output.chars().take(300).collect();
+    let preview: String = notice.output.chars().take(300).collect();
     let mut body = if preview.trim().is_empty() {
-        format!("Subagent finished with status {status}.")
+        format!("Subagent finished with status {}.", notice.status)
     } else {
         preview
     };
-    if let Some(error) = error {
+    if let Some(error) = notice.error {
         body = format!("{error}\n\n{body}");
     }
     let payload = json!({
         "run_id": run_id,
-        "conversation_id": child_conversation_id,
-        "status": status,
-        "deep_link": format!("/conversations/{child_conversation_id}"),
+        "conversation_id": notice.child_conversation_id,
+        "status": notice.status,
+        "deep_link": format!("/conversations/{}", notice.child_conversation_id),
     });
     let _ = notifications::create_unless_muted(
         db,
-        user_id,
-        Some(bot_id),
+        notice.user_id,
+        Some(notice.bot_id),
         kind,
         title,
         &body,
@@ -771,7 +738,7 @@ async fn notify_completion(
     .await;
     let config = runtime.config.clone();
     let db = db.clone();
-    let user_id = user_id.to_string();
+    let user_id = notice.user_id.to_string();
     let kind = kind.to_string();
     tokio::spawn(async move {
         push::notify_event_if_allowed(&config, &db, &user_id, &kind, payload).await;

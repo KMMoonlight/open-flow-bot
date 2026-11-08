@@ -203,10 +203,12 @@ pub async fn create(
             &state.runtime,
             &state.db,
             &tasks,
-            body.parent_conversation_id.as_deref(),
-            body.parent_turn_id.as_deref(),
-            &device.user_id,
-            &bot_id,
+            subagents::ParentScope {
+                parent_conversation_id: body.parent_conversation_id.as_deref(),
+                parent_turn_id: body.parent_turn_id.as_deref(),
+                user_id: &device.user_id,
+                bot_id: &bot_id,
+            },
             body.background,
         )
         .await
@@ -230,10 +232,12 @@ pub async fn create(
             &state.runtime,
             &state.db,
             single_goal,
-            body.parent_conversation_id.as_deref(),
-            body.parent_turn_id.as_deref(),
-            &device.user_id,
-            &bot_id,
+            subagents::ParentScope {
+                parent_conversation_id: body.parent_conversation_id.as_deref(),
+                parent_turn_id: body.parent_turn_id.as_deref(),
+                user_id: &device.user_id,
+                bot_id: &bot_id,
+            },
             body.output_schema.as_ref(),
         )
         .await
@@ -242,10 +246,12 @@ pub async fn create(
             &state.runtime,
             &state.db,
             single_goal,
-            body.parent_conversation_id.as_deref(),
-            body.parent_turn_id.as_deref(),
-            &device.user_id,
-            &bot_id,
+            subagents::ParentScope {
+                parent_conversation_id: body.parent_conversation_id.as_deref(),
+                parent_turn_id: body.parent_turn_id.as_deref(),
+                user_id: &device.user_id,
+                bot_id: &bot_id,
+            },
             body.output_schema.as_ref(),
         )
         .await

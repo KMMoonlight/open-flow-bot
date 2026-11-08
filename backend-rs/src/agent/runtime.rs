@@ -272,10 +272,12 @@ impl crate::agent::tools::ToolHost for AgentRuntime {
                 &self,
                 &self.db,
                 &call.tasks,
-                call.parent_conversation_id.as_deref(),
-                call.parent_turn_id.as_deref(),
-                &call.user_id,
-                &call.bot_id,
+                crate::services::subagents::ParentScope {
+                    parent_conversation_id: call.parent_conversation_id.as_deref(),
+                    parent_turn_id: call.parent_turn_id.as_deref(),
+                    user_id: &call.user_id,
+                    bot_id: &call.bot_id,
+                },
                 call.background,
             )
             .await
@@ -298,10 +300,12 @@ impl crate::agent::tools::ToolHost for AgentRuntime {
                     &self,
                     &self.db,
                     &call.goal,
-                    call.parent_conversation_id.as_deref(),
-                    call.parent_turn_id.as_deref(),
-                    &call.user_id,
-                    &call.bot_id,
+                    crate::services::subagents::ParentScope {
+                        parent_conversation_id: call.parent_conversation_id.as_deref(),
+                        parent_turn_id: call.parent_turn_id.as_deref(),
+                        user_id: &call.user_id,
+                        bot_id: &call.bot_id,
+                    },
                     call.output_schema.as_ref(),
                 )
                 .await
@@ -310,10 +314,12 @@ impl crate::agent::tools::ToolHost for AgentRuntime {
                     &self,
                     &self.db,
                     &call.goal,
-                    call.parent_conversation_id.as_deref(),
-                    call.parent_turn_id.as_deref(),
-                    &call.user_id,
-                    &call.bot_id,
+                    crate::services::subagents::ParentScope {
+                        parent_conversation_id: call.parent_conversation_id.as_deref(),
+                        parent_turn_id: call.parent_turn_id.as_deref(),
+                        user_id: &call.user_id,
+                        bot_id: &call.bot_id,
+                    },
                     call.output_schema.as_ref(),
                 )
                 .await

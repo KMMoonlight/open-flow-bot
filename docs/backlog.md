@@ -122,6 +122,7 @@
 
 | # | 事项 | 位置 |
 | --- | --- | --- |
+| 23 | ✅ **已完成**（批 8）：clippy **30 → 0**，CI 的 clippy 步已钉死 `RUSTFLAGS=-D warnings`。做法：`HookEvent`（钩子 5 个入口 8 参 → 4–5）、`ParentScope` + `CompletionNotice`（子代理）、`JobInput`（`create_job` 14 → 2）、`SpanRecord`（`record_span` 9 → 2）、`DeliveryOutcome`（`record_delivery` 8 → 4）、6 个复杂类型别名、5 处零散风格，另删掉一个无调用者的 `ScheduleKind::from_str`。**共同的取舍**：这些函数的参数里都有多个相邻的 `&str`，按位置传写反编译器不拦——收进结构体不只是消警告 | `backend-rs/src/**` |
 | 12 | ✅ **已完成**。两处都改了：`agent/tools/shell.rs:326`（bash 桥接令牌）和 **`backend-rs/src/executor/routes.rs:73`**（执行器自己的 `x-executor-token` 校验）都改用 `services::crypto::constant_time_eq`。
 
 **更正我先前的说法**：我此前写"Rust 侧已完成、只剩 Python 侧"，那是错的——原条目里的 `executor/routes.rs:71` 指的是 **`backend-rs/src/executor/routes.rs`**（Rust 执行器），不是根目录的 Python `executor/`。**实际部署跑的是 Rust 执行器**（`docker-compose.yml` 用 `backend-rs/Dockerfile.executor`），所以此前漏掉的正是活代码里那处。

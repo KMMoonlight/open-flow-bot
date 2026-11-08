@@ -38,11 +38,12 @@ jobs:
         run: cargo doc --no-deps
         env:
           RUSTDOCFLAGS: -D warnings
-      # 不在 CI 里加 `-D warnings`：仓库现有 30 条 clippy warning（历史遗留），
-      # 钉死会让 CI 立刻红。这一步只挡住"lint 层面的硬错误"（比如 deny 级 lint、
-      # unsafe 用法），顺带保证 clippy 至少还能跑通。
+      # 已经清到 0 warning，所以钉死成硬失败。新增一条 warning 就必须顺手修掉，
+      # 否则它会像之前那 30 条一样攒下来、再没人回头看。
       - name: Clippy
         run: cargo clippy --all-targets
+        env:
+          RUSTFLAGS: -D warnings
 
   admin:
     name: admin (typecheck + build)
