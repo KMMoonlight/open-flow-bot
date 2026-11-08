@@ -318,4 +318,45 @@ mod tests {
             "失败或截断都要有可见标记: {expanded}"
         );
     }
+
+    /// 总计 60k 字符的预算必须真的生效：第一条被截断，第二条直接标记"预算耗尽"。
+    ///
+    /// 以前只验证了 `MAX_TOTAL_CHARS` 这个常量等于文档里的数字，**没验证它会截**。
+    #[tokio::test]
+    async fn enforces_the_total_reference_budget() {
+        use axum::Json;
+        use axum::Router;
+        use axum::routing::post;
+
+        async fn read(Json(body): Json<serde_json::Value>) -> Json<serde_json::Value> {
+            // 每个文件都回 10 万字符：足够撑爆 60k 预算。
+            let _ = body;
+            Json(serde_json::json!({
+                "content": "x".repeat(100_000),
+                "truncated": false
+            }))
+        }
+        let app = Router::new().route("/read", post(read));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut config = crate::config::Config::build(dir.path().to_path_buf()).unwrap();
+        config.executor_url = format!("http://{addr}");
+        let executor = crate::agent::executor_client::ExecutorClient::new(&config);
+
+        let expanded = expand("look @a.txt and @b.txt", "scope", &executor, &config).await;
+        assert!(
+            expanded.contains("reference truncated"),
+            "第一条应被 60k 预算截断"
+        );
+        assert!(
+            expanded.contains("omitted: total reference budget exhausted"),
+            "第二条应标记预算耗尽: {}",
+            &expanded[expanded.len().saturating_sub(400)..]
+        );
+    }
 }

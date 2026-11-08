@@ -122,7 +122,7 @@
 
 | # | 事项 | 位置 |
 | --- | --- | --- |
-| 27 | 🔶 **进行中**（批 8）：排查"`reference.md` 声称的行为有没有测试"。已补：`search` 的 `mode=semantic`/`hybrid` **回退到 keyword 并如实回报实际 mode**（此前零测试）、未知 mode 返回 400；`context_refs` 的**引用数量上限**与"无引用时不套说明块"、"读取失败要在上下文里明说"；插件的**钩子/工具配额超限必须报错拒绝**（不是静默截断）。仍缺覆盖的：语义检索的真实路径（需要 embedding 服务）、`hybrid` 的合并去重、`MAX_TOTAL_CHARS` 60k 预算耗尽分支 | `backend-rs/tests/**`、`src/services/**` |
+| 27 | ✅ **已完成**（批 8）：补上"`reference.md` 声称但没测"的行为。① `mode=semantic`/`hybrid` **回退 keyword 并如实回报 mode**、未知 mode 返 400；② **语义检索真实路径**（mock `/embeddings` + 写入向量行）与 **`hybrid` 合并去重**；③ 上下文引用 **10 个上限**、**60k 总预算耗尽**（第一条截断 + 第二条标记 omitted）、无引用时原样返回、读取失败要在上下文里明说；④ 插件**钩子/工具配额超限报错**（不是静默截断） | `backend-rs/tests/search_compress.rs`、`src/services/{context_refs,plugins}.rs` |
 | 26 | ✅ **已完成**（批 8）：`tests/doc_numbers.rs` 把文档里的数字与实测钉在一起——`refactor-batch-3.md` 的六行分层计数、`src/routes/` 的 `ApiResult<Json<Value>>` 应为 5、`api_types!` 注册条目数 == 生成的 `.ts` 文件数 == `refactor-batch-6.md` 声明的数。**统计跳过注释**（这正是之前那类错误的来源）。三条断言都用"故意破坏一次确认变红"验证过 | `backend-rs/tests/doc_numbers.rs` |
 | 25 | ✅ **已完成**（批 8）：`browser_tool_uses_conversation_session` 一直是红的，原因不是环境噪音——`ensure_public_url` 会真的做 DNS 解析（防 SSRF 的一环），测试却用 `https://example.com`，**等于要求跑测试的机器能上外网**。改成文档保留网段 IP 字面量 `http://203.0.113.10/`（走"不需要解析"那条分支，校验语义不变）。**`cargo test --all-targets` 现在 453 全绿、退出码 0**——本次会话里第一次没有已知失败 | `backend-rs/tests/tools.rs` |
 | 24 | 🔶 **部分完成**（批 8）：admin lint **28 → 14**。已修：7 处未使用导入/变量、4 处依赖数组导致的"侥幸正确"（`WorkspaceContext::refresh`、`AppShell` 的 30 秒轮询、`WorkspaceShell`、`useChatFeed` 的 cleanup）、**2 处渲染期写 ref**（`useDialog`、`useAsync`——并发渲染下渲染可能被丢弃，写着没提交的那次的回调会留在 ref 里）。
