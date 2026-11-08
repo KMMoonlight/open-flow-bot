@@ -70,19 +70,21 @@ impl ToolRegistry {
                     .unwrap_or(0);
                 let row = jobs::create_job(
                     &self.context.db,
-                    &context.user_id,
-                    &context.bot_id,
-                    &name,
-                    schedule,
-                    prompt,
-                    None,
-                    timezone,
-                    None,
-                    &skills,
-                    enabled,
-                    max_retries,
-                    retry_backoff_seconds,
-                    catch_up_max,
+                    jobs::JobInput {
+                        user_id: &context.user_id,
+                        bot_id: &context.bot_id,
+                        name: &name,
+                        schedule,
+                        prompt,
+                        command: None,
+                        timezone,
+                        conversation_id: None,
+                        skills: &skills,
+                        enabled,
+                        max_retries,
+                        retry_backoff_seconds,
+                        catch_up_max,
+                    },
                 )
                 .await
                 .map_err(|error| error.to_string())?;

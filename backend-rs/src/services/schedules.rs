@@ -26,14 +26,6 @@ impl ScheduleKind {
             Self::Once => "once",
         }
     }
-
-    pub fn from_str(value: &str) -> Self {
-        match value {
-            "interval" => Self::Interval,
-            "once" => Self::Once,
-            _ => Self::Cron,
-        }
-    }
 }
 
 #[derive(Clone, Debug)]

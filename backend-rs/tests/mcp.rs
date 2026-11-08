@@ -302,11 +302,14 @@ for line in sys.stdin:
     assert_eq!(result["content"], "stdio:hello:secret-value");
 }
 
+/// 一次授权请求记下来的东西：表单参数 + 可选的 grant 类型。
+type RecordedGrant = (HashMap<String, String>, Option<String>);
+
 #[derive(Clone, Default)]
 struct OAuthMock {
     tokens: Arc<Mutex<Vec<String>>>,
     issued: Arc<Mutex<usize>>,
-    grants: Arc<Mutex<Vec<(HashMap<String, String>, Option<String>)>>>,
+    grants: Arc<Mutex<Vec<RecordedGrant>>>,
     accepted: Arc<Mutex<Vec<String>>>,
 }
 

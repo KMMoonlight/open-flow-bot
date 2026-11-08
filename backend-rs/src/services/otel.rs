@@ -12,6 +12,21 @@ pub struct OtelExporter {
     client: reqwest::Client,
 }
 
+/// 一条要上报的 span。
+///
+/// 8 个字段里 4 个是 id/名字（都是 `&str`），按位置传容易把 `trace_id` 和 `span_id`
+/// 写反——那会生成一条谁都对不上的链路。
+pub struct SpanRecord<'a> {
+    pub trace_id: &'a str,
+    pub span_id: &'a str,
+    pub parent_span_id: Option<&'a str>,
+    pub name: &'a str,
+    pub start_ns: u128,
+    pub end_ns: u128,
+    pub attributes: Value,
+    pub error: bool,
+}
+
 impl OtelExporter {
     pub fn new(config: &Config) -> Self {
         Self {
@@ -34,17 +49,17 @@ impl OtelExporter {
         hex(&bytes)
     }
 
-    pub async fn record_span(
-        &self,
-        trace_id: &str,
-        span_id: &str,
-        parent_span_id: Option<&str>,
-        name: &str,
-        start_ns: u128,
-        end_ns: u128,
-        attributes: Value,
-        error: bool,
-    ) {
+    pub async fn record_span(&self, span: SpanRecord<'_>) {
+        let SpanRecord {
+            trace_id,
+            span_id,
+            parent_span_id,
+            name,
+            start_ns,
+            end_ns,
+            attributes,
+            error,
+        } = span;
         let Some(endpoint) = &self.endpoint else {
             return;
         };

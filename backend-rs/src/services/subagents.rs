@@ -646,7 +646,7 @@ async fn drive_created(
                     "path": value.get("path").cloned().unwrap_or_else(|| json!(worktree.path)),
                     "branch": value.get("branch").cloned().unwrap_or_else(|| json!(worktree.branch)),
                     "commits": value.get("commits").cloned().unwrap_or_else(|| json!(0)),
-                    "dirty": value.get("dirty").cloned().unwrap_or_else(|| json!(false)),
+                    "dirty": value.get("dirty").cloned().unwrap_or(json!(false)),
                 }),
                 Err(error) => {
                     tracing::warn!(%error, "failed to read subagent worktree status");

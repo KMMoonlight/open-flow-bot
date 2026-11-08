@@ -104,22 +104,44 @@ pub fn serialize_job(row: &JobRow) -> Value {
     serde_json::to_value(JobResponse::from(row)).unwrap_or(Value::Null)
 }
 
-pub async fn create_job(
-    db: &SqlitePool,
-    user_id: &str,
-    bot_id: &str,
-    name: &str,
-    schedule: &str,
-    prompt: &str,
-    command: Option<&str>,
-    timezone: &str,
-    conversation_id: Option<&str>,
-    skills: &[String],
-    enabled: bool,
-    max_retries: i64,
-    retry_backoff_seconds: i64,
-    catch_up_max: i64,
-) -> Result<JobRow, JobError> {
+/// 新建任务的全部输入。
+///
+/// 14 个参数里有 5 个是 `&str` / `Option<&str>`，按位置传的时候很容易把 `schedule`
+/// 和 `timezone` 写反——编译器不会拦，运行时才知道错。结构体让每个值都自带名字。
+pub struct JobInput<'a> {
+    pub user_id: &'a str,
+    pub bot_id: &'a str,
+    pub name: &'a str,
+    /// cron 表达式、`30m` 这类时长，或 `once`。
+    pub schedule: &'a str,
+    pub prompt: &'a str,
+    /// 与 `prompt` 二选一：要么让模型跑，要么直接跑一条命令。
+    pub command: Option<&'a str>,
+    pub timezone: &'a str,
+    pub conversation_id: Option<&'a str>,
+    pub skills: &'a [String],
+    pub enabled: bool,
+    pub max_retries: i64,
+    pub retry_backoff_seconds: i64,
+    pub catch_up_max: i64,
+}
+
+pub async fn create_job(db: &SqlitePool, input: JobInput<'_>) -> Result<JobRow, JobError> {
+    let JobInput {
+        user_id,
+        bot_id,
+        name,
+        schedule,
+        prompt,
+        command,
+        timezone,
+        conversation_id,
+        skills,
+        enabled,
+        max_retries,
+        retry_backoff_seconds,
+        catch_up_max,
+    } = input;
     let name = name.trim();
     let prompt = prompt.trim();
     let command = command.map(str::trim).filter(|value| !value.is_empty());

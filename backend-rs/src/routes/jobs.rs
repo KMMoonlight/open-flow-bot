@@ -138,19 +138,21 @@ pub async fn create(
     };
     let row = jobs::create_job(
         &state.db,
-        &device.user_id,
-        &bot_id,
-        &body.name,
-        &body.schedule,
-        &body.prompt,
-        body.command.as_deref(),
-        &body.timezone,
-        body.conversation_id.as_deref(),
-        &body.skills,
-        body.enabled,
-        body.max_retries,
-        body.retry_backoff_seconds,
-        body.catch_up_max,
+        jobs::JobInput {
+            user_id: &device.user_id,
+            bot_id: &bot_id,
+            name: &body.name,
+            schedule: &body.schedule,
+            prompt: &body.prompt,
+            command: body.command.as_deref(),
+            timezone: &body.timezone,
+            conversation_id: body.conversation_id.as_deref(),
+            skills: &body.skills,
+            enabled: body.enabled,
+            max_retries: body.max_retries,
+            retry_backoff_seconds: body.retry_backoff_seconds,
+            catch_up_max: body.catch_up_max,
+        },
     )
     .await
     .map_err(map_error)?;

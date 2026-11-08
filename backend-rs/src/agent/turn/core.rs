@@ -59,16 +59,16 @@ impl AgentRuntime {
             "user.id": turn_clone.user_id,
         });
         tokio::spawn(async move {
-            otel.record_span(
-                &trace_id,
-                &span_id,
-                None,
-                "turn",
-                start,
-                otel::now_ns(),
+            otel.record_span(crate::services::otel::SpanRecord {
+                trace_id: &trace_id,
+                span_id: &span_id,
+                parent_span_id: None,
+                name: "turn",
+                start_ns: start,
+                end_ns: otel::now_ns(),
                 attributes,
-                failed,
-            )
+                error: failed,
+            })
             .await;
         });
         self.emit_session_end(&turn_clone).await;
@@ -230,16 +230,16 @@ impl AgentRuntime {
             "resumed": true,
         });
         tokio::spawn(async move {
-            otel.record_span(
-                &trace_id,
-                &span_id,
-                None,
-                "turn",
-                start,
-                otel::now_ns(),
+            otel.record_span(crate::services::otel::SpanRecord {
+                trace_id: &trace_id,
+                span_id: &span_id,
+                parent_span_id: None,
+                name: "turn",
+                start_ns: start,
+                end_ns: otel::now_ns(),
                 attributes,
-                failed,
-            )
+                error: failed,
+            })
             .await;
         });
         self.emit_session_end(&turn_clone).await;

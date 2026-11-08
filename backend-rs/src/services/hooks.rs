@@ -350,15 +350,23 @@ fn context_from_output(raw: &str) -> Option<String> {
     Some(trimmed.to_string())
 }
 
+/// 一次投递的结果。
+///
+/// 这几个字段总是一起出现（谁投的、成没成、回了什么码、多久），分开传会让每个调用点
+/// 排一堆 `None, None, 0`，读的时候要数位置。
+pub(super) struct DeliveryOutcome<'a> {
+    pub status: &'a str,
+    pub request: Option<&'a Value>,
+    pub response_code: Option<i64>,
+    pub error: Option<&'a str>,
+    pub duration_ms: i64,
+}
+
 async fn record_delivery(
     db: &SqlitePool,
     hook: &HookRow,
     event: &str,
-    status: &str,
-    request: Option<&Value>,
-    response_code: Option<i64>,
-    error: Option<&str>,
-    duration_ms: i64,
+    outcome: DeliveryOutcome<'_>,
 ) {
     let _ = crate::db::hooks::record_delivery(
         db,
@@ -366,15 +374,17 @@ async fn record_delivery(
         &hook.id,
         &hook.user_id,
         event,
-        status,
-        request
+        outcome.status,
+        outcome
+            .request
             .map(|value| truncate(&value.to_string(), MAX_DELIVERY_REQUEST_CHARS))
             .as_deref(),
-        response_code,
-        error
+        outcome.response_code,
+        outcome
+            .error
             .map(|value| truncate(value, MAX_MESSAGE_CHARS))
             .as_deref(),
-        duration_ms,
+        outcome.duration_ms,
         &now_iso(),
     )
     .await;
@@ -420,11 +430,13 @@ async fn run_shell_hook(
             db,
             hook,
             event,
-            run.status,
-            Some(&envelope),
-            None,
-            run.error.as_deref(),
-            run.duration_ms,
+            DeliveryOutcome {
+                status: run.status,
+                request: Some(&envelope),
+                response_code: None,
+                error: run.error.as_deref(),
+                duration_ms: run.duration_ms,
+            },
         )
         .await;
         return run;
@@ -435,11 +447,13 @@ async fn run_shell_hook(
             db,
             hook,
             event,
-            run.status,
-            Some(&envelope),
-            None,
-            run.error.as_deref(),
-            run.duration_ms,
+            DeliveryOutcome {
+                status: run.status,
+                request: Some(&envelope),
+                response_code: None,
+                error: run.error.as_deref(),
+                duration_ms: run.duration_ms,
+            },
         )
         .await;
         return run;
@@ -556,11 +570,13 @@ async fn run_shell_hook(
         db,
         hook,
         event,
-        run.status,
-        Some(&envelope),
-        None,
-        run.error.as_deref(),
-        run.duration_ms,
+        DeliveryOutcome {
+            status: run.status,
+            request: Some(&envelope),
+            response_code: None,
+            error: run.error.as_deref(),
+            duration_ms: run.duration_ms,
+        },
     )
     .await;
     run
@@ -1019,11 +1035,13 @@ pub async fn deliver_webhook(
                         db,
                         hook,
                         event,
-                        "failed",
-                        Some(&body),
-                        None,
-                        Some(&format!("read webhook secret: {error}")),
-                        started.elapsed().as_millis() as i64,
+                        DeliveryOutcome {
+                            status: "failed",
+                            request: Some(&body),
+                            response_code: None,
+                            error: Some(&format!("read webhook secret: {error}")),
+                            duration_ms: started.elapsed().as_millis() as i64,
+                        },
                     )
                     .await;
                     return;
@@ -1042,11 +1060,13 @@ pub async fn deliver_webhook(
                 db,
                 hook,
                 event,
-                "failed",
-                Some(&body),
-                None,
-                Some(&format!("invalid webhook url: {error}")),
-                started.elapsed().as_millis() as i64,
+                DeliveryOutcome {
+                    status: "failed",
+                    request: Some(&body),
+                    response_code: None,
+                    error: Some(&format!("invalid webhook url: {error}")),
+                    duration_ms: started.elapsed().as_millis() as i64,
+                },
             )
             .await;
             return;
@@ -1063,11 +1083,13 @@ pub async fn deliver_webhook(
             db,
             hook,
             event,
-            "failed",
-            Some(&body),
-            None,
-            Some(&error),
-            started.elapsed().as_millis() as i64,
+            DeliveryOutcome {
+                status: "failed",
+                request: Some(&body),
+                response_code: None,
+                error: Some(&error),
+                duration_ms: started.elapsed().as_millis() as i64,
+            },
         )
         .await;
         return;
@@ -1083,11 +1105,13 @@ pub async fn deliver_webhook(
                 db,
                 hook,
                 event,
-                "failed",
-                Some(&body),
-                None,
-                Some(&format!("build webhook client: {error}")),
-                started.elapsed().as_millis() as i64,
+                DeliveryOutcome {
+                    status: "failed",
+                    request: Some(&body),
+                    response_code: None,
+                    error: Some(&format!("build webhook client: {error}")),
+                    duration_ms: started.elapsed().as_millis() as i64,
+                },
             )
             .await;
             return;
@@ -1144,11 +1168,13 @@ pub async fn deliver_webhook(
         db,
         hook,
         event,
-        if delivered { "delivered" } else { "failed" },
-        Some(&body),
-        status_code,
-        last_error.as_deref(),
-        started.elapsed().as_millis() as i64,
+        DeliveryOutcome {
+            status: if delivered { "delivered" } else { "failed" },
+            request: Some(&body),
+            response_code: status_code,
+            error: last_error.as_deref(),
+            duration_ms: started.elapsed().as_millis() as i64,
+        },
     )
     .await;
 }

@@ -312,6 +312,40 @@ async fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// 导出用的行类型。都是"某张表的一列清单"，没有复用价值，但写成别名能让
+/// `sqlx::query_as` 的调用点读得下去（否则一行里塞 8 个元组分量）。
+type BotExportRow = (
+    String,
+    String,
+    String,
+    Option<String>,
+    String,
+    Option<String>,
+    Option<String>,
+    String,
+);
+type JobExportRow = (
+    String,
+    String,
+    String,
+    String,
+    String,
+    i64,
+    Option<String>,
+    Option<String>,
+);
+type DeviceExportRow = (
+    String,
+    String,
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
+type McpExportRow = (String, String, Option<String>, Option<String>, i64);
+type AuditExportRow = (i64, String, Option<String>, Option<String>, String);
+
 async fn export_user(pool: &sqlx::SqlitePool, user_id: &str, target: &Path) -> anyhow::Result<()> {
     let user = users::get_user(pool, user_id)
         .await?
@@ -321,7 +355,7 @@ async fn export_user(pool: &sqlx::SqlitePool, user_id: &str, target: &Path) -> a
             .bind(user_id)
             .fetch_all(pool)
             .await?;
-    let bots: Vec<(String, String, String, Option<String>, String, Option<String>, Option<String>, String)> =
+    let bots: Vec<BotExportRow> =
         sqlx::query_as(
             "SELECT id, name, description, avatar, system_prompt, model, archived_at, settings_json FROM bots WHERE user_id = ? ORDER BY created_at",
         )
@@ -359,7 +393,7 @@ async fn export_user(pool: &sqlx::SqlitePool, user_id: &str, target: &Path) -> a
     .bind(user_id)
     .fetch_all(pool)
     .await?;
-    let jobs: Vec<(String, String, String, String, String, i64, Option<String>, Option<String>)> =
+    let jobs: Vec<JobExportRow> =
         sqlx::query_as(
             "SELECT name, schedule, kind, timezone, prompt, enabled, next_run_at, last_status FROM jobs WHERE user_id = ? ORDER BY created_at",
         )
@@ -372,7 +406,7 @@ async fn export_user(pool: &sqlx::SqlitePool, user_id: &str, target: &Path) -> a
     .bind(user_id)
     .fetch_all(pool)
     .await?;
-    let mcp_servers: Vec<(String, String, Option<String>, Option<String>, i64)> = sqlx::query_as(
+    let mcp_servers: Vec<McpExportRow> = sqlx::query_as(
         "SELECT name, transport, command, url, enabled FROM mcp_servers WHERE user_id = ? ORDER BY created_at",
     )
     .bind(user_id)
@@ -383,14 +417,14 @@ async fn export_user(pool: &sqlx::SqlitePool, user_id: &str, target: &Path) -> a
             .bind(user_id)
             .fetch_all(pool)
             .await?;
-    let devices: Vec<(String, String, String, String, Option<String>, Option<String>, Option<String>)> =
+    let devices: Vec<DeviceExportRow> =
         sqlx::query_as(
             "SELECT id, name, platform, created_at, last_seen_at, revoked_at, push_provider FROM devices WHERE user_id = ? ORDER BY created_at",
         )
         .bind(user_id)
         .fetch_all(pool)
         .await?;
-    let audit: Vec<(i64, String, Option<String>, Option<String>, String)> = sqlx::query_as(
+    let audit: Vec<AuditExportRow> = sqlx::query_as(
         "SELECT id, action, target, detail_json, created_at FROM audit_log WHERE user_id = ? ORDER BY id DESC LIMIT 1000",
     )
     .bind(user_id)

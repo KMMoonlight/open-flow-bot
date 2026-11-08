@@ -510,16 +510,16 @@ impl AgentRuntime {
         let trace_id = turn.id.clone();
         let parent_span_id = turn.id.get(..16).unwrap_or(&turn.id).to_string();
         tokio::spawn(async move {
-            otel.record_span(
-                &trace_id,
-                &span_id,
-                Some(&parent_span_id),
-                "tool",
-                otel_start,
-                otel::now_ns(),
+            otel.record_span(crate::services::otel::SpanRecord {
+                trace_id: &trace_id,
+                span_id: &span_id,
+                parent_span_id: Some(&parent_span_id),
+                name: "tool",
+                start_ns: otel_start,
+                end_ns: otel::now_ns(),
                 attributes,
-                is_error,
-            )
+                error: is_error,
+            })
             .await;
         });
         ToolExecution {

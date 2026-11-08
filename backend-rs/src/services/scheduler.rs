@@ -784,9 +784,7 @@ impl Scheduler {
             .ok_or_else(|| anyhow::anyhow!("job turn was not persisted"))?;
         drop(create_guard);
         self.runtime.append_user_message(&turn, &prompt).await?;
-        if let Err(error) = self.runtime.run_turn(&turn_id).await {
-            return Err(error);
-        }
+        self.runtime.run_turn(&turn_id).await?;
         let final_turn = crate::db::turns::get(&self.db, &turn_id)
             .await?
             .ok_or_else(|| anyhow::anyhow!("job turn disappeared"))?;

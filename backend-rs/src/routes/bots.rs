@@ -339,7 +339,7 @@ fn validate_bot_settings(
                 }
             }
             "system_prompt" => {
-                if !value.as_str().is_some_and(|text| text.len() <= 20_000) {
+                if value.as_str().is_none_or(|text| text.len() > 20_000) {
                     return Err(ApiError::BadRequest("system_prompt is too long".into()));
                 }
             }

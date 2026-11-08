@@ -411,7 +411,7 @@ async fn anthropic_oauth_uses_bearer_auth_and_beta_header() {
         requests[0].get("authorization").map(String::as_str),
         Some("Bearer claude-token")
     );
-    assert!(requests[0].get("x-api-key").is_none());
+    assert!(!requests[0].contains_key("x-api-key"));
     let betas = requests[0]
         .get("anthropic-beta")
         .map(String::as_str)
