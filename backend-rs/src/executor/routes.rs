@@ -68,7 +68,8 @@ fn check_token(headers: &HeaderMap, state: &ExecutorState) -> Result<(), ApiErro
         .get("x-executor-token")
         .and_then(|value| value.to_str().ok())
         .unwrap_or_default();
-    if supplied != state.config.token {
+    // 常量时间比较：共享令牌的逐字节比较会泄漏前缀长度。
+    if !crate::services::crypto::constant_time_eq(supplied, &state.config.token) {
         return Err(ApiError::Unauthorized("invalid executor token".into()));
     }
     Ok(())

@@ -122,7 +122,11 @@
 
 | # | 事项 | 位置 |
 | --- | --- | --- |
-| 12 | 🔶 **一半完成**。Rust 侧已用 `services::crypto::constant_time_eq`（原 `agent/tools.rs:4925` → 现 `agent/tools/shell.rs:326`，✅）。**剩 Python 侧**：`executor/executor_app/main.py:37` 仍是 `x_executor_token != settings.executor_token`（非常量时间）。但 `executor/` 是**已冻结的原型**（README 明文"不接受功能修复"），且是否保留取决于 #15 的决策——**冻结代码里做安全加固，还是等归档后一并处理，这个该由 #15 决定** | `executor/executor_app/main.py:37` |
+| 12 | ✅ **已完成**。两处都改了：`agent/tools/shell.rs:326`（bash 桥接令牌）和 **`backend-rs/src/executor/routes.rs:73`**（执行器自己的 `x-executor-token` 校验）都改用 `services::crypto::constant_time_eq`。
+
+**更正我先前的说法**：我此前写"Rust 侧已完成、只剩 Python 侧"，那是错的——原条目里的 `executor/routes.rs:71` 指的是 **`backend-rs/src/executor/routes.rs`**（Rust 执行器），不是根目录的 Python `executor/`。**实际部署跑的是 Rust 执行器**（`docker-compose.yml` 用 `backend-rs/Dockerfile.executor`），所以此前漏掉的正是活代码里那处。
+
+根目录 `executor/executor_app/main.py:37` 仍是 `!=`，但它**不在部署路径上**（只有 `docker-compose.python.yml` 用它），去留随 #15 | `backend-rs/src/executor/routes.rs:73` |
 | 13 | ✅ 批 5：`trigger` 里 **12 段**重复的 `record_delivery + return Err` 抽成 `refuse()`（实际 12 段不是 4 段；`refuse` 把「写投递日志 + 返回错误」绑成一对，新增拒绝分支时不可能只写一半） | `routes/webhooks.rs`（366 → 332 行） |
 | 14 | 🔶 **部分完成**（批 5 拆了 4 个：`settings::update` 315→239、`webhooks::trigger` 332→247、`tools::browser` 304→65、`stream_provider_call` 349→141）。实测剩余超长函数 4 个：`bin/admin main` 289（CLI dispatch，天然是长 match）、`config_center::describe` 286（已改成结构体构造，行数来自 109 个键的映射）、`providers::stream` 269（`MockProvider` 的脚本分支，测试脚手架）、`openai::chat_completions` 265（协议适配）。**这 4 个都是"结构上就该长"**，再拆只会把一处逻辑切成两半——批 5 之后我没有继续追这条指标，理由记在这里 | `bin/admin.rs`、`config_center.rs`、`agent/providers.rs`、`routes/openai.rs` |
 | 22 | ✅ **已完成**：`tests/columns.rs::cli_export_columns_exist_in_the_schema` 从 `bin/admin.rs` 源码里抽出每条导出 `SELECT` 的列名，逐个对 `PRAGMA table_info` 核验（跳过 `*_COLUMNS` 插值、函数与 `*`）。**不能改用 `*_COLUMNS`**——导出是刻意的列子集（不导 `password_hash` / `token_hash` / 密文）。守卫用"故意写错一个列名"验证过会红 | `backend-rs/src/bin/admin.rs:315` |
