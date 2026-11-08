@@ -20,6 +20,7 @@ use crate::config::Config;
 pub mod approvals;
 pub mod audit;
 pub mod bots;
+pub mod config_overrides;
 pub mod conversation_summaries;
 pub mod conversations;
 pub mod devices;

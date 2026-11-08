@@ -1410,11 +1410,9 @@ pub async fn load_overrides(
     db: &SqlitePool,
     secrets: &SecretStore,
 ) -> Result<HashMap<String, String>, String> {
-    let rows: Vec<(String, String, i64)> =
-        sqlx::query_as("SELECT key, value, secret FROM config_overrides")
-            .fetch_all(db)
-            .await
-            .map_err(|error| error.to_string())?;
+    let rows = crate::db::config_overrides::load_all(db)
+        .await
+        .map_err(|error| error.to_string())?;
     let mut overrides = HashMap::new();
     for (key, value, secret) in rows {
         if secret == 0 {
@@ -1570,30 +1568,17 @@ pub async fn save_overrides(
                         return Err("secret vault is not available".into());
                     }
                     secrets.put(CONFIG_SECRET_USER, key, value).await?;
-                    sqlx::query(
-                        "INSERT INTO config_overrides(key, value, secret, updated_at) VALUES(?, '', 1, ?) ON CONFLICT(key) DO UPDATE SET value = '', secret = 1, updated_at = excluded.updated_at",
-                    )
-                    .bind(key)
-                    .bind(&now)
-                    .execute(db)
-                    .await
-                    .map_err(|error| error.to_string())?;
+                    crate::db::config_overrides::put_secret_placeholder(db, key, &now)
+                        .await
+                        .map_err(|error| error.to_string())?;
                 } else {
-                    sqlx::query(
-                        "INSERT INTO config_overrides(key, value, secret, updated_at) VALUES(?, ?, 0, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, secret = 0, updated_at = excluded.updated_at",
-                    )
-                    .bind(key)
-                    .bind(value)
-                    .bind(&now)
-                    .execute(db)
-                    .await
-                    .map_err(|error| error.to_string())?;
+                    crate::db::config_overrides::put_plain(db, key, value, &now)
+                        .await
+                        .map_err(|error| error.to_string())?;
                 }
             }
             None => {
-                sqlx::query("DELETE FROM config_overrides WHERE key = ?")
-                    .bind(key)
-                    .execute(db)
+                crate::db::config_overrides::delete(db, key)
                     .await
                     .map_err(|error| error.to_string())?;
                 if *secret {

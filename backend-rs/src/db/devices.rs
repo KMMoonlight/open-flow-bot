@@ -204,6 +204,22 @@ pub async fn find(pool: &SqlitePool, id: &str) -> Result<crate::auth::Device, sq
     .await
 }
 
+/// 按 token 摘要找**未吊销、且所属用户未禁用**的设备。
+///
+/// 这两条过滤条件属于鉴权语义，不是"顺手加的 where"：少了任一条，一个被吊销的设备
+/// 或一个被禁用的用户就能继续用旧 token 访问。
+pub async fn find_active_by_token_hash(
+    pool: &SqlitePool,
+    token_hash: &str,
+) -> Result<Option<crate::auth::Device>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT d.* FROM devices d JOIN users u ON u.id = d.user_id WHERE d.token_hash = ? AND d.revoked_at IS NULL AND u.disabled_at IS NULL",
+    )
+    .bind(token_hash)
+    .fetch_optional(pool)
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

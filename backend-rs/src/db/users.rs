@@ -235,6 +235,14 @@ pub async fn list_ids(pool: &SqlitePool) -> Result<Vec<String>, sqlx::Error> {
     Ok(rows.into_iter().map(|(id,)| id).collect())
 }
 
+/// 用户角色（`admin` / 其它）。用户不存在时返回 `None`。
+pub async fn role(pool: &SqlitePool, user_id: &str) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT role FROM users WHERE id = ?")
+        .bind(user_id)
+        .fetch_optional(pool)
+        .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

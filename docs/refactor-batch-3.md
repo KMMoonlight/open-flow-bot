@@ -316,10 +316,22 @@ SQL。这一续篇把主体搬完：
 | 位置 | 开工 | 现在 |
 | --- | --- | --- |
 | `routes/` | 0 | **0** |
-| `services/` | 149 | **14** |
-| `agent/` | 54 | **28** |
+| `services/` | 149 | **13** |
+| `agent/` | 54 | **27** |
+| 顶层模块 `src/auth.rs` + `src/config_center.rs` | 7 | **0**（批 8 补漏） |
 | `bin/admin.rs`（运维 CLI） | 17 | **17**（见下） |
-| `db/` | ~200 | **386** |
+| `db/` | ~200 | **384** |
+
+> **口径更正（批 8）**：此前这些数字是用 `grep -c "sqlx::query"` 数出来的，**它会把注释里
+> 提到的 `sqlx::query_as` 也算进去**。按"真正的调用（跳过 `//` 与块注释）"重新统计后：
+> `services/` 14 → **13**、`agent/` 28 → **27**、`bin/` 18 → **17**。
+> 数字变小不是活儿变少了，是之前量多了。
+
+> **漏项更正（批 8）**：`src/auth.rs`（3 处）与 `src/config_center.rs`（4 处）**一直没被算进
+> 这张表**——我的统计只扫了 `routes/` `services/` `agent/` `bin/` 四个子目录，漏了顶层模块。
+> 已收编：`db::devices::find_active_by_token_hash`、复用既有的 `db::devices::touch`、
+> `db::users::role`、新建 `db/config_overrides.rs`（`load_all` / `put_plain` /
+> `put_secret_placeholder` / `delete`）。
 
 **`bin/admin.rs` 的 17 处是有意留下的**，其中 13 处集中在 `export_user()`——一条"把某个
 用户的全部数据导出成 JSON"的路径，每张表一条 `SELECT`，**每条只用一次**。搬进 `db/` 会
@@ -333,7 +345,7 @@ CLI 导出不会编译失败——`tests/columns.rs` 只守 `*_COLUMNS`，守不
 `secrets`、`provider_connections`、`provider_oauth`、`model_profiles`、
 `conversation_summaries`、`todos`、`agent-sql-surface`（文档，见下）。其余收编进既有模块。
 
-#### 保留在原处的 59 处，逐条给理由
+#### 保留在原处的 57 处，逐条给理由
 
 | 位置 | 处数 | 为什么留 |
 | --- | --- | --- |

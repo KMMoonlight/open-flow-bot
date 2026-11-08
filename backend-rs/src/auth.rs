@@ -42,12 +42,7 @@ pub fn bearer_token(header: Option<&str>) -> Option<String> {
 
 pub async fn authenticate_token(state: &AppState, token: &str) -> Result<Device, ApiError> {
     let hash = hash_token(token);
-    let device: Option<Device> = sqlx::query_as(
-        "SELECT d.* FROM devices d JOIN users u ON u.id = d.user_id WHERE d.token_hash = ? AND d.revoked_at IS NULL AND u.disabled_at IS NULL",
-    )
-    .bind(hash)
-            .fetch_optional(&state.db)
-            .await?;
+    let device = crate::db::devices::find_active_by_token_hash(&state.db, &hash).await?;
     let Some(device) = device else {
         return Err(ApiError::Unauthorized(
             "invalid or revoked device token".into(),
@@ -58,11 +53,7 @@ pub async fn authenticate_token(state: &AppState, token: &str) -> Result<Device,
             "too many requests; slow down and retry later".into(),
         ));
     }
-    let _ = sqlx::query("UPDATE devices SET last_seen_at = ? WHERE id = ?")
-        .bind(now_iso())
-        .bind(&device.id)
-        .execute(&state.db)
-        .await;
+    let _ = crate::db::devices::touch(&state.db, &device.id, &now_iso()).await;
     Ok(device)
 }
 
@@ -92,10 +83,7 @@ impl FromRequestParts<AppState> for Device {
 pub struct Admin(pub Device);
 
 pub async fn user_is_admin(state: &AppState, user_id: &str) -> Result<bool, ApiError> {
-    let role: Option<String> = sqlx::query_scalar("SELECT role FROM users WHERE id = ?")
-        .bind(user_id)
-        .fetch_optional(&state.db)
-        .await?;
+    let role = crate::db::users::role(&state.db, user_id).await?;
     Ok(role.as_deref() == Some("admin"))
 }
 
