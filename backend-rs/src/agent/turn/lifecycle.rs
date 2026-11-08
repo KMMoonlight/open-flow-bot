@@ -455,11 +455,13 @@ impl AgentRuntime {
             &self.db,
             self.config.clone(),
             self.registry.executor(),
-            &turn.user_id,
-            Some(&turn.bot_id),
-            &turn_scope(turn),
-            "transform_tool_result",
-            transform_data.clone(),
+            hooks::HookEvent {
+                user_id: turn.user_id.to_string(),
+                bot_id: Some(turn.bot_id.to_string()),
+                scope: turn_scope(turn).to_string(),
+                event: "transform_tool_result",
+                data: transform_data.clone(),
+            },
         )
         .await
         {
@@ -476,17 +478,19 @@ impl AgentRuntime {
                 &self.db,
                 self.config.clone(),
                 self.registry.executor(),
-                &turn.user_id,
-                Some(&turn.bot_id),
-                &turn_scope(turn),
-                "transform_terminal_output",
-                json!({
-                    "tool_name": call.name,
-                    "args": call.arguments,
-                    "input": result,
-                    "turn_id": turn.id,
-                    "session_id": turn.conversation_id,
-                }),
+                hooks::HookEvent {
+                    user_id: turn.user_id.to_string(),
+                    bot_id: Some(turn.bot_id.to_string()),
+                    scope: turn_scope(turn).to_string(),
+                    event: "transform_terminal_output",
+                    data: json!({
+                        "tool_name": call.name,
+                        "args": call.arguments,
+                        "input": result,
+                        "turn_id": turn.id,
+                        "session_id": turn.conversation_id,
+                    }),
+                },
             )
             .await
             {
@@ -580,44 +584,48 @@ impl AgentRuntime {
                 self.db.clone(),
                 self.config.clone(),
                 self.registry.executor().clone(),
-                turn.user_id.clone(),
-                Some(turn.bot_id.clone()),
-                turn_scope(turn),
-                "pre_approval_request",
-                json!({
-                    "tool_name": call.name,
-                    "args": call.arguments,
-                    "command": call.arguments.get("command"),
-                    "pattern_key": crate::agent::policy::approval_allow_key(&call.name, &call.arguments),
-                    "reason": reason,
-                    "approval_id": approval_id,
-                    "tool_call_id": call.id,
-                    "turn_id": turn.id,
-                    "session_id": turn.conversation_id,
-                }),
+                hooks::HookEvent {
+                    user_id: turn.user_id.clone(),
+                    bot_id: Some(turn.bot_id.clone()),
+                    scope: turn_scope(turn),
+                    event: "pre_approval_request",
+                    data: json!({
+                        "tool_name": call.name,
+                        "args": call.arguments,
+                        "command": call.arguments.get("command"),
+                        "pattern_key": crate::agent::policy::approval_allow_key(&call.name, &call.arguments),
+                        "reason": reason,
+                        "approval_id": approval_id,
+                        "tool_call_id": call.id,
+                        "turn_id": turn.id,
+                        "session_id": turn.conversation_id,
+                    }),
+                },
             );
             if call.name == "ask_user" {
                 hooks::emit(
                     self.db.clone(),
                     self.config.clone(),
                     self.registry.executor().clone(),
-                    turn.user_id.clone(),
-                    Some(turn.bot_id.clone()),
-                    turn_scope(turn),
-                    "on_human_input_request",
-                    json!({
-                        "kind": "clarification",
-                        "request_id": approval_id,
-                        "session_id": turn.conversation_id,
-                        "turn_id": turn.id,
-                        "prompt": clarification_shape
-                            .as_ref()
-                            .map(|shape| shape.prompt())
-                            .or_else(|| call.arguments.get("question").and_then(Value::as_str).map(str::to_string)),
-                        "questions": clarification_shape.as_ref().map(|shape| shape.questions.clone()),
-                        "allow_skip": clarification_shape.as_ref().map(|shape| shape.allow_skip),
-                        "timeout_seconds": clarification_shape.as_ref().map(|shape| shape.timeout_seconds),
-                    }),
+                    hooks::HookEvent {
+                        user_id: turn.user_id.clone(),
+                        bot_id: Some(turn.bot_id.clone()),
+                        scope: turn_scope(turn),
+                        event: "on_human_input_request",
+                        data: json!({
+                            "kind": "clarification",
+                            "request_id": approval_id,
+                            "session_id": turn.conversation_id,
+                            "turn_id": turn.id,
+                            "prompt": clarification_shape
+                                .as_ref()
+                                .map(|shape| shape.prompt())
+                                .or_else(|| call.arguments.get("question").and_then(Value::as_str).map(str::to_string)),
+                            "questions": clarification_shape.as_ref().map(|shape| shape.questions.clone()),
+                            "allow_skip": clarification_shape.as_ref().map(|shape| shape.allow_skip),
+                            "timeout_seconds": clarification_shape.as_ref().map(|shape| shape.timeout_seconds),
+                        }),
+                    },
                 );
             }
             sqlx::query(
@@ -1479,11 +1487,13 @@ impl AgentRuntime {
             self.db.clone(),
             self.config.clone(),
             self.registry.executor().clone(),
-            turn.user_id.clone(),
-            Some(turn.bot_id.clone()),
-            turn_scope(turn),
-            event,
-            data,
+            hooks::HookEvent {
+                user_id: turn.user_id.clone(),
+                bot_id: Some(turn.bot_id.clone()),
+                scope: turn_scope(turn),
+                event,
+                data,
+            },
         );
     }
 

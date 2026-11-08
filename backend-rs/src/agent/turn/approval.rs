@@ -158,20 +158,22 @@ impl AgentRuntime {
                     self.db.clone(),
                     self.config.clone(),
                     self.registry.executor().clone(),
-                    turn.user_id.clone(),
-                    Some(turn.bot_id.clone()),
-                    turn_scope(turn),
-                    "pre_approval_request",
-                    json!({
-                        "tool_name": call.name,
-                        "args": call.arguments,
-                        "command": call.arguments.get("command"),
-                        "reason": decision.1,
-                        "mode": "smart",
-                        "tool_call_id": call.id,
-                        "turn_id": turn.id,
-                        "session_id": turn.conversation_id,
-                    }),
+                    hooks::HookEvent {
+                        user_id: turn.user_id.clone(),
+                        bot_id: Some(turn.bot_id.clone()),
+                        scope: turn_scope(turn),
+                        event: "pre_approval_request",
+                        data: json!({
+                            "tool_name": call.name,
+                            "args": call.arguments,
+                            "command": call.arguments.get("command"),
+                            "reason": decision.1,
+                            "mode": "smart",
+                            "tool_call_id": call.id,
+                            "turn_id": turn.id,
+                            "session_id": turn.conversation_id,
+                        }),
+                    },
                 );
                 let verdict = self
                     .smart_review(turn, &call, inputs.provider, inputs.model)
@@ -186,19 +188,21 @@ impl AgentRuntime {
                         self.db.clone(),
                         self.config.clone(),
                         self.registry.executor().clone(),
-                        turn.user_id.clone(),
-                        Some(turn.bot_id.clone()),
-                        turn_scope(turn),
-                        "post_approval_response",
-                        json!({
-                            "tool_name": call.name,
-                            "args": call.arguments,
-                            "tool_call_id": call.id,
-                            "turn_id": turn.id,
-                            "session_id": turn.conversation_id,
-                            "choice": choice,
-                            "decided_by": "smart",
-                        }),
+                        hooks::HookEvent {
+                            user_id: turn.user_id.clone(),
+                            bot_id: Some(turn.bot_id.clone()),
+                            scope: turn_scope(turn),
+                            event: "post_approval_response",
+                            data: json!({
+                                "tool_name": call.name,
+                                "args": call.arguments,
+                                "tool_call_id": call.id,
+                                "turn_id": turn.id,
+                                "session_id": turn.conversation_id,
+                                "choice": choice,
+                                "decided_by": "smart",
+                            }),
+                        },
                     );
                 }
                 match verdict {

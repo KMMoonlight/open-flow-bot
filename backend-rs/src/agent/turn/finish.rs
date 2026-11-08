@@ -85,18 +85,20 @@ impl AgentRuntime {
             self.db.clone(),
             self.config.clone(),
             self.registry.executor().clone(),
-            turn.user_id.clone(),
-            Some(turn.bot_id.clone()),
-            turn_scope(turn),
-            "post_llm_call",
-            json!({
-                "session_id": turn.conversation_id,
-                "turn_id": turn.id,
-                "user_message": user_message,
-                "assistant_response": text.chars().take(10_000).collect::<String>(),
-                "model": model,
-                "platform": "api",
-            }),
+            hooks::HookEvent {
+                user_id: turn.user_id.clone(),
+                bot_id: Some(turn.bot_id.clone()),
+                scope: turn_scope(turn),
+                event: "post_llm_call",
+                data: json!({
+                    "session_id": turn.conversation_id,
+                    "turn_id": turn.id,
+                    "user_message": user_message,
+                    "assistant_response": text.chars().take(10_000).collect::<String>(),
+                    "model": model,
+                    "platform": "api",
+                }),
+            },
         );
         self.complete(turn).await?;
         self.maybe_extract_memories(turn, settings.raw_map(), model)

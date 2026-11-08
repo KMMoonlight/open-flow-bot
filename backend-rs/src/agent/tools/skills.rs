@@ -118,18 +118,20 @@ impl ToolRegistry {
             &self.context.db,
             self.context.config.clone(),
             &self.context.executor,
-            &context.user_id,
-            Some(&context.bot_id),
-            &context.executor_scope(),
-            "on_skill_lifecycle",
-            json!({
-                "action": action,
-                "name": name,
-                "path": arguments.get("path"),
-                "result": result,
-                "turn_id": context.turn_id,
-                "session_id": context.conversation_id,
-            }),
+            hooks::HookEvent {
+                user_id: context.user_id.to_string(),
+                bot_id: Some(context.bot_id.to_string()),
+                scope: context.executor_scope().to_string(),
+                event: "on_skill_lifecycle",
+                data: json!({
+                    "action": action,
+                    "name": name,
+                    "path": arguments.get("path"),
+                    "result": result,
+                    "turn_id": context.turn_id,
+                    "session_id": context.conversation_id,
+                }),
+            },
         )
         .await;
         Ok(result)

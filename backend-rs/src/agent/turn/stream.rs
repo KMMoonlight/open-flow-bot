@@ -330,18 +330,20 @@ impl AgentRuntime {
                     &self.db,
                     self.config.clone(),
                     self.registry.executor(),
-                    &turn.user_id,
-                    Some(&turn.bot_id),
-                    &turn_scope(turn),
-                    "transform_api_error_classification",
-                    json!({
-                        "error": error.clone(),
-                        "provider": plan.name.clone(),
-                        "model": plan.model,
-                        "attempt": attempt,
-                        "status": "error",
-                        "input": error.clone(),
-                    }),
+                    hooks::HookEvent {
+                        user_id: turn.user_id.to_string(),
+                        bot_id: Some(turn.bot_id.to_string()),
+                        scope: turn_scope(turn).to_string(),
+                        event: "transform_api_error_classification",
+                        data: json!({
+                            "error": error.clone(),
+                            "provider": plan.name.clone(),
+                            "model": plan.model,
+                            "attempt": attempt,
+                            "status": "error",
+                            "input": error.clone(),
+                        }),
+                    },
                 )
                 .await;
                 provider_error = Some(classified.unwrap_or(error));
@@ -465,11 +467,13 @@ impl AgentRuntime {
                 &self.db,
                 self.config.clone(),
                 self.registry.executor(),
-                &turn.user_id,
-                Some(&turn.bot_id),
-                &turn_scope(turn),
-                "transform_llm_output",
-                data,
+                hooks::HookEvent {
+                    user_id: turn.user_id.to_string(),
+                    bot_id: Some(turn.bot_id.to_string()),
+                    scope: turn_scope(turn).to_string(),
+                    event: "transform_llm_output",
+                    data,
+                },
             )
             .await
             {

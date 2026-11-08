@@ -544,15 +544,17 @@ pub async fn delete(
         &state.db,
         state.config.clone(),
         &state.executor,
-        &device.user_id,
-        Some(&bot_id),
-        &device.user_id,
-        "on_session_delete",
-        json!({
-            "session_id": conversation_id,
-            "turn_id": null,
-            "platform": "api",
-        }),
+        hooks::HookEvent {
+            user_id: device.user_id.to_string(),
+            bot_id: Some(bot_id.to_string()),
+            scope: device.user_id.to_string(),
+            event: "on_session_delete",
+            data: json!({
+                "session_id": conversation_id,
+                "turn_id": null,
+                "platform": "api",
+            }),
+        },
     )
     .await;
     Ok(axum::http::StatusCode::NO_CONTENT)
@@ -722,18 +724,20 @@ pub async fn regenerate(
         &state.db,
         state.config.clone(),
         &state.executor,
-        &device.user_id,
-        bot_id.as_deref(),
-        &device.user_id,
-        "on_session_reset",
-        json!({
-            "session_id": conversation_id,
-            "turn_id": turn_id,
-            "reason": "regenerate",
-            "from_seq": seq,
-            "removed_messages": removed,
-            "platform": "api",
-        }),
+        hooks::HookEvent {
+            user_id: device.user_id.to_string(),
+            bot_id: bot_id.clone(),
+            scope: device.user_id.to_string(),
+            event: "on_session_reset",
+            data: json!({
+                "session_id": conversation_id,
+                "turn_id": turn_id,
+                "reason": "regenerate",
+                "from_seq": seq,
+                "removed_messages": removed,
+                "platform": "api",
+            }),
+        },
     )
     .await;
     let event = record_event(

@@ -552,17 +552,19 @@ async fn drive_created(
         db.clone(),
         runtime.config.clone(),
         runtime.registry.executor().clone(),
-        user_id.clone(),
-        Some(bot_id.clone()),
-        scope.clone(),
-        "subagent_start",
-        json!({
-            "parent_session_id": parent_conversation_id,
-            "parent_turn_id": parent_turn_id,
-            "child_session_id": child_id,
-            "child_subagent_id": run_id,
-            "child_goal": goal,
-        }),
+        hooks::HookEvent {
+            user_id: user_id.clone(),
+            bot_id: Some(bot_id.clone()),
+            scope: scope.clone(),
+            event: "subagent_start",
+            data: json!({
+                "parent_session_id": parent_conversation_id,
+                "parent_turn_id": parent_turn_id,
+                "child_session_id": child_id,
+                "child_subagent_id": run_id,
+                "child_goal": goal,
+            }),
+        },
     );
     let run_result = Box::pin(runtime.run_turn(&turn_id)).await;
     let mut final_turn = crate::db::turns::get(db, &turn_id)
@@ -693,20 +695,22 @@ async fn drive_created(
         db.clone(),
         runtime.config.clone(),
         runtime.registry.executor().clone(),
-        user_id.clone(),
-        Some(bot_id.clone()),
-        scope,
-        "subagent_stop",
-        json!({
-            "parent_session_id": parent_conversation_id,
-            "parent_turn_id": parent_turn_id,
-            "child_session_id": child_id,
-            "child_subagent_id": run_id,
-            "child_goal": goal,
-            "child_summary": output.chars().take(2_000).collect::<String>(),
-            "child_status": status,
-            "duration_ms": started.elapsed().as_millis() as i64,
-        }),
+        hooks::HookEvent {
+            user_id: user_id.clone(),
+            bot_id: Some(bot_id.clone()),
+            scope,
+            event: "subagent_stop",
+            data: json!({
+                "parent_session_id": parent_conversation_id,
+                "parent_turn_id": parent_turn_id,
+                "child_session_id": child_id,
+                "child_subagent_id": run_id,
+                "child_goal": goal,
+                "child_summary": output.chars().take(2_000).collect::<String>(),
+                "child_status": status,
+                "duration_ms": started.elapsed().as_millis() as i64,
+            }),
+        },
     );
     Ok(SubagentResult {
         id: run_id,

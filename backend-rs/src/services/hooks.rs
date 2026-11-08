@@ -394,10 +394,7 @@ async fn run_shell_hook(
     db: &SqlitePool,
     executor: &ExecutorClient,
     hook: &HookRow,
-    event: &str,
-    bot_id: Option<&str>,
-    scope: &str,
-    data: &Value,
+    ev: &HookEvent<'_>,
     control: bool,
 ) -> ShellRun {
     let started = Instant::now();
@@ -413,7 +410,7 @@ async fn run_shell_hook(
         .and_then(Value::as_u64)
         .unwrap_or(10)
         .clamp(1, 60);
-    let envelope = envelope(hook, event, bot_id, data);
+    let envelope = envelope(hook, ev.event, ev.bot_id.as_deref(), &ev.data);
     let fail = |status: &'static str, message: String| ShellRun {
         outcome: if control {
             ShellOutcome::Block(message.clone())
@@ -429,7 +426,7 @@ async fn run_shell_hook(
         record_delivery(
             db,
             hook,
-            event,
+            ev.event,
             DeliveryOutcome {
                 status: run.status,
                 request: Some(&envelope),
@@ -446,7 +443,7 @@ async fn run_shell_hook(
         record_delivery(
             db,
             hook,
-            event,
+            ev.event,
             DeliveryOutcome {
                 status: run.status,
                 request: Some(&envelope),
@@ -460,7 +457,7 @@ async fn run_shell_hook(
     }
     let input = envelope.to_string();
     let result = executor
-        .hook_exec(scope, &command, timeout_seconds, &input)
+        .hook_exec(&ev.scope, &command, timeout_seconds, &input)
         .await;
     let run = match result {
         Ok(value) => {
@@ -513,7 +510,7 @@ async fn run_shell_hook(
                     truncate(stderr.trim(), 500)
                 );
                 fail("failed", message)
-            } else if is_transform_event(event) {
+            } else if is_transform_event(ev.event) {
                 match transform_output(stdout) {
                     Some(value) => ShellRun {
                         outcome: ShellOutcome::Replace(value),
@@ -528,7 +525,7 @@ async fn run_shell_hook(
                         duration_ms: started.elapsed().as_millis() as i64,
                     },
                 }
-            } else if event == "pre_llm_call" {
+            } else if ev.event == "pre_llm_call" {
                 match context_from_output(stdout) {
                     Some(context) => ShellRun {
                         outcome: ShellOutcome::Context(context),
@@ -569,7 +566,7 @@ async fn run_shell_hook(
     record_delivery(
         db,
         hook,
-        event,
+        ev.event,
         DeliveryOutcome {
             status: run.status,
             request: Some(&envelope),
@@ -647,10 +644,13 @@ pub async fn pre_tool_call(
                     db,
                     executor,
                     &hook,
-                    "pre_tool_call",
-                    bot_id,
-                    scope,
-                    &data,
+                    &HookEvent {
+                        user_id: user_id.to_string(),
+                        bot_id: bot_id.map(str::to_string),
+                        scope: scope.to_string(),
+                        event: "pre_tool_call",
+                        data: data.clone(),
+                    },
                     true,
                 )
                 .await;
@@ -724,10 +724,13 @@ pub async fn pre_llm_call(
                     db,
                     executor,
                     &hook,
-                    "pre_llm_call",
-                    bot_id,
-                    scope,
-                    &data,
+                    &HookEvent {
+                        user_id: user_id.to_string(),
+                        bot_id: bot_id.map(str::to_string),
+                        scope: scope.to_string(),
+                        event: "pre_llm_call",
+                        data: data.clone(),
+                    },
                     true,
                 )
                 .await;
@@ -757,18 +760,32 @@ pub async fn pre_llm_call(
 
 /// Emit an observer event. Shell hooks run in the background; webhooks are
 /// signed and delivered in the background.
-pub fn emit(
-    db: SqlitePool,
-    config: Arc<Config>,
-    executor: ExecutorClient,
-    user_id: String,
-    bot_id: Option<String>,
-    scope: String,
-    event: &'static str,
-    data: Value,
-) {
+/// 一次钩子事件：谁发生的、什么范围、哪个事件、附带什么数据。
+///
+/// 这五个值在任何钩子调用点都同时出现，而且 `event` / `scope` 都是 `&str`——
+/// 按位置传的时候把它们写反，编译器不会拦。
+pub struct HookEvent<'a> {
+    pub user_id: String,
+    pub bot_id: Option<String>,
+    pub scope: String,
+    /// 事件名。用 `&'a str` 而不是 `&'static str`：`POST /hooks/{id}/test` 的事件名
+    /// 来自请求体，钉成 `'static` 会逼调用方去 leak 一个字符串。
+    pub event: &'a str,
+    pub data: Value,
+}
+
+pub fn emit(db: SqlitePool, config: Arc<Config>, executor: ExecutorClient, ev: HookEvent<'_>) {
+    let HookEvent {
+        user_id,
+        bot_id,
+        scope,
+        event,
+        data,
+    } = ev;
+    // `emit` 把工作搬进 spawned task，事件名必须变成 owned。
+    let event = event.to_string();
     tokio::spawn(async move {
-        let hooks = matching_hooks(&db, &user_id, bot_id.as_deref(), event)
+        let hooks = matching_hooks(&db, &user_id, bot_id.as_deref(), &event)
             .await
             .unwrap_or_default();
         for hook in hooks {
@@ -778,10 +795,13 @@ pub fn emit(
                         &db,
                         &executor,
                         &hook,
-                        event,
-                        bot_id.as_deref(),
-                        &scope,
-                        &data,
+                        &HookEvent {
+                            user_id: user_id.clone(),
+                            bot_id: bot_id.clone(),
+                            scope: scope.clone(),
+                            event: &event,
+                            data: data.clone(),
+                        },
                         false,
                     )
                     .await;
@@ -790,7 +810,7 @@ pub fn emit(
                     db.clone(),
                     config.clone(),
                     hook,
-                    event.to_string(),
+                    event.clone(),
                     bot_id.clone(),
                     data.clone(),
                 ),
@@ -806,28 +826,23 @@ pub async fn emit_now(
     db: &SqlitePool,
     config: Arc<Config>,
     executor: &ExecutorClient,
-    user_id: &str,
-    bot_id: Option<&str>,
-    scope: &str,
-    event: &'static str,
-    data: Value,
+    ev: HookEvent<'_>,
 ) {
-    let hooks = matching_hooks(db, user_id, bot_id, event)
+    let hooks = matching_hooks(db, &ev.user_id, ev.bot_id.as_deref(), ev.event)
         .await
         .unwrap_or_default();
     for hook in hooks {
         match hook.kind.as_str() {
             "shell" => {
-                let _ =
-                    run_shell_hook(db, executor, &hook, event, bot_id, scope, &data, false).await;
+                let _ = run_shell_hook(db, executor, &hook, &ev, false).await;
             }
             "webhook" => spawn_webhook(
                 db.clone(),
                 config.clone(),
                 hook,
-                event.to_string(),
-                bot_id.map(str::to_string),
-                data.clone(),
+                ev.event.to_string(),
+                ev.bot_id.clone(),
+                ev.data.clone(),
             ),
             _ => {}
         }
@@ -869,10 +884,13 @@ pub async fn pre_command(
                     db,
                     executor,
                     &hook,
-                    "pre_command",
-                    bot_id,
-                    scope,
-                    &data,
+                    &HookEvent {
+                        user_id: user_id.to_string(),
+                        bot_id: bot_id.map(str::to_string),
+                        scope: scope.to_string(),
+                        event: "pre_command",
+                        data: data.clone(),
+                    },
                     true,
                 )
                 .await;
@@ -921,10 +939,13 @@ pub async fn pre_verify(
                     db,
                     executor,
                     &hook,
-                    "pre_verify",
-                    bot_id,
-                    scope,
-                    &data,
+                    &HookEvent {
+                        user_id: user_id.to_string(),
+                        bot_id: bot_id.map(str::to_string),
+                        scope: scope.to_string(),
+                        event: "pre_verify",
+                        data: data.clone(),
+                    },
                     true,
                 )
                 .await;
@@ -954,26 +975,27 @@ pub async fn transform(
     db: &SqlitePool,
     config: Arc<Config>,
     executor: &ExecutorClient,
-    user_id: &str,
-    bot_id: Option<&str>,
-    scope: &str,
-    event: &'static str,
-    data: Value,
+    ev: HookEvent<'_>,
 ) -> Option<String> {
-    let hooks = matching_hooks(db, user_id, bot_id, event)
+    let hooks = matching_hooks(db, &ev.user_id, ev.bot_id.as_deref(), ev.event)
         .await
         .unwrap_or_default();
     let mut current: Option<String> = None;
     for hook in hooks {
-        let mut payload = data.clone();
+        let mut payload = ev.data.clone();
         if let Some(value) = &current {
             payload["input"] = Value::String(value.clone());
         }
+        let outgoing = HookEvent {
+            user_id: ev.user_id.clone(),
+            bot_id: ev.bot_id.clone(),
+            scope: ev.scope.clone(),
+            event: ev.event,
+            data: payload.clone(),
+        };
         match hook.kind.as_str() {
             "shell" => {
-                let run =
-                    run_shell_hook(db, executor, &hook, event, bot_id, scope, &payload, false)
-                        .await;
+                let run = run_shell_hook(db, executor, &hook, &outgoing, false).await;
                 if let ShellOutcome::Replace(value) = run.outcome {
                     current = Some(value);
                 }
@@ -982,8 +1004,8 @@ pub async fn transform(
                 db.clone(),
                 config.clone(),
                 hook,
-                event.to_string(),
-                bot_id.map(str::to_string),
+                ev.event.to_string(),
+                ev.bot_id.clone(),
                 payload,
             ),
             _ => {}
@@ -1216,14 +1238,11 @@ pub async fn test_hook(
     config: &Config,
     executor: &ExecutorClient,
     hook: &HookRow,
-    bot_id: Option<&str>,
-    scope: &str,
-    event: &str,
-    data: &Value,
+    ev: HookEvent<'_>,
 ) -> Value {
     match hook.kind.as_str() {
         "shell" => {
-            let run = run_shell_hook(db, executor, hook, event, bot_id, scope, data, true).await;
+            let run = run_shell_hook(db, executor, hook, &ev, true).await;
             let result = match run.outcome {
                 ShellOutcome::None => json!(null),
                 ShellOutcome::Block(message) => json!({"action": "block", "message": message}),
@@ -1242,7 +1261,7 @@ pub async fn test_hook(
             })
         }
         "webhook" => {
-            deliver_webhook(db, config, hook, event, bot_id, data).await;
+            deliver_webhook(db, config, hook, ev.event, ev.bot_id.as_deref(), &ev.data).await;
             let row = crate::db::hooks::latest_delivery(db, &hook.id)
                 .await
                 .unwrap_or(None);

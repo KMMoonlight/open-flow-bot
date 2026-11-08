@@ -212,16 +212,18 @@ impl TurnPlan {
                 runtime.db.clone(),
                 runtime.config.clone(),
                 runtime.registry.executor().clone(),
-                turn.user_id.clone(),
-                Some(turn.bot_id.clone()),
-                turn_scope(turn),
-                "on_session_start",
-                json!({
-                    "session_id": turn.conversation_id,
-                    "turn_id": turn.id,
-                    "model": model,
-                    "platform": "api",
-                }),
+                hooks::HookEvent {
+                    user_id: turn.user_id.clone(),
+                    bot_id: Some(turn.bot_id.clone()),
+                    scope: turn_scope(turn),
+                    event: "on_session_start",
+                    data: json!({
+                        "session_id": turn.conversation_id,
+                        "turn_id": turn.id,
+                        "model": model,
+                        "platform": "api",
+                    }),
+                },
             );
         }
         let hook_context = hooks::pre_llm_call(

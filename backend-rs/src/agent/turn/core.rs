@@ -456,20 +456,22 @@ impl AgentRuntime {
             self.db.clone(),
             self.config.clone(),
             self.registry.executor().clone(),
-            turn.user_id.clone(),
-            Some(turn.bot_id.clone()),
-            turn_scope(turn),
-            "post_tool_call",
-            json!({
-                "tool_name": call.name,
-                "args": call.arguments,
-                "result": result.chars().take(10_000).collect::<String>(),
-                "tool_call_id": call.id,
-                "turn_id": turn.id,
-                "conversation_id": turn.conversation_id,
-                "duration_ms": duration_ms,
-                "status": status,
-            }),
+            hooks::HookEvent {
+                user_id: turn.user_id.clone(),
+                bot_id: Some(turn.bot_id.clone()),
+                scope: turn_scope(turn),
+                event: "post_tool_call",
+                data: json!({
+                    "tool_name": call.name,
+                    "args": call.arguments,
+                    "result": result.chars().take(10_000).collect::<String>(),
+                    "tool_call_id": call.id,
+                    "turn_id": turn.id,
+                    "conversation_id": turn.conversation_id,
+                    "duration_ms": duration_ms,
+                    "status": status,
+                }),
+            },
         );
     }
 

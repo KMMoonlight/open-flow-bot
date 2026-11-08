@@ -494,10 +494,13 @@ pub async fn test(
         &state.config,
         &state.executor,
         &row,
-        row.bot_id.as_deref(),
-        &device.user_id,
-        event,
-        &data,
+        hooks::HookEvent {
+            user_id: device.user_id.clone(),
+            bot_id: row.bot_id.clone(),
+            scope: device.user_id.clone(),
+            event,
+            data,
+        },
     )
     .await;
     Ok(Json(HookTestResult {
