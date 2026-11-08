@@ -277,4 +277,45 @@ mod tests {
     fn escapes_attributes() {
         assert_eq!(escape_attribute(r#"a"b<c>&"#), "a&quot;b&lt;c&gt;&amp;");
     }
+
+    /// `reference.md` 写着"最多 10 个"，但没有测试守过它会真的截断。
+    #[test]
+    fn caps_references_at_the_documented_limit() {
+        let text: String = (0..25).map(|i| format!("@file{i}.txt ")).collect();
+        let found = mentions(&text);
+        assert_eq!(found.len(), MAX_REFS);
+        assert_eq!(found[0], "file0.txt");
+        assert_eq!(found[MAX_REFS - 1], format!("file{}.txt", MAX_REFS - 1));
+    }
+
+    /// 没有引用时原样返回——不能凭空套一层说明块，那会污染每一轮对话。
+    #[tokio::test]
+    async fn leaves_text_without_references_untouched() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let config = crate::config::Config::build(dir.path().to_path_buf()).unwrap();
+        let executor = crate::agent::executor_client::ExecutorClient::new(&config);
+        let text = "just a normal message with an @ sign in the middle: a@b.com";
+        let expanded = expand(text, "scope", &executor, &config).await;
+        assert_eq!(expanded, text);
+        assert!(!expanded.contains("context-references"));
+    }
+
+    /// 取内容失败时要在上下文里**明说失败**，而不是静默丢掉这个引用——
+    /// 否则模型会以为文件是空的。
+    #[tokio::test]
+    async fn reports_unreadable_references_inline() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut config = crate::config::Config::build(dir.path().to_path_buf()).unwrap();
+        // 指向一个不会有人监听的端口，读取必然失败。
+        config.executor_url = "http://127.0.0.1:9".into();
+        let executor = crate::agent::executor_client::ExecutorClient::new(&config);
+        let expanded = expand("check @missing.txt", "scope", &executor, &config).await;
+        assert!(expanded.contains("CONTEXT"), "{expanded}");
+        assert!(expanded.contains("target=\"missing.txt\""), "{expanded}");
+        assert!(expanded.contains("context-references"), "{expanded}");
+        assert!(
+            expanded.contains("ERROR") || expanded.contains("…"),
+            "失败或截断都要有可见标记: {expanded}"
+        );
+    }
 }

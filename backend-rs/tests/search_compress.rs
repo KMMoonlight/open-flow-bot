@@ -277,3 +277,57 @@ async fn fts_search_is_order_independent() {
         "FTS should match terms regardless of order: {hits}"
     );
 }
+
+/// `reference.md` 写着 `mode=semantic` / `mode=hybrid` 的行为，还有"embeddings 未配置或
+/// 没有索引时自动回退到关键词模式，响应里的 `mode` 字段会说明实际使用的模式"。
+/// **这两条此前没有任何测试**——实现改了也不会有人知道。
+#[tokio::test]
+async fn search_modes_fall_back_and_report_the_actual_mode() {
+    let (_dir, state, token) = setup().await;
+    let conversation = conversation(&state, &token).await;
+    turn(&state, &token, &conversation, "/echo needle-beta", "m1").await;
+
+    // 默认（不传 mode）走关键词，响应要如实说 keyword。
+    let (status, body) = call(&state, &token, "GET", "/v1/search?q=needle-beta", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["mode"], "keyword");
+    assert!(!body["hits"].as_array().unwrap().is_empty());
+
+    // 这个测试环境没有 embedding 配置，所以 semantic 必须**回退**到 keyword，
+    // 而不是返回空结果或报错——且 mode 要写实际用的那条。
+    let (status, body) = call(
+        &state,
+        &token,
+        "GET",
+        "/v1/search?q=needle-beta&mode=semantic",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["mode"], "keyword", "没有 embedding 时应回退并说明");
+    assert!(!body["hits"].as_array().unwrap().is_empty());
+
+    // hybrid 同理：拿不到语义结果时仍然要有关键词结果。
+    let (status, body) = call(
+        &state,
+        &token,
+        "GET",
+        "/v1/search?q=needle-beta&mode=hybrid",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["mode"], "keyword");
+    assert!(!body["hits"].as_array().unwrap().is_empty());
+
+    // 未知 mode 必须被拒绝，而不是被当成 keyword 悄悄接受。
+    let (status, _) = call(
+        &state,
+        &token,
+        "GET",
+        "/v1/search?q=needle-beta&mode=fuzzy",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}

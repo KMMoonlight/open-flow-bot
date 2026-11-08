@@ -654,4 +654,51 @@ mod tests {
         assert!(infos().is_empty());
         assert!(tool_schemas().is_empty());
     }
+
+    /// `reference.md` 写着"每插件最多 16 个钩子、32 个工具"。超了要**报错拒绝**，
+    /// 不是静默截断——静默截断会让操作者以为钩子生效了，实际没跑。
+    #[tokio::test]
+    async fn rejects_plugins_over_the_documented_quotas() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut config = Config::build(dir.path().join("data")).unwrap();
+        config.plugins_dir = dir.path().join("plugins");
+        std::fs::create_dir_all(&config.plugins_dir).unwrap();
+
+        let hooks: Vec<Value> = (0..=MAX_HOOKS_PER_PLUGIN)
+            .map(|i| {
+                json!({
+                    "name": format!("h{i}"),
+                    "kind": "shell",
+                    "events": ["post_tool_call"],
+                    "command": "true"
+                })
+            })
+            .collect();
+        let manifest: PluginManifest =
+            serde_json::from_value(json!({"name": "too-many-hooks", "hooks": hooks})).unwrap();
+        let mut seen = HashSet::new();
+        let error = compile_manifest(&config, dir.path(), manifest, &mut seen)
+            .await
+            .expect_err("钩子超限必须拒绝");
+        assert!(error.contains("more than"), "{error}");
+
+        let tools: Vec<Value> = (0..=MAX_TOOLS_PER_PLUGIN)
+            .map(|i| {
+                json!({
+                    "name": format!("t{i}"),
+                    "description": "d",
+                    "kind": "shell",
+                    "command": "true",
+                    "parameters": {"type": "object", "properties": {}}
+                })
+            })
+            .collect();
+        let manifest: PluginManifest =
+            serde_json::from_value(json!({"name": "too-many-tools", "tools": tools})).unwrap();
+        let mut seen = HashSet::new();
+        let error = compile_manifest(&config, dir.path(), manifest, &mut seen)
+            .await
+            .expect_err("工具超限必须拒绝");
+        assert!(error.contains("more than"), "{error}");
+    }
 }
