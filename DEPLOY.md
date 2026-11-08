@@ -328,6 +328,18 @@ docker compose ps
 
 数据库 schema 由 `backend-rs/migrations` 管理；改表必须新增迁移脚本，不能靠自动建表。
 
+### 只跑一个 `api` 实例
+
+**这是有意选择，不是遗漏**：存储是 SQLite（单写者），多副本的写入照样串行；而每用户的
+并发回合上限（`MAX_CONCURRENT_TURNS_PER_USER`）是靠**进程内**锁实现的——两个 `api` 容器
+同时跑，这个上限会被突破成「上限 × 容器数」。
+
+另外，重启会把 `queued`/`running` 的回合标成 `interrupted`，**不会自动续跑**，用户需要重发。
+所以升级时尽量挑空闲时段，`docker compose up -d` 之后确认没有正在跑的回合。
+
+要横向扩展得先换状态层（或做读写分离），不是加个队列能解决的——详见
+[docs/reference.md](docs/reference.md) 的「单实例部署」一节。
+
 ## 10. 备份
 
 ```bash

@@ -41,7 +41,25 @@ pub fn start_turn(self: &Arc<Self>, turn_id: String) {
 | **B. 接口 + 心跳认领** | A + `turns` 表加 `heartbeat_at`/`claimed_by`；`recover` 只回收心跳超时的；认领用条件 UPDATE 抢占 | 迁移 + 抢占逻辑 + 并发测试 + 与 `TURN_CREATE_LOCK` 的关系重定，**约 2–3 天** | 支持多实例；崩溃后能续跑（至少能安全重跑） |
 | **C. 不做，写明是选择** | 文档明确"单实例部署是有意选择"，把限制写在 README 与运维文档 | 半小时 | 0 债务、0 风险；但多实例需求出现时要重来 |
 
-### 我的建议：**A + C**
+### 实际决定：**A + C**（2026-11，已执行）
+
+用户按建议选了 A + C，两项都做完了：
+
+**A（抽接口）** — `agent::runtime::TurnQueue` trait + `InProcessQueue` 默认实现；
+`AgentRuntime::with_queue()` 可注入。`start_turn` 改为 `self.queue.enqueue(self, turn_id)`，
+**五个调用点一行没动**，行为与改造前一致（仍然是进程内 spawn，不追踪进度、不重试）。
+测试 `start_turn_goes_through_the_injected_queue` 注入一个只记录的队列，验证 `start_turn`
+确实走它——把 `start_turn` 改回直接 spawn，这条测试立刻红（已验证）。
+
+**C（写明是选择）** — 三处文档写清单实例是**有意选择**而不是欠账：`docs/reference.md`
+新增「单实例部署（有意选择，不是"还没做"）」一节（含两个具体后果与将来的迁移路径）、
+`DEPLOY.md` 新增「只跑一个 `api` 实例」、`README.md` 的「还没做」列表里移出"水平扩展"
+并链到那节。
+
+所以 #11 **结项**，但结的是"留出替换点 + 把限制写成明确选择"，**不是"支持多实例"**。
+多实例仍然没做，且按上面的分析，它需要的是先换状态层。
+
+### 当初的建议（存档）
 
 理由：**B 是为"多实例"这个还没发生的前提付费**，而 SQLite 单写者已经把这收益压得很低
 ——即使多个 API 实例，写仍然串行。真正会痛的是"崩溃后续跑"，而它需要的是回合级幂等

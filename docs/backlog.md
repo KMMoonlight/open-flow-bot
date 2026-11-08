@@ -116,7 +116,19 @@
 - **问题**：turn = 进程内 `tokio::spawn`；SQLite 单写者 + 5 连接池；崩溃后只能 recover 成 `interrupted`，无法续跑。
 - **动作**：把"取 turn → 执行"抽成 `TurnQueue` 接口，当前实现是内存 spawn；turn 加心跳字段以支持崩溃后重新认领。
 - **完成标准**：多实例只换 `TurnQueue` 实现，`run_turn` 不改。
-- **待决策**：三个方案（只抽接口半天 / 心跳认领 2–3 天 / 不做并写明选择）与实测事实、以及**"保持现状的成本"**见 [`docs/decision-pending-two.md`](decision-pending-two.md)。
+- **已决定（A + C）并执行**：
+  - **A**：抽出 `agent::runtime::TurnQueue` trait + `InProcessQueue` 默认实现，`AgentRuntime::with_queue()`
+    可注入；`start_turn` 改为 `self.queue.enqueue(self, turn_id)`，**五个调用点一行没动**，
+    行为与改造前一致（仍是进程内 spawn）。测试 `start_turn_goes_through_the_injected_queue`
+    注入只记录的队列验证它确实走队列——把 `start_turn` 改回直接 spawn，这条立刻红（已验证）。
+  - **C**：`docs/reference.md` 新增「单实例部署（有意选择，不是"还没做"）」一节、`DEPLOY.md`
+    新增「只跑一个 `api` 实例」、`README.md` 从"还没做"里移出"水平扩展"并链到那节。
+    两处具体后果写明：`MAX_CONCURRENT_TURNS_PER_USER` 在多实例下会被突破成「上限 × 实例数」；
+    重启把 `queued`/`running` 标 `interrupted` 且不续跑。
+- **结的是"留出替换点 + 把限制写成明确选择"，不是"支持多实例"。** 完成标准里的
+  "多实例只换 `TurnQueue` 实现"只满足了前半句：换实现时 `run_turn` 确实不用改，
+  但真要上多实例还得先换状态层（或读写分离）。取舍与"保持现状的成本"见
+  [`docs/decision-pending-two.md`](decision-pending-two.md)。
 
 ## P3 · 清理
 

@@ -51,6 +51,40 @@ pub async fn recover_turns(db: &SqlitePool) -> Result<u64> {
 pub static TURN_CREATE_LOCK: LazyLock<tokio::sync::Mutex<()>> =
     LazyLock::new(|| tokio::sync::Mutex::new(()));
 
+/// 回合的**执行排队**这一层。
+///
+/// 现在只有一个实现 [`InProcessQueue`]——就是"在当前进程里 spawn 一个任务"，与改造前
+/// 的行为逐字节相同。抽这一层的用途只有一个：**将来要换成跨进程队列时，不用改
+/// `run_turn` 和那五个调用点**。
+///
+/// 它现在**不解决**任何已知问题：
+///
+/// - `max_concurrent_turns_per_user` 仍然由 [`TURN_CREATE_LOCK`]（进程内锁）保证，
+///   多 API 实例时依旧会被突破；
+/// - 重启依旧把 `queued`/`running` 标成 `interrupted`，不能续跑。
+///
+/// 这两件事需要的是**回合级幂等 + 跨进程认领**，不是加个队列能顺带解决的——
+/// 取舍见 `docs/decision-pending-two.md` 的 #11。
+pub trait TurnQueue: Send + Sync {
+    fn enqueue(&self, runtime: &Arc<AgentRuntime>, turn_id: String);
+}
+
+/// 进程内队列：`tokio::spawn` 后立即返回，不追踪进度、不重试。
+///
+/// 这正是改造前 `start_turn` 的行为，抽出来只是为了留出替换点。
+pub struct InProcessQueue;
+
+impl TurnQueue for InProcessQueue {
+    fn enqueue(&self, runtime: &Arc<AgentRuntime>, turn_id: String) {
+        let runtime = runtime.clone();
+        tokio::spawn(async move {
+            if let Err(error) = runtime.run_turn(&turn_id).await {
+                tracing::error!(%error, "turn failed");
+            }
+        });
+    }
+}
+
 /// Keep the system prompt bounded even if the memory store has accumulated
 /// thousands of entries. Relevance ranking decides which entries survive.
 pub(crate) const MAX_MEMORY_INJECTION_CHARS: usize = 8_000;
@@ -76,6 +110,8 @@ pub struct AgentRuntime {
     /// outside the cached system prefix and are delivered as a one-time note
     /// on the current turn's user message whenever the active set changes.
     pub(crate) goal_notes: tokio::sync::Mutex<HashMap<String, (Instant, String)>>,
+    /// 回合的执行队列。默认是进程内实现，见 [`TurnQueue`]。
+    queue: Arc<dyn TurnQueue>,
 }
 
 impl AgentRuntime {
@@ -87,6 +123,28 @@ impl AgentRuntime {
         otel: OtelExporter,
         registry: Arc<ToolRegistry>,
     ) -> Arc<Self> {
+        Self::with_queue(
+            db,
+            config,
+            bus,
+            providers,
+            otel,
+            registry,
+            Arc::new(InProcessQueue),
+        )
+    }
+
+    /// 同上，但可以换掉执行队列。生产代码用 [`Self::new`]；将来接跨进程队列时
+    /// 从这里注入，测试也可以记录"排了哪些回合"而不真的跑。
+    pub fn with_queue(
+        db: SqlitePool,
+        config: Arc<Config>,
+        bus: EventBus,
+        providers: Arc<ProviderRouter>,
+        otel: OtelExporter,
+        registry: Arc<ToolRegistry>,
+        queue: Arc<dyn TurnQueue>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             db,
             config,
@@ -97,16 +155,14 @@ impl AgentRuntime {
             memory_snapshots: tokio::sync::Mutex::new(HashMap::new()),
             skill_snapshots: tokio::sync::Mutex::new(HashMap::new()),
             goal_notes: tokio::sync::Mutex::new(HashMap::new()),
+            queue,
         })
     }
 
+    /// 把回合排进执行队列并立即返回。行为与改造前相同（进程内 spawn）；
+    /// 唯一的区别是**排队的动作**走了 [`TurnQueue`]，将来换实现不用动调用点。
     pub fn start_turn(self: &Arc<Self>, turn_id: String) {
-        let runtime = self.clone();
-        tokio::spawn(async move {
-            if let Err(error) = runtime.run_turn(&turn_id).await {
-                tracing::error!(%error, "turn failed");
-            }
-        });
+        self.queue.enqueue(self, turn_id);
     }
 
     pub async fn expire_approvals(&self) -> Result<()> {
@@ -536,5 +592,56 @@ mod tests {
         assert_eq!(parse_smart_verdict("DENY\n"), SmartVerdict::Deny);
         assert_eq!(parse_smart_verdict("I think allow"), SmartVerdict::Ask);
         assert_eq!(parse_smart_verdict(""), SmartVerdict::Ask);
+    }
+
+    /// `TurnQueue` 这个接口要真的能用：注入一个"只记录、不执行"的队列，
+    /// `start_turn` 必须走它、且不该真的去跑回合。
+    ///
+    /// 这条测的是**替换点存在且接对了**，不是并发正确性——后者要跨进程认领，
+    /// 见 `docs/decision-pending-two.md` 的 #11。
+    #[tokio::test]
+    async fn start_turn_goes_through_the_injected_queue() {
+        use std::sync::Mutex as StdMutex;
+
+        #[derive(Default)]
+        struct RecordingQueue {
+            seen: StdMutex<Vec<String>>,
+        }
+        impl TurnQueue for RecordingQueue {
+            fn enqueue(&self, _runtime: &Arc<AgentRuntime>, turn_id: String) {
+                self.seen.lock().unwrap().push(turn_id);
+            }
+        }
+
+        let dir = tempfile::TempDir::new().unwrap();
+        let config = Arc::new(crate::config::Config::build(dir.path().to_path_buf()).unwrap());
+        let db = crate::db::connect(&config).await.unwrap();
+        let queue = Arc::new(RecordingQueue::default());
+        let runtime = AgentRuntime::with_queue(
+            db.clone(),
+            config.clone(),
+            crate::events::EventBus::new(),
+            crate::agent::providers::ProviderRouter::new(&config),
+            crate::services::otel::OtelExporter::new(&config),
+            Arc::new(crate::agent::tools::ToolRegistry::new(
+                crate::agent::tools::ToolContext {
+                    config: config.clone(),
+                    db: db.clone(),
+                    executor: crate::agent::executor_client::ExecutorClient::new(&config),
+                    memory: crate::services::memory::MemoryStore::new(config.memory_path(), None),
+                    skills: crate::services::skills::SkillStore::new(config.skills_dir()),
+                    mcp: crate::services::mcp::McpHub::new(
+                        db.clone(),
+                        crate::services::secrets::SecretStore::new(db.clone(), None, None),
+                        crate::agent::executor_client::ExecutorClient::new(&config),
+                    ),
+                },
+            )),
+            queue.clone(),
+        );
+
+        runtime.start_turn("turn-abc".into());
+        // `start_turn` 是同步的：记录应立刻可见，不需要等任何 spawn。
+        assert_eq!(queue.seen.lock().unwrap().as_slice(), ["turn-abc"]);
     }
 }
