@@ -145,7 +145,7 @@
 
 **更正我先前的说法**：我此前写"Rust 侧已完成、只剩 Python 侧"，那是错的——原条目里的 `executor/routes.rs:71` 指的是 **`backend-rs/src/executor/routes.rs`**（Rust 执行器），不是根目录的 Python `executor/`。**实际部署跑的是 Rust 执行器**（`docker-compose.yml` 用 `backend-rs/Dockerfile.executor`），所以此前漏掉的正是活代码里那处。
 
-根目录 `executor/executor_app/main.py:37` 仍是 `!=`，但它**不在部署路径上**（只有 `docker-compose.python.yml` 用它），去留随 #15 | `backend-rs/src/executor/routes.rs:73` |
+根目录那个 Python 文件已随 #15 删除，这半条自动作废 | `backend-rs/src/executor/routes.rs:73` |
 | 13 | ✅ 批 5：`trigger` 里 **12 段**重复的 `record_delivery + return Err` 抽成 `refuse()`（实际 12 段不是 4 段；`refuse` 把「写投递日志 + 返回错误」绑成一对，新增拒绝分支时不可能只写一半） | `routes/webhooks.rs`（366 → 332 行） |
 | 14 | 🔶 **部分完成**（批 5 拆了 4 个：`settings::update` 315→239、`webhooks::trigger` 332→247、`tools::browser` 304→65、`stream_provider_call` 349→141）。实测剩余超长函数 4 个：`bin/admin main` 289（CLI dispatch，天然是长 match）、`config_center::describe` 286（已改成结构体构造，行数来自 109 个键的映射）、`providers::stream` 269（`MockProvider` 的脚本分支，测试脚手架）、`openai::chat_completions` 265（协议适配）。**这 4 个都是"结构上就该长"**，再拆只会把一处逻辑切成两半——批 5 之后我没有继续追这条指标，理由记在这里 | `bin/admin.rs`、`config_center.rs`、`agent/providers.rs`、`routes/openai.rs` |
 | 22 | ✅ **已完成**：`tests/columns.rs::cli_export_columns_exist_in_the_schema` 从 `bin/admin.rs` 源码里抽出每条导出 `SELECT` 的列名，逐个对 `PRAGMA table_info` 核验（跳过 `*_COLUMNS` 插值、函数与 `*`）。**不能改用 `*_COLUMNS`**——导出是刻意的列子集（不导 `password_hash` / `token_hash` / 密文）。守卫用"故意写错一个列名"验证过会红 | `backend-rs/src/bin/admin.rs:315` |
@@ -165,6 +165,7 @@
 | 2 | #1、#2 | 批 1 | **已完成**（PR 2.1–2.5）：`tools/` 拆 18 个模块 + 声明式 `ToolSpec`；`run_loop` 892 → 150 行。完成情况见[第二批改造方案](refactor-batch-2.md#进度记录) |
 | 3 | #7 → #18、#19 → #6 → #12 | 批 2 | **已完成**（PR 3.1–3.4）：`tools/` 与 runtime 解耦、`runtime.rs` 3,083 → 534 行、`pub(crate)` 30 → 9、模型解析合一、配置矩阵与护栏。完成情况见[第三批方案](refactor-batch-3.md#第三批完成情况) |
 | 4 | #10 → #9(→#21) → #8 | 无 | **已完成**（PR 4.1–4.3）：eslint + vitest 基线并接入 CI；`api.ts` 与 `useChatFeed` 的关键分支 12 个测试；#9 因前提不成立拆出 #21，#8 评估后不做。见[第四批方案](refactor-batch-4.md) |
+| 28 | ✅ **已完成**（批 10）：排查"哪些端点没有任何测试"。按 `routes/mod.rs` 的 60 条路由逐条比对，发现 **5 个端点零覆盖**——`/v1/ready`、`/v1/setup/status`、`/v1/auth/password/setup`、`/v1/pair/codes`、`/v1/config/restart`，全是"装完就用"与"仅管理员"两类路径。新增 `tests/onboarding.rs`（6 个测试）。**写测试时纠正了我两个错误假设**：迁移会种 `default` 用户（所以空库 `needs_setup=false`）、且该用户被 0042 提升为 admin（所以非容器环境点重启是 400 而非 403） | `backend-rs/tests/onboarding.rs` |
 | 5 | P3 清理 → #11 → #21 | 批 4 | **本行下的子项已全部结项**：#13 ✅、#16 ✅（核实不成立）、#20 ✅、#21 ✅（见 [refactor-batch-6.md](refactor-batch-6.md)）、#3 SQL 续篇 ✅（`routes/` 0、`services/` 149→13、`agent/` 54→27、顶层模块 7→0，57 处保留项逐条有理由，见 [refactor-batch-3.md](refactor-batch-3.md) PR 3.5 与 [agent-sql-surface.md](agent-sql-surface.md)）、#11 ✅（A+C，见 [decision-pending-two.md](decision-pending-two.md)）、#15 ✅（用户决策=删除）。#14 与 #24 为**主动判定停止**（理由在本表各自行内）。**没有待决策项了** |
 
 ## 明确不做
