@@ -5,6 +5,9 @@
 原来 106 处 `ApiResult<Json<Value>>`，只有 7 个具名响应 DTO。`openapi.json` 的 200 响应
 没有 schema，且是手写静态文件。**后端改字段，前端不会编译失败。**
 
+> 响应 schema 的缺口已在批 10 补上（`tests/openapi_schema.rs` 从生成的 TS 反推并注入），
+> 现在 109/124 个 200 响应带 `$ref`。下面是批 6 当时的记录。
+
 批 6 要做的是：每个响应用结构体表达、`ts-rs` 生成 `admin/src/api-types/*.ts`、前端
 `types.ts` 里的手写接口改成 re-export。这样"后端改字段 → 前端编译失败"才成立。
 

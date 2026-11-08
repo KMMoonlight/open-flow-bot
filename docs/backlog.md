@@ -102,9 +102,17 @@
 - **批 4 实测结论：前提不成立**——`openapi.json` 的 200 响应没有 schema（只有 4xx 引用 `Error`），且它是手写静态文件；后端响应用的是 `Json<Value>`（106 处）、具名响应 DTO 只有 7 个。没有可生成的源，所以拆出 #21 先做后端类型化。
 - **完成标准**：后端改字段 → 前端 `tsc` 失败，而不是运行期 `undefined`。
 - ✅ **批 6 达成**（#21）：112 个 TS 类型由 Rust 结构体生成，`tests/api_types.rs` 三条守卫守着。
-  **补充（批 8）**：`openapi.json` 仍是手写静态文件、**200 响应没有 schema**——响应形状的权威
-  契约是生成的 TS。已补 `openapi_documents_every_route` 守卫（从 `routes/mod.rs` 抽路径，
+  **补充（批 8）**：加了 `openapi_documents_every_route` 守卫（从 `routes/mod.rs` 抽路径，
   新增路由不写文档就红），并给漏掉的 4 条 auth 路由补了文档。
+
+  **✅ 批 10 已补上响应 schema**：`tests/openapi_schema.rs` 把生成的 TS 类型反推成 JSON Schema
+  写进 `components.schemas`（124 个），并按 `.route(...)` → 处理器签名 → `Json<T>` 给**每个**
+  200 响应接上 `$ref`。现在 **109/124 个 200 响应有 schema**，剩下 15 个是真正的开放形状
+  （`Json<Value>` 透传、Prometheus 文本、文件下载、`openapi.json` 自身）。
+
+  **顺带查出一个契约错误**：17 个 `ApiResult<StatusCode>` 的端点（删除类、标记已读）实际返回
+  **204 无响应体**，而 spec 一直写着 `200 成功`——按这份 spec 生成的客户端会去解析空 body。
+  生成器现在把它们改成 `204`。
 
 ### 10. 前端质量基线 ✅（批 4：eslint + vitest + CI 两步）
 
