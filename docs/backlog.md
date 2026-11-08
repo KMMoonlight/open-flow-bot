@@ -122,6 +122,7 @@
 
 | # | 事项 | 位置 |
 | --- | --- | --- |
+| 26 | ✅ **已完成**（批 8）：`tests/doc_numbers.rs` 把文档里的数字与实测钉在一起——`refactor-batch-3.md` 的六行分层计数、`src/routes/` 的 `ApiResult<Json<Value>>` 应为 5、`api_types!` 注册条目数 == 生成的 `.ts` 文件数 == `refactor-batch-6.md` 声明的数。**统计跳过注释**（这正是之前那类错误的来源）。三条断言都用"故意破坏一次确认变红"验证过 | `backend-rs/tests/doc_numbers.rs` |
 | 25 | ✅ **已完成**（批 8）：`browser_tool_uses_conversation_session` 一直是红的，原因不是环境噪音——`ensure_public_url` 会真的做 DNS 解析（防 SSRF 的一环），测试却用 `https://example.com`，**等于要求跑测试的机器能上外网**。改成文档保留网段 IP 字面量 `http://203.0.113.10/`（走"不需要解析"那条分支，校验语义不变）。**`cargo test --all-targets` 现在 453 全绿、退出码 0**——本次会话里第一次没有已知失败 | `backend-rs/tests/tools.rs` |
 | 24 | 🔶 **部分完成**（批 8）：admin lint **28 → 14**。已修：7 处未使用导入/变量、4 处依赖数组导致的"侥幸正确"（`WorkspaceContext::refresh`、`AppShell` 的 30 秒轮询、`WorkspaceShell`、`useChatFeed` 的 cleanup）、**2 处渲染期写 ref**（`useDialog`、`useAsync`——并发渲染下渲染可能被丢弃，写着没提交的那次的回调会留在 ref 里）。
 
