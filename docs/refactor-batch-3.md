@@ -355,9 +355,9 @@ CLI 导出不会编译失败——`tests/columns.rs` 只守 `*_COLUMNS`，守不
 | 用户级联删除（`users.rs`） | 1 | 多表 DELETE 序列，是"删除用户"这一个事务的两半 |
 | `VACUUM INTO` / `PRAGMA integrity_check`（`backup.rs`） | 2 | 数据库维护操作，不是表 CRUD |
 | 子代理工具列表（`subagents.rs`） | 2 | 由 agent 侧调用 |
-| 其余零散（`services/`） | 4 | 单点调用，搬动收益小于阅读成本 |
-| 回合生命周期（`agent/turn/*`、`runtime.rs`） | 20 | `conversations`/`turns`/`approvals` 的写与状态机绑死，搬开会让"状态怎么变"分散两处 |
-| 路由决策落库（`plan.rs`、`model_route.rs`） | 6 | `user_settings`/`bots` 的写是内部推论，不是模型意图 |
+| 其余零散（`services/audit.rs` 1、`push.rs` 1、`skills.rs` 1） | 3 | 单点调用，搬动收益小于阅读成本 |
+| 回合生命周期（`turn/lifecycle.rs` 8、`turn/step.rs` 1、`turn/persist.rs` 1、`turn/hooks.rs` 1、`runtime.rs` 3） | 14 | `conversations`/`turns`/`approvals` 的写与状态机绑死，搬开会让"状态怎么变"分散两处 |
+| 路由决策落库（`turn/plan.rs` 8、`model_route.rs` 3） | 11 | `user_settings`/`bots` 的写是内部推论，不是模型意图 |
 | 只读路径（`tools/web.rs`、`core.rs`） | 2 | 读不需要收编 |
 | 运维 CLI `export_user` 与 4 个运维动作（`bin/admin.rs`） | 17 | 导出路径每张表一条 SELECT、各只用一次；**风险已记：显式列名不受 `tests/columns.rs` 保护** |
 
