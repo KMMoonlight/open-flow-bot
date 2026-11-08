@@ -165,7 +165,7 @@
 | 2 | #1、#2 | 批 1 | **已完成**（PR 2.1–2.5）：`tools/` 拆 18 个模块 + 声明式 `ToolSpec`；`run_loop` 892 → 150 行。完成情况见[第二批改造方案](refactor-batch-2.md#进度记录) |
 | 3 | #7 → #18、#19 → #6 → #12 | 批 2 | **已完成**（PR 3.1–3.4）：`tools/` 与 runtime 解耦、`runtime.rs` 3,083 → 534 行、`pub(crate)` 30 → 9、模型解析合一、配置矩阵与护栏。完成情况见[第三批方案](refactor-batch-3.md#第三批完成情况) |
 | 4 | #10 → #9(→#21) → #8 | 无 | **已完成**（PR 4.1–4.3）：eslint + vitest 基线并接入 CI；`api.ts` 与 `useChatFeed` 的关键分支 12 个测试；#9 因前提不成立拆出 #21，#8 评估后不做。见[第四批方案](refactor-batch-4.md) |
-| 5 | P3 清理 → #11 → #21 | 批 4 | #13 ✅ #16 ✅（核实不成立）#14 部分 ✅ #20 ✅ #21 ✅（结项，见 [refactor-batch-6.md](refactor-batch-6.md)）#3 SQL 续篇 ✅ 主体完成（`routes/` 0 处、`services/` 149→13、`agent/` 54→27，新增 13 个 `db/` 模块；57 处保留项与理由（`services/` 13 + `agent/` 27 + `bin/admin.rs` 17）、模型写权限面见 [refactor-batch-3.md](refactor-batch-3.md) 的 PR 3.5 与 [agent-sql-surface.md](agent-sql-surface.md)）。**仅剩 #11 TurnQueue、#15 Python 原型两项待决策**，见 [decision-pending-two.md](decision-pending-two.md) |
+| 5 | P3 清理 → #11 → #21 | 批 4 | **本行下的子项已全部结项**：#13 ✅、#16 ✅（核实不成立）、#20 ✅、#21 ✅（见 [refactor-batch-6.md](refactor-batch-6.md)）、#3 SQL 续篇 ✅（`routes/` 0、`services/` 149→13、`agent/` 54→27、顶层模块 7→0，57 处保留项逐条有理由，见 [refactor-batch-3.md](refactor-batch-3.md) PR 3.5 与 [agent-sql-surface.md](agent-sql-surface.md)）、#11 ✅（A+C，见 [decision-pending-two.md](decision-pending-two.md)）、#15 ✅（用户决策=删除）。#14 与 #24 为**主动判定停止**（理由在本表各自行内）。**没有待决策项了** |
 
 ## 明确不做
 
