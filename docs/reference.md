@@ -1177,6 +1177,46 @@ rm -rf data-rs
 - 语音 STT/TTS、IM 网关/A2A/ACP
 - 控制台不做 CORS：`Caddyfile` 把控制台与 `/v1` 放在同一来源，跨域部署需要自己加代理
 
+### 测试覆盖率（怎么量、现在是多少）
+
+覆盖率不是靠猜的，跑：
+
+```bash
+rustup component add llvm-tools-preview
+cargo install cargo-llvm-cov --locked
+cd backend-rs && cargo llvm-cov --all-targets --summary-only
+```
+
+**当前基线（2026-11，`482` 个测试）**：
+
+| 指标 | 数值 |
+| --- | --- |
+| 行覆盖 | **73.8%**（63528 行，未覆盖 16669） |
+| 函数覆盖 | **71.4%**（4393 个，未覆盖 1258） |
+| 区域覆盖 | **76.4%** |
+
+已知的**零覆盖区域**（不是没测到，是根本没测）：
+
+| 文件 | 行数 | 覆盖 |
+| --- | --- | --- |
+| `bin/admin.rs`（运维 CLI：备份/恢复/删用户/导出） | 1525 | 22.9%（补 `tests/admin_cli.rs` 之前是 **0%**） |
+| `routes/snapshots.rs`（透传 executor） | 125 | 0% |
+| `routes/model_profiles.rs` | 81 | 0% |
+| `agent/tools/video.rs` | 329 | 5.8% |
+| `routes/providers.rs` | 166 | 6.6% |
+| `services/memory.rs` | 120 | 6.7% |
+
+`bin/api.rs` 与 `bin/executor.rs` 是进程入口，0% 属正常。
+
+`bin/admin.rs` 原本是 **0%**——1525 行、全是破坏性操作（`user delete`、`restore`、`purge`），
+却一个测试都没有。已补 `tests/admin_cli.rs`（9 个测试，用 `env!("CARGO_BIN_EXE_admin")`
+起真进程 + 独立 `DATA_DIR`），覆盖建用户/列表/配对码/改角色/导出/备份/恢复确认/删除确认，
+现在 **22.9%**。剩下未覆盖的主要是 `oauth`、`user passwd`、`audit prune`、`devices` 等分支。
+
+**覆盖率没有接进 CI**：`cargo llvm-cov` 要重新插桩编译一遍（本机约十分钟量级），
+会让现有 backend job 的时间翻倍。现在它是**按需跑的度量工具**，基线记在上面；
+要变成硬门槛再单独加一个 job。
+
 ### 单实例部署（有意选择，不是"还没做"）
 
 本服务**有意只支持单实例**。这是权衡后的决定，读文档的人不该以为是疏忽：

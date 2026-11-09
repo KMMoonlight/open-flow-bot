@@ -174,6 +174,7 @@
 | 3 | #7 → #18、#19 → #6 → #12 | 批 2 | **已完成**（PR 3.1–3.4）：`tools/` 与 runtime 解耦、`runtime.rs` 3,083 → 534 行、`pub(crate)` 30 → 9、模型解析合一、配置矩阵与护栏。完成情况见[第三批方案](refactor-batch-3.md#第三批完成情况) |
 | 4 | #10 → #9(→#21) → #8 | 无 | **已完成**（PR 4.1–4.3）：eslint + vitest 基线并接入 CI；`api.ts` 与 `useChatFeed` 的关键分支 12 个测试；#9 因前提不成立拆出 #21，#8 评估后不做。见[第四批方案](refactor-batch-4.md) |
 | 28 | ✅ **已完成**（批 10）：排查"哪些端点没有任何测试"。按 `routes/mod.rs` 的 60 条路由逐条比对，发现 **5 个端点零覆盖**——`/v1/ready`、`/v1/setup/status`、`/v1/auth/password/setup`、`/v1/pair/codes`、`/v1/config/restart`，全是"装完就用"与"仅管理员"两类路径。新增 `tests/onboarding.rs`（6 个测试）。**写测试时纠正了我两个错误假设**：迁移会种 `default` 用户（所以空库 `needs_setup=false`）、且该用户被 0042 提升为 admin（所以非容器环境点重启是 400 而非 403） | `backend-rs/tests/onboarding.rs` |
+| 30 | ✅ **已完成**（批 10）：接入 `cargo-llvm-cov` 并记录基线——**行 73.8% / 函数 71.4% / 区域 76.4%**（482 个测试）。用它找到最大的零覆盖区域 `bin/admin.rs`（1525 行、全是破坏性操作、**0%**），新增 `tests/admin_cli.rs`（9 个测试，起真进程 + 独立 `DATA_DIR`），把该文件拉到 **22.9%**。覆盖率**没接进 CI**（插桩重编译会让 job 时间翻倍），是按需度量工具，理由与基线都写在 [reference.md](reference.md) 的「测试覆盖率」一节 | `backend-rs/tests/admin_cli.rs` |
 | 5 | P3 清理 → #11 → #21 | 批 4 | **本行下的子项已全部结项**：#13 ✅、#16 ✅（核实不成立）、#20 ✅、#21 ✅（见 [refactor-batch-6.md](refactor-batch-6.md)）、#3 SQL 续篇 ✅（`routes/` 0、`services/` 149→13、`agent/` 54→27、顶层模块 7→0，57 处保留项逐条有理由，见 [refactor-batch-3.md](refactor-batch-3.md) PR 3.5 与 [agent-sql-surface.md](agent-sql-surface.md)）、#11 ✅（A+C，见 [decision-pending-two.md](decision-pending-two.md)）、#15 ✅（用户决策=删除）。#14 与 #24 为**主动判定停止**（理由在本表各自行内）。**没有待决策项了** |
 
 ## 明确不做
