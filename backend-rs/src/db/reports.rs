@@ -17,9 +17,9 @@ pub struct ReportLink {
     pub checked_at: String,
     pub result: String,
 }
-#[derive(Clone, Serialize, Deserialize, TS)]
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ReportSchedule {
+struct ReportSchedule {
     pub source: String,
     pub target: String,
     pub timezone: String,
@@ -28,8 +28,8 @@ pub struct ReportSchedule {
     pub template: String,
     pub notify_empty: bool,
 }
-#[derive(Clone, Serialize, Deserialize, TS)]
-pub struct ReportPlan {
+#[derive(Serialize, Deserialize)]
+struct ReportPlan {
     pub id: String,
     pub revision: i64,
     pub schedule: ReportSchedule,
@@ -82,7 +82,6 @@ pub struct ReportDraft {
 pub struct ReportCenter {
     pub documents: Option<String>,
     pub links: Vec<ReportLink>,
-    pub plans: Vec<ReportPlan>,
     pub drafts: Vec<ReportDraft>,
 }
 pub trait Record: Serialize + DeserializeOwned {
@@ -127,18 +126,18 @@ pub(crate) async fn all<T: Record>(db: &mut SqliteConnection, u: &str) -> ApiRes
         .bind(u).bind(T::KIND).fetch_all(db).await?;
     list.into_iter().map(decode).collect()
 }
-pub async fn center(pool: &SqlitePool, u: &str) -> ApiResult<ReportCenter> {
-    let mut tx = pool.begin().await?;
-    let links = all(&mut tx, u).await?;
-    let plans = all(&mut tx, u).await?;
-    let drafts = all(&mut tx, u).await?;
-    tx.commit().await?;
+async fn load(conn: &mut SqliteConnection, u: &str) -> ApiResult<ReportCenter> {
     Ok(ReportCenter {
         documents: None,
-        links,
-        plans,
-        drafts,
+        links: all(conn, u).await?,
+        drafts: all(conn, u).await?,
     })
+}
+pub async fn center(pool: &SqlitePool, u: &str) -> ApiResult<ReportCenter> {
+    let mut tx = pool.begin().await?;
+    let data = load(&mut tx, u).await?;
+    tx.commit().await?;
+    Ok(data)
 }
 pub async fn save<T: Record>(db: &mut SqliteConnection, u: &str, v: &T) -> ApiResult<()> {
     sqlx::query("INSERT INTO weekly_records(user_id,kind,id,body,updated_at) VALUES(?,?,?,?,?)
@@ -158,21 +157,15 @@ pub async fn bot(db: &mut SqliteConnection, u: &str, id: &str) -> ApiResult<()> 
     .await?;
     if active { Ok(()) } else { Err(missing()) }
 }
-pub async fn due(db: &SqlitePool, now: &str) -> ApiResult<Vec<(String, String, i64)>> {
-    Ok(sqlx::query_as("SELECT w.user_id,w.id,json_extract(body,'$.revision')
-        FROM weekly_records w JOIN users u ON u.id=w.user_id WHERE kind='plan' AND u.disabled_at IS NULL
-        AND json_extract(body,'$.state')='ready' AND json_extract(body,'$.next')<=?
-        ORDER BY json_extract(body,'$.next')").bind(now).fetch_all(db).await?)
+pub async fn for_export(pool: &SqlitePool, u: &str) -> ApiResult<serde_json::Value> {
+    let mut tx = pool.begin().await?;
+    let mut data = serde_json::to_value(load(&mut tx, u).await?).map_err(ApiError::internal)?;
+    let plans = all::<ReportPlan>(&mut tx, u).await?;
+    tx.commit().await?;
+    data["plans"] = serde_json::to_value(plans).map_err(ApiError::internal)?;
+    Ok(data)
 }
 pub async fn revoke(conn: &mut SqliteConnection, u: &str, id: &str) -> ApiResult<()> {
-    for mut plan in all::<ReportPlan>(conn, u).await? {
-        if plan.schedule.source == id || plan.schedule.target == id {
-            plan.revision += 1;
-            plan.state = "paused".into();
-            plan.detail = "连接已断开，重新授权后可继续".into();
-            save(conn, u, &plan).await?;
-        }
-    }
     for mut draft in all::<ReportDraft>(conn, u).await? {
         if draft.state == "confirmed" && (draft.source == id || draft.target == id) {
             draft.invalidate();
@@ -197,36 +190,8 @@ pub async fn recover(pool: &SqlitePool) -> ApiResult<()> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     sqlx::query("UPDATE weekly_records SET body=json_set(body,'$.state','uncertain','$.detail','服务已重启，请核对回执','$.revision',json_extract(body,'$.revision')+1)
         WHERE kind='draft' AND json_extract(body,'$.state')='sending'").execute(&mut *tx).await?;
-    sqlx::query("UPDATE weekly_records SET body=json_set(body,'$.state','failed','$.detail','收集已中断，可重新生成','$.revision',json_extract(body,'$.revision')+1)
-        WHERE kind='plan' AND json_extract(body,'$.state')='collecting'").execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(())
-}
-pub async fn local_send(
-    pool: &SqlitePool,
-    u: &str,
-    d: &ReportDraft,
-    key: &str,
-) -> ApiResult<String> {
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let receipt = uuid::Uuid::new_v4().simple().to_string();
-    sqlx::query(
-        "INSERT INTO weekly_inbox(user_id,delivery_key,draft_id,target,body,receipt,created_at)
-        VALUES(?,?,?,?,?,?,?) ON CONFLICT(user_id,delivery_key) DO NOTHING",
-    )
-    .bind(u)
-    .bind(key)
-    .bind(&d.id)
-    .bind(&d.target)
-    .bind(&d.body)
-    .bind(receipt)
-    .bind(super::now_iso())
-    .execute(&mut *tx)
-    .await?;
-    let value=sqlx::query_scalar("SELECT receipt FROM weekly_inbox WHERE user_id=? AND delivery_key=? AND draft_id=? AND target=?")
-        .bind(u).bind(key).bind(&d.id).bind(&d.target).fetch_one(&mut *tx).await?;
-    tx.commit().await?;
-    Ok(value)
 }
 pub async fn local_receipt(db: &SqlitePool, u: &str, key: &str) -> ApiResult<Option<String>> {
     Ok(
@@ -321,4 +286,15 @@ pub async fn manifest(
         ));
     }
     Ok(rows)
+}
+
+pub(crate) async fn uncertain_deliveries(
+    db: &SqlitePool,
+) -> Result<Vec<(String, String)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT user_id,id FROM weekly_records
+        WHERE kind='draft' AND json_extract(body,'$.state')='uncertain'",
+    )
+    .fetch_all(db)
+    .await
 }

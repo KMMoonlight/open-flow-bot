@@ -464,7 +464,7 @@ async fn export_user(pool: &sqlx::SqlitePool, user_id: &str, target: &Path) -> a
         "pending_inputs": db::queue::for_export(pool, user_id).await?,
         "turn_instructions": db::instructions::for_export(pool, user_id).await?,
         "side_questions": db::side::for_export(pool, user_id).await?,
-        "weekly_reports": db::reports::center(pool,user_id).await?,
+        "weekly_reports": db::reports::for_export(pool,user_id).await?,
         "project_contributions": db::projects::for_export(pool,user_id).await?,
         "bot_teams": db::teams::export(pool,user_id).await?,
         "team_boards": db::boards::list(&mut *pool.acquire().await?,user_id,None).await?,

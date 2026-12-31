@@ -54,12 +54,19 @@ impl Policy {
 }
 struct AccountProvider {
     db: SqlitePool,
+    config: Arc<crate::config::Config>,
     user: String,
     inner: Arc<dyn Provider>,
 }
-pub(crate) fn for_user(db: &SqlitePool, user: &str, inner: Arc<dyn Provider>) -> Arc<dyn Provider> {
+pub(crate) fn for_user(
+    db: &SqlitePool,
+    config: &Arc<crate::config::Config>,
+    user: &str,
+    inner: Arc<dyn Provider>,
+) -> Arc<dyn Provider> {
     Arc::new(AccountProvider {
         db: db.clone(),
+        config: config.clone(),
         user: user.into(),
         inner,
     })
@@ -120,6 +127,9 @@ impl Provider for AccountProvider {
         let amount = policy.cost(input_bound(&messages, &tools)?, output.into());
         let id = uuid::Uuid::new_v4().simple().to_string();
         if !store::reserve(&self.db, &self.user, &id, amount, policy.daily).await? {
+            super::alerts::Alert::Cost
+                .set(&self.db, Some(&self.config), &self.user, "account", true)
+                .await;
             let _ = super::audit::record(
                 &self.db,
                 None,
@@ -130,6 +140,9 @@ impl Provider for AccountProvider {
             .await;
             anyhow::bail!("本次请求所需额度超过今日余额，可缩短上下文或在 UTC 零点后继续。");
         }
+        super::alerts::Alert::Cost
+            .set(&self.db, Some(&self.config), &self.user, "account", false)
+            .await;
         let (sender, mut rx) = mpsc::channel(32);
         let call = self
             .inner

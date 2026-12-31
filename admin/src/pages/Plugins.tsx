@@ -83,7 +83,6 @@ export function PluginsPage() {
             <EmptyState
               icon={Package}
               title={query.trim() ? "没有匹配的插件" : "暂无已安装插件"}
-              description="插件通过 WENCY_PLUGIN_DIR 指向的目录加载，提供额外的工具与生命周期钩子。"
             />
           ) : (
             <div className="overflow-x-auto">

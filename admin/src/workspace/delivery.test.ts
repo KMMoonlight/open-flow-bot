@@ -1,10 +1,17 @@
 import { describe, expect, it } from "vitest";
 import type { Approval, Message } from "@/types";
 import { approvalLabel, approvalStatus, clarification, operationFields } from "./approvalText";
-import { deliveryDraft, quoteReply, turnPayload } from "./delivery";
+import { deliveryDraft, resumeCommandPattern, versionDraft, turnPayload } from "./delivery";
 import { callsOf, toolHistory } from "./toolHistory";
 
 describe("delivery choices", () => {
+  it("only treats standalone requests as resume commands", () => {
+    for (const text of ["继续", "请继续。", "继续吧", "继续执行！", "继续任务", "接着说", "请继续写吧"])
+      expect(text).toMatch(resumeCommandPattern);
+    for (const text of ["继续？", "不要继续", "继续整理报告", "接着说说原因", "继续\n检查时间", "/side 继续", "/review 继续"])
+      expect(text).not.toMatch(resumeCommandPattern);
+  });
+
   it("keeps protected copy locations tied to the selected attachment as files are removed", () => {
     const copy = {id:"copy",copyLabel:"第 2 版副本 · B2"};
     expect(turnPayload("/review 调整", [{id:"a"}, copy], true)).toEqual({
@@ -31,9 +38,7 @@ describe("delivery choices", () => {
   it("quotes every line and selects the right reply for edits", () => {
     const source="/review 示例\n\n@图表.csv";
     const quote="> /review 示例\n> \n> @图表.csv\n\n";
-    expect(quoteReply(source,false,true)).toBe(quote);
-    expect(quoteReply(source,true,false)).toBe(quote+"请修改这段内容，");
-    expect(quoteReply(source,true,true)).toBe("请修改上一条回复，");
+    expect(versionDraft(source)).toBe(quote+"请修改这段内容，");
     expect(deliveryDraft(quote,true).require_review).toBe(false);
   });
 });
@@ -73,9 +78,47 @@ describe("tool receipts", () => {
   it("keeps one folded record per call even when provider IDs repeat", () => {
     const rows=[message(1,"a","assistant"),message(2,"b","assistant"),message(3,"b","tool"),
       message(4,"a","tool"),message(5,"a","assistant"),message(6,"a","tool")];
-    const { pairs, matched }=toolHistory(rows);
+    const { pairs, matched, groups }=toolHistory(rows);
     expect([...matched]).toEqual([3,4,6]);
     expect([0,1,4].map(index=>pairs.get(callsOf(rows[index])[0])?.seq)).toEqual([4,3,6]);
+    expect([...groups.keys()]).toEqual(rows.flatMap(callsOf));
+  });
+  it("groups consecutive calls across hidden receipts and stops at visible assistant content", () => {
+    const rows=[
+      message(1,"a","assistant"),message(2,"a","tool"),
+      {...message(3,"a","assistant"),reasoning:[{type:"redacted_thinking"}]},message(4,"a","tool"),
+      {...message(5,"a","assistant"),reasoning:[{thinking:"复核"}]},message(6,"a","tool"),
+      {...message(7,"a","assistant"),content:"开始汇总"},message(8,"a","tool"),
+      {...message(9,"a","assistant"),is_draft:true,draft_content:"整理中"},
+    ];
+    const [first,second,third,fourth,fifth]=rows.flatMap(callsOf);
+    const { groups }=toolHistory(rows);
+    expect(groups.get(first)).toEqual([first,second]);
+    expect(groups.has(second)).toBe(false);
+    for (const call of [third,fourth,fifth]) expect(groups.get(call)).toEqual([call]);
+  });
+  it.each(["allowed","denied"])("preserves call order across approvals (%s) and answered questions", (status) => {
+    const calls=["read_file","execute_code","read_file","ask_user","read_file"].map((name,i)=>({name,id:String(i)}));
+    const rows=[{...message(1,"a","assistant"),tool_calls:calls}, ...calls.map((call,i)=>({
+      ...message(i+2,"a","tool"),tool_call_id:call.id,
+      approval:i%2 ? {id:call.id,status:i===1?status:"allowed"} : undefined,
+    })).reverse()];
+    const { groups, pairs }=toolHistory(rows);
+    expect([...groups.values()]).toEqual([[calls[0]],[calls[2]],[calls[4]]]);
+    expect(pairs.get(calls[1])?.approval?.status).toBe(status);
+    expect(pairs.get(calls[3])?.approval?.status).toBe("allowed");
+  });
+  it("keeps visible results, attachments, user and system messages between groups", () => {
+    const file={id:"file",name:"a.txt",mime:"text/plain",size:1,sha256:"abc"};
+    for (const boundary of [
+      {...message(2,"a","tool"),tool_call_id:"orphan"},
+      {...message(2,"a","tool"),attachments:[file]},
+      {...message(2,"a","assistant"),attachments:[file],tool_calls:null},
+      message(2,"a","user"),message(2,"a","system"),
+    ]) {
+      const rows=[message(1,"a","assistant"),boundary,message(3,"a","assistant")];
+      expect(toolHistory(rows).groups.size).toBe(2);
+    }
   });
   it("keeps orphaned, earlier and legacy results readable", () => {
     const rows=[message(3,"a","tool"),message(4,"a","assistant"),message(5,"b","tool"),

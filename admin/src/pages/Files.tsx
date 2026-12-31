@@ -1,10 +1,11 @@
+import { animateList } from "@/components/listMotion";
 import { FilePages, useFilePage } from "@/workspace/FileList";
-import { HubTabs } from "@/workspace/HubTabs";
+import { HubHeader } from "@/workspace/HubTabs";
 import { useDevMode } from "@/devMode";
 import { useListParams, useListReturn } from "@/useListParams";
 import { Discovery, FindField } from "@/workspace/Discovery";
 import { Link, useSearchParams } from "react-router-dom";
-import { checkable, checkLink } from "@/workspace/FileCheck";
+import { checkable, FilePreview } from "@/workspace/FileCheck";
 import { useRef, useState } from "react";
 import {
   Download,
@@ -26,7 +27,6 @@ import {
 } from "@/api";
 import { useDocumentTitle } from "@/hooks";
 import {
-  Badge,
   Button,
   Card,
   ConfirmDialog,
@@ -34,7 +34,6 @@ import {
   ErrorBanner,
   LoadingRows,
   Modal,
-  PageHeader,
   Spinner,
   useToast,
 } from "@/components/ui";
@@ -74,12 +73,23 @@ export function FilesPage() {
   const pinned = scope === "saved" || params.get("pinned") === "true";
   const view = scope === "file" || scope === "result" ? scope : "";
   const selected = params.get("select");
+  const inspecting = params.get("preview");
+  function closePreview() {
+    setPreview(null);
+    if (inspecting) {
+      const next = new URLSearchParams(params);
+      next.delete("preview");
+      next.delete("sha");
+      setParams(next,{replace:true});
+    }
+  }
   const searchView = !selected && (view !== "" || pinned);
   const documents = me?.capabilities.some(k => ["webdav_documents", "document_history"].includes(k));
   const [revision, setRevision] = useState(0);
   const page = selected ? 0 : index;
   const files = useFilePage(token, term, page, selected, !searchView);
   const rows = files.rows;
+  const inspectedFile = rows.find(row => row.id === inspecting && (!params.has("sha") || params.get("sha")===row.sha256));
 
   const [uploading, setUploading] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<StoredFile | null>(null);
@@ -136,7 +146,14 @@ export function FilesPage() {
     }
   }
 
-  async function openPreview(file: StoredFile) {
+  async function openPreview(file: StoredFile, textOnly = false) {
+    if (!textOnly && inspect && checkable(file.name)) {
+      const next = new URLSearchParams(params);
+      next.set("preview",file.id);
+      next.set("sha",file.sha256);
+      setParams(next);
+      return;
+    }
     setPreviewing(true);
     try {
       const payload = await api.get<FileTextPayload>(
@@ -162,8 +179,8 @@ export function FilesPage() {
 
   return (
     <div className="animate-fade-up">
-      <HubTabs group="library" />
-      <PageHeader
+      <HubHeader
+        group="library"
         title="文件"
         actions={
           <>
@@ -207,7 +224,7 @@ export function FilesPage() {
             <EmptyState
               icon={FolderOpen}
               title={page > 0 ? "这一页的文件已更新" : term ? "没有匹配的文件" : "上传第一个文件"}
-              description={page > 0 ? "返回上一页继续查找。" : term ? "换个文件名或清除搜索条件。" : "上传 PDF、Word、Markdown 或纯文本后，可在对话里引用。单文件上限 50 MB。"}
+              description={!page && !term ? "单文件上限 50 MB" : undefined}
             />
           ) : (
             <div className="overflow-x-auto">
@@ -221,7 +238,7 @@ export function FilesPage() {
                     <th className="w-[210px]">操作</th>
                   </tr>
                 </thead>
-                <tbody>
+                <tbody ref={animateList}>
                   {rows.map((file) => (
                     <tr key={file.id}>
                       <td data-label="文件">
@@ -231,31 +248,28 @@ export function FilesPage() {
                           </span>
                           <div>
                             <div className="break-all font-semibold text-ink">{file.name}</div>
-                            {inspect && checkable(file.name) && <Link aria-label={"检查 "+file.name} className="up-link" to={checkLink(file.id,file.sha256)}>检查文件</Link>}
-                            {devMode && (
-                              <div className="font-mono text-[12px] text-ink-faint">
-                                {file.sha256.slice(0, 16)}
-                              </div>
-                            )}
+                            <div className="text-[12px] font-normal text-ink-muted sm:hidden">
+                              {formatBytes(file.size)} · {fileTypeLabel(file.mime, file.name)} · {formatDate(file.created_at)}
+                            </div>
                           </div>
                         </div>
                       </td>
-                      <td data-label="大小" className="whitespace-nowrap text-[12px] text-ink-muted">
+                      <td data-label="大小" className="hidden sm:table-cell whitespace-nowrap text-[12px] text-ink-muted">
                         {formatBytes(file.size)}
                       </td>
                       <td data-label="类型" className="hidden md:table-cell">
-                        <Badge tone="neutral">{devMode ? file.mime : fileTypeLabel(file.mime, file.name)}</Badge>
+                        <span className="text-[12px] text-ink-muted" title={file.mime}>{fileTypeLabel(file.mime, file.name)}</span>
                       </td>
                       <td data-label="上传时间" className="hidden whitespace-nowrap text-[12px] text-ink-faint lg:table-cell">
                         {formatDate(file.created_at)}
                       </td>
-                      <td data-label="操作" className="max-sm:mt-2 max-sm:border-t max-sm:border-hairline max-sm:pt-2">
+                      <td data-label="操作" className="max-sm:mt-1">
                         <div className="flex items-center gap-1 max-sm:w-full max-sm:justify-between">
                           <button
                             type="button"
                             onClick={() => openPreview(file)}
                             className="btn btn-ghost h-8 gap-2 px-2 text-[13px]"
-                            title="预览提取的文本"
+                            aria-label={"预览 "+file.name} title="预览文件"
                           >
                             <FileText size={16} strokeWidth={1.5} />
                             预览
@@ -292,20 +306,26 @@ export function FilesPage() {
       {!files.loading && !files.error && <FilePages page={page} more={files.more} go={go} />}
       </>}
       <Modal
-        open={Boolean(preview)}
-        onClose={() => setPreview(null)}
-        title={preview ? `提取的文本 · ${preview.name}` : "提取的文本"}
+        open={Boolean(preview || inspecting)}
+        onClose={closePreview}
+        title={inspecting ? "文件预览" : preview ? `提取的文本 · ${preview.name}` : "提取的文本"}
         width="max-w-3xl"
         footer={
-          <Button variant="primary" onClick={() => setPreview(null)}>
+          <Button variant="primary" onClick={closePreview}>
             关闭
           </Button>
         }
       >
-        {preview ? (
+        {inspecting && inspectedFile && <Button className="mb-3" loading={previewing}
+          onClick={() => preview ? setPreview(null) : void openPreview(inspectedFile,true)}>
+          {preview ? "返回文件预览" : "查看提取的文本"}
+        </Button>}
+        {inspecting && preview?.file_id !== inspecting ? <FilePreview key={inspecting} name={inspectedFile?.name ?? ""}
+          source={{kind:"upload",id:inspecting,key:null,sha256:params.get("sha")}} /> : preview ? (
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2 text-[12px] text-ink-muted">
-              <Badge tone="neutral">{preview.mime}</Badge>
+              <span>{preview.mime}</span>
+              {devMode && inspectedFile && <details><summary>SHA-256</summary><code className="break-all">{inspectedFile.sha256}</code></details>}
               <span>
                 {preview.total_chars.toLocaleString("zh-CN")} 字符
                 {preview.truncated ? "（已截断）" : ""}

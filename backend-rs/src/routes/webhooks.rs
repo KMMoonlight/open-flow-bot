@@ -64,7 +64,7 @@ pub struct WebhookCreate {
     pub prompt_template: String,
     pub conversation_id: Option<String>,
     pub job_id: Option<String>,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub enabled: bool,
     #[serde(default)]
     pub signature_required: bool,
@@ -84,10 +84,6 @@ pub struct WebhookUpdate {
 pub struct DeliveryQuery {
     pub limit: Option<i64>,
     pub offset: Option<i64>,
-}
-
-fn default_true() -> bool {
-    true
 }
 
 #[derive(Debug, serde::Serialize, ts_rs::TS)]

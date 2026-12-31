@@ -1,5 +1,5 @@
 import { useBotNames } from "./useBotNames";
-import { HubTabs } from "./HubTabs";
+import { HubTabs, useHubHeading } from "./HubTabs";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { ChevronDown, Plus, RefreshCw } from "lucide-react";
@@ -61,13 +61,12 @@ function Entry({m,data,bots,botName,reload,focus}:{
    </div>
    {old&&<p className="up-meta">当前偏好 · {old.entry.content}</p>}
    <p className="up-body">{m.entry.content}</p>
-   <small>{source(m.entry.source)} · {formatDate(m.entry.updated_at)} · v{m.revision}<br/>
-     {m.scope.length?"共享给 "+m.scope.map(label).join("、"):"当前助手私有"} · {m.valid_from?formatDate(m.valid_from)+" 起":"保存后生效"}
-     {m.expires_at?" 至 "+formatDate(m.expires_at):" · 长期"}
-     {m.last_used_at&&<> · 上次使用 {formatDate(m.last_used_at)}</>}</small>
+   <small>{source(m.entry.source)} · {formatDate(m.entry.updated_at)} · {m.scope.length?"共享给 "+m.scope.map(label).join("、"):"当前助手私有"}
+     {m.valid_from&&" · "+formatDate(m.valid_from)+" 起"}
+     {m.expires_at&&" · "+formatDate(m.expires_at)+" 到期"}</small>
    <details className="up-detail"><summary>来源和变更</summary>
      <div className="up-stack">
-       <small>添加于 {formatDate(m.entry.created_at)}{m.confirmed_at?" · 确认于 "+formatDate(m.confirmed_at):" · 确认时间待记录"}</small>
+       <small>v{m.revision} · 添加于 {formatDate(m.entry.created_at)}{m.last_used_at&&<> · 上次使用 {formatDate(m.last_used_at)}</>}{m.confirmed_at?" · 确认于 "+formatDate(m.confirmed_at):" · 确认时间待记录"}</small>
        {m.history.map(h=><div className="up-row" key={h.revision}>
          <span>v{h.revision} · {source(h.source)} · {formatDate(h.changed_at)}</span>
          {h.conversation_id&&<Link className="up-link" to={"/conversations/"+encodeURIComponent(h.conversation_id)}>来源对话</Link>}
@@ -87,7 +86,6 @@ function Entry({m,data,bots,botName,reload,focus}:{
          <input type="checkbox" checked={allowed.includes(g)}
            onChange={e=>select(e.target.checked?[...grants,g]:grants.filter(k=>key(k)!==key(g)))}/>{g.label}</label>)}</div>
      </fieldset>}
-     <small>定时任务按已有计划运行。<Link className="up-link" to="/jobs">核对定时任务</Link></small>
      <div className="up-row">
        <Button type="submit" variant="primary" loading={busy} disabled={!value.trim()}>
          {old||value!==m.entry.content?"确认替换":m.state==="pending"?"确认记忆":"保存范围"}</Button>
@@ -105,6 +103,7 @@ function Entry({m,data,bots,botName,reload,focus}:{
 }
 
 export function MemoryCenterPage(){
+  const compact = useHubHeading();
   const {token}=useAuth();
   const [params,setParams]=useSearchParams();
   const [handled,markHandled]=useState("");
@@ -136,9 +135,9 @@ export function MemoryCenterPage(){
     else if(body.action==="reindex")notice("已核对 "+result.changed+" 条有效记忆");
   });
   return <div className="up-page animate-fade-up">
-    <HubTabs group="library" />
-    <div className="up-row up-spread">
-      <h1>记忆</h1><div className="up-row">
+    <HubTabs group="library" currentAsHeading={compact} />
+    <div className="up-row justify-end sm:justify-between">
+      {!compact && <h1>记忆</h1>}<div className="up-row">
         <button className="ws-icon" aria-label="刷新记忆" onClick={list.reload}><RefreshCw size={16} strokeWidth={1.5}/></button>
         {!adding&&<Button variant="primary" icon={Plus} onClick={()=>{setBot(filter);setAdding(true);notice("");}}>添加记忆</Button>}
       </div>
@@ -162,13 +161,13 @@ export function MemoryCenterPage(){
         <div className="up-row"><Button variant="primary" loading={busy} type="submit" disabled={!draft.trim()}>保存记忆</Button>
           <Button type="button" onClick={()=>setAdding(false)}>取消</Button></div></>:<Link to="/bots" className="up-link">创建助手</Link>}
       </form>}
-      {focus?<button className="up-link" onClick={()=>setParams({})}>查看全部记忆</button>:<div className="up-grid">
+      {focus?<button className="up-link" onClick={()=>setParams({})}>查看全部记忆</button>:<div className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-2 sm:max-w-lg">
         <Select value={filter} aria-label="按助手筛选" onChange={e=>choose(e.target.value)}><option value="">全部助手</option>
           {options.map(b=><option key={b.id} value={b.id}>{botName(b.id)}</option>)}</Select>
         <Input aria-label="搜索记忆" placeholder="搜索记忆" value={q} onChange={e=>search(e.target.value)}/>
       </div>}
       {shown.map(m=><Entry key={m.entry.id+"-"+m.revision} m={m} data={data} bots={options} botName={botName} reload={()=>{markHandled(m.entry.id);list.reload();}} focus={!!focus&&focus!==handled}/>)}
-      {!shown.length&&<p className="up-meta">{focus?"这条记忆已更新，可查看全部记忆。":"在这里保存偏好，选择适用的助手和生效时间。"}</p>}
+      {!shown.length&&<p className="up-meta">{focus?"这条记忆已更新，可查看全部记忆。":q||filter?"没有匹配的记忆":"暂无记忆"}</p>}
     </>}
   </div>;
 }
@@ -177,7 +176,6 @@ function Used({task}:{task:string}){
   const list=useAsync(signal=>api.get<MemoryUsage[]>(path+"/uses/"+task,token!,undefined,signal),[token,task]);
   return <div className="up-stack">
     {list.error&&<ErrorBanner message={list.error} onRetry={list.reload}/>}
-    {list.data?.length===0&&<small>本次使用 0 条记忆</small>}
     {list.data?.map(m=><div className="up-row" key={m.memory_id+"-"+m.revision}>
       <span className="up-tag">v{m.revision}</span><span>{m.content??"记忆已更新或移出使用范围"}</span>
       {m.content&&<Link className="up-link" to={"/memories?id="+m.memory_id}>纠正</Link>}

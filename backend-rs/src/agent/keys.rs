@@ -32,6 +32,10 @@ impl ApiKeyRing {
         self.keys.len()
     }
 
+    pub(crate) fn configured(&self) -> &[String] {
+        &self.keys
+    }
+
     pub fn order(&self) -> Vec<String> {
         let len = self.keys.len();
         if len == 0 {

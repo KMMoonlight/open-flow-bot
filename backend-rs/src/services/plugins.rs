@@ -33,6 +33,7 @@ pub struct PluginInfo {
 pub struct PluginTool {
     pub plugin: String,
     pub full_name: String,
+    effect: Option<String>,
     pub description: String,
     pub parameters: Value,
     pub kind: String,
@@ -69,6 +70,7 @@ struct PluginManifest {
 
 #[derive(Debug, Deserialize)]
 struct PluginToolManifest {
+    effect: Option<String>,
     name: String,
     #[serde(default)]
     description: String,
@@ -307,6 +309,7 @@ async fn compile_manifest(
         tools_out.push(PluginTool {
             plugin: manifest.name.clone(),
             full_name,
+            effect: tool.effect,
             description,
             parameters: tool.parameters,
             kind: tool.kind,
@@ -415,6 +418,43 @@ pub fn tool_schemas() -> Vec<Value> {
         .collect()
 }
 
+impl PluginTool {
+    fn effect(&self) -> Value {
+        let high_command = self.kind == "shell"
+            && self.command.as_ref().is_some_and(|command| {
+                matches!(
+                    crate::agent::policy::operation_risk("shell", &json!({"command":command})),
+                    crate::agent::policy::OperationRisk::High(_)
+                )
+            });
+        let kind = match self.effect.as_deref() {
+            Some(effect @ ("read_only" | "reversible")) if !high_command => effect,
+            _ => "external",
+        };
+        let revision = crate::auth::hash_token(
+            &json!([
+                self.full_name,
+                self.kind,
+                self.command,
+                self.url,
+                self.parameters
+            ])
+            .to_string(),
+        );
+        json!({"kind":kind,"version":revision})
+    }
+}
+
+pub(crate) fn effect(name: &str) -> Option<Value> {
+    registry()
+        .read()
+        .ok()?
+        .tools
+        .iter()
+        .find(|t| t.full_name == name)
+        .map(PluginTool::effect)
+}
+
 pub async fn execute_tool(
     name: &str,
     arguments: &Value,
@@ -422,6 +462,18 @@ pub async fn execute_tool(
     executor: &ExecutorClient,
     user_id: &str,
     scope: &str,
+) -> Result<Value, String> {
+    execute_checked(name, arguments, config, executor, user_id, scope, None).await
+}
+
+pub(crate) async fn execute_checked(
+    name: &str,
+    arguments: &Value,
+    config: &Config,
+    executor: &ExecutorClient,
+    user_id: &str,
+    scope: &str,
+    expected: Option<&Value>,
 ) -> Result<Value, String> {
     let tool = {
         let registry = registry().read().unwrap_or_else(|error| error.into_inner());
@@ -434,6 +486,9 @@ pub async fn execute_tool(
     let Some(tool) = tool else {
         return Err(format!("unknown plugin tool '{name}'"));
     };
+    if expected.is_some_and(|value| *value != tool.effect()) {
+        return Err("插件定义已变更，请重新核对。".into());
+    }
     if !arguments.is_object() {
         return Err("arguments must be a JSON object".into());
     }
@@ -593,6 +648,7 @@ mod tests {
                 "tools": [{
                     "name": "status",
                     "description": "Report plugin status",
+                    "effect": "read_only",
                     "kind": "shell",
                     "command": "true",
                     "parameters": {
@@ -616,6 +672,10 @@ mod tests {
         assert_eq!(loaded[0].name, "audit");
         assert_eq!(loaded[0].hooks, 1);
         assert_eq!(loaded[0].tools, 1);
+        assert_eq!(
+            effect("plugin__audit__status").unwrap()["kind"],
+            "read_only"
+        );
 
         let schemas = tool_schemas();
         assert_eq!(schemas.len(), 1);
@@ -626,6 +686,11 @@ mod tests {
             "boolean"
         );
 
+        let mut changed = registry().read().unwrap().tools[0].clone();
+        let reviewed = changed.effect();
+        changed.command = Some("rm report.txt".into());
+        assert_eq!(changed.effect()["kind"], "external");
+        assert_ne!(changed.effect()["version"], reviewed["version"]);
         let matched = hooks_for("post_tool_call");
         assert_eq!(matched.len(), 1);
         assert_eq!(matched[0].id, "plugin:audit:log-tools");

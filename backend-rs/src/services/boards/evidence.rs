@@ -127,7 +127,35 @@ pub(super) async fn verify(
         inputs.push(read_source(s, user, src, row).await?);
     }
     let content = std::str::from_utf8(&bytes).map_err(|_| store::changed())?;
-    Ok(compare(&inputs, content, spec.rows))
+    Ok(check_file(&name, &inputs, content, spec.rows))
+}
+
+fn check_file(
+    name: &str,
+    inputs: &[String],
+    content: &str,
+    rows: Option<usize>,
+) -> Result<String, String> {
+    let extension = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    if extension == "csv" {
+        return compare(inputs, content, rows);
+    }
+    if rows.is_some() || content.trim().is_empty() || content.contains('\0') {
+        return Err("请检查文件内容和核验条件".into());
+    }
+    let checked = match extension.as_str() {
+        "json" => {
+            serde_json::from_str::<serde_json::Value>(content)
+                .map_err(|e| format!("JSON 第 {} 行第 {} 列格式有误", e.line(), e.column()))?;
+            "JSON 格式正确"
+        }
+        "txt" | "md" => "文本非空",
+        _ => return Err("请选择 TXT、MD、JSON 或 CSV 文件".into()),
+    };
+    Ok(format!(
+        "文件版本一致，{checked}，共 {} 行。内容请人工确认",
+        content.lines().count()
+    ))
 }
 pub(super) async fn check_delivery(
     conn: &mut SqliteConnection,
@@ -228,5 +256,24 @@ mod tests {
                 .unwrap_err()
                 .contains("第 3 条")
         );
+    }
+}
+
+#[cfg(test)]
+mod generic_checks {
+    use super::check_file;
+
+    #[test]
+    fn checks_only_the_format_claimed() {
+        assert!(
+            check_file("test.md", &[], "# 说明", None)
+                .unwrap()
+                .contains("人工确认")
+        );
+        assert!(check_file("test.txt", &[], "   ", None).is_err());
+        assert!(check_file("test.json", &[], "{", None).is_err());
+        assert!(check_file("test.json", &[], "{}", None).is_ok());
+        assert!(check_file("test.md", &[], "ok", Some(2)).is_err());
+        assert!(check_file("test.csv", &["x\n1\n".into()], "x\n2\n", None).is_err());
     }
 }

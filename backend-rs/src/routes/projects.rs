@@ -1,8 +1,8 @@
 use crate::{
     auth::Device,
     db::projects::{
-        self, NewProject, ProjectAction, ProjectChoice, ProjectPreview, ProjectRevision,
-        ProjectRoom, ProjectSelection, ProjectSummary,
+        self, NewProject, ProjectAction, ProjectPreview, ProjectRevision, ProjectRoom,
+        ProjectSelection, ProjectSummary,
     },
     error::{ApiError, ApiResult},
     state::AppState,
@@ -54,20 +54,6 @@ pub async fn change(
     })
     .await
     .map_err(ApiError::internal)?
-}
-#[derive(Deserialize)]
-pub struct Source {
-    conversation_id: String,
-}
-pub async fn sources(
-    State(s): State<AppState>,
-    d: Device,
-    Path(p): Path<String>,
-    Query(q): Query<Source>,
-) -> ApiResult<Json<Vec<ProjectChoice>>> {
-    Ok(Json(
-        projects::choices(&s.db, &s.config, &d, &p, &q.conversation_id).await?,
-    ))
 }
 pub async fn preview(
     State(s): State<AppState>,

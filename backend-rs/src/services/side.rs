@@ -1,5 +1,6 @@
 use super::{
     executions::{self, ExecutionSummary},
+    instructions,
     redact::redact,
     settings, tokens,
 };
@@ -16,6 +17,8 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use sqlx::SqliteConnection;
+
+mod relay;
 
 #[derive(Serialize, ts_rs::TS)]
 pub struct SidePage {
@@ -38,6 +41,7 @@ pub struct Question {
     pub through_seq: i64,
     pub quote: String,
     pub question: String,
+    pub reply_to: Option<String>,
 }
 
 struct Target {
@@ -47,6 +51,7 @@ struct Target {
     output: Option<f64>,
     quote: String,
     settings: settings::UserSettings,
+    context_window: i64,
 }
 fn price(p: f64) -> Option<f64> {
     (p.is_finite() && p > 0.).then_some(p)
@@ -56,6 +61,14 @@ async fn route(state: &AppState, t: &TurnRow) -> ApiResult<Target> {
     let layers = settings::load_layers(&state.db, &t.user_id, &t.bot_id).await?;
     let (provider, model) = TurnPlan::route(&state.runtime, t, &layers);
     let model = model.filter(|_| state.runtime.providers.is_available(&provider));
+    let context_window = if let Some(model) = &model {
+        let profile = super::model_profiles::resolve(&state.runtime, &provider, model).await?;
+        layers
+            .context_limits()
+            .window(model, profile.context_window)
+    } else {
+        layers.merged.max_context_tokens
+    };
     let settings = layers.merged;
     let input = price(settings.input_cost_per_million);
     let output = price(settings.output_cost_per_million);
@@ -69,6 +82,7 @@ async fn route(state: &AppState, t: &TurnRow) -> ApiResult<Target> {
         input,
         output,
         quote,
+        context_window,
         settings,
     })
 }
@@ -125,6 +139,15 @@ pub async fn page(state: &AppState, user: &str, id: &str) -> ApiResult<SidePage>
     })
 }
 
+async fn record(tx: &mut SqliteConnection, user: &str, item: &SideAnswer) -> ApiResult<()> {
+    if !store::claim(tx, user, item).await? {
+        return Err(ApiError::Conflict(
+            "正在回答上一个问题，稍后可继续提问".into(),
+        ));
+    }
+    Ok(())
+}
+
 pub async fn ask(state: &AppState, user: &str, id: &str, q: Question) -> ApiResult<SideAnswer> {
     let t = parent(state, user, id).await?;
     let question = q.question.trim();
@@ -158,19 +181,52 @@ pub async fn ask(state: &AppState, user: &str, id: &str, q: Question) -> ApiResu
     if !ctx.available || ctx.bot_id != t.bot_id || ctx.active_id.as_deref() != Some(id) {
         return Err(ApiError::Conflict("请选择正在进行的任务".into()));
     }
+    let (through_seq, through_at, tool_results) = store::frontier(&mut tx, &t, q.through_seq)
+        .await?
+        .filter(|(seq, _, _)| *seq == q.through_seq)
+        .ok_or_else(|| ApiError::Conflict("进度已更新，请刷新后再提问".into()))?;
+    let mut item = SideAnswer {
+        instruction_status: None,
+        id: uuid::Uuid::new_v4().simple().to_string(),
+        turn_id: id.to_owned(),
+        client_msg_id: q.client_msg_id,
+        question: question.to_owned(),
+        answer: None,
+        through_seq,
+        through_at,
+        provider: String::new(),
+        model: String::new(),
+        status: "completed".into(),
+        input_tokens: 0,
+        output_tokens: 0,
+        cost_usd: None,
+        estimated: false,
+        created_at: db::now_iso(),
+    };
+    if let Some(text) = relay::instruction(question, q.reply_to.as_deref(), answers.last())? {
+        let input = instructions::NewInstruction {
+            client_msg_id: format!("side-{}", item.id),
+            text,
+        };
+        let (receipt, event) = instructions::stage(state, user, id, input, &mut tx).await?;
+        item.instruction_status = Some(receipt.status);
+        record(&mut tx, user, &item).await?;
+        tx.commit().await?;
+        if let Some(event) = event {
+            state.bus.publish_event(event);
+        }
+        return Ok(item);
+    }
     if q.quote != target.quote {
         return Err(ApiError::Conflict(
             "模型或价格已更新，请刷新后再提问".into(),
         ));
     }
-    let model = target
+    item.provider = target.provider;
+    item.model = target
         .model
-        .clone()
         .ok_or_else(|| ApiError::Conflict("请先在设置中配置对话模型".into()))?;
-    let (through_seq, through_at, tool_results) = store::frontier(&mut tx, &t, q.through_seq)
-        .await?
-        .filter(|(seq, _, _)| *seq == q.through_seq)
-        .ok_or_else(|| ApiError::Conflict("进度已更新，请刷新后再提问".into()))?;
+    item.status = "running".into();
     let rows = store::context(&mut tx, &t, through_seq).await?;
     let recent_tools: Vec<_> = if tool_results > 0 {
         store::returned_tools(&mut tx, &t, through_seq)
@@ -208,10 +264,7 @@ pub async fn ask(state: &AppState, user: &str, id: &str, q: Question) -> ApiResu
     ));
     messages.push(Message::user(question));
     let input = tokens::estimate_messages(&messages);
-    let mut cap = target.settings.max_context_tokens;
-    if target.settings.max_turn_tokens > 0 {
-        cap = cap.min(target.settings.max_turn_tokens);
-    }
+    let mut cap = target.context_window;
     if target.settings.daily_token_budget > 0 {
         let day = format!("{}T00:00:00.000Z", chrono::Utc::now().format("%Y-%m-%d"));
         let used = db::turns::tokens_since(&mut *tx, user, &day).await?;
@@ -222,35 +275,12 @@ pub async fn ask(state: &AppState, user: &str, id: &str, q: Question) -> ApiResu
             "本次侧问需要更多上下文或用量预算，请调整后再试".into(),
         ));
     }
-    let item = SideAnswer {
-        instruction_status: None,
-        id: uuid::Uuid::new_v4().simple().to_string(),
-        turn_id: id.to_owned(),
-        client_msg_id: q.client_msg_id,
-        question: question.to_owned(),
-        answer: None,
-        through_seq,
-        through_at,
-        provider: target.provider.clone(),
-        model,
-        status: "running".into(),
-        input_tokens: 0,
-        output_tokens: 0,
-        cost_usd: None,
-        estimated: false,
-        created_at: db::now_iso(),
-    };
-    if !store::claim(&mut tx, user, &item).await? {
-        return Err(ApiError::Conflict(
-            "正在回答上一个问题，稍后可继续提问".into(),
-        ));
-    }
+    record(&mut tx, user, &item).await?;
     tx.commit().await?;
     let runtime = state.runtime.clone();
     let account = user.to_owned();
     let receipt = item.clone();
     tokio::spawn(async move {
-        let mut item = item;
         let answer = super::read_only::ask(
             &runtime,
             &account,

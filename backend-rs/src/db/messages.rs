@@ -158,6 +158,20 @@ pub(crate) async fn history_slice(
     .await
 }
 
+pub(crate) async fn summarized_request(
+    db: &SqlitePool,
+    turn_id: &str,
+    through_seq: i64,
+) -> Result<Option<MessageSlice>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT seq, role, content, tool_calls_json, tool_call_id, reasoning_json FROM messages WHERE turn_id = ? AND role = 'user' AND seq <= ? AND draft_content IS NULL ORDER BY seq DESC LIMIT 1",
+    )
+    .bind(turn_id)
+    .bind(through_seq)
+    .fetch_optional(db)
+    .await
+}
+
 pub async fn slices_after(
     db: &SqlitePool,
     conversation_id: &str,

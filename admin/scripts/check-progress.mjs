@@ -7,6 +7,7 @@ import { fixture, until } from './queue-fixture.mjs';
 
 const { values: options } = parseArgs({ options: {
   'api-only': { type: 'boolean' }, 'web-only': { type: 'boolean' },
+  'process-only': { type: 'boolean' },
   'instructions-only': {type:'boolean'}, rounds: { type: 'string', default: '1' },
 } });
 const rounds = Number(options.rounds);
@@ -213,11 +214,40 @@ async function instructions(env,engine) {
     assert.equal(log[1].at(-1).content,'保留短要求');
     assert.ok(!JSON.stringify(log).includes(long));
     assert.ok(!(await request(path+'/messages')).messages.some(m=>m.content===long));
+    await configure(4000);
+    const history=await env.conversation();
+    const prompt='先整理天气预报'+'甲'.repeat(3300);
+    const summary='已保存天气预报摘要';
+    const requests=engine.plan([{text:'天气预报已整理'}, {text:summary}, {text:'根据摘要继续'}]);
+    await waitStatus(await request(history+'/turns',send(prompt)),'completed');
+    await waitStatus(await request(history+'/turns',send('接着整理新闻')),'completed');
+    assert.equal(requests.length,3);
+    assert.match(requests[1][0].content,/summarize/i);
+    assert.doesNotMatch(requests[1][0].content,/long-term memory/i);
+    assert.ok(requests[1].at(-1).content.includes('先整理天气预报'));
+    assert.ok(requests[2].some(m=>m.role==='user' && m.content.includes(summary)));
+    assert.equal(requests[2].at(-1).content,'接着整理新闻');
+    assert.equal((await request(history+'/messages')).messages.filter(m=>m.content===prompt).length,1);
     await configure(12000);
+    console.log('PASS automatic rolling summary preserves the current question and full transcript');
     console.log('PASS I06: oversize input remains retrievable without displacing prior tools or starting another turn');
   }
   {
     const detail=JSON.stringify({error:{code:'context_length_exceeded'}});
+    const path=await env.conversation();
+    const log=engine.plan([{}, {error:400,detail}, {text:'压缩后完成'}]);
+    const first=await request(path+'/turns',send('早先的资料'+'甲'.repeat(1600)));
+    await waitStatus(first,'completed');
+    const second=await request(path+'/turns',send('保留最新问题'));
+    await waitStatus(second,'completed');
+    assert.equal(log.length,3);
+    assert.equal(log[2].at(-1).content,'保留最新问题');
+    assert.ok(JSON.stringify(log[2]).length < JSON.stringify(log[1]).length);
+    const rows=(await request(path+'/messages')).messages;
+    assert.equal(rows.filter(m=>m.content==='保留最新问题').length,1);
+    assert.equal(rows.filter(m=>m.content==='压缩后完成').length,1);
+    assert.equal(rows.filter(m=>m.content?.startsWith('早先的资料')).length,1);
+    console.log('PASS context overflow retries once with a smaller request and preserves original messages');
     for (const [error,status,reason] of [[400,'not_applied','context_limit'],[502,'unconfirmed','no_ack']]) {
       const read=engine.gate();
       const log=engine.plan([{delta:calls('read_file')},{error,detail}],read);
@@ -446,25 +476,36 @@ const button=(page,name)=>page.getByRole('button',{name,exact:true});
 const textbox=page=>page.getByRole('textbox',{name:'消息内容'});
 const record=(page,turn)=>page.locator('.ws-exec-card[data-turn-id="'+turn.id+'"]');
 const dialog=page=>page.getByRole('dialog');
-const receiptButton=page=>page.locator('.ws-receipt-link');
-const receiptList=page=>page.getByRole('region',{name:'补充记录'});
-const mode=page=>page.getByRole('combobox',{name:'本条发送方式'});
+const pendingRows=page=>page.getByRole('region',{name:'待处理补充'});
+const receiptList=page=>page.getByRole('dialog',{name:'补充记录'});
+async function openHistory(page) {
+  await page.getByLabel('对话选项',{exact:true}).click();
+  await button(page,'补充记录').click();
+  await receiptList(page).waitFor();
+}
+async function action(page,name) {
+  const composer=page.locator('.ws-composer');
+  await button(composer,name).waitFor();
+  assert.equal(await composer.locator('.ws-send').count(),1);
+  assert.equal(await composer.getByRole('combobox',{name:'本条发送方式'}).count(),0);
+  assert.equal(await page.locator('.ws-queue-note').count(),0);
+}
 
 async function capture(env,page,name) {
   await page.evaluate(async()=>{
     await document.fonts.ready;
     await Promise.allSettled(document.getAnimations()
-      .filter(a=>a.effect?.getComputedTiming().endTime<1000).map(a=>a.finished));
+      .filter(a=>a.effect?.target?.checkVisibility() && a.effect.getComputedTiming().endTime<1000).map(a=>a.finished));
   });
   const layout=await page.evaluate(()=>{
-    const nodes=[...document.querySelectorAll('.ws-exec-card,.ws-exec-tabs,.ws-instructions,.ws-composer,.dialog-panel,.ws-exec-detail,.ws-receipts')];
+    const nodes=[...document.querySelectorAll('.ws-turn-progress,.ws-progress-facts,.ws-exec-card,.ws-exec-tabs,.ws-instructions,.ws-composer,.dialog-panel,.ws-exec-detail,.ws-receipts')];
     return {
       overflow:document.documentElement.scrollWidth>innerWidth+1,
       outside:nodes.filter(el=>{
         const rect=el.getBoundingClientRect();
         return rect.left < -1 || rect.right>innerWidth+1 || el.scrollWidth>el.clientWidth+1;
       }).map(el=>el.className),
-      small:innerWidth>680?[]:[...document.querySelectorAll('.ws-exec-card button,.ws-exec-tabs button,.ws-instructions button,.ws-exec-card a,.ws-receipt-actions button,.ws-send-mode select,.ws-send')]
+      small:innerWidth>680?[]:[...document.querySelectorAll('.ws-progress-button,.ws-exec-card button,.ws-exec-tabs button,.ws-instructions button,.ws-exec-card a,.ws-receipt-actions button,.ws-send')]
         .filter(el=>el.getBoundingClientRect().height<44).map(el=>[el.innerText,el.getBoundingClientRect().height]),
     };
   });
@@ -478,32 +519,46 @@ async function uiInstructions(env,engine) {
   const read=engine.gate(),receive=engine.gate(),stream=engine.gate();
   const log=engine.plan([{delta:calls('read_file')},{hold:receive,stream},{}],read);
   const {turn,path}=await start('读取产品笔记，整理一份摘要');
+  const checkSupplement=async tab=>{
+    const text=tab.locator('.ws-message-user').getByText('只列三点',{exact:true});
+    await text.waitFor();
+    assert.equal(await text.count(),1);
+    assert.equal(await tab.getByText('本次补充',{exact:true}).count(),0);
+    assert.equal(await tab.getByText('本轮已接收',{exact:true}).count(),0);
+    assert.equal(await button(tab,'补充记录').count(),0);
+    assert.equal(await tab.locator('#turn-'+turn.id).count(),1);
+  };
   await read.wait();
   const pc=await page(path),phone=await page(path,true);
+  const details=tab=>button(tab.locator('.ws-turn-progress'),'详情');
+  const checkDetails=async(tab,expanded)=>{
+    const progress=tab.locator('.ws-turn-progress');
+    await details(tab).locator(expanded?'.lucide-chevron-up':'.lucide-chevron-down').waitFor();
+    assert.equal(await details(tab).getAttribute('aria-expanded'),String(expanded));
+    assert.equal(await progress.locator('.ws-progress-facts').count(),Number(expanded));
+    assert.ok(await tab.locator('.ws-turn-progress,.ws-progress-facts').evaluateAll(nodes=>nodes.every(node=>{
+      const style=getComputedStyle(node);
+      return style.backgroundColor==='rgba(0, 0, 0, 0)' && style.borderWidth==='0px' && style.boxShadow==='none';
+    })));
+  };
   await pc.locator('.ws-progress-line').getByText('正在读取文件').waitFor();
   assert.equal(await pc.locator('.ws-exec-card,.ws-typing,.ws-working').count(),0);
-  await button(pc,'进展').click();
+  await checkDetails(pc,false);
+  await details(pc).click();
+  await checkDetails(pc,true);
   await pc.locator('.ws-progress-facts').getByText('下一步').waitFor();
-  assert.equal(await pc.locator('.ws-progress-line').count(),0);
-  await button(pc,'进展').click();
-  await button(pc,'排到后面').waitFor();
-  assert.equal(await mode(pc).inputValue(),'queue');
+  assert.equal(await pc.getByText('正在读取文件',{exact:true}).count(),1);
+  await pc.keyboard.press('Space');
+  await checkDetails(pc,false);
+  await action(pc,'暂停当前任务');
   await textbox(pc).fill('只列三点');
-  await mode(pc).selectOption('direct');
-  assert.equal(await textbox(pc).inputValue(),'只列三点');
+  await action(pc,'排到后面');
   assert.equal(await dialog(pc).count(),0);
-  await button(pc,'补充本轮').waitFor();
   await capture(env,pc,'add-desktop');
-  assert.equal(await pc.getByLabel('上传对话附件').count(),1);
-  await pc.getByLabel('上传对话附件').setInputFiles({name:'选择去向.txt',mimeType:'text/plain',buffer:Buffer.from('附件')});
-  await button(pc,'改为排队').waitFor();
-  assert.ok(await button(pc,'补充本轮').isDisabled());
-  assert.equal(await mode(pc).inputValue(),'direct');
-  await button(pc,'改为排队').click();
-  assert.equal(await mode(pc).inputValue(),'queue');
+  await textbox(pc).dispatchEvent('keydown',{key:'Enter',ctrlKey:true,isComposing:true});
+  await textbox(pc).dispatchEvent('keydown',{key:'Enter',metaKey:true,keyCode:229});
+  await textbox(pc).dispatchEvent('keydown',{key:'Enter',metaKey:true,repeat:true});
   assert.equal(await textbox(pc).inputValue(),'只列三点');
-  await button(pc,'移除 选择去向.txt').click();
-  await mode(pc).selectOption('direct');
   const endpoint='**/v1'+receipts(turn);
   const ids=[];
   await pc.route(endpoint,async route=>{
@@ -514,7 +569,7 @@ async function uiInstructions(env,engine) {
     else await route.fulfill({response});
   });
   await pc.route('**/v1/drafts/resolve',r=>r.fulfill({status:503,json:{detail:'offline'}}),{times:1});
-  await textbox(pc).press('Enter');
+  await textbox(pc).press('Control+Enter');
   await button(pc,'核对上条').waitFor();
   await textbox(pc).fill('另开一条做翻译');
   await button(pc,'核对上条').click();
@@ -522,11 +577,11 @@ async function uiInstructions(env,engine) {
   assert.equal(ids.length,1);
   assert.equal((await request(receipts(turn))).items.length,1);
   assert.equal(await textbox(pc).inputValue(),'另开一条做翻译');
-  assert.equal(await mode(pc).inputValue(),'queue');
+  await action(pc,'排到后面');
   await pc.locator('input[type=file]').setInputFiles({name:'草稿.txt',mimeType:'text/plain',buffer:Buffer.from('仅供草稿')});
   await button(pc,'移除 草稿.txt').waitFor();
-  assert.ok(await mode(pc).isDisabled());
-  await receiptButton(phone).getByText('待加入').waitFor();
+  await action(pc,'排到后面');
+  await pendingRows(phone).getByText('待加入').waitFor();
   await capture(env,phone,'pending-mobile');
   await phone.setViewportSize({width:320,height:620});
   await capture(env,phone,'pending-narrow');
@@ -534,53 +589,61 @@ async function uiInstructions(env,engine) {
   read.release();
   await receive.wait();
   assert.equal(log[1].filter(m=>m.content==='只列三点').length,1);
-  await receiptButton(pc).getByText('等待模型回执').waitFor();
+  await pendingRows(pc).waitFor({state:'hidden'});
   assert.equal(await pc.getByText('本轮已接收',{exact:true}).count(),0);
   receive.release();
   await stream.wait();
   await waitItem(turn,'applied');
   await pc.locator('.ws-message-bot .transcript-md').getByText('已完成核对',{exact:true}).first().waitFor();
+  await checkSupplement(pc);
   assert.equal(await pc.locator('.ws-exec-card,.ws-typing,.ws-working,.ws-progress-line').count(),0);
-  await button(pc,'进展').click();
+  await details(pc).click();
+  await checkDetails(pc,true);
   await pc.locator('.ws-progress-facts').getByText('读取文件',{exact:true}).waitFor();
   await capture(env,pc,'summary-desktop');
-  await button(pc,'进展').click();
+  await details(pc).click();
+  await checkDetails(pc,false);
   await capture(env,pc,'stream-desktop');
-  await receiptButton(phone).getByText('本轮已接收').waitFor();
-  await phone.getByText('本次补充',{exact:true}).waitFor();
-  assert.equal(await phone.locator('#turn-'+turn.id).count(),1);
-  await mode(phone).selectOption('direct');
+  await pendingRows(phone).waitFor({state:'hidden'});
+  await checkSupplement(phone);
+  await checkDetails(phone,false);
+  await details(phone).tap();
+  await checkDetails(phone,true);
+  await phone.locator('.ws-progress-facts').getByText('读取文件',{exact:true}).waitFor();
+  await capture(env,phone,'summary-mobile');
+  await details(phone).tap();
+  await checkDetails(phone,false);
+  await capture(env,phone,'applied-mobile');
   await textbox(phone).fill('另外列出待确认事项');
-  await button(phone,'补充本轮').click();
-  await receiptButton(pc).getByText('待加入').waitFor();
+  await action(phone,'排到后面');
+  await textbox(phone).press('Meta+Enter');
+  await pendingRows(pc).getByText('待加入').waitFor();
   stream.release();
   await waitStatus(turn,'completed');
-  await receiptButton(phone).getByText('已保留，待安排').waitFor();
-  await receiptButton(phone).click();
+  await button(pendingRows(phone),'发送').waitFor();
+  assert.deepEqual(await pendingRows(phone).locator('.ws-queue-content').allTextContents(),['另外列出待确认事项']);
+  await capture(env,phone,'receipts-mobile');
+  await openHistory(phone);
   await receiptList(phone).getByText('第 2 步').waitFor();
   await receiptList(phone).getByText('本轮已接收',{exact:true}).waitFor();
-  await receiptList(phone).getByText('已保留，待安排',{exact:true}).waitFor();
-  await capture(env,phone,'receipts-mobile');
-  await receiptButton(pc).click();
-  await button(pc,'填入输入框').click();
+  await receiptList(phone).getByText('未加入本轮',{exact:true}).waitFor();
+  await capture(env,phone,'history-receipts-mobile');
+  await button(pendingRows(pc),'编辑补充 另外列出待确认事项').click();
+  await until(()=>textbox(pc).evaluate(el=>el===document.activeElement),'edit returns focus to input');
+  assert.equal(await dialog(pc).count(),0);
   assert.equal(await textbox(pc).inputValue(),'另开一条做翻译\n另外列出待确认事项');
   await button(pc,'移除 草稿.txt').waitFor();
   assert.equal(log.length,2);
-  await button(phone,'转为下一条').click();
-  await receiptList(phone).getByText(/费用按模型用量计算/).waitFor();
-  assert.equal(await dialog(phone).count(),0);
-  await button(phone,'取消').click();
-  assert.deepEqual((await request(path+'/queue')).items,[]);
-  await button(phone,'转为下一条').click();
-  await button(phone,'确认转入队列').click();
+  await button(receiptList(phone),'发送').click();
   await until(()=>log.length===3,'one explicitly forwarded turn');
   assert.equal(log[2].at(-1).content,'另外列出待确认事项');
   await until(async()=>(await request(receipts(turn))).items[1].forward_status==='dispatched','forwarded receipt');
   await phone.reload();
-  await receiptButton(phone).click();
-  await receiptList(phone).getByText('已作为新任务发出').waitFor();
-  assert.equal(await button(phone,'转为下一条').count(),0);
   await textbox(phone).fill('回看之前的草稿');
+  await checkSupplement(phone);
+  await openHistory(phone);
+  await receiptList(phone).getByText('已发送').waitFor();
+  assert.equal(await button(receiptList(phone),'发送').count(),0);
   await receiptList(phone).getByRole('link',{name:'查看对应任务'}).first().click();
   await phone.getByRole('region',{name:'历史任务原消息'}).getByText('只列三点',{exact:true}).waitFor();
   assert.equal(new URL(phone.url()).searchParams.get('turn'),turn.id);
@@ -588,13 +651,107 @@ async function uiInstructions(env,engine) {
   assert.equal(await textbox(phone).inputValue(),'回看之前的草稿');
   await phone.close();
   await pc.close();
-  console.log('PASS UI01: keyboard, lost POST response, two screens, original draft and file, receipts, manual queue confirmation once');
+  console.log('PASS UI01: keyboard, lost POST response, two screens, original draft and file, receipts, explicit follow-up sent once');
 }
 
+
+async function uiProcessOrder(env,engine) {
+  const {start,waitStatus}=tools(env);
+  engine.plan([
+    {delta:{reasoning_content:'查找材料',...calls('read_file')}},
+    {delta:calls('read_file')},
+    {delta:{reasoning_content:'复核材料',...calls('read_file')}},
+    {delta:{reasoning_content:'整理结果',content:'材料核对完毕'}}
+  ]);
+  const {path,turn}=await start('核对材料并整理结果');
+  await waitStatus(turn,'completed');
+  for(const [width,height] of [[320,620],[390,844],[1280,900],[1440,1000]]){
+    const touch=width<640;
+    const tab=await env.page(path,touch,true,env.alice,{width,height});
+    const rows=tab.locator('.ws-message-content > details > summary');
+    const checkOrder=async()=>{
+      await tab.getByText('材料核对完毕',{exact:true}).waitFor();
+      assert.deepEqual(await rows.allTextContents(),['思考过程','执行过程 · 2 项','思考过程','执行过程 · 1 项','思考过程']);
+      assert.deepEqual(await tab.locator('.ws-reasoning .transcript-md').allTextContents(),['查找材料','复核材料','整理结果']);
+    };
+    await checkOrder();
+    const measure=()=>rows.evaluateAll(items=>items.map(item=>{
+      const {top,height}=item.getBoundingClientRect();
+      return {top,height};
+    }));
+    const atBottom=()=>tab.waitForFunction(()=>{
+      const viewport=document.querySelector('.ws-chat-scroll');
+      return viewport.scrollTop+viewport.clientHeight===viewport.scrollHeight;
+    });
+    await atBottom();
+    const initial=await measure();
+    assert.deepEqual(initial.map(row=>row.height),Array(5).fill(touch?44:32));
+    assert.deepEqual(initial.slice(1).map((row,i)=>row.top-initial[i].top-initial[i].height),[8,8,8,8]);
+    for(const count of [2,1]){
+      const history=tab.getByText('执行过程 · '+count+' 项',{exact:true});
+      const toggle=()=>touch?history.tap():history.press('Enter');
+      await toggle();
+      const records=tab.locator('.ws-tool-history[open] .ws-call');
+      await records.first().waitFor();
+      assert.equal(await records.count(),count);
+      await atBottom();
+      await toggle();
+      await records.first().waitFor({state:'hidden'});
+      await atBottom();
+      assert.deepEqual(await measure(),initial);
+    }
+    await tab.reload();
+    await checkOrder();
+    await tab.close();
+  }
+  console.log('PASS: consecutive calls, reasoning order, spacing, expand, collapse and reload');
+
+  const finish=engine.gate();
+  const requests=engine.plan([
+    {delta:{content:'按顺序核对',...calls('read_file','ask_user','read_file')}},
+    {hold:finish,text:'已完成两次读取'},
+  ]);
+  const mixed=await start('核对材料并确认');
+  await waitStatus(mixed.turn,'waiting_approval');
+  const tabs=await Promise.all([env.page(mixed.path),env.page(mixed.path,true)]);
+  for(const tab of tabs) {
+    await tab.getByRole('textbox',{name:'要继续核对吗？',exact:true}).waitFor();
+    assert.equal(await tab.locator('.ws-tool-history').count(),0);
+  }
+  await tabs[0].getByRole('textbox',{name:'要继续核对吗？',exact:true}).fill('继续');
+  await button(tabs[0],'提交回答').click();
+  await finish.wait();
+  const checkMixed=async tab=>{
+    await tab.getByRole('region',{name:'提问记录'}).getByText('已回答').waitFor();
+    const parts=tab.locator('.ws-message-bot .ws-message-content').filter({hasText:'按顺序核对'});
+    assert.deepEqual(await parts.locator(':scope > .ws-message-bubble,:scope > details > summary,:scope > .ws-approval-record > [role=status]').allTextContents(),
+      ['按顺序核对','执行过程 · 1 项','已回答','查看提问原始记录','执行过程 · 1 项']);
+  };
+  for(const tab of tabs) await checkMixed(tab);
+  finish.release();
+  await waitStatus(mixed.turn,'completed');
+  for(const tab of tabs){
+    await tab.getByText('已完成两次读取',{exact:true}).waitFor();
+    await tab.reload();
+    await checkMixed(tab);
+  }
+  assert.equal(requests.length,2);
+  engine.plan([{text:'已收到追问'}]);
+  const next=await env.request(mixed.path+'/turns',send('补充说明'));
+  await waitStatus(next,'completed');
+  for(const tab of tabs){
+    await tab.goto(new URL(mixed.path+'?turn='+mixed.turn.id,tab.url()).href);
+    await tab.getByRole('region',{name:'历史任务原消息'}).waitFor();
+    await checkMixed(tab);
+    await tab.close();
+  }
+  console.log('PASS: in-batch question stays between both tool groups during execution, reload and archive');
+}
 
 async function uiExecutions(env,engine) {
   const {page,upload}=env;
   const {start,waitStatus}=tools(env);
+  await env.request('/settings',{values:{busy_send_mode:'direct'}},{method:'PUT'});
   const file=await upload('阅读材料.txt');
   const read=engine.gate(),finish=engine.gate();
   engine.plan([{delta:calls('read_file')},{delta:calls('ask_user')},{stream:finish}],read);
@@ -617,14 +774,14 @@ async function uiExecutions(env,engine) {
   await waitStatus(turn,'waiting_approval');
   await button(pc,'待我处理').click();
   await record(pc,turn).getByText('补充信息',{exact:true}).waitFor();
-  await record(pc,turn).getByText('回答后继续这次工作',{exact:true}).waitFor();
+  await record(pc,turn).getByRole('link',{name:'去回答'}).waitFor();
+  assert.equal(await record(pc,turn).locator('.ws-exec-action').count(),0);
   assert.equal(await record(pc,turn).count(),1);
   await phone.context().setOffline(false);
   await phone.evaluate(()=>window.dispatchEvent(new Event('online')));
   const question=tab=>tab.getByRole('textbox',{name:'要继续核对吗？',exact:true});
   await question(phone).waitFor();
   assert.equal(await phone.getByText('查看待确认操作 →').count(),0);
-  await mode(phone).selectOption('direct');
   await textbox(phone).fill('稍后补充');
   await phone.getByText('处理当前提问或审批后即可补充本轮').waitFor();
   assert.ok(await button(phone,'补充本轮').isDisabled());
@@ -656,17 +813,20 @@ async function uiExecutions(env,engine) {
   await phone.getByText('暂无匹配记录').waitFor();
   assert.equal(await record(phone,turn).count(),0);
   await button(phone,'已结束').click();
-  await record(phone,turn).getByText('结果已生成，可查看原对话').waitFor();
+  await record(phone,turn).getByRole('link',{name:'查看结果'}).waitFor();
+  assert.equal(await record(phone,turn).locator('.ws-exec-action').count(),0);
   await button(phone,'进行中').click();
   await phone.getByText('暂无匹配记录').waitFor();
   await button(phone,'全部').click();
-  await record(phone,turn).getByText('结果已生成，可查看原对话').waitFor();
+  await record(phone,turn).getByRole('link',{name:'查看结果'}).waitFor();
+  assert.equal(await record(phone,turn).locator('.ws-exec-action').count(),0);
   await capture(env,phone,'list-mobile');
   await phone.setViewportSize({width:320,height:620});
   await capture(env,phone,'list-narrow');
   await capture(env,pc,'completed-desktop');
   await pc.close();
   await phone.close();
+  await env.request('/settings',{values:{busy_send_mode:'queue'}},{method:'PUT'});
   console.log('PASS UI02: list/chat, offline reconnect, approval focus, in-flight detail, all filters and final state agree');
 }
 
@@ -699,19 +859,31 @@ async function preferences(env,engine) {
   const first=await request(path+'/turns',send('整理产品调研笔记'));
   await read.wait();
   const phone=await page(path,true);
-  await button(phone,'补充本轮').waitFor();
-  assert.equal(await mode(phone).inputValue(),'direct');
+  await action(phone,'暂停当前任务');
+  await capture(env,phone,'pause-mobile');
   await textbox(phone).fill('用表格展示');
+  await action(phone,'补充本轮');
   await capture(env,phone,'direct-mobile');
-  await button(phone,'补充本轮').click();
-  await receiptButton(phone).getByText('待加入').waitFor();
+  await button(phone,'补充本轮').tap();
+  await pendingRows(phone).getByText('待加入').waitFor();
+  await action(phone,'暂停当前任务');
   assert.equal(await dialog(phone).count(),0);
   assert.equal((await request(path+'/queue')).items.length,0);
-  await mode(phone).selectOption('queue');
   await textbox(phone).fill('另开一条写评审邮件');
-  await button(phone,'排到后面').click();
+  await action(phone,'补充本轮');
+  await textbox(phone).press('Control+Enter');
   await until(async()=>(await request(path+'/queue')).items.length===1,'queued alternative');
-  await until(async()=>await mode(phone).inputValue()==='direct','default mode restored');
+  await textbox(phone).fill('只列三点');
+  await action(phone,'补充本轮');
+  await phone.getByLabel('上传对话附件').setInputFiles({name:'选择去向.txt',mimeType:'text/plain',buffer:Buffer.from('附件')});
+  await button(phone,'改为排队').waitFor();
+  assert.ok(await button(phone,'补充本轮').isDisabled());
+  await button(phone,'改为排队').click();
+  await action(phone,'排到后面');
+  assert.equal(await textbox(phone).inputValue(),'只列三点');
+  await button(phone,'移除 选择去向.txt').click();
+  await textbox(phone).fill('');
+  await action(phone,'暂停当前任务');
   assert.equal((await request(receipts(first))).items.length,1);
   read.release();
   await stream.wait();
@@ -721,14 +893,14 @@ async function preferences(env,engine) {
   await second.wait();
   assert.equal(log[2].at(-1).content,'另开一条写评审邮件');
   assert.ok(!JSON.stringify(log).includes('正在编辑的补充'));
-  await button(phone,'排到下一项').waitFor();
-  await receiptButton(phone).getByText('原任务已完成',{exact:true}).waitFor();
+  await button(phone,'发送为新消息').waitFor();
+  await phone.locator('.ws-queue').waitFor({state:'hidden'});
   assert.equal((await request(receipts(first))).items[0].turn_status,'completed');
   assert.equal(await textbox(phone).inputValue(),'正在编辑的补充');
   assert.ok(await button(phone,'排到后面').isDisabled());
   assert.equal((await request(path+'/queue')).items.length,0);
   await phone.reload();
-  await button(phone,'排到下一项').click();
+  await button(phone,'发送为新消息').click();
   await until(async()=>(await request(path+'/queue')).items[0]?.text==='正在编辑的补充','explicit transfer');
   const queued=await request(path+'/queue');
   await request(path+'/queue/'+queued.items[0].id+'?revision='+queued.revision,null,{method:'DELETE'});
@@ -799,9 +971,9 @@ async function archiveAndRollback(env,engine) {
   await restart(true,{instructions:false,executions:false});
   const phone=await page(path,true);
   await phone.locator('.ws-message-flow').getByText('存档摘要 104',{exact:true}).waitFor();
-  await receiptButton(phone).click();
+  await openHistory(phone);
   await receiptList(phone).getByText(sendLater.text).waitFor();
-  await button(phone,'填入输入框').click();
+  await button(receiptList(phone),'编辑').click();
   assert.equal(await textbox(phone).inputValue(),sendLater.text);
   assert.equal(await phone.locator('.ws-exec-card').count(),0);
   await phone.goto(new URL('/executions',phone.url()).href);
@@ -821,8 +993,7 @@ async function directOnly(env,engine) {
   const {path,turn}=await start('整理要点');
   await read.wait();
   const pc=await page(path);
-  await button(pc,'补充本轮').waitFor();
-  assert.equal(await mode(pc).count(),0);
+  await action(pc,'暂停当前任务');
   assert.equal(await pc.locator('.ws-exec-card').count(),0);
   await textbox(pc).fill('字'.repeat(4001));
   assert.ok(await button(pc,'补充本轮').isDisabled());
@@ -832,19 +1003,19 @@ async function directOnly(env,engine) {
   assert.equal(await textbox(pc).inputValue(),'列出三点\n');
   assert.equal((await request(receipts(turn))).items.length,0);
   await textbox(pc).press('Enter');
-  await receiptButton(pc).getByText('待加入').waitFor();
+  await pendingRows(pc).getByText('待加入').waitFor();
   assert.equal(await dialog(pc).count(),0);
   await textbox(pc).fill('再补充例子');
   read.release();
   await waitStatus(turn,'completed');
-  await button(pc,'作为新消息发送').waitFor();
+  await button(pc,'发送为新消息').waitFor();
   await textbox(pc).press('Enter');
   assert.equal(await textbox(pc).inputValue(),'再补充例子');
   assert.ok(await button(pc,'发送').isDisabled());
-  await receiptButton(pc).getByText('本轮已完成').waitFor();
+  await pendingRows(pc).waitFor({state:'hidden'});
   assert.equal(log[1].filter(m=>m.content==='列出三点').length,1);
   assert.equal(log.length,2);
-  await button(pc,'作为新消息发送').click();
+  await button(pc,'发送为新消息').click();
   await pc.getByLabel('对话消息').getByText('作为独立消息收到',{exact:true}).waitFor();
   assert.equal(log.length,3);
   assert.equal(log[2].filter(m=>m.content==='再补充例子').length,1);
@@ -860,13 +1031,13 @@ async function directOnly(env,engine) {
   const last=await start('写一段介绍');
   await end.wait();
   const phone=await page(last.path,true,true,undefined,{width:320,height:680});
-  await button(phone,'补充本轮').waitFor();
+  await action(phone,'暂停当前任务');
   await textbox(phone).fill('另列三点特色');
   await button(phone,'补充本轮').click();
-  await receiptButton(phone).getByText('待加入').waitFor();
+  await pendingRows(phone).getByText('待加入').waitFor();
   end.release();
   await waitStatus(last.turn,'completed');
-  const quick=button(phone,'作为新消息发送');
+  const quick=button(pendingRows(phone),'发送');
   await quick.waitFor();
   const pending=(await request(receipts(last.turn))).items[0];
   assert.equal(pending.status,'not_applied');
@@ -885,9 +1056,12 @@ async function directOnly(env,engine) {
   });
   await quick.click();
   await phone.getByLabel('对话消息').getByText('已另列三点',{exact:true}).waitFor();
-  await receiptButton(phone).getByText('已作为新任务发出').waitFor();
+  await quick.waitFor({state:'hidden'});
   await phone.reload();
-  await receiptButton(phone).getByText('已作为新任务发出').waitFor();
+  await openHistory(phone);
+  await receiptList(phone).getByText('已发送').waitFor();
+  await phone.keyboard.press('Escape');
+  await receiptList(phone).waitFor({state:'hidden'});
   assert.equal(await quick.count(),0);
   assert.equal(await textbox(phone).inputValue(),'稍后再写英文稿');
   assert.equal(requests.length,2);
@@ -899,19 +1073,221 @@ async function directOnly(env,engine) {
   console.log('PASS UX02.5 final-step supplement offered inline, explicit send once without queue, missing acknowledgement resolved and independent draft retained');
 }
 
+async function busyKeys(env,engine) {
+  const {page,request}=env;
+  const {start}=tools(env);
+  for (const preferred of ['queue','direct']) {
+    await request('/settings',{values:{busy_send_mode:preferred}},{method:'PUT'});
+    const read=engine.gate();
+    engine.plan([{delta:calls('read_file')}],read);
+    const {turn,path}=await start('整理产品调研笔记');
+    await read.wait();
+    const pc=await page(path,false,true,undefined,{width:1440,height:1000});
+    const phone=await page(path,true,true,undefined,{width:390,height:844});
+    for (const screen of [pc,phone]) {
+      const input=textbox(screen);
+      const device=screen===pc?'desktop':'phone';
+      await screen.locator('.ws-progress-line').getByText('正在读取文件').waitFor();
+      await action(screen,'暂停当前任务');
+      const slot=await screen.locator('.ws-send').boundingBox();
+      await capture(env,screen,preferred+'-pause-'+device);
+      await input.fill('用表格展示');
+      await action(screen,preferred==='direct'?'补充本轮':'排到后面');
+      assert.deepEqual(await screen.locator('.ws-send').boundingBox(),slot);
+      await capture(env,screen,preferred+'-send-'+device);
+      await input.fill('  ');
+      await action(screen,'暂停当前任务');
+      await input.fill('');
+    }
+    const posts=[];
+    pc.on('request',r=>{
+      if (r.method()==='POST' && /\/(instructions|queue)$/.test(r.url())) posts.push(r.postDataJSON().text);
+    });
+    const queued=[],direct=[];
+    for (const [i,key] of ['Enter','Meta+Enter','Control+Enter','Enter'].entries()) {
+      const isDirect=(preferred==='direct')===(key==='Enter');
+      const text='第 '+(i+1)+' 条要求';
+      await textbox(pc).fill(text);
+      await action(pc,preferred==='direct'?'补充本轮':'排到后面');
+      const response=pc.waitForResponse(r=>r.request().method()==='POST' && r.url().endsWith(isDirect?receipts(turn):path+'/queue'));
+      await textbox(pc).press(key);
+      assert.ok((await response).ok());
+      await action(pc,'暂停当前任务');
+      (isDirect?direct:queued).push(text);
+      assert.deepEqual((await request(path+'/queue')).items.map(m=>m.text),queued);
+      assert.deepEqual((await request(receipts(turn))).items.map(m=>m.text),direct);
+      assert.equal(posts.length,i+1);
+    }
+    assert.equal((await request('/me')).busy_send_mode,preferred);
+    await pc.close();
+    await phone.close();
+    await request(turnPath(turn)+'/cancel',{});
+    read.release();
+  }
+  await request('/settings',{values:{busy_send_mode:'queue'}},{method:'PUT'});
+  console.log('PASS busy composer: one action, stable position, both keyboard overrides, no mode leak or duplicate delivery');
+}
+
+async function resendSupplement(env,engine) {
+  const {request,page}=env;
+  const {start,waitItem,waitStatus}=tools(env);
+  for(const busy of [false,true]) {
+    const read=engine.gate(),stream=engine.gate();
+    const steps=[{delta:calls('read_file')},{error:502,detail:'gateway error'}];
+    if(busy)steps.push({stream});
+    const log=engine.plan([...steps,{text:'已列出待确认事项'}],read);
+    const {turn,path}=await start('整理本周会议纪要');
+    await read.wait();
+    const input=send('另外列出待确认事项');
+    await request(receipts(turn),input);
+    read.release();
+    await waitStatus(turn,'failed');
+    const item=await waitItem(turn,'unconfirmed');
+    assert.equal(item.reason,'no_ack');
+    if(busy){
+      await request(path+'/turns',send('核对参会名单'));
+      await stream.wait();
+    }
+    const tab=await page(path,!busy,true,undefined,busy?{width:1440,height:1000}:{width:390,height:844});
+    const posted=[];
+    tab.on('request',r=>{
+      if(r.method()==='POST' && [path+'/queue',path+'/turns'].some(p=>r.url().endsWith(p)))posted.push(r.postDataJSON());
+    });
+    await textbox(tab).fill('保留这份草稿');
+    if(busy)await openHistory(tab);
+    const resend=button(busy?receiptList(tab):pendingRows(tab),'重发');
+    await resend.waitFor();
+    assert.equal(log.length,busy?3:2);
+    assert.equal((await request(path+'/queue')).items.length,0);
+    if(busy){
+      await resend.press('Enter');
+      await receiptList(tab).waitFor({state:'hidden'});
+      await tab.getByRole('region',{name:'待发消息'}).getByText(input.text,{exact:true}).waitFor();
+      const q=await request(path+'/queue');
+      assert.deepEqual(q.items.map(v=>v.text),[input.text]);
+      stream.release();
+    }else{
+      await capture(env,tab,'resend-phone');
+      await tab.setViewportSize({width:320,height:395});
+      await capture(env,tab,'resend-short');
+      await resend.tap();
+    }
+    await tab.getByLabel('对话消息').getByText('已列出待确认事项',{exact:true}).waitFor();
+    assert.equal(await dialog(tab).count(),0);
+    assert.deepEqual(posted.map(v=>v.client_msg_id),['instruction-'+item.id]);
+    assert.equal(log.length,busy?4:3);
+    assert.equal(log.at(-1).at(-1).content,input.text);
+    await tab.reload();
+    await openHistory(tab);
+    await receiptList(tab).getByText('已发送',{exact:true}).waitFor();
+    assert.equal(await button(receiptList(tab),'重发').count(),0);
+    assert.equal(await textbox(tab).inputValue(),'保留这份草稿');
+    assert.equal((await request(path+'/queue')).items.length,0);
+    assert.equal((await request(receipts(turn))).items[0].forward_status,'dispatched');
+    await tab.close();
+    console.log('PASS one explicit resend after a lost model response, independent draft retained',busy?'queued from history':'inline touch');
+  }
+}
+
+async function compactQueue(env,engine) {
+  const read=engine.gate(),next=engine.gate();
+  const log=engine.plan([{delta:calls('read_file')},{},{stream:next}],read);
+  const {turn,path}=await tools(env).start('整理产品调研笔记');
+  await read.wait();
+  const pc=await env.page(path),phone=await env.page(path,true);
+  await phone.locator('.ws-progress-line').getByText('正在读取文件').waitFor();
+  await pc.locator('.ws-bot-row').first().waitFor();
+  const file=await env.upload('调研初稿.png',await pc.locator('.ws-bot-list').screenshot({animations:'disabled'}),'image/png');
+  const texts=['核对引用的来源','标出草稿里的疑问','按使用频率整理反馈','补充访谈中提到的主要问题和具体使用场景，按优先级排序并列出后续跟进计划，包括需要确认的负责人、截止日期和验收方式','整理下一轮访谈提纲','检查手机上的排版','把需要确认的事项列成清单'];
+  for (const [index,text] of texts.entries()) {
+    await env.request(path+'/queue',{...send(text),attachments:[1,5].includes(index)?[file.id]:[]});
+  }
+  const panel=tab=>tab.getByRole('region',{name:'待发消息'});
+  const rows=tab=>panel(tab).locator('.ws-queue-content');
+  const check=async(tab,expected)=>until(async()=>JSON.stringify(await rows(tab).allTextContents())===JSON.stringify(expected),'pending rows only');
+  async function shot(tab,name) {
+    await tab.evaluate(()=>document.fonts.ready);
+    await tab.screenshot({path:join(env.output,'queue-'+name+'.png'),animations:'disabled'});
+  }
+  for(const [tab,name,width,height] of [[pc,'desktop',1280,900],[phone,'mobile',375,750],[phone,'phone',390,844],[phone,'narrow',320,620],[phone,'short',320,395]]){
+    await tab.setViewportSize({width,height});
+    await check(tab,texts);
+    await action(tab,'暂停当前任务');
+    await until(()=>panel(tab).locator('.ws-queue-preview img').evaluateAll(img=>img.length===2 && img.every(i=>i.naturalWidth>0)),'two loaded thumbnails');
+    assert.equal(await button(panel(tab),'引导').count(),5);
+    await shot(tab,name);
+    const dimensions=await panel(tab).evaluate(el=>{
+      const rows=[...el.querySelectorAll('li')];
+      const send=document.querySelector('.ws-send').getBoundingClientRect();
+      return {
+        overflow:el.scrollWidth>el.clientWidth || document.documentElement.scrollWidth>innerWidth,
+        heights:[...new Set(rows.map(r=>r.offsetHeight))],
+        clipped:send.bottom>innerHeight || send.top<0,
+        truncated:rows.some(r=>{const t=r.querySelector('.ws-queue-content');return t.offsetWidth<t.scrollWidth;}),
+        small:rows.flatMap(r=>[...r.querySelectorAll(':scope > button')]).filter(b=>b.offsetHeight<44||b.offsetWidth<44).length,
+      };
+    });
+    assert.deepEqual(dimensions.heights,[tab===phone?44:36]);
+    assert.ok(!dimensions.overflow && !dimensions.clipped && dimensions.truncated,JSON.stringify(dimensions));
+    if(tab===phone) assert.equal(dimensions.small,0);
+    console.log('PASS',name,width,height,dimensions.heights);
+  }
+  await button(phone,'第 1 条更多操作').tap();
+  await button(phone,'编辑第 1 条').waitFor();
+  await shot(phone,'short-menu');
+  await button(phone,'下移第 1 条').tap();
+  const moved=[texts[1],texts[0],...texts.slice(2)];
+  await check(pc,moved);
+  await phone.setViewportSize({width:390,height:844});
+  await button(phone,'撤回第 1 条').tap();
+  await check(pc,moved.slice(1));
+  await button(phone,'第 2 条更多操作').tap();
+  await button(phone,'上移第 2 条').waitFor();
+  await shot(phone,'menu');
+  await phone.keyboard.press('Escape');
+  await button(phone,'上移第 2 条').waitFor({state:'hidden'});
+  await textbox(phone).fill('稍后整理结论');
+  read.release();
+  await next.wait();
+  assert.equal(log[2].at(-1).content,texts[0]);
+  assert.equal((await env.request(turnPath(turn))).status,'completed');
+  for(const tab of [pc,phone]) {
+    await tab.getByLabel('对话消息').getByText(texts[0],{exact:true}).waitFor();
+    await check(tab,texts.slice(2));
+  }
+  await phone.reload();
+  await check(phone,texts.slice(2));
+  assert.equal(await textbox(phone).inputValue(),'稍后整理结论');
+  await shot(phone,'running');
+  const q=await env.request(path+'/queue');
+  assert.deepEqual(q.items.map(item=>item.text),texts.slice(2));
+  await env.request(path+'/queue?revision='+q.revision,null,{method:'DELETE'});
+  await panel(phone).waitFor({state:'hidden'});
+  next.release();
+  await tools(env).waitStatus({id:q.predecessor_id},'completed');
+  await pc.close();await phone.close();
+  console.log('PASS compact queue: one row per pending message, both devices and reload exclude the active turn');
+}
+
 const engine=model();
+engine.apiEnv=()=>({TURN_PAUSE_ENABLED:'1'});
 await fixture(async env=>{
+  if (options['process-only']) return uiProcessOrder(env,engine);
   if (!options['web-only']) {
     await instructions(env,engine);
     if(!options['instructions-only']) await executions(env,engine);
   }
   if (!options['api-only']) {
+    await resendSupplement(env,engine);
     await uiInstructions(env,engine);
     await preferences(env,engine);
     if(!options['instructions-only']) {
       await uiExecutions(env,engine);
+      await uiProcessOrder(env,engine);
       await archiveAndRollback(env,engine);
     }
     await directOnly(env,engine);
+    await busyKeys(env,engine);
+    await compactQueue(env,engine);
   }
 },true,engine);

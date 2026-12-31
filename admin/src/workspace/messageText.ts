@@ -1,4 +1,21 @@
-import type { Attachment } from "@/types";
+import type { Attachment, Message } from "@/types";
+
+export function messageBody(message: Message) {
+  return message.is_draft ? message.draft_content ?? message.content : message.content;
+}
+
+export function reasoningText(reasoning: unknown) {
+  return Array.isArray(reasoning) ? reasoning.flatMap((block) => {
+    if (block?.type === "redacted_thinking") return [];
+    if (typeof block?.text === "string") return [block.text];
+    if (typeof block?.thinking === "string") return [block.thinking];
+    return [];
+  }).join("\n\n") : "";
+}
+
+export function outputText(raw: string) {
+  return raw.replaceAll("[REDACTED]", "「已隐藏的凭证」");
+}
 
 export function userText(raw: string, attachments: Attachment[] = []) {
   let end = raw.length;

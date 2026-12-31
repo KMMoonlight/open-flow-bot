@@ -19,6 +19,7 @@ import { useAuth } from "@/auth";
 import { api } from "@/api";
 import { useAsync } from "@/hooks";
 import { BrandMark } from "@/components/BrandMark";
+import { enterNavigation, usePageMotion } from "@/components/motion";
 import { UserAvatar } from "@/workspace/BotAvatar";
 import { cn } from "@/components/ui";
 import { DensityToggle } from "@/density";
@@ -86,7 +87,8 @@ function SidebarContent({
   const { me, logout } = useAuth();
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div ref={enterNavigation} className="admin-navigation flex h-full min-h-0 flex-col">
+      <div aria-hidden="true" className="nav-selection" />
       <div className="flex h-14 shrink-0 items-center justify-between border-b border-hairline px-4">
         <Logo />
       </div>
@@ -231,6 +233,7 @@ function SidebarContent({
 }
 
 export function AppShell() {
+  const page = usePageMotion<HTMLElement>();
   const { token: authToken, logout } = useAuth();
   const token = authToken!;
   const [desktop, setDesktop] = useState(() => window.matchMedia("(min-width: 1024px)").matches);
@@ -289,9 +292,6 @@ export function AppShell() {
           <h1 className="text-[18px] font-semibold text-ink">
             在桌面端打开管理后台
           </h1>
-          <p className="mt-2 text-[13px] leading-relaxed text-ink-muted">
-            管理后台面向 1024px 以上桌面屏幕设计，适合集中处理用户、模型、配置与审计日志。请使用桌面浏览器或调宽窗口继续。
-          </p>
           <div className="mt-5 flex flex-col gap-2">
             <a href="/" className="btn btn-primary w-full justify-center">
               打开用户端
@@ -323,7 +323,7 @@ export function AppShell() {
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col pl-[240px]">
-        <main className="app-main mx-auto w-full min-w-0 max-w-[1360px] flex-1 px-8 py-6">
+        <main ref={page} className="app-main mx-auto w-full min-w-0 max-w-[1360px] flex-1 px-8 py-6">
           <Outlet />
         </main>
       </div>

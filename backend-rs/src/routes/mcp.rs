@@ -90,6 +90,7 @@ pub struct McpServerResponse {
     #[ts(type = "\"body\" | \"basic\"")]
     pub oauth_token_auth: String,
     pub enabled: bool,
+    pub connected: bool,
     pub tool_count: usize,
     pub created_at: String,
     pub updated_at: String,
@@ -129,6 +130,7 @@ impl From<&McpServerRow> for McpServerResponse {
             oauth_scope: row.oauth_scope.clone(),
             oauth_token_auth: row.oauth_token_auth.clone(),
             enabled: row.enabled != 0,
+            connected: row.enabled != 0 && row.tools_json.is_some(),
             tool_count: tools.len(),
             created_at: row.created_at.clone(),
             updated_at: row.updated_at.clone(),
@@ -220,7 +222,11 @@ pub async fn create(
         enabled: body.enabled,
     };
     crate::db::mcp::create(&state.db, &id, &device.user_id, &server, &created).await?;
-    let _ = state.mcp.refresh(&device.user_id).await;
+    state
+        .mcp
+        .refresh_server(&device.user_id, &id)
+        .await
+        .map_err(ApiError::Internal)?;
     let row = fetch(&state, &id, &device.user_id).await?;
     let _ = audit::record(
         &state.db,
@@ -343,8 +349,23 @@ pub async fn update(
         enabled,
     };
     crate::db::mcp::update(&state.db, &server_id, &device.user_id, &server, &now_iso()).await?;
+    if !enabled {
+        crate::services::alerts::Alert::Mcp
+            .set(
+                &state.db,
+                Some(&state.config),
+                &device.user_id,
+                &server_id,
+                false,
+            )
+            .await;
+    }
     state.mcp.forget_token(&server_id).await;
-    let _ = state.mcp.refresh(&device.user_id).await;
+    state
+        .mcp
+        .refresh_server(&device.user_id, &server_id)
+        .await
+        .map_err(ApiError::Internal)?;
     let row = fetch(&state, &server_id, &device.user_id).await?;
     let _ = audit::record(
         &state.db,
@@ -365,8 +386,21 @@ pub async fn delete(
     if !crate::db::mcp::delete(&state.db, &server_id, &device.user_id).await? {
         return Err(ApiError::NotFound("MCP server not found".into()));
     }
+    crate::services::alerts::Alert::Mcp
+        .set(
+            &state.db,
+            Some(&state.config),
+            &device.user_id,
+            &server_id,
+            false,
+        )
+        .await;
     state.mcp.forget_token(&server_id).await;
-    let _ = state.mcp.refresh(&device.user_id).await;
+    state
+        .mcp
+        .refresh_server(&device.user_id, &server_id)
+        .await
+        .map_err(ApiError::Internal)?;
     let _ = audit::record(
         &state.db,
         Some(&device.id),
@@ -396,20 +430,29 @@ pub struct McpToolList {
 
 pub async fn refresh(
     State(state): State<AppState>,
+    Path(server_id): Path<String>,
     device: Device,
 ) -> ApiResult<Json<McpToolList>> {
-    if crate::db::mcp::has_enabled_stdio(&state.db, &device.user_id).await?
-        && !user_is_admin(&state, &device.user_id).await?
-    {
+    let row = fetch(&state, &server_id, &device.user_id).await?;
+    if row.transport == "stdio" && !user_is_admin(&state, &device.user_id).await? {
         return Err(ApiError::Forbidden(
             "only administrators can start stdio MCP servers".into(),
         ));
     }
     let tools = state
         .mcp
-        .refresh(&device.user_id)
+        .refresh_server(&device.user_id, &server_id)
         .await
         .map_err(ApiError::Internal)?;
+    if fetch(&state, &server_id, &device.user_id)
+        .await?
+        .tools_json
+        .is_none()
+    {
+        return Err(ApiError::BadRequest(
+            "连接失败，请检查服务配置后重试".into(),
+        ));
+    }
     Ok(Json(McpToolList {
         tools: tools.iter().map(mcp_tool_view).collect(),
     }))

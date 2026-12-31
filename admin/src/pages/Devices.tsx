@@ -157,7 +157,7 @@ export function DevicesPage() {
             <EmptyState icon={KeyRound} title="连接第一台设备" />
           ) : (
             <div className="overflow-x-auto">
-              <table className="table-shell mobile-cards">
+              <table className="table-shell mobile-cards mobile-summary">
                 <thead>
                   <tr>
                     <th>设备</th>
@@ -182,19 +182,16 @@ export function DevicesPage() {
                               <div className="flex items-center gap-2 font-semibold text-ink" title={device.id}>
                                 {device.name}
                                 {current ? (
-                                  <Badge tone="blue">当前设备</Badge>
+                                  <span className="shrink-0 text-[12px] font-normal text-ink-muted">当前设备</span>
                                 ) : null}
                               </div>
-                              {devMode && (
-                                <div className="font-mono text-[12px] text-ink-faint">
-                                  {device.id}
-                                </div>
-                              )}
+                              <span className="text-[12px] font-normal text-ink-muted md:hidden">{device.platform}{device.last_seen_at && " · "+formatRelative(device.last_seen_at)}</span>
+                              {devMode && <details className="text-[12px] font-normal text-ink-muted"><summary>设备 ID</summary><code className="break-all">{device.id}</code></details>}
                             </div>
                           </div>
                         </td>
                         <td data-label="平台" className="hidden md:table-cell">
-                          <Badge tone="neutral">{device.platform}</Badge>
+                          {device.platform}
                         </td>
                         <td data-label="最近活跃" className="hidden whitespace-nowrap text-[12px] text-ink-muted lg:table-cell">
                           {device.last_seen_at
@@ -207,7 +204,7 @@ export function DevicesPage() {
                           ) : device.has_push ? (
                             <Badge tone="green">已开启推送</Badge>
                           ) : (
-                            <Badge tone="neutral">活跃</Badge>
+                            <span className="text-[13px] text-ink-muted">活跃</span>
                           )}
                         </td>
                         <td data-label="创建时间" className="hidden whitespace-nowrap text-[12px] text-ink-faint lg:table-cell">

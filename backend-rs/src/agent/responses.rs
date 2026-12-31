@@ -250,7 +250,7 @@ impl OpenAIResponsesProvider {
             payload["tool_choice"] = json!("auto");
         }
         if let Some(effort) = options.reasoning_effort.as_deref() {
-            payload["reasoning"] = json!({"effort": effort});
+            payload["reasoning"] = json!({"effort": super::reasoning::canonical(model, effort)});
         }
         if let Some(limit) = options.max_output_tokens {
             payload["max_output_tokens"] = json!(limit);
@@ -422,6 +422,21 @@ impl OpenAIResponsesProvider {
 
 #[async_trait]
 impl Provider for OpenAIResponsesProvider {
+    fn protocol(&self) -> &str {
+        "responses"
+    }
+
+    async fn list_models(&self) -> Vec<super::model_catalog::Model> {
+        super::model_catalog::discover(
+            self.protocol(),
+            &self.base_url,
+            &self.api_keys,
+            true,
+            &self.extra_headers,
+        )
+        .await
+    }
+
     async fn stream(
         &self,
         messages: Vec<Message>,
@@ -468,9 +483,23 @@ mod tests {
             &RequestOptions {
                 reasoning_effort: Some("high".into()),
                 max_output_tokens: Some(4_096),
+                ..Default::default()
             },
         );
         assert_eq!(configured["reasoning"]["effort"], "high");
+        for effort in ["none", "low", "high", "max"] {
+            let payload = provider.request_payload(
+                &[],
+                &[],
+                "deepseek-flash",
+                &RequestOptions {
+                    reasoning_effort: Some(effort.into()),
+                    ..Default::default()
+                },
+            );
+            assert_eq!(payload["reasoning"]["effort"], effort);
+            assert!(payload.get("thinking").is_none());
+        }
         assert_eq!(configured["max_output_tokens"], 4_096);
     }
 

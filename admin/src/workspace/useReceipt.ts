@@ -6,7 +6,7 @@ import type { DraftStore, Submission } from "./drafts";
 
 export function useReceipt(
   store: DraftStore, token: string, conversation: string, refresh: () => void,
-  refreshQueue: () => void, queued: (id: string | null) => void, notify: (text: string | null) => void,
+  refreshQueue: () => void, notify: (text: string | null) => void,
   reconnecting: boolean,
 ) {
   const [result, setResult] = useState<{ id: string; state: "checking" | "missing" | "unknown" | "files" } | null>(null);
@@ -28,7 +28,6 @@ export function useReceipt(
         return available;
       }
       if (!["turn", "queued", "withdrawn", "instruction", "revision"].includes(receipt.state)) throw new Error();
-      if (receipt.state === "queued") queued(receipt.item_id);
       if (receipt.state === "withdrawn") {
         const next = store.read();
         if (!next.text && !next.files?.length && !next.edit) store.patch({
@@ -45,7 +44,7 @@ export function useReceipt(
       if (current()) setResult({ id, state: "unknown" });
     }
     return false;
-  }, [store, token, conversation, queued, refresh, refreshQueue, notify]);
+  }, [store, token, conversation, refresh, refreshQueue, notify]);
 
   useEffect(() => {
     const check = () => {

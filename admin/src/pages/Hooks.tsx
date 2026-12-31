@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { HubTabs } from "@/workspace/HubTabs";
+import { Link } from "react-router-dom";
 import {
   Activity,
+  ArrowLeft,
   FlaskConical,
   Plus,
   RefreshCw,
@@ -12,7 +13,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/auth";
 import { api, errorMessage, formatDate } from "@/api";
-import { useAsync, useDocumentTitle } from "@/hooks";
+import { useAsync } from "@/hooks";
 import {
   Badge,
   Button,
@@ -95,7 +96,6 @@ export function HooksPage() {
   const { token: authToken } = useAuth();
   const token = authToken!;
   const toast = useToast();
-  useDocumentTitle("生命周期钩子");
 
   const hooks = useAsync(
     () => api.get<LifecycleHook[]>("/v1/lifecycle-hooks", token),
@@ -245,9 +245,12 @@ export function HooksPage() {
 
   return (
     <div className="animate-fade-up">
-      <HubTabs group="automation" />
+      <Link to="/settings" replace className="app-link inline-flex min-h-11 items-center gap-1">
+        <ArrowLeft size={16} strokeWidth={1.5} aria-hidden="true" />
+        开发者选项
+      </Link>
       <PageHeader
-        title="生命周期钩子"
+        title="自动化钩子"
         actions={
           <>
             <Button
@@ -274,7 +277,7 @@ export function HooksPage() {
           ) : !rows.length ? (
             <EmptyState
               icon={Activity}
-              title="添加生命周期钩子"
+              title="添加自动化钩子"
               description="监听助手执行事件（工具调用前后、会话起止、后台协作等），执行命令或回调 HTTP 接口"
             />
           ) : (

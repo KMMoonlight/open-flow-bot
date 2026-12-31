@@ -96,7 +96,7 @@ export function DocumentFiles({ ids, set }: { ids: string[]; set: (ids: string[]
   );
   return (
     <details onToggle={(e) => show(e.currentTarget.open)}>
-      <summary>选择附件 · {ids.length} 份</summary>
+      <summary>选择附件{ids.length > 0 && " · "+ids.length+" 份"}</summary>
       {list.error && <ErrorBanner message={list.error} />}
       {(list.data ?? []).map((f) => (
         <label key={f.id} className="up-check">

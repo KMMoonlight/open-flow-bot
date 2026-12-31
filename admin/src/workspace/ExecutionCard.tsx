@@ -8,6 +8,7 @@ import { MemoryUse } from "./MemoryCenter";
 import { useAuth } from "@/auth";
 import { ErrorBanner, Modal } from "@/components/ui";
 import { useAsync } from "@/hooks";
+import { effortLabels } from "@/reasoning";
 import { elapsed, eventNames, linkText, live, nextAction, originNames, price, resultNames, stamp, statusNames, toolName } from "./executionText";
 import { useProgressRefresh } from "./useProgressRefresh";
 import { decisionNames, taskLink, verificationNames } from "./reviewText";
@@ -31,7 +32,7 @@ export function ExecutionLink({ item }: { item: ExecutionSummary }) {
 
 function Status({ item }: { item: ExecutionSummary }) {
   return <span className="ws-exec-status" data-status={item.status}>
-    {item.action === "approval_settled" ? "正在继续" : statusNames[item.status] ?? "状态未知"}{item.review_status && " · " + decisionNames[item.review_status]}
+    {item.review_status && item.status === "completed" ? decisionNames[item.review_status] : item.action === "approval_settled" ? "正在继续" : statusNames[item.status] ?? "状态未知"}
   </span>;
 }
 
@@ -50,9 +51,9 @@ export function ExecutionCard({ item, inChat = false, expand, onPending, control
         {item.incomplete && <span className="ws-incomplete">部分记录</span>}
       </div>
       <h3 title={item.goal}>{item.goal}</h3>
-      <div className="ws-exec-action">{review && item.verification
-        ? <span data-verification={item.verification}>结束时 · {verificationNames[item.verification]}</span>
-        : nextAction(item)}</div>
+      {review && item.verification
+        ? <span className="ws-exec-action" data-verification={item.verification}>{verificationNames[item.verification]}</span>
+        : nextAction(item) && <div className="ws-exec-action">{nextAction(item)}</div>}
     </div>
     <div className="ws-exec-actions">
       {controls}
@@ -102,25 +103,29 @@ export function ExecutionDialog({ info, close, inChat }: {
     {data && item && <div className="ws-exec-detail">
       <div className="ws-exec-meta">
         <Status item={item} /><TimeTaken item={item} /><span>{originNames[item.origin] ?? "历史任务"}</span>
-        <time dateTime={item.created_at}>创建于 {stamp(item.created_at)}</time>
+        {(!item.started_at || stamp(item.started_at) !== stamp(item.created_at)) &&
+          <time dateTime={item.created_at}>创建于 {stamp(item.created_at)}</time>}
       </div>
       <h3>{item.goal}</h3>
-      <p>{nextAction(item)}</p>
+      {nextAction(item) && <p>{nextAction(item)}</p>}
       <div className="ws-exec-actions">
         {me?.task_review_enabled && !live(item) && (item.has_changes || item.review_status || item.verification || data.files.some(f=>!f.input)) &&
           <Link className="ws-exec-more" onClick={close} to={taskLink({conversation_id:item.conversation_id,turn_id:item.id},true)}>查看交付</Link>}
         {me?.capabilities?.includes("workbench") && <Link className="ws-exec-more" onClick={close}
           to={`/conversations/${item.conversation_id}?turn=${item.id}&workbench=1`}><Code2 size={16} strokeWidth={1.5}/>工作台</Link>}
       </div>
-      {item.incomplete && <p className="ws-incomplete">部分记录 · 以下为已保存的步骤和用量。</p>}
+      {item.incomplete && <p className="ws-incomplete">部分记录</p>}
       <dl className="ws-exec-facts">
-        <div><dt>开始时间</dt><dd>{stamp(item.started_at)}</dd></div>
-        <div><dt>结束时间</dt><dd>{item.status === "paused" ? "已暂停" : live(item) ? "执行中" : stamp(item.finished_at)}</dd></div>
+        {item.started_at && <div><dt>开始时间</dt><dd>{stamp(item.started_at)}</dd></div>}
+        {item.finished_at && <div><dt>结束时间</dt><dd>{stamp(item.finished_at)}</dd></div>}
         <div><dt>主任务用量</dt><dd>{data.total_tokens.toLocaleString()} tokens</dd></div>
         <div><dt>主任务估算费用</dt><dd>{price(data.cost_usd)}</dd></div>
       </dl>
-      <Usage lines={data.usage}/>
-      <p className="ws-exec-usage">输入 {data.input_tokens.toLocaleString()} · 输出 {data.output_tokens.toLocaleString()} tokens</p>
+      <details className="ws-exec-usage">
+        <summary>用量明细</summary>
+        <Usage lines={data.usage}/>
+        <p>输入 {data.input_tokens.toLocaleString()} · 输出 {data.output_tokens.toLocaleString()} tokens</p>
+      </details>
       <MemoryUse task={item.id} />
       <h4>参与者</h4>
       <ul><li>主助手 · {item.bot}</li>
@@ -155,7 +160,7 @@ function Usage({lines}:{lines:ExecutionDetail["usage"]}){
   const cost=lines.reduce((n,l)=>n+(l.cost_usd??0),0);
   return <div className="ws-usage-breakdown">
     {main?.model&&<p>{main.provider} / {main.model} · {main.pinned?"指定模型":"跟随助手设置"}
-      {main.effort&&" · 推理"+({low:"低",medium:"中",high:"高"}[main.effort]??main.effort)}</p>}
+      {main.effort&&" · 推理"+(effortLabels[main.effort]??main.effort)}</p>}
     <p>我的账号 · 合计 {total.toLocaleString()} tokens
       {cost>0&&" · 估算 "+price(cost)}{missing&&(cost?" · 部分费用待结算":" · 待结算")}</p>
     {lines.map(line=><div key={line.part}>

@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { animateList } from "@/components/listMotion";
+import { lazy, useEffect, useState } from "react";
 import { useListParams } from "@/useListParams";
 import { Link } from "react-router-dom";
 import { ArrowRight, Pin, PinOff, Search } from "lucide-react";
@@ -10,6 +11,8 @@ import type { LookupHit } from "@/api-types/LookupHit";
 import type { LookupPage } from "@/api-types/LookupPage";
 import { useWorkspace } from "./WorkspaceContext";
 import "./discovery.css";
+
+const SearchPage = lazy(() => import("@/pages/Search").then(m => ({ default: m.SearchPage })));
 
 const types: Record<string, string> = {
   chat: "对话",
@@ -181,20 +184,6 @@ export function Results({
     <section className={"ws-lookup" + (compact ? " is-compact" : "")} aria-label="搜索结果">
       {!compact && (
         <div className="ws-lookup-filters">
-          {!fixed && (
-            <select
-              aria-label="结果类型"
-              value={kind}
-              onChange={e => set("kind", e.target.value)}
-            >
-              <option value="">全部类型</option>
-              {Object.entries(types).filter(([key]) => key !== "saved" || kind === "saved").map(([key, value]) => (
-                <option key={key} value={key}>
-                  {value}
-                </option>
-              ))}
-            </select>
-          )}
           {!fixed && kind !== "saved" && <button type="button" aria-pressed={pinned}
             onClick={() => set("pinned", pinned ? "" : "true")}>只看已固定</button>}
           {kind !== "file" && (active.length > 0 || project) && (
@@ -233,7 +222,7 @@ export function Results({
       ) : waiting ? (
         <p role="status">正在查找…</p>
       ) : rows.length ? (
-        <ul>
+        <ul ref={animateList}>
           {rows.map((hit) => (
             <Result key={hit.key} compact={compact} hit={hit} refresh={reload} leave={leave} listState={compact ? undefined : listState} />
           ))}
@@ -263,7 +252,20 @@ export function Results({
 }
 
 export function Discovery({ fixed }: { fixed?: string }) {
-  const { params, term, listState } = useListParams();
+  const { params, term, update } = useListParams();
+  const messages = !fixed && params.get("scope") === "messages";
+  const back = new URLSearchParams(params);
+  for (const key of ["scope","mode","role"]) back.delete(key);
+  function choose(value:string) {
+    const next = new URLSearchParams(back);
+    if (value === "messages") next.set("scope",value);
+    else {
+      if (value !== (next.get("kind") ?? "")) next.delete("page");
+      if (value) next.set("kind",value);
+      else next.delete("kind");
+    }
+    update(next);
+  }
   useDocumentTitle(fixed ? "文件" : "搜索");
   const placeholder = fixed === "file" ? "搜索资料文件名" : fixed === "result" ? "搜索成果标题或正文"
     : fixed === "saved" ? "搜索已固定的内容" : "搜索对话、正文、文件或助手";
@@ -272,11 +274,18 @@ export function Discovery({ fixed }: { fixed?: string }) {
       {!fixed && (
         <header>
           <h1>搜索</h1>
-          <Link state={listState} to={{ pathname: "/search/messages", search: params.toString() }}>消息全文和语义检索</Link>
+          <div className="ws-lookup-filters">
+            {messages && <Link to={{ pathname: "/search", search:back.toString() }}>返回综合搜索</Link>}
+            <select aria-label="结果类型" value={messages ? "messages" : params.get("kind") ?? ""} onChange={e => choose(e.target.value)}>
+              <option value="">全部类型</option>
+              <option value="messages">消息正文</option>
+              {Object.entries(types).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+            </select>
+          </div>
         </header>
       )}
-      <FindField placeholder={placeholder} focus={!fixed} />
-      <Results key={fixed} fixed={fixed} term={term} />
+      <FindField placeholder={messages ? "搜索历史消息（至少 2 个字符）" : placeholder} focus={!fixed} />
+      {messages ? <SearchPage /> : <Results key={fixed} fixed={fixed} term={term} />}
     </div>
   );
 }

@@ -2,8 +2,8 @@ import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { ArrowLeft, Download, RefreshCw } from "lucide-react";
 import { useAuth } from "@/auth";
-import { api, formatDate, uploadFile } from "@/api";
-import { useAsync, useDocumentTitle } from "@/hooks";
+import { api, formatDate, saveBlob, uploadFile } from "@/api";
+import { useAsync } from "@/hooks";
 import { Button, ErrorBanner, Input, Select } from "@/components/ui";
 import type { SkillLibrary } from "@/api-types/SkillLibrary";
 import type { SkillChange } from "@/api-types/SkillChange";
@@ -31,7 +31,7 @@ function SkillForm({ m, label, busy, submit, edit }: {
   const [save,setSave]=useState(m.save);
   const [target,setTarget]=useState(String(m.target ?? ""));
   return <form className="up-form" onSubmit={e=>{e.preventDefault();submit(save,target?Number(target):null);}}>
-    {m.kind==="csv" && <label className="up-field">目标行数
+    {m.multiple && <label className="up-field">目标行数
       <Input type="number" min="1" max="5000" placeholder="根据原件核对" value={target} onChange={e=>setTarget(e.target.value)} /></label>}
     <label className="up-check"><input type="checkbox" checked={save} onChange={e=>setSave(e.target.checked)} />助手在工作区保存副本</label>
     <div><Button variant="primary" type="submit" disabled={busy || (edit && save===m.save && target===String(m.target??""))}>{label}</Button></div>
@@ -43,7 +43,7 @@ function SkillRunner({ id, pinned, m, reload }: { id:string; pinned:number; m:Sk
   const {busy,error,run}=useAction(reload);
   const [files,setFiles]=useState<File[]>([]);
   const [result,setResult]=useState<SkillOutput>();
-  const csv=m.kind==="csv";
+  const multiple=m.multiple;
   async function process(){
     setResult(undefined);
     const ids:string[]=[];
@@ -51,17 +51,15 @@ function SkillRunner({ id, pinned, m, reload }: { id:string; pinned:number; m:Sk
     setResult(await api.post<SkillOutput>(path+"/"+id+"/run",token!,{version:pinned,files:ids}));
   }
   function download(out:SkillOutput){
-    const a=document.createElement("a");
-    a.href=URL.createObjectURL(new Blob([out.body],{type:csv?"text/csv":"text/markdown"}));
-    a.download=out.name;a.click();
-    window.setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+    const blob=new Blob([out.body],{type:out.name.endsWith(".csv")?"text/csv":"text/markdown"});
+    void run(()=>saveBlob(blob,out.name));
   }
   return <div className="up-stack up-divider">
     <h2>使用 v{pinned} 处理文件</h2>
     <label className="up-field">{m.input}
-      <input className="input" aria-label="选择输入文件" disabled={busy} type="file" multiple={csv}
-        accept={m.kind==="project"?".md":".csv"} onChange={e=>{setFiles(Array.from(e.target.files??[]));setResult(undefined);}} /></label>
-    <div><Button loading={busy} disabled={files.length<(csv?2:1)||files.length>8} onClick={()=>run(process)}>生成并核验</Button></div>
+      <input className="input" aria-label="选择输入文件" disabled={busy} type="file" multiple={multiple}
+        accept={m.accept} onChange={e=>{setFiles(Array.from(e.target.files??[]));setResult(undefined);}} /></label>
+    <div><Button loading={busy} disabled={files.length<(multiple?2:1)||files.length>8} onClick={()=>run(process)}>生成并核验</Button></div>
     {error && <ErrorBanner message={error}/>}
     {result && <div className="up-stack">
       <p role="status">{result.result}</p>
@@ -143,8 +141,7 @@ function Installed({ entry, enabled, reload, bot }:{
   </div>;
 }
 
-export function SkillLibraryPage(){
-  useDocumentTitle("技能库");
+export function SkillLibraryPage({ onCopy }: { onCopy:(manifest:SkillManifest)=>void }){
   const {token}=useAuth();
   const {bots,botNames,activeBot}=useWorkspace();
   const [params,navigate]=useSearchParams();
@@ -162,14 +159,14 @@ export function SkillLibraryPage(){
   const name=(id:string)=>botNames.get(id)??"已归档助手";
   const draft=(save:boolean,target:number|null)=>run(async()=>{
     const next=await api.post<SkillInstallation>(path,token!,{kind,bot_id:botId,save,target,turn_id:source,board_id:board});
-    navigate({id:next.id});
+    navigate({tab:"templates",id:next.id});
   });
   return <div className="up-page">
     <div className="up-row up-spread">
-      <Link className="up-link" to={kind||selected?"/skills/library":"/skills"}><ArrowLeft size={16} strokeWidth={1.5}/>{kind||selected?"技能库":"全部技能"}</Link>
+      {kind||selected ? <Link className="up-link" to="/skills?tab=templates"><ArrowLeft size={16} strokeWidth={1.5}/>模板与版本</Link> : <h2>可复用的技能</h2>}
       <button className="ws-icon" aria-label="刷新技能" onClick={list.reload}><RefreshCw size={16} strokeWidth={1.5}/></button>
     </div>
-    <h1>{template?(source||board?"从已验收任务生成技能":"创建技能草稿"):"技能库"}</h1>
+    {template && <h2>{source||board?"从已验收任务生成技能":"创建技能草稿"}</h2>}
     {(list.error||error)&&<ErrorBanner message={(list.error||error)!} onRetry={list.reload}/>}
     {list.data && (current ? <Installed entry={current} bot={name(current.bot_id)} reload={list.reload} enabled={list.data.enabled} key={current.id}/> :
       template?<div className="up-card">
@@ -185,9 +182,12 @@ export function SkillLibraryPage(){
       </div>:<>
         {list.data.enabled && <div className="up-grid">{list.data.templates.map(m=>
           <div className="up-card" key={m.kind}><h2>{m.title}</h2><p>{m.description}</p>
-            <Link className="up-link" to={"?template="+m.kind}>使用{m.title}模板</Link></div>)}</div>}
+            <div className="up-row">
+              <Button onClick={()=>onCopy(m)} aria-label={"复制"+m.title+"为个人技能"}>复制为个人技能</Button>
+              <Link className="up-link" aria-label={"使用"+m.title+"模板"} to={"?tab=templates&template="+m.kind}>使用模板</Link>
+            </div></div>)}</div>}
         {entries.length>0 && <><h2>我的版本</h2>
-          {entries.map(e=><Link className="up-card" key={e.id} to={"?id="+e.id}><div className="up-row up-spread">
+          {entries.map(e=><Link className="up-card" key={e.id} to={"?tab=templates&id="+e.id}><div className="up-row up-spread">
             <strong>{e.versions[0].manifest.title} · {name(e.bot_id)}</strong>
             <span className="up-tag">{e.enabled&&list.data?.enabled?"已锁定 v"+e.pinned:e.pinned?"已停用":"草稿"}</span></div>
             <small>{e.versions.length} 个版本 · {formatDate(e.versions[0].manifest.created_at)}</small></Link>)}</>}

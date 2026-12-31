@@ -1,4 +1,5 @@
 import type { Message } from "@/types";
+import { messageBody, reasoningText } from "./messageText";
 
 export type ToolCall = { id?: string; name?: string; arguments?: unknown; function?: { name?: string; arguments?: unknown } };
 export function callsOf(message: Message): ToolCall[] {
@@ -27,20 +28,32 @@ export function toolHistory(messages: Message[]) {
       pairs.set(call,message);
     }
   }
-  const groups = new Map<string, ToolCall[]>();
-  const process = new Map<number, ToolCall[]>();
+  const groups = new Map<ToolCall, ToolCall[]>();
+  let group: ToolCall[] | undefined;
+  let turn: string | null = null;
   for (const message of messages) {
-    if (!message.turn_id || message.role !== "assistant") continue;
-    for (const call of callsOf(message)) {
-      if (pairs.get(call)?.approval) continue;
-      let list = groups.get(message.turn_id);
-      if (!list) {
-        list = [];
-        groups.set(message.turn_id, list);
-        process.set(message.seq, list);
-      }
-      list.push(call);
+    if (message.turn_id !== turn) group = undefined;
+    turn = message.turn_id;
+    if (message.role === "tool" && matched.has(message.seq) && !message.attachments?.length) continue;
+    if (!turn || message.role !== "assistant") {
+      group = undefined;
+      continue;
     }
+    if (messageBody(message) || reasoningText(message.reasoning) || message.attachments?.length || message.revisions?.length) {
+      group = undefined;
+    }
+    for (const call of callsOf(message)) {
+      if (pairs.get(call)?.approval) {
+        group = undefined;
+        continue;
+      }
+      if (!group) {
+        group = [];
+        groups.set(call, group);
+      }
+      group.push(call);
+    }
+    if (message.delivery || message.outputs?.length) group = undefined;
   }
-  return { pairs, matched, process };
+  return { pairs, matched, groups };
 }

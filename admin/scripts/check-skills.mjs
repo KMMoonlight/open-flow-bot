@@ -24,7 +24,7 @@ const engine={
 };
 async function suite({request,dev,conversation,bob,restart,upload}){
  const list=await request(path);
- assert.deepEqual(list.templates.map(t=>t.kind),['csv','project','weekly']);
+ assert.deepEqual(list.templates.map(t=>t.kind),['csv','project','records']);
  assert.ok(list.templates.every(t=>t.input&&t.check&&t.example&&t.description&&t.tools.length));
  const beta=(await request('/bots',undefined,bob)).find(b=>b.name==='乙的助手');
  const base={kind:'project',save:false,bot_id:dev.id};
@@ -114,14 +114,31 @@ async function suite({request,dev,conversation,bob,restart,upload}){
  await request(weekly,{revision:item.revision,action:'disable',version:1});
  assert.equal((await get()).history.length,1);
  await restart();
- console.log('PASS E1.3 weekly draft and gated rollback with history');
+ console.log('PASS E1.3 legacy template, record deduplication and gated rollback with history');
 }
 
 async function ui(ctx){
  const pc=await ctx.page('/skills',false,false);
- await pc.getByRole('link',{name:'技能库',exact:true}).click();
- await visible(pc,'周报草稿');
+ await pc.getByRole('link',{name:'模板与版本',exact:true}).click();
+ await visible(pc,'工作记录汇总');
  await capture(ctx,pc,'skills-library');
+ await button(pc,'复制工作记录汇总为个人技能').click();
+ const copy=pc.getByRole('dialog',{name:'新建技能'});
+ assert.equal(await copy.getByPlaceholder('research-digest').inputValue(),'wency-records');
+ const text=copy.locator('textarea');
+ assert.match(await text.inputValue(),/以链接为依据去重/);
+ await text.fill((await text.inputValue())+'\n按项目分组。');
+ await button(copy,'创建技能').click();
+ await copy.waitFor({state:'hidden'});
+ const savedSkill=await ctx.request('/skills/wency-records');
+ assert.match(savedSkill.content,/按项目分组/);
+ assert.doesNotMatch(savedSkill.content,/metadata:|^---/);
+ await pc.getByRole('link',{name:'模板与版本',exact:true}).click();
+ await button(pc,'复制工作记录汇总为个人技能').click();
+ await button(copy,'创建技能').click();
+ await visible(copy,'该名称已有技能，请换个名称');
+ assert.equal((await ctx.request('/skills/wency-records')).content,savedSkill.content);
+ await button(copy,'取消').click();
  await pc.getByRole('link',{name:'使用合并 CSV模板'}).click();
  await pc.getByLabel('适用助手').selectOption(ctx.dev.id);
  await button(pc,'生成草稿').click();

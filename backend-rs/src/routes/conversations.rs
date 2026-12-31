@@ -841,7 +841,7 @@ pub async fn regenerate(
         &client_msg_id,
     )
     .await?;
-    crate::agent::turn::ready_to_start(&mut *tx, &turn_id).await?;
+    crate::agent::turn::ready_to_start(&mut *tx, &turn_id, None).await?;
     tx.commit().await?;
     drop(guard);
     hooks::emit_now(

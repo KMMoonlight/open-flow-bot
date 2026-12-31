@@ -38,7 +38,7 @@ export function SecretsPage({ title = "密钥与凭据", embedded = false }: { t
   const { token: authToken } = useAuth();
   const token = authToken!;
   const toast = useToast();
-  useDocumentTitle(title);
+  useDocumentTitle(embedded ? "服务与凭证" : title);
 
   const secrets = useAsync(
     () => api.get<SecretsResponse>("/v1/secrets", token),

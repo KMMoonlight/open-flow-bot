@@ -1,7 +1,6 @@
-import { useState, type FormEvent } from "react";
-import { Link } from "react-router-dom";
-import { Save } from "lucide-react";
-import { ModelImpact } from "@/workspace/ModelImpact";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { Link, useOutlet } from "react-router-dom";
+import { ChevronRight, Save } from "lucide-react";
 import { useAuth } from "@/auth";
 import { useDevMode } from "@/devMode";
 import { api, errorMessage } from "@/api";
@@ -20,12 +19,11 @@ import {
   useToast,
 } from "@/components/ui";
 import type { ModelMenu } from "@/api-types/ModelMenu";
+import { modelTitle } from "@/reasoning";
 import type { Settings } from "@/types";
 
 const limits = [
-  { key: "max_steps", label: "最大工具步数", min: 1, max: 100, step: 1 },
-  { key: "max_context_tokens", label: "上下文 token 预算", min: 1000, max: 200000, step: 1 },
-  { key: "max_turn_tokens", label: "单轮 token 上限", min: 1000, max: 1000000, step: 1 },
+  { key: "max_steps", label: "最大执行步数", min: 1, max: 1000, step: 1 },
   { key: "daily_token_budget", label: "每日 token 预算", min: 0, max: 1000000000000, step: 1 },
   { key: "input_cost_per_million", label: "输入单价", min: 0, max: 1000000, step: "any" },
   { key: "output_cost_per_million", label: "输出单价", min: 0, max: 1000000, step: "any" },
@@ -39,8 +37,14 @@ function LimitField({ limit, value, change }: { limit: Limit; value: string; cha
   const problem = (input: HTMLInputElement) => input.validity.valid ? ""
     : input.validity.valueMissing && !input.validity.badInput ? `请填写${label}`
     : `请输入 ${min.toLocaleString("zh-CN")} 至 ${max.toLocaleString("zh-CN")} 之间的${step === 1 ? "整数" : "数值"}`;
-  return <Field label={label} error={error}>
+  const id = useId();
+  const budget = limit.key === "daily_token_budget";
+  return <Field error={error} label={<>
+    <span id={id}>{label}</span>
+    {budget && <span id={id + "-hint"} className="font-normal text-ink-muted">（0 不限）</span>}
+  </>}>
     <Input type="number" required min={min} max={max} step={step} value={value}
+      aria-labelledby={id} aria-describedby={budget ? id + "-hint" : undefined}
       inputMode={step === 1 ? "numeric" : "decimal"}
       onChange={event => {
         if (error) setError(problem(event.currentTarget));
@@ -78,8 +82,6 @@ function toEdit(settings: Settings): EditState {
     busy_send_mode: settings.busy_send_mode,
     auto_memory: settings.auto_memory,
     max_steps: String(settings.max_steps),
-    max_context_tokens: String(settings.max_context_tokens),
-    max_turn_tokens: String(settings.max_turn_tokens),
     daily_token_budget: String(settings.daily_token_budget),
     input_cost_per_million: String(settings.input_cost_per_million),
     output_cost_per_million: String(settings.output_cost_per_million),
@@ -93,7 +95,7 @@ function toEdit(settings: Settings): EditState {
 
 const policies: Record<string, string> = {
   dangerous: "高风险操作审批",
-  strict: "严格审批",
+  strict: "高风险操作逐次审批",
   smart: "智能审批",
   off: "关闭审批",
 };
@@ -128,7 +130,23 @@ export function SettingsPage() {
   const [draft, setDraft] = useState<EditState | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  useDocumentTitle("偏好设置");
+  const detail = useOutlet();
+  const developerOptions = useRef<HTMLElement>(null);
+  const returning = useRef(false);
+  const pageClass = "animate-fade-up mx-auto max-w-3xl";
+  useDocumentTitle(detail ? "自动化钩子" : "偏好设置");
+
+  useEffect(() => {
+    if (detail) {
+      returning.current = true;
+    } else if (returning.current && developerOptions.current) {
+      returning.current = false;
+      developerOptions.current.scrollIntoView({ block: "center" });
+      developerOptions.current.querySelector<HTMLElement>(devMode ? "a" : "button")?.focus({ preventScroll: true });
+    }
+  }, [detail, devMode, settings.loading]);
+
+  if (detail) return detail;
 
   const saved = settings.data && toEdit(settings.data);
   const form = draft ?? saved;
@@ -196,7 +214,7 @@ export function SettingsPage() {
 
   if (settings.loading) {
     return (
-      <div className="animate-fade-up">
+      <div className={pageClass}>
         <PageHeader title="偏好设置" />
         <Card>
           <LoadingRows rows={8} columns={2} />
@@ -207,7 +225,7 @@ export function SettingsPage() {
 
   if (settings.error || !form) {
     return (
-      <div className="animate-fade-up">
+      <div className={pageClass}>
         <PageHeader title="偏好设置" />
         <ErrorBanner
           message={settings.error ?? "请重新加载设置"}
@@ -218,7 +236,7 @@ export function SettingsPage() {
   }
 
   return (
-    <div className="animate-fade-up">
+    <div className={pageClass}>
       <form onSubmit={save}>
         <div className="sticky top-0 z-10 bg-canvas pb-1">
           <PageHeader
@@ -244,21 +262,18 @@ export function SettingsPage() {
               }}>
                 {!menu.data.options.some(c=>c.provider===form.model_provider&&c.model===form.model)&&
                   <option value={form.model_provider+"/"+form.model}>{form.model||"使用服务默认模型"}</option>}
-                {menu.data.options.map(c=><option key={c.provider+"/"+c.model} value={c.provider+"/"+c.model}>{c.provider} / {c.model}</option>)}
+                {menu.data.options.map(c=><option key={c.provider+"/"+c.model} value={c.provider+"/"+c.model}>{modelTitle(c.model, c.name, c.provider)}</option>)}
               </Select>
             </Field>
-            {settings.data&&(settings.data.model!==form.model||settings.data.model_provider!==form.model_provider)&&
-              <ModelImpact model={settings.data.model!==form.model} provider={settings.data.model_provider!==form.model_provider}/>}
           </div>}
           {followUps && <fieldset className="ws-follow-settings border-b border-hairline p-4">
             <legend>任务执行中发送消息</legend>
             <div>
-              {([["queue", "排队", "当前任务完成后作为新任务执行"],
-                 ["direct", "补充本轮", "在当前任务的下一步加入这条消息"]] as const).map(([mode, label, detail]) =>
+              {([["queue", "排队"], ["direct", "补充本轮"]] as const).map(([mode, label]) =>
                 <label key={mode}>
                   <input type="radio" name="busy_send_mode" value={mode} aria-label={label}
                     checked={form.busy_send_mode === mode} onChange={() => set("busy_send_mode", mode)} />
-                  <span><strong>{label}</strong><small>{detail}</small></span>
+                  {label}
                 </label>)}
             </div>
           </fieldset>}
@@ -266,8 +281,8 @@ export function SettingsPage() {
             <h2 className="text-base font-semibold text-ink">
               审批与自主性
             </h2>
-            <div className="mt-2 max-w-sm">
-              <Field label="审批模式">
+            <div className="mt-2 sm:flex sm:items-center sm:gap-8">
+              <Field label="审批模式" className="sm:grid sm:flex-1 sm:grid-cols-[auto_minmax(0,1fr)] sm:items-center sm:gap-4 sm:[&>.label]:mb-0">
                 <Select
                   value={form.approval_mode}
                   onChange={(event) => set("approval_mode", event.target.value)}
@@ -275,24 +290,32 @@ export function SettingsPage() {
                   {Object.entries(policies).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                 </Select>
               </Field>
+              <div className="mt-2 divide-y divide-hairline sm:mt-0 sm:flex sm:gap-8 sm:divide-y-0">
+                <Toggle
+                  checked={form.auto_memory}
+                  onChange={(value) => set("auto_memory", value)}
+                  label="自动记忆"
+                />
+                <Toggle
+                  checked={form.scheduler_paused}
+                  onChange={(value) => set("scheduler_paused", value)}
+                  label="暂停调度器"
+                />
+              </div>
             </div>
-            <div className="mt-2 grid gap-x-6 divide-y divide-hairline sm:grid-cols-2 sm:divide-y-0">
-              <Toggle
-                checked={form.auto_memory}
-                onChange={(value) => set("auto_memory", value)}
-                label="自动记忆"
-              />
-              <Toggle
-                checked={form.scheduler_paused}
-                onChange={(value) => set("scheduler_paused", value)}
-                label="暂停调度器"
-              />
-              <Toggle
-                checked={devMode}
-                onChange={setDevMode}
-                label="开发者工具"
-              />
+          </section>
+
+          <section ref={developerOptions} aria-labelledby="developer-options" className="border-b border-hairline px-4 py-2 sm:flex sm:items-center sm:justify-between sm:gap-4">
+            <div className="flex items-center justify-between gap-4">
+              <h2 id="developer-options" className="text-base font-semibold text-ink">开发者选项</h2>
+              <Toggle checked={devMode} onChange={setDevMode} ariaLabel="开发者选项" />
             </div>
+            {devMode && (
+              <Link to="hooks" className="flex min-h-11 items-center justify-between gap-2 text-[13px] font-medium text-ink hover:text-primary">
+                自动化钩子
+                <ChevronRight size={16} strokeWidth={1.5} className="text-ink-muted" aria-hidden="true" />
+              </Link>
+            )}
           </section>
 
           <section className="border-b border-hairline p-4">
@@ -341,8 +364,6 @@ export function SettingsPage() {
               {limits.map(limit => <LimitField key={limit.key} limit={limit} value={form[limit.key]}
                 change={value => set(limit.key, value)} />)}
             </div>
-            {form.daily_token_budget && Number(form.daily_token_budget) !== settings.data?.daily_token_budget &&
-              <ModelImpact budget />}
           </section>
         </Card>
       </form>

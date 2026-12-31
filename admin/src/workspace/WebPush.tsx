@@ -1,3 +1,4 @@
+import { desktop, notificationKey } from "@/desktop/bridge";
 import { useEffect, useState } from "react";
 import { api, formatDate } from "@/api";
 import { useAuth } from "@/auth";
@@ -32,13 +33,13 @@ function Settings({data,token,reload}:{data:WebPushView;token:string;reload:()=>
     setNote("");
     if(!data.application_key)return;
     const granted=await Notification.requestPermission().catch(()=>"denied");
-    if(granted!=="granted"){setNote("当前使用站内通知，可在浏览器设置中开启通知权限。");return;}
+    if(granted!=="granted")return;
     const reg=await registration();
     if(!reg){setNote("通知服务正在准备，可刷新后重试。");return;}
     const current=await reg.pushManager.getSubscription();
     const next=current??await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:data.application_key})
       .catch(()=>null);
-    if(!next){setNote("已保留站内通知，可重新连接浏览器推送。");return;}
+    if(!next){setNote("推送连接失败，请重试。");return;}
     try{await save("enable",next.endpoint);}catch(err){
       if(!current)await next.unsubscribe().catch(()=>{});
       throw err;
@@ -54,12 +55,9 @@ function Settings({data,token,reload}:{data:WebPushView;token:string;reload:()=>
     <div className="up-row up-spread">
       <strong>{sub&&permitted?"已订阅浏览器推送":"站内通知"}</strong>
       {sub?<Button disabled={busy} onClick={()=>run(disable)}>取消订阅</Button>:
-        supported&&data.application_key&&<Button disabled={busy} onClick={()=>run(enable)}>开启浏览器推送</Button>}
+        supported&&data.application_key&&<Button disabled={busy||Notification.permission==="denied"} onClick={()=>run(enable)}>开启浏览器推送</Button>}
     </div>
-    <small>锁屏显示「有新的任务动态」，进入工作空间查看详情。</small>
-    {!supported?<small>可将工作空间添加到主屏幕，在支持推送的浏览器中开启。</small>:
-      !data.application_key&&<small>管理员配置推送服务后可开启。</small>}
-    {(note||(sub&&supported&&!permitted))&&<p role="status">{note||"在浏览器设置中允许通知，即可接收本机推送。"}</p>}
+    {note&&<p role="status">{note}</p>}
     {error&&<ErrorBanner message={error}/>}
     {sub&&data.application_key&&<>
       <label className="up-check"><input type="checkbox" checked={quiet} onChange={e=>toggle(e.target.checked)}/>本机免打扰 · {zone}</label>
@@ -78,12 +76,33 @@ function Panel(){
   const {token}=useAuth();
   const info=useAsync(signal=>api.get<WebPushView>(url,token!,undefined,signal),[token]);
   useProgressRefresh(info.reload,info.loading,0);
-  return <div className="up-page up-card mb-3">
+  return <div className="up-page card mb-3 px-3 py-2 sm:px-4">
     {info.loading&&!info.data&&<p role="status">正在读取通知设置…</p>}
     {info.error&&<ErrorBanner message={info.error} onRetry={info.reload}/>}
     {info.data&&<Settings key={info.data.subscription?.revision??"off"} token={token!} data={info.data} reload={info.reload}/>}
   </div>;
 }
+function DesktopAlerts() {
+  const { me } = useAuth();
+  const key = notificationKey(me!.user.id);
+  const [enabled, setEnabled] = useState(() => localStorage.getItem(key) === "on");
+  const { busy, run, error } = useAction();
+  async function toggle() {
+    if (!enabled && !await desktop?.enableNotifications()) {
+      throw new Error("可在 macOS 系统设置中允许 Wency 发送通知");
+    }
+    localStorage.setItem(key, enabled ? "off" : "on");
+    setEnabled(!enabled);
+  }
+  return <div className="up-page card mb-3 px-3 py-2 sm:px-4">
+    <div className="up-row up-spread">
+      <span>{enabled ? "Wency 在后台运行时提醒我" : "站内通知"}</span>
+      <Button loading={busy} onClick={() => run(toggle)}>{enabled ? "关闭桌面通知" : "开启桌面通知"}</Button>
+    </div>
+    {error && <ErrorBanner message={error} />}
+  </div>;
+}
+
 export function WebPush({expanded}:{expanded:boolean}){
   const [online,setOnline]=useState(navigator.onLine);
   useEffect(()=>{
@@ -92,6 +111,7 @@ export function WebPush({expanded}:{expanded:boolean}){
     return ()=>{window.removeEventListener("online",update);window.removeEventListener("offline",update);};
   },[]);
   if(document.documentElement.dataset.app!=="workspace")return null;
+  if(desktop)return <div id="device-notifications" hidden={!expanded}>{expanded && <DesktopAlerts />}</div>;
   if(!online)return <p className="up-meta" role="status">设备离线，联网后将更新通知。</p>;
   return <div id="device-notifications" hidden={!expanded}>{expanded&&<Panel/>}</div>;
 }

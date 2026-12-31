@@ -369,7 +369,7 @@ const AGENT_FIELDS: &[FieldSpec] = &[
 ];
 
 const SECURITY_FIELDS: &[FieldSpec] = &[
-    FieldSpec::boolean("APPROVE_ALL_SHELL", "跳过 shell 审批", "security"),
+    FieldSpec::boolean("APPROVE_ALL_SHELL", "高风险 Shell 命令逐次审批", "security"),
     FieldSpec::boolean("ALLOW_PRIVATE_URLS", "允许访问内网地址", "security").advanced(),
     FieldSpec::list("WEB_BLOCKLIST", "域名黑名单", "security").advanced(),
 ];

@@ -1,3 +1,4 @@
+import { animateList } from "@/components/listMotion";
 import { useEffect, useRef, useState } from "react";
 import type { UserResources } from "@/api-types/UserResources";
 import type { UserUpdated } from "@/api-types/UserUpdated";
@@ -193,7 +194,7 @@ export function UsersPage() {
                     <th className="text-right">操作</th>
                   </tr>
                 </thead>
-                <tbody>
+                <tbody ref={animateList}>
                   {rows.map((user) => {
                     const self = user.id === me?.user?.id;
                     const disabled = Boolean(user.disabled_at);
@@ -209,7 +210,7 @@ export function UsersPage() {
                             <div className="min-w-0">
                               <div className="flex items-center gap-2 font-medium text-ink">
                                 <span className="truncate">{user.name}</span>
-                                {self ? <Badge tone="blue">当前用户</Badge> : null}
+                                {self ? <span className="text-[12px] font-normal text-ink-muted">当前用户</span> : null}
                               </div>
                               {user.email ? (
                                 <div className="truncate font-mono text-[12px] text-ink-faint">
@@ -220,18 +221,17 @@ export function UsersPage() {
                           </div>
                         </td>
                         <td data-label="角色">
-                          <Badge tone={isAdmin ? "purple" : "neutral"}>
-                            {isAdmin ? "管理员" : "普通用户"}
-                          </Badge>
+                          {isAdmin ? "管理员" : "普通用户"}
                         </td>
                         <td data-label="状态">
                           <div className="flex flex-wrap items-center gap-2">
                             {disabled ? (
                               <Badge tone="red" dot="var(--color-danger)">已禁用</Badge>
+                            ) : !user.has_password ? (
+                              <Badge tone="orange">待设置登录密码</Badge>
                             ) : (
                               <Badge tone="green" dot="var(--color-positive)">活跃</Badge>
                             )}
-                            {!user.has_password && <Badge tone="orange">待设置登录密码</Badge>}
                           </div>
                         </td>
                         <td className="whitespace-nowrap text-[12px] text-ink-faint tabular-nums">
@@ -248,51 +248,53 @@ export function UsersPage() {
                               <Gauge size={16} strokeWidth={1.5} />
                               资源
                             </button>
-                            <button
-                              type="button"
-                              disabled={busy || self}
-                              onClick={() => { setPasswordTarget(user); setPassword(""); setFormError(null); }}
-                              className="btn btn-ghost btn-sm gap-2 px-2 text-[13px]"
-                            >
-                              <KeyRound size={16} strokeWidth={1.5} />
-                              设置密码
-                            </button>
-                            <button
-                              type="button"
-                              disabled={busy || self}
-                              onClick={() => { setRoleError(null); setRoleTarget(user); }}
-                              className="btn btn-ghost btn-sm gap-2 px-2 text-[13px] disabled:opacity-40"
-                              aria-label={`更改 ${user.name} 的角色`}
-                            >
-                              <ShieldCheck size={16} strokeWidth={1.5} />
-                              更改角色
-                            </button>
-                            <button
-                              type="button"
-                              disabled={busy || self}
-                              onClick={() => {
-                                if (disabled) {
-                                  void patchUser(user, { disabled: false });
-                                } else {
-                                  setDisableTarget(user);
-                                }
-                              }}
-                              className="btn btn-ghost btn-sm gap-2 px-2 text-[13px] disabled:opacity-40"
-                              title={disabled ? "启用用户" : "禁用用户"}
-                            >
-                              <ShieldOff size={16} strokeWidth={1.5} />
-                              {disabled ? "启用" : "禁用"}
-                            </button>
-                            <button
-                              type="button"
-                              disabled={busy || self}
-                              onClick={() => setDeleteTarget(user)}
-                              className="btn btn-ghost btn-sm gap-2 px-2 text-[13px] text-danger hover:bg-danger-wash hover:text-danger disabled:opacity-40"
-                              title="删除用户"
-                            >
-                              <Trash2 size={16} strokeWidth={1.5} />
-                              删除
-                            </button>
+                            {!self && <>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => { setPasswordTarget(user); setPassword(""); setFormError(null); }}
+                                className="btn btn-ghost btn-sm gap-2 px-2 text-[13px]"
+                              >
+                                <KeyRound size={16} strokeWidth={1.5} />
+                                设置密码
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => { setRoleError(null); setRoleTarget(user); }}
+                                className="btn btn-ghost btn-sm gap-2 px-2 text-[13px] disabled:opacity-40"
+                                aria-label={`更改 ${user.name} 的角色`}
+                              >
+                                <ShieldCheck size={16} strokeWidth={1.5} />
+                                更改角色
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => {
+                                  if (disabled) {
+                                    void patchUser(user, { disabled: false });
+                                  } else {
+                                    setDisableTarget(user);
+                                  }
+                                }}
+                                className="btn btn-ghost btn-sm gap-2 px-2 text-[13px] disabled:opacity-40"
+                                title={disabled ? "启用用户" : "禁用用户"}
+                              >
+                                <ShieldOff size={16} strokeWidth={1.5} />
+                                {disabled ? "启用" : "禁用"}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => setDeleteTarget(user)}
+                                className="btn btn-ghost btn-sm gap-2 px-2 text-[13px] text-danger hover:bg-danger-wash hover:text-danger disabled:opacity-40"
+                                title="删除用户"
+                              >
+                                <Trash2 size={16} strokeWidth={1.5} />
+                                删除
+                              </button>
+                            </>}
                           </div>
                         </td>
                       </tr>
@@ -348,9 +350,6 @@ export function UsersPage() {
           {formError ? (
             <p className="text-[12px] text-danger">{formError}</p>
           ) : null}
-          <p className="text-[12px] text-ink-faint">
-            用户创建后即可用名称和密码登录 Web 控制台，拥有独立的助手、对话和凭证。
-          </p>
         </div>
       </Modal>
 
@@ -391,7 +390,7 @@ export function UsersPage() {
             <strong className="font-semibold text-ink">
               {disableTarget?.name}
             </strong>{" "}
-            的 API 访问将暂停，所有设备 token 将立即撤销。可随时重新启用账号。
+            的 API 访问将暂停，所有设备 token 将立即撤销。
           </>
         }
         confirmLabel="禁用"

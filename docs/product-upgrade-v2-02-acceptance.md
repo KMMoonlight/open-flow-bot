@@ -8,8 +8,8 @@
 
 | 用户遇到的事 | 成熟产品中的做法 | 本批在 Wency 的处理 |
 | --- | --- | --- |
-| 写到一半想加要求 | Codex 区分等本轮结束再发的 Queue 与调整当前工作的 Steer。Mira 也区分排队和引导。[Codex 远程工作](https://developers.openai.com/blog/mastering-codex-remote-for-engineering) · [Mira 排队与引导](https://mira.pro/docs/zh/queue) | 沿用账号默认值和输入框内的单条切换。直接执行把补充绑定到原回合，在可加入的模型请求中生效。停止始终是独立操作。 |
-| 想看看进展、插问一句或恢复 | Claude Code 将临时侧问、主对话操作和恢复分开。[交互模式](https://code.claude.com/docs/en/interactive-mode) · [检查点](https://code.claude.com/docs/en/checkpointing) | 「进展」只读已有记录。侧问可单独发给模型，选「加入当前任务」才改变主对话。Wency 只在后端确认可以安全继续时提供对应入口。 |
+| 写到一半想加要求 | Codex 区分等本轮结束再发的 Queue 与调整当前工作的 Steer。Mira 也区分排队和引导。[Codex 远程工作](https://developers.openai.com/blog/mastering-codex-remote-for-engineering) · [Mira 排队与引导](https://mira.pro/docs/zh/queue) | 点击发送或桌面按 Enter 沿用账号默认值。⌘Enter 或 Ctrl+Enter 只为本条使用另一种方式。补充绑定到原回合，在可加入的模型请求中生效。 |
+| 想看看进展、插问一句或恢复 | Claude Code 将临时侧问、主对话操作和恢复分开。[交互模式](https://code.claude.com/docs/en/interactive-mode) · [检查点](https://code.claude.com/docs/en/checkpointing) | 「详情」只读已有记录。侧问可单独发给模型，明确要求转达才改变主对话。Wency 只在后端确认可以安全继续时提供对应入口。 |
 | 检查局部改动，要求再改 | 代码审阅在文件和差异附近看评论，工作区支持在当前上下文查看文件。[Codex 代码审阅](https://learn.chatgpt.com/docs/code-review?surface=app) · [Mira 工作区](https://mira.pro/docs/zh/workspace) | 代码按行、表格按格、文档按页和区域定位。关联修改沿用隔离对话和原有版本保护，用户留在原回复即可看到新版。 |
 
 这里记录公开文档中的行为和本项目的设计选择。验证用的是本项目的实际界面，未对外部产品进行同条件实机横测。
@@ -27,13 +27,25 @@
 
 | 验收点 | 操作 | 通过标准 |
 | --- | --- | --- |
-| 1　默认方式与本条选择 | 空闲发一条任务。运行中按账号默认值排队，下一条切到直接执行，再输入第三条。反过来用直接执行作为默认值再走一遍 | 空闲直接发。临时选择只作用于该条，提交后恢复偏好，另一台设备也读取同一偏好。操作都在原输入框，停止按钮保留 |
-| 2　末步刚好结束 | 写一条补充，等原工作结束再按回车。分别尝试此时空闲和队列已启动下一项。再试提交后连接中断、服务端已提交但客户端收不到响应 | 补充保留在原会话，主动点「作为新消息发送」或「排到下一项」才改变目标。已提交时读回原请求，确认缺失后才出现手动重试，用原标识再次核对。已撤回的消息保留撤回状态 |
+| 1　默认方式与本条选择 | 分别把默认值设为「排队」和「补充本轮」。任务运行时依次按 Enter、⌘Enter、Ctrl+Enter、Enter | 每次只发送一条。首尾使用默认方式，中间两条使用另一种方式。另一台设备读取同一偏好 |
+| 2　末步刚好结束 | 写一条补充，等原工作结束再按回车。分别尝试此时空闲和队列已启动下一项。再试提交后连接中断、服务端已提交但客户端收不到响应 | 补充保留在原会话，主动点「发送」后，空闲时直接发出，忙时按队列设置处理。已提交时读回原请求，确认缺失后才出现手动重试，用原标识再次核对。已撤回的消息保留撤回状态 |
 | 3　附件、授权与单开关 | 给直接补充添加附件，或在审批时输入新要求。点「改为排队」。再分别只开放一种发送方式 | 文字、附件与原授权决定各自保留。只开放一种方式时使用该入口，纯文本、字数和附件要求按当前能力显示。待授权操作仍由原决定处理 |
 | 4　切换与断线 | 留下文字、光标选区和已上传附件。进入文件详情、切换会话、刷新、断线编辑、重连。首页对两个 Bot 各写一份。用其他设备删除一个尚未发送的附件。最后退出登录 | 草稿按账号、设备及会话或 Bot 恢复。附件失效可取回原文并替换。后写的草稿和待核对提交分开。退出后本机四份未发草稿都已清除，已发送消息仍可跨端查阅 |
-| 5　键盘和触屏 | 用中文输入法选词、Shift + Enter 换行、Enter 发送。在 320 和 375 像素宽度试用附件、拍照、语音、停止与发送 | 选词和换行保持编辑。窄屏的附件入口展开可用方式，文字区、停止与发送可直接操作 |
+| 5　键盘和触屏 | 用中文输入法选词、Shift + Enter 换行、Enter 发送。在 320 和 375 像素宽度试用附件、拍照、语音、停止与发送 | 选词和换行保持编辑。空草稿显示暂停，输入后原位显示发送，清空后恢复。编辑期间从「对话选项」停止，草稿保留 |
 
-**回执的含义**　「待加入」表示已排到原回合，随后可能出现「等待模型回执」。「本轮已接收」表示携带该补充的模型请求已有响应。原回合完成后才显示「本轮已完成」，下一项已启动时显示「原任务已完成」。原回合已结束或送达情况待确认时，展开「补充记录」可核对原文和时间，取回编辑或主动转为下一条。
+**2026-12-31 执行中发送复验**　[空输入](acceptance/v2-02/progress-pause-mobile.png) · [输入后](acceptance/v2-02/progress-direct-mobile.png) · [暂停后](acceptance/v2-02/review-paused-narrow.png)
+
+本地生产构建使用独立输出目录、临时 SQLite、真实 Rust API、模拟模型，暂停写入场景使用本地执行器。Chromium 覆盖 1440 × 1000、1280 × 900、390 × 844、375 × 750、320 × 620 和 320 × 395。两种偏好合计 8 次桌面提交，逐条核对请求与服务端补充记录、待发列表。每次只新增一项，偏好保持原值。输入、清空时按钮位置一致。还复验了输入法选词、Shift+Enter、触屏换行、附件改为排队、回执丢失、自动交接、跨设备继续和保留草稿停止。未在 Windows 真机、手机真机及生产部署验证。
+
+对应脚本为 `check-progress.mjs --web-only` 与新增的 `busyKeys` 场景、`check-queue.mjs --web-only`、`check-review.mjs --web-only --pause-only`、`check-mobile.mjs --web-only` 和 `check-journey.mjs`。前端构建、文案和样式检查、草稿与发送相关 24 项单测通过。
+
+**2026-12-31 队列与补充记录复验**　[桌面](acceptance/queue/queue-desktop.png) · [手机](acceptance/queue/queue-mobile.png) · [操作菜单](acceptance/queue/queue-menu.png) · [矮屏](acceptance/queue/queue-short.png) · [换项后](acceptance/queue/queue-running.png)
+
+同一对话排入七条消息，其中两条带图片。桌面每条 36px，触屏每条 44px，长文本单行省略。在手机上调序并撤回一条，启动队首任务。桌面与手机均只剩五条，手机刷新后仍是同样的五条，未发草稿保留。带附件、指定模型或要求验收的消息保留独立任务设置。常规文字点「引导」后从队列移除，重复请求只补充一次。
+
+**回执的含义**　「待加入」表示已排到原回合。补充开始发送后从输入框上方移除。[未加入本轮的补充](acceptance/progress/receipts-mobile.png)可点发送或编辑。从「对话选项 → [补充记录](acceptance/progress/history-receipts-mobile.png)」查看原文、步骤和时间。「本轮已接收」表示携带该补充的模型请求已有响应。送达状态未知时可直接重发。
+
+本地 Chromium、临时 SQLite 和 Rust API 搭配模拟模型。使用隔离构建执行 `check-queue.mjs --web-only`、`check-progress.mjs --web-only`、`check-review.mjs --web-only --pause-only` 和 `check-models.mjs`，新增的 `compactQueue` 场景单独运行。记录弹层的截图等待限定为可见元素的动画，避免等待已收起菜单的动画。图片与底部操作区调整后复验了队列、矮屏、自动交接和保留草稿暂停。构建、文案与样式检查通过，`hooks`、`followUp`、`turnState` 共 21 项测试通过。手机使用触屏模拟，未在真机与生产环境验证。
 
 **证据**　[账号偏好](acceptance/v2-02/progress-settings-mobile.png) · [320 像素下的补充](acceptance/v2-02/progress-pending-narrow.png) · [待回答与新草稿](acceptance/v2-02/progress-question-mobile.png) · [失效附件取回编辑](acceptance/v2-02/queue-ux02-recover-file.png) · [原位重新选择](acceptance/v2-02/queue-ux02-replaced-file.png)
 
@@ -41,22 +53,32 @@
 
 实现见[本地草稿](../admin/src/workspace/drafts.ts)、[核对回执](../admin/src/workspace/useReceipt.ts)和[只读查询](../backend-rs/src/services/conversation_queue/mod.rs)。本地只保存未发文字、选区、目标、待核对请求和必要文件引用。附件上传沿用服务端文件管理。浏览器限制持久化时使用当前页面内存，跨页面恢复依赖浏览器允许本地存储。
 
-**已发送的补充遇上最后一步**　如果最后一次请求已经发出，服务端收到补充后仍可能结束本轮。只有明确未加入的补充才在输入区显示原文和可选去向。按「作为新消息发送」后，服务端用这条补充固定的请求编号核对结果。即使丢失响应和刷新页面，已发记录与后来写的草稿也彼此独立。送达待确认的内容继续通过记录核对。[末步保留与另一份草稿](acceptance/v2-02/progress-retained-narrow.png)
+**已发送的补充遇上最后一步**　如果最后一次请求已经发出，服务端收到补充后仍可能结束本轮。未加入本轮的补充在输入框上方显示一行。点正文编辑，点「发送」直接提交。服务端用该补充固定的请求编号核对结果。即使丢失响应和刷新页面，已发记录与后来写的草稿也彼此独立。[末步保留与另一份草稿](acceptance/v2-02/progress-retained-narrow.png)
+
+**2026-12-31 补充重发复验**　[直接发送](acceptance/progress/receipts-mobile.png) · [模拟网关故障后的重发](acceptance/progress/resend-phone.png) · [矮屏](acceptance/progress/resend-short.png)
+
+使用隔离的本地生产构建、真实 Rust API、临时 SQLite 与模拟模型，通过 `check-progress.mjs --web-only --instructions-only`。模拟模型返回 502 后，手机在 320 × 395 上点一次「重发」，桌面在已有任务运行时从补充记录按 Enter 重发。两次各发出一个请求，分别直接执行和排队。页面没有转入确认，刷新后已发记录和另一份草稿均保留。另测正文编辑回焦、提交回执丢失、输入法选词和多设备交接。构建、文案与样式检查及 21 项相关单测通过。触屏使用 Chromium 模拟，未在真机和生产部署验证。
 
 <a id="ux03"></a>
 ## UX03 · 看进展、暂停、恢复与停止
 
+2026-12-31 本地复验使用生产预览、Rust API、隔离 SQLite 和模拟模型。执行 `node scripts/check-progress.mjs --web-only --instructions-only`、`node scripts/check-review.mjs --web-only --pause-only` 和 `node scripts/check-journey.mjs --web-only`。Chromium 桌面和模拟触屏均能展开及收起「详情」，箭头与读屏状态同步，摘要和外层没有底色或边框。另在 1440 × 1000、390 × 844、320 × 620 和 320 × 395 复验等待时的展开与收起，在桌面打开「执行详情」并按 Escape 返回。暂停、恢复及提交回执丢失后的草稿检查通过。未使用真机。
+
 | 验收点 | 操作 | 通过标准 |
 | --- | --- | --- |
 | 1　一个主要状态 | 让任务停在读取文件，再让它逐字回答。切换手机和桌面，观察对话开头、回复处与输入区 | 等待时在当前工作附近说明正在做什么。正文流出时由内容表现进度。操作入口仍可用。没有已知总步骤时省去百分比 |
-| 2　进展与详情 | 操作完成后点「进展」，再打开「执行详情」和「执行过程」。让一条工具调用被拒绝 | 进展列出有成功记录的已完成事项、当前动作、下一步。被拒绝的操作保留独立处理记录。详情可查耗时、工具和费用。查看已有进展只读已有记录 |
-| 3　暂停和侧问 | 在文件写入中暂停，另一台设备观察。保存后用「侧问」或 `/side` 问一句，按 Esc 返回，再在手机选择「加入当前任务」，继续执行 | 先收尾，再出现已保存和继续入口。有后续工作时说明执行名额和队列状态。侧问先显示只读进度，单独提问按界面显示的价格计费。主草稿保持原样，选定的侧问结果只加入一次 |
-| 4　等待和中断 | 分别停在模型服务、协作助手和用户决定处。中断一次有检查点的回复，再试一条缺少安全检查点的工作 | 等待对象和用户动作明确。服务端允许并且写入状态明确时才提供从保存处继续。若可从头开始，点「编辑原消息」先带回内容，并说明重新执行的范围和费用。写入情况待核对时先查看原操作 |
+| 2　详情与执行记录 | 生成回复时点「详情」，收起后再打开「执行详情」和「执行过程」。让一条工具调用被拒绝 | 箭头随展开朝上、收起朝下。已完成、当前、下一步直接排在按钮下方，等待时已显示的当前动作只出现一次。执行记录可查耗时、工具和费用，被拒绝的操作保留独立处理记录 |
+| 3　暂停和侧问 | 在文件写入中暂停，另一台设备观察。保存后用「侧问」或 `/side` 问一句，按 Esc 返回，再在手机输入“把你刚才的回答告诉主任务”并发送，回到主对话发“继续” | 收尾后进度行收起，去掉继续按钮。发送“继续”只恢复原任务。侧问先显示只读进度，单独提问按界面显示的价格计费。主草稿保持原样，选定的侧问结果只加入一次 |
+| 4　等待和中断 | 分别停在模型服务、协作助手和用户决定处。中断一次有检查点的回复，再试一条缺少安全检查点的工作 | 中断后只留一行状态。在原输入框发送“继续”从有效检查点恢复，具体追问照常发送。写入情况待核对时点文件名查看原操作。可重新编辑时，从「对话选项」带回原消息 |
 | 5　主动停止 | 写好「阶段记录.txt」，在下一步等待期间排入后续工作，点击「停止」。让服务端稍后返回原请求，刷新并下载阶段文件 | 先前成功写入的文件仍能从原回复取回。晚到的回答保持停止状态。队列暂停，用户可检查、修改和决定是否恢复派发。已发生的操作可核对，停止产生的阶段文件保留部分结果标记 |
 
-**证据**　[流式回复](acceptance/v2-02/progress-stream-desktop.png) · [已有进展](acceptance/v2-02/progress-summary-desktop.png) · [正在收尾](acceptance/v2-02/review-pausing-mobile.png) · [已保存](acceptance/v2-02/review-paused-narrow.png) · [手机侧问](acceptance/v2-02/review-side-narrow.png) · [停止后取回文件](acceptance/v2-02/review-ux03-stopped-mobile.png)
+**证据**　[流式回复](acceptance/v2-02/progress-stream-desktop.png) · [展开详情](acceptance/v2-02/progress-summary-desktop.png) · [手机展开详情](acceptance/v2-02/progress-summary-mobile.png) · [正在收尾](acceptance/v2-02/review-pausing-mobile.png) · [已保存](acceptance/v2-02/review-paused-narrow.png) · [手机侧问](acceptance/v2-02/review-side-narrow.png) · [停止后取回文件](acceptance/v2-02/review-ux03-stopped-mobile.png)
 
-**两个中断位置**　用真实执行器写文件，在写入回执落库后、模型下一次响应前重启 API。手机显示已完成的写入、继续范围和计费方式，恢复后写入次数仍为 1，后续草稿保留。第二次让执行器先写入文件，拦住回执再重启。原处显示文件名，点「核对操作」定位到缺少回执的写入。页面保留核对入口，已写入的文件仍只有一次写入。[保存处继续](acceptance/v2-02/review-ux03-resume-mobile.png) · [回执待核对](acceptance/v2-02/review-ux03-inspect-narrow.png)
+**2026-12-31 中断后继续对话**　使用本地生产构建、真实 Rust API 和文件执行器、隔离 SQLite、模拟模型。写入回执落库后重启 API，[手机保留草稿](acceptance/v2-02/review-ux03-resume-mobile.png)，[桌面发送“继续”](acceptance/v2-02/review-ux03-resume-desktop.png)。仅发出一次恢复请求，工具共写入一次。另在 320 × 395 模拟触屏中，运行时按“补充本轮”偏好输入内容，中断并刷新后分别发送“接着说”和[具体追问](acceptance/v2-02/review-ux03-follow-up.png)。前者恢复原任务，后者只新增一条用户消息，队列为空。
+
+第二次在写入已完成、回执未收到时重启。此时“继续”无法触发重复写入，点[待核对的文件名](acceptance/v2-02/review-ux03-inspect-narrow.png)打开原操作。停止任务后从「对话选项」查看执行详情，刷新后取回已保存文件。
+
+本轮执行 `npm run build`、`npm run lint`、`npm test -- src/workspace/{taskProgress,delivery,followUp}.test.ts`，共 23 项单测通过。生产预览下运行 `check-review.mjs --web-only --pause-only` 时，新增的窄屏用例在任务加载前填入草稿，改为等到暂停键可用再输入，单独复验该分支和 UX03.2 通过。另复验 UX03.3、`check-progress.mjs --web-only --instructions-only` 及 `check-chat.mjs` 的对话场景。模拟恢复请求在途时输入新草稿，回包后仍能保留。模拟失败后，已有草稿时隐藏「编辑原消息」，清空后可从菜单取回原文并聚焦输入框。使用本地 Chromium 桌面和模拟触屏，未验证手机真机、生产部署及真实模型。
 
 **恢复范围**　暂停等待当下操作结束，已发生的外部操作保留其原有效果。对于停止前已有成功写入记录的普通工作区文件，服务会在有限时间内尝试保存可核对的版本，取回入口以实际留存为准。共享目录变化仍按期间变化展示。回复中断与用户主动停止分别处理。已完成步骤的只读汇总依赖执行记录，关闭该能力后仍可在对话里使用现有基础操作。
 

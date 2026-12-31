@@ -1,15 +1,16 @@
+import { animateList } from "@/components/listMotion";
 import { useListParams } from "@/useListParams";
 import { RefreshCw, ShieldCheck } from "lucide-react";
 import { Link } from "react-router-dom";
 import { PendingAction, Operation } from "@/workspace/PendingActions";
-import { HubTabs } from "@/workspace/HubTabs";
+import { HubHeader } from "@/workspace/HubTabs";
 import { approvalLabel, approvalStatus, clarification } from "@/workspace/approvalText";
 import { useProgressRefresh, useApprovalClock } from "@/workspace/useProgressRefresh";
 import { toolName } from "@/workspace/executionText";
 import { useAuth } from "@/auth";
 import { api, formatDate, formatRelative } from "@/api";
 import { useAsync, useDocumentTitle } from "@/hooks";
-import { Badge, Button, Card, EmptyState, ErrorBanner, LoadingRows, PageHeader, Tabs } from "@/components/ui";
+import { Badge, Button, Card, EmptyState, ErrorBanner, LoadingRows, Tabs } from "@/components/ui";
 import type { Approval } from "@/types";
 
 type Filter = "pending" | "all";
@@ -28,8 +29,7 @@ export function ApprovalsPage() {
   useProgressRefresh(approvals.reload,approvals.loading,online ? 4000 : 0);
   const rows = approvals.data?.slice(0,30).filter(a => filter === "all" || approvalStatus(a,now)==="pending");
   return <div className="animate-fade-up">
-    <HubTabs group="inbox" />
-    <PageHeader title="提问与审批" actions={
+    <HubHeader group="inbox" title="提问与审批" actions={
       <Button variant="utility" icon={RefreshCw} onClick={approvals.reload} loading={approvals.loading}>刷新</Button>
     }/>
     <div className="mb-3 flex flex-wrap items-center gap-3">
@@ -47,22 +47,22 @@ export function ApprovalsPage() {
     {!online && <p role="status">设备离线，联网后核对最新状态。</p>}
     {approvals.error ? <ErrorBanner message={approvals.error} onRetry={approvals.reload}/> :
      approvals.loading && !approvals.data ? <Card><LoadingRows rows={4} columns={3}/></Card> :
-     !rows?.length ? <Card><EmptyState icon={ShieldCheck} title={filter==="pending"?"当前待处理 0 项":"当前记录 0 条"}/></Card> :
-     <div className="grid min-w-0 gap-3">{rows.map(item=>{
+     !rows?.length ? <Card><EmptyState icon={ShieldCheck} title={filter==="pending"?"暂无待处理事项":"暂无记录"}/></Card> :
+     <div ref={animateList} className="grid min-w-0 gap-3">{rows.map(item=>{
        const status = approvalStatus(item,now);
        const ask = item.tool==="ask_user";
        return <article key={item.id} className="card min-w-0 p-4">
          <div className="mb-3 flex flex-wrap items-center gap-2 text-[12px] text-ink-muted">
            <Badge tone={status==="pending"?"orange":status==="allowed"?"green":"neutral"}>{approvalLabel(status,ask)}</Badge>
            <span>{toolName(item.tool)} · {formatRelative(item.created_at)}</span>
-           <Link className="up-link ml-auto" state={listState} to={"/approvals/"+encodeURIComponent(item.id)}>核对详情</Link>
+           <Link className="up-link ml-auto" state={listState} to={"/approvals/"+encodeURIComponent(item.id)}>{ask ? "在对话中查看" : "核对详情"}</Link>
          </div>
          {status === "pending" ?
            <PendingAction key={item.version} item={item} token={token} disabled={!ready} allowRule onDone={approvals.reload}/> :
            <div className="ws-approval-record">
              {ask ? clarification(item.action).questions.map((q,index)=><p key={index}>{q.question}</p>) :
                <details><summary>查看操作内容</summary><Operation item={item}/></details>}
-             {item.answer && <p>已提交 · {item.answer}</p>}
+             {item.answer && <p className="whitespace-pre-wrap">{item.answer}</p>}
              {item.decided_at && <small>{formatDate(item.decided_at)}</small>}
            </div>}
        </article>;

@@ -12,6 +12,40 @@ async function checkTargets(...locators) {
   }
 }
 
+async function executionLimits(ctx, viewport, before, after) {
+  const mobile = viewport.width < 640;
+  const tab = await ctx.page('/settings', mobile, false, ctx.alice, viewport);
+  const steps = tab.getByLabel('最大执行步数', { exact: true });
+  const save = button(tab, '保存偏好');
+  const activate = control => mobile ? control.tap() : control.press('Enter');
+  assert.equal(await steps.inputValue(), String(before));
+  assert.equal(await tab.getByText(/单轮 token 上限|上下文 token 预算/).count(), 0);
+  assert.equal(await tab.getByLabel('每日 token 预算', { exact: true }).inputValue(), '0');
+  const writes = [];
+  tab.on('request', req => {
+    if (req.method() === 'PUT' && req.url().endsWith('/v1/settings')) writes.push(req.postDataJSON().values);
+  });
+  if (mobile) await steps.tap();
+  else await steps.focus();
+  await steps.fill('1001');
+  await activate(save);
+  await until(() => steps.evaluate(el => el === document.activeElement && el.validity.rangeOverflow), 'step validation');
+  assert.equal(writes.length, 0);
+  await steps.fill(String(after));
+  await activate(save);
+  await visible(tab, '最大执行步数已保存');
+  assert.deepEqual(writes, [{ max_steps: after }]);
+  await tab.reload();
+  assert.equal(await steps.inputValue(), String(after));
+  await steps.evaluate(el => el.scrollIntoView({ block: 'center' }));
+  await capture(ctx, tab, 'ui-steps-' + viewport.width + '-' + viewport.height);
+  const settings = await ctx.request('/settings');
+  assert.equal(settings.max_steps, after);
+  assert.ok(!('max_turn_tokens' in settings));
+  assert.equal((await ctx.request('/settings', undefined, ctx.bob)).max_steps, 200);
+  await tab.close();
+}
+
 async function preferences(ctx) {
   const { request, page } = ctx;
   await request('/settings', { values: { approval_enabled: false, approval_mode: 'strict' } }, { method: 'PUT' });
@@ -96,6 +130,58 @@ async function preferences(ctx) {
   await tab.close();
 }
 
+async function developerOptions(ctx, viewport) {
+  const mobile = viewport.width < 640;
+  const tab = await ctx.page('/settings', mobile, false, ctx.alice, viewport);
+  const activate = control => mobile ? control.tap() : control.press('Enter');
+  const toggle = tab.getByRole('switch', { name: '开发者选项' });
+  const hooks = tab.getByRole('link', { name: '自动化钩子' });
+  const heading = tab.getByRole('heading', { name: '自动化钩子', level: 1 });
+  const prompt = tab.getByLabel('系统提示词');
+  await toggle.waitFor();
+  const memory = tab.getByRole('switch', { name: '自动记忆' });
+  const scheduler = tab.getByRole('switch', { name: '暂停调度器' });
+  await checkTargets(memory, scheduler, toggle);
+  const policy = await tab.getByLabel('审批模式').boundingBox();
+  for (const control of [memory, scheduler, toggle]) {
+    const name = await control.getAttribute('aria-label');
+    const label = await tab.getByText(name, { exact: true }).boundingBox();
+    const box = await control.boundingBox();
+    if (mobile) {
+      assert.ok(Math.abs(box.x + box.width - policy.x - policy.width) <= 1, name + ' 与选择框右侧对齐');
+    } else {
+      const gap = box.x - label.x - label.width;
+      assert.ok(gap >= 8 && gap <= 24, name + ' 应紧邻开关');
+      if (control !== toggle) {
+        assert.ok(Math.abs(box.y + box.height / 2 - policy.y - policy.height / 2) <= 1, name + ' 与审批模式同排');
+      }
+    }
+  }
+  assert.equal(await hooks.count(), 0);
+  await activate(toggle);
+  await checkTargets(toggle, hooks);
+  assert.ok(await button(tab, '保存偏好').isDisabled());
+  await prompt.fill('临时偏好草稿');
+  await activate(hooks);
+  await heading.waitFor();
+  assert.equal(new URL(tab.url()).pathname, '/settings/hooks');
+  assert.equal(await tab.getByRole('navigation', { name: '自动化分类' }).count(), 0);
+  assert.equal(await tab.locator('a[href="/jobs"][aria-current="page"]').count(), 0);
+  await activate(tab.getByRole('link', { name: '开发者选项' }));
+  await hooks.waitFor();
+  await tab.waitForSelector('a[href="/settings/hooks"]:focus');
+  assert.equal(await prompt.inputValue(), '临时偏好草稿');
+  await tab.goto(new URL('/jobs', tab.url()).href);
+  const automation = tab.getByRole('navigation', { name: '自动化分类' });
+  await automation.getByRole('link', { name: '目标', exact: true }).waitFor();
+  assert.equal(await automation.getByRole('link', { name: '定时任务', exact: true }).getAttribute('aria-current'), 'page');
+  assert.equal(await hooks.count(), 0);
+  await tab.goto(new URL('/hooks', tab.url()).href);
+  await heading.waitFor();
+  await tab.waitForURL('**/settings/hooks');
+  await tab.close();
+}
+
 async function password(ctx) {
   const { request, page, owner } = ctx;
   const username = 'PasswordScope';
@@ -114,7 +200,12 @@ async function password(ctx) {
   for (const [label, value] of [['当前密码', current], ['新密码', next], ['确认新密码', next]]) {
     await tab.getByLabel(label, { exact: true }).fill(value);
   }
+  const response = tab.waitForResponse(r => r.url().endsWith('/v1/auth/password') && r.request().method() === 'POST', { timeout: 30000 });
   await button(tab, '更新密码').click();
+  const result = await response;
+  assert.equal(result.status(), 200);
+  assert.equal((await result.json()).ok, true);
+  console.log('Password update HTTP 200 in', Math.round(result.request().timing().responseEnd), 'ms');
   await visible(tab, '密码已更新');
   assert.deepEqual(writes, ['/v1/auth/password']);
   assert.deepEqual(await tab.locator('main input[type=password]').evaluateAll(inputs => inputs.map(i => i.value)), ['', '', '']);
@@ -143,7 +234,9 @@ async function roles(ctx) {
   await button(dialog, '取消').click();
   assert.equal(await role(), 'user');
   assert.deepEqual(writes, []);
-  assert.ok(await tab.locator('tbody tr').filter({ hasText: '当前用户' }).getByRole('button', { name: /更改.*角色/ }).isDisabled());
+  const selfRow = tab.locator('tbody tr').filter({ hasText: '当前用户' });
+  await selfRow.waitFor();
+  assert.equal(await selfRow.getByRole('button', { name: /更改.*角色/ }).count(), 0);
   await tab.route('**/v1/users/' + bob.user_id, route => route.fulfill({ status: 503, json: { detail: '暂时无法更改角色' } }), { times: 1 });
   await change.click();
   await button(dialog, '设为管理员').click();
@@ -221,7 +314,7 @@ async function navigation(ctx, mobile) {
   const start = await ctx.conversation(title);
   const other = (await request('/bots')).find(bot => bot.name === '审查');
   const review = await request('/conversations', { title, bot_id: other.id });
-  const tab = await page(start, mobile, true, alice, mobile ? short : undefined);
+  const tab = await page(start, mobile, true, alice, mobile ? short : { width: 1366, height: 768 });
   const side = tab.locator(mobile ? '.ws-drawer' : '.ws-sidebar');
   const visit = async locator => mobile ? locator.tap() : locator.click();
   const open = async () => {
@@ -234,12 +327,14 @@ async function navigation(ctx, mobile) {
   const message = field(tab, '消息内容');
   const heading = tab.locator('header h1');
   const assistant = button(tab, '查看助手详情');
-  const newChat = tab.getByRole('link', { name: '新对话', exact: true });
+  const bots = side.getByRole('navigation', { name: '助手列表' });
+  const resume = bots.getByRole('button').filter({ hasText: '开发' });
+  const newChat = bots.getByRole('link', { name: '与「开发」开始新对话', exact: true });
   const draft = '只属于开发的未发送草稿';
   await visible(tab.locator('header'), title);
   assert.equal(await assistant.count(), 1);
   await visible(assistant, '开发');
-  if (mobile) await checkTargets(assistant, newChat, button(tab, '打开菜单'), button(tab, '添加与工具'), tab.getByLabel('对话选项'));
+  if (mobile) await checkTargets(assistant, button(tab, '打开菜单'), button(tab, '添加与工具'), tab.getByLabel('对话选项'));
   await visit(tab.getByLabel('对话选项'));
   const menu = tab.locator('details.ws-chat-menu');
   await visible(menu, '删除对话');
@@ -259,7 +354,9 @@ async function navigation(ctx, mobile) {
   assert.ok(await button(side, '搜索工作空间').evaluate(el => el === document.activeElement));
   const nav = side.getByRole('navigation', { name: '常用功能' });
   assert.deepEqual(await nav.getByRole('link').evaluateAll(items => items.map(el => el.getAttribute('href'))), ['/executions', '/files', '/jobs']);
-  const switchTo = side.getByRole('navigation', { name: '助手列表' }).getByRole('button').filter({ hasText: '审查' });
+  assert.equal(await tab.getByRole('link', { name: '新对话', exact: true }).count(), 0);
+  assert.equal(await bots.getByRole('link').count(), await bots.getByRole('button').count());
+  const switchTo = bots.getByRole('button').filter({ hasText: '审查' });
   assert.match((await switchTo.getAttribute('title')) ?? '', /继续/);
   await visit(switchTo);
   await tab.waitForURL('**/conversations/' + review.id);
@@ -269,14 +366,30 @@ async function navigation(ctx, mobile) {
   assert.equal(await heading.innerText(), title);
   assert.equal(await assistant.locator('.ws-avatar').count(), 1);
   assert.equal(await message.inputValue(), '');
-  assert.equal(await newChat.count(), 1);
-  if (!mobile) await capture(ctx, tab, 'ui-switch');
-  await visit(newChat);
-  await tab.waitForURL('**/?bot=' + other.id);
-  assert.equal(await field(tab, '任务内容').inputValue(), '');
-  await visible(assistant, '审查');
   await open();
-  await visit(side.getByRole('navigation', { name: '助手列表' }).getByRole('button').filter({ hasText: '开发' }));
+  const opacity = () => newChat.evaluate(el => getComputedStyle(el).opacity);
+  if (mobile) {
+    await checkTargets(resume, newChat);
+    assert.equal(await opacity(), '1');
+    await newChat.tap();
+  } else {
+    await heading.hover();
+    assert.equal(await opacity(), '0');
+    await resume.hover();
+    assert.equal(await opacity(), '1');
+    await capture(ctx, tab, 'ui-switch');
+    await heading.hover();
+    await resume.press('Tab');
+    assert.ok(await newChat.evaluate(el => el === document.activeElement));
+    assert.equal(await opacity(), '1');
+    await newChat.press('Enter');
+  }
+  await tab.waitForURL('**/?bot=' + ctx.dev.id);
+  await close();
+  assert.equal(await field(tab, '任务内容').inputValue(), '');
+  await visible(assistant, '开发');
+  await open();
+  await visit(resume);
   await tab.waitForURL('**' + start);
   await close();
   await visible(assistant, '开发');
@@ -346,7 +459,12 @@ async function lists(ctx) {
   await tab.waitForURL(url => url.searchParams.get('bot') === editor.id);
   await visible(button(tab, '查看助手详情'), label);
   await button(tab, '打开菜单').tap();
-  await visible(tab.getByRole('navigation', { name: '助手列表' }), label);
+  const bots = tab.getByRole('navigation', { name: '助手列表' });
+  await visible(bots, label);
+  for (const bot of editors) {
+    const link = bots.getByRole('link', { name: `与「校对 · ${bot.id.slice(-6)}」开始新对话`, exact: true });
+    assert.equal(await link.getAttribute('href'), '/?bot=' + bot.id);
+  }
   await button(tab, '搜索工作空间').tap();
   await field(tab, '搜索工作空间').fill('校对');
   for (const b of editors) await visible(tab.locator('.ws-drawer .ws-lookup'), '校对 · ' + b.id.slice(-6));
@@ -355,7 +473,12 @@ async function lists(ctx) {
 }
 
 await fixture(async ctx => {
+  await executionLimits(ctx, { width: 1440, height: 1000 }, 200, 150);
+  await executionLimits(ctx, { width: 390, height: 844 }, 150, 1000);
+  await executionLimits(ctx, { width: 320, height: 395 }, 1000, 200);
   await preferences(ctx);
+  await developerOptions(ctx, { width: 1440, height: 1000 });
+  await developerOptions(ctx, short);
   await password(ctx);
   await roles(ctx);
   console.log('偏好范围、审批策略、修改密码、角色确认、审计详情与用量分区通过');

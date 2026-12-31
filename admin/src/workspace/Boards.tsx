@@ -160,7 +160,12 @@ function RoomBoards({ id }: { id: string }) {
           {!current && <option value="">请选择任务</option>}
           {rows.map(b => <option key={b.id} value={b.id}>{b.goal} · {formatDate(b.updated_at)}</option>)}
         </Select>
-        {current?.state==="passed" && me?.capabilities?.includes("skill_versions") && <Link className="up-link" to={"/skills/library?board="+current.id+"&template="+(current.tasks.some(t=>t.spec.kind==="verify")?"csv":"project")}>存为技能</Link>}
+        {current?.state==="passed" && me?.capabilities?.includes("skill_versions") && <Link className="up-link" to="/skills" state={{skill:{
+          description:current.goal,
+          content:["## 目标",current.goal,"## 步骤", ...current.tasks.map(({spec:t}) =>
+            t.key+" · "+t.goal+(t.depends.length ? "（依赖 "+t.depends.join("、")+"）":"")+"\n验收要求 · "+t.condition
+            +(t.rows ? "，目标 "+t.rows+" 行":""))].join("\n")
+        }}}>存为技能</Link>}
         {current && <Detail key={current.id} data={list.data} board={current} group={team.data} token={token!} writable={writable} reload={list.reload} />}
       </> : <p className="up-meta">在这里安排分工、查看进度和确认交付。</p>)}
   </div>;

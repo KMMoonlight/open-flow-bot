@@ -56,7 +56,7 @@ describe("busy composer", () => {
   it("distinguishes acknowledged, retained and uncertain instructions", () => {
     const statuses = ["pending", "sending", "applied", "not_applied", "unconfirmed", "unknown"];
     expect(statuses.map(status => instructionStatus({ status }))).toEqual([
-      "待加入", "等待模型回执", "本轮已接收", "已保留，待安排", "送达待确认", "送达待确认",
+      "待加入", "等待模型回执", "本轮已接收", "未加入本轮", "送达状态未知", "送达状态未知",
     ]);
   });
 });

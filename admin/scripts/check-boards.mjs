@@ -184,7 +184,7 @@ async function web(ctx){
  pc.setDefaultTimeout(16000);
  await pc.getByRole('link',{name:'任务板'}).click();
  await button(pc,'新建任务').click();
- await button(pc,'合并 CSV').click();
+ await pc.getByLabel('从技能模板创建').selectOption('csv');
  assert.equal(await pc.getByLabel('业务要求行数（选填）').inputValue(),'');
  await pc.locator('input[type=file]').first().setInputFiles([{name:'一组.csv',mimeType:'text/csv',buffer:Buffer.from(left)},{name:'二组.csv',mimeType:'text/csv',buffer:Buffer.from(right)}]);
  await visible(pc,'二组.csv');

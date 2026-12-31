@@ -96,7 +96,7 @@ pub async fn create(
         "INSERT INTO mcp_servers(id, user_id, name, transport, command, args_json, env_json, cwd, url, \
            auth_header, auth_secret, auth_type, oauth_token_url, oauth_client_id, oauth_client_secret, \
            oauth_refresh_token, oauth_scope, oauth_token_auth, enabled, tools_json, created_at, updated_at) \
-         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?)",
+         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)",
     )
     .bind(id)
     .bind(user_id)
@@ -135,7 +135,7 @@ pub async fn update(
         "UPDATE mcp_servers SET name = ?, transport = ?, command = ?, args_json = ?, env_json = ?, \
            cwd = ?, url = ?, auth_header = ?, auth_secret = ?, auth_type = ?, oauth_token_url = ?, \
            oauth_client_id = ?, oauth_client_secret = ?, oauth_refresh_token = ?, oauth_scope = ?, \
-           oauth_token_auth = ?, enabled = ?, updated_at = ? \
+           oauth_token_auth = ?, enabled = ?, tools_json = NULL, updated_at = ? \
          WHERE id = ? AND user_id = ?",
     )
     .bind(&input.name)
@@ -179,7 +179,7 @@ pub async fn delete(
 pub async fn set_tools_json(
     pool: &SqlitePool,
     server_id: &str,
-    tools_json: &str,
+    tools_json: Option<&str>,
     updated_at: &str,
 ) -> Result<(), sqlx::Error> {
     sqlx::query("UPDATE mcp_servers SET tools_json = ?, updated_at = ? WHERE id = ?")
@@ -292,7 +292,7 @@ mod tests {
         assert_eq!(row.auth_secret.as_deref(), Some("auth-secret"));
         assert_eq!(row.oauth_client_secret.as_deref(), Some("oauth-secret"));
         assert_eq!(row.transport, "http");
-        assert_eq!(row.tools_json.as_deref(), Some("[]"));
+        assert!(row.tools_json.is_none());
 
         assert!(find_for_user(&pool, "s-1", "u-2").await.unwrap().is_none());
         assert!(

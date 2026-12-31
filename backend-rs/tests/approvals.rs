@@ -836,6 +836,69 @@ async fn smart_approval_never_answers_ask_user() {
     assert_eq!(approvals[0]["tool"], "ask_user");
 }
 
+struct LongTurn(std::sync::atomic::AtomicUsize);
+
+#[async_trait::async_trait]
+impl Provider for LongTurn {
+    async fn stream(
+        &self,
+        messages: Vec<Message>,
+        _: Vec<Value>,
+        _: &str,
+        tx: tokio::sync::mpsc::Sender<ProviderEvent>,
+    ) -> anyhow::Result<()> {
+        let n = self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        anyhow::ensure!(messages.iter().any(|m| m.content == "整理新闻"));
+        if n > 0 {
+            let last = messages.last().unwrap();
+            anyhow::ensure!(last.tool_call_id == Some(format!("search-{}", n - 1)));
+        }
+        tx.send(ProviderEvent::Usage {
+            input_tokens: 3_000,
+            output_tokens: 100,
+        })
+        .await?;
+        if n < 21 {
+            let args = json!({"query":format!("read {n}"),"limit":1});
+            tx.send(ProviderEvent::ToolCalls(vec![
+                personal_agent_backend::agent::types::ToolCall {
+                    id: format!("search-{n}"),
+                    name: "tool_search".into(),
+                    raw_arguments: args.to_string(),
+                    arguments: args,
+                },
+            ]))
+            .await?;
+        } else {
+            tx.send(ProviderEvent::Text("整理完成".into())).await?;
+        }
+        tx.send(ProviderEvent::Done).await?;
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn default_steps_allow_a_long_turn_to_complete_after_fifty_thousand_tokens() {
+    let (_dir, state, token) = setup().await;
+    state
+        .runtime
+        .providers
+        .register("mock", Arc::new(LongTurn(0.into())), Some("mock-1".into()));
+    let cid = create_conversation(&state, &token).await;
+    let turn = send_turn(&state, &token, &cid, "整理新闻", "many-steps").await;
+    assert_eq!(turn["status"], "completed", "{turn}");
+    let rows = personal_agent_backend::db::messages::final_messages(&state.db, &cid)
+        .await
+        .unwrap();
+    assert_eq!(rows.iter().filter(|m| m.role == "tool").count(), 21);
+    assert_eq!(rows.last().unwrap().content, "整理完成");
+    let stored = turns::get(&state.db, turn["id"].as_str().unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.total_tokens, 68_200);
+}
+
 struct MeteredMock;
 
 #[async_trait::async_trait]
@@ -867,13 +930,15 @@ async fn resumed_turn_counts_usage_across_clarification() {
         &state,
         &token,
         json!({
-            "max_turn_tokens": 1000,
             "input_cost_per_million": 2,
             "output_cost_per_million": 10
         }),
     )
     .await;
-    assert_eq!(settings["max_turn_tokens"], 1000);
+    assert!(settings.get("max_turn_tokens").is_none());
+    personal_agent_backend::db::settings::set(&state.db, "default", "max_turn_tokens", "1000")
+        .await
+        .unwrap();
     let cid = create_conversation(&state, &token).await;
     let turn = send_turn(
         &state,
@@ -909,8 +974,8 @@ async fn resumed_turn_counts_usage_across_clarification() {
     assert_eq!((after.input_tokens, after.output_tokens), (1000, 200));
     assert_eq!(after.total_tokens, 1200);
     assert!((after.cost_usd - 0.006).abs() < 1e-10);
-    assert_eq!(after.status, TurnStatus::Failed);
-    assert_eq!(after.error.as_deref(), Some("turn token budget exceeded"));
+    assert_eq!(after.status, TurnStatus::Completed);
+    assert!(after.error.is_none());
 }
 
 #[tokio::test]

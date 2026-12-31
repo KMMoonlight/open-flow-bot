@@ -33,6 +33,12 @@ impl AgentRuntime {
             if !tool_permitted(&call.name, allowed_tools, disabled_tools) {
                 continue;
             }
+            if call.raw_arguments.contains("[REDACTED]") {
+                outcome
+                    .blocked
+                    .insert(call.id.clone(), "请使用凭证名称调用工具。".into());
+                continue;
+            }
             let hook = hooks::pre_tool_call(
                 &self.db,
                 self.config.clone(),

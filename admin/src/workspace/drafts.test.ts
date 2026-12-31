@@ -17,6 +17,13 @@ beforeEach(() => {
 });
 afterEach(() => { clearPrivateDrafts(); vi.unstubAllGlobals(); });
 describe("local message draft", () => {
+  it.each(["none", "low", "high", "max"])("restores %s reasoning for drafts and pending submissions", effort => {
+    const selection = { choice: { provider: "custom", model: "deepseek-flash", effort } };
+    const draft = { text: "未发内容", selection, pending: { ...sent, selection } };
+    draftStore(profile, "home:bot1").write(draft);
+    clearPrivateDrafts(false);
+    expect(draftStore(profile, "home:bot1").read()).toEqual(draft);
+  });
   it("restores selection, target and references in exactly the original device and chat", () => {
     const file = { id:"f1",name:"单据.csv", raw:"other metadata" };
     const store = draftStore(profile,"chat:c1");

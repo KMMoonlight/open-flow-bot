@@ -1,3 +1,5 @@
+import { desktop } from "@/desktop/bridge";
+
 export interface ApiErrorBody {
   code?: string;
   detail?: string;
@@ -24,6 +26,7 @@ export const TOKEN_STORAGE_KEY = "wency.console.token";
 let memoryToken: string | null | undefined;
 
 export function storedToken(): string | null {
+  if (desktop) return desktop.token;
   if (memoryToken !== undefined) return memoryToken;
   try {
     return window.localStorage.getItem(TOKEN_STORAGE_KEY);
@@ -33,6 +36,7 @@ export function storedToken(): string | null {
 }
 
 export function storeToken(token: string | null) {
+  if (desktop) return desktop.storeToken(token);
   try {
     if (token) window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
     else window.localStorage.removeItem(TOKEN_STORAGE_KEY);
@@ -44,8 +48,12 @@ export function storeToken(token: string | null) {
 
 const API_BASE = (import.meta.env.VITE_API_BASE ?? "").replace(/\/$/, "");
 
+function transport(path: string, init: RequestInit) {
+  return desktop ? desktop.fetch(desktop.server + path, init) : fetch(API_BASE + path, init);
+}
+
 export function streamUrl(): string {
-  const url = new URL(`${API_BASE}/v1/stream`, window.location.origin);
+  const url = new URL(`${desktop?.server ?? API_BASE}/v1/stream`, window.location.href);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   return url.href;
 }
@@ -57,7 +65,7 @@ function checkSession(response: Response, token?: string | null) {
 }
 
 export async function fileBlob(path: string, token: string, signal?: AbortSignal): Promise<Blob> {
-  const response = await fetch(`${API_BASE}${path}`, { headers: { authorization: `Bearer ${token}` }, signal });
+  const response = await transport(path, { headers: { authorization: `Bearer ${token}` }, signal });
   checkSession(response, token);
   if (!response.ok) throw new ApiError(response.status, "download_failed", "请重新打开文件");
   return response.blob();
@@ -76,7 +84,7 @@ function buildPath(
   path: string,
   query?: RequestOptions["query"],
 ): string {
-  const url = new URL(path, window.location.origin);
+  const url = new URL(path, window.location.href);
   if (query) {
     for (const [key, value] of Object.entries(query)) {
       if (value === undefined || value === null || value === "") continue;
@@ -91,13 +99,13 @@ export async function request<T>(
   options: RequestOptions = {},
 ): Promise<T> {
   const headers: Record<string, string> = { accept: "application/json" };
-  if (options.body !== undefined) headers["content-type"] = "application/json";
+  if (options.body !== undefined && !(options.body instanceof FormData)) headers["content-type"] = "application/json";
   if (options.token) headers.authorization = `Bearer ${options.token}`;
 
-  const response = await fetch(`${API_BASE}${buildPath(path, options.query)}`, {
+  const response = await transport(buildPath(path, options.query), {
     method: options.method ?? "GET",
     headers,
-    body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    body: options.body instanceof FormData ? options.body : options.body === undefined ? undefined : JSON.stringify(options.body),
     signal: options.signal,
     keepalive: options.keepalive,
   });
@@ -139,7 +147,7 @@ export async function downloadFile(
   token: string,
   filename: string,
 ): Promise<void> {
-  const response = await fetch(`${API_BASE}${path}`, {
+  const response = await transport(path, {
     headers: { authorization: `Bearer ${token}` },
   });
   if (!response.ok) {
@@ -147,7 +155,11 @@ export async function downloadFile(
     throw new ApiError(response.status, "download_failed", response.status === 404 || response.status === 410
       ? "请重新打开文件详情，选择可用版本" : "请重新下载文件");
   }
-  const blob = await response.blob();
+  return saveBlob(await response.blob(), filename);
+}
+
+export async function saveBlob(blob: Blob, filename: string): Promise<void> {
+  if (desktop) return desktop.save(blob, filename);
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
   anchor.href = url;
@@ -183,7 +195,7 @@ export async function uploadFile<T>(
 ): Promise<T> {
   const form = new FormData();
   form.append("file", file, file.name);
-  const response = await fetch(`${API_BASE}${path}`, {
+  const response = await transport(path, {
     method: "POST",
     headers: { accept: "application/json", authorization: `Bearer ${token}` },
     body: form,

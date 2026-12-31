@@ -365,6 +365,7 @@ async fn record_delivery(
 
 async fn run_shell_hook(
     db: &SqlitePool,
+    app: &Config,
     executor: &ExecutorClient,
     hook: &HookRow,
     ev: &HookEvent<'_>,
@@ -383,7 +384,7 @@ async fn run_shell_hook(
         .and_then(Value::as_u64)
         .unwrap_or(10)
         .clamp(1, 60);
-    let envelope = envelope(hook, ev.event, ev.bot_id.as_deref(), &ev.data);
+    let mut envelope = envelope(hook, ev.event, ev.bot_id.as_deref(), &ev.data);
     let fail = |status: &'static str, message: String| ShellRun {
         outcome: if control {
             ShellOutcome::Block(message.clone())
@@ -394,6 +395,11 @@ async fn run_shell_hook(
         error: Some(message),
         duration_ms: started.elapsed().as_millis() as i64,
     };
+    let guard = match super::redact::Redactor::load(db, app, &hook.user_id).await {
+        Ok(guard) => guard,
+        Err(e) => return fail("blocked", e),
+    };
+    guard.clean_external(&mut envelope);
     if let Err(error) = check_shell_command(&command) {
         let run = fail("blocked", error);
         record_delivery(
@@ -432,8 +438,16 @@ async fn run_shell_hook(
     let result = executor
         .hook_exec(&ev.scope, &command, timeout_seconds, &input)
         .await;
-    let run = match result {
-        Ok(value) => {
+    let run = match result.map_err(|e| guard.output(&e)) {
+        Ok(mut value) => {
+            if matches!(
+                ev.event,
+                "transform_tool_result" | "transform_terminal_output" | "transform_llm_output"
+            ) {
+                guard.for_display().clean_output(&mut value);
+            } else {
+                guard.clean(&mut value);
+            }
             let exit_code = value.get("exit_code").and_then(Value::as_i64);
             let timed_out = value
                 .get("timed_out")
@@ -611,6 +625,7 @@ pub async fn pre_tool_call(
             "shell" => {
                 let run = run_shell_hook(
                     db,
+                    &config,
                     executor,
                     &hook,
                     &HookEvent {
@@ -689,6 +704,7 @@ pub async fn pre_llm_call(
             "shell" => {
                 let run = run_shell_hook(
                     db,
+                    &config,
                     executor,
                     &hook,
                     &HookEvent {
@@ -751,6 +767,7 @@ pub fn emit(db: SqlitePool, config: Arc<Config>, executor: ExecutorClient, ev: H
                 "shell" => {
                     let _ = run_shell_hook(
                         &db,
+                        &config,
                         &executor,
                         &hook,
                         &HookEvent {
@@ -790,7 +807,7 @@ pub async fn emit_now(
     for hook in hooks {
         match hook.kind.as_str() {
             "shell" => {
-                let _ = run_shell_hook(db, executor, &hook, &ev, false).await;
+                let _ = run_shell_hook(db, &config, executor, &hook, &ev, false).await;
             }
             "webhook" => spawn_webhook(
                 db.clone(),
@@ -834,6 +851,7 @@ pub async fn pre_command(
             "shell" => {
                 let run = run_shell_hook(
                     db,
+                    &config,
                     executor,
                     &hook,
                     &HookEvent {
@@ -886,6 +904,7 @@ pub async fn pre_verify(
             "shell" => {
                 let run = run_shell_hook(
                     db,
+                    &config,
                     executor,
                     &hook,
                     &HookEvent {
@@ -940,7 +959,7 @@ pub async fn transform(
         };
         match hook.kind.as_str() {
             "shell" => {
-                let run = run_shell_hook(db, executor, &hook, &outgoing, false).await;
+                let run = run_shell_hook(db, &config, executor, &hook, &outgoing, false).await;
                 if let ShellOutcome::Replace(value) = run.outcome {
                     current = Some(value);
                 }
@@ -976,7 +995,7 @@ pub async fn deliver_webhook(
         .to_string();
     let delivery_id = uuid::Uuid::new_v4().simple().to_string();
     let timestamp = chrono::Utc::now().timestamp();
-    let body = json!({
+    let mut body = json!({
         "delivery_id": delivery_id,
         "event": event,
         "timestamp": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
@@ -985,6 +1004,10 @@ pub async fn deliver_webhook(
         "hook": {"id": hook.id, "name": hook.name},
         "data": data,
     });
+    let Ok(guard) = super::redact::Redactor::load(db, config, &hook.user_id).await else {
+        return;
+    };
+    guard.clean_external(&mut body["data"]);
     let body_text = body.to_string();
     let secret = match settings.get("secret_name").and_then(Value::as_str) {
         Some(name) => {
@@ -1182,7 +1205,7 @@ pub async fn test_hook(
 ) -> Value {
     match hook.kind.as_str() {
         "shell" => {
-            let run = run_shell_hook(db, executor, hook, &ev, true).await;
+            let run = run_shell_hook(db, config, executor, hook, &ev, true).await;
             let result = match run.outcome {
                 ShellOutcome::None => json!(null),
                 ShellOutcome::Block(message) => json!({"action": "block", "message": message}),

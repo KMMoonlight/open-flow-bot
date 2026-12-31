@@ -13,15 +13,15 @@
 }
 .ws-branch-preview {
   scroll-margin-block: 16px;
-  margin-top: 8px; width: min(380px, 100%); background: var(--color-surface);
-  display: grid; gap: 8px; padding: 12px; border-radius: 14px; border: 1px solid var(--ws-border);
+  margin-top: 8px; width: min(380px, 100%);
+  display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--ws-border);
   color: var(--color-ink-secondary); overflow-wrap: anywhere; line-height: 1.65;
 }
 .ws-message-content:has(.ws-branch-preview) { width: min(380px, 100%); }
 .ws-message-content:has(.ws-branch-preview) .ws-message-bubble { width: fit-content; margin-left: auto; max-width: 100%; }
 .ws-branch-preview strong { color: var(--color-ink); font-size: 14px; }
 .ws-branch-preview ul, .ws-branch-prompt { max-height: 130px; overflow: auto; }
-.ws-branch-prompt { background: var(--ws-hover); white-space: pre-wrap; padding: 8px 12px; border-radius: 8px; }
+.ws-branch-prompt { white-space: pre-wrap; }
 .ws-branch-preview li { min-height: 25px; }
 .ws-branch-preview li small { margin-left: auto; white-space: nowrap; font-size: var(--text-meta); }
 .ws-branch-preview li svg { flex-shrink: 0; }

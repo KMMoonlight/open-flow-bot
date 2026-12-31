@@ -37,21 +37,12 @@ async fn ask(s: &AppState, j: &Job, reserve: Option<i64>) -> Option<Outcome> {
     messages.push(Message::user(j.instruction.clone()));
     let input = tokens::estimate_messages(&messages);
     let settings = &layers.merged;
-    let mut cap = settings
-        .max_context_tokens
-        .min(layers.user.max_context_tokens);
-    if let Some(limit) = model_profiles::get(&s.db, &provider, &model)
+    let profile = model_profiles::resolve(&s.runtime, &provider, &model)
         .await
-        .ok()?
-        .and_then(|p| p.context_window)
-    {
-        cap = cap.min(limit);
-    }
-    for limit in [settings.max_turn_tokens, layers.user.max_turn_tokens] {
-        if limit > 0 {
-            cap = cap.min(limit);
-        }
-    }
+        .ok()?;
+    let mut cap = layers
+        .context_limits()
+        .window(&model, profile.context_window);
     if let Some(limit) = [settings.daily_token_budget, layers.user.daily_token_budget]
         .into_iter()
         .filter(|v| *v > 0)

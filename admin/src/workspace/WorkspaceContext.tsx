@@ -1,3 +1,4 @@
+import { desktop } from "@/desktop/bridge";
 import { useBotNames } from "./useBotNames";
 import {
   createContext,
@@ -9,13 +10,13 @@ import {
   type ReactNode,
 } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+import { useToast } from "@/components/ui";
 import { useAuth } from "@/auth";
 import { api } from "@/api";
 import { useAsync } from "@/hooks";
 import type { Bot, ConversationSummary } from "@/types";
 import type { BotTeam } from "@/api-types/BotTeam";
 import type { ExecutionPage } from "@/api-types/ExecutionPage";
-import type { ExecutionSummary } from "@/api-types/ExecutionSummary";
 import type { ProjectSummary } from "@/api-types/ProjectSummary";
 import { activityChanged, useActivity } from "./activity";
 import { recentConversations } from "./recentConversations";
@@ -35,11 +36,9 @@ type WorkspaceState = {
   conversations: ConversationSummary[];
   activeBot?: Bot;
   recentChats: ReturnType<typeof recentConversations>;
-  activeExecutions: ExecutionSummary[];
   botPresence: ReadonlyMap<string, BotPresence>;
   summaryOnly: boolean;
-  lastChat?: ConversationSummary;
-  unread: Set<string>;
+  unread: ReadonlyMap<string, number>;
   notices: number;
   decisions: number;
   loading: boolean;
@@ -58,10 +57,24 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const projectsEnabled = !!me?.capabilities?.some(
     (c) => c === "project_sharing" || c === "project_history",
   );
-  const activity = useActivity(token!, !!me?.capabilities?.includes("web_push"), trackExecutions);
+  const activity = useActivity(token!, !!me?.capabilities?.includes("web_push"), trackExecutions, me?.user.id);
+  const toast = useToast();
   const location = useLocation();
   const navigate = useNavigate();
-  const lastKey = `wency.recent.${me?.user.id}.${me?.device_id}`;
+  useEffect(() => {
+    if (!desktop) return;
+    const openError = () => toast.push("打开链接失败，请检查默认浏览器", "error");
+    const memory = () => toast.push("钥匙串保存失败，重新打开 Wency 时请再次登录", "error");
+    const stop = desktop.listen(navigate);
+    window.addEventListener("wency:open-error", openError);
+    window.addEventListener("wency:session-memory", memory);
+    return () => {
+      stop();
+      window.removeEventListener("wency:open-error", openError);
+      window.removeEventListener("wency:session-memory", memory);
+    };
+  }, [navigate, toast]);
+  const lastKey = `wency.recent.${desktop ? desktop.server + ":" : ""}${me?.user.id}.${me?.device_id}`;
   const [lastBotId, setActiveBotId] = useState("");
   const [lastId, setLastId] = useState(() => {
     try {
@@ -140,25 +153,17 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const query = params.get("bot");
   const id = location.pathname.match(/^\/conversations\/([^/]+)$/)?.[1];
   const conversation = conversations.data?.find((item) => item.id === id);
+  const unread = useMemo(
+    () => new Map(activity?.conversation_unread?.map(item => [item.conversation, item.count])),
+    [activity?.conversation_unread],
+  );
   const recentChats = useMemo(
-    () => recentConversations(conversations.data ?? [], id),
-    [conversations.data, id],
+    () => recentConversations(conversations.data ?? [], id, unread),
+    [conversations.data, id, unread],
   );
   useEffect(() => {
     activityChanged();
   }, [location.pathname, location.search]);
-  const unread = useMemo(() => {
-    const all = conversations.data ?? [];
-    const ids = new Set<string>();
-    for (const notice of activity?.items ?? []) {
-      let currentId = notice.conversation;
-      while (currentId && !ids.has(currentId)) {
-        ids.add(currentId);
-        currentId = all.find((item) => item.id === currentId)?.revision_of ?? null;
-      }
-    }
-    return ids;
-  }, [activity, conversations.data]);
 
   const botPresence = useMemo(() => {
     const map = new Map<string, BotPresence>();
@@ -224,7 +229,6 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const value = useMemo<WorkspaceState>(
     () => ({
       unread,
-      lastChat,
       notices: activity?.unread ?? 0,
       decisions: activity?.decisions ?? 0,
       botNames,
@@ -232,7 +236,6 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       teams: teams.data ?? [],
       projects: projects.data ?? [],
       conversations: conversations.data ?? [],
-      activeExecutions,
       botPresence,
       summaryOnly,
       recentChats,
@@ -267,7 +270,6 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       conversations.data,
       conversations.loading,
       conversations.error,
-      activeExecutions,
       botPresence,
       activeBotId,
       navigate,
@@ -276,7 +278,6 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       recentChats,
       unread,
       activity,
-      lastChat,
       lastId,
     ],
   );

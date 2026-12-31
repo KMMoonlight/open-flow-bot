@@ -18,7 +18,30 @@ export function approvalLabel(status: string, question: boolean) {
   return approvalStates[status] ?? "已处理";
 }
 
+export function conversationApprovalPath(conversation: string, turn: string, approval: string) {
+  const query = new URLSearchParams({ turn, approval });
+  return "/conversations/" + encodeURIComponent(conversation) + "?" + query;
+}
+
 type Question = { question: string; options?: string[]; multi_select?: boolean };
+function decoded(value: unknown): unknown {
+  if (typeof value !== "string") return value;
+  try { return JSON.parse(value); } catch { return value; }
+}
+
+export function questionRecord(action: unknown, output: unknown) {
+  const { questions } = clarification(decoded(action));
+  const result = decoded(output);
+  const answers = result && typeof result === "object" && "answers" in result ? result.answers
+    : result && typeof result === "object" && "answer" in result ? [result.answer] : [];
+  const values = Array.isArray(answers) ? answers : [answers];
+  return questions.map(({ question }, index) => {
+    const value = values[index];
+    const answer = Array.isArray(value) ? value.join("；") : typeof value === "string" ? value : JSON.stringify(value);
+    return { question, answer };
+  });
+}
+
 export function clarification(action: unknown) {
   const data = (action ?? {}) as Question & { questions?: Question[]; allow_skip?: boolean };
   const items = Array.isArray(data.questions) && data.questions.length ? data.questions : [data];
@@ -36,14 +59,54 @@ const fieldNames: Record<string,string> = {
   command:"命令", cwd:"运行目录", path:"路径", from:"来源", to:"目标", url:"网址", target:"目标",
   recipient:"接收人", recipients:"接收人", channel:"接收群", subject:"主题", action:"操作",
   body:"正文", text:"正文", content:"内容", attachments:"附件", scope:"范围",
+  name:"名称", job_id:"计划编号", schedule:"执行时间", timezone:"时区", prompt:"运行指令", goal:"任务目标",
+  max_retries:"最多重试次数", retry_backoff_seconds:"重试间隔（秒）", tasks:"委派内容", background:"后台运行", enabled:"启用计划", skills:"使用技能", catch_up_max:"最多补跑次数",
   version:"内容版本", cost:"费用", cost_usd:"费用（美元）", amount:"金额", currency:"币种",
 };
-export function operationFields(action: unknown) {
-  if (!action || typeof action !== "object") return [];
+const operations: Record<string, string> = {
+  create: "创建并启用", resume: "启用计划", update: "修改计划", run: "立即运行一次", remove: "删除计划", pause: "暂停计划",
+};
+
+type OperationField = { key: string; name: string; text: string };
+
+function fieldsFor(action: Record<string, unknown>, tool?: string): OperationField[] {
   return Object.entries(fieldNames).flatMap(([name, label]) => {
-    if (!Object.hasOwn(action,name)) return [];
-    const value = (action as Record<string,unknown>)[name];
-    if (value == null || value === "") return [];
-    return [{ key:name, name:label, text:typeof value === "string" ? value : JSON.stringify(value,null,2) }];
+    if (!Object.hasOwn(action, name)) return [];
+    const value = action[name];
+    if (value == null || value === "" || (Array.isArray(value) && !value.length)) return [];
+    const text = tool === "cronjob" && name === "action" && typeof value === "string" ? operations[value] ?? value
+      : typeof value === "boolean" ? (value ? "是" : "否") : typeof value === "string" ? value : JSON.stringify(value, null, 2);
+    return [{ key: name, name: label, text }];
   });
+}
+
+export function operationFields(action: unknown, tool?: string): OperationField[] {
+  if (!action || typeof action !== "object") return [];
+  const args = action as Record<string, unknown>;
+  if (tool==="manage_catalog" && args.action==="install" && args.package && typeof args.package==="object") {
+    const m=args.package as Record<string,unknown>;
+    return Object.entries({name:"安装技能",source:"来源",path:"目录",version:"版本",tools:"声明工具",scripts:"脚本",dependencies:"依赖清单",files:"文件数"}).flatMap(([key,name])=>{
+      const value=m[key];
+      const text=Array.isArray(value)?value.join("、"):String(value??"");
+      return text?[{key,name,text:text==="local"?"对话附件":text}]:[];
+    });
+  }
+  const fields = fieldsFor(args, tool);
+  if (tool !== "cronjob" || !args.current_plan || typeof args.current_plan !== "object") return fields;
+  const current = args.current_plan as Record<string, unknown>;
+  const previous = fieldsFor(current).filter(({ key }) => {
+    if (key === "enabled") return args.action === "update" || args.action === "run";
+    if (key === "retry_backoff_seconds") return Boolean(current.max_retries);
+    if (key === "max_retries" || key === "catch_up_max") return Boolean(current[key]);
+    return true;
+  }).map(field => ({
+    key: "current_" + field.key,
+    name: field.key === "name" ? "当前计划" : Object.hasOwn(args, field.key) ? "原" + field.name : field.name,
+    text: field.text,
+  }));
+  return [
+    ...fields.filter(field => field.key === "action"),
+    ...previous,
+    ...fields.filter(field => field.key !== "action" && field.key !== "job_id"),
+  ];
 }

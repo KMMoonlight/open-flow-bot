@@ -61,7 +61,6 @@ pub mod status;
 pub mod subagents;
 pub mod teams;
 pub mod todos;
-pub mod transfers;
 pub mod turns;
 pub mod users;
 pub mod web_push;
@@ -70,6 +69,14 @@ pub mod workbench;
 
 pub fn now_iso() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
+}
+
+pub async fn expire_legacy_drafts(db: &SqlitePool) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM draft_transfers WHERE expires_at<=?")
+        .bind(now_iso())
+        .execute(db)
+        .await?;
+    Ok(())
 }
 
 pub async fn connect(config: &Config) -> Result<SqlitePool> {
@@ -134,9 +141,8 @@ async fn seed_settings(pool: &SqlitePool, config: &Config) -> Result<()> {
                 "false".to_string()
             },
         ),
-        ("max_steps", "20".to_string()),
+        ("max_steps", config.max_steps.clamp(1, 1_000).to_string()),
         ("max_context_tokens", "12000".to_string()),
-        ("max_turn_tokens", "50000".to_string()),
         ("daily_token_budget", "0".to_string()),
         ("auto_memory", if config.auto_memory { "true".to_string() } else { "false".to_string() }),
         ("input_cost_per_million", "0".to_string()),

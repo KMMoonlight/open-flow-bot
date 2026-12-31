@@ -216,10 +216,13 @@ pub async fn deliver(
     if !prefs.push_enabled || prefs.is_muted(event) || prefs.in_quiet_hours(Utc::now()) {
         return Ok(());
     }
-    if matches!(event, "turn.completed" | "subagent.completed")
-        && crate::db::activity::present(pool, u).await?
-    {
-        return Ok(());
+    if matches!(event, "turn.completed" | "subagent.completed") {
+        let Some(id) = notice else { return Ok(()) };
+        if crate::db::notifications::is_chat_result(pool, u, id).await?
+            || crate::db::activity::present(pool, u).await?
+        {
+            return Ok(());
+        }
     }
     let secrets = SecretStore::new(
         pool.clone(),

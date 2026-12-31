@@ -187,12 +187,8 @@ pub async fn resume(
             .raw("max_steps")
             .and_then(|s| s.trim().parse::<usize>().ok())
             .unwrap_or(state.config.max_steps.max(1) as usize);
-        if checkpoint.steps_used() >= max_steps
-            || (settings.max_turn_tokens > 0 && turn.total_tokens >= settings.max_turn_tokens)
-        {
-            return Err(ApiError::Conflict(
-                "调整任务步数或用量预算后即可继续".into(),
-            ));
+        if checkpoint.steps_used() >= max_steps {
+            return Err(ApiError::Conflict("提高最大执行步数后即可继续".into()));
         }
         let today = format!("{}T00:00:00.000Z", chrono::Utc::now().format("%Y-%m-%d"));
         if settings.daily_token_budget > 0

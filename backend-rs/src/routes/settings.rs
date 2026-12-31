@@ -1,7 +1,9 @@
 use std::collections::HashMap;
 
 use axum::Json;
-use axum::extract::State;
+use axum::extract::{Path, State};
+use axum::http::header;
+use axum::response::IntoResponse;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -9,12 +11,28 @@ use crate::auth::Device;
 use crate::error::{ApiError, ApiResult};
 use crate::services::audit;
 use crate::services::settings::ApprovalMode;
-use crate::services::settings::{raw_user_settings, set_user_settings};
+use crate::services::settings::{avatar, raw_user_settings, set_user_settings};
 use crate::state::AppState;
 
 #[derive(Deserialize)]
 pub struct UpdateRequest {
     pub values: HashMap<String, Value>,
+}
+
+pub async fn photo(
+    State(state): State<AppState>,
+    device: Device,
+    Path(id): Path<String>,
+) -> ApiResult<impl IntoResponse> {
+    let image = avatar::read(&state.db, &device.user_id, &id).await?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "image/png"),
+            (header::CACHE_CONTROL, "private, no-store"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        image,
+    ))
 }
 
 pub async fn get(
@@ -33,6 +51,7 @@ pub async fn update(
     Json(body): Json<UpdateRequest>,
 ) -> ApiResult<Json<crate::services::settings::types::UserSettingsView>> {
     let allowed = [
+        "user_avatar",
         "busy_send_mode",
         "model_provider",
         "model",
@@ -41,7 +60,6 @@ pub async fn update(
         "auto_memory",
         "max_steps",
         "max_context_tokens",
-        "max_turn_tokens",
         "daily_token_budget",
         "input_cost_per_million",
         "output_cost_per_million",
@@ -63,6 +81,22 @@ pub async fn update(
     }
     let raw = raw_user_settings(&state.db, &device.user_id).await?;
     let mut normalized = SettingsDraft::default();
+    let mut photo = None;
+    if let Some(value) = body.values.get("user_avatar") {
+        let value = value.as_str().ok_or("请选择可用的账号头像")?;
+        if matches!(
+            value,
+            "" | "face:1" | "face:2" | "face:3" | "face:4" | "face:5"
+        ) {
+            normalized.push("user_avatar", value);
+        } else {
+            photo = Some(avatar::decode(value)?);
+            normalized.push(
+                "user_avatar",
+                &format!("photo:{}", uuid::Uuid::new_v4().simple()),
+            );
+        }
+    }
     normalized.choice(
         &body,
         "busy_send_mode",
@@ -127,9 +161,9 @@ pub async fn update(
         &body,
         "max_steps",
         1,
-        100,
+        1_000,
         "max_steps must be an integer",
-        "max_steps must be between 1 and 100",
+        "max_steps must be between 1 and 1000",
     )?;
     normalized.int(
         &body,
@@ -138,14 +172,6 @@ pub async fn update(
         200_000,
         "max_context_tokens must be an integer",
         "max_context_tokens must be between 1000 and 200000",
-    )?;
-    normalized.int(
-        &body,
-        "max_turn_tokens",
-        1_000,
-        1_000_000,
-        "max_turn_tokens must be an integer",
-        "max_turn_tokens must be between 1000 and 1000000",
     )?;
     normalized.int(
         &body,
@@ -256,7 +282,7 @@ pub async fn update(
 
     let normalized = normalized.into_inner();
     let changed: Vec<String> = normalized.iter().map(|(key, _)| key.clone()).collect();
-    set_user_settings(&state.db, &device.user_id, &normalized).await?;
+    set_user_settings(&state.db, &device.user_id, &normalized, photo.as_deref()).await?;
     let _ = audit::record(
         &state.db,
         Some(&device.id),
@@ -523,19 +549,19 @@ mod tests {
 
     #[test]
     fn ints_outside_the_range_are_rejected() {
-        let body = body(&[("max_steps", json!(500))]);
+        let body = body(&[("max_steps", json!(1001))]);
         let mut d = draft();
         let error = d
             .int(
                 &body,
                 "max_steps",
                 1,
-                100,
+                1_000,
                 "max_steps must be an integer",
-                "max_steps must be between 1 and 100",
+                "max_steps must be between 1 and 1000",
             )
             .unwrap_err();
-        assert_eq!(error, "max_steps must be between 1 and 100");
+        assert_eq!(error, "max_steps must be between 1 and 1000");
     }
 
     #[test]

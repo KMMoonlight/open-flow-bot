@@ -249,6 +249,158 @@ async fn files_are_scoped_to_their_owner() {
 }
 
 #[tokio::test]
+async fn avatar_choices_are_scoped_and_can_be_reset() {
+    let (_dir, state, alice, bob) = setup().await;
+    let (_, before) = call(&state, &alice, "GET", "/v1/me", None).await;
+    assert_eq!(before["user"]["avatar"], "");
+    for (value, status, expected) in [
+        ("face:3", StatusCode::OK, "face:3"),
+        ("face:6", StatusCode::BAD_REQUEST, "face:3"),
+        ("", StatusCode::OK, ""),
+    ] {
+        let (actual, _) = call(
+            &state,
+            &alice,
+            "PUT",
+            "/v1/settings",
+            Some(json!({"values":{"user_avatar":value}})),
+        )
+        .await;
+        assert_eq!(actual, status);
+        let (_, me) = call(&state, &alice, "GET", "/v1/me", None).await;
+        let (_, settings) = call(&state, &alice, "GET", "/v1/settings", None).await;
+        let (_, other) = call(&state, &bob, "GET", "/v1/me", None).await;
+        assert_eq!(me["user"]["avatar"], expected);
+        assert_eq!(settings["user_avatar"], expected);
+        assert_eq!(other["user"]["avatar"], "");
+    }
+    let (_, bot) = call(
+        &state,
+        &alice,
+        "POST",
+        "/v1/bots",
+        Some(json!({"name":"助手","avatar":"clay:cloud"})),
+    )
+    .await;
+    let url = format!("/v1/bots/{}", bot["id"].as_str().unwrap());
+    let (status, team) = call(
+        &state,
+        &alice,
+        "POST",
+        "/v1/teams",
+        Some(json!({
+            "name":"头像测试",
+            "coordinator_id":bot["id"],
+            "members":[{"bot_id":bot["id"]}]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let team_url = format!("/v1/teams/{}", team["id"].as_str().unwrap());
+    for (token, value, status, expected) in [
+        (&alice, "clay:drop", StatusCode::OK, json!("clay:drop")),
+        (&alice, "clay:cat:9", StatusCode::OK, json!("clay:cat:9")),
+        (&bob, "", StatusCode::NOT_FOUND, json!("clay:cat:9")),
+        (
+            &alice,
+            "clay:planet:0",
+            StatusCode::OK,
+            json!("clay:planet:0"),
+        ),
+        (&alice, "", StatusCode::OK, Value::Null),
+    ] {
+        let (actual, _) = call(&state, token, "PATCH", &url, Some(json!({"avatar":value}))).await;
+        assert_eq!(actual, status);
+        let (_, saved) = call(&state, &alice, "GET", &url, None).await;
+        assert_eq!(saved["avatar"], expected);
+        let (_, group) = call(&state, &alice, "GET", &team_url, None).await;
+        assert_eq!(group["members"][0]["avatar"], expected);
+    }
+    for value in [
+        "clay:unknown:1",
+        "clay:cat:10",
+        "clay:fox:2:3",
+        "photo:private",
+    ] {
+        let (status, _) = call(&state, &alice, "PATCH", &url, Some(json!({"avatar":value}))).await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, group) = call(&state, &alice, "GET", &team_url, None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(group["members"][0]["avatar"], Value::Null);
+    }
+}
+
+#[tokio::test]
+async fn avatar_images_are_validated_private_and_replaced() {
+    use base64::prelude::{BASE64_STANDARD, Engine};
+
+    fn picture(side: u32) -> String {
+        let mut data = Vec::new();
+        let mut encoder = png::Encoder::new(&mut data, side, side);
+        encoder.set_color(png::ColorType::Rgba);
+        let mut writer = encoder.write_header().unwrap();
+        writer
+            .write_image_data(&vec![127; (side * side * 4) as usize])
+            .unwrap();
+        writer.finish().unwrap();
+        format!("data:image/png;base64,{}", BASE64_STANDARD.encode(data))
+    }
+
+    let (_dir, state, alice, bob) = setup().await;
+    let save = |value: String| {
+        call(
+            &state,
+            &alice,
+            "PUT",
+            "/v1/settings",
+            Some(json!({"values":{"user_avatar":value}})),
+        )
+    };
+    let (status, settings) = save(picture(128)).await;
+    assert_eq!(status, StatusCode::OK);
+    let id = settings["user_avatar"].as_str().unwrap();
+    assert!(id.starts_with("photo:"));
+    let path = format!("/v1/avatars/{id}");
+    assert_eq!(
+        call(&state, &alice, "GET", &path, None).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        call(&state, &bob, "GET", &path, None).await.0,
+        StatusCode::NOT_FOUND
+    );
+    for invalid in [
+        picture(129),
+        id.to_owned(),
+        "https://example.invalid/avatar.png".into(),
+        "data:image/png;base64,VEVYVA==".into(),
+        format!("data:image/png;base64,{}", "A".repeat(102401)),
+    ] {
+        assert_eq!(save(invalid).await.0, StatusCode::BAD_REQUEST);
+    }
+    let (_, profile) = call(&state, &alice, "GET", "/v1/me", None).await;
+    assert_eq!(profile["user"]["avatar"], id);
+    let (status, settings) = save(picture(128)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_ne!(settings["user_avatar"], id);
+    assert_eq!(
+        call(&state, &alice, "GET", &path, None).await.0,
+        StatusCode::NOT_FOUND
+    );
+    let next = format!("/v1/avatars/{}", settings["user_avatar"].as_str().unwrap());
+    assert_eq!(save("face:2".into()).await.0, StatusCode::OK);
+    assert_eq!(
+        call(&state, &alice, "GET", &next, None).await.0,
+        StatusCode::NOT_FOUND
+    );
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM user_avatars")
+        .fetch_one(&state.db)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+}
+
+#[tokio::test]
 async fn settings_are_per_user() {
     let (_dir, state, alice, bob) = setup().await;
     let (status, _) = call(
@@ -264,7 +416,7 @@ async fn settings_are_per_user() {
     let (_, alice_settings) = call(&state, &alice, "GET", "/v1/settings", None).await;
     let (_, bob_settings) = call(&state, &bob, "GET", "/v1/settings", None).await;
     assert_eq!(alice_settings["max_steps"], 7);
-    assert_eq!(bob_settings["max_steps"], 20);
+    assert_eq!(bob_settings["max_steps"], 200);
     assert_eq!(alice_settings["busy_send_mode"], "direct");
     assert_eq!(bob_settings["busy_send_mode"], "queue");
     let (status, _) = call(

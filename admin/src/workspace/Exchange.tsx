@@ -13,9 +13,8 @@ import type { ExchangeChange } from "@/api-types/ExchangeChange";
 import { useAction } from "./useAction";
 import "./exchange.css";
 
-const purpose: Record<string, string> = { read: "分享这一版", review: "请同事复核", handoff: "交给同事继续" };
+const purpose: Record<string, string> = { review: "请同事复核", handoff: "交给同事继续" };
 const scope: Record<string, string> = {
-  read: "阅读、下载这版正文",
   review: "逐段反馈、请求修改、确认这版",
   handoff: "接手、编辑并回交新版",
 };
@@ -32,7 +31,7 @@ const base = "/v1/projects";
 const link = (p: string, e: string) => "/projects/" + p + "?exchange=" + e;
 function ShareForm({ room, origin }: { room: ProjectRoom; origin: string }) {
   const { token } = useAuth();
-  const [kind, set] = useState("read");
+  const [kind, set] = useState("review");
   const [target, pick] = useState("");
   const [goal, edit] = useState("");
   const [issues, explain] = useState("");
@@ -42,7 +41,7 @@ function ShareForm({ room, origin }: { room: ProjectRoom; origin: string }) {
   const [sent, finish] = useState<ExchangeNotice>();
   const path = base + "/" + room.info.id + "/exchanges";
   const members = room.members.filter(
-    (m) => m.status === "active" && m.id !== room.info.membership && (kind === "read" || m.role !== "observer")
+    (m) => m.status === "active" && m.id !== room.info.membership && m.role !== "observer"
   );
   const options = room.items.filter((i) => ["file", "excerpt", "result"].includes(i.kind) && i.state === "published");
   const recipient = members.find((m) => m.id === target);
@@ -141,15 +140,13 @@ function ShareForm({ room, origin }: { room: ProjectRoom; origin: string }) {
               disabled={busy}
               maxLength={500}
               onChange={(e) => edit(e.target.value)}
-              placeholder={kind === "read" ? "阅读这版成果" : "下一步要完成什么"}
+              placeholder="下一步要完成什么"
             />
           </label>
-          {kind !== "read" && (
-            <label className="up-field">
-              待解决的问题
-              <Textarea rows={2} maxLength={2000} value={issues} disabled={busy} onChange={(e) => explain(e.target.value)} />
-            </label>
-          )}
+          <label className="up-field">
+            待解决的问题
+            <Textarea rows={2} maxLength={2000} value={issues} disabled={busy} onChange={(e) => explain(e.target.value)} />
+          </label>
           {!!options.length && (
             <label className="up-field">
               引用项目资料
@@ -166,7 +163,7 @@ function ShareForm({ room, origin }: { room: ProjectRoom; origin: string }) {
           <div className="up-row">
             <Button
               type="button"
-              disabled={!recipient || (kind !== "read" && !goal.trim())}
+              disabled={!recipient || !goal.trim()}
               loading={busy}
               onClick={() => run(async () => show(await api.post<SharePreview>(path + "/preview", token!, body)))}
             >
@@ -176,7 +173,7 @@ function ShareForm({ room, origin }: { room: ProjectRoom; origin: string }) {
         </>
       ) : (
         <Link className="up-link" to={"/projects/" + room.info.id}>
-          邀请同事加入项目{kind !== "read" ? "并选择执行者角色" : ""}
+          邀请同事以执行者身份加入项目
         </Link>
       )}
       {error && <ErrorBanner message={error} />}
@@ -463,7 +460,7 @@ export function Exchanges({ room, reload }: Props) {
           <article key={n.id} className="up-stack up-divider">
             <div className="up-row up-spread">
               <strong>
-                {purpose[n.kind]} · 第 {n.edition} 版 · {stage[n.state]}
+                {purpose[n.kind] ?? "历史分享"} · 第 {n.edition} 版 · {stage[n.state]}
               </strong>
               {included && (
                 <button className="up-link" onClick={() => update(current ? {} : { exchange: n.id })}>

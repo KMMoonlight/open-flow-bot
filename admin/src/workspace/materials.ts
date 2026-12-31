@@ -1,7 +1,7 @@
 import { uploadFile } from "@/api";
 import type { DraftFile, DraftStore } from "./drafts";
 
-export type FileSource = "本机" | "拖入" | "粘贴" | "拍照" | "我的文件" | "系统分享" | "云端文档";
+export type FileSource = "本机" | "拖入" | "粘贴" | "拍照" | "我的文件" | "云端文档";
 export type AddFiles = (files: readonly (File | DraftFile)[], source: FileSource, replace?: string) => void;
 const inFlight = new Set<string>();
 export const localFile = (id: string) => id.startsWith("local:");
@@ -51,7 +51,7 @@ export async function prepareFiles(
         const info = await uploadFile<DraftFile>("/v1/files", token, file);
         saved = { id: info.id, name: info.name, source };
       } catch {
-        saved = { ...slot, attention: "待上传" };
+        saved = { ...slot, attention: "上传失败" };
       } finally {
         inFlight.delete(slot.id);
       }

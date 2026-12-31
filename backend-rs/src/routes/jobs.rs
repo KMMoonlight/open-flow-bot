@@ -30,7 +30,7 @@ pub struct JobCreate {
     pub conversation_id: Option<String>,
     #[serde(default)]
     pub skills: Vec<String>,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub enabled: bool,
     #[serde(default)]
     pub max_retries: i64,
@@ -38,6 +38,8 @@ pub struct JobCreate {
     pub retry_backoff_seconds: i64,
     #[serde(default)]
     pub catch_up_max: i64,
+    #[serde(default)]
+    pub idle_only: bool,
 }
 
 fn default_backoff() -> i64 {
@@ -46,10 +48,6 @@ fn default_backoff() -> i64 {
 
 fn default_timezone() -> String {
     "UTC".into()
-}
-
-fn default_true() -> bool {
-    true
 }
 
 #[derive(Deserialize)]
@@ -65,6 +63,7 @@ pub struct JobUpdate {
     pub max_retries: Option<i64>,
     pub retry_backoff_seconds: Option<i64>,
     pub catch_up_max: Option<i64>,
+    pub idle_only: Option<bool>,
 }
 
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
@@ -87,6 +86,14 @@ pub struct JobTriggered {
     pub run: Option<Value>,
 }
 
+fn response(state: &AppState, row: &jobs::JobRow) -> jobs::JobResponse {
+    let mut job = jobs::JobResponse::from(row);
+    if row.last_status.as_deref() == Some("running") {
+        job.active_run_id = state.scheduler.active_run_id(&row.id);
+    }
+    job
+}
+
 pub async fn list(
     State(state): State<AppState>,
     device: Device,
@@ -95,7 +102,9 @@ pub async fn list(
         .await
         .map_err(map_error)?;
     Ok(Json(
-        rows.iter().map(jobs::JobResponse::from).collect::<Vec<_>>(),
+        rows.iter()
+            .map(|row| response(&state, row))
+            .collect::<Vec<_>>(),
     ))
 }
 
@@ -145,6 +154,7 @@ pub async fn create(
             max_retries: body.max_retries,
             retry_backoff_seconds: body.retry_backoff_seconds,
             catch_up_max: body.catch_up_max,
+            idle_only: body.idle_only,
         },
     )
     .await
@@ -173,7 +183,7 @@ pub async fn get(
         .map_err(map_error)?
         .filter(|row| row.user_id == device.user_id)
         .ok_or_else(|| ApiError::NotFound("job not found".into()))?;
-    Ok(Json(jobs::JobResponse::from(&row)))
+    Ok(Json(response(&state, &row)))
 }
 
 pub async fn update(
@@ -216,6 +226,7 @@ pub async fn update(
             max_retries: body.max_retries,
             retry_backoff_seconds: body.retry_backoff_seconds,
             catch_up_max: body.catch_up_max,
+            idle_only: body.idle_only,
         },
     )
     .await
@@ -232,7 +243,7 @@ pub async fn update(
         json!({"name": row.name, "enabled": row.enabled != 0}),
     )
     .await;
-    Ok(Json(jobs::JobResponse::from(&row)))
+    Ok(Json(response(&state, &row)))
 }
 
 pub async fn delete(
@@ -269,6 +280,38 @@ pub async fn cancel(
     Path(job_id): Path<String>,
     device: Device,
 ) -> ApiResult<Json<jobs::JobResponse>> {
+    let row = jobs::get_job(&state.db, &job_id)
+        .await
+        .map_err(map_error)?
+        .filter(|row| row.user_id == device.user_id)
+        .ok_or_else(|| ApiError::NotFound("job not found".into()))?;
+    let row = jobs::update_checked_job(
+        &state.db,
+        row,
+        JobChanges {
+            enabled: Some(false),
+            ..Default::default()
+        },
+    )
+    .await
+    .map_err(map_error)?
+    .ok_or_else(|| ApiError::Conflict("任务已更新，请重试".into()))?;
+    let _ = audit::record(
+        &state.db,
+        Some(&device.id),
+        "job.paused",
+        Some(&job_id),
+        json!({}),
+    )
+    .await;
+    Ok(Json(response(&state, &row)))
+}
+
+pub async fn stop_run(
+    State(state): State<AppState>,
+    Path((job_id, run_id)): Path<(String, String)>,
+    device: Device,
+) -> ApiResult<axum::http::StatusCode> {
     if jobs::get_job(&state.db, &job_id)
         .await
         .map_err(map_error)?
@@ -276,21 +319,23 @@ pub async fn cancel(
     {
         return Err(ApiError::NotFound("job not found".into()));
     }
-    let job = state
+    if !state
         .scheduler
-        .cancel_job(&job_id)
+        .stop_run(&job_id, &run_id)
         .await
         .map_err(ApiError::internal)?
-        .ok_or_else(|| ApiError::NotFound("job not found".into()))?;
+    {
+        return Err(ApiError::Conflict("本次执行已结束".into()));
+    }
     let _ = audit::record(
         &state.db,
         Some(&device.id),
-        "job.cancelled",
+        "job.run.stopped",
         Some(&job_id),
-        json!({}),
+        json!({"run_id":run_id}),
     )
     .await;
-    Ok(Json(job))
+    Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
 pub async fn runs(

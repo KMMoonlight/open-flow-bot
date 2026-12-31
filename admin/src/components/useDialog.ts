@@ -26,7 +26,7 @@ export function useDialog(
       ) ?? []).filter((element) => element.getClientRects().length > 0);
     const frame = requestAnimationFrame(() => {
       if (!topmost() || container.current?.contains(document.activeElement)) return;
-      const target = container.current?.querySelector<HTMLElement>("[autofocus]") ?? focusable()[0];
+      const target = container.current?.querySelector<HTMLElement>("[data-autofocus], [autofocus]") ?? focusable()[0];
       target?.focus();
     });
     const onKey = (event: KeyboardEvent) => {

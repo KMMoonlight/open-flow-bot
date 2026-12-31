@@ -22,6 +22,16 @@ chromium.launch=async options=>{
       const page=await newPage();
       await page.route('**/*',async route=>{
         const url=new URL(route.request().url());
+        if (url.pathname==='/effects') return route.fulfill({
+          contentType:'text/html; charset=utf-8',
+          body:'<form action="/effects"><input name="q" type="search"><button>搜索</button></form>'+
+            '<a href="/effects#guide" id="guide">指南</a><a href="/report.txt" id="report">下载</a>'+
+            '<a href="https://example.org/report.txt" id="external" download>其他站点</a>',
+        });
+        if (url.pathname==='/report.txt') return route.fulfill({
+          headers:{'content-type':'application/octet-stream','content-disposition':'attachment; filename="report.txt"'},
+          body:'local report',
+        });
         const signed=(await context.cookies(url.origin)).some(c=>c.name==='session');
         const isDone=url.pathname==='/done';
         return route.fulfill({

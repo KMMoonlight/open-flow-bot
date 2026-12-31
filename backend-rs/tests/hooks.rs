@@ -328,6 +328,70 @@ async fn pre_llm_hook_injects_context_into_the_user_message() {
 }
 
 #[tokio::test]
+async fn webhook_failure_omits_url_credentials_in_delivery_history() {
+    let setup = setup().await;
+    let marker = "sample-connection-key";
+    setup
+        .state
+        .secrets
+        .put(&setup.user_id, "sample", marker)
+        .await
+        .unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        while let Ok((client, _)) = listener.accept().await {
+            drop(client);
+        }
+    });
+    let created = create_hook(
+        &setup,
+        json!({
+            "name":"receipt", "kind":"webhook","events":["post_tool_call"],
+            "url":format!("http://{addr}/hook/{marker}?key={marker}")
+        }),
+    )
+    .await;
+    let id = created["id"].as_str().unwrap();
+    let hook =
+        personal_agent_backend::db::hooks::find_for_user(&setup.state.db, id, &setup.user_id)
+            .await
+            .unwrap()
+            .unwrap();
+    personal_agent_backend::services::hooks::deliver_webhook(
+        &setup.state.db,
+        &setup.state.config,
+        &hook,
+        "post_tool_call",
+        None,
+        &json!({"output":marker}),
+    )
+    .await;
+    server.abort();
+    let (status, deliveries) = call(
+        &setup.state,
+        &setup.token,
+        "GET",
+        &format!("/v1/lifecycle-hooks/{id}/deliveries"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(deliveries[0]["status"], "failed");
+    assert!(!deliveries.to_string().contains(marker));
+    let payload: String = sqlx::query_scalar(
+        "SELECT request_json FROM hook_deliveries WHERE hook_id=? AND user_id=?",
+    )
+    .bind(id)
+    .bind(&setup.user_id)
+    .fetch_one(&setup.state.db)
+    .await
+    .unwrap();
+    let body: Value = serde_json::from_str(&payload).unwrap();
+    assert_eq!(body["data"]["output"], "[REDACTED]");
+}
+
+#[tokio::test]
 async fn webhook_hook_is_signed_and_delivered() {
     let setup = setup().await;
     let (addr, mut rx) = capture_server().await;
@@ -387,8 +451,17 @@ async fn webhook_hook_is_signed_and_delivered() {
 }
 
 #[tokio::test]
-async fn pre_tool_approve_hook_escalates_to_human_approval() {
+async fn pre_tool_approve_hook_only_applies_to_high_risk() {
     let setup = setup().await;
+    let (status, _) = call(
+        &setup.state,
+        &setup.token,
+        "PUT",
+        "/v1/settings",
+        Some(json!({"values":{"approval_enabled":true}})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
     create_hook(
         &setup,
         json!({
@@ -414,7 +487,14 @@ async fn pre_tool_approve_hook_escalates_to_human_approval() {
         &setup.token,
         "POST",
         &format!("/v1/conversations/{conversation_id}/turns"),
-        Some(json!({"text": "/shell echo hi", "client_msg_id": "approve-hook"})),
+        Some(json!({"text": "/shell echo hi", "client_msg_id": "approve-hook-low"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{turn}");
+    assert_eq!(turn["status"], "completed", "{turn}");
+    let (status, turn) = call(
+        &setup.state, &setup.token, "POST", &format!("/v1/conversations/{conversation_id}/turns"),
+        Some(json!({"text": "/shell echo hi > greeting.txt && cat greeting.txt", "client_msg_id": "approve-hook"})),
     )
     .await;
     assert_eq!(status, StatusCode::ACCEPTED, "{turn}");
@@ -814,6 +894,13 @@ async fn hook_api_validates_events_commands_and_urls() {
 }
 
 async fn start_file_write(setup: &Setup, mode: &str) -> Value {
+    if mode == "strict" {
+        let root = setup._workspace.path().join(&setup.user_id);
+        std::fs::create_dir_all(&root).unwrap();
+        for path in ["note.txt", "fix.txt"] {
+            std::fs::write(root.join(path), "original").unwrap();
+        }
+    }
     let (state, token) = (&setup.state, &setup.token);
     let (status, settings) = call(
         state,

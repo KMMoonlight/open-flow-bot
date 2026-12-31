@@ -2,7 +2,7 @@ use sqlx::SqlitePool;
 
 use crate::services::model_profiles::{Normalized, Profile};
 
-const SELECT: &str = "SELECT provider, model, reasoning_effort, context_window, max_output_tokens, supports_images, created_at, updated_at FROM model_profiles";
+const SELECT: &str = "SELECT provider, model, reasoning_effort, context_window, max_output_tokens, CASE WHEN images_auto = 0 THEN supports_images END AS supports_images, supports_reasoning, efforts, supports_tools, created_at, updated_at FROM model_profiles";
 
 pub async fn list<'e>(
     pool: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
@@ -30,14 +30,18 @@ pub(crate) async fn upsert(
     now: &str,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO model_profiles(provider, model, reasoning_effort, context_window, max_output_tokens, supports_images, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(provider, model) DO UPDATE SET reasoning_effort = excluded.reasoning_effort, context_window = excluded.context_window, max_output_tokens = excluded.max_output_tokens, supports_images = excluded.supports_images, updated_at = excluded.updated_at",
+        "INSERT INTO model_profiles(provider, model, reasoning_effort, context_window, max_output_tokens, supports_images, images_auto, supports_reasoning, efforts, supports_tools, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(provider, model) DO UPDATE SET reasoning_effort = excluded.reasoning_effort, context_window = excluded.context_window, max_output_tokens = excluded.max_output_tokens, supports_images = excluded.supports_images, images_auto = excluded.images_auto, supports_reasoning = excluded.supports_reasoning, efforts = excluded.efforts, supports_tools = excluded.supports_tools, updated_at = excluded.updated_at",
     )
     .bind(&input.provider)
     .bind(&input.model)
     .bind(&input.reasoning_effort)
     .bind(input.context_window)
     .bind(input.max_output_tokens)
-    .bind(if input.supports_images { 1 } else { 0 })
+    .bind(input.supports_images.unwrap_or(true))
+    .bind(input.supports_images.is_none())
+    .bind(input.supports_reasoning)
+    .bind(input.efforts.as_ref().map(sqlx::types::Json))
+    .bind(input.supports_tools)
     .bind(now)
     .bind(now)
     .execute(pool)

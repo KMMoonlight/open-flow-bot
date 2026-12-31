@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { HubTabs } from "@/workspace/HubTabs";
 import {
   Copy,
   KeyRound,
+  Pencil,
   Plus,
   RefreshCw,
   ScrollText,
@@ -10,6 +10,8 @@ import {
   Webhook as WebhookIcon,
 } from "lucide-react";
 import { useAuth } from "@/auth";
+import { usePhoneLayout } from "@/usePhoneLayout";
+import "./webhooks.css";
 import { api, errorMessage, formatDate } from "@/api";
 import { useAsync, useDocumentTitle } from "@/hooks";
 import {
@@ -24,13 +26,16 @@ import {
   LoadingRows,
   Modal,
   PageHeader,
+  Select,
   Textarea,
   Toggle,
   useToast,
 } from "@/components/ui";
-import type { Webhook, WebhookDelivery } from "@/types";
+import type { Job, Webhook, WebhookDelivery } from "@/types";
 
 interface Draft {
+  event_name?: string;
+  conversation_id?: string;
   name: string;
   prompt_template: string;
   job_id: string;
@@ -43,16 +48,17 @@ function emptyDraft(): Draft {
     name: "",
     prompt_template: "",
     job_id: "",
-    enabled: true,
+    enabled: false,
     signature_required: true,
   };
 }
 
 export function WebhooksPage() {
+  const compact = usePhoneLayout();
   const { token: authToken } = useAuth();
   const token = authToken!;
   const toast = useToast();
-  useDocumentTitle("Webhook 触发");
+  useDocumentTitle("事件触发");
 
   const webhooks = useAsync(
     () => api.get<Webhook[]>("/v1/webhooks", token),
@@ -62,11 +68,20 @@ export function WebhooksPage() {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [enableTarget, setEnableTarget] = useState<Webhook | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Webhook | null>(null);
   const [deliveries, setDeliveries] = useState<{
     webhook: Webhook;
     rows: WebhookDelivery[];
   } | null>(null);
+
+  const event = !!draft?.event_name?.trim();
+  const conversations = useAsync(
+    signal => event && !editingId
+      ? api.get<{ id: string; title: string }[]>("/v1/conversations", token, { limit: 100 }, signal)
+      : Promise.resolve([]),
+    [event, editingId, token],
+  );
 
   function startCreate() {
     setEditingId(null);
@@ -76,6 +91,7 @@ export function WebhooksPage() {
   function startEdit(webhook: Webhook) {
     setEditingId(webhook.id);
     setDraft({
+      event_name: webhook.event_name ?? undefined,
       name: webhook.name,
       prompt_template: webhook.prompt_template,
       job_id: webhook.job_id ?? "",
@@ -101,13 +117,15 @@ export function WebhooksPage() {
           name: draft.name.trim(),
           prompt_template: draft.prompt_template,
           job_id: draft.job_id.trim() || undefined,
+          event_name: draft.event_name?.trim() || undefined,
+          conversation_id: event ? draft.conversation_id : undefined,
           enabled: draft.enabled,
           signature_required: draft.signature_required,
         });
       }
       setDraft(null);
       webhooks.reload();
-      toast.push(editingId ? "Webhook 已更新" : "Webhook 已创建");
+      toast.push(editingId ? "事件任务已更新" : "事件任务已创建");
     } catch (error) {
       toast.push(errorMessage(error), "error");
     } finally {
@@ -116,13 +134,18 @@ export function WebhooksPage() {
   }
 
   async function toggle(webhook: Webhook) {
+    if (busy) return;
+    setBusy(true);
     try {
       await api.patch(`/v1/webhooks/${webhook.id}`, token, {
         enabled: !webhook.enabled,
       });
+      setEnableTarget(null);
       webhooks.reload();
     } catch (error) {
       toast.push(errorMessage(error), "error");
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -175,29 +198,102 @@ export function WebhooksPage() {
     }
   }
 
+  const jobs = useAsync(signal => api.get<Job[]>("/v1/jobs",token,undefined,signal),[token]);
+  const label = (id:string) => jobs.data?.find(job=>job.id===id)?.name ?? id;
   const rows = webhooks.data ?? [];
+
+  function renderWebhook(webhook: Webhook) {
+    const target = webhook.job_id ? `触发任务 ${label(webhook.job_id)}` : "触发一轮对话";
+    const created = formatDate(webhook.created_at);
+    const address = (
+      <button
+        type="button"
+        onClick={() => copyPath(webhook)}
+        className="webhook-copy btn btn-ghost h-7 gap-1 px-2 font-mono text-[12px]"
+        title="复制触发地址"
+        aria-label={`复制触发地址 · ${webhook.name}`}
+      >
+        <Copy size={16} strokeWidth={1.5} />
+        <span><span className="webhook-prefix">/v1/hooks/</span>{webhook.secret.slice(0, 8)}…</span>
+      </button>
+    );
+    const control = (
+      <Toggle
+        ariaLabel={(webhook.enabled ? "暂停 " : "启用 ") + webhook.name}
+        checked={webhook.enabled}
+        onChange={() => webhook.enabled ? void toggle(webhook) : setEnableTarget(webhook)}
+      />
+    );
+    const signature = webhook.signature_required
+      ? <Badge tone="purple">需签名</Badge>
+      : <Badge tone="neutral">免签名</Badge>;
+    const actions = (
+      <div className="webhook-actions flex items-center gap-1">
+        <Button type="button" variant="ghost" icon={compact ? Pencil : undefined} onClick={() => startEdit(webhook)}>编辑</Button>
+        <Button type="button" variant="ghost" icon={ScrollText} onClick={() => openDeliveries(webhook)}>记录</Button>
+        <Button type="button" variant="ghost" icon={KeyRound} onClick={() => rotate(webhook)} title="换一个新的密钥地址">轮换</Button>
+        <Button type="button" variant="ghost" icon={Trash2} className="text-danger" onClick={() => setDeleteTarget(webhook)}>删除</Button>
+      </div>
+    );
+
+    if (compact) {
+      return (
+        <li key={webhook.id} className="webhook-item" aria-label={webhook.name}>
+          <div className="webhook-title">
+            <h2 className="text-section font-semibold text-ink">{webhook.name}</h2>
+            {control}
+          </div>
+          <div className="webhook-meta">
+            <span>{target}</span>
+            <time dateTime={webhook.created_at}><span className="sr-only">创建于</span>{created}</time>
+          </div>
+          <div className="webhook-address">{address}{signature}</div>
+          {actions}
+        </li>
+      );
+    }
+
+    return (
+      <tr key={webhook.id}>
+        <td>
+          <div className="font-semibold text-ink">{webhook.name}</div>
+          <div className="text-[12px] text-ink-faint">{target}</div>
+        </td>
+        <td>{address}</td>
+        <td><div className="flex items-center gap-2">{control}{signature}</div></td>
+        <td className="hidden whitespace-nowrap text-[12px] text-ink-faint lg:table-cell">{created}</td>
+        <td>{actions}</td>
+      </tr>
+    );
+  }
+
+  const toolbar = (
+    <>
+      <Button
+        variant={compact ? "ghost" : "utility"}
+        icon={RefreshCw}
+        onClick={webhooks.reload}
+        loading={webhooks.loading}
+        aria-label="刷新"
+      >
+        {!compact && "刷新"}
+      </Button>
+      <Button variant="primary" icon={Plus} onClick={startCreate} aria-label="新建事件任务">
+        {compact ? "新建" : "新建事件任务"}
+      </Button>
+    </>
+  );
 
   return (
     <div className="animate-fade-up">
-      <HubTabs group="automation" />
-      <PageHeader
-        title="Webhook 触发"
-        actions={
-          <>
-            <Button
-              variant="utility"
-              icon={RefreshCw}
-              onClick={webhooks.reload}
-              loading={webhooks.loading}
-            >
-              刷新
-            </Button>
-            <Button variant="primary" icon={Plus} onClick={startCreate}>
-              新建 Webhook
-            </Button>
-          </>
-        }
-      />
+      {compact ? (
+        <div className="webhook-toolbar">
+          <h1 className="text-section font-semibold text-ink">事件触发</h1>
+          {toolbar}
+        </div>
+      ) : (
+        <PageHeader title="事件触发" actions={toolbar} />
+      )}
 
       {webhooks.error ? (
         <ErrorBanner message={webhooks.error} onRetry={webhooks.reload} />
@@ -208,98 +304,26 @@ export function WebhooksPage() {
           ) : !rows.length ? (
             <EmptyState
               icon={WebhookIcon}
-              title="添加第一个 Webhook"
-              description="给对方一个带密钥的地址，任何外网系统都能通过它唤醒助手或触发定时任务。"
+              title="添加第一个事件任务"
+              description="收到匹配的请求时，让助手按指令处理，或运行已有的定时任务。"
             />
+          ) : compact ? (
+            <ul className="divide-y divide-hairline" aria-label="事件任务">
+              {rows.map(renderWebhook)}
+            </ul>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="table-shell mobile-cards">
+            <div className="webhook-table overflow-x-auto">
+              <table className="table-shell">
                 <thead>
                   <tr>
                     <th>名称</th>
                     <th>触发地址</th>
                     <th>状态</th>
                     <th className="hidden lg:table-cell">创建时间</th>
-                    <th className="w-[280px]">操作</th>
+                    <th className="w-px">操作</th>
                   </tr>
                 </thead>
-                <tbody>
-                  {rows.map((webhook) => (
-                    <tr key={webhook.id}>
-                      <td data-label="名称">
-                        <div className="font-semibold text-ink">{webhook.name}</div>
-                        <div className="text-[12px] text-ink-faint">
-                          {webhook.job_id
-                            ? `触发任务 ${webhook.job_id}`
-                            : "触发一轮对话"}
-                        </div>
-                      </td>
-                      <td data-label="触发地址">
-                        <button
-                          type="button"
-                          onClick={() => copyPath(webhook)}
-                          className="btn btn-ghost h-7 gap-1 px-2 font-mono text-[12px]"
-                          title="复制触发地址"
-                        >
-                          <Copy size={16} strokeWidth={1.5} />
-                          /v1/hooks/{webhook.secret.slice(0, 8)}…
-                        </button>
-                      </td>
-                      <td data-label="状态">
-                        <div className="flex items-center gap-2">
-                          <Toggle
-                            checked={webhook.enabled}
-                            onChange={() => toggle(webhook)}
-                          />
-                          {webhook.signature_required ? (
-                            <Badge tone="purple">需签名</Badge>
-                          ) : (
-                            <Badge tone="neutral">免签名</Badge>
-                          )}
-                        </div>
-                      </td>
-                      <td data-label="创建时间" className="hidden whitespace-nowrap text-[12px] text-ink-faint lg:table-cell">
-                        {formatDate(webhook.created_at)}
-                      </td>
-                      <td data-label="操作">
-                        <div className="flex flex-wrap items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => startEdit(webhook)}
-                            className="btn btn-ghost h-8 px-2 text-[13px]"
-                          >
-                            编辑
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => openDeliveries(webhook)}
-                            className="btn btn-ghost h-8 gap-2 px-2 text-[13px]"
-                          >
-                            <ScrollText size={16} strokeWidth={1.5} />
-                            记录
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => rotate(webhook)}
-                            className="btn btn-ghost h-8 gap-2 px-2 text-[13px]"
-                            title="换一个新的密钥地址"
-                          >
-                            <KeyRound size={16} strokeWidth={1.5} />
-                            轮换
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setDeleteTarget(webhook)}
-                            className="btn btn-ghost h-8 gap-2 px-2 text-[13px] text-danger"
-                          >
-                            <Trash2 size={16} strokeWidth={1.5} />
-                            删除
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
+                <tbody>{rows.map(renderWebhook)}</tbody>
               </table>
             </div>
           )}
@@ -309,7 +333,7 @@ export function WebhooksPage() {
       <Modal
         open={draft !== null}
         onClose={() => setDraft(null)}
-        title={editingId ? "编辑 Webhook" : "新建 Webhook"}
+        title={editingId ? "编辑事件任务" : "新建事件任务"}
         footer={
           <>
             <Button variant="ghost" onClick={() => setDraft(null)}>
@@ -319,15 +343,17 @@ export function WebhooksPage() {
               variant="primary"
               onClick={save}
               loading={busy}
-              disabled={!draft?.name.trim()}
+              disabled={!draft?.name.trim() || (!draft.job_id && !draft.prompt_template.trim()) || (event && !editingId && !draft.conversation_id)}
             >
-              保存
+              {draft?.enabled ? "保存并启用" : editingId ? "保存为已暂停" : "创建为已暂停"}
             </Button>
           </>
         }
       >
         {draft ? (
           <div className="space-y-3">
+            {editingId && webhooks.data?.find(row=>row.id===editingId)?.event_name &&
+              <p>触发事件 · {webhooks.data.find(row=>row.id===editingId)?.event_name}</p>}
             <Field label="名称">
               <Input
                 value={draft.name}
@@ -338,7 +364,7 @@ export function WebhooksPage() {
                 maxLength={100}
               />
             </Field>
-            <Field label="提示词模板（可选）">
+            {!draft.job_id && <Field label="提示词模板">
               <Textarea
                 value={draft.prompt_template}
                 onChange={(event) =>
@@ -347,25 +373,44 @@ export function WebhooksPage() {
                 placeholder="收到请求后要说的话，可用 {{payload.field}} 引用请求体"
                 rows={4}
               />
-            </Field>
-            <Field label="触发定时任务 ID（可选）">
-              <Input
-                value={draft.job_id}
-                onChange={(event) =>
-                  setDraft({ ...draft, job_id: event.target.value })
-                }
-                placeholder="选择后直接触发该任务"
-              />
-            </Field>
+            </Field>}
+            {!event && <Field label="执行方式">
+              <Select value={draft.job_id} onChange={event => setDraft({ ...draft, job_id:event.target.value })}>
+                <option value="">使用提示词模板</option>
+                {draft.job_id && !jobs.data?.some(job=>job.id===draft.job_id) &&
+                  <option value={draft.job_id}>原任务 · {draft.job_id}</option>}
+                {jobs.data?.map(job=><option key={job.id} value={job.id}>
+                  {job.name}{!job.enabled ? "（已暂停）" : ""}
+                </option>)}
+              </Select>
+            </Field>}
+            {!event && jobs.error && <ErrorBanner message={jobs.error} onRetry={jobs.reload} />}
+            {!editingId && !draft.job_id.trim() && draft.signature_required && (
+              <Field label="事件名称（可选）">
+                <Input value={draft.event_name ?? ""} onChange={e => setDraft({ ...draft, event_name: e.target.value })}
+                  placeholder="例如 file.updated" maxLength={100} />
+              </Field>
+            )}
+            {event && !editingId && (
+              <Field label="接收对话" error={conversations.error ?? undefined}>
+                <Select value={draft.conversation_id ?? ""} onChange={e => setDraft({ ...draft, conversation_id: e.target.value })}>
+                  <option value="">{conversations.loading ? "正在读取对话…" : "选择接收事件的对话"}</option>
+                  {conversations.data?.map(c => <option key={c.id} value={c.id}>{c.title || "新对话"}</option>)}
+                </Select>
+              </Field>
+            )}
             <label className="flex items-center gap-2 text-[13px] text-ink-secondary">
               <Toggle
+                ariaLabel="启用触发器"
                 checked={draft.enabled}
                 onChange={(next) => setDraft({ ...draft, enabled: next })}
               />
-              启用
+              启用触发器
             </label>
             <label className="flex items-center gap-2 text-[13px] text-ink-secondary">
               <Toggle
+                ariaLabel="要求 HMAC 签名"
+                disabled={event}
                 checked={draft.signature_required}
                 onChange={(next) =>
                   setDraft({ ...draft, signature_required: next })
@@ -380,7 +425,7 @@ export function WebhooksPage() {
       <Modal
         open={Boolean(deliveries)}
         onClose={() => setDeliveries(null)}
-        title={deliveries ? `触发记录 · ${deliveries.webhook.name}` : "触发记录"}
+        title="触发记录"
         width="max-w-3xl"
         footer={
           <>
@@ -438,19 +483,21 @@ export function WebhooksPage() {
       </Modal>
 
       <ConfirmDialog
+        open={Boolean(enableTarget)}
+        onClose={() => setEnableTarget(null)}
+        onConfirm={() => enableTarget && toggle(enableTarget)}
+        icon={WebhookIcon}
+        title={`启用「${enableTarget?.name}」？`}
+        confirmLabel="启用触发器"
+        loading={busy}
+      />
+      <ConfirmDialog
         open={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}
         onConfirm={() => deleteTarget && remove(deleteTarget)}
-        title="删除 Webhook？"
-        message={
-          <>
-            Webhook{" "}
-            <strong className="font-semibold text-ink">
-              {deleteTarget?.name}
-            </strong>{" "}
-            及原触发地址将一起移除。
-          </>
-        }
+        icon={Trash2}
+        title={`删除「${deleteTarget?.name}」？`}
+        message="原触发地址将失效。"
         confirmLabel="删除"
         danger
         loading={busy}

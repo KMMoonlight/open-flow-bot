@@ -83,7 +83,7 @@ async fn conversation(state: &AppState, token: &str) -> Value {
 
 async fn force_due(state: &AppState, conversation_id: &str) {
     sqlx::query(
-        "UPDATE conversation_heartbeats SET next_run_at = '2000-01-01T00:00:00.000Z' WHERE conversation_id = ?",
+        "UPDATE jobs SET next_run_at = '2000-01-01T00:00:00.000Z' WHERE conversation_id = ?",
     )
     .bind(conversation_id)
     .execute(&state.db)
@@ -422,4 +422,55 @@ async fn heartbeat_turns_are_unattended_and_cannot_prompt_for_approval() {
         .await
         .unwrap();
     assert_eq!(approvals, 0);
+}
+
+#[tokio::test]
+async fn idle_jobs_use_the_existing_scheduler_and_job_history() {
+    let (_dir, state, token) = setup().await;
+    let chat = conversation(&state, &token).await;
+    let id = chat["id"].as_str().unwrap();
+    let mut body = json!({"prompt":"/echo idle","name":"空闲检查","schedule":"every 2m","idle_only":true,"enabled":true,"catch_up_max":4});
+    assert_eq!(
+        call(&state, &token, "POST", "/v1/jobs", Some(body.clone()))
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+    body["conversation_id"] = id.into();
+    let (status, job) = call(&state, &token, "POST", "/v1/jobs", Some(body)).await;
+    assert_eq!(status, StatusCode::CREATED, "{job:?}");
+    assert_eq!(job["idle_only"], true);
+    assert_eq!(job["catch_up_max"], 0);
+    let uri = format!("/v1/jobs/{}", job["id"].as_str().unwrap());
+    let (status, _) = call(
+        &state,
+        &token,
+        "PATCH",
+        &uri,
+        Some(json!({"command":"echo xx"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    force_due(&state, id).await;
+    let (one, two) = tokio::join!(state.scheduler.tick(), state.scheduler.tick());
+    assert_eq!(one.unwrap().len() + two.unwrap().len(), 1);
+    assert_eq!(turn_count(&state, id, "job").await, 1);
+    let (status, runs) = call(&state, &token, "GET", &format!("{uri}/runs"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(runs.as_array().unwrap().len(), 1);
+    assert_eq!(runs[0]["status"], "completed");
+    assert!(state.scheduler.tick().await.unwrap().is_empty());
+    let (status, _) = call(
+        &state,
+        &token,
+        "DELETE",
+        &format!("/v1/conversations/{id}"),
+        None,
+    )
+    .await;
+    assert!(status.is_success());
+    assert_eq!(
+        call(&state, &token, "GET", &uri, None).await.0,
+        StatusCode::NOT_FOUND
+    );
 }

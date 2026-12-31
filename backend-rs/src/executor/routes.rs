@@ -24,6 +24,7 @@ pub fn app(state: ExecutorState) -> Router {
         .route("/execute-code", post(execute_code))
         .route("/read", post(read_file))
         .route("/resolve", post(resolve_handler))
+        .route("/file-state", post(file_state))
         .route("/read_image", post(read_image))
         .route("/write", post(write_file))
         .route(
@@ -300,6 +301,59 @@ struct ResolveRequest {
     allow_files: bool,
 }
 
+fn file_snapshot(path: &std::path::Path) -> ApiResult<Value> {
+    use sha2::{Digest, Sha256};
+    let metadata = match std::fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(json!({"version":"missing","sensitive":false}));
+        }
+        Err(e) => return Err(ApiError::BadRequest(e.to_string())),
+    };
+    if !(metadata.is_file() || metadata.is_dir()) {
+        return Err(ApiError::BadRequest("请重新核对目标路径。".into()));
+    }
+    let digest = if metadata.is_file() && metadata.len() <= 500_000 {
+        let data = std::fs::read(path).map_err(|e| ApiError::BadRequest(e.to_string()))?;
+        Some(format!("{:x}", Sha256::digest(data)))
+    } else {
+        None
+    };
+    let version = crate::auth::hash_token(&format!(
+        "{:?} {} {:?} {:?}",
+        path,
+        metadata.len(),
+        metadata.modified().ok(),
+        digest
+    ));
+    Ok(
+        json!({"version":version,"length":metadata.len(),"digest":digest,
+        "sensitive":crate::agent::policy::sensitive_path(&path.to_string_lossy())}),
+    )
+}
+
+async fn file_state(
+    State(state): State<ExecutorState>,
+    headers: HeaderMap,
+    Json(body): Json<ResolveRequest>,
+) -> ApiResult<Json<Value>> {
+    check_token(&headers, &state)?;
+    match resolve_path(&state.config, &body.scope, &body.path, true, true) {
+        Ok(path) => file_snapshot(&path).map(Json),
+        Err(GuardError::Missing) => Ok(Json(json!({"version":"missing","sensitive":false}))),
+        Err(err) => Err(map_guard(err)),
+    }
+}
+
+fn verify_file(path: &std::path::Path, expected: Option<&str>) -> ApiResult<()> {
+    if let Some(version) = expected
+        && file_snapshot(path)?["version"] != version
+    {
+        return Err(ApiError::BadRequest("文件已变化，请重新核对。".into()));
+    }
+    Ok(())
+}
+
 async fn resolve_handler(
     State(state): State<ExecutorState>,
     headers: HeaderMap,
@@ -405,6 +459,7 @@ struct WriteRequest {
     scope: String,
     path: String,
     content: String,
+    expected: Option<String>,
 }
 
 async fn write_file(
@@ -429,9 +484,16 @@ async fn write_file(
     snapshots::auto_snapshot(&state.config, &body.scope, "before write_file")
         .await
         .map_err(ApiError::internal)?;
-    tokio::fs::write(&path, body.content.as_bytes())
-        .await
-        .map_err(|error| ApiError::BadRequest(error.to_string()))?;
+    verify_file(&path, body.expected.as_deref())?;
+    if body.expected.as_deref() == Some("missing") {
+        use std::io::Write;
+        std::fs::File::create_new(&path)
+            .and_then(|mut f| f.write_all(body.content.as_bytes()))
+            .map_err(|error| ApiError::BadRequest(error.to_string()))?;
+    } else {
+        std::fs::write(&path, body.content.as_bytes())
+            .map_err(|e| ApiError::BadRequest(e.to_string()))?;
+    }
     Ok(Json(json!({"path": path, "bytes": body.content.len()})))
 }
 
@@ -585,6 +647,40 @@ struct MoveRequest {
     scope: String,
     from: String,
     to: String,
+    source: Option<String>,
+    expected: Option<String>,
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn rename_new(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let from = std::ffi::CString::new(from.as_os_str().as_bytes())?;
+    let to = std::ffi::CString::new(to.as_os_str().as_bytes())?;
+    #[cfg(target_os = "macos")]
+    let result = unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) };
+    #[cfg(target_os = "linux")]
+    let result = unsafe {
+        libc::syscall(
+            libc::SYS_renameat2,
+            libc::AT_FDCWD,
+            from.as_ptr(),
+            libc::AT_FDCWD,
+            to.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    };
+    if result == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn rename_new(_from: &std::path::Path, _to: &std::path::Path) -> std::io::Result<()> {
+    Err(std::io::Error::other(
+        "请在当前平台手动移动文件，保留原有内容。",
+    ))
 }
 
 async fn move_path(
@@ -623,9 +719,14 @@ async fn move_path(
             .await
             .map_err(|error| ApiError::BadRequest(error.to_string()))?;
     }
-    tokio::fs::rename(&from, &to)
-        .await
-        .map_err(|error| ApiError::BadRequest(error.to_string()))?;
+    verify_file(&from, body.source.as_deref())?;
+    verify_file(&to, body.expected.as_deref())?;
+    let moved = if body.expected.as_deref() == Some("missing") {
+        rename_new(&from, &to)
+    } else {
+        std::fs::rename(&from, &to)
+    };
+    moved.map_err(|e| ApiError::BadRequest(e.to_string()))?;
     Ok(Json(json!({"from": from, "to": to, "moved": true})))
 }
 

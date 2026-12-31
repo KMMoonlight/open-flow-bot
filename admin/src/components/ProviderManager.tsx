@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { useAuth } from "@/auth";
-import { api, errorMessage } from "@/api";
+import { api, ApiError, errorMessage } from "@/api";
 import { useAsync } from "@/hooks";
+import { modelTitle } from "@/reasoning";
 import {
   Badge,
   Button,
@@ -20,6 +21,7 @@ import {
 } from "@/components/ui";
 import type {
   ConfigGroup,
+  ModelsResponse,
   ProviderConnection,
   ProviderKind,
   ProvidersResponse,
@@ -130,6 +132,12 @@ export function ProviderManager({
   const [editing, setEditing] = useState<ProviderConnection | null>(null);
   const [deleting, setDeleting] = useState<ProviderConnection | null>(null);
   const [form, setForm] = useState<FormState>(() => emptyForm(undefined));
+  const [manual, setManual] = useState(false);
+  const inventory = useAsync(
+    signal => providers.data?.connections.some(connection => connection.enabled)
+      ? api.get<ModelsResponse>("/v1/models", token, undefined, signal) : Promise.resolve(null),
+    [token, providers.data],
+  );
   const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [rowBusy, setRowBusy] = useState<string | null>(null);
@@ -141,7 +149,20 @@ export function ProviderManager({
     : groups.filter((group) => staticStatus(group));
   const currentKind = kinds.find((kind) => kind.value === form.kind);
 
+  const sameService = editing && editing.kind === form.kind && editing.base_url === form.base_url.trim() && !form.api_key.trim();
+  const options = (inventory.data?.data ?? [])
+    .filter(item => item.owned_by === editing?.name && item.discovered)
+    .map(item => ({ id: item.id.slice(item.owned_by.length + 1), name: item.name }));
+  const useExisting = sameService && editing.enabled;
+  const chooseModel = useExisting && options.length > 0;
+  const enterModel = manual || currentKind?.needs_api_version || (useExisting && !inventory.loading && !chooseModel);
+
   function set<K extends keyof FormState>(key: K, value: FormState[K]) {
+    if (key === "model") setFormError(null);
+    if (key === "base_url" || key === "api_key") {
+      setManual(false);
+      setFormError(null);
+    }
     setForm((current) => ({ ...current, [key]: value }));
   }
 
@@ -149,10 +170,12 @@ export function ProviderManager({
     setEditing(null);
     setForm(emptyForm(kinds[0]));
     setFormError(null);
+    setManual(false);
     setCreating(true);
   }
 
   function openEdit(connection: ProviderConnection) {
+    if (connection.enabled && !inventory.loading) inventory.reload();
     setCreating(false);
     setForm({
       name: connection.name,
@@ -164,6 +187,7 @@ export function ProviderManager({
       enabled: connection.enabled,
     });
     setFormError(null);
+    setManual(false);
     setEditing(connection);
   }
 
@@ -176,6 +200,8 @@ export function ProviderManager({
   function chooseKind(value: string) {
     const next = kinds.find((kind) => kind.value === value);
     if (!next) return;
+    setManual(false);
+    setFormError(null);
     setForm((current) => {
       const previous = kinds.find((kind) => kind.value === current.kind);
       const keepBase =
@@ -201,14 +227,14 @@ export function ProviderManager({
     });
   }
 
-  async function submit() {
+  async function submit(retry = false) {
     setBusy(true);
     setFormError(null);
     try {
       const body: Record<string, unknown> = {
         kind: form.kind,
         base_url: form.base_url,
-        model: form.model,
+        model: !retry && (enterModel || chooseModel || sameService) ? form.model.trim() : "",
         api_key: form.api_key,
         api_version: form.api_version,
         enabled: form.enabled,
@@ -223,6 +249,10 @@ export function ProviderManager({
       closeForm();
       providers.reload();
     } catch (caught) {
+      if (caught instanceof ApiError && caught.status === 409) {
+        setManual(true);
+        if (!sameService && !manual) set("model", "");
+      }
       setFormError(errorMessage(caught));
     } finally {
       setBusy(false);
@@ -316,7 +346,9 @@ export function ProviderManager({
                         connection.kind}
                     </td>
                     <td>
-                      <span className="code">{connection.model}</span>
+                      <span className="code">
+                        {modelTitle(connection.model, inventory.data?.data.find(item => item.id === connection.name + "/" + connection.model)?.name)}
+                      </span>
                     </td>
                     <td>
                       {!connection.enabled ? (
@@ -409,55 +441,46 @@ export function ProviderManager({
 
       <Modal
         open={creating || Boolean(editing)}
-        onClose={closeForm}
+        onClose={() => { if (!busy) closeForm(); }}
         title={creating ? "添加 Provider" : "编辑 Provider"}
         footer={
           <>
             <Button variant="ghost" onClick={closeForm} disabled={busy}>
               取消
             </Button>
-            <Button variant="primary" onClick={submit} loading={busy}>
+            <Button variant="primary" onClick={() => submit()} loading={busy} disabled={Boolean(useExisting && inventory.loading)}>
               {creating ? "添加" : "保存"}
             </Button>
           </>
         }
       >
-        <div className="space-y-3">
-          {formError ? <ErrorBanner message={formError} /> : null}
+        <fieldset className="min-w-0 space-y-3" disabled={busy}>
+          {formError && !manual ? <ErrorBanner message={formError} /> : null}
           <Field label="名称">
             <Input
               value={form.name}
               onChange={(event) => set("name", event.target.value)}
               placeholder="my-provider"
               disabled={Boolean(editing)}
-              autoFocus={creating}
+              data-autofocus={creating || undefined}
             />
           </Field>
-          <div className="grid gap-2 sm:grid-cols-2">
-            <Field label="类型">
-              <Select
-                value={form.kind}
-                onChange={(event) => chooseKind(event.target.value)}
-              >
-                {groupedKinds(kinds).map((group) => (
-                  <optgroup key={group.key} label={group.label}>
-                    {group.items.map((kind) => (
-                      <option key={kind.value} value={kind.value}>
-                        {kind.label}
-                      </option>
-                    ))}
-                  </optgroup>
-                ))}
-              </Select>
-            </Field>
-            <Field label="默认模型">
-              <Input
-                value={form.model}
-                onChange={(event) => set("model", event.target.value)}
-                placeholder="gpt-4o-mini"
-              />
-            </Field>
-          </div>
+          <Field label="类型">
+            <Select
+              value={form.kind}
+              onChange={(event) => chooseKind(event.target.value)}
+            >
+              {groupedKinds(kinds).map((group) => (
+                <optgroup key={group.key} label={group.label}>
+                  {group.items.map((kind) => (
+                    <option key={kind.value} value={kind.value}>
+                      {kind.label}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </Select>
+          </Field>
           <Field label="Base URL">
             <Input
               value={form.base_url}
@@ -485,12 +508,38 @@ export function ProviderManager({
               />
             </Field>
           ) : null}
+          {chooseModel ? (
+            <Field label="默认模型">
+              <Select value={form.model} onChange={event => set("model", event.target.value)}>
+                {!options.some(item => item.id === form.model) && <option value={form.model}>{form.model}（当前）</option>}
+                {options.map(({ id, name }) => <option key={id} value={id}>{modelTitle(id, name)}</option>)}
+              </Select>
+            </Field>
+          ) : enterModel ? (
+            <div className="space-y-2">
+              <Field label={currentKind?.needs_api_version ? "部署名称" : "默认模型"} error={manual ? formError ?? undefined : undefined}>
+                <Input value={form.model} placeholder="模型 ID" onChange={event => set("model", event.target.value)} />
+              </Field>
+              {!currentKind?.needs_api_version && (
+                <div className="flex flex-wrap items-center gap-2">
+                  {!manual && <span className="text-[13px] text-ink-secondary">暂未获取到模型列表，可手动填写。</span>}
+                  <Button size="sm" onClick={() => submit(true)}>重新获取模型并保存</Button>
+                </div>
+              )}
+            </div>
+          ) : (
+            <p className="text-[13px] text-ink-secondary" role="status">
+              {busy || (useExisting && inventory.loading) ? "正在获取模型…" :
+                sameService ? `默认模型为 ${form.model}` :
+                  editing ? "保存时重新获取模型列表，优先沿用原默认模型。" : "保存时自动获取模型列表，首个可用模型将作为默认模型。"}
+            </p>
+          )}
           <Toggle
             checked={form.enabled}
             onChange={(value) => set("enabled", value)}
             label="启用"
           />
-        </div>
+        </fieldset>
       </Modal>
 
       <ConfirmDialog

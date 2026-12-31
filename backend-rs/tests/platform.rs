@@ -213,7 +213,7 @@ async fn webhook_triggers_turn() {
         Some(&token),
         "POST",
         "/v1/webhooks",
-        Some(json!({
+        Some(json!({"enabled": true,
             "name": "echo-hook",
             "prompt_template": "/echo hook-ok"
         })),
@@ -271,12 +271,39 @@ async fn webhook_triggers_a_scheduled_job() {
         Some(&token),
         "POST",
         "/v1/webhooks",
-        Some(json!({"name": "job-hook", "job_id": job_id})),
+        Some(json!({"enabled": true, "name": "job-hook", "job_id": job_id})),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED);
     assert_eq!(hook["job_id"], job_id);
     let secret = hook["secret"].as_str().unwrap();
+    let (blocked, _) = call(
+        &state,
+        None,
+        "POST",
+        &format!("/v1/hooks/{secret}"),
+        Some(json!({"text":"paused"})),
+    )
+    .await;
+    assert_eq!(blocked, StatusCode::CONFLICT);
+    let (_, runs) = call(
+        &state,
+        Some(&token),
+        "GET",
+        &format!("/v1/jobs/{job_id}/runs"),
+        None,
+    )
+    .await;
+    assert_eq!(runs, json!([]));
+    let (activated, _) = call(
+        &state,
+        Some(&token),
+        "PATCH",
+        &format!("/v1/jobs/{job_id}"),
+        Some(json!({"enabled":true})),
+    )
+    .await;
+    assert_eq!(activated, StatusCode::OK);
 
     let (status, result) = call(
         &state,
@@ -326,7 +353,7 @@ async fn paused_scheduler_rejects_webhook_job_runs_but_allows_manual_runs() {
         "POST",
         "/v1/jobs",
         Some(json!({
-            "name": "paused-hook",
+            "name": "paused-hook", "enabled":true,
             "schedule": "every 1h",
             "prompt": "/echo paused-ok"
         })),
@@ -340,7 +367,7 @@ async fn paused_scheduler_rejects_webhook_job_runs_but_allows_manual_runs() {
         Some(&token),
         "POST",
         "/v1/webhooks",
-        Some(json!({"name": "paused-hook", "job_id": job_id})),
+        Some(json!({"enabled": true, "name": "paused-hook", "job_id": job_id})),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED);
@@ -413,7 +440,7 @@ async fn webhook_signature_is_required_when_enabled() {
         Some(&token),
         "POST",
         "/v1/webhooks",
-        Some(json!({
+        Some(json!({"enabled": true,
             "name": "signed-hook",
             "prompt_template": "/echo signed-ok",
             "signature_required": true

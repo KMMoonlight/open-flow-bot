@@ -152,6 +152,30 @@ impl SecretStore {
             .map_err(|_| "secret is not UTF-8".to_string())
     }
 
+    pub(crate) async fn redactor(&self, user: &str) -> Result<super::redact::Redactor, String> {
+        let mut values = Vec::new();
+        for row in crate::db::secrets::list(&self.db, user)
+            .await
+            .map_err(|_| "credential lookup failed")?
+        {
+            let (raw, _) = self.decrypt_row(&row)?;
+            let value = String::from_utf8(raw).map_err(|_| "invalid credential")?;
+            if row
+                .name
+                .starts_with(super::browser_credentials::SECRET_PREFIX)
+                && let Ok(login) =
+                    serde_json::from_str::<super::browser_credentials::BrowserCredential>(&value)
+            {
+                values.push((login.password, row.name.clone()));
+            }
+            if let Some(token) = value.strip_prefix("Bearer ") {
+                values.push((token.to_owned(), row.name.clone()));
+            }
+            values.push((value, row.name));
+        }
+        Ok(super::redact::Redactor::new(values))
+    }
+
     pub async fn list(&self, user_id: &str) -> Result<Vec<SecretResponse>, String> {
         let rows = crate::db::secrets::list(&self.db, user_id)
             .await
@@ -266,6 +290,54 @@ mod rotation_tests {
     use super::*;
     use crate::config::Config;
     use tempfile::TempDir;
+
+    #[tokio::test]
+    async fn redactor_is_scoped_and_refreshes_after_changes() {
+        let dir = TempDir::new().unwrap();
+        let config = Config::build(dir.path().to_path_buf()).unwrap();
+        let db = crate::db::connect(&config).await.unwrap();
+        let key = STANDARD.encode([3u8; 32]);
+        let store = SecretStore::new(db.clone(), Some(&key), None);
+        store.put("a", "token", "custom-a").await.unwrap();
+        store.put("b", "token", "custom-b").await.unwrap();
+        let sample = "custom-a custom-b";
+        assert_eq!(
+            store.redactor("a").await.unwrap().text(sample),
+            "[REDACTED] custom-b"
+        );
+        assert_eq!(
+            store.redactor("b").await.unwrap().text(sample),
+            "custom-a [REDACTED]"
+        );
+        assert!(
+            SecretStore::new(db, Some(&STANDARD.encode([4u8; 32])), None)
+                .redactor("a")
+                .await
+                .is_err()
+        );
+        store
+            .put("a", "token", "Bearer rotated-value")
+            .await
+            .unwrap();
+        assert_eq!(
+            store
+                .redactor("a")
+                .await
+                .unwrap()
+                .text("custom-a rotated-value"),
+            "custom-a [REDACTED]"
+        );
+        let named = store.redactor("a").await.unwrap().for_display();
+        assert_eq!(
+            named.text("Bearer rotated-value rotated-value custom-b"),
+            "凭证「token」 凭证「token」 custom-b"
+        );
+        store.delete("a", "token").await.unwrap();
+        assert_eq!(
+            store.redactor("a").await.unwrap().text("rotated-value"),
+            "rotated-value"
+        );
+    }
 
     #[tokio::test]
     async fn rotation_reencrypts_with_new_key() {

@@ -33,6 +33,7 @@ pub struct JobRow {
     pub retry_backoff_seconds: i64,
     pub retry_count: i64,
     pub catch_up_max: i64,
+    pub idle_only: bool,
     pub next_run_at: Option<String>,
     pub last_run_at: Option<String>,
     pub last_status: Option<String>,
@@ -42,6 +43,9 @@ pub struct JobRow {
 
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct JobResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub active_run_id: Option<String>,
     pub id: String,
     pub user_id: String,
     pub bot_id: String,
@@ -58,6 +62,7 @@ pub struct JobResponse {
     pub retry_backoff_seconds: i64,
     pub retry_count: i64,
     pub catch_up_max: i64,
+    pub idle_only: bool,
     pub next_run_at: Option<String>,
     pub last_run_at: Option<String>,
     pub last_status: Option<String>,
@@ -68,6 +73,7 @@ pub struct JobResponse {
 impl From<&JobRow> for JobResponse {
     fn from(row: &JobRow) -> Self {
         Self {
+            active_run_id: None,
             id: row.id.clone(),
             user_id: row.user_id.clone(),
             bot_id: row.bot_id.clone(),
@@ -84,6 +90,7 @@ impl From<&JobRow> for JobResponse {
             retry_backoff_seconds: row.retry_backoff_seconds,
             retry_count: row.retry_count,
             catch_up_max: row.catch_up_max,
+            idle_only: row.idle_only,
             next_run_at: row.next_run_at.clone(),
             last_run_at: row.last_run_at.clone(),
             last_status: row.last_status.clone(),
@@ -111,6 +118,7 @@ pub struct JobInput<'a> {
     pub max_retries: i64,
     pub retry_backoff_seconds: i64,
     pub catch_up_max: i64,
+    pub idle_only: bool,
 }
 
 pub async fn create_job(db: &SqlitePool, input: JobInput<'_>) -> Result<JobRow, JobError> {
@@ -128,6 +136,7 @@ pub async fn create_job(db: &SqlitePool, input: JobInput<'_>) -> Result<JobRow, 
         max_retries,
         retry_backoff_seconds,
         catch_up_max,
+        idle_only,
     } = input;
     let name = name.trim();
     let prompt = prompt.trim();
@@ -143,6 +152,9 @@ pub async fn create_job(db: &SqlitePool, input: JobInput<'_>) -> Result<JobRow, 
     }
     if command.is_some() && !skills.is_empty() {
         return Err(ScheduleError::Invalid("切换到 Agent 模式即可使用技能".into()).into());
+    }
+    if idle_only && (conversation_id.is_none() || command.is_some()) {
+        return Err(ScheduleError::Invalid("空闲执行需要选择对话并使用助手模式".into()).into());
     }
     let parsed = parse_schedule(schedule, timezone)?;
     let next = next_run(&parsed, timezone, Utc::now())?;
@@ -168,8 +180,14 @@ pub async fn create_job(db: &SqlitePool, input: JobInput<'_>) -> Result<JobRow, 
             enabled,
             max_retries: max_retries.clamp(0, 10),
             retry_backoff_seconds: retry_backoff_seconds.clamp(1, 86_400),
-            catch_up_max: catch_up_max.clamp(0, 20),
+            catch_up_max: if idle_only {
+                0
+            } else {
+                catch_up_max.clamp(0, 20)
+            },
+            idle_only,
             next_run_at: next
+                .filter(|_| enabled)
                 .map(|value| value.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
                 .as_deref(),
             now: &created,
@@ -190,9 +208,23 @@ pub async fn list_jobs(db: &SqlitePool, user_id: &str) -> Result<Vec<JobRow>, Jo
 }
 
 pub async fn delete_job(db: &SqlitePool, id: &str) -> Result<bool, JobError> {
-    Ok(crate::db::jobs::delete(db, id).await?)
+    let Some(job) = get_job(db, id).await? else {
+        return Ok(false);
+    };
+    delete_checked_job(db, &job).await
 }
 
+pub(crate) async fn delete_checked_job(db: &SqlitePool, job: &JobRow) -> Result<bool, JobError> {
+    let deleted = crate::db::jobs::delete(db, job).await?;
+    if deleted {
+        super::alerts::Alert::Job
+            .set(db, None, &job.user_id, &job.id, false)
+            .await;
+    }
+    Ok(deleted)
+}
+
+#[derive(Default)]
 pub struct JobChanges {
     pub name: Option<String>,
     pub schedule: Option<String>,
@@ -205,6 +237,7 @@ pub struct JobChanges {
     pub max_retries: Option<i64>,
     pub retry_backoff_seconds: Option<i64>,
     pub catch_up_max: Option<i64>,
+    pub idle_only: Option<bool>,
 }
 
 pub async fn update_job(
@@ -215,6 +248,16 @@ pub async fn update_job(
     let Some(row) = get_job(db, id).await? else {
         return Ok(None);
     };
+    update_checked_job(db, row, changes).await
+}
+
+pub(crate) async fn update_checked_job(
+    db: &SqlitePool,
+    row: JobRow,
+    changes: JobChanges,
+) -> Result<Option<JobRow>, JobError> {
+    let id = row.id.as_str();
+    let original_command = row.command.clone();
     let original_schedule = row.schedule.clone();
     let original_timezone = row.timezone.clone();
     let name = changes.name.unwrap_or(row.name);
@@ -263,7 +306,28 @@ pub async fn update_job(
     if command.is_some() && !skills.is_empty() {
         return Err(ScheduleError::Invalid("切换到 Agent 模式即可使用技能".into()).into());
     }
+    let idle_only = changes.idle_only.unwrap_or(row.idle_only);
+    if idle_only && (conversation_id.is_none() || command.is_some()) {
+        return Err(ScheduleError::Invalid("空闲执行需要选择对话并使用助手模式".into()).into());
+    }
     let parsed = parse_schedule(&schedule, &timezone)?;
+    let schedule = if id.starts_with("heartbeat:") {
+        let seconds = parsed
+            .interval_seconds
+            .filter(|s| super::heartbeats::clamp_interval(*s) == *s);
+        if !idle_only || id.strip_prefix("heartbeat:") != conversation_id.as_deref() {
+            return Err(ScheduleError::Invalid(
+                "原有空闲任务须保留原对话，间隔为 1 分钟至 7 天".into(),
+            )
+            .into());
+        }
+        format!(
+            "every {}s",
+            seconds.ok_or_else(|| ScheduleError::Invalid("请选择 1 分钟至 7 天的间隔".into()))?
+        )
+    } else {
+        schedule
+    };
     let next_at: Option<DateTime<Utc>> = if enabled {
         let current = row
             .next_run_at
@@ -284,8 +348,8 @@ pub async fn update_job(
         None
     };
 
-    sqlx::query(
-        "UPDATE jobs SET name = ?, schedule = ?, kind = ?, timezone = ?, prompt = ?, command = ?, conversation_id = ?, skills_json = ?, enabled = ?, max_retries = ?, retry_backoff_seconds = ?, catch_up_max = ?, next_run_at = ?, updated_at = ? WHERE id = ?",
+    let result = sqlx::query(
+        "UPDATE jobs SET name = ?, schedule = ?, kind = ?, timezone = ?, prompt = ?, command = ?, conversation_id = ?, skills_json = ?, enabled = ?, max_retries = ?, retry_backoff_seconds = ?, catch_up_max = ?, idle_only = ?, next_run_at = ?, updated_at = ? WHERE id = ? AND updated_at = ? AND command IS ? AND enabled = ?",
     )
     .bind(name.trim())
     .bind(schedule.trim())
@@ -298,12 +362,19 @@ pub async fn update_job(
     .bind(if enabled { 1 } else { 0 })
     .bind(max_retries)
     .bind(retry_backoff_seconds)
-    .bind(catch_up_max)
+    .bind(if idle_only { 0 } else { catch_up_max })
+    .bind(idle_only)
     .bind(next_at.map(|value| value.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)))
     .bind(now_iso())
     .bind(id)
+    .bind(row.updated_at)
+    .bind(original_command)
+    .bind(row.enabled)
     .execute(db)
     .await?;
+    if result.rows_affected() != 1 {
+        return Err(ScheduleError::Invalid("计划已变更，请重新核对。".into()).into());
+    }
     get_job(db, id).await
 }
 

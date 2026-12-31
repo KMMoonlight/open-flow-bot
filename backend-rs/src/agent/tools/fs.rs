@@ -52,6 +52,13 @@ impl ToolRegistry {
         if content.len() > 500_000 {
             return Err("content is too large (max 500000 chars)".into());
         }
+        if arguments.get("_wency_effect").is_some() {
+            return self
+                .context
+                .executor
+                .checked_change(&context.executor_scope(), "write_file", arguments)
+                .await;
+        }
         self.context
             .executor
             .write(&context.executor_scope(), path, content)
@@ -121,6 +128,13 @@ impl ToolRegistry {
             .trim();
         if from.is_empty() || to.is_empty() {
             return Err("from and to are required".into());
+        }
+        if arguments.get("_wency_effect").is_some() {
+            return self
+                .context
+                .executor
+                .checked_change(&context.executor_scope(), "move_file", arguments)
+                .await;
         }
         self.context
             .executor

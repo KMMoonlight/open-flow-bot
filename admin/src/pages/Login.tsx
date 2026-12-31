@@ -1,8 +1,10 @@
+import { desktop } from "@/desktop/bridge";
 import { useState, type FormEvent } from "react";
 import { Navigate, useNavigate, useLocation } from "react-router-dom";
 import { ArrowRight } from "lucide-react";
 import { useAuth } from "@/auth";
 import { BrandMark } from "@/components/BrandMark";
+import { enterLogin } from "@/components/motion";
 import { Button, ErrorBanner, Input } from "@/components/ui";
 import { errorMessage, request } from "@/api";
 import { useAsync, useDocumentTitle } from "@/hooks";
@@ -16,7 +18,7 @@ export function LoginPage({ admin = false }: { admin?: boolean }) {
   } = useAuth();
   const navigate = useNavigate();
   const from:unknown=useLocation().state?.next;
-  const next=!admin&&typeof from==="string"&&/^\/(?:share(?:\?retry=(?:storage|size))?(?:#[a-f0-9-]{36})?|notifications(?:\/open\/[0-9]{1,12})?|(?:conversations|files\/check|projects|approvals)\/[\w-]+(?:\?[\w=%&.-]+)?)$/.test(from)?from:"/";
+  const next=!admin&&typeof from==="string"&&/^\/(?:notifications(?:\/open\/[0-9]{1,12})?|(?:conversations|files\/check|projects|approvals)\/[\w-]+(?:\?[\w=%&.-]+)?)$/.test(from)?from:"/";
   const { data: setup, error: setupError, reload } = useAsync(
     (signal) => request<SetupStatus>("/v1/setup/status", { signal }), [],
   );
@@ -30,9 +32,17 @@ export function LoginPage({ admin = false }: { admin?: boolean }) {
 
   if (token) return <Navigate to={next} replace />;
 
+  const server = !admin && desktop && <div className="mt-4 flex items-center justify-between gap-3 text-sm">
+    <span className="truncate text-ink-muted" title={desktop.server}>{desktop.server}</span>
+    <Button type="button" className="shrink-0" variant="ghost" disabled={busy} onClick={desktop.changeServer}>更换服务器</Button>
+  </div>;
+
   if (setupError) {
     return <div className="grid min-h-dvh place-items-center p-6">
-      <ErrorBanner message="重新连接服务以继续初始化。" onRetry={reload} />
+      {desktop ? <div className="w-full max-w-[380px]">
+        <ErrorBanner message="连接服务器失败，请重试或更换服务器" onRetry={reload} />
+        {server}
+      </div> : <ErrorBanner message="重新连接服务以继续初始化。" onRetry={reload} />}
     </div>;
   }
 
@@ -48,6 +58,7 @@ export function LoginPage({ admin = false }: { admin?: boolean }) {
     return <div className="grid min-h-dvh place-items-center p-6"><div className="max-w-sm space-y-4 text-center">
       <h1 className="text-xl font-semibold">工作空间待初始化</h1>
       <p className="text-sm text-ink-muted">请联系管理员完成设置并创建你的账号。</p>
+      {server}
     </div></div>;
   }
 
@@ -77,7 +88,7 @@ export function LoginPage({ admin = false }: { admin?: boolean }) {
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-canvas px-4 py-8">
-      <div className="w-full max-w-[380px]">
+      <div ref={enterLogin} className="w-full max-w-[380px]">
         <div className="mb-4 flex items-center gap-2">
           <BrandMark size={24} tone="ink" />
           <span className="text-[15px] font-semibold text-ink">Wency</span>
@@ -87,11 +98,6 @@ export function LoginPage({ admin = false }: { admin?: boolean }) {
           <h1 className="text-page font-semibold text-ink">
             {needsPassword ? "设置管理员密码" : admin ? "登录管理后台" : "登录你的工作空间"}
           </h1>
-          <p className="mt-2 text-[13px] leading-relaxed text-ink-muted">
-            {needsPassword
-              ? "首次使用，设置管理员密码"
-              : admin ? "管理用户、模型与实例配置" : "使用账号登录工作空间"}
-          </p>
 
           <form onSubmit={onSubmit} className="mt-6 space-y-4">
             {needsPassword ? null : (
@@ -144,6 +150,7 @@ export function LoginPage({ admin = false }: { admin?: boolean }) {
               <ArrowRight size={16} strokeWidth={1.5} />
             </Button>
           </form>
+          {server}
 
           {admin && <div className="mt-4 border-t border-hairline pt-3 text-center text-xs text-ink-muted">
             <a href="/login" className="app-link">返回用户登录</a>

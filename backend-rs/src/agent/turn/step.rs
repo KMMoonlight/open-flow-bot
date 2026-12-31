@@ -32,17 +32,11 @@ impl AgentRuntime {
         if self.cancel_if_requested(turn).await? {
             return Ok(None);
         }
-        self.maybe_compress(
-            turn,
-            inputs.settings.raw_map(),
-            inputs.model,
-            inputs.max_context_tokens,
-        )
-        .await?;
         let (mut messages, used_memories) = self
             .history(
                 turn,
                 inputs.settings.raw_map(),
+                inputs.model,
                 inputs.max_context_tokens,
                 inputs.supports_images,
                 inputs.memory_vector,
@@ -57,6 +51,7 @@ impl AgentRuntime {
                 messages.insert(0,Message::system(format!("The user returned control of the browser on {site} ({count} visible links and buttons). Refresh the browser snapshot before the next page interaction.")));
             }
         }
+        tokens::trim_messages(&mut messages, inputs.max_context_tokens);
         let estimated_input_tokens = tokens::estimate_messages(&messages);
         let transform_hooks = hooks::has_hooks(
             &self.db,
@@ -161,6 +156,81 @@ mod tests {
         );
         assert!(step.estimated_input_tokens > 0);
         assert!(!step.transform_hooks, "没配钩子时不应当缓冲流式输出");
+    }
+
+    #[tokio::test]
+    async fn compression_keeps_the_request_and_the_latest_parallel_results_on_reopen() {
+        let (_dir, state, turn) = setup().await;
+        let settings = UserSettings::load(&state.db, "default").await.unwrap();
+        let insert = |id: &str,
+                      role: &str,
+                      content: String,
+                      calls: Option<String>,
+                      result: Option<&str>| {
+            sqlx::query("INSERT INTO messages(id,conversation_id,turn_id,role,content,tool_calls_json,tool_call_id,created_at) VALUES(?,'conv-1','turn-1',?,?,?,?, 'now')")
+                .bind(id.to_owned()).bind(role.to_owned()).bind(content).bind(calls).bind(result.map(str::to_owned))
+                .execute(&state.db)
+        };
+        for n in 0..3 {
+            let calls = serde_json::json!([
+                {"name":"web_search","id":format!("a{n}"),"arguments":{}},
+                {"name":"web_search","id":format!("b{n}"),"arguments":{}}
+            ]);
+            insert(
+                &format!("m{n}"),
+                "assistant",
+                String::new(),
+                Some(calls.to_string()),
+                None,
+            )
+            .await
+            .unwrap();
+            for tool in ["a", "b"] {
+                let id = format!("{tool}{n}");
+                insert(
+                    &id,
+                    "tool",
+                    format!("{id} {}", "新闻".repeat(400)),
+                    None,
+                    Some(&id),
+                )
+                .await
+                .unwrap();
+            }
+        }
+        for budget in [32_000, 4_000, 4_000] {
+            let mut options = inputs(&settings);
+            options.max_context_tokens = budget;
+            let step = state
+                .runtime
+                .prepare_step_messages(&turn, options)
+                .await
+                .unwrap()
+                .unwrap();
+            let summary = crate::services::compression::get_summary(&state.db, "conv-1")
+                .await
+                .unwrap();
+            assert_eq!(summary.is_some(), budget == 4_000);
+            assert!(step.estimated_input_tokens <= budget);
+            assert_eq!(
+                step.messages
+                    .iter()
+                    .filter(|m| m.content == "hello")
+                    .count(),
+                1
+            );
+            let last = &step.messages[step.messages.len() - 3..];
+            assert_eq!(last[0].tool_calls.len(), 2);
+            for (i, id) in ["a2", "b2"].iter().enumerate() {
+                assert_eq!(last[0].tool_calls[i].id, *id);
+                assert_eq!(last[i + 1].tool_call_id.as_deref(), Some(*id));
+                assert!(last[i + 1].content.starts_with(id));
+            }
+        }
+        let rows = crate::db::messages::final_messages(&state.db, "conv-1")
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 10);
     }
 
     #[tokio::test]

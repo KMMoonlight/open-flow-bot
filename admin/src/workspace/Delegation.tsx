@@ -252,9 +252,6 @@ export function Plan({ bots, named, bot, source, files, close, chat, create }: I
         <Button type="button" variant="primary" disabled={!valid} loading={busy} onClick={submit}>
           开始协作
         </Button>
-        <button type="button" disabled={busy} onClick={close}>
-          改为普通消息
-        </button>
       </div>
     </section>
   );

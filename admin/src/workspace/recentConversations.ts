@@ -1,8 +1,8 @@
 import type { ConversationSummary } from "@/types";
 
-export function recentConversations(all: ConversationSummary[], active?: string) {
+export function recentConversations(all: ConversationSummary[], active?: string, unread?: ReadonlyMap<string, number>) {
   const byId = new Map(all.map(item => [item.id, item]));
-  const groups = new Map<string,ConversationSummary>();
+  const groups = new Map<string, ConversationSummary & { unreadCount?: number }>();
   let current = active;
   for (const item of all) {
     let source = item;
@@ -18,7 +18,8 @@ export function recentConversations(all: ConversationSummary[], active?: string)
       source = parent;
     }
     if (active === item.id) current = source.id;
-    groups.set(source.id, source);
+    const count = (groups.get(source.id)?.unreadCount ?? 0) + (unread?.get(item.id) ?? 0);
+    groups.set(source.id, count ? { ...source, unreadCount: count } : source);
   }
   return { items: Array.from(groups.values()), current };
 }

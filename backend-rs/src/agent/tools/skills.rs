@@ -78,11 +78,16 @@ impl ToolRegistry {
                 "content": content,
             }));
         }
-        Ok(json!({
+        let mut out = json!({
             "name": skill.name,
             "description": skill.description,
             "content": skill.content,
-        }))
+        });
+        if let Ok(item) = skills.installed(name) {
+            out["files"] = json!(item.package.files);
+            out["version"] = json!(item.package.version);
+        }
+        Ok(out)
     }
 
     pub(super) async fn skill_manage(
@@ -110,7 +115,7 @@ impl ToolRegistry {
                     .and_then(Value::as_str)
                     .unwrap_or("");
                 let pinned = arguments.get("pinned").and_then(Value::as_bool);
-                let skill = skills.upsert(name, description, content, pinned)?;
+                let skill = skills.store(name, description, content, pinned, action == "create")?;
                 json!({"name": skill.name, "description": skill.description})
             }
             "delete" => {

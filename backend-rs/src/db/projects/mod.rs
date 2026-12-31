@@ -5,7 +5,7 @@ pub mod session;
 mod sources;
 pub use actions::{change, create};
 pub use grants::{Outcome, finish, live, recover};
-pub use sources::{choices, preview};
+pub use sources::preview;
 
 use super::now_iso;
 use crate::{
@@ -54,21 +54,11 @@ pub struct ProjectItem {
     pub title: String,
     pub text: String,
     pub related: Option<String>,
-    #[sqlx(default)]
-    pub approved_target: Option<String>,
-    #[sqlx(default)]
-    pub can_send: bool,
     pub approval: Option<String>,
     pub approved_by: Option<String>,
     pub receipt: Option<String>,
     pub created_at: String,
     pub updated_at: String,
-}
-#[derive(Serialize, TS)]
-pub struct ProjectTarget {
-    pub id: String,
-    pub name: String,
-    pub revision: i64,
 }
 #[derive(Serialize, TS)]
 pub struct ProjectRoom {
@@ -79,18 +69,12 @@ pub struct ProjectRoom {
     pub pending: Vec<ProjectItem>,
     pub items: Vec<ProjectItem>,
     pub more: bool,
-    pub delivery: bool,
-    pub targets: Vec<ProjectTarget>,
     pub exchanges: Vec<exchanges::ExchangeNotice>,
     pub has_session: bool,
 }
 #[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectSelection {
-    #[ts(optional)]
-    pub conversation_id: Option<String>,
-    #[ts(optional)]
-    pub seq: Option<i64>,
     #[ts(optional)]
     pub file_name: Option<String>,
     #[ts(optional)]
@@ -102,12 +86,6 @@ pub struct ProjectPreview {
     pub title: String,
     pub text: String,
     pub digest: String,
-}
-#[derive(Serialize, TS)]
-pub struct ProjectChoice {
-    pub seq: i64,
-    pub author: String,
-    pub summary: String,
 }
 #[derive(Deserialize, TS)]
 #[serde(deny_unknown_fields)]
@@ -133,10 +111,6 @@ pub struct ProjectAction {
     pub selection: Option<ProjectSelection>,
     #[ts(optional)]
     pub digest: Option<String>,
-    #[ts(optional)]
-    pub target: Option<String>,
-    #[ts(optional)]
-    pub target_revision: Option<i64>,
 }
 #[derive(Serialize, TS)]
 pub struct ProjectRevision {
@@ -177,9 +151,6 @@ impl Access {
     }
     fn enabled(&self, c: &Config, user: &str) -> bool {
         c.permits("project_sharing", user) && c.permits("project_sharing", &self.owner)
-    }
-    fn delivery(&self, c: &Config) -> bool {
-        c.permits("weekly_drafts", &self.owner) && c.permits("report_delivery", &self.owner)
     }
 }
 
@@ -288,12 +259,11 @@ pub async fn room(
     .bind(a.owner())
     .fetch_all(&mut *tx)
     .await?;
-    let pending=sqlx::query_as("SELECT *,CASE WHEN ? THEN target END approved_target,
-        COALESCE(state='confirmed' AND approval_device=?,0) can_send FROM project_items WHERE project=? AND state IN ('queued','running','requested','confirmed') ORDER BY seq")
-        .bind(a.owner()).bind(&d.id).bind(p).fetch_all(&mut *tx).await?;
+    let pending=sqlx::query_as("SELECT * FROM project_items WHERE project=? AND state IN ('queued','running') ORDER BY seq")
+        .bind(p).fetch_all(&mut *tx).await?;
     let mut items: Vec<ProjectItem> = sqlx::query_as(
         "SELECT * FROM project_items WHERE project=? AND seq<?
-        AND state NOT IN ('queued','running','requested','confirmed') ORDER BY seq DESC LIMIT 61",
+        AND state NOT IN ('queued','running') ORDER BY seq DESC LIMIT 61",
     )
     .bind(p)
     .bind(before.unwrap_or(i64::MAX))
@@ -302,19 +272,6 @@ pub async fn room(
     let more = items.len() > 60;
     items.truncate(60);
     items.reverse();
-    let delivery = enabled && a.delivery(c);
-    let mut targets = vec![];
-    if delivery && a.owner() {
-        for link in super::reports::all::<super::reports::ReportLink>(&mut tx, &a.owner).await? {
-            if link.active && link.kind == "feishu_mock" && link.bot_id == a.bot_id {
-                targets.push(ProjectTarget {
-                    id: link.id,
-                    name: link.scope,
-                    revision: link.revision,
-                });
-            }
-        }
-    }
     let has_session =
         sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM project_sessions WHERE project=?)")
             .bind(p)
@@ -336,8 +293,6 @@ pub async fn room(
         pending,
         items,
         more,
-        delivery,
-        targets,
     })
 }
 pub async fn download(

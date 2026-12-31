@@ -54,10 +54,11 @@ pub async fn build_state(config: Config) -> Result<AppState> {
     db::teams::recover(&db).await?;
     db::boards::recover(&db).await?;
     db::reports::recover(&db).await?;
+    crate::services::alerts::recover_deliveries(&db, &config).await?;
     db::projects::recover(&db, &config).await?;
     db::projects::session::recover(&db).await?;
     db::handoff::expire(&db).await?;
-    db::transfers::expire(&db).await?;
+    db::expire_legacy_drafts(&db).await?;
     db::instructions::expire_disabled(&db, &config).await?;
     if recovered > 0 {
         tracing::warn!(recovered, "marked unfinished turns as interrupted");
@@ -88,7 +89,8 @@ pub async fn build_state(config: Config) -> Result<AppState> {
     if config.secrets_key.is_some() && !secrets.enabled() {
         tracing::warn!("SECRETS_KEY is invalid; secret vault is disabled");
     }
-    let mcp = McpHub::new(db.clone(), secrets.clone(), executor.clone());
+    let mcp =
+        McpHub::new(db.clone(), secrets.clone(), executor.clone()).with_config(config.clone());
     let memories = MemoryService::new(db.clone(), config.clone());
     let skills = SkillStore::new(config.skills_dir());
     let registry = Arc::new(ToolRegistry::new(ToolContext {

@@ -1,5 +1,6 @@
-use std::collections::HashSet;
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+use tokio::sync::watch;
 
 use chrono::{DateTime, Duration, Utc};
 use futures_util::StreamExt;
@@ -13,26 +14,48 @@ use crate::config::Config;
 use crate::db::now_iso;
 use crate::events::record_event;
 use crate::services::audit;
-use crate::services::heartbeats::{self, HeartbeatRow};
 use crate::services::schedules::{next_run, parse_schedule};
 use crate::services::skills::SkillStore;
 
 use super::jobs::{self, JobRow};
 
+struct ActiveRun {
+    id: String,
+    stop: watch::Sender<bool>,
+}
+
+struct RunRegistration<'a> {
+    scheduler: &'a Scheduler,
+    job_id: &'a str,
+    run_id: &'a str,
+}
+
+impl Drop for RunRegistration<'_> {
+    fn drop(&mut self) {
+        let mut runs = self.scheduler.active.lock().unwrap();
+        if runs
+            .get(self.job_id)
+            .is_some_and(|run| run.id == self.run_id)
+        {
+            runs.remove(self.job_id);
+        }
+    }
+}
+
 pub struct Scheduler {
+    active: Mutex<HashMap<String, ActiveRun>>,
     db: SqlitePool,
     runtime: Arc<AgentRuntime>,
     config: Arc<Config>,
-    weekly_tick: Arc<tokio::sync::Semaphore>,
 }
 
 impl Scheduler {
     pub fn new(db: SqlitePool, runtime: Arc<AgentRuntime>, config: Arc<Config>) -> Arc<Self> {
         Arc::new(Self {
+            active: Mutex::default(),
             db,
             runtime,
             config,
-            weekly_tick: Arc::new(tokio::sync::Semaphore::new(1)),
         })
     }
 
@@ -90,7 +113,7 @@ impl Scheduler {
     pub async fn retention(&self) -> anyhow::Result<()> {
         let now = Utc::now();
         crate::db::handoff::expire(&self.db).await?;
-        crate::db::transfers::expire(&self.db).await?;
+        crate::db::expire_legacy_drafts(&self.db).await?;
         let mut total = 0u64;
         let rules = [
             (
@@ -237,182 +260,23 @@ impl Scheduler {
         for result in results {
             runs.extend(result?);
         }
-        if !global_paused {
-            runs.extend(self.run_due_heartbeats(&paused_users).await?);
-            if self.config.capabilities.contains_key("weekly_drafts") {
-                if let Ok(permit) = self.weekly_tick.clone().try_acquire_owned() {
-                    let (db, config) = (self.db.clone(), self.config.clone());
-                    tokio::spawn(async move {
-                        let _permit = permit;
-                        if let Err(e) = super::reports::tick(&db, &config, &paused_users).await {
-                            tracing::warn!(code = e.code(), "weekly scheduler tick failed");
-                        }
-                    });
-                }
-            }
-        }
         Ok(runs)
     }
 
-    async fn run_due_heartbeats(
-        &self,
-        paused_users: &HashSet<String>,
-    ) -> anyhow::Result<Vec<serde_json::Value>> {
-        let due: Vec<HeartbeatRow> = heartbeats::due(&self.db, &now_iso())
-            .await?
-            .into_iter()
-            .filter(|heartbeat| !paused_users.contains(&heartbeat.user_id))
-            .collect();
-        let results: Vec<anyhow::Result<Option<serde_json::Value>>> = futures_util::stream::iter(
-            due.into_iter()
-                .map(|heartbeat| async move { self.run_heartbeat(&heartbeat).await }),
-        )
-        .buffer_unordered(4)
-        .collect()
-        .await;
-        let mut runs = vec![];
-        for result in results {
-            if let Some(run) = result? {
-                runs.push(run);
-            }
-        }
-        Ok(runs)
-    }
-
-    async fn run_heartbeat(
-        &self,
-        heartbeat: &HeartbeatRow,
-    ) -> anyhow::Result<Option<serde_json::Value>> {
-        if !crate::db::account_limits::active(&self.db, &heartbeat.user_id).await? {
-            return Ok(None);
-        }
-        let conversation =
-            crate::db::conversations::owner(&self.db, &heartbeat.conversation_id).await?;
-        let Some((user_id, bot_id)) = conversation else {
-            heartbeats::delete(&self.db, &heartbeat.conversation_id).await?;
-            return Ok(None);
+    async fn idle_ready(&self, job: &JobRow) -> anyhow::Result<bool> {
+        let Some(id) = job.conversation_id.as_deref() else {
+            return Ok(false);
         };
-        if user_id != heartbeat.user_id {
-            heartbeats::delete(&self.db, &heartbeat.conversation_id).await?;
-            return Ok(None);
-        }
-        if active_turn_id(&self.db, &heartbeat.conversation_id)
-            .await?
-            .is_some()
-        {
-            return Ok(None);
-        }
-
-        let expanded_prompt = crate::services::context_refs::expand(
-            &heartbeat.prompt,
-            &heartbeat.user_id,
-            self.runtime.registry.executor(),
-            &self.config,
-        )
-        .await;
-
-        let create_guard = TURN_CREATE_LOCK.lock().await;
-        let Some(fresh) = heartbeats::get(&self.db, &heartbeat.conversation_id).await? else {
-            return Ok(None);
-        };
-        if fresh.prompt != heartbeat.prompt {
-            return Ok(None);
-        }
-        if fresh.enabled == 0 || fresh.next_run_at > now_iso() {
-            return Ok(None);
-        }
-        if active_turn_id(&self.db, &fresh.conversation_id)
-            .await?
-            .is_some()
-        {
-            return Ok(None);
-        }
         let limit = self.config.max_concurrent_turns_per_user;
-        if limit > 0 && active_user_turn_count(&self.db, &fresh.user_id).await? >= limit as i64 {
-            return Ok(None);
-        }
-
-        let turn_id = uuid::Uuid::new_v4().simple().to_string();
-        let created = now_iso();
-        let slot = fresh.next_run_at.clone();
-        let client_msg_id = format!("heartbeat:{slot}");
-        let inserted = crate::db::turns::insert_queued(
-            &self.db,
-            crate::db::turns::NewTurn {
-                id: &turn_id,
-                conversation_id: &fresh.conversation_id,
-                user_id: &fresh.user_id,
-                bot_id: &bot_id,
-                client_msg_id: Some(&client_msg_id),
-                origin: "heartbeat",
-                system_prompt: None,
-                provider_override: None,
-                model_override: None,
-                created_at: &created,
-            },
+        Ok(
+            crate::db::conversations::bot_id_unarchived(&self.db, id, &job.user_id)
+                .await?
+                .as_deref()
+                == Some(job.bot_id.as_str())
+                && active_turn_id(&self.db, id).await?.is_none()
+                && (limit == 0
+                    || active_user_turn_count(&self.db, &job.user_id).await? < limit as i64),
         )
-        .await
-        .map(|_| ());
-        if let Err(error) = inserted {
-            if error.to_string().contains("UNIQUE constraint failed") {
-                heartbeats::mark_fired(&self.db, &fresh.conversation_id, fresh.interval_seconds)
-                    .await?;
-                return Ok(None);
-            }
-            return Err(error.into());
-        }
-        let turn = crate::db::turns::get(&self.db, &turn_id)
-            .await?
-            .ok_or_else(|| anyhow::anyhow!("heartbeat turn was not persisted"))?;
-        if let Err(error) = self
-            .runtime
-            .append_user_message(&turn, &expanded_prompt)
-            .await
-        {
-            let _ = crate::db::messages::delete_for_turn(&self.db, &turn_id).await;
-            let _ = crate::db::turns::delete_queued(&self.db, &turn_id).await;
-            return Err(error);
-        }
-        if let Err(error) =
-            heartbeats::mark_fired(&self.db, &fresh.conversation_id, fresh.interval_seconds).await
-        {
-            let _ = crate::db::messages::delete_for_turn(&self.db, &turn_id).await;
-            let _ = crate::db::turns::delete_queued(&self.db, &turn_id).await;
-            return Err(error.into());
-        }
-        drop(create_guard);
-
-        let _ = audit::record_scoped(
-            &self.db,
-            None,
-            Some(&fresh.user_id),
-            Some(&bot_id),
-            "heartbeat.fired",
-            Some(&fresh.conversation_id),
-            serde_json::json!({
-                "turn_id": turn_id,
-                "interval_seconds": fresh.interval_seconds,
-            }),
-        )
-        .await;
-
-        if self.config.turn_inline {
-            self.runtime.run_turn(&turn_id).await?;
-            let status = crate::db::turns::status_of(&self.db, &turn_id).await?;
-            return Ok(Some(serde_json::json!({
-                "kind": "heartbeat",
-                "conversation_id": fresh.conversation_id,
-                "turn_id": turn_id,
-                "status": status.map(|status| status.as_str().to_string()).unwrap_or_else(|| "unknown".into()),
-            })));
-        }
-        self.runtime.start_turn(turn_id.clone());
-        Ok(Some(serde_json::json!({
-            "kind": "heartbeat",
-            "conversation_id": fresh.conversation_id,
-            "turn_id": turn_id,
-            "status": "started",
-        })))
     }
 
     async fn run_due(&self, job: &JobRow) -> anyhow::Result<Vec<serde_json::Value>> {
@@ -485,32 +349,25 @@ impl Scheduler {
         Ok(runs)
     }
 
-    pub async fn cancel_job(
-        &self,
-        job_id: &str,
-    ) -> anyhow::Result<Option<crate::services::jobs::JobResponse>> {
-        let Some(_job) = jobs::get_job(&self.db, job_id).await? else {
-            return Ok(None);
+    pub fn active_run_id(&self, job_id: &str) -> Option<String> {
+        let runs = self.active.lock().unwrap();
+        runs.get(job_id).map(|run| run.id.clone())
+    }
+
+    pub async fn stop_run(&self, job_id: &str, run_id: &str) -> anyhow::Result<bool> {
+        let stop = {
+            let runs = self.active.lock().unwrap();
+            let Some(run) = runs.get(job_id).filter(|run| run.id == run_id) else {
+                return Ok(false);
+            };
+            run.stop.clone()
         };
-        let running = crate::db::job_runs::running_for_job(&self.db, job_id).await?;
-        if let Some((run_id, turn_id, conversation_id)) = running {
-            crate::db::turns::cancel(&self.db, &turn_id, &now_iso(), true).await?;
-            crate::db::approvals::cancel_pending_for_turn(&self.db, &turn_id).await?;
-            crate::db::job_runs::mark_cancelled(&self.db, &run_id).await?;
-            let event = record_event(
-                &self.db,
-                "job.cancelled",
-                Some(&conversation_id),
-                Some(&turn_id),
-                None,
-                serde_json::json!({"job_id": job_id}),
-            )
-            .await?;
-            self.runtime.bus.publish_event(event);
+        if stop.send(true).is_err() {
+            return Ok(false);
         }
-        crate::db::jobs::mark_cancelled(&self.db, job_id, &now_iso()).await?;
-        let fresh = jobs::get_job(&self.db, job_id).await?;
-        Ok(fresh.as_ref().map(jobs::JobResponse::from))
+        stop.closed().await;
+        let run = crate::db::job_runs::get_view(&self.db, run_id).await?;
+        Ok(run.is_some_and(|run| run["status"] == "cancelled"))
     }
 
     pub async fn run_job(
@@ -539,13 +396,59 @@ impl Scheduler {
     ) -> anyhow::Result<Option<serde_json::Value>> {
         let job: Option<JobRow> = crate::db::jobs::find(&self.db, job_id).await?;
         let Some(job) = job else { return Ok(None) };
+        self.run_loaded_job(job, trigger, advance_from, payload)
+            .await
+    }
+
+    async fn run_loaded_job(
+        &self,
+        job: JobRow,
+        trigger: &str,
+        advance_from: Option<DateTime<Utc>>,
+        payload: Option<&serde_json::Value>,
+    ) -> anyhow::Result<Option<serde_json::Value>> {
+        let job_id = job.id.as_str();
         if !crate::db::account_limits::active(&self.db, &job.user_id).await? {
             return Ok(None);
         }
-        if trigger == "schedule" && job.enabled == 0 {
+        if matches!(trigger, "schedule" | "webhook") && job.enabled == 0 {
             return Ok(None);
         }
 
+        let guard = super::redact::Redactor::load(&self.db, &self.config, &job.user_id)
+            .await
+            .map_err(anyhow::Error::msg)?
+            .for_display();
+        let prepared = if job.idle_only {
+            if !self.idle_ready(&job).await? {
+                return Ok(None);
+            }
+            let prompt = crate::services::context_refs::expand(
+                &job.prompt,
+                &job.user_id,
+                self.runtime.registry.executor(),
+                &self.config,
+            )
+            .await;
+            let lock = TURN_CREATE_LOCK.lock().await;
+            let Some(fresh) = crate::db::jobs::find(&self.db, job_id).await? else {
+                return Ok(None);
+            };
+            if fresh.updated_at != job.updated_at
+                || fresh.next_run_at != job.next_run_at
+                || (trigger == "schedule"
+                    && fresh
+                        .next_run_at
+                        .as_ref()
+                        .is_none_or(|time| time > &now_iso()))
+                || !self.idle_ready(&fresh).await?
+            {
+                return Ok(None);
+            }
+            Some((prompt, lock))
+        } else {
+            None
+        };
         let run_id = uuid::Uuid::new_v4().simple().to_string();
         let started = now_iso();
         if !crate::db::job_runs::insert_running(
@@ -559,9 +462,25 @@ impl Scheduler {
         {
             return Ok(None);
         }
+        let (stop, mut stopped) = watch::channel(false);
+        self.active.lock().unwrap().insert(
+            job.id.clone(),
+            ActiveRun {
+                id: run_id.clone(),
+                stop,
+            },
+        );
+        let registration = RunRegistration {
+            scheduler: self,
+            job_id: &job.id,
+            run_id: &run_id,
+        };
         crate::db::jobs::mark_running(&self.db, &job.id, &started).await?;
 
-        let result = self.execute_job(&job, &run_id, &started, payload).await;
+        let result = self
+            .execute_job(&job, &run_id, &started, payload, prepared, &mut stopped)
+            .await;
+        drop(registration);
         let final_status = match result {
             Ok((status, output, turn_id)) => {
                 crate::db::job_runs::finish(
@@ -569,7 +488,12 @@ impl Scheduler {
                     &run_id,
                     &status,
                     turn_id.as_deref(),
-                    output.chars().take(20_000).collect::<String>().as_str(),
+                    guard
+                        .plain(&output)
+                        .chars()
+                        .take(20_000)
+                        .collect::<String>()
+                        .as_str(),
                 )
                 .await?;
                 status
@@ -578,14 +502,21 @@ impl Scheduler {
                 crate::db::job_runs::fail(
                     &self.db,
                     &run_id,
-                    &format!("{error}").chars().take(2000).collect::<String>(),
+                    &guard
+                        .plain(&error.to_string())
+                        .chars()
+                        .take(2000)
+                        .collect::<String>(),
                 )
                 .await?;
                 "failed".to_string()
             }
         };
 
-        if final_status == "failed" && job.retry_count < job.max_retries {
+        if final_status == "cancelled" && trigger != "schedule" {
+            crate::db::jobs::mark_stopped(&self.db, &job.id, &started, &now_iso()).await?;
+        } else if final_status == "failed" && job.enabled != 0 && job.retry_count < job.max_retries
+        {
             let delay = job
                 .retry_backoff_seconds
                 .max(1)
@@ -597,14 +528,44 @@ impl Scheduler {
         } else {
             crate::db::jobs::reset_retries(&self.db, &job.id).await?;
             let finished = Utc::now();
-            self.advance(&job, &final_status, advance_from.or(Some(finished)))
-                .await?;
-            if trigger == "schedule" && advance_from.is_none() && job.retry_count == 0 {
+            let base = if final_status == "cancelled" {
+                finished
+            } else {
+                advance_from.unwrap_or(finished)
+            };
+            self.advance(&job, &final_status, Some(base)).await?;
+            if !job.idle_only
+                && trigger == "schedule"
+                && advance_from.is_none()
+                && job.retry_count == 0
+            {
                 record_skipped(&self.db, &job, finished, true).await?;
             }
         }
 
-        let run = crate::db::job_runs::get_view(&self.db, &run_id).await?;
+        drop(stopped);
+        if final_status == "completed" || final_status == "failed" {
+            let repeated = final_status == "failed"
+                && crate::db::job_runs::last_two_failed(&self.db, &job.id).await?;
+            if repeated || final_status == "completed" {
+                super::alerts::Alert::Job
+                    .set(
+                        &self.db,
+                        Some(&self.config),
+                        &job.user_id,
+                        &job.id,
+                        repeated,
+                    )
+                    .await;
+            }
+        }
+        let mut run = crate::db::job_runs::get_view(&self.db, &run_id).await?;
+        if job.id.starts_with("heartbeat:")
+            && let Some(value) = &mut run
+        {
+            value["kind"] = "heartbeat".into();
+            value["conversation_id"] = job.conversation_id.clone().into();
+        }
         if let Some(value) = &run {
             let _ = audit::record(
                 &self.db,
@@ -624,6 +585,8 @@ impl Scheduler {
         run_id: &str,
         started: &str,
         payload: Option<&serde_json::Value>,
+        prepared: Option<(String, tokio::sync::MutexGuard<'_, ()>)>,
+        stopped: &mut watch::Receiver<bool>,
     ) -> anyhow::Result<(String, String, Option<String>)> {
         anyhow::ensure!(
             crate::db::account_limits::active(&self.db, &job.user_id).await?,
@@ -660,10 +623,14 @@ impl Scheduler {
                 ),
                 None => base_command.to_string(),
             };
-            let value = ExecutorClient::new(&self.config)
-                .exec(&job.user_id, &command, None, 300)
-                .await
-                .map_err(|error| anyhow::anyhow!(error))?;
+            let executor = ExecutorClient::new(&self.config);
+            let value = tokio::select! {
+                biased;
+                _ = stopped.changed() => return Ok(("cancelled".into(), String::new(), None)),
+                result = executor.exec(&job.user_id, &command, None, 300) => {
+                    result.map_err(|error| anyhow::anyhow!(error))?
+                }
+            };
             let stdout = value
                 .get("stdout")
                 .and_then(serde_json::Value::as_str)
@@ -692,7 +659,14 @@ impl Scheduler {
             };
             return Ok((status.to_string(), output, None));
         }
-        let conversation_id = self.conversation_for(job).await?;
+        let conversation_id = if job.idle_only {
+            job.conversation_id
+                .clone()
+                .ok_or_else(|| anyhow::anyhow!("请选择要运行的对话"))?
+        } else {
+            self.conversation_for(job).await?
+        };
+        let (prepared, lock) = prepared.unzip();
         let skills: Vec<String> = serde_json::from_str(&job.skills_json).unwrap_or_default();
         let store = SkillStore::new(self.config.skills_dir_for_user(&job.user_id));
         let skill_context = store.context_for(&skills);
@@ -705,13 +679,18 @@ impl Scheduler {
                 }
             }
         }
-        let mut prompt = crate::services::context_refs::expand(
-            &job.prompt,
-            &job.user_id,
-            self.runtime.registry.executor(),
-            &self.config,
-        )
-        .await;
+        let mut prompt = match prepared {
+            Some(prompt) => prompt,
+            None => {
+                crate::services::context_refs::expand(
+                    &job.prompt,
+                    &job.user_id,
+                    self.runtime.registry.executor(),
+                    &self.config,
+                )
+                .await
+            }
+        };
         if !skill_context.trim().is_empty() {
             prompt = format!("{prompt}\n\n## Attached skills\n{skill_context}");
         }
@@ -731,7 +710,10 @@ impl Scheduler {
             ));
         }
         let turn_id = uuid::Uuid::new_v4().simple().to_string();
-        let create_guard = crate::agent::runtime::TURN_CREATE_LOCK.lock().await;
+        let create_guard = match lock {
+            Some(lock) => lock,
+            None => TURN_CREATE_LOCK.lock().await,
+        };
         if let Some(active) =
             crate::agent::runtime::active_turn_id(&self.db, &conversation_id).await?
         {
@@ -744,7 +726,15 @@ impl Scheduler {
         {
             anyhow::bail!("user already has {limit} active turns");
         }
-        let client_msg_id = format!("job:{}:{run_id}", job.id);
+        let legacy = job.id.starts_with("heartbeat:");
+        let client_msg_id = if legacy && job.next_run_at.is_some() {
+            format!(
+                "heartbeat:{}",
+                job.next_run_at.as_deref().unwrap_or_default()
+            )
+        } else {
+            format!("job:{}:{run_id}", job.id)
+        };
         crate::db::turns::insert_queued(
             &self.db,
             crate::db::turns::NewTurn {
@@ -753,7 +743,7 @@ impl Scheduler {
                 user_id: &job.user_id,
                 bot_id: &job.bot_id,
                 client_msg_id: Some(&client_msg_id),
-                origin: "job",
+                origin: if legacy { "heartbeat" } else { "job" },
                 system_prompt: None,
                 provider_override: None,
                 model_override: None,
@@ -766,10 +756,31 @@ impl Scheduler {
             .ok_or_else(|| anyhow::anyhow!("job turn was not persisted"))?;
         drop(create_guard);
         self.runtime.append_user_message(&turn, &prompt).await?;
-        self.runtime.run_turn(&turn_id).await?;
+        tokio::select! {
+            biased;
+            _ = stopped.changed() => {
+                if crate::db::turns::cancel(&self.db, &turn_id, &now_iso(), true).await? > 0 {
+                    crate::db::approvals::cancel_pending_for_turn(&self.db, &turn_id).await?;
+                    crate::services::review::evidence::stopped(&self.runtime, &turn).await;
+                    let event = record_event(
+                        &self.db,
+                        "turn.cancelled",
+                        Some(&conversation_id),
+                        Some(&turn_id),
+                        None,
+                        serde_json::json!({"job_id": job.id, "run_id": run_id}),
+                    ).await?;
+                    self.runtime.bus.publish_event(event);
+                }
+            }
+            result = self.runtime.run_turn(&turn_id) => result?,
+        }
         let final_turn = crate::db::turns::get(&self.db, &turn_id)
             .await?
             .ok_or_else(|| anyhow::anyhow!("job turn disappeared"))?;
+        if final_turn.status == crate::db::status::TurnStatus::Cancelled {
+            return Ok(("cancelled".into(), String::new(), Some(turn_id)));
+        }
         let output =
             crate::db::messages::last_assistant_content(&self.db, &conversation_id).await?;
         Ok((
@@ -896,6 +907,14 @@ fn shell_quote(value: &str) -> String {
 }
 
 impl crate::agent::tools::SchedulerHandle for Scheduler {
+    fn run_checked_job<'a>(
+        &'a self,
+        job: &'a JobRow,
+        trigger: &'a str,
+    ) -> crate::agent::tools::BoxFuture<'a, anyhow::Result<Option<serde_json::Value>>> {
+        Box::pin(self.run_loaded_job(job.clone(), trigger, None, None))
+    }
+
     fn run_job_now<'a>(
         &'a self,
         job_id: &'a str,

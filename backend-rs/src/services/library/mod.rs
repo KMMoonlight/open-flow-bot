@@ -1,4 +1,5 @@
 mod templates;
+pub(crate) use templates::catalog;
 use crate::{
     agent::{policy::tool_permitted, tools::ToolCallContext},
     auth::Device,
@@ -107,6 +108,14 @@ pub async fn list(s: &AppState, u: &str) -> ApiResult<SkillLibrary> {
         }
         let layers = &policies[&e.bot_id];
         for release in &mut e.versions {
+            let m = &mut release.manifest;
+            if m.accept.is_empty()
+                && let Ok(spec) = templates::recipe(&m.kind)
+            {
+                m.multiple = spec.multiple();
+                m.accept = spec.accept;
+                m.output = spec.output;
+            }
             release.missing = missing(&release.manifest, layers);
             if layers
                 .bot
@@ -117,18 +126,11 @@ pub async fn list(s: &AppState, u: &str) -> ApiResult<SkillLibrary> {
             }
         }
     }
-    let mut templates = vec![];
-    if enabled {
-        for k in templates::KINDS {
-            templates.push(templates::compile(
-                k,
-                k == "csv",
-                None,
-                "可信目录".into(),
-                1,
-            )?)
-        }
-    }
+    let templates = if enabled {
+        templates::catalog()?
+    } else {
+        vec![]
+    };
     Ok(SkillLibrary {
         templates,
         entries,
@@ -169,7 +171,7 @@ async fn source(s: &AppState, u: &str, draft: &SkillDraft) -> ApiResult<(String,
             if b.state != "passed" || b.confirmed_by.is_none() {
                 return Err(ApiError::Conflict("请先确认任务板交付".into()));
             }
-            if draft.kind == "csv" {
+            if templates::recipe(&draft.kind)?.multiple() {
                 target = target.or_else(|| {
                     b.tasks.iter().find_map(|t| {
                         if t.spec.kind == "verify" {
@@ -379,17 +381,13 @@ pub async fn run(s: &AppState, d: &Device, id: &str, input: SkillInputs) -> ApiR
     }
     let mut files = vec![];
     let mut total = 0;
+    let spec = templates::recipe(&m.kind)?;
     for fid in input.files {
         let row = db::files::find_for_user(&s.db, &fid, u)
             .await?
             .ok_or_else(store::missing)?;
         total += row.size;
-        if !(1..=1024 * 1024).contains(&total)
-            || !row
-                .name
-                .to_lowercase()
-                .ends_with(if m.kind == "project" { ".md" } else { ".csv" })
-        {
+        if !(1..=1024 * 1024).contains(&total) || !row.name.to_lowercase().ends_with(&spec.accept) {
             return Err(bad("请核对模板文件格式，输入合计至多 1 MB"));
         }
         let path = super::review::attachment_path(s, u, &row).await?;

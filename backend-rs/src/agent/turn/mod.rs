@@ -6,6 +6,7 @@ pub(crate) mod hooks;
 pub(crate) mod lifecycle;
 pub(crate) mod persist;
 pub(crate) mod plan;
+mod schedule;
 pub(crate) mod step;
 pub(crate) mod stream;
 
@@ -18,6 +19,10 @@ pub(crate) use plan::TurnPlan;
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 struct TurnProgress {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    chat_timezone: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    requested_job_call: Option<String>,
     steps_used: usize,
     edited_paths: Vec<String>,
     verify_rounds: usize,
@@ -49,9 +54,13 @@ impl Checkpoint {
 pub(crate) async fn ready_to_start<'e>(
     db: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
     id: &str,
+    timezone: Option<&str>,
 ) -> Result<(), sqlx::Error> {
-    let progress = serde_json::to_string(&TurnProgress::default())
-        .map_err(|e| sqlx::Error::Encode(Box::new(e)))?;
+    let progress = serde_json::to_string(&TurnProgress {
+        chat_timezone: timezone.map(str::to_owned),
+        ..TurnProgress::default()
+    })
+    .map_err(|e| sqlx::Error::Encode(Box::new(e)))?;
     if !crate::db::turns::save_checkpoint(db, id, &progress).await? {
         return Err(sqlx::Error::RowNotFound);
     }

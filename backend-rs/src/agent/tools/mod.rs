@@ -15,6 +15,7 @@ use crate::agent::providers::ProviderRouter;
 
 mod agent;
 mod browser;
+mod effects;
 mod fs;
 mod goal;
 mod host;
@@ -162,14 +163,58 @@ impl ToolRegistry {
         arguments: &Value,
         context: &ToolCallContext,
     ) -> String {
+        let guard = match crate::services::redact::Redactor::load(
+            &self.context.db,
+            &self.context.config,
+            &context.user_id,
+        )
+        .await
+        {
+            Ok(guard) => guard,
+            Err(error) => return json!({"error":error}).to_string(),
+        };
+        self.execute_guarded(name, arguments, context, &guard).await
+    }
+
+    pub(crate) async fn execute_guarded(
+        &self,
+        name: &str,
+        arguments: &Value,
+        context: &ToolCallContext,
+        guard: &crate::services::redact::Redactor,
+    ) -> String {
+        let result = self.invoke(name, arguments, context, guard).await;
+        guard.output(&result)
+    }
+
+    async fn invoke(
+        &self,
+        name: &str,
+        arguments: &Value,
+        context: &ToolCallContext,
+        guard: &crate::services::redact::Redactor,
+    ) -> String {
+        let expected = arguments.get("_wency_effect");
+        let external;
+        let arguments = if name.starts_with("mcp__") || name.starts_with("plugin__") {
+            let mut cleaned = arguments.clone();
+            if let Some(fields) = cleaned.as_object_mut() {
+                fields.remove("_wency_effect");
+            }
+            external = cleaned;
+            &external
+        } else {
+            arguments
+        };
         if name.starts_with("plugin__") {
-            return match plugins::execute_tool(
+            return match plugins::execute_checked(
                 name,
                 arguments,
                 &self.context.config,
                 self.executor(),
                 &context.user_id,
                 &context.executor_scope(),
+                expected,
             )
             .await
             {
@@ -181,7 +226,7 @@ impl ToolRegistry {
             return match self
                 .context
                 .mcp
-                .call(&context.user_id, name, arguments)
+                .call_checked(&context.user_id, name, arguments, expected)
                 .await
             {
                 Ok(value) => value.to_string(),
@@ -189,9 +234,9 @@ impl ToolRegistry {
             };
         }
         let result = match name {
-            "shell" => self.shell(arguments, context).await,
-            "process" => self.process(arguments, context).await,
-            "execute_code" => self.execute_code(arguments, context).await,
+            "shell" => self.shell(arguments, context, guard).await,
+            "process" => self.process(arguments, context, guard).await,
+            "execute_code" => self.execute_code(arguments, context, guard).await,
             "read_file" => self.read_file(arguments, context).await,
             "write_file" => self.write_file(arguments, context).await,
             "patch" => self.patch(arguments, context).await,
@@ -215,7 +260,7 @@ impl ToolRegistry {
             "skill_manage" => self.skill_manage(arguments, context).await,
             "manage_connections" => self.manage_connections(arguments, context).await,
             "manage_catalog" => self.manage_catalog(arguments, context).await,
-            "cronjob" => self.cronjob(arguments, context).await,
+            "cronjob" => self.cronjob(arguments, context, guard).await,
             "subagent" => self.subagent(arguments, context).await,
             "subagent_status" => self.subagent_status(arguments, context).await,
             "memory" => self.memory(arguments, context).await,

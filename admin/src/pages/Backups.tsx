@@ -163,7 +163,6 @@ export function BackupsPage() {
               <EmptyState
                 icon={DatabaseBackup}
                 title="创建首份备份"
-                description="立即备份一次，或开启自动备份让服务端定时执行。"
               />
             ) : (
               <div className="overflow-x-auto">
@@ -228,8 +227,8 @@ export function BackupsPage() {
             )}
           </Card>
 
-          <div className="flex items-start gap-2 rounded-lg border border-hairline bg-canvas px-3 py-3 text-[12px] text-ink-muted">
-            <Terminal size={16} strokeWidth={1.5} className="mt-1 shrink-0" />
+          <details className="text-[13px] text-ink-muted">
+            <summary className="cursor-pointer py-2"><Terminal size={16} strokeWidth={1.5} className="mr-2 inline-block" />恢复备份</summary>
             <div className="min-w-0 break-words">
               恢复备份时，暂停服务后运行{" "}
               <code className="font-mono text-ink">
@@ -239,7 +238,7 @@ export function BackupsPage() {
               ）在原位置替换数据库。加密归档需要同一个{" "}
               <code className="font-mono text-ink">BACKUP_KEY</code>。
             </div>
-          </div>
+          </details>
         </div>
       )}
 
@@ -248,12 +247,6 @@ export function BackupsPage() {
         onClose={() => setConfirming(false)}
         onConfirm={createBackup}
         title="立即创建备份？"
-        message={
-          <>
-            服务端会对数据库做一次一致性快照（VACUUM INTO），并复制数据目录与插件目录。
-            大型仓库通常需要几十秒。
-          </>
-        }
         confirmLabel="开始备份"
         loading={busy}
       />

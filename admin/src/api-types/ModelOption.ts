@@ -1,0 +1,1 @@
+export type ModelOption = { provider: string, model: string, name: string | null, effort: string | null, efforts: Array<string>, context_window: number | null, max_output_tokens: number | null, supports_images: boolean | null, supports_reasoning: boolean | null, supports_reasoning_effort: boolean | null, supports_tools: boolean | null, };

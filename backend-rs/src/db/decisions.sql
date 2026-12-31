@@ -10,7 +10,7 @@ WITH turn_actions(kind, id, turn_id, version, updated_at, expires_at) AS (
     SELECT m.kind, t.id, t.id, NULL, COALESCE(t.finished_at,t.created_at), NULL
       FROM manual_recoveries m JOIN turns t ON t.id=m.turn_id
       WHERE m.user_id=?1 AND NOT ?3 AND (m.kind='resume' OR
-        (?5 AND m.turn_id NOT IN (SELECT value FROM json_each(?13))))
+        (?5 AND m.turn_id NOT IN (SELECT value FROM json_each(?11))))
 ),
 decisions(kind,id,container,item,version,title,updated_at,expires_at) AS (
     SELECT a.kind, a.id, t.conversation_id, a.turn_id, a.version,
@@ -30,7 +30,7 @@ decisions(kind,id,container,item,version,title,updated_at,expires_at) AS (
       FROM board_decisions x JOIN bot_teams g ON g.id=x.team_id AND g.user_id=x.user_id
      WHERE x.user_id=?1 AND ?6 AND (NOT ?3 OR x.kind='board_review')
     UNION ALL
-    SELECT CASE i.state WHEN 'queued' THEN 'project_run' WHEN 'requested' THEN 'project_delivery' ELSE 'project_send' END,
+    SELECT 'project_run',
            i.id,p.id,NULL,CAST(i.revision AS TEXT),p.title,i.updated_at,NULL
       FROM projects p JOIN project_items i ON i.project=p.id
       JOIN project_members o ON o.project=p.id AND o.user_id=p.owner AND o.status='active' AND o.role='owner'
@@ -41,10 +41,8 @@ decisions(kind,id,container,item,version,title,updated_at,expires_at) AS (
       JOIN bots b ON b.id=p.bot_id AND b.user_id=p.owner AND b.archived_at IS NULL
      WHERE p.owner=?1 AND NOT ?3 AND ?7
        AND (json_array_length(?8)=0 OR i.actor IN (SELECT value FROM json_each(?8)))
-       AND ((i.kind='instruction' AND i.state='queued'
-            AND NOT EXISTS(SELECT 1 FROM project_items x WHERE x.project=p.id AND x.state='running'))
-         OR (i.kind='delivery' AND ?9 AND (i.state='requested'
-            OR (i.state='confirmed' AND i.approval=o.id AND i.approval_device=?2))))
+       AND i.kind='instruction' AND i.state='queued'
+       AND NOT EXISTS(SELECT 1 FROM project_items x WHERE x.project=p.id AND x.state='running')
     UNION ALL
     SELECT CASE x.state WHEN 'review' THEN 'share_review' WHEN 'changes' THEN 'share_changes' ELSE 'share_take' END,
            x.id,p.id,NULL,CAST(x.revision AS TEXT),p.title,x.updated_at,NULL
@@ -65,9 +63,9 @@ decisions(kind,id,container,item,version,title,updated_at,expires_at) AS (
            json_extract(w.body,'$.repo'),w.updated_at,NULL
       FROM weekly_records w WHERE w.user_id=?1 AND w.kind='draft' AND NOT ?3
        AND json_extract(w.body,'$.trial')=0
-       AND (?14 OR json_extract(w.body,'$.digest') IS NULL)
+       AND (?12 OR json_extract(w.body,'$.digest') IS NULL)
        AND (json_extract(w.body,'$.state')='uncertain'
-           OR ((CASE WHEN json_extract(w.body,'$.chat') IS NULL THEN ?10 ELSE ?14 AND ?15 END)
+           OR (json_extract(w.body,'$.chat') IS NOT NULL AND ?12 AND ?13
                AND json_extract(w.body,'$.state')='confirmed' AND json_extract(w.body,'$.confirmed_by')=?2))
 )
 SELECT d.*, count(*) OVER () AS total,
@@ -75,4 +73,4 @@ SELECT d.*, count(*) OVER () AS total,
         SELECT a.tool_name FROM approvals a WHERE a.id=d.id AND a.turn_id=d.item
     ) END AS tool
 FROM decisions d
-ORDER BY updated_at DESC,kind='question' DESC,kind,container,id,item LIMIT ?11 OFFSET ?12
+ORDER BY updated_at DESC,kind='question' DESC,kind,container,id,item LIMIT ?9 OFFSET ?10

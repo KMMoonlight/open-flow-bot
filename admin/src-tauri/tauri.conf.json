@@ -1,0 +1,52 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "productName": "Wency",
+  "version": "0.1.0",
+  "identifier": "app.wency.desktop",
+  "build": {
+    "beforeDevCommand": "npm run desktop:web -- --host 127.0.0.1 --port 1420 --strictPort",
+    "devUrl": "http://127.0.0.1:1420",
+    "beforeBuildCommand": "npm run desktop:assets",
+    "frontendDist": "../dist-desktop"
+  },
+  "app": {
+    "windows": [{
+      "label": "main",
+      "create": false,
+      "title": "Wency",
+      "width": 1366,
+      "height": 768,
+      "minWidth": 320,
+      "minHeight": 360,
+      "dragDropEnabled": false
+    }],
+    "security": {
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost wss: ws://localhost:* ws://127.0.0.1:*; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'",
+      "capabilities": [{
+        "identifier": "workspace",
+        "windows": ["main"],
+        "permissions": [
+          "dialog:allow-save",
+          "fs:allow-write-file",
+          "opener:allow-open-url",
+          "opener:allow-default-urls",
+          "notification:allow-notify",
+          "notification:allow-is-permission-granted",
+          "notification:allow-request-permission",
+          "notification:allow-register-listener",
+          "notification:allow-remove-listener"
+        ]
+      }]
+    }
+  },
+  "plugins": { "http": { "scopeRedirects": true } },
+  "bundle": {
+    "active": true,
+    "targets": ["app", "dmg"],
+    "icon": ["icons/icon.icns", "icons/icon.png"],
+    "macOS": {
+      "minimumSystemVersion": "14.0",
+      "signingIdentity": "-"
+    }
+  }
+}

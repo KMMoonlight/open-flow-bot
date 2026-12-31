@@ -39,10 +39,10 @@ pub struct BotUpdate {
 }
 
 fn parse_settings(row: &users::BotRow) -> Value {
-    serde_json::from_str::<Value>(&row.settings_json)
-        .ok()
-        .filter(Value::is_object)
-        .unwrap_or_else(|| json!({}))
+    let mut settings = serde_json::from_str::<serde_json::Map<String, Value>>(&row.settings_json)
+        .unwrap_or_default();
+    settings.remove("max_turn_tokens");
+    Value::Object(settings)
 }
 
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
@@ -234,7 +234,6 @@ const BOT_SETTING_KEYS: &[&str] = &[
     "auto_memory",
     "max_steps",
     "max_context_tokens",
-    "max_turn_tokens",
     "daily_token_budget",
     "input_cost_per_million",
     "output_cost_per_million",
@@ -314,10 +313,10 @@ fn validate_bot_settings(
             "max_steps" => {
                 if !value
                     .as_i64()
-                    .is_some_and(|number| (1..=100).contains(&number))
+                    .is_some_and(|number| (1..=1_000).contains(&number))
                 {
                     return Err(ApiError::BadRequest(
-                        "max_steps must be between 1 and 100".into(),
+                        "max_steps must be between 1 and 1000".into(),
                     ));
                 }
             }
@@ -328,16 +327,6 @@ fn validate_bot_settings(
                 {
                     return Err(ApiError::BadRequest(
                         "max_context_tokens is out of range".into(),
-                    ));
-                }
-            }
-            "max_turn_tokens" => {
-                if !value
-                    .as_i64()
-                    .is_some_and(|number| (500..=2_000_000).contains(&number))
-                {
-                    return Err(ApiError::BadRequest(
-                        "max_turn_tokens is out of range".into(),
                     ));
                 }
             }

@@ -18,19 +18,33 @@ function adminEntry(): Plugin {
   };
 }
 
-export default defineConfig({
-  plugins: [adminEntry(), react(), tailwindcss()],
-  resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
-  build: {
-    rolldownOptions: {
-      input: {
-        workspace: fileURLToPath(new URL("./index.html", import.meta.url)),
-        admin: fileURLToPath(new URL("./admin/index.html", import.meta.url)),
+export default defineConfig(({ mode }) => {
+  const desktop = mode === "desktop";
+  const entry: Plugin = {
+    name: "desktop-entry",
+    transformIndexHtml: {
+      order: "pre",
+      handler: html => html
+        .replace("/src/workspace/main.tsx", "/src/desktop/main.tsx")
+        .replace(/<link rel="icon"[^>]+>/, ""),
+    },
+  };
+  return {
+    plugins: [desktop ? entry : adminEntry(), react(), tailwindcss()],
+    resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
+    build: {
+      outDir: desktop ? "dist-desktop" : "dist",
+      copyPublicDir: !desktop,
+      rolldownOptions: {
+        input: {
+          workspace: fileURLToPath(new URL("./index.html", import.meta.url)),
+          ...(!desktop && { admin: fileURLToPath(new URL("./admin/index.html", import.meta.url)) }),
+        },
       },
     },
-  },
-  server: {
-    port: 5173,
-    proxy: { "/v1": { target: process.env.VITE_API_PROXY ?? "http://127.0.0.1:8080", changeOrigin: true, ws: true } },
-  },
+    server: {
+      port: 5173,
+      proxy: desktop ? undefined : { "/v1": { target: process.env.VITE_API_PROXY ?? "http://127.0.0.1:8080", changeOrigin: true, ws: true } },
+    },
+  };
 });

@@ -9,11 +9,31 @@
 
 两个应用使用各自的 HTML、入口脚本、路由和导航。构建后分别输出 `dist/index.html` 与 `dist/admin/index.html`，共享资源放在 `dist/assets/`。
 
+两个入口共用[电脑端访问检查](src/renderDesktop.tsx)。手机和平板浏览器暂时只显示「请在电脑上打开 Wency」。页面保留原网址，跳过登录、账号请求和 Service Worker 注册。设备识别使用浏览器提供的标识与 iPadOS 多点触控信息，电脑缩窄窗口仍可使用工作空间。此限制只作用于 Web 界面，API 继续沿用现有认证与授权。
+
+## macOS 桌面版
+
+打开 DMG，把 Wency 拖入「应用程序」。首次启动填写服务器根地址，例如 `https://wency.example.com`。只填域名时自动使用 HTTPS，可指定端口。本机开发可用 `http://127.0.0.1:8080` 或 `http://localhost:8080`。连接成功后登录现有账号。要换服务器，在侧栏退出账号，在登录页点「更换服务器」。断线后可重新连接或返回登录。
+
+关闭窗口会保留菜单栏图标，点图标或 Dock 可以重新打开。按 ⌘Q 完全退出。任务仍在服务器执行。「通知 → 通知设置」可开启桌面提醒，应用运行时按服务器和账号记录选择。对话导出和文件下载由系统询问保存位置。后台入口与外部链接在默认浏览器中打开，浏览器使用自己的登录状态。
+
+在 `admin/` 使用安装了 Xcode 的 Apple 芯片 Mac 和 Rust 1.100.1 构建。最低运行系统为 macOS 14。Web 版仍使用 `npm run build` 生成 `dist/`，桌面构建只将工作空间入口与静态资源写入 `dist-desktop/`，由 Tauri 嵌入应用。后端、模型密钥、数据库和管理后台均留在服务器。
+
+```sh
+npm ci
+RUSTUP_TOOLCHAIN=1.100.1 npm run desktop:dev
+RUSTUP_TOOLCHAIN=1.100.1 CI=true npm run desktop:build
+```
+
+开发和打包命令分别执行。产物在 `src-tauri/target/release/bundle/macos/` 与 `src-tauri/target/release/bundle/dmg/`。默认采用本机临时签名。公开分发需另用 Developer ID 签名并提交 Apple 公证。将新版本拖入「应用程序」可手动更新。
+
+`npm run desktop:assets` 只生成桌面资源。`npm run desktop:preview` 仅预览页面，原生连接需在 Tauri 内运行。构建资源后可用 `npm run test:desktop` 检查连接和登录流程，需已构建的本地 Rust API 及 Playwright Chromium。该脚本使用隔离数据库、模拟模型和模拟的 Tauri 通信接口，直接连接本地 API 的 WebSocket。原生钥匙串、文件保存和菜单栏另在 macOS 验证。
+
 ## 用户工作空间
 
-前端开发和验收必须遵守 [Wency 前端设计与交互规范](../DESIGN.md) 与[项目规则](../AGENTS.md)。布局沿用 [DS-Bot](https://github.com/Fei2411/DS-Bot) 的侧栏和单列对话结构。侧栏助手行会提示继续最近对话或开始新对话。桌面侧栏和手机顶栏提供「新对话」。在对话中点标题可打开操作菜单，点助手可查看详情。
+前端开发和验收必须遵守 [Wency 前端设计与交互规范](../DESIGN.md) 与[项目规则](../AGENTS.md)。布局沿用 [DS-Bot](https://github.com/Fei2411/DS-Bot) 的侧栏和单列对话结构。点侧栏助手名称回到进行中或最近的对话，点右侧「＋」与该助手开始新对话。鼠标悬停或键盘聚焦助手行时显示「＋」。在对话中点标题可打开操作菜单，点助手可查看详情。
 
-首页示例只填入草稿。点「添加与工具」选择文件、拍照、语音或更多操作，模型从顶栏选择。桌面 Enter 发送，Shift+Enter 换行，触屏 Enter 换行。普通回复可直接阅读、复制和修改，其他用途在「更多」中选择。定时任务、文件、待我处理和通知始终从侧栏进入。
+新对话首次发送时创建。点「添加与工具」直接选择文件。在输入框右下角选择模型和思考程度，当前对话沿用选择。选「默认」恢复跟随助手。可在输入框粘贴文字、链接或图片。草稿仅在本机保留。桌面 Enter 发送，Shift+Enter 换行，触屏 Enter 换行。普通回复可直接阅读、复制和追问。「更多」按权限提供执行详情、复核交接与文档投递。定时任务、文件、待我处理和通知始终从侧栏进入。
 
 消息与交互支持：
 
@@ -21,8 +41,8 @@
 - 图片缩略图与放大、音视频播放器、文档提取文本预览、文件下载；私有附件通过认证读取，不在 URL 中携带凭证。
 - WebSocket 增量回复，断线自动重连并用 REST 补齐；连接不可用时继续轮询，重新联网或返回页面后同步。
 - 初次读取骨架、排队、发送、上传、生成、停止、失败与中断提示。发送失败保留草稿和附件，同一内容重试沿用请求标识。
-- [消息队列试用](../DEPLOY.md#conversation-queue)开启后，忙时可「排到后面」。列表支持编辑、替换附件、排序、撤回和暂停。网页关闭后由服务端继续派发。
-- [直接执行和执行记录试用](../DEPLOY.md#task-progress)开启后，沿用原输入框。账号偏好支持「排队」与「补充本轮」，本条可临时切换。补充本轮接受纯文本，补充记录显示目标步骤与回执。执行记录页可筛选全部对话和自动化回合，查看步骤、用量并定位原消息。
+- [消息队列试用](../DEPLOY.md#conversation-queue)开启后，忙时可「排到后面」。输入框上方每行显示一条待发消息，开始执行后移出。点正文可编辑或替换附件，点「引导」将符合条件的文字补充给当前任务。行末可撤回，更多操作可调序或暂停队列。网页关闭后由服务端继续派发。
+- [直接执行和执行记录试用](../DEPLOY.md#task-progress)开启后，沿用原输入框。空输入显示暂停或继续，输入后原位显示发送。点击发送或桌面按 Enter 沿用「排队」或「补充本轮」偏好，⌘Enter（Windows 和 Linux 用 Ctrl+Enter）只为本条切换。补充本轮接受纯文本，从「对话选项 → 补充记录」查看目标步骤与回执。执行记录页可筛选全部对话和自动化回合，查看步骤、用量并定位原消息。
 - [暂停、侧问和交付审阅](../DEPLOY.md#turn-review)可分别按账号开启。在任务卡暂停或继续，点「侧问」或输入 `/side`、`/btw` 查看本地摘要，发送后单独计量。任务结束后点「查看交付」，核对文件差异和验证记录，可确认结果或带着选定文件在新对话中要求修改。
 - 对话内处理工具审批、单选/多选追问和多个问题，也可从「待我处理」进入。
 - 历史分页、复制、导出与删除。阅读旧消息时保持滚动位置，通过「回到最新消息」返回底部。
@@ -31,24 +51,27 @@
 | --- | --- |
 | 首页 | `/` |
 | 全部对话 | `/conversations`、`/conversations/:id` |
-| 执行记录和原消息 | `/executions`、`/conversations/:id?turn=:turnId` |
+| 执行记录、子任务和原消息 | `/executions`、`/executions?filter=children`、`/conversations/:id?turn=:turnId` |
 | 交付审阅 | `/conversations/:id?turn=:turnId&review=1` |
 | 我的助手 | `/bots` |
-| 定时任务 | `/jobs` |
-| 文件与版本 | `/files`、`/files?view=result`、`/files?view=file`、`/files?pinned=true`。固定可与范围组合，旧链接 `/files?view=saved` 仍有效 |
-| 搜索与原消息 | `/search`、`/search/messages`、`/conversations/:id?message=:seq` |
-| 文档投递与周报 | `/files/deliveries`、`/jobs/reports` |
+| 定时任务 | `/jobs` 按时间执行，`/jobs?trigger=event` 按事件触发 |
+| 技能 | `/skills` 浏览市场、从 GitHub 或本地安装，`/skills?tab=installed` 更新、启停和卸载，`/skills?tab=personal` 管理个人技能，`/skills?tab=templates` 查看模板、试运行和版本 |
+| 文件与版本 | `/files`、`/files?preview=:id`、`/files?view=result`、`/files?view=file`、`/files?pinned=true`。固定可与范围组合，旧链接 `/files?view=saved` 仍有效 |
+| 搜索与原消息 | `/search`、`/search?scope=messages`、`/conversations/:id?message=:seq` |
+| 文档投递 | `/files/deliveries` |
 | 协作与交接 | `/projects`、`/projects/:id`、`/projects/:id?exchange=:exchangeId` |
-| 接续与分享 | `/share` |
-| 服务连接 | `/connections`、`/connections/browser` |
-| 个人凭证 | `/connections/credentials` |
+| 服务与凭证 | `/connections`，可按 `type=services`、`credentials`、`reports` 或 `browser` 筛选 |
 | 待我处理 | 开启执行记录时为 `/executions?filter=attention`，关闭时为 `/approvals` |
 | 提问与审批、通知 | `/approvals`、`/notifications` |
 | 账号与安全 | `/account` |
 | 偏好设置、登录设备 | `/settings`、`/devices` |
-| 更多工具 | `/memories`、`/skills`、`/goals`、`/subagents`、`/snapshots`、`/search`、`/webhooks`、`/hooks` |
+| 更多工具 | `/memories`、`/goals`、`/snapshots`、`/settings/hooks` |
 
-旧的 `/mcp` 和 `/secrets` 地址分别跳转到服务连接和个人凭证页。
+在「定时任务」中选定运行对话，可以勾选「仅在对话空闲时运行」。对话忙时任务等待，空闲后执行一次。选「按事件」可让签名事件进入指定对话，或直接选用已有任务。
+
+从「技能 → 模板与版本」复制一份个人技能，编辑并保存后，可在时间任务的「技能」栏选用。合并表格、项目巡检和工作记录汇总都由 [SKILL.md 模板](../backend-rs/src/services/library/catalog)提供。任务板用同一批模板预填步骤，提交前可调整分工和核验条件。
+
+旧的消息检索、技能库、文件检查、子任务、Webhook 和各类连接链接会跳转到对应的筛选或预览。`/mcp` 和 `/secrets` 分别打开服务与个人凭证。
 
 每个用户拥有独立的助手、对话、文件和凭证。保存 API Key、完整的 Header 令牌（如 `Bearer <token>`）、OAuth Client Secret / Refresh Token 后，可在服务连接中按名称选用。浏览器登录凭据按站点保存。
 
@@ -78,10 +101,10 @@
 
 - 桌面使用助手侧栏与可展开的详情栏，窄屏改为抽屉，聊天输入框跟随可视高度固定在底部。
 - 助手使用卡片、对话使用摘要列表；640px 以下用户和凭证列表改为卡片，其余宽表局部滚动。
-- 触屏提供至少 44px 的操作区域，手机输入使用 16px 字号，弹窗适配安全区和可视高度。
+- 触屏提供至少 44px 的操作区域，窄屏输入使用 16px 字号，弹窗适配安全区和可视高度。
 - 抽屉与弹窗支持 Escape、焦点循环与关闭后的焦点恢复。
 
-用户端提供首页分段淡入、新消息入场、助手切换、抽屉开合、按钮按压与卡片悬停反馈。流式文字更新和历史分页不会重播消息动画；抽屉退出时保留焦点约束，关闭后恢复焦点。系统启用「减少动态效果」时，动画和过渡自动关闭。
+工作空间、管理后台和桌面客户端共用 [GSAP 动效](src/components/motion.ts)。登录页和侧栏分段显示，新对话按助手头像、标题、输入框的顺序淡入。工具选项、模型菜单、弹窗和提示出现时即可操作。助手详情支持在关闭途中重新打开。流式追加文字和历史分页保持阅读位置，只有新增消息入场。系统启用「减少动态效果」时立即结束动画。
 
 ## 本地开发
 
@@ -125,9 +148,13 @@ WEB_TEST_PREVIEW=1 npm run test:web
 - 管理员可取消角色变更或在失败后重试。对照当前账号用量、实例运行时间和审计详情，核对权限与实际请求。
 - 用键盘和触屏切换同名助手与对话，回到原草稿。分别在开启与关闭执行记录时检查导航、待处理入口、通知筛选及触控区域。
 
-`test:web` 检查 29 个页面的主标题和整页宽度。`test:lookup` 检查文件分页、固定筛选、检索条件和返回位置。Web 与 API 请配套更新，文件查找与组合筛选分别使用 `/v1/files` 的 `q`、`id` 和 `/v1/lookup` 的 `pinned_only`，见[接口约定](../docs/reference.md)。
+`test:web` 使用手机和平板浏览器标识检查两个入口的访问提示，另用电脑浏览器检查 29 个页面的主标题和整页宽度。下文专项中的手机场景沿用电脑浏览器标识，模拟窄屏和触摸操作。`test:lookup` 检查文件分页、固定筛选、检索条件和返回位置。Web 与 API 请配套更新，文件查找与组合筛选分别使用 `/v1/files` 的 `q`、`id` 和 `/v1/lookup` 的 `pinned_only`，见[接口约定](../docs/reference.md)。
 
 再按影响范围选择 `test:models`、`test:materials`、`test:journey` 和以下专项。参见[当前界面验收记录](../docs/product-upgrade-v2-03-07-acceptance.md#interface)。
+
+### 新装预设、计划和异常提醒
+
+在上面的生产构建执行 `WEB_TEST_PREVIEW=1 npm run test:automation`。脚本读取仓库的 `.env.example`，在临时数据目录启动 API，使用本地模拟模型和执行器。核对六项预设、普通回复、计划与触发器的暂停及启用、一次审批、跨账号访问、撤权和旧计划、凭证脱敏、连续失败和预算恢复。通知页按桌面、手机与矮屏核对筛选控件、长助手名、状态图标与颜色、操作位置和触控范围，复演已读失败后重试、恢复未读、删除、全部已读及原提醒解除。历史投递回执与旧链接兼容见 `WEB_TEST_PREVIEW=1 npm run test:reports`，文档授权恢复见 `WEB_TEST_PREVIEW=1 npm run test:documents`。
 
 ### 消息队列专项验收
 
@@ -198,7 +225,7 @@ nginx.conf                  双入口与 API 反向代理
 <a id="upgrade-qa"></a>
 ### 任务板、自动化、文件与多人协作验收
 
-从仓库根目录构建 `cargo build --locked --manifest-path backend-rs/Cargo.toml --bin api --bin executor --bin admin`。安装 `browser` 和 `admin` 的锁定依赖，在 `admin` 安装 Chromium 并运行 `npm run build`。使用 Node 22.13 或更高版本。下面的命令在 `admin` 执行，每组独立运行，截图写入 `test-results`。
+从仓库根目录构建 `cargo build --locked --manifest-path backend-rs/Cargo.toml --bin api --bin executor --bin admin`。安装 `browser` 和 `admin` 的锁定依赖，在 `admin` 安装 Chromium 并运行 `npm run build`。使用 Node 22.13 或更高版本。下面的命令在 `admin` 执行，每组独立运行，截图写入 `test-results`。可用 `WENCY_TEST_API` 和 `WENCY_TEST_DIST` 指向独立构建的 API 可执行文件和前端产物绝对路径。技能市场专项默认使用本地数据，模拟搜索失败、换词、重试和翻页。设置 `SKILL_TEST_SH=1` 后会从 skills.sh 实际搜索、在隔离账号一键安装并验证更新检查和对话审批。设置 `SKILL_TEST_GITHUB=1` 可验证 GitHub 直接导入与对话安装。
 
 ```bash
 export WEB_TEST_PREVIEW=1
@@ -206,12 +233,13 @@ npm run test:boards -- --rounds 3
 npm run test:reports -- --rounds 3
 npm run test:handoff
 npm run test:skills
+npm run test:skill-market
 npm run test:memory -- --rounds 2
 npm run test:mobile -- --rounds 2
 npm run test:projects -- --rounds 2
 ```
 
-- D2 使用本机浏览器侧车和合成站点。D3、D4 使用模拟 GitHub 与模拟收件箱。E3 使用真实 Service Worker 和模拟设备权限，E5 验证两个独立账号的桌面与手机浏览器。
+- D2 使用本机浏览器侧车和合成站点。`test:reports` 用临时账号验证普通计划照常执行、旧周报停用、旧链接跳转和回执核对。E3 使用真实 Service Worker 和模拟设备权限，E5 验证两个独立账号的桌面与手机浏览器。
 - D5 用 `FILE_REVIEW_PYTHON` 指向带 `python-docx`、`python-pptx`、`openpyxl`、`reportlab`、`Pillow`、`pdfminer.six` 的 Python 3。路径中提供 LibreOffice 的 `soffice` 和 Poppler 的 `pdfinfo`、`pdftoppm`。Linux 另装 libseccomp2 与 DejaVu 字体。运行 `npm run test:files`，再用 `WEB_TEST_INSPECT=1 npm run test:review -- --web-only --delivery-only` 复验交付入口。安装 Tesseract 的英文和简体中文语言包后，`WEB_TEST_OCR=1 npm run test:files` 额外验证两页图像型 PDF 的文本和置信度。
 - E4 和 D6 分别运行 `npm run test:isolation`、`npm run test:workbench`。使用临时账号、Git 工作区和隔离子进程，macOS 需要系统 sandbox-exec，Linux 需要 Bubblewrap 和可用的用户命名空间。命令行生命周期默认使用本地 Git 和标准输入。macOS 可用 `WENCY_TEST_CLI` 指定已安装的 Codex CLI 绝对路径，执行断网版本检查。
 - [逐项说明与证据](../docs/upgrade-acceptance.md)和[回退步骤](../DEPLOY.md#upgrade-trials)列出适用范围。共享项目和文件授权均由 API 核验，页面按 `/v1/me` 的能力清单呈现对应入口。
@@ -237,8 +265,8 @@ do
 done
 ```
 
-- `journey` 同时启用多个日常入口，贯穿手机起草、电脑接续、搜索、复用、返回手机与停止。验证真实点击和请求次数。
+- `journey` 同时启用多个日常入口，贯穿手机起草与发送、电脑查看结果、搜索、复用、返回手机与停止。验证真实点击和请求次数。
 - `documents` 使用独立 Apache、`htpasswd` 和 `unzip`。macOS 使用系统 httpd。Ubuntu 安装 `apache2-bin apache2-utils unzip`。脚本在临时目录内启动专用 WebDAV 服务。
-- `places` 和 `handoff` 使用浏览器侧车、隔离 Chromium 和合成站点。`receive` 验证浏览器对分享请求的实际接收，设备菜单在目标系统单独核对。
+- `places` 和 `handoff` 使用浏览器侧车、隔离 Chromium 和合成站点。`receive` 验证本机草稿、手动添加文件、旧链接与登录返回。
 - `code-threads` 单独运行。macOS 的 `WENCY_TEST_CLI` 指向已安装在 `/Applications` 内的实际 Codex 二进制。使用 `WEB_TEST_PREVIEW=1 TEST_CODE_SANDBOX=seatbelt npm run test:code-threads` 检查跨回合恢复、受限更改提议和工作树提交。使用临时 CLI 目录和本地模拟端点，核对 CLI 和 Git 的真实输出。
 - 旧版入口继续使用 `web`、`queue`、`progress`、`decisions`、`review`、`boards`、`reports`、`files`、`handoff`、`skills`、`memory`、`mobile`、`isolation`、`workbench`、`projects`、`branch-teams` 回归。文件检查与本机沙箱依赖见上节。

@@ -1,3 +1,5 @@
+import { desktop } from "@/desktop/bridge";
+import { effortLabels } from "@/reasoning";
 import type { SendChoice } from "./followUp";
 
 export type DraftFile = {
@@ -16,7 +18,6 @@ export type Submission = {
   instructionFor?: string; edit?: EditTarget; caret?: Caret;
 };
 export type Draft = {
-  received?:string[];
   selection?:Selection;
   text?: string; files?: DraftFile[]; choice?: SendChoice | null; caret?: Caret;
   pending?: Submission; edit?: EditTarget; fromBranch?: boolean;
@@ -59,7 +60,7 @@ function validEdit(edit?: EditTarget) {
 
 function validSelection(sel?:Selection){
   return !sel||sel.choice===null||!!(sel.choice&&typeof sel.choice.model==="string"&&typeof sel.choice.provider==="string"&&
-    (sel.choice.effort===null||["low","medium","high"].includes(sel.choice.effort)));
+    (sel.choice.effort===null||typeof sel.choice.effort === "string" && Object.hasOwn(effortLabels, sel.choice.effort)));
 }
 function decode(raw: string | null): Draft {
   if (!raw) return {};
@@ -79,7 +80,7 @@ function decode(raw: string | null): Draft {
 }
 
 export function draftStore(me: { device_id: string; user: { id: string } }, scope: string) {
-  const key = prefix + JSON.stringify([me.user.id, me.device_id, scope]);
+  const key = prefix + (desktop ? desktop.server + ":" : "") + JSON.stringify([me.user.id, me.device_id, scope]);
   const session = generation;
   let last: string | null | undefined;
   let cached: Draft = {};

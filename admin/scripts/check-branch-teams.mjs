@@ -309,11 +309,23 @@ async function teams(ctx, round) {
   form.append('file', new Blob(['other account'], { type: 'text/plain' }), '他人的说明.txt');
   const foreign = await request('/files',form,bob);
   await send(post('跨账号附件',1,{file_ids:[foreign.id]}),{status:404});
-  const plain=post('阅读 @同事 https://example.test/@同事 @private.txt，工具输出 @审查');
+  assert.equal((await request('/me')).side_questions_enabled,true);
+  for (const text of ['/side',' /btw\n进度如何','/side 让主任务补上风险分析']) {
+    const error=await send(post(text,1,{mentions:[dev.id]}),{status:400});
+    assert.match(JSON.stringify(error),/侧问仅限单聊/);
+  }
+  assert.deepEqual((await request(path)).messages,[]);
+  assert.equal(engine.group.length,groupStart);
+  const plain=post('/sidebar 阅读 @同事 https://example.test/@同事 @private.txt，工具输出 @审查');
   const [one,two] = await Promise.all([send(plain),send(plain)]);
   assert.equal(one.message_id,two.message_id);
   assert.equal(one.assignments.length,1);
   assert.equal(one.assignments[0].bot_id,dev.id);
+  for (const id of [team.id,one.message_id,one.assignments[0].id,one.assignments[0].session_id]) {
+    const side='/turns/'+id+'/side';
+    await request(side,null,{status:404});
+    await request(side,{client_msg_id:randomUUID(),through_seq:1,quote:'x',question:'让主任务补上风险分析'},{status:404});
+  }
   await send({...plain,text:'另一条消息'},{status:409});
   const step=await settled(request,path);
   const first=step.messages[1];
@@ -356,6 +368,7 @@ async function teams(ctx, round) {
   await gate.wait();
   assert.deepEqual(ids(await request(path),waiting.message_id).map(t=>t.status),['running','queued']);
   await request(path,{...group,revision:1,members:[group.members[0]]},put);
+  await send(post('/btw 进度如何',2),{status:400});
   assert.equal(ids(await request(path),waiting.message_id)[1].status,'blocked');
   await send(post('过期',1),{status:409});
   await send(post('已移除的成员',2,{mentions:[review.id]}),{status:409});
@@ -528,7 +541,7 @@ async function web(ctx){
   await button(pc,'从这里分支').click();
   await button(pc,'创建分支').waitFor();
   assert.equal(await pc.locator('.ws-user-text').textContent(),literal);
-  assert.equal(await pc.locator('.ws-branch-prompt').textContent(),literal);
+  assert.equal(await pc.locator('.ws-branch-prompt').count(),0);
   await unlink(file('example.txt'));
   console.log('B3 UI original and draft show the same authored text without server paths');
 
@@ -599,13 +612,28 @@ async function web(ctx){
   console.log('B3 UI read-only rollback with retained download');
 }
 
+async function checkGroupSide(page,command) {
+  const chat=field(page,'群消息');
+  assert.equal(await button(page,'侧问').count(),0);
+  await chat.fill(command);
+  await visible(page,'侧问仅限单聊');
+  assert.ok(await button(page,'发送群消息').isDisabled());
+  await chat.press('Enter');
+  assert.equal((await chat.inputValue()).trim(),command);
+  assert.ok(await chat.evaluate(el=>el===document.activeElement));
+  assert.equal(await field(page,'侧问内容').count(),0);
+  await chat.fill('文档中提到了 /side');
+  assert.ok(await button(page,'发送群消息').isEnabled());
+  assert.equal(await page.getByText('侧问仅限单聊').count(),0);
+  await chat.fill('');
+}
 async function teamWeb(ctx) {
   const {request, page, dev, review, restart} = ctx;
   const pc=await page('/teams',false,false);
   pc.setDefaultTimeout(18000);
   await button(pc,'新建群聊').click();
   await field(pc,'群名').fill('交付组');
-  const label=(bot)=>bot.name+' · '+bot.id.slice(-6);
+  const label=bot=>bot.name;
   const box=(name)=>pc.getByRole('checkbox',{name,exact:true});
   await box('允许成员阅读随消息选择的文件').check();
   for(const bot of [dev,review]){
@@ -619,6 +647,8 @@ async function teamWeb(ctx) {
   await chat.waitFor();
   const room=new URL(pc.url()).pathname;
   const before=engine.group.length;
+  await checkGroupSide(pc,'/side 进度如何');
+  assert.deepEqual((await request(room)).messages,[]);
   await chat.press('Shift+Digit2');
   await pc.keyboard.insertText('审');
   const matches=pc.getByRole('group',{name:'选择成员'}).getByRole('button');
@@ -634,7 +664,9 @@ async function teamWeb(ctx) {
   assert.equal(await button(pc,'发送群消息').isEnabled(),true);
   await chat.press('Enter');
   await until(()=>engine.group.length===before+1,'coordinator call');
-  await visible(pc,'dev-fixture');
+  await pc.locator('.ws-team-usage summary').first().click();
+  await pc.locator('.ws-team-usage[open]').getByText(/dev-fixture/).waitFor();
+  await pc.locator('.ws-team-usage summary').first().click();
   await until(async()=>await pc.getByRole('article').count()>=2,'group response visible');
   const info=await settled(request,room);
   assert.equal(info.assignments.length,1);
@@ -655,7 +687,8 @@ async function teamWeb(ctx) {
   await chat.fill('请分别给出上线建议');
   await capture(ctx,pc,'compose-desktop');
   await button(pc,'发送群消息').click();
-  await visible(pc,'review-fixture');
+  await pc.locator('.ws-team-usage').filter({hasText:'review-fixture'}).first().locator('summary').waitFor();
+  assert.equal(await pc.locator('.ws-team-usage[open]').count(),0);
   await until(()=>engine.group.length===before+3,'structured recipients');
   for (const call of engine.group.slice(-2)) assert.ok(JSON.stringify(call).includes('weekly-evidence'));
   await capture(ctx,pc,'team-desktop');
@@ -671,13 +704,18 @@ async function teamWeb(ctx) {
   console.log('C1 UI IME, keyboard navigation and selection by unique ID after two renames');
   const phone=await page(room,true,false);
   phone.setDefaultTimeout(18000);
-  await visible(phone,'review-fixture');
+  await phone.locator('.ws-team-usage').filter({hasText:'review-fixture'}).first().locator('summary').waitFor();
+  assert.equal(await phone.locator('.ws-team-usage[open]').count(),0);
   await capture(ctx,phone,'team-mobile');
   await phone.setViewportSize({width:320,height:740});
   await button(phone,'点名成员').click();
   await phone.getByRole('group',{name:'选择成员'}).waitFor();
   await capture(ctx,phone,'picker-320');
   await phone.getByRole('group',{name:'选择成员'}).getByRole('button',{name:/开发/}).click();
+  await phone.setViewportSize({width:320,height:395});
+  await checkGroupSide(phone,'/btw 让主任务补上风险分析');
+  assert.ok(await button(phone,'移除点名 开发').isVisible());
+  await phone.setViewportSize({width:320,height:740});
   await field(phone,'群消息').fill('请整理行动项');
   await button(phone,'发送群消息').click();
   await until(()=>engine.group.length===before+4,'mobile send');
@@ -708,7 +746,8 @@ async function teamWeb(ctx) {
   await visible(phone,'群聊历史 · 只读');
   assert.equal(await field(phone,'群消息').count(),0);
   await button(phone,'更早的消息').click();
-  await visible(phone,'review-fixture');
+  await phone.locator('.ws-team-usage').filter({hasText:'review-fixture'}).first().locator('summary').waitFor();
+  assert.equal(await phone.locator('.ws-team-usage[open]').count(),0);
   await pc.close(); await phone.close();
   console.log('C1 UI read-only rollback, 1280/375/320 layouts');
 }

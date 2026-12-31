@@ -193,7 +193,7 @@ async fn execute(s: &AppState, u: &str, j: &Job, o: &mut Outcome) -> Result<(), 
         }
     }
     if spec.kind == "verify" {
-        o.model = "CSV 独立核验".into();
+        o.model = "文件独立核验".into();
         let mut conn = s.db.acquire().await.map_err(|_| MATERIAL)?;
         let check = evidence::verify(&mut conn, s, u, b, t)
             .await
@@ -241,22 +241,14 @@ async fn execute(s: &AppState, u: &str, j: &Job, o: &mut Outcome) -> Result<(), 
         Message::user(redact(&task.to_string())),
     ];
     let input = tokens::estimate_messages(&messages);
-    let mut cap = spec
-        .tokens
-        .min(layers.user.max_context_tokens)
-        .min(settings.max_context_tokens);
-    for n in [settings.max_turn_tokens, layers.user.max_turn_tokens] {
-        if n > 0 {
-            cap = cap.min(n);
-        }
-    }
-    if let Some(window) = crate::services::model_profiles::get(&s.db, &provider, &model)
+    let profile = crate::services::model_profiles::resolve(&s.runtime, &provider, &model)
         .await
-        .map_err(|_| MODEL)?
-        .and_then(|p| p.context_window)
-    {
-        cap = cap.min(window);
-    }
+        .map_err(|_| MODEL)?;
+    let mut cap = spec.tokens.min(
+        layers
+            .context_limits()
+            .window(&model, profile.context_window),
+    );
     if let Some(daily) = [settings.daily_token_budget, layers.user.daily_token_budget]
         .into_iter()
         .filter(|n| *n > 0)

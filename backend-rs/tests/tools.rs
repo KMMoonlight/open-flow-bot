@@ -701,7 +701,7 @@ async fn cronjob_tool_manages_scoped_jobs() {
     .unwrap();
     let job_id = created["id"].as_str().unwrap().to_string();
     assert_eq!(created["name"], "inbox check");
-    assert_eq!(created["enabled"], true);
+    assert_eq!(created["enabled"], false);
 
     let listed: Value = serde_json::from_str(
         &registry
@@ -774,6 +774,21 @@ async fn cronjob_tool_manages_scoped_jobs() {
     )
     .unwrap();
     assert_eq!(denied["error"], "job not found");
+
+    let paused: Value = serde_json::from_str(
+        &registry
+            .execute_in_context(
+                "cronjob",
+                &json!({"action": "pause", "job_id": job_id}),
+                &context,
+            )
+            .await,
+    )
+    .unwrap();
+    assert_eq!(paused["id"], job_id);
+    assert_eq!(paused["enabled"], false);
+    assert_eq!(paused["schedule"], "every 6h");
+    assert!(paused["next_run_at"].is_null());
 
     let removed: Value = serde_json::from_str(
         &registry

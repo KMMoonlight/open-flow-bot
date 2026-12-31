@@ -206,6 +206,28 @@ impl ExecutorClient {
             .ok_or_else(|| "executor did not return a resolved path".to_string())
     }
 
+    pub(crate) async fn file_state(&self, scope: &str, path: &str) -> Result<Value, String> {
+        self.post("/file-state", json!({"scope":scope,"path":path}))
+            .await
+    }
+
+    pub(crate) async fn checked_change(
+        &self,
+        scope: &str,
+        name: &str,
+        args: &Value,
+    ) -> Result<Value, String> {
+        let effect = &args["_wency_effect"];
+        let version = effect["version"]
+            .as_str()
+            .ok_or("目标状态待核实，请更新执行器后重试。")?;
+        if name == "write_file" {
+            self.post("/write",json!({"scope":scope,"path":args["path"],"content":args["content"],"expected":version})).await
+        } else {
+            self.post("/move",json!({"scope":scope,"from":args["from"],"to":args["to"],"expected":version,"source":effect["source"]})).await
+        }
+    }
+
     pub async fn write(&self, scope: &str, path: &str, content: &str) -> Result<Value, String> {
         self.post(
             "/write",

@@ -4,6 +4,8 @@ use std::time::Duration;
 use sqlx::{FromRow, SqlitePool};
 
 use crate::agent::Provider;
+use crate::agent::keys::ApiKeyRing;
+use crate::agent::model_catalog::{Model, discover};
 use crate::agent::providers::{ProviderRouter, STATIC_PROVIDERS};
 use crate::config::Config;
 use crate::db::now_iso;
@@ -467,6 +469,7 @@ pub struct Connection {
     pub updated_at: String,
 }
 
+#[derive(Clone)]
 pub struct Input {
     pub name: String,
     pub kind: String,
@@ -488,6 +491,14 @@ struct Normalized {
 }
 
 fn normalize(input: Input, creating: bool) -> Result<Normalized, String> {
+    let normalized = validate(input, creating)?;
+    if normalized.model.is_empty() {
+        return Err("请输入模型 ID".into());
+    }
+    Ok(normalized)
+}
+
+fn validate(input: Input, creating: bool) -> Result<Normalized, String> {
     let name = input.name.trim().to_ascii_lowercase();
     if name.len() < 2
         || name.len() > NAME_MAX
@@ -527,7 +538,7 @@ fn normalize(input: Input, creating: bool) -> Result<Normalized, String> {
     }
 
     let model = input.model.trim().to_string();
-    if model.is_empty() || model.len() > MODEL_MAX || model.chars().any(char::is_whitespace) {
+    if model.len() > MODEL_MAX || model.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return Err(format!(
             "model must be 1-{MODEL_MAX} chars without whitespace"
         ));
@@ -604,6 +615,76 @@ pub async fn get(db: &SqlitePool, name: &str) -> Result<Option<Connection>, Stri
     crate::db::provider_connections::find(db, name)
         .await
         .map_err(|error| error.to_string())
+}
+
+fn split_keys(api_key: &str) -> Vec<String> {
+    api_key
+        .split([',', '\n', '\r'])
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+pub(crate) async fn discover_default(
+    db: &SqlitePool,
+    secrets: &SecretStore,
+    input: &mut Input,
+    existing: Option<&Connection>,
+) -> Result<Vec<Model>, crate::error::ApiError> {
+    use crate::error::ApiError;
+    if !input.model.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    let normalized = validate(input.clone(), existing.is_none())?;
+    ensure_name_available(db, &normalized.name, existing.is_some()).await?;
+    let spec =
+        kind_spec(&normalized.kind).ok_or_else(|| ApiError::BadRequest("请选择服务类型".into()))?;
+    if spec.protocol == "azure" {
+        return Err(ApiError::Conflict("请输入 Azure 部署名称".into()));
+    }
+    let key = match normalized.api_key {
+        Some(key) => key,
+        None if existing.is_some_and(|row| {
+            row.name == normalized.name
+                && row.kind == normalized.kind
+                && row.base_url == normalized.base_url
+        }) =>
+        {
+            secrets
+                .get(SECRET_SCOPE, &normalized.name)
+                .await
+                .map_err(ApiError::Internal)?
+                .ok_or_else(|| ApiError::BadRequest("请输入 API Key".into()))?
+        }
+        None => {
+            return Err(ApiError::BadRequest(
+                "更改服务类型或地址后，请输入对应的 API Key".into(),
+            ));
+        }
+    };
+    let protocol = if spec.protocol == "openai" {
+        "chat"
+    } else {
+        spec.protocol
+    };
+    let models = discover(
+        protocol,
+        &normalized.base_url,
+        &ApiKeyRing::new(split_keys(&key)),
+        false,
+        &[],
+    )
+    .await;
+    let first = models
+        .first()
+        .ok_or_else(|| ApiError::Conflict("未获取到可用模型，可重试或手动输入模型 ID".into()))?;
+    input.model = existing
+        .and_then(|row| models.iter().find(|m| m.id == row.model))
+        .unwrap_or(first)
+        .id
+        .clone();
+    Ok(models)
 }
 
 pub async fn create(
@@ -750,7 +831,7 @@ pub async fn register_all(
     };
     let mut registered = 0;
     for row in rows.into_iter().filter(|row| row.enabled != 0) {
-        match register_row(router, secrets, config, &row).await {
+        match register_row(router, secrets, config, &row, vec![]).await {
             Ok(()) => registered += 1,
             Err(error) => {
                 tracing::warn!(provider = %row.name, %error, "skipping provider connection");
@@ -765,6 +846,7 @@ pub async fn register_row(
     secrets: &SecretStore,
     config: &Config,
     row: &Connection,
+    models: Vec<Model>,
 ) -> Result<(), String> {
     if row.enabled == 0 {
         router.unregister(&row.name);
@@ -775,8 +857,7 @@ pub async fn register_row(
         .await?
         .ok_or_else(|| "provider credential is missing".to_string())?;
     let provider = build_provider(row, &api_key, config)?;
-    router.unregister(&row.name);
-    router.register(&row.name, provider, Some(row.model.clone()));
+    router.register_catalog(&row.name, provider, Some(row.model.clone()), models);
     Ok(())
 }
 
@@ -785,12 +866,7 @@ fn build_provider(
     api_key: &str,
     config: &Config,
 ) -> Result<Arc<dyn Provider>, String> {
-    let keys: Vec<String> = api_key
-        .split([',', '\n', '\r'])
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_string)
-        .collect();
+    let keys = split_keys(api_key);
     if keys.is_empty() {
         return Err("provider API key is empty".into());
     }

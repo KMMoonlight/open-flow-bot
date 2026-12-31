@@ -45,6 +45,7 @@ pub struct ApprovalResponse {
     pub turn_id: String,
     pub tool_call_id: String,
     pub tool: String,
+    pub risk: &'static str,
     #[ts(type = "unknown")]
     pub action: Value,
     pub reason: Option<String>,
@@ -73,18 +74,27 @@ fn version(row: &ApprovalRow) -> String {
 }
 impl From<&ApprovalRow> for ApprovalResponse {
     fn from(row: &ApprovalRow) -> Self {
+        let mut action: Value = serde_json::from_str(&row.action_json).unwrap_or(Value::Null);
+        let risk = crate::agent::policy::operation_risk(&row.tool_name, &action).level();
+        let allow_key = crate::agent::policy::approval_allow_key(&row.tool_name, &action);
+        if let Some(fields) = action.as_object_mut() {
+            fields.remove("_wency_once");
+            let effect = fields.remove("_wency_effect");
+            if row.tool_name == "manage_catalog"
+                && let Some(package) = effect
+            {
+                fields.insert("package".into(), package);
+            }
+        }
         Self {
-            allow_key: serde_json::from_str(&row.action_json)
-                .ok()
-                .and_then(|action| {
-                    crate::agent::policy::approval_allow_key(&row.tool_name, &action)
-                }),
+            risk,
+            allow_key,
             version: version(row),
             id: row.id.clone(),
             turn_id: row.turn_id.clone(),
             tool_call_id: row.tool_call_id.clone(),
             tool: row.tool_name.clone(),
-            action: serde_json::from_str(&row.action_json).unwrap_or(Value::Null),
+            action,
             reason: row.reason.clone(),
             status: row.status.as_str().to_string(),
             decision: row.decision.clone(),

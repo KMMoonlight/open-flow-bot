@@ -3,13 +3,13 @@ import { Link } from "react-router-dom";
 import { api } from "@/api";
 import { Button, ErrorBanner } from "@/components/ui";
 import { useAsync } from "@/hooks";
-import type { Message, MessagesPage } from "@/types";
+import type { Bot, Message, MessagesPage } from "@/types";
 import type { ExecutionSummary } from "@/api-types/ExecutionSummary";
 import { ExecutionCard, ExecutionDialog, useExecution } from "./ExecutionCard";
 import { MessageView, type ReplyAction } from "./MessageView";
 import { toolHistory } from "./toolHistory";
 
-function OriginalMessages({ item, token, onReply }: { item: ExecutionSummary; token: string; onReply?: ReplyAction }) {
+function OriginalMessages({ item, token, bot, onReply }: { item: ExecutionSummary; token: string; bot?: Bot; onReply?: ReplyAction }) {
   const start = item.first_message_seq;
   const [earlier, setEarlier] = useState<Message[]>([]);
   const after = earlier.at(-1)?.seq ?? (start ?? 1) - 1;
@@ -22,7 +22,7 @@ function OriginalMessages({ item, token, onReply }: { item: ExecutionSummary; to
   const results = toolHistory(messages);
   return <div className="ws-chat-scroll">
     <div className="ws-chat-column ws-message-flow" aria-label="历史任务原消息" role="region">
-      {messages.map(message => <MessageView key={message.id} message={message} results={results} botName={item.bot} token={token} active={false} onReply={onReply} />)}
+      {messages.map(message => <MessageView key={message.id} message={message} results={results} bot={bot} botName={item.bot} token={token} active={false} onReply={onReply} />)}
       {page.loading && <p role="status">正在定位原消息…</p>}
       {page.error && <ErrorBanner message={page.error} onRetry={page.reload} />}
       {!messages.length && !page.loading && !page.error && <p>已保留任务摘要，可展开查看执行详情。</p>}
@@ -32,7 +32,8 @@ function OriginalMessages({ item, token, onReply }: { item: ExecutionSummary; to
   </div>;
 }
 
-export function ConversationExecution({ token, id, turn, archive = false, controls, onReply }: {
+export function ConversationExecution({ token, id, turn, bot, archive = false, controls, onReply }: {
+  bot?: Bot;
   onReply?: ReplyAction;
   token: string; id: string; turn: string; archive?: boolean; controls?: React.ReactNode;
 }) {
@@ -53,7 +54,7 @@ export function ConversationExecution({ token, id, turn, archive = false, contro
       {archive && !item && info.loading && <p role="status">正在定位执行记录…</p>}
       {item && item.status !== "completed" ? <ExecutionCard item={item} inChat expand={() => setOpen(true)} onPending={archive ? undefined : pending} controls={controls} /> : controls}
     </div>
-    {archive && item && <OriginalMessages key={item.id} item={item} token={token} onReply={onReply} />}
+    {archive && item && <OriginalMessages key={item.id} item={item} token={token} bot={bot} onReply={onReply} />}
     {open && <ExecutionDialog info={info} close={() => setOpen(false)} inChat />}
   </>;
 }

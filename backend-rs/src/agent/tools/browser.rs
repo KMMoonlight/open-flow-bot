@@ -31,6 +31,9 @@ impl ToolRegistry {
         let mut payload = self.browser_payload(action, arguments, session).await?;
         crate::services::handoff::bind(&self.context, context, &mut payload).await?;
         let place = payload["environment"]["id"].as_str().map(str::to_owned);
+        if let Some(effect) = arguments.get("_wency_effect") {
+            payload["checked_target"] = effect.clone();
+        }
         let result = self.context.executor.browser(payload).await?;
         if let Some(id) = place {
             let active = crate::db::browser_places::current(
@@ -89,7 +92,7 @@ impl ToolRegistry {
         Ok(result)
     }
 
-    async fn browser_payload(
+    pub(super) async fn browser_payload(
         &self,
         action: &str,
         arguments: &Value,

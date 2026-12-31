@@ -1,3 +1,4 @@
+import { desktop, notificationKey } from "@/desktop/bridge";
 import { useEffect, useState } from "react";
 import { api, request } from "@/api";
 import { invalidate } from "@/hooks";
@@ -24,8 +25,8 @@ export function noticePath(item: ActivityItem | null, history: boolean) {
 }
 
 const foreground = () => !document.hidden && document.hasFocus();
-export function visibleNotices(items: ActivityItem[], root: ParentNode = document) {
-  if (!foreground() || !items.length) return [];
+function visibleActivity(items: ActivityItem[], root: ParentNode = document) {
+  if (!foreground() || !items.length) return { seen: [], viewing: [] };
   const turns = new Set<string>(),
     approvals = new Set<string>(),
     chats = new Set<string>();
@@ -50,7 +51,7 @@ export function visibleNotices(items: ActivityItem[], root: ParentNode = documen
     if (data.approvalId) approvals.add(data.approvalId);
     if (data.resultTurn && data.readChat) chats.add(data.readChat);
   }
-  return items
+  const seen = items
     .filter((i) =>
       i.approval
         ? approvals.has(i.approval)
@@ -60,28 +61,38 @@ export function visibleNotices(items: ActivityItem[], root: ParentNode = documen
     )
     .map((i) => i.id)
     .slice(0, 100);
+  const viewing = items.length === 500 ? [...turns, ...chats].slice(0, 100) : [];
+  return { seen, viewing };
 }
 
-export function useActivity(token: string, push: boolean, decisions: boolean) {
+export function visibleNotices(items: ActivityItem[], root: ParentNode = document) {
+  return visibleActivity(items, root).seen;
+}
+
+export function useActivity(token: string, push: boolean, decisions: boolean, user?: string) {
   const [feed, setFeed] = useState<ActivityFeed | null>(null);
   useEffect(() => {
     const tab = crypto.randomUUID();
+    const alerts = () => desktop && user && localStorage.getItem(notificationKey(user)) === "on";
+    let received = false;
     let stopped = false,
       loading = false,
       pending = false,
       lease = 0,
       lastDecision = 0;
     let stable = "",
+      lastView = "",
       items: ActivityItem[] = [];
     const controller = new AbortController();
     let settle: number | undefined, check: number | undefined;
     const seen = () =>
       window.setTimeout(() => {
         if (stopped || !items.length || document.hidden) return;
-        if (visibleNotices(items).length) void sync();
+        const current = visibleActivity(items);
+        if (current.seen.length || (current.viewing.length && current.viewing.join(",") !== lastView)) void sync();
       }, 280);
     async function sync() {
-      if (stopped || document.hidden || !navigator.onLine) return;
+      if (stopped || (document.hidden && !alerts()) || !navigator.onLine) return;
       if (loading) {
         pending = true;
         return;
@@ -90,13 +101,15 @@ export function useActivity(token: string, push: boolean, decisions: boolean) {
       const now = Date.now();
       const beacon = push && foreground() && now - lease > 15000;
       const count = decisions && now - lastDecision > 12000;
+      const current = visibleActivity(items);
       try {
         const next = await api.post<ActivityFeed>(
           activityPath,
           token,
           {
             ...(beacon ? { tab, visible: true } : {}),
-            seen: visibleNotices(items),
+            seen: current.seen,
+            ...(current.viewing.length ? { viewing: current.viewing } : {}),
             decisions: count,
           },
           controller.signal
@@ -107,6 +120,13 @@ export function useActivity(token: string, push: boolean, decisions: boolean) {
         }
         if (count) lastDecision = now;
         if (stopped) return;
+        lastView = current.viewing.join(",");
+        if (received && !foreground() && alerts()) {
+          const fresh = next.items.filter(item => !items.some(old => old.id === item.id));
+          const newest = fresh.find(item => item.kind === "approval.requested") ?? fresh[0];
+          if (newest) desktop?.notify(newest.kind === "approval.requested", noticePath(newest, decisions));
+        }
+        received = true;
         const key = next.items.map((v) => v.id).join(",");
         if (key !== stable) {
           const added = next.items.some((it) => it.conversation && !items.some((i) => i.id === it.id));
@@ -183,6 +203,6 @@ export function useActivity(token: string, push: boolean, decisions: boolean) {
       window.removeEventListener("wency:invalidate:executions", changed);
       release();
     };
-  }, [token, push, decisions]);
+  }, [token, push, decisions, user]);
   return feed;
 }

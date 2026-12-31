@@ -2,8 +2,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 image="wency-executor-check:local"
-docker build -f backend-rs/Dockerfile.executor -t "$image" backend-rs
-docker run --rm -i --network none --cap-drop ALL \
+engine=(docker)
+if [[ ${WENCY_DOCKER_SUDO:-0} == 1 ]]; then engine=(sudo docker); fi
+"${engine[@]}" build -f backend-rs/Dockerfile.executor -t "$image" backend-rs
+"${engine[@]}" run --rm -i --network none --cap-drop ALL \
   --security-opt no-new-privileges:true --security-opt seccomp=unconfined \
   -e SANDBOX_MODE=bwrap -e SANDBOX_NETWORK=0 -e EXECUTOR_TOKEN=fixture \
   -e EXEC_USER_JOBS=1 -e EXEC_WALL_SECONDS=5 -e EXEC_USER_STORAGE_BYTES=1048576 \

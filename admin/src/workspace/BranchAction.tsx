@@ -10,7 +10,7 @@ import "./branch.css";
 
 type Props = { id: string; seq: number; token: string; compact?: boolean };
 
-function Preview({ id, seq, token, close }: Props & { close: () => void }) {
+function Preview({ id, seq, token, close, compact }: Props & { close: () => void }) {
   const base = `/v1/conversations/${encodeURIComponent(id)}`;
   const navigate = useNavigate();
   const info = useAsync(signal => api.get<BranchPreview>(base + "/branch-preview", token,
@@ -50,11 +50,11 @@ function Preview({ id, seq, token, close }: Props & { close: () => void }) {
     {(info.error || error) && <ErrorBanner message={(info.error || error)!} onRetry={info.reload} />}
     {data && <>
       <p>{data.message_count ? `带入此前 ${data.message_count} 条消息` : "从这条消息开始"} · 与原对话共享工作区</p>
-      <div className="ws-branch-prompt">{data.prompt || "附件草稿"}</div>
+      {!compact && <div className="ws-branch-prompt">{data.prompt || "附件草稿"}</div>}
       {!!data.files.length && <ul>{data.files.map(file =>
         <li key={`${file.message_seq}-${file.id}`}><Paperclip size={16} strokeWidth={1.5} />
           <span>{file.name}</span><small>{file.message_seq === seq ? "草稿附件" : "历史附件"}</small></li>)}</ul>}
-      <p>{data.can_create ? "这条消息将作为草稿，编辑后发送。" : "启用原对话和助手后即可创建草稿。"}</p>
+      {!data.can_create && <p>启用原对话和助手后即可创建草稿。</p>}
     </>}
     <footer>
       <Button variant="ghost" disabled={busy} onClick={close}>取消</Button>

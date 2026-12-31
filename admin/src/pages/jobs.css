@@ -1,0 +1,156 @@
+.job-more { display: grid; gap: 4px; }
+.job-more .btn { justify-content: flex-start; gap: 12px; min-height: 44px; padding-inline: 8px; }
+.job-more .btn:last-child { margin-top: 8px; }
+
+@media (max-width: 639px) {
+  .job-heading,
+  .job-main,
+  .job-next,
+  .job-actions {
+    display: flex;
+    align-items: center;
+  }
+
+  .job-heading {
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0 4px;
+    border-bottom: 1px solid var(--color-hairline);
+  }
+  .job-heading .ui-tabs-underline {
+    flex-wrap: nowrap;
+    flex: 1 0 auto;
+    max-width: 100%;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+    margin-bottom: 0;
+    border: 0;
+  }
+  .job-heading .ui-tabs-underline a {
+    flex: none;
+    min-width: 44px;
+    min-height: 44px;
+    justify-content: center;
+    margin: 0;
+    padding-inline: 6px;
+  }
+  .job-heading h1 { font: inherit; }
+  .job-heading .job-count { flex: none; margin-right: 12px; }
+  .job-trigger {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 44px;
+  }
+  .job-trigger select { position: absolute; inset: 0; width: 100%; opacity: 0; }
+  .job-trigger:has(:focus-visible) { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+  .job-missing { flex-wrap: wrap; justify-content: space-between; }
+  .job-missing .btn { padding-inline: 4px; }
+  .job-reason {
+    order: 1;
+    flex-basis: 100%;
+    min-width: 0;
+    padding-bottom: 8px;
+    font-size: 13px;
+    line-height: 20px;
+    color: var(--color-ink-secondary);
+  }
+  .job-toolbar { margin-block: 8px; flex-wrap: nowrap; }
+  .job-toolbar .job-search { min-width: 0; }
+  .job-search::before {
+    content: "";
+    position: absolute;
+    inset: 4px 0;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--color-hairline-strong);
+    background: var(--color-surface);
+  }
+  .job-search:focus-within::before { border-color: var(--color-primary); }
+  .job-search .input {
+    position: relative;
+    padding-right: 4px;
+    background: transparent;
+    box-shadow: none;
+    border-color: transparent;
+  }
+  .job-search .input::placeholder { font-size: 14px; }
+  .job-toolbar .ws-jobs-executions {
+    min-height: 44px;
+    padding-inline: 4px;
+    color: var(--color-ink-secondary);
+    font-size: 14px;
+    white-space: nowrap;
+  }
+  .job-toolbar .job-create {
+    padding-inline: 12px;
+    font-size: 14px;
+    gap: 4px;
+    border-block: 4px solid transparent;
+    background-clip: padding-box;
+    border-radius: 10px;
+  }
+
+  .job-list { font-size: 13px; color: var(--color-ink-muted); }
+  .job-item {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: 8px;
+    padding: 4px 16px;
+  }
+  .job-item + .job-item { border-top: 1px solid var(--color-hairline); }
+  .job-main {
+    position: relative;
+    flex: 0 0 100%;
+    min-width: 0;
+    flex-wrap: wrap;
+    column-gap: 12px;
+  }
+  .job-edit {
+    flex: 1;
+    display: grid;
+    align-content: center;
+    min-width: 0;
+    min-height: 44px;
+    text-align: left;
+    line-height: 20px;
+  }
+  .job-edit::after { content: ""; position: absolute; inset: 40px 0 0; }
+  .job-edit > :first-child { font-size: 16px; line-height: 24px; }
+  .job-summary { flex: 0 0 100%; margin-top: -4px; line-height: 20px; }
+  .job-next { position: relative; gap: 4px; font-size: 12px; }
+  .job-next [role=switch] > span { width: 32px; height: 20px; }
+  .job-next [role=switch] > span > span { width: 14px; height: 14px; }
+  .job-meta {
+    display: grid;
+    flex: 1 1 auto;
+    min-width: 0;
+    grid-template-columns: 16px minmax(0, max-content) auto minmax(2em, 1fr);
+    align-items: center;
+    gap: 6px;
+    line-height: 20px;
+  }
+  .job-meta:has(+ .has-result) { margin-top: 4px; }
+  .job-meta svg, .job-actions svg { flex: none; }
+  .job-actions { flex-wrap: wrap; margin-left: auto; min-height: 44px; }
+  .job-actions.has-result { flex-basis: 100%; }
+  .job-actions > .btn:first-of-type { margin-left: auto; }
+  .job-actions > .btn {
+    gap: 4px;
+    padding-inline: 6px;
+    font-size: 14px;
+    font-weight: 400;
+    color: var(--color-ink-secondary);
+  }
+}
+
+@media (max-width: 380px) {
+  .job-item { padding-inline: 12px; column-gap: 4px; }
+  .job-meta { gap: 4px; font-size: 12px; }
+  .job-actions > .btn { padding-inline: 5px; }
+  .job-actions > .btn > span { display: none; }
+  .job-toolbar { gap: 4px; }
+  .job-toolbar .job-create { padding-inline: 8px; }
+}

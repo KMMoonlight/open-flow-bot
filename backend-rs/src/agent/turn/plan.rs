@@ -23,12 +23,11 @@ pub(crate) struct TurnPlan {
     pub max_context_tokens: i64,
     pub max_steps: usize,
     pub approval: ApprovalPolicy,
-    pub max_turn_tokens: i64,
     pub input_price: f64,
     pub output_price: f64,
     pub supports_images: bool,
-    pub model_profile: Option<model_profiles::Profile>,
-    pub bot_context_tokens: Option<i64>,
+    pub model_profile: crate::agent::model_capabilities::Capabilities,
+    pub context_limits: crate::services::settings::ContextLimits,
     pub memory_vector: Option<Vec<f32>>,
     pub context_files: String,
     pub user_message: String,
@@ -90,16 +89,8 @@ impl TurnPlan {
             crate::services::settings::load_layers(&runtime.db, &turn.user_id, &turn.bot_id)
                 .await?;
         let mut settings = layers.merged.clone();
-        let bot_settings = layers.bot_json.clone();
+        let context_limits = layers.context_limits();
         let (provider, model) = Self::route(runtime, turn, &layers);
-        let bot_context_tokens =
-            bot_settings
-                .get("max_context_tokens")
-                .and_then(|value| match value {
-                    Value::Number(number) => number.as_i64(),
-                    Value::String(value) => value.parse().ok(),
-                    _ => None,
-                });
         settings = settings.with_turn_overrides(
             turn.provider_override.as_deref(),
             turn.model_override.as_deref(),
@@ -134,7 +125,6 @@ impl TurnPlan {
             allowed_tools: settings.allowed_tools.clone(),
             disabled_tools: settings.disabled_tools.clone(),
         };
-        let max_turn_tokens = settings.max_turn_tokens;
         let daily_token_budget = settings.daily_token_budget;
         let input_price = settings.input_cost_per_million;
         let output_price = settings.output_cost_per_million;
@@ -144,11 +134,29 @@ impl TurnPlan {
             let used_today =
                 crate::db::turns::tokens_since(&runtime.db, &turn.user_id, &day_start).await?;
             if used_today >= daily_token_budget {
+                crate::services::alerts::Alert::Tokens
+                    .set(
+                        &runtime.db,
+                        Some(&runtime.config),
+                        &turn.user_id,
+                        &turn.bot_id,
+                        true,
+                    )
+                    .await;
                 runtime.fail(turn, "daily token budget exceeded").await?;
                 return Ok(None);
             }
         }
 
+        crate::services::alerts::Alert::Tokens
+            .set(
+                &runtime.db,
+                Some(&runtime.config),
+                &turn.user_id,
+                &turn.bot_id,
+                false,
+            )
+            .await;
         let memory_vector = runtime.memory_query_vector(turn).await;
         let context_files = runtime.load_context_files(&turn.user_id).await;
         if provider.trim().is_empty() {
@@ -171,21 +179,9 @@ impl TurnPlan {
             runtime.fail(turn, &message).await?;
             return Ok(None);
         };
-        let model_profile = model_profiles::get(&runtime.db, &provider, &model).await?;
-        let max_context_tokens = match (
-            model_profile
-                .as_ref()
-                .and_then(|profile| profile.context_window),
-            bot_context_tokens,
-        ) {
-            (Some(window), Some(bot_limit)) => window.min(bot_limit),
-            (Some(window), None) => window,
-            (None, _) => settings.max_context_tokens,
-        }
-        .max(1);
-        let supports_images = model_profile
-            .as_ref()
-            .is_none_or(model_profiles::Profile::images_enabled);
+        let model_profile = model_profiles::resolve(runtime, &provider, &model).await?;
+        let max_context_tokens = context_limits.window(&model, model_profile.context_window);
+        let supports_images = model_profile.supports_images != Some(false);
 
         let user_turns =
             crate::db::messages::count_user_messages(&runtime.db, &turn.conversation_id).await?;
@@ -236,12 +232,11 @@ impl TurnPlan {
             max_context_tokens,
             max_steps,
             approval,
-            max_turn_tokens,
             input_price,
             output_price,
             supports_images,
             model_profile,
-            bot_context_tokens,
+            context_limits,
             memory_vector,
             context_files,
             user_message,
@@ -378,6 +373,68 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(plan.model, "turn-model");
+    }
+
+    #[tokio::test]
+    async fn model_metadata_sets_context_and_attachment_policy_on_first_turn() {
+        let (_dir, state, mut turn) = setup("mock").await;
+        let router = &state.runtime.providers;
+        let model = "deepseek-flash";
+        let capabilities = crate::agent::model_capabilities::Capabilities::for_model(
+            "chat",
+            model,
+            &json!({
+                "context_window": 1048576, "max_output_tokens": 8192,
+                "input_modalities": ["text"], "supports_tools": false
+            }),
+        );
+        router.register_catalog(
+            "mock",
+            router.get("mock"),
+            Some(model.into()),
+            vec![crate::agent::model_catalog::Model {
+                id: model.into(),
+                name: None,
+                capabilities,
+            }],
+        );
+        turn.model_override = Some(model.into());
+        let plan = TurnPlan::prepare(&state.runtime, &turn)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(plan.max_context_tokens, 1048576);
+        assert_eq!(plan.model_profile.options().max_output_tokens, Some(8192));
+        assert!(!plan.supports_images);
+        assert_eq!(plan.model_profile.supports_tools, Some(false));
+    }
+
+    #[tokio::test]
+    async fn context_follows_the_selected_model_profile_and_bot_limit() {
+        let (_dir, state, mut turn) = setup("mock").await;
+        let resolve = |turn: TurnRow| {
+            let runtime = state.runtime.clone();
+            async move {
+                TurnPlan::prepare(&runtime, &turn)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .max_context_tokens
+            }
+        };
+        assert_eq!(resolve(turn.clone()).await, 12_000);
+        turn.model_override = Some("deepseek-flash".into());
+        assert_eq!(resolve(turn.clone()).await, 1_000_000);
+        sqlx::query("INSERT INTO model_profiles(provider, model, context_window, created_at, updated_at) VALUES('mock','deepseek-flash',64000,'now','now')")
+            .execute(&state.db).await.unwrap();
+        assert_eq!(resolve(turn.clone()).await, 64_000);
+        sqlx::query(
+            "UPDATE bots SET settings_json = '{\"max_context_tokens\":4000}' WHERE id = 'default'",
+        )
+        .execute(&state.db)
+        .await
+        .unwrap();
+        assert_eq!(resolve(turn).await, 4_000);
     }
 
     #[tokio::test]

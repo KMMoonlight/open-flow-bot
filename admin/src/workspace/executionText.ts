@@ -1,7 +1,7 @@
 import type { ExecutionSummary } from "@/api-types/ExecutionSummary";
 
 export const executionFilters = [
-  ["all", "全部"], ["active", "进行中"], ["attention", "待我处理"], ["review", "待验收"], ["ended", "已结束"],
+  ["all", "全部"], ["active", "进行中"], ["attention", "待我处理"], ["review", "待验收"], ["ended", "已结束"], ["children", "子任务"],
 ] as const;
 
 export const originNames: Record<string, string> = {
@@ -18,7 +18,7 @@ export const resultNames: Record<string, string> = {
 };
 export const eventNames: Record<string, string> = {
   "turn.started": "开始执行", "turn.resumed": "恢复执行", "turn.waiting_approval": "等待确认",
-  "turn.pause_requested": "请求暂停", "turn.paused": "进度已保存",
+  "turn.pause_requested": "请求暂停", "turn.paused": "暂停执行",
   "turn.completed": "执行完成", "turn.failed": "执行失败", "turn.cancelled": "停止执行",
   "turn.interrupted": "执行中断", "tool.started": "调用工具", "tool.finished": "工具返回",
   "message.draft": "开始生成回复", "approval.requested": "请求确认", "approval.decided": "已处理确认",
@@ -43,21 +43,14 @@ export function toolName(tool: string | null) {
 
 export function nextAction(item: ExecutionSummary) {
   switch (item.action) {
-    case "queued": return "已排队，等待开始";
     case "pausing": return "等待当前操作结束";
-    case "paused": return "回到对话查看已保存的进度";
     case "approval": return `等待你确认 ${item.pending_approvals} 项操作`;
     case "question": return "等待你回答提问";
-    case "approval_settled": return "确认已处理，等待继续";
     case "tool_started": return `已开始${toolName(item.tool)}`;
     case "tool_finished": return `${toolName(item.tool)}已返回结果`;
     case "model": return "正在生成回复";
     case "sending": return "等待模型确认收到补充";
-    case "completed": return item.incomplete ? "查看已保留的对话和步骤" : "结果已生成，可查看原对话";
-    case "failed": return "在原对话查看失败原因";
-    case "cancelled": return "可查看停止前的步骤";
-    case "interrupted": return "回到对话查看中断位置";
-    default: return "任务已开始";
+    default: return "";
   }
 }
 export function linkText(item: ExecutionSummary) {

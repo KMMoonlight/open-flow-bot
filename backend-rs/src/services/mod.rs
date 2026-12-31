@@ -1,3 +1,4 @@
+pub(crate) mod alerts;
 pub mod audit;
 pub mod backup;
 pub mod boards;

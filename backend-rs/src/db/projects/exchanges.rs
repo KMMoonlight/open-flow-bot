@@ -132,8 +132,8 @@ async fn prepare(
     .await?
     .ok_or_else(missing)?;
     if !c.permits("project_sharing", &u)
-        || !matches!(input.kind.as_str(), "read" | "review" | "handoff")
-        || (role == "observer" && input.kind != "read")
+        || !matches!(input.kind.as_str(), "review" | "handoff")
+        || role == "observer"
     {
         return Err(denied());
     }
@@ -167,11 +167,7 @@ async fn prepare(
         role,
         body: clean(&body, 65536)?,
         changes,
-        goal: if input.kind == "read" && input.goal.trim().is_empty() {
-            "阅读这版成果".into()
-        } else {
-            clean(&input.goal, 500)?
-        },
+        goal: clean(&input.goal, 500)?,
         issues: if input.issues.trim().is_empty() {
             String::new()
         } else {
@@ -236,7 +232,7 @@ pub async fn start(
     let state = match input.kind.as_str() {
         "review" => "review",
         "handoff" => "offered",
-        _ => "shared",
+        _ => return Err(denied()),
     };
     let row:ExchangeNotice=sqlx::query_as("INSERT INTO project_exchanges(id,project,sender,recipient,kind,state,goal,issues,reference_name,reference_text,updated_at)
         VALUES(?,?,?,?,?,?,?,?,?,?,?) RETURNING id,sender,recipient,kind,state,edition,revision,updated_at")

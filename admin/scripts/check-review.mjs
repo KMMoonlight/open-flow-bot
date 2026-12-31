@@ -18,7 +18,7 @@ const call = (name,args)=>({name,arguments:JSON.stringify(args)});
 const write = (path,content)=>call('write_file',{path,content});
 const shell = command=>call('shell',{command});
 const pass = {text:'已完成核对，结果符合要求。'};
-const sideText = '本次已保存工作进度，可以继续整理摘要。';
+const sideText = '已写入本周进展摘要。';
 
 function model() {
   let plan=[], toolGate, sideGate;
@@ -182,10 +182,25 @@ async function pauseApi(env,engine,helpers) {
     const bad=await request(base+'/side',ask(snapshot,'尝试工具'));
     await until(async()=> (await request(base+'/side')).items.find(a=>a.id===bad.id && a.status==='failed'),'tool-free answer');
     assert.ok(!engine.tools.slice(before).some(t=>t.url==='/write'));
-    await request(base+'/instructions',{client_msg_id:'confirmed-side-'+bad.id,text:'确认后加入的要求'});
+    const beforeSide=engine.side.length;
+    const relay=ask(snapshot,'让主任务补充风险分析');
+    await request(base+'/side',relay,{token:bob.token,status:404});
+    await restart(true,{instructions:false});
+    await request(base+'/side',relay,{status:403});
+    assert.deepEqual((await request(base+'/instructions')).items,[]);
+    await restart();
+    const [sent,retry]=await Promise.all([request(base+'/side',relay),request(base+'/side',relay)]);
+    assert.equal(retry.id,sent.id);
+    assert.equal(sent.instruction_status,'pending');
+    assert.equal(sent.input_tokens+sent.output_tokens,0);
+    assert.equal(engine.side.length,beforeSide);
+    assert.deepEqual((await request(base+'/instructions')).items.map(i=>i.text),['补充风险分析']);
+    assert.equal((await request(base+'/execution')).usage.find(line=>line.part==='side').calls,1);
+    assert.equal((await request(base)).status,'paused');
     await request(base+'/resume',{});
     await status('completed');
-    assert.equal(engine.main.at(-1).filter(m=>m.content==='确认后加入的要求').length,1);
+    assert.equal(engine.main.at(-1).filter(m=>m.content==='补充风险分析').length,1);
+    assert.equal((await request(base+'/side')).items.at(-1).instruction_status,'applied');
     console.log('PASS P03: pause before dispatch, model price check, tool-free side answer and explicit A4 handoff');
   }
   {
@@ -228,6 +243,9 @@ async function pauseApi(env,engine,helpers) {
     const q=ask(await request(base+'/side'),'确认内容是什么？');
     const item=await request(base+'/side',q);
     await until(async()=> (await request(base+'/side')).items.find(a=>a.id===item.id && a.status==='completed'),'side during approval');
+    await request(base+'/side',ask(await request(base+'/side'),'告诉主任务：补充预算'),{status:409});
+    assert.deepEqual((await request(base+'/instructions')).items,[]);
+    assert.equal((await request(base+'/side')).items.length,1);
     assert.equal((await pending()).id,approval.id);
     assert.equal((await request(base)).status,'waiting_approval');
     await request('/approvals/'+approval.id+'/decision',{decision:'allow_once',answer:'本周清单'});
@@ -287,8 +305,10 @@ async function pauseApi(env,engine,helpers) {
     await hold.wait();
     const earlier=await request(url);
     assert.equal(earlier.tool_results,0);
+    await request(url,ask(earlier,'跟主任务说，保留文件名'));
     hold.release();
     await settled.wait();
+    assert.equal(engine.main.at(-1).filter(m=>m.content==='保留文件名').length,1);
     const later=await request(url);
     assert.equal(later.tool_results,1);
     assert.ok(later.through_seq>earlier.through_seq);
@@ -333,7 +353,8 @@ const visible=(page,label)=>page.getByText(label,{exact:true}).first().waitFor()
 async function capture(env,page,name) {
   await page.evaluate(async()=>{
     await document.fonts.ready;
-    await Promise.allSettled(document.getAnimations().filter(a=>a.effect?.getComputedTiming().endTime<1000).map(a=>a.finished));
+    await Promise.allSettled(document.getAnimations()
+      .filter(a=>a.effect?.target?.checkVisibility() && a.effect.getComputedTiming().endTime<1000).map(a=>a.finished));
   });
   await page.screenshot({path:join(env.output,'review-'+name+'.png'),animations:'disabled'});
   const issues=await page.evaluate(()=>{
@@ -353,7 +374,7 @@ async function capture(env,page,name) {
   });
   assert.deepEqual(issues,[],name+' layout '+JSON.stringify(issues));
 }
-async function pauseUi(env,engine,{start,workspace}){
+async function pauseUi(env,engine,{start,workspace,configure}){
   const {page,request,restart}=env;
   const gate=engine.gate(), next=engine.gate();
   const before=engine.side.length;
@@ -361,16 +382,31 @@ async function pauseUi(env,engine,{start,workspace}){
   const {path,base,status}=await start('整理本周进展，生成一份摘要');
   await gate.wait();
   const pc=await page(path), phone=await page(path,true);
+  await button(pc,'暂停当前任务').waitFor();
   await field(pc).fill('请补上本周计划');
+  await button(pc,'排到后面').waitFor();
+  assert.equal(await pc.locator('.ws-composer .ws-send').count(),1);
+  await pc.getByLabel('对话选项',{exact:true}).click();
   await button(pc,'暂停当前任务').click();
   await visible(phone,'正在收尾，等待当前操作结束');
   assert.equal(await button(phone,'继续任务').count(),0);
   await capture(env,phone,'pausing-mobile');
   gate.release();
   await status('paused');
-  await button(phone,'继续任务').waitFor();
-  await visible(pc,'已暂停，进度已保存');
+  for(const screen of [pc,phone]){
+    await screen.locator('.ws-turn-progress').waitFor({state:'hidden'});
+    assert.equal(await screen.getByText(/进度已保存|任务已暂停/).count(),0);
+    assert.equal(await button(screen,'继续任务').count(),0);
+    await screen.getByLabel('对话选项',{exact:true}).click();
+    await button(screen,'停止任务').waitFor();
+    assert.equal(await button(screen,'继续任务').count(),0);
+    await screen.keyboard.press('Escape');
+  }
+  await field(pc).click();
   await capture(env,pc,'paused-desktop');
+  await phone.setViewportSize({width:320,height:620});
+  await capture(env,phone,'paused-narrow');
+  await phone.setViewportSize({width:375,height:750});
   await button(pc,'侧问').click();
   await field(pc,'侧问内容').waitFor();
   assert.equal(engine.side.length,before);
@@ -380,6 +416,7 @@ async function pauseUi(env,engine,{start,workspace}){
   try { await visible(pc,sideText); }
   catch(error){console.error('side view',await pc.locator('.ws-side').innerText(),await request(base+'/side'));throw error;}
   await capture(env,pc,'side-desktop');
+  assert.equal(await button(pc,'加入当前任务').count(),0);
   assert.equal(await field(pc).inputValue(),'请补上本周计划');
   assert.equal((await request(base+'/instructions')).items.length,0);
   await field(pc,'侧问内容').press('Escape');
@@ -390,21 +427,63 @@ async function pauseUi(env,engine,{start,workspace}){
   await capture(env,phone,'side-mobile');
   await phone.setViewportSize({width:320,height:620});
   await capture(env,phone,'side-narrow');
-  await button(phone,'加入当前任务').click();
-  await button(phone,'待加入').waitFor();
-  assert.equal((await request(base+'/instructions')).items.length,1);
+  assert.equal(await button(phone,'加入当前任务').count(),0);
+  const relay='把你刚才的回答告诉主任务';
+  const snapshot=await request(base+'/side');
+  await request(base+'/side',{...ask(snapshot,relay),reply_to:'stale'},{status:409});
+  assert.deepEqual((await request(base+'/instructions')).items,[]);
+  await field(phone,'侧问内容').fill(relay);
+  const relayIds=[];
+  await phone.route('**/v1'+base+'/side',async route=>{
+    if(route.request().method()!=='POST')return route.fallback();
+    relayIds.push(route.request().postDataJSON().client_msg_id);
+    const response=await route.fetch();
+    if(relayIds.length===1 && response.status()===202){
+      await route.fulfill({status:503,json:{detail:'回执暂时丢失'}});
+    }else await route.fulfill({response});
+  });
+  await button(phone,'发送侧问').tap();
+  await visible(phone,'回执暂时丢失');
+  assert.equal(await field(phone,'侧问内容').inputValue(),relay);
+  await button(phone,'发送侧问').tap();
+  await until(async()=>await field(phone,'侧问内容').inputValue()==='','side receipt recovered');
+  await visible(phone,'已转达给主任务');
+  assert.deepEqual(relayIds,[relayIds[0],relayIds[0]]);
+  assert.deepEqual((await request(base+'/instructions')).items.map(i=>i.text),[sideText]);
+  assert.equal(engine.side.length,before+1);
+  assert.equal((await request(base)).status,'paused');
+  await capture(env,phone,'side-relayed');
   await button(phone,'关闭侧问').click();
   await button(phone,'侧问').click();
-  assert.equal(await button(phone,'待加入').isDisabled(),true);
+  await visible(phone,'已转达给主任务');
   await button(phone,'关闭侧问').click();
-  await capture(env,phone,'paused-narrow');
-  await button(phone,'继续任务').click();
+  const submit=button(phone.locator('.ws-composer'),'发送');
+  await field(phone).fill('继续整理报告');
+  await button(phone,'排到后面').waitFor();
+  await field(phone).fill('继续');
+  await submit.waitFor();
+  await capture(env,phone,'resume-command');
+  await configure({max_steps:1});
+  await submit.tap();
+  await visible(phone,'提高最大执行步数后即可继续');
+  assert.equal(await field(phone).inputValue(),'继续');
+  assert.equal((await request(base)).status,'paused');
+  await capture(env,phone,'resume-blocked');
+  await configure({});
+  await submit.tap();
   await next.wait();
+  await until(async()=>await field(phone).inputValue()==='','resume command consumed');
+  assert.equal(engine.main.at(-1).some(m=>m.content==='继续'),false);
+  assert.equal((await request(path+'/queue')).items.length,0);
+  assert.deepEqual((await request(base+'/instructions')).items.map(i=>i.text),[sideText]);
   assert.equal(engine.main.at(-1).filter(m=>m.content===sideText).length,1);
   next.release();
   await status('completed');
-  await visible(pc,'本轮已完成');
+  await pc.getByLabel('对话消息').getByText(pass.text,{exact:true}).waitFor();
+  await pc.locator('.ws-instructions').waitFor({state:'hidden'});
   assert.equal(await field(pc).inputValue(),'请补上本周计划');
+  await phone.getByLabel('对话消息').getByText(pass.text,{exact:true}).waitFor();
+  await capture(env,phone,'resume-complete');
   await pc.close();await phone.close();
   console.log('PASS U01: two screens, waiting, pause, side view, focus, original draft, one explicit instruction, narrow layout');
 
@@ -442,12 +521,24 @@ async function pauseUi(env,engine,{start,workspace}){
   assert.equal(engine.side.length,before+1);
   assert.equal(await tab.getByRole('dialog').count(),0);
   await button(tab,'关闭侧问').click();
-  await restart(true,{pause:false,side:false,executions:false});
+  await restart(false,{pause:false,side:false,executions:false,instructions:false});
   await tab.reload();
-  await button(tab,'继续任务').waitFor();
+  await tab.getByLabel('对话消息').getByText('核对记录的内容',{exact:true}).waitFor();
+  await field(tab).waitFor();
   assert.equal(await button(tab,'侧问').count(),0);
-  await button(tab,'继续任务').click();
+  assert.equal(await button(tab,'继续任务').count(),0);
+  await field(tab).fill('  继续  ');
+  await until(()=>button(tab.locator('.ws-composer'),'发送').isEnabled(),'resume command ready');
+  const calls=[];
+  tab.on('request',req=>{
+    if(req.method()==='POST' && req.url().endsWith(second.base+'/resume')) calls.push(req.url());
+  });
+  await field(tab).dispatchEvent('keydown',{key:'Enter',isComposing:true});
+  assert.equal(await field(tab).inputValue(),'  继续  ');
+  await field(tab).press('Enter');
   await second.status('completed');
+  await until(async()=>await field(tab).inputValue()==='','keyboard resume consumed');
+  assert.equal(calls.length,1);
   await tab.close();
   await restart();
   console.log('PASS U02: /side, standalone /btw, IME, newline, length, no auto-send or dialog, resume after controls disabled');
@@ -464,23 +555,69 @@ async function pauseUi(env,engine,{start,workspace}){
   replyGate.release();
   assert.ok((await saved.status('interrupted')).can_resume);
   await returning.reload();
-  await button(returning,'继续执行').waitFor();
-  const progress=returning.getByRole('region',{name:'本次进度'});
-  await visible(progress,'已完成 · 写入文件');
-  await progress.getByText(/重新生成本次回复，按实际用量计费/).waitFor();
-  assert.equal(await button(returning,'编辑原消息').count(),0);
+  const desktop=await page(saved.path);
+  for(const screen of [returning,desktop]){
+    const progress=screen.getByRole('region',{name:'本次进度'});
+    await visible(progress,'回复已中断');
+    assert.equal(await progress.innerText(),'回复已中断');
+    assert.equal(await progress.getByRole('button').count(),0);
+  }
   assert.equal(await field(returning).inputValue(),'再核对一次时间');
   await capture(env,returning,'ux03-resume-mobile');
-  const resumed=returning.waitForResponse(r=>r.request().method()==='POST' && r.url().endsWith(saved.base+'/resume'));
-  await button(returning,'继续执行').click();
+  await field(desktop).fill('继续');
+  await capture(env,desktop,'ux03-resume-desktop');
+  const actions=[];
+  desktop.on('request',req=>{
+    if(req.method()==='POST' && /\/(resume|turns|queue|instructions)$/.test(req.url())) actions.push(req.url());
+  });
+  const resumed=desktop.waitForResponse(r=>r.request().method()==='POST' && r.url().endsWith(saved.base+'/resume'));
+  await field(desktop).press('Enter');
   assert.ok((await resumed).ok());
   await saved.status('completed');
   await visible(returning.getByLabel('对话消息'),'继续完成整理。');
+  await visible(desktop.getByLabel('对话消息'),'继续完成整理。');
+  assert.equal(await field(desktop).inputValue(),'');
+  assert.equal(actions.length,1);
+  assert.equal(engine.main.at(-1).some(m=>m.content==='继续'),false);
   assert.equal(await field(returning).inputValue(),'再核对一次时间');
   assert.equal(writes()-initial,1);
   assert.equal(await readFile(join(workspace,'阶段进展.txt'),'utf8'),'进度已保存');
+  await desktop.close();
   await returning.close();
-  console.log('PASS UX03.1 safe interruption shows completed action, cost and resume, one real write after restart, next draft untouched');
+  console.log('PASS UX03.1 resume by Enter after restart, one real write, no duplicate prompt, independent mobile draft untouched');
+
+  await request('/settings',{values:{busy_send_mode:'direct'}},{method:'PUT'});
+  for(const retry of [true,false]){
+    const cut=engine.gate();
+    engine.next([{text:'中断前的文本',gate:cut},{text:'已核对时间。'}]);
+    const task=await start('核对会议日期');
+    await cut.wait();
+    const narrow=await page(task.path,true,true,undefined,{width:320,height:395});
+    await button(narrow,'暂停当前任务').waitFor();
+    await field(narrow).fill('再核对一次时间');
+    await button(narrow,'补充本轮').waitFor();
+    await restart();
+    cut.release();
+    assert.ok((await task.status('interrupted')).can_resume);
+    await narrow.reload();
+    await visible(narrow,'回复已中断');
+    assert.equal(await field(narrow).inputValue(),'再核对一次时间');
+    assert.equal(await button(narrow,'发送为新消息').count(),0);
+    if(retry) await field(narrow).fill('接着说');
+    const path=retry ? task.base+'/resume' : task.path+'/turns';
+    const sent=narrow.waitForResponse(r=>r.request().method()==='POST' && r.url().endsWith(path));
+    await button(narrow.locator('.ws-composer'),'发送').tap();
+    assert.ok((await sent).ok());
+    await visible(narrow.getByLabel('对话消息'),'已核对时间。');
+    assert.equal(await field(narrow).inputValue(),'');
+    const history=(await request(task.path+'/messages')).messages.filter(m=>m.role==='user').map(m=>m.content);
+    assert.deepEqual(history,retry ? ['核对会议日期'] : ['核对会议日期','再核对一次时间']);
+    assert.equal((await request(task.path+'/queue')).items.length,0);
+    if(!retry) await capture(env,narrow,'ux03-follow-up');
+    await narrow.close();
+  }
+  await request('/settings',{values:{busy_send_mode:'queue'}},{method:'PUT'});
+  console.log('PASS UX03.1 mobile tap resumes or sends a specific follow-up from the same field after interruption');
 
   const receipt=engine.gate();
   engine.next([{calls:[write('核对记录.txt','已有结果')]}],{url:'/write',gate:receipt});
@@ -491,10 +628,14 @@ async function pauseUi(env,engine,{start,workspace}){
   receipt.release();
   await unknown.status('interrupted');
   const inspect=await page(unknown.path,true,true,undefined,{width:320,height:650});
-  await inspect.getByText(/核对记录.txt · 操作回执待核对/).waitFor();
+  const check=button(inspect,'核对记录.txt · 操作结果待核对');
+  await check.waitFor();
   assert.equal(await button(inspect,'继续执行').count(),0);
   assert.equal(await button(inspect,'编辑原消息').count(),0);
-  await button(inspect,'核对操作').click();
+  await field(inspect).fill('继续');
+  assert.ok(await button(inspect.locator('.ws-composer'),'发送').isDisabled());
+  await field(inspect).fill('');
+  await check.tap();
   await inspect.locator('details[data-operations][open]').waitFor();
   await inspect.locator('details[data-write="pending"][open] pre').filter({hasText:'核对记录.txt'}).waitFor();
   await capture(env,inspect,'ux03-inspect-narrow');
@@ -928,8 +1069,8 @@ async function deliveryUi(env,engine,helpers) {
   await rename(join(root,'snapshots',alice.user_id),join(root,'retired-web'));
   await button(retired,'刷新交付记录').click();
   await visible(retired,'快照记录缺失');
-  await visible(retired,'退出码 0');
-  for (const action of ['预览','查看差异','下载','确认结果','要求修改']) assert.ok(await button(retired,action).isDisabled(),action);
+  await retired.locator('.ws-checks [title="退出码 0"]').first().waitFor();
+  for (const action of ['预览','查看差异','下载','确认结果','要求修改']) assert.equal(await button(retired,action).count(),0,action);
   assert.equal(await retired.locator('table').count(),0);
   await capture(env,retired,'retired-mobile');
   await restart(true,{review:false});
@@ -962,7 +1103,8 @@ async function conversationUi(env,engine,helpers) {
     await button(tab,name).click();
     return readFile(await (await downloading).path(),'utf8');
   };
-  await visible(card(pc,'地区报价.csv'),'主要结果');
+  await card(pc,'地区报价.csv').waitFor();
+  assert.equal(await pc.locator('.ws-primary-output,.ws-output-edition').count(),0);
   await visible(pc,"新增 1 个文件");
   await fileAction(pc,'price.ts','查看差异').click();
   await pc.getByRole('button',{name:'选择第 2 行',exact:true}).click();
@@ -1174,8 +1316,9 @@ async function conversationUi(env,engine,helpers) {
   const tab=await page(stopped.path,true);
   await field(tab).fill('继续核实数据');
   await button(tab,'排到后面').click();
-  await button(tab,'展开待发列表').waitFor();
-  await button(tab,'停止').click();
+  await tab.getByRole('region',{name:'待发消息'}).locator('.ws-queue-row').first().waitFor();
+  await tab.getByLabel('对话选项',{exact:true}).click();
+  await button(tab,'停止任务').click();
   await stopped.status('cancelled');
   hold.release();
   await visible(tab,'上一项已停止，队列已暂停');
@@ -1183,8 +1326,13 @@ async function conversationUi(env,engine,helpers) {
   assert.equal(await bytes(tab,'阶段记录.txt'),'先完成的部分');
   const retained=await request(stopped.base+'/review');
   assert.ok(retained.partial && !retained.can_decide && !retained.pending);
-  assert.equal(await button(tab,'执行详情').count(),1);
-  await button(tab,'核对操作').click();
+  assert.equal(await tab.locator('.ws-turn-progress button').count(),0);
+  await tab.getByLabel('对话选项',{exact:true}).tap();
+  await button(tab,'执行详情').tap();
+  await tab.getByRole('dialog',{name:'执行详情'}).waitFor();
+  await tab.keyboard.press('Escape');
+  await tab.getByRole('dialog').waitFor({state:'hidden'});
+  await tab.locator('.ws-tool-history > summary').first().tap();
   await tab.locator('.ws-tool-history[open] .ws-tool-result').first().waitFor();
   await tab.reload();
   assert.equal(await bytes(tab,'阶段记录.txt'),'先完成的部分');

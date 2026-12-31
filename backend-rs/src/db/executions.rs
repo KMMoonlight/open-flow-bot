@@ -27,7 +27,6 @@ pub(crate) async fn decisions(
     offset: i64,
 ) -> Result<Vec<DecisionItem>, sqlx::Error> {
     let user = &device.user_id;
-    let delivery = config.permits("weekly_drafts", user) && config.permits("report_delivery", user);
     let members = config
         .capabilities
         .get("project_sharing")
@@ -46,8 +45,6 @@ pub(crate) async fn decisions(
         .bind(config.teams_for(user) && config.permits("team_boards", user))
         .bind(config.permits("project_sharing", user))
         .bind(sqlx::types::Json(members))
-        .bind(delivery)
-        .bind(delivery && config.permits("github_reports", user))
         .bind(limit)
         .bind(offset)
         .bind(sqlx::types::Json(occupied))

@@ -38,7 +38,7 @@ async fn ux06_to_18_preserve_a_previously_active_workspace() {
     for _ in 0..2 {
         sqlx::migrate!("./migrations").run(&db).await.unwrap();
     }
-    let unread = db::activity::unread(&db, "default").await.unwrap();
+    let unread = db::activity::unread(&db, "default", &[]).await.unwrap();
     assert_eq!(unread.len(), 1);
     assert_eq!(unread[0].turn.as_deref(), Some("first"));
     assert_eq!(unread[0].conversation.as_deref(), Some("chat"));
@@ -47,6 +47,36 @@ async fn ux06_to_18_preserve_a_previously_active_workspace() {
         .await
         .unwrap();
     assert_eq!(unread[0].message_seq, Some(answer_seq));
+    assert!(
+        db::notifications::list(&db, "default", false, None, 5, 0)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        db::notifications::mark_all_read(&db, "default")
+            .await
+            .unwrap(),
+        0
+    );
+    let counts = db::notifications::conversation_unread(&db, "default")
+        .await
+        .unwrap();
+    assert_eq!(counts.len(), 1);
+    assert_eq!(counts[0].conversation, "chat");
+    assert_eq!(counts[0].count, 1);
+    sqlx::query(
+        "INSERT INTO signoff_requests(turn_id,reviewer_id,requested_at) VALUES('first','default','t')",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    assert!(
+        db::notifications::conversation_unread(&db, "default")
+            .await
+            .unwrap()
+            .is_empty()
+    );
     let inbox = db::notifications::list(&db, "default", false, None, 5, 0)
         .await
         .unwrap();
@@ -55,6 +85,10 @@ async fn ux06_to_18_preserve_a_previously_active_workspace() {
     assert_eq!(data["subject"]["title"], "My chat");
     assert_eq!(data["subject"]["request"], "original question");
     assert!(!inbox[0].data_json.contains("private path"));
+    sqlx::query("DELETE FROM signoff_requests WHERE turn_id='first'")
+        .execute(&db)
+        .await
+        .unwrap();
     let stored = db::notifications::get(&db, "default", "notice")
         .await
         .unwrap()
@@ -179,5 +213,79 @@ async fn ux08_attachment_order_survives_upgrade_copy_and_compaction() {
                 .collect::<Vec<_>>(),
             expected
         );
+    }
+}
+
+#[tokio::test]
+async fn idle_migration_keeps_one_job_per_legacy_schedule() {
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await
+        .unwrap();
+    let mut before = sqlx::migrate!("./migrations");
+    before.migrations.to_mut().retain(|m| m.version < 79);
+    before.run(&pool).await.unwrap();
+    sqlx::raw_sql("INSERT INTO conversation_heartbeats VALUES('c','default','default','check',120,0,'next','last','created','updated');
+        INSERT INTO jobs(id,name,schedule,kind,timezone,prompt,created_at,updated_at) VALUES('normal','job','every 2h','interval','UTC','work','a','b');")
+        .execute(&pool).await.unwrap();
+    for _ in 0..2 {
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+    }
+    let job = db::jobs::find(&pool, "heartbeat:c").await.unwrap().unwrap();
+    assert!(job.idle_only);
+    assert_eq!(job.enabled, 0);
+    assert_eq!(job.prompt, "check");
+    assert_eq!(job.conversation_id.as_deref(), Some("c"));
+    assert_eq!(job.schedule, "every 120s");
+    assert_eq!(job.last_run_at.as_deref(), Some("last"));
+    assert_eq!(job.next_run_at.as_deref(), Some("next"));
+    assert!(
+        !db::jobs::find(&pool, "normal")
+            .await
+            .unwrap()
+            .unwrap()
+            .idle_only
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM jobs")
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        2
+    );
+    let row = db::heartbeats::get(&pool, "c").await.unwrap().unwrap();
+    assert_eq!(row.interval_seconds, 120);
+}
+
+#[tokio::test]
+async fn avatar_upgrade_preserves_the_previous_selection() {
+    for version in [79, 80] {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        let mut previous = sqlx::migrate!("./migrations");
+        previous
+            .migrations
+            .to_mut()
+            .retain(|m| m.version <= version);
+        previous.run(&pool).await.unwrap();
+        db::settings::set(&pool, "default", "user_avatar", "face:3")
+            .await
+            .unwrap();
+        for _ in 0..2 {
+            sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        }
+        let selection = db::settings::value(&pool, "default", "user_avatar")
+            .await
+            .unwrap();
+        assert_eq!(selection.as_deref(), Some("face:3"));
+        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM user_avatars")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(count, 0);
     }
 }

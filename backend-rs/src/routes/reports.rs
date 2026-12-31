@@ -1,13 +1,13 @@
 use crate::{
     auth::Device,
-    db::reports::{self, ReportCenter, ReportDraft, ReportLink, ReportPlan, ReportSchedule},
+    db::reports::{self, ReportCenter, ReportDraft, ReportLink},
     error::{ApiError, ApiResult},
-    services::reports::{Context, DraftChange, LinkChange, PlanChange, SchedulePreview},
+    services::reports::{Context, DraftChange, LinkChange},
     state::AppState,
 };
 use axum::{
     Json,
-    extract::{Path, Query, State},
+    extract::{Path, State},
 };
 
 pub async fn center(State(s): State<AppState>, d: Device) -> ApiResult<Json<ReportCenter>> {
@@ -25,34 +25,6 @@ pub async fn connection(
     Json(body): Json<LinkChange>,
 ) -> ApiResult<Json<ReportLink>> {
     Ok(Json(Context::from(&s).connection(&d, body).await?))
-}
-#[derive(serde::Deserialize)]
-pub struct PreviewQuery {
-    pub id: Option<String>,
-}
-pub async fn preview(
-    Query(q): Query<PreviewQuery>,
-    State(s): State<AppState>,
-    d: Device,
-    Json(body): Json<ReportSchedule>,
-) -> ApiResult<Json<SchedulePreview>> {
-    Ok(Json(
-        Context::from(&s)
-            .preview(&d.user_id, &body, q.id.as_deref())
-            .await?,
-    ))
-}
-pub async fn plan(
-    State(s): State<AppState>,
-    d: Device,
-    Json(body): Json<PlanChange>,
-) -> ApiResult<Json<ReportPlan>> {
-    let ctx = Context::from(&s);
-    Ok(Json(
-        tokio::spawn(async move { ctx.plan(&d, body).await })
-            .await
-            .map_err(ApiError::internal)??,
-    ))
 }
 pub async fn draft(
     State(s): State<AppState>,

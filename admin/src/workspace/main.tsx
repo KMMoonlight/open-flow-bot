@@ -1,11 +1,15 @@
-import { StrictMode } from "react";
-import { createRoot } from "react-dom/client";
 import { WorkspaceApp } from "./App";
-import "@/index.css";
+import { renderDesktop } from "@/renderDesktop";
 import "./workspace.css";
 
-createRoot(document.getElementById("root")!).render(<StrictMode><WorkspaceApp /></StrictMode>);
-
-if (window.isSecureContext && "serviceWorker" in navigator) {
-  void navigator.serviceWorker.register("/worker.js", { scope: "/", updateViaCache: "none" }).catch(() => {});
-}
+renderDesktop(
+  <>
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <WorkspaceApp />
+  </>,
+  () => {
+    if (window.isSecureContext && "serviceWorker" in navigator) {
+      void navigator.serviceWorker.register("/worker.js", { scope: "/", updateViaCache: "none" }).catch(() => {});
+    }
+  },
+);

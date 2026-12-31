@@ -133,7 +133,7 @@ impl OpenAIProvider {
         json!({"role": "user", "content": parts})
     }
 
-    fn messages_value(messages: &[Message]) -> Vec<Value> {
+    fn messages_value(messages: &[Message], replay: bool) -> Vec<Value> {
         let mut output = vec![];
         let mut pending_images = vec![];
         for message in messages {
@@ -144,7 +144,17 @@ impl OpenAIProvider {
                 }
             } else {
                 output.append(&mut pending_images);
-                output.push(Self::message_value(message));
+                let mut value = Self::message_value(message);
+                if replay && message.role == "assistant" {
+                    let text: String = message
+                        .reasoning
+                        .iter()
+                        .filter(|block| block["type"] == "reasoning")
+                        .filter_map(|block| block["text"].as_str())
+                        .collect();
+                    value["reasoning_content"] = json!(text);
+                }
+                output.push(value);
             }
         }
         output.append(&mut pending_images);
@@ -200,17 +210,29 @@ impl OpenAIProvider {
         model: &str,
         options: &RequestOptions,
     ) -> Value {
+        let deepseek = super::reasoning::deepseek(model);
+        let effort = options
+            .reasoning_effort
+            .as_deref()
+            .map(|e| super::reasoning::canonical(model, e));
+        let replay = deepseek && !tools.is_empty() && effort != Some("none");
         let mut payload = json!({
             "model": model,
-            "messages": Self::messages_value(messages),
+            "messages": Self::messages_value(messages, replay),
             "stream": true,
         });
         if !tools.is_empty() {
             payload["tools"] = json!(tools);
             payload["tool_choice"] = json!("auto");
         }
-        if let Some(effort) = options.reasoning_effort.as_deref() {
-            payload["reasoning_effort"] = Value::String(effort.to_string());
+        if let Some(effort) = effort {
+            if deepseek {
+                payload["thinking"] =
+                    json!({"type": if effort == "none" { "disabled" } else { "enabled" }});
+            }
+            if !deepseek || effort != "none" {
+                payload["reasoning_effort"] = json!(effort);
+            }
         }
         if let Some(limit) = options.max_output_tokens {
             payload[self.output_limit_field(model)] = json!(limit);
@@ -366,6 +388,24 @@ impl OpenAIProvider {
 
 #[async_trait]
 impl Provider for OpenAIProvider {
+    fn protocol(&self) -> &str {
+        "chat"
+    }
+
+    async fn list_models(&self) -> Vec<super::model_catalog::Model> {
+        if self.api_key_header.is_some() {
+            return vec![];
+        }
+        super::model_catalog::discover(
+            self.protocol(),
+            &self.base_url,
+            &self.api_keys,
+            true,
+            &self.extra_headers,
+        )
+        .await
+    }
+
     async fn stream(
         &self,
         messages: Vec<Message>,
@@ -432,9 +472,49 @@ mod tests {
             &RequestOptions {
                 reasoning_effort: Some("high".into()),
                 max_output_tokens: None,
+                ..Default::default()
             },
         );
         assert_eq!(configured["reasoning_effort"], "high");
+    }
+
+    #[test]
+    fn deepseek_reasoning_controls_thinking_and_tool_history() {
+        let provider = OpenAIProvider::new(
+            "key".into(),
+            "http://localhost".into(),
+            std::time::Duration::from_secs(1),
+            false,
+        );
+        let mut assistant = Message::assistant("ok");
+        assistant
+            .reasoning
+            .push(json!({"type":"reasoning", "text":"part"}));
+        let payload = |model, effort: &str| {
+            provider.request_payload(
+                std::slice::from_ref(&assistant),
+                &[json!({"type":"function"})],
+                model,
+                &RequestOptions {
+                    reasoning_effort: Some(effort.into()),
+                    ..Default::default()
+                },
+            )
+        };
+        let disabled = payload("deepseek-flash", "none");
+        assert_eq!(disabled["thinking"]["type"], "disabled");
+        assert!(disabled.get("reasoning_effort").is_none());
+        assert!(disabled["messages"][0].get("reasoning_content").is_none());
+        for effort in ["low", "high", "max"] {
+            let enabled = payload("deepseek-flash", effort);
+            assert_eq!(enabled["thinking"]["type"], "enabled");
+            assert_eq!(enabled["reasoning_effort"], effort);
+            assert_eq!(enabled["messages"][0]["reasoning_content"], "part");
+        }
+        let other = payload("gpt-5.4", "none");
+        assert_eq!(other["reasoning_effort"], "none");
+        assert!(other.get("thinking").is_none());
+        assert!(other["messages"][0].get("reasoning_content").is_none());
     }
 
     #[test]
@@ -460,6 +540,7 @@ mod tests {
         let options = RequestOptions {
             reasoning_effort: None,
             max_output_tokens: Some(4_096),
+            ..Default::default()
         };
         let messages = vec![Message::user("hi")];
         let official = OpenAIProvider::new(
@@ -564,8 +645,10 @@ mod tests {
             mime: "image/png".into(),
             data_base64: "d29ybGQ=".into(),
         });
-        let converted =
-            OpenAIProvider::messages_value(&[assistant, tool, second, Message::assistant("ok")]);
+        let converted = OpenAIProvider::messages_value(
+            &[assistant, tool, second, Message::assistant("ok")],
+            false,
+        );
         assert_eq!(converted[0]["role"], "assistant");
         assert_eq!(converted[1]["role"], "tool");
         assert_eq!(converted[2]["role"], "tool");

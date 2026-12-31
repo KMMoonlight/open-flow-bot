@@ -1,1 +1,1 @@
-export type MeUser = { id: string, name: string, email: string | null, role: string, };
+export type MeUser = { id: string, name: string, avatar: string, email: string | null, role: string, };

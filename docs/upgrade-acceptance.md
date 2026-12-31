@@ -18,16 +18,16 @@
 | Linux 容器 | 在 ARM64 临时虚拟机中核对 Compose 配置。默认和开启文件检查的 API 镜像分别与独立执行器完成工作台验收。服务端转换、OCR、双账号隔离、资源上限及进程清理通过。见 [Linux 记录](acceptance/upgrade/release/linux.txt) |
 | 交付 | 检查 7 种文件格式和扫描件识别，逐项核对 CSV 五条结果、原件、双设备修订与周报模拟回执。[文件检查](#d5) · [周报](#d4) |
 
-**发布建议**　可在独立副本按[试用说明](../DEPLOY.md#upgrade-trials)为指定账号逐项开启。保留个人和可信小团队的使用范围。迁移到 `0063` 时，旧版已确认且等待领取的周报会回到草稿，正文、来源和目标群保留，投递前由用户重新确认。
+**发布建议**　可在独立副本按[试用说明](../DEPLOY.md#upgrade-trials)为指定账号逐项开启。保留个人和可信小团队的使用范围。独立周报已停用。保留旧记录与回执核对，周期工作统一从定时任务安排。
 
-**试用边界**　技术验收覆盖开关、授权、回退与合成任务。真实模型质量和费用、线上 GitHub 仓库、企业群投递、跨主机 SSH、实体手机推送与转写、真人体验均未测。飞书投递和项目外送使用本地模拟收件箱。
+**试用边界**　技术验收覆盖开关、授权、回退与合成任务。真实模型质量和费用、线上 GitHub 仓库、企业群投递、跨主机 SSH、实体手机推送与拍照、真人体验均未测。旧模拟投递仅保留历史与回执核对。
 
 ### 按使用场景复验
 
 | 入口 | 操作 | 核对结果 |
 | --- | --- | --- |
 | 群聊 → 任务板 | 让开发成员合并两份 CSV，审查成员独立核对 | [任务分工](#c2)和[六条退回、五条通过](#c3)，通过后可[保存成技能](#e1) |
-| 服务连接 → 周报，定时任务 → 每周报告 | 选定仓库，先试跑，再核对正式草稿 | [凭证和来源](#d3)、[模拟回执与断线核对](#d4) |
+| 定时任务 | 新建计划，选择周期，确认启用 | [旧周报兼容](#d3)、[历史投递记录](#d4) |
 | 对话 → 浏览器、开发工作台，文件 → 检查 | 人工登录后交还，在独立分支修改文件并运行测试 | [接管与交还](#d2)、[版本检查](#d5)、[提交与快进合并](#d6) |
 | 记忆、通知、协作项目 | 纠正一条偏好，手机处理审批，邀请另一账号查看资料 | [记忆来源](#e2)、[双端同步](#e3)、[配额与停用](#e4)、[共享与撤权](#e5) |
 | 评测目录 | 重放五个场景并核对离线结果 | [三轮基线、失败分类和恢复记录](#d1) |
@@ -63,20 +63,16 @@
 [五个可重放场景](acceptance/upgrade/eval/scenarios.json)全部通过，分别包含队列 ID 与顺序、下一次请求的补充、原件与五行结果、六行退回到五行复核、三条去重记录与唯一模拟回执。打开 `results[].assertions` 核对断言，用 `reproduce` 单独复现。对照器在缺题、乱序、配置变更或出现失败时返回非零状态，失败报告列出类别、逐题记录位置和复现方式。[两轮快检](acceptance/upgrade/eval/stability2.json)与[百轮恢复](acceptance/upgrade/eval/stability100.json)分别验证网关故障、进程中止或正常重启、恢复和后续请求。[人工记录](acceptance/upgrade/eval/human.json)单独保存。当前没有生产负载、外部模型或主观质量样本。
 
 <a id="d3"></a>
-## D3 · 周报连接
+## D3 · 独立周报下线
 
-进入服务连接 → 周报。一个 GitHub 连接绑定一个 Bot、账号和仓库。细粒度个人访问令牌使用独立的加密凭证命名空间，账号导出只含连接元数据。先用 `/user` 核实身份，通过指定仓库的 `pulls` 读取验证范围。只请求固定 API 主机，禁止跳转，按更新顺序翻页，根据合并时间和编号过滤，重建原始链接。超过 25 页、300 条入选记录、网络出错或限流会显示失败。撤权时移除密文、暂停相关计划和撤销待领取授权，重连后手动恢复。原 MCP 配置独立。
-
-依据 [GitHub 细粒度令牌与组织审批](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)、[PR 只读权限](https://docs.github.com/en/rest/pulls/pulls)、[翻页](https://docs.github.com/en/rest/using-the-rest-api/using-pagination-in-the-rest-api)、[API 版本](https://docs.github.com/en/rest/about-the-rest-api/api-versions)。飞书入口仅为本地草稿与模拟群，真实平台后续还需按[机器人指南](https://open.feishu.cn/document/client-docs/bot-v3/how-to-use-bot-in-feishu?lang=zh-CN)和[发送接口](https://open.feishu.cn/document/server-docs/im-v1/message/create)完成企业审批、可用范围、入群和平台回执联调。真实仓库与真实群均未测。
+2026-12-31 在本地隔离副本中使用临时 SQLite 数据库、Rust 1.100.1、Node.js 25.6 和 Chromium 验证。旧配置下普通定时任务按时完成，旧周报计划保持原样，未新增草稿和提醒。旧计划创建、预览接口返回 404，旧仓库连接只允许断开。原有计划保留在账号导出中，不自动迁移。
 
 <a id="d4"></a>
-## D4 · 每周报告
+## D4 · 历史投递记录
 
-借鉴 [Codex 定时任务](https://learn.chatgpt.com/docs/automations?surface=app)的任务列表、试跑、暂停与运行记录。进入定时任务 → 每周报告，选择星期、时间、时区和目标。预览使用与调度器同一日历，夏令时空缺取之后第一分钟，重叠只触发第一次。试跑保留本地草稿。正式执行只生成文本草稿与站内通知。目标群独立授权，正文、来源和版本在同一屏核对。此模板固定纯文本和来源链接。进度分别记录区间、已读取位置和已确认投递位置。
+在 `admin/` 执行 `npm run build`、`npm run lint`，再设置 `WEB_TEST_PREVIEW=1` 执行 [`npm run test:reports`](../admin/scripts/check-reports.mjs)、[`npm run test:documents`](../admin/scripts/check-documents.mjs) 和 [`npm run test:projects`](../admin/scripts/check-projects.mjs)。1440、1280、390、320px 下旧列表地址回到定时任务，新建后取消不产生任务。带草稿编号的旧地址打开历史记录，原草稿不能重新发出，回执核对未增加投递次数。WebDAV 使用回环地址上的 Apache，协作项目使用本地模拟群。手机使用浏览器模拟，未验证真机和生产环境。
 
-从 `admin` 运行 `WEB_TEST_PREVIEW=1 npm run test:reports -- --rounds 3`。[三轮 W01–W05、补充 W06、W07 与界面记录](acceptance/upgrade/reports/checks.txt)。测试只预置日历边界，实际定时器完成收集。首期三条唯一合并，通知跨重启，改目标撤销原确认，领取后锁定版本，回执丢失后只核对，第二期只收一条。空周报静默策略、跨页撤权、合并多个周期、明确拒收后使用同一键重发、单独关闭投递以及本地收件箱均覆盖。确认和领取分别在写事务中校验设备、当前令牌和账号状态。撤销设备、轮换令牌或首次升级到 0063 时，等待领取的授权回到草稿，原文和接收群保留。领取后的投递记录继续按投递键核对。服务中断时领取中的草稿转为待核对。正式版投递仅写本机模拟收件箱，测试构建可使用受限回环故障注入。没有真实外发。
-
-[连接](acceptance/upgrade/reports/reports-connections.png) · [计划](acceptance/upgrade/reports/reports-schedule.png) · [手机草稿](acceptance/upgrade/reports/reports-draft.png) · [模拟回执](acceptance/upgrade/reports/reports-receipt.png)
+在 `backend-rs/` 执行 `cargo test --locked --test api_types --test doc_numbers --test features --test jobs --test openapi_schema --test upgrade_v2`，34 项通过。[旧版记录](acceptance/upgrade/reports/checks.txt)仅用于追溯。
 
 <a id="d5"></a>
 ## D5 · 文件与版本检查
@@ -110,6 +106,10 @@
 <a id="e2"></a>
 ## E2 · 长期记忆的来源、范围与纠正
 
+2026-12-31 复验「文件 → 记忆」中的长期记忆页。修复前，账号只有一个助手，下拉框同时显示固定的「默认助手」和接口返回的同名助手。修复后，只有一个助手时隐藏选择器。多个助手时只列出实际助手，首次进入和刷新后选中记忆接口返回的默认助手，改名后仍按 ID 选中。启用记忆管理或历史记录的账号继续使用原有的「全部助手」筛选。
+
+在 `admin/` 运行 `npm run build`、`npm run lint` 和 `WEB_TEST_PREVIEW=1 npm run test:web`，均通过。使用本地 Rust API、隔离数据库和 Chromium 生产预览，在 1440 × 1000、1280 × 900、390 × 844、320 × 620 和 320 × 395 下补验，覆盖搜索、切换、取消、新增和刷新，按助手读回的记忆各自独立。桌面用 Shift+Tab 聚焦并键入名称首字母切换。无头浏览器的方向键加回车在独立原生选择器上也未切换选项。触屏使用浏览器模拟，未验证实体手机、系统弹出菜单和线上环境。
+
 沿用 [ChatGPT 管理与纠正记忆](https://help.openai.com/en/articles/8590148-memory-faq)、[Claude Code 查看项目记忆](https://code.claude.com/docs/en/memory)和 [LangChain 以命名空间管理长期记忆](https://docs.langchain.com/oss/python/langchain/long-term-memory)的做法。通过「记忆」逐条核对来源、确认时间、使用范围、有效期与最近调用。执行详情和群内回复按需展开本次使用的记忆，点击「纠正」直达条目。历史记录仅保留版本与来源，已修改、撤权、过期或删除的内容在旧任务清单中隐藏。
 
 - 用户主动保存的偏好默认归属原 Bot。系统识别常见的中文周几变更，同一事项明确时显示待替换的偏好。模型提取、对话提出的修改进入待确认。编辑生效时间或共享范围后按新版本保存，原定时任务保留，提供核对入口。每条共享可选其他 Bot，或精确指定群内某位成员。移除成员同时撤销授权。
@@ -119,15 +119,15 @@
 从 `admin` 运行 `npm run test:memory -- --rounds 2`。两账号、两个 Bot、一个群，模拟外部提供方持续返回过期和跨账号样本。核对周五替换为周四、定时计划保持、权限撤回、离线删除、重复提取、重建索引、重启、重新同步及审计脱敏。[记录](acceptance/upgrade/memory/checks.txt) · [纠正](acceptance/upgrade/memory/memory-review.png) · [共享](acceptance/upgrade/memory/memory-scope.png) · [来源](acceptance/upgrade/memory/memory-history.png) · [任务使用记录](acceptance/upgrade/memory/memory-uses.png)
 
 <a id="e3"></a>
-## E3 · 手机审批、通知与语音
+## E3 · 手机审批、通知与回复播报
 
 沿用 [Claude Code 跨设备继续任务](https://code.claude.com/docs/en/remote-control)的路径，在同一个任务中处理审批。站内通知直达待办和任务，切回前台或重新联网后重新取状态。审批回复携带版本号，数据库在同一条更新内核对账号、设备、当前令牌、有效期、状态和版本。旧客户端省略版本号仍需通过其他检查。已解决的审批会显示处理结果。
 
 按 [WebKit 主屏幕应用](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/)、[浏览器订阅接口](https://developer.mozilla.org/en-US/docs/Web/API/PushManager/subscribe)和 [RFC 8292](https://www.rfc-editor.org/rfc/rfc8292.html)接入设备推送。用户在「通知」主动开启，锁屏显示通用提醒。发送空消息，点开后在登录态内获取正文。可单独取消订阅，沿用账号与设备免打扰时段。设备 Webhook 的状态和投递互相独立。推送服务端点加密保管，410 时清除。Service Worker 负责通知和跳转，端内数据按当前登录态加载。
 
-在输入栏点麦克风开始[浏览器语音识别](https://developer.mozilla.org/en-US/docs/Web/API/SpeechRecognition)，点停止后转写到草稿，支持删除、编辑和键盘发送。浏览器决定识别服务及其数据处理方式。审批动作始终由审批卡提交。手机相机沿用附件入口。回复可单独播报和停止。
+在手机上点「添加与工具」选择拍照。检查输入框原稿、附件顺序和审批状态。回复可单独播报和停止。审批动作始终由审批卡提交。
 
-从 `admin` 运行 `npm run test:mobile -- --rounds 2`。两个设备同一审批竞态仅一条成功审计。验证拒绝权限、免打扰、过期、撤权、回退、录音删除、附件、桌面处理后手机离线再上线及 320、360、375、390 像素布局。生产构建运行在本机 Chromium，实际注册 Service Worker，使用回环接收方验证 VAPID 签名与空正文，浏览器订阅、语音设备采用测试替身。实体 iOS、Android 锁屏、真实厂商投递与转写准确率留待真机测试。[记录](acceptance/upgrade/mobile/checks.txt) · [推送](acceptance/upgrade/mobile/mobile-push.png) · [审批](acceptance/upgrade/mobile/mobile-approval.png) · [同步](acceptance/upgrade/mobile/mobile-resolved.png) · [草稿](acceptance/upgrade/mobile/mobile-draft.png)
+从 `admin` 运行 `npm run test:mobile -- --rounds 2`。两个设备同一审批竞态仅一条成功审计。验证拒绝权限、免打扰、过期、撤权、回退、手动输入、附件、桌面处理后手机离线再上线及 320、360、375、390 像素布局。生产构建运行在本机 Chromium，实际注册 Service Worker，使用回环接收方验证 VAPID 签名与空正文，浏览器订阅和回复播报采用测试替身。实体 iOS、Android 锁屏、真实厂商投递与拍照留待真机测试。[记录](acceptance/upgrade/mobile/checks.txt) · [推送](acceptance/upgrade/mobile/mobile-push.png) · [审批](acceptance/upgrade/mobile/mobile-approval.png) · [同步](acceptance/upgrade/mobile/mobile-resolved.png) · [草稿](acceptance/upgrade/mobile/mobile-draft.png)
 
 <a id="e4"></a>
 ## E4 · 部署边界与资源
@@ -161,16 +161,16 @@
 <a id="e5"></a>
 ## E5 · 协作项目与真人角色
 
-入口在工作区侧栏的「协作项目」。项目资料、成员邀请和分级操作参考 [ChatGPT 的共享项目](https://help.openai.com/en/articles/10169521-projects-in-chatgpt)和 [GitHub 的仓库角色](https://docs.github.com/en/organizations/managing-user-access-to-your-organizations-repositories/managing-repository-roles/repository-roles-for-an-organization)。本版按升级手册采用三个角色。创建人选择自己的 Bot，其他人用自己的设备登录和接受邀请。私聊菜单的「选取摘录到项目」与项目内的「共享资料」进入同一预览。
+入口在工作区侧栏的「协作项目」。项目资料、成员邀请和分级操作参考 [ChatGPT 的共享项目](https://help.openai.com/en/articles/10169521-projects-in-chatgpt)和 [GitHub 的仓库角色](https://docs.github.com/en/organizations/managing-user-access-to-your-organizations-repositories/managing-repository-roles/repository-roles-for-an-organization)。本版按升级手册采用三个角色。创建人选择自己的 Bot，其他人用自己的设备登录和接受邀请。在项目内直接发言，或用「共享文件」预览并确认文本文件。
 
 | 角色 | 可执行操作 |
 | --- | --- |
 | 观察者 | 查看已发布的项目资料、时间线、队列与结果，下载共享副本，退出项目 |
-| 执行者 | 另可发言、预览和分享自己的资料、提交指令、编辑自己的排队项、撤回自己的请求和申请发送 |
-| 负责人 | 另可邀请、调整角色、移除成员，批准队列中的指定版本，停止运行，单独确认并发送结果到已连接的模拟群 |
+| 执行者 | 另可发言、预览和分享自己的资料、提交指令、编辑自己的排队项、撤回自己的请求 |
+| 负责人 | 另可邀请、调整角色、移除成员，批准队列中的指定版本，停止运行 |
 
-- 分享以明确选择的一条本人私聊消息或一个 UTF-8 文本文件为单位。服务端清除附件扩展、识别到的凭证字段与私有链接，对所选内容和身份生成摘要，确认时重读并比对。共享的是预览副本。自动识别不能覆盖任意私密信息，预览是用户最终选择的依据。个人导出仅含本人仍有有效成员身份时提交的消息、指令和资料。
+- 分享以明确选择的一个 UTF-8 文本文件为单位。服务端清除识别到的凭证字段与私有链接，对所选内容和身份生成摘要，确认时重读并比对。共享的是预览副本。自动识别不能覆盖任意私密信息，预览是用户最终选择的依据。个人导出仅含本人仍有有效成员身份时提交的消息、指令和资料。
 - 每个项目一次运行一条指令。项目版本、成员身份和队列版本均由服务端校验，争抢写入时只有一个操作成功。负责人核对后使用自己的模型路由与预算，独立请求只带当前指令和可选的一份已共享引用。项目内容与个人记忆、Bot 私有提示、工具、工作区恢复和凭证管理隔离。成员发言及文件内容按纯文本显示。
 - 移除、降级、停用账号和撤销相关设备会撤销待办及授权。运行中定期复核，保存结果时再次核对。已到达模型服务的请求可能已产生费用。订阅只返回新版本，每次检查都核对登录和成员身份。重新邀请生成新身份。下载始终校验权限，已交给成员的副本由成员保管。
-- 结果投递复用 D4 的本地模拟接收端。确认绑定群、连接版本、正文、申请者、负责人和确认设备。收件与回执在同一事务提交。重启把在途执行标为中断，失效已确认的发送授权。关闭协作后，负责人保留只读历史和下载。
-- 在 `admin` 运行 `WEB_TEST_PREVIEW=1 npm run test:projects -- --rounds 2`。[两轮接口与浏览器记录](acceptance/upgrade/projects/checks.txt)覆盖邀请、角色、旧订阅、并发编辑、越权下载、延迟结果、重复发送与回退。[摘录预览](acceptance/upgrade/projects/projects-preview.png) · [负责人队列](acceptance/upgrade/projects/projects-room.png) · [手机只读](acceptance/upgrade/projects/projects-observer.png)。[迁移与导出测试](../backend-rs/tests/project_upgrade.rs)用真实 0053 结构建立旧数据，验证升级和重启、删除成员后保留归属、删除负责人后清理项目。另从同名设备轮换令牌和 0062 旧库升级验证周报状态，检查导出中五列旧记忆与版本、共享范围一一对应。技能、工作树、执行摘要、推送时段和日预算按账号分别导出，排除命令输出、凭证与订阅端点。
+- 项目结果可在当前项目查看、下载和引用。历史投递记录可查，重启后旧的模拟投递申请会失效。关闭协作后，负责人保留只读历史和下载。
+- 在 `admin` 运行 `WEB_TEST_PREVIEW=1 npm run test:projects -- --rounds 2`。[两轮接口与浏览器记录](acceptance/upgrade/projects/checks.txt)覆盖邀请、角色、旧订阅、并发编辑、越权下载、延迟结果、已撤下的投递操作与回退。[旧版预览](acceptance/upgrade/projects/projects-preview.png) · [负责人队列](acceptance/upgrade/projects/projects-room.png) · [手机只读](acceptance/upgrade/projects/projects-observer.png)。[迁移与导出测试](../backend-rs/tests/project_upgrade.rs)用真实 0053 结构建立旧数据，验证升级和重启、删除成员后保留归属、删除负责人后清理项目。另从同名设备轮换令牌和 0062 旧库升级验证周报状态，检查导出中五列旧记忆与版本、共享范围一一对应。技能、工作树、执行摘要、推送时段和日预算按账号分别导出，排除命令输出、凭证与订阅端点。

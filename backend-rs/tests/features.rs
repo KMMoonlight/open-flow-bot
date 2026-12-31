@@ -140,8 +140,7 @@ fn openapi_documents_new_endpoints() {
     }
 }
 
-const BODY_LESS_ACTIONS: [&str; 22] = [
-    "/v1/drafts/transfers/{id}",
+const BODY_LESS_ACTIONS: &[&str] = &[
     "/v1/turns/{turn_id}/review/accept",
     "/v1/conversations/{conversation_id}/heartbeat/pause",
     "/v1/conversations/{conversation_id}/heartbeat/resume",
@@ -154,6 +153,7 @@ const BODY_LESS_ACTIONS: [&str; 22] = [
     "/v1/notifications/{notification_id}/unread",
     "/v1/jobs/{job_id}/run",
     "/v1/jobs/{job_id}/cancel",
+    "/v1/jobs/{job_id}/runs/{run_id}/stop",
     "/v1/skills/{name}/archive",
     "/v1/bots/{bot_id}/restore",
     "/v1/mcp/servers/{server_id}/refresh",
@@ -599,7 +599,7 @@ async fn webhook_deliveries_and_secret_rotation() {
         &token,
         "POST",
         "/v1/webhooks",
-        Some(json!({"name": "deliveries", "prompt_template": "/echo hook-ok"})),
+        Some(json!({"enabled": true, "name": "deliveries", "prompt_template": "/echo hook-ok"})),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED);

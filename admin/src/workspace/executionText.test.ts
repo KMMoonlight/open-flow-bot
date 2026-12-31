@@ -33,7 +33,11 @@ describe("execution text", () => {
   it("keeps old task summaries and distinguishes missing prices from small costs", () => {
     const archived = { ...sample, status: "completed", action: "completed", incomplete: true };
     expect(live(archived)).toBe(false);
-    expect(nextAction(archived)).toBe("查看已保留的对话和步骤");
+    expect(nextAction(archived)).toBe("");
+    expect(linkText(archived)).toBe("查看结果");
+    for (const action of ["completed", "cancelled", "interrupted", "failed", "paused"]) {
+      expect(nextAction({ ...sample, action })).toBe("");
+    }
     expect(price(null)).toBe("待结算");
     expect(price(0.00000001)).toBe("< $0.000001");
     expect(price(0.03125)).toBe("$0.03125");

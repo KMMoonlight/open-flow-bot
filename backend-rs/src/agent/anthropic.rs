@@ -235,7 +235,11 @@ impl AnthropicProvider {
 
 impl AnthropicProvider {
     fn thinking_budget_for(&self, options: &RequestOptions) -> Option<u32> {
+        if options.disable_thinking {
+            return None;
+        }
         match options.reasoning_effort.as_deref() {
+            Some("none") => None,
             Some("low") => Some(1_024),
             Some("medium") => Some(4_096),
             Some("high") => Some(16_384),
@@ -269,20 +273,31 @@ impl AnthropicProvider {
         (max_tokens, thinking_budget)
     }
 
-    async fn stream_request(
+    fn request_payload(
         &self,
-        messages: Vec<Message>,
-        tools: Vec<Value>,
+        messages: &[Message],
+        tools: &[Value],
         model: &str,
-        options: RequestOptions,
-        tx: mpsc::Sender<ProviderEvent>,
-    ) -> anyhow::Result<()> {
-        let (system, mut messages) = Self::convert_messages(&messages);
+        options: &RequestOptions,
+    ) -> Value {
+        let (system, mut messages) = Self::convert_messages(messages);
         let cache_ttl = self.cache_ttl.as_deref();
         if let Some(last) = messages.last_mut() {
             mark_cached(last, cache_ttl);
         }
-        let (max_tokens, thinking_budget) = self.request_limits(&options);
+        let deepseek = super::reasoning::deepseek(model);
+        let adaptive = options.adaptive || super::reasoning::adaptive_claude(model);
+        let (max_tokens, thinking_budget) = if deepseek || adaptive {
+            (
+                options
+                    .max_output_tokens
+                    .unwrap_or(self.max_tokens)
+                    .clamp(1, 64_000),
+                None,
+            )
+        } else {
+            self.request_limits(options)
+        };
         let mut payload = json!({
             "model": model,
             "max_tokens": max_tokens,
@@ -296,17 +311,39 @@ impl AnthropicProvider {
                 "cache_control": cache_control(cache_ttl),
             }]);
         }
-        if let Some(budget) = thinking_budget {
+        if deepseek || adaptive {
+            if let Some(effort) = options.reasoning_effort.as_deref() {
+                if effort == "none" {
+                    payload["thinking"] = json!({"type": "disabled"});
+                } else {
+                    payload["thinking"] =
+                        json!({"type": if deepseek { "enabled" } else { "adaptive" }});
+                    payload["output_config"] =
+                        json!({"effort": super::reasoning::canonical(model, effort)});
+                }
+            }
+        } else if let Some(budget) = thinking_budget {
             payload["thinking"] = json!({"type": "enabled", "budget_tokens": budget});
         }
-        let mut tools = Self::convert_tools(&tools);
+        let mut tools = Self::convert_tools(tools);
         if let Some(last) = tools.last_mut() {
             last["cache_control"] = cache_control(cache_ttl);
         }
         if !tools.is_empty() {
             payload["tools"] = Value::Array(tools);
         }
+        payload
+    }
 
+    async fn stream_request(
+        &self,
+        messages: Vec<Message>,
+        tools: Vec<Value>,
+        model: &str,
+        options: RequestOptions,
+        tx: mpsc::Sender<ProviderEvent>,
+    ) -> anyhow::Result<()> {
+        let payload = self.request_payload(&messages, &tools, model, &options);
         let client = streaming_client(self.timeout)?;
         let response = send_with_keys(&self.api_keys, "anthropic", |key| {
             let mut request = client
@@ -492,6 +529,21 @@ impl AnthropicProvider {
 
 #[async_trait]
 impl Provider for AnthropicProvider {
+    fn protocol(&self) -> &str {
+        "anthropic"
+    }
+
+    async fn list_models(&self) -> Vec<super::model_catalog::Model> {
+        super::model_catalog::discover(
+            self.protocol(),
+            &self.base_url,
+            &self.api_keys,
+            self.bearer_auth,
+            &self.extra_headers,
+        )
+        .await
+    }
+
     async fn stream(
         &self,
         messages: Vec<Message>,
@@ -613,6 +665,42 @@ mod tests {
     }
 
     #[test]
+    fn reasoning_uses_the_model_protocol() {
+        let provider = AnthropicProvider::new(
+            "key".into(),
+            "http://localhost".into(),
+            std::time::Duration::from_secs(1),
+            8192,
+        )
+        .with_thinking_budget(2048);
+        let payload = |model, effort: &str| {
+            provider.request_payload(
+                &[],
+                &[],
+                model,
+                &RequestOptions {
+                    reasoning_effort: Some(effort.into()),
+                    ..Default::default()
+                },
+            )
+        };
+        let off = payload("deepseek-flash", "none");
+        assert_eq!(off["thinking"]["type"], "disabled");
+        assert!(off.get("output_config").is_none());
+        let high = payload("deepseek-flash", "max");
+        assert_eq!(high["thinking"]["type"], "enabled");
+        assert_eq!(high["output_config"]["effort"], "max");
+        let modern = payload("claude-sonnet-5-5", "xhigh");
+        assert_eq!(modern["thinking"]["type"], "adaptive");
+        assert_eq!(modern["output_config"]["effort"], "xhigh");
+        assert!(
+            payload("claude-sonnet-4-5", "none")
+                .get("thinking")
+                .is_none()
+        );
+    }
+
+    #[test]
     fn model_reasoning_effort_overrides_thinking_budget() {
         let provider = AnthropicProvider::new(
             "key".into(),
@@ -629,6 +717,7 @@ mod tests {
             provider.thinking_budget_for(&RequestOptions {
                 reasoning_effort: Some("low".into()),
                 max_output_tokens: None,
+                ..Default::default()
             }),
             Some(1_024)
         );
@@ -636,6 +725,7 @@ mod tests {
             provider.thinking_budget_for(&RequestOptions {
                 reasoning_effort: Some("high".into()),
                 max_output_tokens: None,
+                ..Default::default()
             }),
             Some(16_384)
         );
@@ -653,6 +743,7 @@ mod tests {
         let (max_tokens, thinking) = provider.request_limits(&RequestOptions {
             reasoning_effort: Some("high".into()),
             max_output_tokens: Some(8_192),
+            ..Default::default()
         });
         assert_eq!(max_tokens, 8_192);
         assert_eq!(thinking, Some(7_168));
@@ -660,6 +751,7 @@ mod tests {
         let (max_tokens, thinking) = provider.request_limits(&RequestOptions {
             reasoning_effort: Some("high".into()),
             max_output_tokens: Some(1_500),
+            ..Default::default()
         });
         assert_eq!(max_tokens, 1_500);
         assert_eq!(thinking, None);

@@ -67,7 +67,7 @@ await fixture(
     await tab.getByLabel("使用范围").selectOption(member);
     await field(tab, "站点账号备注").fill("工作账号");
     await tab.getByLabel("保留时间").selectOption("1");
-    await tab.getByRole("checkbox", { name: /记住页面位置/ }).check();
+    assert.equal(await tab.getByRole("checkbox", { name: /记住页面位置/ }).count(), 0);
     await capture(ctx, tab, "ux16-consent", ".ws-browser-grant");
     await button(tab, "交还给助手").click();
     await button(tab, "继续当前任务").click();
@@ -77,7 +77,7 @@ await fixture(
     assert.equal(state.items.length, 1);
     const v = state.items[0];
     assert.equal(v.account, "工作账号");
-    assert.equal(v.page, site + "/done");
+    assert.equal("page" in v, false);
     assert.equal(v.chats, 1);
     assert.equal(v.id, state.selected);
     assert.equal((await list(null, bob)).items.length, 0);
@@ -90,7 +90,7 @@ await fixture(
     const history = JSON.stringify([requests, state, secrets(), ctx.logs.map((r) => r())]);
     for (const val of [pass, code, "mock-authenticated"]) assert.ok(!history.includes(val));
     console.log(
-      "PASS UX16.1 real Chromium sign-in, explicit personal project and page, encrypted state, separate accounts and revision checks"
+      "PASS UX16.1 real Chromium sign-in, explicit personal project without saved URL, encrypted state, separate accounts and revision checks"
     );
     await restart();
     const chat = await conversation("接续资料"),
@@ -101,8 +101,8 @@ await fixture(
     assert.equal(await selector.inputValue(), "");
     await selector.selectOption(v.id);
     await until(async () => (await list(id)).selected === v.id, "opt-in binding");
-    await other.getByRole("button", { name: /带入页面地址/ }).click();
-    assert.equal(await field(other, "消息内容").inputValue(), "打开 " + site + "/done");
+    assert.equal(await other.getByRole("button", { name: /带入页面地址/ }).count(), 0);
+    assert.equal(await field(other, "消息内容").inputValue(), "");
     await capture(ctx, other, "ux16-mobile", ".ws-browser-picker");
     await other.close();
     async function browse(path, caption = "读取页面") {
@@ -118,7 +118,7 @@ await fixture(
     assert.equal(operations.length, n);
     engine.url = null;
     console.log(
-      "PASS UX16.2 320px opt-in, prepared URL draft, actual restored cookie after restart, independent context and different origin"
+      "PASS UX16.2 320px opt-in, unchanged composer, actual restored cookie after restart, independent context and different origin"
     );
     const manage = await page("/connections/browser", false, false);
     await manage.getByText("工作账号 · " + site).waitFor();

@@ -18,18 +18,16 @@ pub struct UpsertRequest {
     pub context_window: Option<i64>,
     #[serde(default)]
     pub max_output_tokens: Option<i64>,
-    #[serde(default = "default_true")]
-    pub supports_images: bool,
+    pub supports_images: Option<bool>,
+    pub supports_reasoning: Option<bool>,
+    pub efforts: Option<Vec<String>>,
+    pub supports_tools: Option<bool>,
 }
 
 #[derive(Deserialize)]
 pub struct KeyQuery {
     pub provider: String,
     pub model: String,
-}
-
-fn default_true() -> bool {
-    true
 }
 
 async fn list_profiles(state: &AppState) -> Result<Vec<model_profiles::ProfileResponse>, ApiError> {
@@ -67,8 +65,19 @@ pub async fn upsert(
     admin: Admin,
     Json(body): Json<UpsertRequest>,
 ) -> ApiResult<Json<ProfileUpsertResult>> {
+    if body.reasoning_effort.is_some() || body.efforts.is_some() {
+        state
+            .runtime
+            .providers
+            .refresh_provider(body.provider.trim())
+            .await;
+    }
     let profile = model_profiles::upsert(
         &state.db,
+        &state
+            .runtime
+            .providers
+            .capabilities(body.provider.trim(), body.model.trim()),
         Input {
             provider: body.provider,
             model: body.model,
@@ -76,6 +85,9 @@ pub async fn upsert(
             context_window: body.context_window,
             max_output_tokens: body.max_output_tokens,
             supports_images: body.supports_images,
+            supports_reasoning: body.supports_reasoning,
+            efforts: body.efforts,
+            supports_tools: body.supports_tools,
         },
     )
     .await

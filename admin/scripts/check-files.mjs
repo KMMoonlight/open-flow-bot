@@ -112,7 +112,7 @@ async function web(ctx){
  const mobile=await page('/files',true,false);
  mobile.setDefaultTimeout(22000);
  await mobile.getByLabel('查找过去的内容').fill('result.pdf');
- await mobile.getByRole('link',{name:'检查 result.pdf',exact:true}).click();
+ await mobile.getByRole('button',{name:'预览 result.pdf',exact:true}).click();
  await visible(mobile,'第 1 / 2 页');
  await button(mobile,'下一页').click();
  await visible(mobile,'第 2 / 2 页');
@@ -125,7 +125,7 @@ async function web(ctx){
  const foreign=[];
  await pc.route('https://external.invalid/**',r=>{foreign.push(r.request().url());r.abort();});
  await pc.getByLabel('查找过去的内容').fill('result.html');
- await pc.getByRole('link',{name:'检查 result.html',exact:true}).click();
+ await pc.getByRole('button',{name:'预览 result.html',exact:true}).click();
  const frame=pc.frameLocator('iframe[title=报告预览]');
  await frame.getByText('Show chart',{exact:true}).click();
  await frame.getByText('Five rows',{exact:true}).waitFor();

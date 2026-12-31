@@ -121,6 +121,8 @@ pub async fn delete(
 pub struct ActivityRead {
     #[serde(default)]
     seen: Vec<String>,
+    #[serde(default)]
+    viewing: Vec<String>,
     tab: Option<String>,
     visible: Option<bool>,
     received: Option<i64>,
@@ -131,6 +133,7 @@ pub struct ActivityRead {
 #[derive(serde::Serialize, ts_rs::TS)]
 pub struct ActivityFeed {
     pub items: Vec<crate::db::activity::ActivityItem>,
+    pub conversation_unread: Vec<crate::db::notifications::ConversationUnread>,
     pub unread: i64,
     pub target: Option<crate::db::activity::ActivityItem>,
     pub decisions: Option<i64>,
@@ -142,8 +145,9 @@ pub async fn activity(
     Json(input): Json<ActivityRead>,
 ) -> ApiResult<Json<ActivityFeed>> {
     use crate::db::activity;
-    if input.seen.len() > 100
-        || input.seen.iter().any(|id| id.is_empty() || id.len() > 128)
+    if [&input.seen, &input.viewing]
+        .iter()
+        .any(|ids| ids.len() > 100 || ids.iter().any(|id| id.is_empty() || id.len() > 128))
         || input.tab.is_some() != input.visible.is_some()
         || input
             .tab
@@ -168,7 +172,9 @@ pub async fn activity(
     } else {
         None
     };
-    let items = activity::unread(&state.db, user).await?;
+    let items = activity::unread(&state.db, user, &input.viewing).await?;
+    let conversation_unread =
+        crate::db::notifications::conversation_unread(&state.db, user).await?;
     let unread = notifications::unread_count(&state.db, user).await?;
     let decisions = if input.decisions && state.config.executions_for(user) {
         let occupied = state.browser_control.occupied(&device).await;
@@ -192,6 +198,7 @@ pub async fn activity(
     };
     Ok(Json(ActivityFeed {
         items,
+        conversation_unread,
         unread,
         target,
         decisions,

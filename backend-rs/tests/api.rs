@@ -775,22 +775,23 @@ async fn audit_log_lists_security_events() {
 }
 
 #[tokio::test]
-async fn turn_token_budget_fails_the_turn() {
+async fn legacy_turn_budget_is_ignored_and_usage_is_recorded() {
     let (_dir, state) = test_state().await;
     let token = pair(&state).await;
     let app = routes::app(state.clone());
 
+    personal_agent_backend::db::settings::set(&state.db, "default", "max_turn_tokens", "1000")
+        .await
+        .unwrap();
     let response = app
         .clone()
-        .oneshot(request(
-            "PUT",
-            "/v1/settings",
-            Some(&token),
-            Some(serde_json::json!({"values": {"max_turn_tokens": 1000}})),
-        ))
+        .oneshot(request("GET", "/v1/settings", Some(&token), None))
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
+    let settings = body_json(response).await;
+    assert!(settings.get("max_turn_tokens").is_none());
+    assert_eq!(settings["max_steps"], 200);
 
     let response = app
         .clone()
@@ -820,8 +821,8 @@ async fn turn_token_budget_fails_the_turn() {
         .await
         .unwrap();
     let turn = body_json(response).await;
-    assert_eq!(turn["status"], "failed");
-    assert!(turn["error"].as_str().unwrap().contains("token budget"));
+    assert_eq!(turn["status"], "completed");
+    assert!(turn["usage"]["total_tokens"].as_i64().unwrap() > 1000);
 }
 
 #[tokio::test]
@@ -955,18 +956,27 @@ async fn openapi_notifications_and_prometheus_are_available() {
         .unwrap();
 
     let response = app
+        .clone()
         .oneshot(request("GET", "/v1/notifications", Some(&token), None))
         .await
         .unwrap();
     let data = body_json(response).await;
-    assert!(data["unread_count"].as_i64().unwrap() >= 1);
-    assert!(
-        data["entries"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|entry| entry["type"] == "turn.completed"
-                && entry["data"]["deep_link"] == format!("/conversations/{conversation_id}"))
+    assert_eq!(data["unread_count"], 0);
+    assert_eq!(data["entries"], serde_json::json!([]));
+    let response = app
+        .oneshot(request(
+            "POST",
+            "/v1/notifications/activity",
+            Some(&token),
+            Some(serde_json::json!({})),
+        ))
+        .await
+        .unwrap();
+    let feed = body_json(response).await;
+    assert_eq!(feed["unread"], 0);
+    assert_eq!(
+        feed["conversation_unread"],
+        serde_json::json!([{"conversation":conversation_id,"count":1}])
     );
 }
 
@@ -2427,10 +2437,6 @@ async fn pause_retains_slot_checks_permissions_budget_and_message_frontier_on_re
         .await
         .unwrap();
     db::settings::set(&state.db, "default", "max_turn_tokens", "20")
-        .await
-        .unwrap();
-    assert_eq!(post("resume").await.unwrap().status(), StatusCode::CONFLICT);
-    db::settings::set(&state.db, "default", "max_turn_tokens", "200000")
         .await
         .unwrap();
     sqlx::query("INSERT INTO messages(id,conversation_id,turn_id,role,content,created_at) VALUES('late','pause-here','pt','user','changed','now')")

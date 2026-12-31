@@ -5,9 +5,23 @@ import { fixture, until, field, button, capture, complete } from "./upgrade-fixt
 const text = (name, body) => ({ name, mimeType: "text/plain", buffer: Buffer.from(body) });
 const ready = (tab) => tab.locator('.ws-materials [data-state="ready"]');
 const names = (tab) => tab.locator(".ws-file-meta > span").allTextContents();
+async function checkFiles(tab, expected) {
+  const list = tab.getByRole("group", { name: "本次附件" });
+  const rows = list.locator(".ws-attachment");
+  await until(async () => (await rows.count()) === expected.length, "attachment count");
+  for (const [i, state] of expected.entries()) {
+    const row = rows.nth(i);
+    await until(async () => (await row.getAttribute("data-state")) === state, "file " + i + " " + state);
+    assert.equal(await row.getByRole("img", { name: "已上传" }).count(), Number(state === "ready"));
+    assert.equal(await row.getByRole("img", { name: "正在上传" }).count(), Number(state === "preparing"));
+    assert.equal(await row.getByRole("button", { name: /^重新选择/ }).count(), Number(state === "retry"));
+  }
+  assert.doesNotMatch(await tab.locator(".ws-composer-wrap").innerText(), /已就绪|未就绪附件|正在上传附件/);
+  assert.equal(await list.locator(".ws-file-check").count(), expected.filter((v) => v === "ready").length);
+}
 const seen = [];
-const voice = {
-  features: ["voice_input", "camera_capture"],
+const camera = {
+  features: ["camera_capture"],
   releaseAll() {},
   async onRequest(messages, res) {
     const content = messages.findLast((m) => m.role === "user")?.content;
@@ -43,26 +57,33 @@ await fixture(
       await button(tab, "重新选择 说明.txt").waitFor();
       await until(async () => (await ready(tab).count()) === 1, "last file arrives first");
       assert.equal(await button(tab, "发送").isDisabled(), true);
+      await checkFiles(tab, ["preparing", "retry", "ready"]);
       await capture(ctx, tab, "ux08-pending");
     } finally {
       first.resolve();
     }
-    await button(tab, "移除 1 份未就绪附件").waitFor();
+    await checkFiles(tab, ["ready", "retry", "ready"]);
     assert.deepEqual(await names(tab), ["报价.txt", "说明.txt", "报价.txt"]);
     await tab.reload();
     await button(tab, "重新选择 说明.txt").waitFor();
+    await checkFiles(tab, ["ready", "retry", "ready"]);
+    assert.equal(await button(tab, "发送").isDisabled(), true);
+    await tab.getByText("上传失败", { exact: true }).waitFor();
     await capture(ctx, tab, "ux08-partial");
-    await button(tab, "移除 1 份未就绪附件").click();
+    await button(tab, "移除 说明.txt").press("Enter");
+    await checkFiles(tab, ["ready", "ready"]);
+    assert.ok(await input.evaluate((el) => el === document.activeElement));
+    assert.equal((await request(c + "/messages")).messages.length, 0);
     assert.deepEqual(await names(tab), ["报价.txt", "报价.txt"]);
     assert.equal(await input.inputValue(), "核对报价单并整理为一份清单");
     const stored = await upload("审核规则.txt", "scope");
     await button(tab, "添加与工具").click();
-    await button(tab, "文件").click();
+    assert.equal(await button(tab, "拍照").isVisible(), false);
     await button(tab, "我的文件").click();
     await field(tab, "查找已上传文件").fill("审核规则");
     await tab.getByRole("button", { name: /审核规则.txt/ }).click();
     await button(tab, "选择模型").click();
-    await tab.getByLabel("执行模型").press("Escape");
+    await tab.getByRole("region", { name: "选择模型" }).getByRole("button", { name: "默认" }).press("Escape");
     assert.equal(await field(tab, "查找已上传文件").inputValue(), "审核规则");
     assert.equal(await tab.getByRole("button", { name: /审核规则.txt/ }).getAttribute("aria-pressed"), "true");
     await button(tab, "添加所选（1）").click();
@@ -72,6 +93,7 @@ await fixture(
       el.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: data }));
     });
     await until(async () => (await ready(tab).count()) === 4, "drop uploaded");
+    await checkFiles(tab, ["ready", "ready", "ready", "ready"]);
     await capture(ctx, tab, "ux08-ready");
     const sent = tab.waitForRequest((r) => r.method() === "POST" && r.url().endsWith(c + "/turns"));
     await button(tab, "发送").click();
@@ -103,6 +125,12 @@ await fixture(
     const png = await readFile(new URL("../public/icon-192.png", import.meta.url));
     const msg = field(mobile, "消息内容");
     await msg.fill("按图片补充");
+    await mobile.route("**/v1/files", async (route) => {
+      if (route.request().postDataBuffer()?.includes("fail-phone")) {
+        return route.fulfill({ status: 503, json: { detail: "模拟传输失败" } });
+      }
+      await route.continue();
+    });
     await msg.evaluate(
       (el, bytes) => {
         const clipboardData = new DataTransfer();
@@ -112,6 +140,14 @@ await fixture(
       [...png]
     );
     await button(mobile, "移除 粘贴.png").waitFor();
+    await mobile.getByLabel("上传对话附件").setInputFiles(text("备注.txt", "fail-phone"));
+    await checkFiles(mobile, ["ready", "retry"]);
+    assert.ok(await mobile.locator(".ws-materials").evaluate((el) => el.scrollHeight <= el.clientHeight + 1));
+    await capture(ctx, mobile, "ux08-partial-mobile", ".ws-composer");
+    await button(mobile, "移除 备注.txt").tap();
+    await checkFiles(mobile, ["ready"]);
+    assert.equal(await msg.inputValue(), "按图片补充");
+    assert.equal(seen.length, 0);
     await button(mobile, "添加与工具").click();
     await button(mobile, "拍照").waitFor();
     await capture(ctx, mobile, "ux08-choices", ".ws-composer,.ws-extra-input");
@@ -119,6 +155,8 @@ await fixture(
     await button(mobile, "移除 现场.png").waitFor();
     await msg.focus();
     await mobile.setViewportSize({ width: 320, height: 395 });
+    await checkFiles(mobile, ["ready", "ready"]);
+    assert.ok(await mobile.locator(".ws-materials").evaluate((el) => el.scrollWidth <= el.clientWidth));
     await capture(ctx, mobile, "ux08-touch", ".ws-composer");
     const r = await button(mobile, "发送").boundingBox();
     assert.ok(r && r.y >= 0 && r.y + r.height <= 396);
@@ -142,5 +180,5 @@ await fixture(
     );
   },
   true,
-  voice
+  camera
 );

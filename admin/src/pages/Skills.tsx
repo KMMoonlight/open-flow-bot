@@ -1,15 +1,18 @@
-import { useMemo, useState, type FormEvent } from "react";
-import { HubTabs } from "@/workspace/HubTabs";
+import { lazy, useMemo, useState, type FormEvent } from "react";
+import { SkillMarketPanel, ImportDialog, type ImportTarget } from "./SkillMarket";
+import { HubHeader } from "@/workspace/HubTabs";
 import {
   Archive,
   Eye,
+  GitBranch,
+  Upload,
   Pencil,
   Pin,
   Plus,
   Puzzle,
   Trash2,
 } from "lucide-react";
-import { Link } from "react-router-dom";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { useAuth } from "@/auth";
 import { api, errorMessage, formatDate, formatRelative } from "@/api";
 import { useAsync, useDocumentTitle } from "@/hooks";
@@ -24,11 +27,12 @@ import {
   Input,
   LoadingRows,
   Modal,
-  PageHeader,
   Textarea,
   useToast,
 } from "@/components/ui";
 import type { CuratorResponse, Skill, SkillSummary } from "@/types";
+
+const SkillLibraryPage = lazy(() => import("@/workspace/SkillLibrary").then(m => ({default:m.SkillLibraryPage})));
 
 interface SkillForm {
   name: string;
@@ -48,23 +52,32 @@ export function SkillsPage() {
   const auth=useAuth();
   const token = auth.token!;
   const library=document.documentElement.dataset.app==="workspace" && auth.me?.capabilities?.some(k=>k==="skill_versions"||k==="skill_history");
+  const [params, navigate] = useSearchParams();
+  const { state } = useLocation();
+  const seed = state?.skill as Partial<SkillForm> | undefined;
+  const templates = library && (params.get("tab")==="templates" || params.has("id") || params.has("template"));
+  const personal = !templates && params.get("tab")==="personal";
+  const installed = params.get("tab")==="installed";
+  const [target,setTarget]=useState<ImportTarget>();
+  const [marketRevision,refreshMarket]=useState(0);
   const toast = useToast();
   const [editingName, setEditingName] = useState<string | null>(null);
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState(Boolean(seed));
   const [viewing, setViewing] = useState<Skill | null>(null);
-  const [form, setForm] = useState<SkillForm>(emptyForm);
+  const [form, setForm] = useState<SkillForm>({ ...emptyForm, ...seed });
   const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<SkillSummary | null>(null);
   useDocumentTitle("技能");
 
+  const needsPersonal = Boolean(personal || templates || seed);
   const skills = useAsync(
-    () => api.get<SkillSummary[]>("/v1/skills", token),
-    [token],
+    signal => needsPersonal ? api.get<SkillSummary[]>("/v1/skills", token, {personal:true},signal) : Promise.resolve(null),
+    [token,needsPersonal],
   );
   const curator = useAsync(
-    () => api.get<CuratorResponse>("/v1/skills/curator", token),
-    [token],
+    signal => personal ? api.get<CuratorResponse>("/v1/skills/curator", token,undefined,signal) : Promise.resolve(null),
+    [token,personal],
   );
 
   const curatorByName = useMemo(() => {
@@ -102,6 +115,10 @@ export function SkillsPage() {
       setFormError("请填写名称和内容");
       return;
     }
+    if (!editingName && (!skills.data || skills.data.some(s => s.name === form.name.trim()))) {
+      setFormError(skills.data ? "该名称已有技能，请换个名称" : "请在技能列表加载后重试");
+      return;
+    }
     setBusy(true);
     try {
       await api.post("/v1/skills", token, {
@@ -111,6 +128,7 @@ export function SkillsPage() {
         pinned: form.pinned,
       });
       toast.push(editingName ? "技能已更新" : "技能已创建");
+      if (templates || seed) navigate({tab:"personal"}, { replace: true, state: null });
       setEditingName(null);
       setCreating(false);
       setForm(emptyForm);
@@ -158,17 +176,34 @@ export function SkillsPage() {
 
   return (
     <div className="animate-fade-up">
-      <HubTabs group="library" />
-      <PageHeader
+      <HubHeader
+        group="library"
         title="技能"
-        actions={
-          <div className="up-row">{library && <Link className="up-link" to="/skills/library">技能库</Link>}<Button variant="primary" icon={Plus} onClick={openCreate}>
-            新建技能
-          </Button></div>
+        actions={personal || templates ?
+          <Button variant="primary" icon={Plus} onClick={openCreate}>新建技能</Button> :
+          <>
+            <Button icon={GitBranch} onClick={()=>setTarget({source:""})}>从 GitHub 安装</Button>
+            <Button icon={Upload} onClick={()=>setTarget({source:"local"})}>从本地安装</Button>
+          </>
         }
       />
-
-      {skills.error ? (
+      <nav aria-label="技能管理" className="ui-tabs-underline skill-tabs mb-4">
+        <Link to="/skills" aria-current={!templates && !personal && !installed ? "page" : undefined}>技能市场</Link>
+        <Link to="/skills?tab=installed" aria-current={installed ? "page" : undefined}>已安装</Link>
+        <Link to="/skills?tab=personal" aria-current={personal ? "page" : undefined}>个人技能</Link>
+        {library && <Link to="/skills?tab=templates" aria-current={templates ? "page" : undefined}>模板与版本</Link>}
+      </nav>
+      {target && <ImportDialog target={target} close={()=>setTarget(undefined)} done={item=>{
+        setTarget(undefined);
+        toast.push("已安装 "+item.package.name);
+        refreshMarket(n=>n+1);
+        navigate({tab:"installed"});
+      }}/>}
+      {templates ? <SkillLibraryPage onCopy={m => {
+        setForm({ ...emptyForm, name:m.name, description:m.description, content:m.content.replace(/^---\n[\s\S]*?\n---\n/, "").trim() });
+        setFormError(null);
+        setCreating(true);
+      }}/> : !personal ? <SkillMarketPanel installed={installed} key={String(installed)+marketRevision}/> : skills.error ? (
         <ErrorBanner message={skills.error} onRetry={skills.reload} />
       ) : skills.loading ? (
         <Card>
@@ -204,7 +239,7 @@ export function SkillsPage() {
                   const suggested = stats?.suggested_action;
                   return (
                     <tr key={skill.name}>
-                      <td data-label="技能">
+                      <td data-label="技能" className="ws-skill-title">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="font-medium text-ink">{skill.name}</span>
                           {skill.pinned ? (
@@ -299,6 +334,7 @@ export function SkillsPage() {
         open={creating || Boolean(editingName)}
         onClose={() => {
           setCreating(false);
+          if (seed) navigate({}, {replace:true,state:null});
           setEditingName(null);
         }}
         title={editingName ? "编辑技能" : "新建技能"}
@@ -309,6 +345,7 @@ export function SkillsPage() {
               variant="ghost"
               onClick={() => {
                 setCreating(false);
+                if (seed) navigate({}, {replace:true,state:null});
                 setEditingName(null);
               }}
               disabled={busy}
@@ -328,7 +365,7 @@ export function SkillsPage() {
               onChange={(event) => setForm({ ...form, name: event.target.value })}
               placeholder="research-digest"
               disabled={Boolean(editingName)}
-              autoFocus={!editingName}
+              data-autofocus={!editingName || undefined}
               required
             />
           </Field>
@@ -348,7 +385,7 @@ export function SkillsPage() {
                 setForm({ ...form, content: event.target.value })
               }
               placeholder={"# Research digest\n\n1. 搜索最近更新…\n2. 汇总为要点…"}
-              className="min-h-[320px] font-mono text-[12px]"
+              className="h-[clamp(140px,28dvh,252px)] font-mono text-[13px]"
               required
             />
           </Field>

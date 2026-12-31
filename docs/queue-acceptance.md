@@ -75,6 +75,8 @@
 
 上表的次数按一次完整的 `--rounds 20` 运行统计，其余独立浏览器边界场景各跑一次。页面检查使用可访问名称和按钮操作，队列变化有实时提示。触屏和选词用 Chromium 模拟，真机键盘、系统输入法及真实读屏软件留给试用环节。
 
+2026-12-31 复验了两条待发消息的[桌面](acceptance/queue/queue-two-desktop.png)、[手机](acceptance/queue/queue-two-mobile.png)与[窄屏](acceptance/queue/queue-two-narrow.png)布局。第一条消息距列表顶边不超过 4px，数量仅供读屏播报。暂停操作在行末更多菜单里，[收起后](acceptance/queue/queue-collapsed.png)只留展开入口。键盘与触屏展开后顺序保持，暂停、编辑和恢复正常。本地生产构建、隔离数据库和 Chromium 模拟触屏下，`npm run build`、`npm run lint` 与 `WEB_TEST_PREVIEW=1` 下的 `check-queue.mjs --web-only` 通过。未使用真机或真实读屏软件。
+
 ## 5 · 旧库迁移、恢复与停用
 
 [迁移与恢复测试](../backend-rs/tests/queue_upgrade.rs)从实际运行到 0045 的 SQLite 结构创建测试库，写入旧消息、附件和待审批回合，再升级到 0046。检查旧请求标识、正文、文件内容及审批状态，运行 `PRAGMA integrity_check` 和 `PRAGMA foreign_key_check`。新建两项、撤回一项，执行 `admin user export` 核实历史消息仍有两条，`pending_inputs` 只含一条待发内容，没有撤回正文和请求摘要。

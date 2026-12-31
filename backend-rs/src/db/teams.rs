@@ -48,6 +48,7 @@ pub struct TeamPerson {
     pub id: String,
     pub user_id: Option<String>,
     pub name: String,
+    pub avatar: Option<String>,
     pub role: String,
     pub status: String,
     pub joined_at: Option<String>,
@@ -57,6 +58,7 @@ pub struct TeamPerson {
 pub struct TeamMember {
     pub bot_id: String,
     pub display_name: String,
+    pub avatar: Option<String>,
     pub role: String,
     pub enabled: bool,
     pub available: bool,
@@ -258,7 +260,9 @@ pub async fn owner_of(
     allow_invited: bool,
 ) -> ApiResult<String> {
     let mut conn = db.acquire().await?;
-    Ok(access(&mut conn, caller, tid, allow_invited).await?.owner_id)
+    Ok(access(&mut conn, caller, tid, allow_invited)
+        .await?
+        .owner_id)
 }
 
 async fn access(
@@ -294,13 +298,46 @@ async fn access(
     })
 }
 
+fn shared_bot_avatar(value: &str) -> bool {
+    let Some(id) = value.strip_prefix("clay:") else {
+        return false;
+    };
+    let Some((shape, tone)) = id.split_once(':') else {
+        return matches!(id, "cloud" | "drop" | "pillow" | "mochi" | "dome");
+    };
+    matches!(tone.as_bytes(), [b'0'..=b'9'])
+        && matches!(
+            shape,
+            "pebble"
+                | "cloud"
+                | "drop"
+                | "pillow"
+                | "mochi"
+                | "dome"
+                | "heart"
+                | "star"
+                | "flower"
+                | "flame"
+                | "cat"
+                | "rabbit"
+                | "bear"
+                | "frog"
+                | "fox"
+                | "owl"
+                | "penguin"
+                | "octopus"
+                | "sprout"
+                | "planet"
+        )
+}
+
 pub(crate) async fn members(
     db: &mut SqliteConnection,
     owner: &str,
     tid: &str,
 ) -> ApiResult<Vec<TeamMember>> {
-    Ok(sqlx::query_as(
-        "SELECT m.bot_id,COALESCE(b.name,m.display_name) AS display_name,m.role,
+    let mut rows = sqlx::query_as::<_, TeamMember>(
+        "SELECT m.bot_id,COALESCE(b.name,m.display_name) AS display_name,m.role,b.avatar,
         m.enabled,(b.id IS NOT NULL AND b.archived_at IS NULL) AS available,m.allow_files
         FROM team_members m JOIN bot_teams t ON t.id=m.team_id LEFT JOIN bots b
         ON b.id=m.bot_id AND b.user_id=t.user_id WHERE t.user_id=? AND t.id=?
@@ -309,7 +346,14 @@ pub(crate) async fn members(
     .bind(owner)
     .bind(tid)
     .fetch_all(db)
-    .await?)
+    .await?;
+    for member in &mut rows {
+        member.avatar = member
+            .avatar
+            .take()
+            .filter(|value| shared_bot_avatar(value));
+    }
+    Ok(rows)
 }
 
 async fn people(
@@ -323,13 +367,21 @@ async fn people(
         id: format!("owner:{owner_id}"),
         user_id: Some(owner_id.to_owned()),
         name: owner_name.to_owned(),
+        avatar: sqlx::query_scalar(
+            "SELECT value FROM user_settings WHERE user_id=? AND key='user_avatar'",
+        )
+        .bind(owner_id)
+        .fetch_optional(&mut *db)
+        .await?,
         role: "owner".into(),
         status: "active".into(),
         joined_at: Some(created_at.to_owned()),
     }];
     let others: Vec<TeamPerson> = sqlx::query_as(
-        "SELECT p.id,p.user_id,COALESCE(u.name,p.name) AS name,p.role,p.status,p.joined_at
+        "SELECT p.id,p.user_id,COALESCE(u.name,p.name) AS name,p.role,p.status,p.joined_at,
+        a.value AS avatar
         FROM team_people p LEFT JOIN users u ON u.id=p.user_id
+        LEFT JOIN user_settings a ON a.user_id=u.id AND a.key='user_avatar' AND p.status='active'
         WHERE p.team_id=? AND p.status IN ('active','invited')
         ORDER BY CASE WHEN p.status='active' THEN 0 ELSE 1 END, p.created_at, p.rowid",
     )
@@ -392,13 +444,11 @@ pub async fn page(
     .fetch_one(&mut *tx)
     .await?;
     let has_boards = if acc.team.my_role == "owner" {
-        sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM team_boards WHERE user_id=? AND team_id=?)",
-        )
-        .bind(owner)
-        .bind(tid)
-        .fetch_one(&mut *tx)
-        .await?
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM team_boards WHERE user_id=? AND team_id=?)")
+            .bind(owner)
+            .bind(tid)
+            .fetch_one(&mut *tx)
+            .await?
     } else {
         false
     };
@@ -719,7 +769,9 @@ pub async fn manage_people(
         }
         "leave" => {
             if acc.team.my_role == "owner" {
-                return Err(ApiError::BadRequest("群主保持在群内，可在群设置中调整成员".into()));
+                return Err(ApiError::BadRequest(
+                    "群主保持在群内，可在群设置中调整成员".into(),
+                ));
             }
             let n = sqlx::query(
                 "UPDATE team_people SET status='removed' WHERE team_id=? AND user_id=? AND status='active'",
@@ -750,7 +802,11 @@ pub async fn manage_people(
             tx.commit().await?;
             return Ok(team);
         }
-        _ => return Err(ApiError::BadRequest("请选择邀请、接受、婉拒、调整角色、移除或退出".into())),
+        _ => {
+            return Err(ApiError::BadRequest(
+                "请选择邀请、接受、婉拒、调整角色、移除或退出".into(),
+            ));
+        }
     }
     let updated = access(&mut tx, caller, tid, false).await?.team;
     tx.commit().await?;

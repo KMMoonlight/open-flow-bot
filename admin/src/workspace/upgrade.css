@@ -20,9 +20,10 @@
 .up-page small, .up-meta { font-size: 12px; line-height: 1.6; color: var(--color-ink-muted); }
 .up-link { display: inline-flex; align-items: center; gap: 8px; color: var(--color-primary-active); font-size: 13px; min-height: 32px; cursor: pointer; }
 .up-link:hover { text-decoration: underline; }
-.up-tag { border-radius: 6px; color: var(--color-primary-active); background: var(--color-primary-wash); padding: 2px 8px; font-size: 12px; font-weight: 500; }
+.up-tag { display: inline-flex; width: fit-content; max-width: 100%; align-items: center; justify-content: center; text-align: center; border-radius: 6px; color: var(--color-primary-active); background: var(--color-primary-wash); padding: 2px 8px; font-size: 12px; font-weight: 500; }
 .up-tag[data-state=passed], .up-tag[data-state=sent], .up-tag[data-state=ready] { background: var(--color-positive-wash); color: var(--color-positive); }
-.up-tag:is([data-state=failed],[data-state=changes],[data-state=budget],[data-state=paused],[data-state=uncertain]) { background: var(--color-warning-wash); color: var(--color-warning); }
+.up-tag[data-state=failed] { background: var(--color-danger-wash); color: var(--color-danger); }
+.up-tag:is([data-state=changes],[data-state=budget],[data-state=paused],[data-state=uncertain]) { background: var(--color-warning-wash); color: var(--color-warning); }
 .up-check { font-size: 13px; cursor: pointer; min-height: 34px; flex-wrap: nowrap; }
 .up-check input { width: 16px; height: 16px; flex: none; accent-color: var(--color-primary); }
 .up-field { display: grid; gap: 4px; min-width: 0; grid-template-columns: minmax(0,1fr); font-size: 13px; }
@@ -37,7 +38,12 @@
 .up-page button:disabled { cursor: default; }
 @media (max-width: 639px) {
   .up-page { gap: 12px; }
-  .up-card { padding: 16px; }
+  .up-card { padding: 12px; gap: 8px; }
+  .up-card .up-card { padding: 12px 0 0; border: 0; border-radius: 0; border-top: 1px solid var(--up-line); background: transparent; }
+  .up-page h1 { font-size: 20px; }
+  .up-page .up-row > .btn { padding-inline: 10px; }
+  .up-page .up-check { min-height: 44px; }
+  .up-page .up-detail summary { padding-block: 12px; }
   .up-page :is(input:not([type="checkbox"], [type="radio"]), select, textarea) { font-size: 16px; }
   .up-page button.btn, .up-link { min-height: 44px; }
   .up-page .up-inspector button.btn, .up-page .up-inspector .up-sheet button,
@@ -69,9 +75,6 @@
 .ws-side.up-browser form button { width: auto; min-width: 58px; min-height: 38px; border-radius: 8px; }
 @media (max-width: 1023px) { .ws-side.up-browser { flex: 1; width: 100%; } }
 
-.up-voice { display:flex; align-items:center; justify-content:space-between; gap: 8px; padding: 4px 8px; font-size:13px; color:var(--color-ink-muted); }
-.up-voice span { min-width:0; overflow-wrap:anywhere; max-height:96px; overflow:auto; white-space:pre-wrap; }
-.up-voice button { flex:none; }
 .ws-composer-row:has([aria-label="拍照"]) .ws-add-file { flex:none; }
 .up-page .ws-pending-action { margin: 0; width:100%; }
 @media (max-width: 639px) {
@@ -89,6 +92,7 @@
 .project-text { max-height: 360px; overflow: auto; }
 @media (max-width: 639px) { .project-modes button { min-height: 36px; } }
 
+.up-stack + .ws-browser-empty { display:none; }
 .ws-browser-grant,.ws-browser-picker{overflow-wrap:anywhere;min-width:0}
 .ws-browser-picker{margin: 8px 0;font-size:12px;color:var(--color-ink-muted)}
 .ws-browser-picker summary{cursor:pointer;display:flex;align-items:center;gap: 8px;width:fit-content;max-width:100%}
@@ -98,4 +102,4 @@
 .ws-browser-picker .up-stack{padding: 8px 0;gap: 8px}
 .ws-browser-picker button{white-space:normal;overflow-wrap:anywhere;text-align:left}
 :is(.ws-browser-grant,.ws-browser-picker) select{max-width:100%;width:100%;padding: 8px;border:1px solid var(--color-hairline);border-radius:8px;background:var(--color-surface);color:var(--color-ink)}
-@media (max-width: 639px), (pointer: coarse) { .ws-browser-picker summary { min-height: 40px; } .ws-browser-picker select, .ws-browser-grant select { min-height: 44px; } }
+@media (max-width: 639px), (pointer: coarse) { .ws-browser-picker summary { min-height: 44px; } .ws-browser-picker select, .ws-browser-grant select { min-height: 44px; } }

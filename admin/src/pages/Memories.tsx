@@ -1,4 +1,4 @@
-import { useBotNames } from "@/workspace/useBotNames";
+import { useWorkspace } from "@/workspace/WorkspaceContext";
 import { HubTabs } from "@/workspace/HubTabs";
 import { useState, type FormEvent } from "react";
 import {
@@ -30,7 +30,6 @@ import {
   useToast,
 } from "@/components/ui";
 import type {
-  Bot,
   MemoriesResponse,
   MemoryAddResult,
   MemoryEntry,
@@ -51,7 +50,9 @@ export function MemoriesPage() {
 function LocalMemories() {
   const token = useAuth().token!;
   const toast = useToast();
-  const [botId, setBotId] = useState("");
+  const { bots, botNames } = useWorkspace();
+  const [selectedBotId, setSelectedBotId] = useState("");
+  const botId = bots.find(bot => bot.id === selectedBotId)?.id;
   const [query, setQuery] = useState("");
   const debouncedQuery = useDebounced(query, 350);
   const [adding, setAdding] = useState(false);
@@ -62,12 +63,10 @@ function LocalMemories() {
   const [formError, setFormError] = useState<string | null>(null);
   useDocumentTitle("记忆");
 
-  const bots = useAsync((signal) => api.get<Bot[]>("/v1/bots", token, undefined, signal), [token], "bots");
-  const botNames = useBotNames(bots.data);
   const list = useAsync(
     (signal) =>
       api.get<MemoriesResponse>("/v1/memories", token, {
-        bot_id: botId || undefined,
+        bot_id: botId,
         limit: 200,
       }, signal),
     [token, botId],
@@ -78,14 +77,14 @@ function LocalMemories() {
       searching
         ? api.get<MemorySearchResponse>("/v1/memories/search", token, {
             q: debouncedQuery.trim(),
-            bot_id: botId || undefined,
+            bot_id: botId,
             limit: 50,
           }, signal)
         : Promise.resolve(null),
     [token, botId, debouncedQuery, searching],
   );
 
-  const effectiveBotId = botId || list.data?.bot_id || "";
+  const effectiveBotId = botId ?? list.data?.bot_id ?? search.data?.bot_id ?? "";
   const entries = searching ? (search.data?.hits ?? []) : (list.data?.entries ?? []);
   const loading = searching ? search.loading : list.loading;
   const error = searching ? search.error : list.error;
@@ -185,24 +184,27 @@ function LocalMemories() {
       />
 
       <div className="mb-2 flex flex-wrap items-center gap-2">
-        <Select
-          value={botId}
-          onChange={(event) => setBotId(event.target.value)}
-          className="w-auto min-w-[140px]"
-        >
-          <option value="">默认助手</option>
-          {(bots.data ?? []).map((bot) => (
-            <option key={bot.id} value={bot.id}>
-              {botNames.get(bot.id)}
-            </option>
-          ))}
-        </Select>
+        {bots.length > 1 && (
+          <Select
+            aria-label="按助手筛选记忆"
+            value={effectiveBotId || bots[0].id}
+            onChange={(event) => setSelectedBotId(event.target.value)}
+            className="w-auto min-w-[140px] max-w-full"
+          >
+            {bots.map((bot) => (
+              <option key={bot.id} value={bot.id}>
+                {botNames.get(bot.id)}
+              </option>
+            ))}
+          </Select>
+        )}
         <div className="relative min-w-[200px] flex-1 sm:max-w-md">
           <Search
             size={16} strokeWidth={1.5}
             className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-faint"
           />
           <Input
+            aria-label="搜索记忆"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="搜索记忆"

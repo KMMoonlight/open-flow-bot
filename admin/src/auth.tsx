@@ -1,3 +1,4 @@
+import { desktop } from "@/desktop/bridge";
 import {
   createContext,
   useCallback,
@@ -41,15 +42,6 @@ function storedSession() {
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [{ token, me, loading }, setSession] = useState(storedSession);
 
-  const identity=me?.user.id;
-  useEffect(()=>{
-    if(!("serviceWorker" in navigator)||loading||token&&!identity)return;
-    let alive=true;
-    void navigator.serviceWorker.ready.then(reg=>{
-      if(alive)reg.active?.postMessage({share:"identity",user:identity??null});
-    }).catch(()=>{});
-    return ()=>{alive=false;};
-  },[identity,loading,token]);
   const clear = useCallback(() => {
     clearPrivateDrafts();
     storeToken(null);
@@ -115,7 +107,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         body: {
           username: username.trim(),
           password,
-          device_name: "Web Console",
+          device_name: desktop ? "Wency Desktop · macOS" : "Web Console",
         },
       });
       await loginWithToken(result.token);

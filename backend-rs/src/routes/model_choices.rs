@@ -28,6 +28,7 @@ pub async fn list(
     d: Device,
     Query(q): Query<Scope>,
 ) -> ApiResult<Json<ModelMenu>> {
+    s.runtime.providers.refresh_models(false).await;
     let user = &d.user_id;
     let mut conn = s.db.begin().await?;
     let bot = if let Some(id) = q.conversation_id.as_deref() {
@@ -53,6 +54,7 @@ pub async fn select(
     d: Device,
     Json(b): Json<Select>,
 ) -> ApiResult<Json<ModelMenu>> {
+    s.runtime.providers.refresh_models(false).await;
     let mut db = s.db.begin_with("BEGIN IMMEDIATE").await?;
     let id = &b.conversation_id;
     let ctx = queue::context(&mut db, &d.user_id, id)

@@ -184,43 +184,45 @@ function Workspace({ room, reload: refresh }: Props) {
                   释放控制权
                 </button>
               </div>
-              <details>
+              <details className="up-detail">
                 <summary>让我的助手处理</summary>
-                <label className="up-field">
-                  当前账号 · {me?.user.name}
-                  <Select
-                    aria-label="使用的助手"
-                    value={selected?.id ?? ""}
-                    disabled={busy}
-                    onChange={(e) => choose(e.target.value)}
-                  >
-                    {options.map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {botNames.get(b.id)}
-                      </option>
-                    ))}
-                  </Select>
-                </label>
-                <label className="up-field">
-                  本次指令
-                  <Textarea rows={2} value={text} maxLength={2000} disabled={busy} onChange={(e) => ask(e.target.value)} />
-                </label>
-                <div className="up-row">
-                  <Button
-                    loading={busy}
-                    disabled={
-                      busy ||
-                      dirty ||
-                      !selected ||
-                      !text.trim() ||
-                      w.running ||
-                      w.budget - w.used < 128 ||
-                      (!w.body && !w.reference_text)
-                    }
-                    onClick={() => change("ask", { body: text, bot: selected?.id })}
-                  >
-                    运行只读分析
-                  </Button>
+                <div className="up-stack">
+                  <label className="up-field">
+                    当前账号 · {me?.user.name}
+                    <Select
+                      aria-label="使用的助手"
+                      value={selected?.id ?? ""}
+                      disabled={busy}
+                      onChange={(e) => choose(e.target.value)}
+                    >
+                      {options.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {botNames.get(b.id)}
+                        </option>
+                      ))}
+                    </Select>
+                  </label>
+                  <label className="up-field">
+                    本次指令
+                    <Textarea rows={2} value={text} maxLength={2000} disabled={busy} onChange={(e) => ask(e.target.value)} />
+                  </label>
+                  <div className="up-row">
+                    <Button
+                      loading={busy}
+                      disabled={
+                        busy ||
+                        dirty ||
+                        !selected ||
+                        !text.trim() ||
+                        w.running ||
+                        w.budget - w.used < 128 ||
+                        (!w.body && !w.reference_text)
+                      }
+                      onClick={() => change("ask", { body: text, bot: selected?.id })}
+                    >
+                      运行只读分析
+                    </Button>
+                  </div>
                 </div>
               </details>
             </div>
@@ -244,11 +246,6 @@ function Workspace({ room, reload: refresh }: Props) {
               <small>{last.prompt}</small>
               {last.output && <pre className="up-body">{last.output}</pre>}
               {last.state === "interrupted" && <span>请核对助手配置和可用额度后继续。</span>}
-              {last.output && w.mine && writable && !dirty && (
-                <button className="up-link" onClick={() => set(last.output)}>
-                  带入正文编辑
-                </button>
-              )}
             </div>
           )}
           <div className="up-row">

@@ -2,6 +2,7 @@ use super::*;
 use reqwest::{Method, StatusCode, Url};
 use sha2::{Digest, Sha256};
 use std::io::{Cursor, Write};
+use std::time::Duration;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -24,6 +25,17 @@ pub struct NewDocument {
     pub body: String,
     #[serde(default)]
     pub files: Vec<String>,
+}
+
+fn client() -> ApiResult<reqwest::Client> {
+    reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(15))
+        .connect_timeout(Duration::from_secs(5))
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent("WencyBot-reports/1")
+        .build()
+        .map_err(|_| unavailable())
 }
 
 fn unavailable() -> ApiError {
@@ -90,7 +102,7 @@ pub(super) async fn verify(dest: &ReportLink, secret: &str) -> ApiResult<()> {
     if secret.trim().is_empty() || secret.len() > 4096 {
         return Err(reconnect());
     }
-    let r=github::client()?.request(Method::from_bytes(b"PROPFIND").expect("method"),endpoint(dest,"")?)
+    let r=client()?.request(Method::from_bytes(b"PROPFIND").expect("method"),endpoint(dest,"")?)
         .header("Depth","0").basic_auth(&dest.account,Some(secret))
         .header("Content-Type","application/xml")
         .body(r#"<?xml version="1.0" encoding="utf-8"?><D:propfind xmlns:D="DAV:"><D:prop><D:resourcetype/></D:prop></D:propfind>"#)
@@ -129,7 +141,7 @@ impl Context {
         }
         let url = endpoint(&dest, &b.file)?;
         let token = self.token(user, &dest).await?;
-        let res = github::client()?
+        let res = client()?
             .get(url)
             .basic_auth(&dest.account, Some(token))
             .send()
@@ -167,6 +179,7 @@ impl Context {
     pub async fn new_document(&self, device: &Device, b: NewDocument) -> ApiResult<ReportDraft> {
         let u = &device.user_id;
         self.allow(u, "webdav_documents")?;
+        self.allow(u, "report_delivery")?;
         if b.body.trim().is_empty() || b.body.len() > 128000 {
             return Err(bad("请填写 128 KB 以内的正文"));
         }
@@ -281,7 +294,7 @@ impl Context {
         check: bool,
     ) -> delivery::Receipt {
         use delivery::Receipt::*;
-        let Ok(client) = github::client() else {
+        let Ok(client) = client() else {
             return Unknown;
         };
         let Ok(url) = endpoint(dest, &filename(d)) else {

@@ -36,7 +36,8 @@
 .ws-team-approval-actions { display: flex; align-items: center; gap: 8px; }
 .ws-teams-empty { display: grid; justify-items: center; padding: 10vh 16px 24px; gap: 12px; font-size: 13px; color: var(--color-ink-muted); text-align: center; overflow-wrap: anywhere; }
 .ws-team-editor { height: 100%; overflow-y: auto; padding: 24px; }
-.ws-team-edit h2 { margin-bottom: 16px; }
+.ws-team-edit :is(h1, h2) { margin-bottom: 16px; }
+.ws-team-edit fieldset { min-width: 0; }
 .ws-team-edit label, .ws-team-edit input { font-size: 13px; }
 .ws-team-edit input:is([type=checkbox],[type=radio]) { width: 16px; height: 16px; accent-color: var(--color-primary); flex: none; }
 .ws-team-edit fieldset > label:first-child { display: grid; gap: 8px; margin-bottom: 12px; }
@@ -62,7 +63,10 @@
 .ws-team-message footer button:hover, .ws-team-more { color: var(--color-primary-active); }
 .ws-team-bubble { width: fit-content; max-width: 100%; border-radius: 16px; background: var(--ws-bubble); padding: 12px 16px; }
 .ws-team-message[data-user=true] .ws-team-bubble { margin-left: auto; background: var(--color-user-bubble); color: var(--color-user-bubble-ink); }
-.ws-team-bubble .transcript-md { font-size: 14px; line-height: 1.8; overflow-x: auto; }
+.ws-team-message[data-user=false]:not([data-colleague]) .ws-team-bubble { background: none; border-radius: 0; padding: 0; }
+.ws-team-usage summary { cursor: pointer; }
+.ws-team-usage[open] summary { margin-bottom: 4px; }
+.ws-team-bubble .transcript-md { font-size: 15px; line-height: 1.8; overflow-x: auto; }
 .ws-team-bubble blockquote { border-left: 2px solid currentColor; padding-left: 8px; margin: 0 0 8px; font-size: 12px; opacity: .83; max-height: 92px; overflow: auto; }
 .ws-team-mentions { color: var(--color-primary-active); font-weight: 500; margin-bottom: 4px; font-size: 12px; }
 .ws-team-file { margin-top: 8px; font-size: 12px; }
@@ -93,7 +97,7 @@
   .ws-team-item time { display: none; }
   .ws-team-invite-form { grid-template-columns: minmax(0, 1fr); }
   .ws-team-dock .ws-composer-row { align-items: flex-end; gap: 4px; }
-  .ws-team-dock textarea { font-size: 16px; }
+  .ws-team-dock textarea, .ws-team-edit input { font-size: 16px; }
   .ws-team-toggle, .ws-team-picker button, .ws-team-more, .ws-team-message footer button, .ws-team-chip { min-height: 44px; }
   .ws-team-message footer { gap: 8px; }
   .ws-team-message footer button { padding: 8px; }

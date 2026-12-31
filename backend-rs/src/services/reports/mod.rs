@@ -1,7 +1,5 @@
 mod delivery;
 pub mod documents;
-mod github;
-mod plan;
 use crate::{
     auth::Device,
     config::Config,
@@ -13,9 +11,7 @@ use crate::{
     services::{audit, secrets::SecretStore},
     state::AppState,
 };
-use chrono::{DateTime, SecondsFormat, Utc};
 pub use delivery::DraftChange;
-pub use plan::{PlanChange, SchedulePreview};
 use serde::{Deserialize, Serialize};
 use sqlx::{SqliteConnection, SqlitePool};
 use std::sync::Arc;
@@ -33,22 +29,6 @@ impl From<&AppState> for Context {
             secrets: s.secrets.clone(),
         }
     }
-}
-pub(super) fn fixture() -> Option<String> {
-    if cfg!(debug_assertions) {
-        let port = std::env::var("WENCY_REPORT_FIXTURE_PORT")
-            .ok()?
-            .parse::<u16>()
-            .ok()?;
-        return Some(format!("http://127.0.0.1:{port}"));
-    }
-    None
-}
-fn iso(t: DateTime<Utc>) -> String {
-    t.to_rfc3339_opts(SecondsFormat::Millis, true)
-}
-fn at(t: &str) -> ApiResult<DateTime<Utc>> {
-    t.parse().map_err(|_| bad("请核对统计时间"))
 }
 fn id() -> String {
     uuid::Uuid::new_v4().simple().to_string()
@@ -85,31 +65,10 @@ async fn log(
 async fn link(db: &mut SqliteConnection, u: &str, id: &str, kind: &str) -> ApiResult<ReportLink> {
     let item: ReportLink = store::get(db, u, id).await?;
     if item.kind != kind || !item.active {
-        return Err(ApiError::Forbidden("请重新授权周报连接".into()));
+        return Err(ApiError::Forbidden("请重新授权文档连接".into()));
     }
     store::bot(db, u, &item.bot_id).await?;
     Ok(item)
-}
-async fn destination(db: &mut SqliteConnection, u: &str, id: &str) -> ApiResult<ReportLink> {
-    let target: ReportLink = store::get(db, u, id).await?;
-    if !target.active || !matches!(target.kind.as_str(), "feishu_mock" | "webdav") {
-        return Err(ApiError::Forbidden("请重新连接接收位置".into()));
-    }
-    store::bot(db, u, &target.bot_id).await?;
-    Ok(target)
-}
-async fn pair(
-    db: &mut SqliteConnection,
-    u: &str,
-    source: &str,
-    target: &str,
-) -> ApiResult<(ReportLink, ReportLink)> {
-    let src = link(db, u, source, "github").await?;
-    let dest = destination(db, u, target).await?;
-    if src.bot_id != dest.bot_id {
-        return Err(bad("请选择同一助手的来源和接收位置"));
-    }
-    Ok((src, dest))
 }
 #[derive(Deserialize, ts_rs::TS)]
 #[serde(deny_unknown_fields)]
@@ -128,12 +87,8 @@ impl Context {
         if self.config.permits(feature, u) {
             Ok(())
         } else {
-            Err(ApiError::Forbidden("周报历史可供查阅".into()))
+            Err(ApiError::Forbidden("当前账号仅可查看投递历史".into()))
         }
-    }
-    fn enabled(&self, u: &str) -> ApiResult<()> {
-        self.allow(u, "github_reports")?;
-        self.allow(u, "weekly_drafts")
     }
     async fn token(&self, u: &str, l: &ReportLink) -> ApiResult<String> {
         self.secrets
@@ -157,22 +112,11 @@ impl Context {
             let kind = c.kind.ok_or_else(store::missing)?;
             let raw = c.scope.unwrap_or_default();
             let name = match kind.as_str() {
-                "github" => github::repository(&raw)?,
                 "webdav" => documents::folder(&raw)?,
-                "feishu_mock"
-                    if (1..=80).contains(&raw.trim().chars().count())
-                        && !raw.contains(char::is_control) =>
-                {
-                    raw.trim().to_owned()
-                }
-                _ => return Err(bad("请填写仓库或模拟群名称")),
+                _ => return Err(bad("请选择文档目录")),
             };
             ReportLink {
-                service: if kind == "webdav" {
-                    Some(documents::root()?.to_string())
-                } else {
-                    None
-                },
+                service: Some(documents::root()?.to_string()),
                 id: id(),
                 kind,
                 scope: name,
@@ -188,100 +132,60 @@ impl Context {
         let mut credential = None;
         let revoke = matches!(c.action.as_str(), "disconnect");
         if !revoke {
-            self.allow(
-                u,
-                if item.kind == "webdav" {
-                    "webdav_documents"
-                } else if item.kind == "github" {
-                    "github_reports"
-                } else {
-                    "weekly_drafts"
-                },
-            )?;
+            match item.kind.as_str() {
+                "webdav" => self.allow(u, "webdav_documents")?,
+                _ => return Err(bad("此连接仅可断开")),
+            }
             store::bot(&mut *self.db.acquire().await?, u, &item.bot_id).await?;
             if !matches!(c.action.as_str(), "test" | "connect")
                 || c.action == "test" && !item.active
             {
                 return Err(store::changed());
             }
-            if item.kind == "webdav" {
-                let secret = if c.action == "connect" {
-                    let account = c
-                        .account
-                        .as_deref()
-                        .unwrap_or(&item.account)
-                        .trim()
-                        .to_owned();
-                    if account.is_empty()
-                        || account.len() > 128
-                        || account.contains([':', '/', '\\'])
-                        || account.chars().any(char::is_control)
-                    {
-                        return Err(bad("请填写服务账号"));
-                    }
-                    if !item.account.is_empty() && item.account != account {
-                        return Err(bad("请为新账号创建连接"));
-                    }
-                    item.account = account;
-                    c.token.unwrap_or_default()
-                } else {
-                    self.token(u, &item).await?
-                };
-                match documents::verify(&item, &secret).await {
-                    Ok(()) => {
-                        item.result = "已核对账号和文档目录".into();
-                        if c.action == "connect" {
-                            credential = Some(secret);
-                        }
-                    }
-                    Err(e) if c.action == "test" => {
-                        if matches!(e, ApiError::Forbidden(_)) {
-                            item.active = false;
-                        }
-                        item.result = e.to_string();
-                        problem = Some(e);
-                    }
-                    Err(e) => return Err(e),
+            let secret = if c.action == "connect" {
+                let account = c
+                    .account
+                    .as_deref()
+                    .unwrap_or(&item.account)
+                    .trim()
+                    .to_owned();
+                if account.is_empty()
+                    || account.len() > 128
+                    || account.contains([':', '/', '\\'])
+                    || account.chars().any(char::is_control)
+                {
+                    return Err(bad("请填写服务账号"));
                 }
-            } else if item.kind == "github" {
-                let secret = if c.action == "connect" {
-                    c.token.unwrap_or_default().trim().to_string()
-                } else {
-                    self.token(u, &item).await?
-                };
-                if fixture().is_some() && !secret.starts_with("fixture-") {
-                    return Err(bad("本地验收请使用测试凭证"));
+                if !item.account.is_empty() && item.account != account {
+                    return Err(bad("请为新账号创建连接"));
                 }
-                match github::test(&item.scope, &secret).await {
-                    Ok(account) => {
-                        if !item.account.is_empty() && item.account != account {
-                            return Err(bad("授权账号已更换，请新建连接"));
-                        }
-                        item.account = account;
-                        item.result = "已验证 Pull requests 读取权限".into();
-                        if c.action == "connect" {
-                            credential = Some(secret);
-                        }
-                    }
-                    Err(e) if c.action == "test" => {
-                        item.result = e.to_string();
-                        if matches!(e, ApiError::Forbidden(_)) {
-                            item.active = false;
-                        }
-                        problem = Some(e);
-                    }
-                    Err(e) => return Err(e),
-                }
+                item.account = account;
+                c.token.unwrap_or_default()
             } else {
-                item.account = "本地模拟收件箱".into();
-                item.result = "模拟群已就绪".into();
+                self.token(u, &item).await?
+            };
+            match documents::verify(&item, &secret).await {
+                Ok(()) => {
+                    item.result = "已核对账号和文档目录".into();
+                    if c.action == "connect" {
+                        credential = Some(secret);
+                    }
+                }
+                Err(e) if c.action == "test" => {
+                    if matches!(e, ApiError::Forbidden(_)) {
+                        item.active = false;
+                    }
+                    item.result = e.to_string();
+                    problem = Some(e);
+                }
+                Err(e) => return Err(e),
             }
             if problem.is_none() {
                 item.active = true
             }
         } else {
             item.active = false;
-            item.result = "已断开，可重新授权".into();
+            item.result = "已断开".into();
         }
         let mut tx = self.db.begin_with("BEGIN IMMEDIATE").await?;
         if item.revision > 0 {
@@ -318,38 +222,12 @@ impl Context {
         )
         .await?;
         tx.commit().await?;
+        crate::services::alerts::Alert::Connection
+            .set(&self.db, Some(&self.config), u, &item.id, problem.is_some())
+            .await;
         if let Some(e) = problem {
             return Err(e);
         }
         Ok(item)
     }
-}
-pub async fn tick(
-    db: &SqlitePool,
-    config: &Arc<Config>,
-    paused: &std::collections::HashSet<String>,
-) -> ApiResult<()> {
-    if !config.capabilities.contains_key("weekly_drafts") {
-        return Ok(());
-    }
-    let ctx = Context {
-        db: db.clone(),
-        config: config.clone(),
-        secrets: SecretStore::new(
-            db.clone(),
-            config.secrets_key.as_deref(),
-            config.secrets_key_previous.as_deref(),
-        ),
-    };
-    for (u, id, revision) in store::due(db, &db::now_iso())
-        .await?
-        .into_iter()
-        .filter(|(u, _, _)| !paused.contains(u) && ctx.enabled(u).is_ok())
-        .take(8)
-    {
-        if let Err(e) = ctx.collect(&u, None, &id, revision, "scheduled").await {
-            tracing::warn!(code = e.code(), "weekly collection paused");
-        }
-    }
-    Ok(())
 }

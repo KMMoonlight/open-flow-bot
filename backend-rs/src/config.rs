@@ -5,6 +5,8 @@ use anyhow::{Context, Result};
 use base64::Engine as _;
 use rand::RngCore;
 
+pub(crate) const DEFAULT_MAX_STEPS: i64 = 200;
+
 #[derive(Clone, Debug)]
 pub struct Config {
     pub data_dir: PathBuf,
@@ -391,7 +393,7 @@ impl Config {
                 as usize,
             subagent_worktree_isolation: env_bool("SUBAGENT_WORKTREE_ISOLATION"),
             subagent_worktree_cleanup_days: env_i64("SUBAGENT_WORKTREE_CLEANUP_DAYS", 7).max(0),
-            max_steps: env_i64("MAX_STEPS", 20),
+            max_steps: env_i64("MAX_STEPS", DEFAULT_MAX_STEPS),
             scheduler_enabled: env_bool_default("SCHEDULER_ENABLED", true),
             scheduler_interval_seconds: env_u64("SCHEDULER_INTERVAL_SECONDS", 15),
             max_concurrent_jobs: env_u64("MAX_CONCURRENT_JOBS", 2).clamp(1, 16) as usize,
@@ -431,7 +433,7 @@ impl Config {
             branch_redo_user_ids: env_list("BRANCH_REDO_USER_IDS"),
             snapshot_restore_enabled: env_bool("SNAPSHOT_RESTORE_ENABLED"),
             snapshot_restore_user_ids: env_list("SNAPSHOT_RESTORE_USER_IDS"),
-            bot_teams_enabled: env_bool("BOT_TEAMS_ENABLED"),
+            bot_teams_enabled: env_bool_default("BOT_TEAMS_ENABLED", true),
             bot_teams_user_ids: env_list("BOT_TEAMS_USER_IDS"),
             capabilities: [
                 "team_boards",
@@ -439,10 +441,7 @@ impl Config {
                 "board_rework",
                 "browser_handoff",
                 "browser_places",
-                "draft_transfer",
-                "github_reports",
                 "webdav_documents",
-                "weekly_drafts",
                 "report_delivery",
                 "file_review",
                 "workbench",
@@ -453,7 +452,6 @@ impl Config {
                 "dev_codex",
                 "skill_versions",
                 "memory_control",
-                "voice_input",
                 "voice_playback",
                 "camera_capture",
                 "web_push",

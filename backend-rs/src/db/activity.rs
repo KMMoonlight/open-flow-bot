@@ -1,4 +1,4 @@
-use super::{now_iso, web_push::WebSubscription};
+use super::{notifications::CLOSED_ALERT, now_iso, web_push::WebSubscription};
 use crate::auth::Device;
 use sqlx::SqlitePool;
 
@@ -24,15 +24,28 @@ fn columns() -> String {
  LEFT JOIN approval_history a ON a.user_id=n.user_id AND a.turn_id=t.id AND a.id=CASE WHEN json_valid(n.data_json) THEN json_extract(n.data_json,'$.approval_id') END")
 }
 
-pub async fn unread(pool: &SqlitePool, user: &str) -> Result<Vec<ActivityItem>, sqlx::Error> {
-    sqlx::query_as(&format!(
-        "{} WHERE n.user_id=? AND n.read_at IS NULL
-        ORDER BY n.created_at DESC,n.id LIMIT 500",
+pub async fn unread(
+    pool: &SqlitePool,
+    user: &str,
+    viewing: &[String],
+) -> Result<Vec<ActivityItem>, sqlx::Error> {
+    let priority = if viewing.is_empty() {
+        ""
+    } else {
+        "CASE WHEN t.id IN (SELECT value FROM json_each(?2)) THEN 0
+              WHEN n.type='subagent.completed' AND c.id IN (SELECT value FROM json_each(?2)) THEN 0
+              ELSE 1 END,"
+    };
+    let sql = format!(
+        "{} WHERE n.user_id=?1 AND n.read_at IS NULL AND NOT {CLOSED_ALERT}
+        ORDER BY {priority} n.created_at DESC,n.id LIMIT 500",
         columns()
-    ))
-    .bind(user)
-    .fetch_all(pool)
-    .await
+    );
+    let mut query = sqlx::query_as(&sql).bind(user);
+    if !viewing.is_empty() {
+        query = query.bind(sqlx::types::Json(viewing));
+    }
+    query.fetch_all(pool).await
 }
 
 pub async fn acknowledge(pool: &SqlitePool, user: &str, ids: &[String]) -> Result<(), sqlx::Error> {
@@ -131,7 +144,7 @@ pub async fn pushed(
     let mut items:Vec<ActivityItem>=sqlx::query_as(&format!("{}
         JOIN push_notices p ON p.notice_id=n.id
         JOIN web_subscriptions s ON s.device_id=p.device_id AND s.revision=p.revision AND s.user_id=n.user_id
-        WHERE n.user_id=? AND s.device_id=? AND n.read_at IS NULL
+        WHERE n.user_id=? AND s.device_id=? AND n.read_at IS NULL AND NOT {CLOSED_ALERT}
             AND p.sent_at BETWEEN unixepoch()-86400 AND ? ORDER BY p.sent_at DESC LIMIT 2",columns()))
         .bind(&d.user_id).bind(&d.id).bind(received).fetch_all(pool).await?;
     Ok(if items.len() == 1 { items.pop() } else { None })

@@ -36,6 +36,14 @@ pub trait ToolHost: Send + Sync {
 }
 
 pub trait SchedulerHandle: Send + Sync {
+    fn run_checked_job<'a>(
+        &'a self,
+        job: &'a crate::services::jobs::JobRow,
+        trigger: &'a str,
+    ) -> BoxFuture<'a, anyhow::Result<Option<Value>>> {
+        self.run_job_now(&job.id, trigger)
+    }
+
     fn run_job_now<'a>(
         &'a self,
         job_id: &'a str,

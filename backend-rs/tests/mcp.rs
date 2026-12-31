@@ -135,6 +135,68 @@ async fn call(
 }
 
 #[tokio::test]
+async fn mcp_discovery_distinguishes_empty_failed_and_repaired_servers() {
+    let (_dir, state, token) = setup_with_vault().await;
+    let empty = Router::new().route(
+        "/",
+        post(|| async { Json(json!({"jsonrpc":"2.0","id":1,"result":{"tools":[]}})) }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        axum::serve(listener, empty).await.unwrap();
+    });
+    let path = "/v1/mcp/servers";
+    let (_, first) = call(
+        &state,
+        &token,
+        "POST",
+        path,
+        Some(json!({"name":"first","url":fake_mcp().await})),
+    )
+    .await;
+    assert_eq!(first["connected"], true);
+    let (_, second) = call(&state, &token, "POST", path,
+        Some(json!({"name":"second","url":url,"auth_header":"Authorization","auth_secret":"missing"}))).await;
+    assert_eq!(second["connected"], false);
+    assert_eq!(second["tool_count"], 0);
+    let id = second["id"].as_str().unwrap();
+    let route = format!("{path}/{id}");
+    let (_, repaired) = call(
+        &state,
+        &token,
+        "PATCH",
+        &route,
+        Some(json!({"auth_secret":""})),
+    )
+    .await;
+    assert_eq!(repaired["connected"], true);
+    assert_eq!(repaired["tool_count"], 0);
+    let (_, result) = call(&state, &token, "POST", &format!("{route}/refresh"), None).await;
+    assert_eq!(result["tools"], json!([]));
+    let (_, tools) = call(&state, &token, "GET", "/v1/mcp/tools", None).await;
+    assert_eq!(tools[0]["server_id"], first["id"]);
+    let (_, disabled) = call(
+        &state,
+        &token,
+        "PATCH",
+        &route,
+        Some(json!({"enabled":false})),
+    )
+    .await;
+    assert_eq!(disabled["connected"], false);
+    let (status, _) = call(
+        &state,
+        &token,
+        "POST",
+        "/v1/mcp/servers/missing/refresh",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 async fn mcp_server_discovery_and_call() {
     let (_dir, state, token) = setup().await;
     let url = fake_mcp().await;

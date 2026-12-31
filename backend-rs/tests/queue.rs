@@ -52,6 +52,7 @@ async fn create(state: &AppState, id: &str) {
 
 fn add(text: &str) -> Change {
     Change::Add(Input {
+        timezone: None,
         require_review: false,
         model_choice: None,
         client_msg_id: text.into(),
@@ -76,6 +77,26 @@ async fn replay(state: &AppState) {
     let (a, b) = tokio::join!(reconcile(state), reconcile(state));
     a.unwrap();
     b.unwrap();
+}
+
+#[tokio::test]
+async fn queued_chat_preserves_schedule_timezone_after_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, _) = start(&dir).await;
+    create(&state, "schedule").await;
+    let Change::Add(mut input) = add("每周五上午9点核对进度") else {
+        unreachable!()
+    };
+    input.timezone = Some("Asia/Shanghai".into());
+    change(&state, "schedule", Change::Add(input)).await;
+    state.db.close().await;
+    let (state, recorded) = start(&dir).await;
+    replay(&state).await;
+    let id = recorded.0.lock().unwrap()[0].clone();
+    let saved = db::turns::get(&state.db, &id).await.unwrap().unwrap();
+    let progress: serde_json::Value =
+        serde_json::from_str(saved.pending_calls_json.as_deref().unwrap()).unwrap();
+    assert_eq!(progress["next_step_v1"]["chat_timezone"], "Asia/Shanghai");
 }
 
 #[tokio::test]
@@ -231,6 +252,7 @@ async fn capacity_and_input_limits_are_checked_before_dispatch() {
     for body in [
         add(" "),
         Change::Add(Input {
+            timezone: None,
             require_review: false,
             model_choice: None,
             client_msg_id: "test".into(),

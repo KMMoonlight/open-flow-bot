@@ -5,7 +5,6 @@ import { ArrowLeft, ArrowUpRight, Check, ChevronDown, File, MessageSquarePlus, R
 import { api, ApiError, errorMessage } from "@/api";
 import type { TaskReview as Review } from "@/api-types/TaskReview";
 import type { ReviewLink } from "@/api-types/ReviewLink";
-import { InlineCheck } from "./FileCheck";
 import { useAuth } from "@/auth";
 import { Button, ErrorBanner } from "@/components/ui";
 import { invalidate, useAsync } from "@/hooks";
@@ -48,14 +47,14 @@ function Checks({ data }: { data: Review }) {
     {data.checks.length > 0 && <ol>
       {data.checks.map((check, i) => <li key={i}>
         <div className="ws-review-line"><Terminal size={16} strokeWidth={1.5} /><code>{check.command}</code>
-          <span data-verification={check.status}>{check.summary}</span>
-          {check.exit_code !== null && <span>退出码 {check.exit_code}</span>}
+          <span title={check.exit_code !== null ? "退出码 "+check.exit_code : undefined} data-verification={check.status}>{check.summary}</span>
+          {check.exit_code !== null && check.exit_code !== 0 && <span>退出码 {check.exit_code}</span>}
         </div>
         <div className="ws-check-version">
           <span>{check.version && data.version
             ? check.version === data.version ? "与最终内容一致" : "检测后文件已有更新"
             : "已记录检测结果"}</span>
-          <span title={stamp(check.started_at)}>{stamp(check.started_at, false)} – {stamp(check.ended_at, false)}</span>
+          <span title={stamp(check.started_at)}>{stamp(check.started_at, false)}{stamp(check.started_at, false) !== stamp(check.ended_at, false) && " – "+stamp(check.ended_at, false)}</span>
         </div>
       </li>)}
     </ol>}
@@ -150,10 +149,17 @@ function ReviewBody({ data, token, base, refresh, update, inline = false, stale 
         data.invalidated_at ? <strong role="status">交付内容已更新</strong> :
         !textDelivery && (!inline || change) && <h2>{change ? "选择文件并填写修改要求" : "交付文件"}</h2>}
       {data.decided_at && <span>{stamp(data.decided_at)}</span>}
-      {skills && data.decision==="accepted" && <Link to={"/skills/library?source="+data.turn_id+"&template="+(data.files.some(f=>f.path.toLowerCase().endsWith(".csv"))?"csv":"project")}>存为技能</Link>}
+      {skills && data.decision==="accepted" && <Link to="/skills" state={{skill:{
+        description:"复用已验收交付的检查步骤",
+        content:["## 输入","确认本次原件和交付范围，保留原件。","## 步骤",
+          ...Array.from(new Set(data.files.filter(f=>f.kind!=="unchanged").map(f=>
+            "按本次要求生成 "+(f.path.match(/\.([a-zA-Z0-9]{1,8})$/)?.[1].toUpperCase() || "")+" 文件"))),
+          "## 核验", ...(data.checks.length ? ["对本次版本复验 "+data.checks.length+" 项检查，逐项列明证据。"] : []),
+          "逐项列出本次交付和检查结果。"].join("\n")
+      }}}>存为技能</Link>}
       {data.parent && <Link to={taskLink(data.parent, true)}>原交付<ArrowUpRight size={16} strokeWidth={1.5} /></Link>}
       {data.revision && <Link to={taskLink(data.revision)}>查看修改任务<ArrowUpRight size={16} strokeWidth={1.5} /></Link>}
-      {!data.decision && !change && !data.withdrawn_at && !data.invalidated_at && (!data.requested_at || data.pending) && <div>
+      {(data.pending || canRevise || data.can_decide) && !data.decision && !change && !data.withdrawn_at && !data.invalidated_at && (!data.requested_at || data.pending) && <div>
         {data.pending && <Button type="button" variant="ghost" disabled={disabled} loading={pending === "withdraw"} onClick={() => void decide("withdraw")}>撤回验收</Button>}
         <Button type="button" icon={MessageSquarePlus} disabled={!canRevise || disabled}
           onClick={() => {
@@ -201,20 +207,13 @@ function ReviewBody({ data, token, base, refresh, update, inline = false, stale 
         {group("核对原件", originals)}
       </div>}
       {file && <div className="up-stack">
-        <ReviewPreview key={file.key} file={file} token={token} base={base} refresh={refresh}
-          revise={file.can_select && canRevise && !pending ? mark=>{
-            if (onEdit) return onEdit({ key:file.key, location:mark, source:data });
+        <ReviewPreview key={file.key} turn={data.turn_id} file={file} token={token} base={base} refresh={refresh}
+          revise={file.can_select && canRevise && !pending ? (mark,sha256)=>{
+            if (onEdit) return onEdit({ key:file.key, location:mark, source:data,sha256 });
             setSelected(v=>v.includes(file.key)?v:[...v,file.key]);
-            setFeedback(v=>v+"请修改 "+file.path+"（"+mark+"，版本 "+(data.version ?? data.turn_id).slice(0,12)+"），");
+            setFeedback(v=>v+"请修改 "+file.path+"（"+mark+"，版本 "+(sha256 ?? data.version ?? data.turn_id).slice(0,12)+"），");
             setEditing(true);
           }:undefined}/>
-        {file.can_download && <InlineCheck key={file.key+"-inspection"} name={file.path}
-          source={{ kind:"turn",id:data.turn_id,key:file.key,sha256:null }}
-          revise={file.can_select && canRevise && !pending ? (mark,sha256) => {
-            if (onEdit) return onEdit({ key:file.key,location:mark,source:data,sha256 });
-            setSelected(v => v.includes(file.key)?v:[...v,file.key]);
-            setFeedback(v => v+"请修改 "+file.path+"（"+mark+"，版本 "+sha256.slice(0,12)+"），"); setEditing(true);
-          } : undefined} />}
       </div>}
     </div> : !data.delivery_text && <p className="ws-review-notice">本次结果保存在对话中。</p>}
     {inline && decision}

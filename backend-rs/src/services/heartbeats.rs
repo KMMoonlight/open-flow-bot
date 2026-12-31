@@ -2,13 +2,11 @@ use chrono::{Duration, SecondsFormat, Utc};
 
 use sqlx::FromRow;
 
-pub use crate::db::heartbeats::{delete, due, get, mark_fired, set_enabled, upsert};
+pub use crate::db::heartbeats::{delete, get, set_enabled, upsert};
 
 pub const MIN_INTERVAL_SECONDS: i64 = 60;
 pub const MAX_INTERVAL_SECONDS: i64 = 7 * 24 * 60 * 60;
 pub const MAX_PROMPT_CHARS: usize = 20_000;
-
-pub(crate) const DUE_LIMIT: i64 = 500;
 
 #[derive(Clone, Debug, FromRow)]
 pub struct HeartbeatRow {

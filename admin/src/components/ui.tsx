@@ -12,13 +12,14 @@ import {
   type ComponentPropsWithRef,
   type ReactNode,
   type SelectHTMLAttributes,
-  type TextareaHTMLAttributes,
 } from "react";
 import { createPortal } from "react-dom";
+import { enterDialog, enterItem } from "@/components/motion";
 import { useDialog } from "@/components/useDialog";
 import {
   AlertCircle,
   Check,
+  CircleHelp,
   Info,
   Loader2,
   X,
@@ -193,7 +194,7 @@ export function Input({
 export function Textarea({
   className,
   ...props
-}: TextareaHTMLAttributes<HTMLTextAreaElement>) {
+}: ComponentPropsWithRef<"textarea">) {
   return (
     <textarea
       className={cn("input min-h-24 resize-y", className)}
@@ -262,18 +263,20 @@ export function PageHeader({
   title,
   actions,
   level = 1,
+  fullWidthActions = false,
 }: {
-  title: string;
+  fullWidthActions?: boolean;
+  title: string | null;
   actions?: ReactNode;
   level?: 1 | 2;
 }) {
   const Heading = level === 1 ? "h1" : "h2";
   return (
-    <div className="mb-6 flex min-h-10 flex-wrap items-center justify-between gap-3">
-      <Heading className={cn("min-w-0 break-words font-semibold leading-7 text-ink", level === 1 ? "text-[22px]" : "text-section")}>
+    <div className="ui-page-header mb-6 flex min-h-10 flex-wrap items-center justify-between gap-3">
+      {title && <Heading className={cn("min-w-0 break-words font-semibold leading-7 text-ink", level === 1 ? "text-[22px]" : "text-section")}>
         {title}
-      </Heading>
-      {actions ? <div className="flex max-w-full flex-wrap items-center gap-2">{actions}</div> : null}
+      </Heading>}
+      {actions ? <div className={cn("flex max-w-full flex-wrap items-center gap-2", fullWidthActions && "min-w-0 flex-1")}>{actions}</div> : null}
     </div>
   );
 }
@@ -386,6 +389,56 @@ export function ErrorBanner({
   );
 }
 
+function DialogFrame({
+  open,
+  onClose,
+  titleId,
+  descriptionId,
+  children,
+  width,
+  confirmation = false,
+}: {
+  open: boolean;
+  onClose: () => void;
+  titleId: string;
+  descriptionId?: string;
+  children: ReactNode;
+  width: string;
+  confirmation?: boolean;
+}) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialog(open, dialogRef, onClose);
+
+  if (!open) return null;
+
+  return createPortal(
+    <div ref={enterDialog} className={cn(
+      "dialog-overlay fixed inset-0 z-50 flex justify-center",
+      confirmation ? "items-center px-4" : "items-end p-2 sm:items-center sm:p-4",
+    )}>
+      <div
+        className="absolute inset-0 bg-scrim backdrop-blur-[2px]"
+        onClick={onClose}
+        aria-hidden="true"
+      />
+      <div
+        role="dialog"
+        ref={dialogRef}
+        aria-modal="true"
+        aria-labelledby={titleId}
+        aria-describedby={descriptionId}
+        className={cn(
+          "dialog-panel relative flex w-full min-w-0 flex-col overflow-hidden rounded-xl border border-hairline bg-surface shadow-elevated",
+          width,
+        )}
+      >
+        {children}
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
 export function Modal({
   open,
   onClose,
@@ -402,43 +455,21 @@ export function Modal({
   width?: string;
 }) {
   const titleId = useId();
-  const dialogRef = useRef<HTMLDivElement>(null);
-  useDialog(open, dialogRef, onClose);
-
-  if (!open) return null;
-
-  return createPortal(
-    <div className="dialog-overlay fixed inset-0 z-50 flex items-end justify-center p-2 sm:items-center sm:p-4">
-      <div
-        className="animate-fade-in absolute inset-0 bg-scrim backdrop-blur-[2px]"
-        onClick={onClose}
-        aria-hidden="true"
-      />
-      <div
-        role="dialog"
-        ref={dialogRef}
-        aria-modal="true"
-        aria-labelledby={titleId}
-        className={cn(
-          "dialog-panel animate-fade-up relative flex w-full min-w-0 flex-col overflow-hidden rounded-xl border border-hairline bg-surface shadow-elevated",
-          width,
-        )}
-      >
-        <div className="flex items-center justify-between gap-4 border-b border-hairline px-5 py-3">
-          <h2 id={titleId} className="min-w-0 break-words text-section font-semibold text-ink">
-            {title}
-          </h2>
-          <IconButton icon={X} label="关闭" onClick={onClose} />
-        </div>
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4">{children}</div>
-        {footer ? (
-          <div className="flex flex-wrap items-center justify-end gap-2 border-t border-hairline bg-canvas px-5 py-3">
-            {footer}
-          </div>
-        ) : null}
+  return (
+    <DialogFrame open={open} onClose={onClose} titleId={titleId} width={width}>
+      <div className="flex items-center justify-between gap-4 border-b border-hairline px-5 py-3">
+        <h2 id={titleId} className="min-w-0 break-words text-section font-semibold text-ink">
+          {title}
+        </h2>
+        <IconButton icon={X} label="关闭" onClick={onClose} />
       </div>
-    </div>,
-    document.body,
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4">{children}</div>
+      {footer ? (
+        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-hairline bg-canvas px-5 py-3">
+          {footer}
+        </div>
+      ) : null}
+    </DialogFrame>
   );
 }
 
@@ -450,40 +481,49 @@ export function ConfirmDialog({
   message,
   confirmLabel = "确认",
   danger,
+  icon: Icon = danger ? AlertCircle : CircleHelp,
   loading,
 }: {
   open: boolean;
   onClose: () => void;
   onConfirm: () => void;
   title: string;
-  message: ReactNode;
+  message?: ReactNode;
   confirmLabel?: string;
   danger?: boolean;
+  icon?: LucideIcon;
   loading?: boolean;
 }) {
+  const titleId = useId();
+  const descriptionId = useId();
   return (
-    <Modal
+    <DialogFrame
+      confirmation
       open={open}
       onClose={() => { if (!loading) onClose(); }}
-      title={title}
-      width="max-w-md"
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose} disabled={loading}>
-            取消
-          </Button>
-          <Button
-            variant={danger ? "danger" : "primary"}
-            onClick={onConfirm}
-            loading={loading}
-          >
-            {confirmLabel}
-          </Button>
-        </>
-      }
+      titleId={titleId}
+      descriptionId={message ? descriptionId : undefined}
+      width="max-w-[360px]"
     >
-      <div className="text-[13px] leading-relaxed text-ink-muted">{message}</div>
-    </Modal>
+      <div className="min-h-0 overflow-y-auto overscroll-contain px-5 pt-5 text-center [overflow-wrap:anywhere] sm:px-6 sm:pt-6">
+        <div aria-hidden="true" className={cn(
+          "mx-auto mb-3 flex size-9 items-center justify-center rounded-full",
+          danger ? "bg-danger-wash text-danger" : "bg-surface-raised text-ink",
+        )}>
+          <Icon size={16} strokeWidth={1.5} />
+        </div>
+        <h2 id={titleId} className="text-balance text-section font-semibold leading-6 text-ink">{title}</h2>
+        {message ? (
+          <div id={descriptionId} className="mt-2 text-pretty text-action leading-5 text-ink-muted">{message}</div>
+        ) : null}
+      </div>
+      <div className="grid shrink-0 grid-cols-2 gap-3 p-5 sm:p-6">
+        <Button type="button" variant="secondary" onClick={onClose} disabled={loading}>取消</Button>
+        <Button type="button" variant={danger ? "danger" : "primary"} onClick={onConfirm} loading={loading}>
+          {confirmLabel}
+        </Button>
+      </div>
+    </DialogFrame>
   );
 }
 
@@ -522,8 +562,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         {items.map((item) => (
           <div
             key={item.id}
+            ref={enterItem}
             role={item.tone === "error" ? "alert" : "status"}
-            className="animate-fade-up flex items-start gap-3 rounded-lg border border-hairline bg-surface px-4 py-3 shadow-elevated"
+            className="flex items-start gap-3 rounded-lg border border-hairline bg-surface px-4 py-3 shadow-elevated"
           >
             <span
               className={cn(

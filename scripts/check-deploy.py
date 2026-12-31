@@ -1,0 +1,127 @@
+import io
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+import deploy
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class Deployment(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.addCleanup(os.chdir, Path.cwd())
+        os.chdir(folder.name)
+        for filename in (".env.example", "docker-compose.yml"):
+            shutil.copy(ROOT / filename, filename)
+
+    def test_template_and_repeat(self):
+        entries = re.findall(r"^(\w+)=", Path(".env.example").read_text(), re.M)
+        self.assertEqual(len(entries), len(set(entries)))
+        self.assertTrue(set(re.findall(r"\$\{(\w+)", Path("docker-compose.yml").read_text())) <= set(entries))
+        values = deploy.configure("bot.example.org")
+        self.assertEqual(values["PUBLIC_BASE_URL"], "https://bot.example.org")
+        self.assertEqual(len({values[key] for key in deploy.TOKENS}), 3)
+        for key in deploy.TOKENS:
+            self.assertRegex(values[key], "^[a-f0-9]{64}$")
+        self.assertEqual(deploy.ENV.stat().st_mode & 0o777, 0o600)
+        before = deploy.ENV.read_bytes()
+        self.assertIn(b"WENCY_CHAT_PRESET=standard", before)
+        self.assertEqual(deploy.configure(None), values)
+        with self.assertRaises(SystemExit):
+            deploy.configure("changed.example.org")
+        self.assertEqual(deploy.ENV.read_bytes(), before)
+
+    def test_existing_settings(self):
+        original = "OPENAI_API_KEY='$(touch unexpected)'\nEXECUTOR_TOKEN=keep-this-value\n"
+        deploy.ENV.write_text(original + "DOMAIN=agent.example.com\nBROWSER_TOKEN=change-me\n")
+        values = deploy.configure(":80")
+        self.assertEqual(values["PUBLIC_BASE_URL"], "http://127.0.0.1")
+        self.assertTrue(deploy.ENV.read_text().startswith(original))
+        self.assertFalse(Path("unexpected").exists())
+        self.assertNotIn("WENCY_CHAT_PRESET", deploy.ENV.read_text())
+        self.assertNotIn("change-me", deploy.ENV.read_text())
+
+    def test_invalid_settings(self):
+        with self.assertRaises(SystemExit):
+            deploy.configure("https://example.org/path")
+        self.assertFalse(deploy.ENV.exists())
+        deploy.ENV.write_text("DOMAIN=:80\nBROWSER_TOKEN=both\nSEARXNG_SECRET=both\n")
+        with self.assertRaises(SystemExit):
+            deploy.configure(None)
+
+    def test_missing_config_for_existing_database(self):
+        Path("data-rs/db").mkdir(parents=True)
+        Path("data-rs/db/agent.db").touch()
+        with self.assertRaises(SystemExit):
+            deploy.configure(":80")
+        self.assertFalse(deploy.ENV.exists())
+
+    @patch("deploy.subprocess.check_output")
+    def test_password_only_on_first_start(self, call):
+        password = 'a"b$中文12'
+        call.side_effect = [b'{"needs_password":true}', b'{"ok":true,"username":"Default"}',
+                            b'{"needs_password":false,"users":1}']
+        with patch("sys.stdin", io.StringIO(password + "\n")):
+            deploy.setup_admin(["docker", "compose"], deploy.read_password(True))
+        self.assertEqual(json.loads(call.call_args.kwargs["input"]), {"password": password})
+        self.assertNotIn(password, str(call.call_args.args))
+        deploy.setup_admin(["docker", "compose"], None)
+        self.assertEqual(call.call_count, 3)
+
+    @patch("deploy.subprocess.run")
+    @patch("deploy.shutil.which", return_value=None)
+    @patch("deploy.os.geteuid", return_value=1000)
+    def test_docker_install_is_opt_in(self, uid, which, run):
+        with self.assertRaises(SystemExit):
+            deploy.docker_command(False)
+        run.assert_not_called()
+        run.return_value.returncode = 1
+        with patch.object(Path, "exists", return_value=True), \
+                patch.object(Path, "read_text", return_value='ID=ubuntu\nVERSION_ID="24.04"'):
+            self.assertEqual(deploy.docker_command(True), ["sudo", "docker"])
+        commands = [call.args[0] for call in run.call_args_list]
+        self.assertIn("docker-compose-v2", commands[1])
+        self.assertIn("--no-remove", commands[1])
+        self.assertEqual(commands[-1], ["sudo", "docker", "compose", "version"])
+
+    @patch("deploy.time.sleep")
+    @patch("deploy.subprocess.run")
+    def test_wait_for_caddy_and_reject_error(self, run, sleep):
+        run.side_effect = [
+            subprocess.CompletedProcess([], 0, b'{}\n503', b''),
+            subprocess.CompletedProcess([], 0, b'{"status":"ready"}\n200', b''),
+            subprocess.CompletedProcess([], 0, b'{}\n403', b''),
+        ]
+        deploy.check_entry("bot.example.org")
+        self.assertIn("bot.example.org:443:127.0.0.1", run.call_args.args[0])
+        with self.assertRaisesRegex(SystemExit, "403"):
+            deploy.check_entry(":80")
+        sleep.assert_called_once()
+
+    @patch("deploy.subprocess.check_output")
+    def test_failed_setup_stops_before_public_start(self, output):
+        args = SimpleNamespace(password_stdin=False, install_docker=False)
+        with patch("deploy.docker_command", return_value=["docker"]), patch("deploy.check_config", return_value="bwrap"), \
+                patch("deploy.prepare_data"), patch("deploy.read_password", return_value="dummy-password"), \
+                patch("deploy.subprocess.run") as run, patch.dict(os.environ):
+            output.side_effect = ["", b'{"needs_password":true}', subprocess.CalledProcessError(1, "docker")]
+            with self.assertRaises(subprocess.CalledProcessError):
+                deploy.deploy(args, {})
+            starts = [call.args[0] for call in run.call_args_list if "up" in call.args[0]]
+            self.assertEqual(len(starts), 1)
+            self.assertEqual(starts[0][-1], "api")
+
+
+if __name__ == "__main__":
+    unittest.main()

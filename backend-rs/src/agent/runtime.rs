@@ -463,18 +463,9 @@ mod tests {
 
     #[test]
     fn compression_uses_token_budget_not_message_count() {
-        let rows: Vec<(i64, String, String)> = (0..10)
-            .map(|index| (index, "user".to_string(), "a".repeat(400)))
-            .collect();
-        let (split, keep, through_seq) = compression_split(&rows, 1_000).unwrap();
-        assert_eq!(split, 6);
-        assert_eq!(keep, 4);
-        assert_eq!(through_seq, 5);
-
-        let small: Vec<(i64, String, String)> = (0..4)
-            .map(|index| (index, "user".to_string(), "a".repeat(400)))
-            .collect();
-        assert!(compression_split(&small, 1_000).is_none());
+        let rows = vec![Message::user("a".repeat(400)); 10];
+        assert_eq!(compression_split(&rows, 1_000), Some(6));
+        assert!(compression_split(&rows[..4], 1_000).is_none());
     }
 
     #[test]

@@ -4,7 +4,7 @@ use crate::{
     db::{self, models::TurnRow, workbench as store},
     error::{ApiError, ApiResult},
     executor::workbench::{DevSnapshot, Operation},
-    services::{audit, redact::redact, settings},
+    services::{audit, settings},
     state::AppState,
 };
 use axum::{
@@ -180,11 +180,11 @@ fn code_allowed(c: &Current, writable: bool) -> bool {
         })
 }
 
-fn receipt(row: &mut DevSession, value: &Value) {
+fn receipt(row: &mut DevSession, value: &Value, guard: &crate::services::redact::Redactor) {
     row.status = value["status"].as_str().unwrap_or("expired").into();
     row.exit_code = value["exit_code"].as_i64().map(|v| v as i32);
-    fn log(v: &Value) -> String {
-        let text = redact(v.as_str().unwrap_or_default());
+    let log = |v: &Value| -> String {
+        let text = guard.plain(v.as_str().unwrap_or_default());
         let start = text
             .char_indices()
             .rev()
@@ -192,7 +192,7 @@ fn receipt(row: &mut DevSession, value: &Value) {
             .map(|v| v.0)
             .unwrap_or(0);
         text[start..].to_owned()
-    }
+    };
     if let Some(code) = row.code.as_mut() {
         let v = &value["codex"];
         if let Some(thread) = v["thread"]
@@ -226,11 +226,11 @@ fn receipt(row: &mut DevSession, value: &Value) {
                 .filter(|edit| {
                     !edit.summary.trim().is_empty()
                         && !edit.after.contains('\0')
-                        && redact(&edit.before) == edit.before
-                        && redact(&edit.after) == edit.after
+                        && guard.plain(&edit.before) == edit.before
+                        && guard.plain(&edit.after) == edit.after
                 })
             {
-                row.stdout = redact(&change.summary);
+                row.stdout = guard.plain(&change.summary);
                 if change.before != change.after && !change.before.is_empty() {
                     code.edit = Some(change);
                 }
@@ -238,7 +238,7 @@ fn receipt(row: &mut DevSession, value: &Value) {
                 row.stdout = "已收到回复，可选取更短的文件片段后重新生成修改建议。".into();
             }
         }
-        row.stderr = redact(
+        row.stderr = guard.plain(
             &v["commands"]
                 .as_array()
                 .into_iter()
@@ -309,8 +309,9 @@ async fn manage(s: &AppState, c: &Current, d: &Device, b: DevAction) -> ApiResul
         }
         command_allowed(c, &op.text)?;
     }
+    let guard = s.secrets.redactor(u).await.map_err(|_| denied())?;
     let value = s.executor.workbench(&op).await?;
-    receipt(&mut row, &value);
+    receipt(&mut row, &value, &guard);
     if row.status != "running" {
         store::finish(&s.db, u, &row).await?;
         remember(
@@ -488,7 +489,12 @@ pub async fn action(
                 if !can || op.code_write && b.confirm.as_ref() != Some(&op.revision) {
                     return Err(denied());
                 }
-                title = redact(&op.text)
+                title = s
+                    .secrets
+                    .redactor(u)
+                    .await
+                    .map_err(|_| denied())?
+                    .plain(&op.text)
                     .lines()
                     .next()
                     .unwrap_or("Codex")
@@ -624,7 +630,10 @@ pub async fn watch(s: AppState) {
                 store::session(&s.db, user, &active.turn_id, &active.id).await
                 && row.status == "running"
             {
-                receipt(&mut row, &value);
+                let Ok(guard) = s.secrets.redactor(user).await else {
+                    continue;
+                };
+                receipt(&mut row, &value, &guard);
                 if revoked {
                     row.status = if row.expires_at < db::now_iso() {
                         "time_limit"

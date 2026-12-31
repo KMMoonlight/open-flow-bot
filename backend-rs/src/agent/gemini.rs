@@ -176,17 +176,15 @@ impl GeminiProvider {
 impl GeminiProvider {
     fn thinking_config(model: &str, options: &RequestOptions) -> Option<Value> {
         let effort = options.reasoning_effort.as_deref()?;
-        let model = model.to_ascii_lowercase();
-        if model.contains("gemini-3") {
-            let level = match effort {
-                "low" => "low",
-                "medium" if model.contains("flash") || model.contains("3.1") => "medium",
-                "medium" | "high" => "high",
-                _ => return None,
-            };
-            return Some(json!({"thinkingLevel": level}));
+        let effort = super::reasoning::canonical(model, effort);
+        let levels = super::reasoning::capabilities("gemini", model).levels;
+        if !levels.contains(&effort) && !options.validated_effort {
+            return None;
         }
         if model.contains("gemini-2.5") {
+            if effort == "none" {
+                return Some(json!({"thinkingBudget": 0}));
+            }
             let budget = match effort {
                 "low" => 1_024,
                 "medium" => 8_192,
@@ -205,7 +203,7 @@ impl GeminiProvider {
             };
             return Some(json!({"thinkingBudget": budget}));
         }
-        None
+        Some(json!({"thinkingLevel": effort}))
     }
 
     fn request_payload(
@@ -364,6 +362,15 @@ impl GeminiProvider {
 
 #[async_trait]
 impl Provider for GeminiProvider {
+    fn protocol(&self) -> &str {
+        "gemini"
+    }
+
+    async fn list_models(&self) -> Vec<super::model_catalog::Model> {
+        super::model_catalog::discover(self.protocol(), &self.base_url, &self.api_keys, false, &[])
+            .await
+    }
+
     async fn stream(
         &self,
         messages: Vec<Message>,
@@ -397,6 +404,7 @@ mod tests {
         let options = RequestOptions {
             reasoning_effort: Some("high".into()),
             max_output_tokens: None,
+            ..Default::default()
         };
         assert_eq!(
             GeminiProvider::thinking_config("gemini-2.5-pro", &options).unwrap()["thinkingBudget"],
@@ -412,9 +420,36 @@ mod tests {
                 &RequestOptions {
                     reasoning_effort: Some("high".into()),
                     max_output_tokens: None,
+                    ..Default::default()
                 }
             )
             .is_none()
+        );
+    }
+
+    #[test]
+    fn reasoning_levels_are_specific_to_gemini_variants() {
+        let config = |model, effort: &str| {
+            GeminiProvider::thinking_config(
+                model,
+                &RequestOptions {
+                    reasoning_effort: Some(effort.into()),
+                    ..Default::default()
+                },
+            )
+        };
+        assert_eq!(
+            config("gemini-2.5-flash", "none"),
+            Some(json!({"thinkingBudget": 0}))
+        );
+        assert_eq!(config("gemini-2.5-pro", "none"), None);
+        assert_eq!(
+            config("gemini-3-flash-preview", "minimal"),
+            Some(json!({"thinkingLevel": "minimal"}))
+        );
+        assert_eq!(
+            config("gemini-3-pro-preview", "medium"),
+            Some(json!({"thinkingLevel": "high"}))
         );
     }
 
@@ -423,6 +458,7 @@ mod tests {
         let options = RequestOptions {
             reasoning_effort: Some("high".into()),
             max_output_tokens: Some(4_096),
+            ..Default::default()
         };
         assert_eq!(
             GeminiProvider::thinking_config("gemini-2.5-pro", &options).unwrap()["thinkingBudget"],
@@ -432,6 +468,7 @@ mod tests {
         let tiny = RequestOptions {
             reasoning_effort: Some("low".into()),
             max_output_tokens: Some(2_048),
+            ..Default::default()
         };
         assert_eq!(
             GeminiProvider::thinking_config("gemini-2.5-pro", &tiny).unwrap()["thinkingBudget"],
@@ -441,6 +478,7 @@ mod tests {
         let no_room = RequestOptions {
             reasoning_effort: Some("high".into()),
             max_output_tokens: Some(1_024),
+            ..Default::default()
         };
         assert!(GeminiProvider::thinking_config("gemini-2.5-pro", &no_room).is_none());
     }
@@ -459,6 +497,7 @@ mod tests {
             &RequestOptions {
                 reasoning_effort: None,
                 max_output_tokens: Some(2_048),
+                ..Default::default()
             },
         );
         assert_eq!(payload["generationConfig"]["maxOutputTokens"], 2_048);

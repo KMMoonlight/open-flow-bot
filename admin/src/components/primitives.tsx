@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Check, Copy, Maximize2, Minimize2 } from "lucide-react";
+import { followSelection } from "./motion";
 import { cn } from "@/components/ui";
 
 export type DotState = "idle" | "running" | "waiting" | "success" | "danger";
@@ -50,6 +51,9 @@ export function Tabs<T extends string>({
   className?: string;
 }) {
   const listRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (variant === "segmented") return followSelection(listRef.current, 'button[aria-pressed="true"]');
+  }, [variant]);
 
   function onKeyDown(event: React.KeyboardEvent, index: number) {
     if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
@@ -71,6 +75,7 @@ export function Tabs<T extends string>({
         className,
       )}
     >
+      {variant === "segmented" && <span aria-hidden="true" className="nav-selection" />}
       {items.map((item, index) => {
         const active = item.value === value;
         return (

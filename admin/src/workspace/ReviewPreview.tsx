@@ -1,3 +1,4 @@
+import { FilePreview } from "./FileCheck";
 import { useMemo, useState } from "react";
 import { Download, GitCompare, FileText, Maximize2 } from "lucide-react";
 import { api, downloadFile, errorMessage } from "@/api";
@@ -66,7 +67,18 @@ function Contents({ file, data, diff, revise }: { file: ReviewFile; data: Review
   </>;
 }
 
-export function ReviewPreview({ file, base, token, refresh, revise, initialDiff = false, compact = false }: {
+export function ReviewPreview({ turn, ...props }: {
+  turn: string; file: ReviewFile; base: string; token: string; refresh: () => void;
+  revise?: (mark:string, sha256?:string)=>void; initialDiff?: boolean; compact?: boolean;
+}) {
+  const { file, revise, compact, initialDiff } = props;
+  const contents = <ReviewContents {...props}/>;
+  if (!file.can_download || initialDiff) return contents;
+  return <FilePreview name={file.path} source={{ kind:"turn", id:turn, key:file.key, sha256:null }}
+    revise={revise} compact={compact}>{contents}</FilePreview>;
+}
+
+function ReviewContents({ file, base, token, refresh, revise, initialDiff = false, compact = false }: {
   file: ReviewFile; base: string; token: string; refresh: () => void;
   revise?: (mark:string)=>void; initialDiff?: boolean; compact?: boolean;
 }) {
@@ -98,7 +110,7 @@ export function ReviewPreview({ file, base, token, refresh, revise, initialDiff 
       <div className="ws-file-heading"><strong>{file.path}</strong>
         <span>{file.size !== null ? file.size.toLocaleString() + " 字节" : null}</span>
       </div>
-      <div className="ws-file-toolbar">
+      {(display || file.can_download) && <div className="ws-file-toolbar">
         <button type="button" aria-pressed={!diff && display} disabled={!file.can_preview} onClick={() => setCompare(false)}>
           <FileText size={16} strokeWidth={1.5} />预览</button>
         <button type="button" aria-pressed={diff} disabled={!file.can_diff} onClick={() => setCompare(true)}>
@@ -109,8 +121,8 @@ export function ReviewPreview({ file, base, token, refresh, revise, initialDiff 
           </button>
         )}
         <Button type="button" variant="ghost" size="sm" icon={Download} loading={pending} disabled={!file.can_download}
-          className="ws-file-dl-btn" onClick={() => void download()}>下载</Button>
-      </div>
+          className="ws-file-dl-btn" aria-label="下载" title="下载" onClick={() => void download()}><span>下载</span></Button>
+      </div>}
     </div>}
     {compact && initialDiff && !diff && display && <p className="ws-review-notice">这一版可查看文件内容</p>}
     {problem && <ErrorBanner message={problem} />}

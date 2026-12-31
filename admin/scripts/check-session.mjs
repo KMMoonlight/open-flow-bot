@@ -108,7 +108,8 @@ await fixture(
     assert.equal(seen[0].tools?.length ?? 0, 0);
     assert.match(JSON.stringify(seen[0]), /甲客户/);
     assert.equal(data.workspace.used, 120);
-    await button(b, "带入正文编辑").click();
+    assert.equal(await button(b, "带入正文编辑").count(), 0);
+    await body.fill("已完成下一步");
     assert.equal(await body.inputValue(), "已完成下一步");
     assert.notEqual((await get(alice)).workspace.body, "已完成下一步");
     await button(b, "保存正文").click();

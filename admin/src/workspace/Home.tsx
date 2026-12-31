@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { useModelSelection } from "./ModelSelection";
+import { saveModelChoice, useModelSelection } from "./ModelSelection";
 import { StartOptions } from "./StartOptions";
 import { useAuth } from "@/auth";
 import { api, ApiError, errorMessage } from "@/api";
 import { invalidate, useDocumentTitle } from "@/hooks";
 import { ErrorBanner } from "@/components/ui";
+import { enterWelcome } from "@/components/motion";
 import { BotAvatar, botName } from "./BotAvatar";
 import { useDelegation } from "./useDelegation";
 import { Composer } from "./Composer";
@@ -49,10 +50,24 @@ function Home() {
       const clientMsgId = crypto.randomUUID();
       const chat = draftStore(me!, "chat:" + conversation.id);
       const review = deliveryDraft(text, me?.task_review_enabled).require_review;
+      if (models.current) {
+        try {
+          await saveModelChoice(token!, conversation.id, models.current);
+        } catch (cause) {
+          chat.write({ ...draft, selection: undefined });
+          if (store.read() === draft) store.write({});
+          invalidate("conversations");
+          if (alive.current) navigate(`/conversations/${conversation.id}`, {
+            state: { error: "模型选择未保存，请重新选择。" + errorMessage(cause) },
+          });
+          return;
+        }
+        if (!store.active()) return;
+      }
       chat.write({ pending: { selection:{choice:models.current},text, files: attachments, requestId: clientMsgId, deferred: false, review, caret: draft.caret } });
       if (store.read().text === draft.text && JSON.stringify(store.read().files) === JSON.stringify(draft.files)) store.write({});
       try {
-        const turn = await api.post<Turn>(`/v1/conversations/${conversation.id}/turns`, token!, { model_choice:models.current??undefined,...turnPayload(text, attachments, me?.task_review_enabled), client_msg_id: clientMsgId });
+        const turn = await api.post<Turn>(`/v1/conversations/${conversation.id}/turns`, token!, { model_choice:models.current??undefined,...turnPayload(text, attachments, me?.task_review_enabled), client_msg_id: clientMsgId, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone });
         chat.finish(clientMsgId);
         if (alive.current) navigate(`/conversations/${conversation.id}`, { state: { turn } });
       } catch (caught) {
@@ -66,26 +81,17 @@ function Home() {
     finally { if (alive.current) setBusy(false); sendLock.current = false; }
   }
 
-  return <div className="ws-home">
+  return <div ref={enterWelcome} className="ws-home">
     <div className="ws-home-scroll">
       <section className="ws-welcome" key={activeBot?.id ?? "default"}>
         <BotAvatar bot={activeBot} size="xl" />
-        <StartOptions fileCount={attachments.length} fill={idea => {
-          const next = text.trim() ? text.trimEnd() + "\n" + idea : idea;
-          setText(next);
-          requestAnimationFrame(() => {
-            if (!alive.current) return;
-            const field = document.querySelector<HTMLTextAreaElement>(".ws-home .ws-composer-row textarea");
-            field?.focus();
-            field?.setSelectionRange(next.length, next.length);
-          });
-        }}/>
+        <StartOptions fileCount={attachments.length} />
       </section>
     </div>
     <div className="ws-composer-dock">
       {(error || workspaceError) && <div className="ws-composer-error"><ErrorBanner message={error || workspaceError!} onRetry={workspaceError ? refresh : undefined} /></div>}
       {delegation.panel}
-      {!delegation.open&&<Composer transfer={activeBot?{bot_id:activeBot.id}:undefined} models={models} text={text} onChange={setText} onSubmit={start} placeholder={`给${botName(activeBot, botNames)}发消息`} label="任务内容"
+      {!delegation.open&&<Composer botId={activeBot?.id} models={models} text={text} onChange={setText} onSubmit={start} placeholder={`给${botName(activeBot, botNames)}发消息`} label="任务内容"
         caret={draft.caret} onCaret={caret => store.patch({ caret })} missing={missing}
         submitting={busy} starting={loading} blocked={!!workspaceError} uploading={uploading} attachments={attachments}
         onAttach={attach} onRemove={ids => store.patch({ files: store.read().files?.filter(file => !ids.includes(file.id)) })} />}

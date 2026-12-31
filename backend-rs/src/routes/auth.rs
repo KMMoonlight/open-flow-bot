@@ -75,6 +75,7 @@ pub struct MeResponse {
 pub struct MeUser {
     pub id: String,
     pub name: String,
+    pub avatar: String,
     pub email: Option<String>,
     pub role: String,
 }
@@ -309,6 +310,9 @@ pub async fn me(State(state): State<AppState>, device: Device) -> ApiResult<Json
         return Err(ApiError::Unauthorized("user is disabled or missing".into()));
     };
     let mode = crate::db::settings::value(&state.db, &user_id, "busy_send_mode").await?;
+    let avatar = crate::db::settings::value(&state.db, &user_id, "user_avatar")
+        .await?
+        .unwrap_or_default();
     let mut capabilities = state.config.capabilities_for(&user_id);
     if crate::db::projects::history(&state.db, &user_id).await? {
         capabilities.push("project_history".into());
@@ -330,10 +334,7 @@ pub async fn me(State(state): State<AppState>, device: Device) -> ApiResult<Json
         capabilities.push("skill_history".into());
     }
     if !state.secrets.enabled() {
-        capabilities.retain(|k| k != "draft_transfer" && k != "browser_places");
-    }
-    if crate::db::transfers::history(&state.db, &user_id).await? {
-        capabilities.push("transfer_history".into());
+        capabilities.retain(|k| k != "browser_places");
     }
     if crate::db::handoff::history(&state.db, &user_id).await? {
         capabilities.push("browser_history".into());
@@ -367,6 +368,7 @@ pub async fn me(State(state): State<AppState>, device: Device) -> ApiResult<Json
         user: MeUser {
             id: user_id,
             name: user_name,
+            avatar,
             email,
             role,
         },

@@ -255,6 +255,90 @@ mod tests {
     use super::*;
 
     #[test]
+    fn registered_actions_have_an_explicit_default_risk() {
+        use crate::agent::policy::{operation_risk, requires_approval};
+        use crate::services::settings::ApprovalMode;
+
+        for spec in TOOL_SPECS {
+            let schema = spec.value();
+            let actions = schema
+                .pointer("/function/parameters/properties/action/enum")
+                .and_then(|v| v.as_array())
+                .map(|values| {
+                    values
+                        .iter()
+                        .map(|v| v.as_str().unwrap())
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_else(|| vec![""]);
+            for action in actions {
+                let expected = match (spec.name, action) {
+                    (
+                        "ask_user" | "list_dir" | "glob" | "grep" | "session_search" | "web_search"
+                        | "web_extract" | "skills_list" | "skill_view" | "subagent_status"
+                        | "tool_search" | "tool_describe" | "read_file" | "view_image",
+                        "",
+                    )
+                    | ("manage_catalog", "search")
+                    | ("manage_connections", "status")
+                    | ("browser", "dialog")
+                    | ("process", "list" | "status" | "wait")
+                    | ("goal" | "memory" | "todo", "list")
+                    | ("cronjob", "list" | "get" | "runs")
+                    | (
+                        "browser",
+                        "open" | "back" | "forward" | "snapshot" | "scroll" | "console"
+                        | "get_images" | "screenshot" | "tabs" | "tab_new" | "tab_switch" | "cdp"
+                        | "vault",
+                    ) => "low",
+                    (
+                        "shell" | "make_dir" | "write_file" | "patch" | "send_file"
+                        | "vision_analyze" | "image_generate" | "video_analyze" | "video_generate"
+                        | "subagent",
+                        "",
+                    )
+                    | ("goal", "create" | "update" | "remove")
+                    | ("memory", "add" | "patch")
+                    | ("todo", "add" | "update" | "remove")
+                    | ("process", "start" | "kill")
+                    | ("cronjob", "create" | "run" | "resume" | "pause" | "update")
+                    | ("skill_manage", "create")
+                    | ("browser", "type" | "close" | "tab_close") => "medium",
+                    ("delete_file" | "move_file" | "execute_code" | "tool_call", "")
+                    | ("process", "write")
+                    | ("browser", "click" | "exec" | "press" | "download")
+                    | ("cronjob" | "memory", "remove")
+                    | ("todo", "clear")
+                    | ("manage_catalog", "install")
+                    | ("manage_connections", "enable")
+                    | ("skill_manage", "update" | "delete" | "write_file" | "delete_file") => {
+                        "high"
+                    }
+                    _ => panic!("missing risk for {} {action}", spec.name),
+                };
+                let args = serde_json::json!({"action":action, "key":"Enter", "method":"DOM.getDocument", "current_plan":{"command":null}});
+                assert_eq!(
+                    operation_risk(spec.name, &args).level(),
+                    expected,
+                    "{} {action}",
+                    spec.name
+                );
+                if spec.name != "ask_user" {
+                    let (approval, _) = requires_approval(
+                        spec.name,
+                        &args,
+                        true,
+                        ApprovalMode::Dangerous,
+                        false,
+                        &[],
+                    );
+                    assert_eq!(approval, expected == "high", "{} {action}", spec.name);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn bridge_allowlist_matches_the_legacy_list() {
         let mut bridge: Vec<&str> = TOOL_SPECS
             .iter()

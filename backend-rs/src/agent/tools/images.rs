@@ -265,6 +265,7 @@ impl ToolRegistry {
             match Self::analyze_image_with(
                 crate::services::model_budget::for_user(
                     &self.context.db,
+                    &self.context.config,
                     &context.user_id,
                     providers.get(&provider_name),
                 ),

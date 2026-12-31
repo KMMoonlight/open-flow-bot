@@ -17,28 +17,35 @@ static PATTERNS: LazyLock<Vec<Pattern>> = LazyLock::new(|| {
     [
         (
             r"\brm\s+(-[a-zA-Z]*[rf][a-zA-Z]*\s+)+",
-            "recursive or forced delete",
+            "命令将递归或强制删除文件。",
         ),
-        (r"\bmkfs(\.[a-z0-9]+)?\b", "format a filesystem"),
-        (r"\bdd\s+if=", "raw disk copy"),
+        (r"(?:^|[;&|\n])\s*(?:/\S*/)?(?:rm|unlink|shred)\s+", "命令将删除或销毁文件。"),
+        (r"\bgit\s+(?:-C\s+\S+\s+)?push(?:\s|$)", "命令将更新远程代码仓库。"),
+        (r"\b(?:curl|wget)\b[^|;&\n]*\s+(?:--(?:data\S*|upload-file|post-file|post-data|form|json)|-[dFT]|(?:-X\s*|--request[=\s]+)(?i:POST|PUT|PATCH|DELETE))\b", "命令将向外部服务提交数据。"),
+        (r"(?i)\b(?:psql|mysql|sqlite3)\s+[^|;&\n]*\b(?:drop|truncate|delete\s+from|update|insert\s+into)\b", "命令将修改或删除数据库内容。"),
+        (r"\b(?:npm|pnpm|yarn|bun)\s+(?:install|i|ci|add|publish|exec|dlx)\b|\b(?:npx|pipx)\s|\bpip3?\s+install\b", "将安装、发布依赖或运行外部软件包，可能执行安装脚本。"),
+        (r"\b(?:bash|sh|zsh|python[0-9.]*|node|ruby|perl)\s+(?:-[a-zA-Z]*[ce]|[^\s-])|\beval\s+", "命令将运行脚本或动态代码。"),
+        (r"(?:^|[;&|\n])\s*(?:/\S*/)?(?:mv|truncate|shred|rmdir|chmod|chown)\s+|\bfind\b[^\n]*\s-delete\b|\bsed\b[^\n]*\s-i\b|(?:^|[^>0-9])>(?:[^>]|$)", "命令可能覆盖、删除文件或改变访问权限。"),
+        (r"\bmkfs(\.[a-z0-9]+)?\b", "命令将格式化文件系统。"),
+        (r"\bdd\s+if=", "命令将直接复制磁盘数据。"),
         (
             r"\bshutdown\b|\breboot\b|\bpoweroff\b",
-            "shut down the machine",
+            "命令将关闭或重启系统。",
         ),
-        (r">\s*/etc/", "overwrite a system config"),
+        (r">\s*/etc/", "命令将覆盖系统配置。"),
         (
             r"\bcurl\b[^|]*\|\s*(ba)?sh\b",
-            "pipe a remote script into a shell",
+            "命令将下载并直接执行远程脚本。",
         ),
-        (r":\(\)\s*\{", "fork bomb"),
+        (r":\(\)\s*\{", "命令可能耗尽进程资源。"),
         (
             r"\bchmod\s+-R\s+777\s+/\s*$",
-            "make the root filesystem world-writable",
+            "命令将开放系统目录写权限。",
         ),
-        (r"\bkill\s+-9\s+1\b", "kill init"),
+        (r"\bkill\s+-9\s+1\b", "命令将结束系统主进程。"),
         (
             r"\bgit\s+(reset\s+--hard|clean\s+-[a-z]*f)",
-            "discard working tree changes",
+            "命令将丢弃工作区的未保存更改。",
         ),
     ]
     .into_iter()
@@ -99,77 +106,33 @@ pub fn hardline_violation(tool_name: &str, arguments: &Value) -> Option<String> 
 }
 
 pub fn smart_approval_blocker(tool_name: &str, arguments: &Value) -> Option<String> {
-    if tool_name == "execute_code" {
-        return Some("runs arbitrary Python that can call tools".into());
+    if tool_name == "shell" || (tool_name == "process" && arguments["action"] == "start") {
+        return command_blocker(arguments["command"].as_str()?).map(str::to_owned);
     }
-    if tool_name.starts_with("plugin__") {
-        return Some("runs a plugin-provided shell or webhook tool".into());
+    match operation_risk(tool_name, arguments) {
+        OperationRisk::High(reason) => Some(reason.into()),
+        _ => None,
     }
-    if tool_name == "manage_connections"
-        && arguments.get("action").and_then(Value::as_str) == Some("enable")
+}
+
+fn command_blocker(command: &str) -> Option<&'static str> {
+    let command = command.to_ascii_lowercase();
+    if command.contains("/etc/shadow")
+        || command.contains("printenv")
+        || command.split_whitespace().next() == Some("env")
+        || command
+            .split(|c: char| {
+                c.is_whitespace() || matches!(c, '\'' | '"' | '=' | ';' | '|' | '<' | '>')
+            })
+            .any(sensitive_path)
     {
-        return Some("enables a new MCP connection and its tools".into());
-    }
-    if tool_name == "browser" {
-        let action = arguments
-            .get("action")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        if action == "exec" {
-            return Some("runs arbitrary JavaScript in the page".into());
-        }
-        if action == "cdp"
-            && arguments.get("method").and_then(Value::as_str) == Some("Runtime.evaluate")
-        {
-            return Some("runs arbitrary JavaScript through raw CDP".into());
-        }
-        if action == "vault"
-            && (arguments.get("submit").and_then(Value::as_bool) == Some(true)
-                || arguments.get("operation").and_then(Value::as_str) == Some("fill"))
-        {
-            return Some("fills saved browser credentials".into());
-        }
-        if action == "type"
-            && arguments
-                .get("submit")
-                .and_then(Value::as_bool)
-                .unwrap_or(false)
-        {
-            return Some("submits a browser form".into());
-        }
-    }
-    let is_start = tool_name == "shell"
-        || (tool_name == "process"
-            && arguments.get("action").and_then(Value::as_str) == Some("start"));
-    if !is_start {
-        return None;
-    }
-    let command = arguments
-        .get("command")
-        .and_then(Value::as_str)?
-        .to_ascii_lowercase();
-    for (needle, reason) in [
-        ("id_rsa", "reads an SSH private key"),
-        (".ssh/", "reads SSH state"),
-        (".aws/", "reads AWS credentials"),
-        (".netrc", "reads netrc credentials"),
-        ("/etc/shadow", "reads the password database"),
-        (".env", "reads environment secrets"),
-        ("printenv", "dumps the environment"),
-    ] {
-        if command.contains(needle) {
-            return Some(reason.to_string());
-        }
-    }
-    let first = command.split_whitespace().next().unwrap_or_default();
-    if first == "env" {
-        return Some("dumps the environment".into());
+        return Some("命令可能读取凭证、私钥或环境变量。");
     }
     if command
         .split_whitespace()
-        .any(|word| word == "sudo" || word == "scp" || word == "ssh")
+        .any(|word| matches!(word.rsplit('/').next(), Some("sudo" | "scp" | "ssh")))
     {
-        return Some("uses privilege escalation or remote copy".into());
+        return Some("命令将提升权限或连接远程主机。");
     }
     None
 }
@@ -221,6 +184,9 @@ fn glob_matches(pattern: &str, text: &str) -> bool {
 }
 
 pub fn approval_allow_key(tool_name: &str, arguments: &Value) -> Option<String> {
+    if arguments["_wency_once"] == true {
+        return None;
+    }
     match tool_name {
         "shell" => arguments
             .get("command")
@@ -261,6 +227,7 @@ pub fn approval_allow_key(tool_name: &str, arguments: &Value) -> Option<String> 
         name if name.starts_with("mcp__") => Some(name.to_string()),
         name if name.starts_with("plugin__") => Some(name.to_string()),
         "execute_code" => None,
+        "browser" if arguments.get("_wency_effect").is_some() => None,
         "browser" => {
             let action = arguments
                 .get("action")
@@ -328,6 +295,7 @@ pub fn approval_allow_key(tool_name: &str, arguments: &Value) -> Option<String> 
                         .unwrap_or(false);
                     Some(format!("browser:dialog:{operation}:{accept}"))
                 }
+                "press" => None,
                 "type" if submit => Some(format!("browser:type:{selector}:submit")),
                 _ if selector.is_empty() => Some(format!("browser:{action}")),
                 _ => Some(format!("browser:{action}:{selector}")),
@@ -335,6 +303,403 @@ pub fn approval_allow_key(tool_name: &str, arguments: &Value) -> Option<String> 
         }
         _ => None,
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OperationRisk {
+    Low,
+    Medium,
+    High(&'static str),
+}
+
+impl OperationRisk {
+    pub(crate) fn level(self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High(_) => "high",
+        }
+    }
+}
+
+fn schedule_risk(action: &str, arguments: &Value) -> OperationRisk {
+    use OperationRisk::*;
+    let plan = &arguments["current_plan"];
+    let script = plan["command"]
+        .as_str()
+        .is_some_and(|s| !s.trim().is_empty());
+    let enabled = arguments["enabled"]
+        .as_bool()
+        .unwrap_or(plan["enabled"] == true);
+    let changes_execution = match action {
+        "create" => enabled,
+        "resume" => plan["enabled"] != true,
+        "update" => {
+            enabled
+                && (plan["enabled"] != true
+                    || [
+                        "schedule",
+                        "timezone",
+                        "max_retries",
+                        "retry_backoff_seconds",
+                        "catch_up_max",
+                        "idle_only",
+                    ]
+                    .iter()
+                    .any(|&key| {
+                        arguments
+                            .get(key)
+                            .is_some_and(|v| !v.is_null() && v != &plan[key])
+                    }))
+        }
+        _ => false,
+    };
+    match action {
+        "get" | "list" | "runs" => Low,
+        "remove" => High("将删除这个计划及其运行记录，后续调度会停止。"),
+        "run" if script => High("将立即执行计划中的脚本，可修改工作区或调用外部服务。"),
+        _ if script && changes_execution => {
+            High("生效后将按计划自动执行脚本，后续运行无需逐次确认。")
+        }
+        "create" | "pause" | "resume" | "update" | "run" => Medium,
+        _ => Low,
+    }
+}
+
+fn browser_risk(action: &str, args: &Value) -> OperationRisk {
+    use OperationRisk::*;
+    match action {
+        "vault" => match args["operation"].as_str().unwrap_or("list") {
+            "fill" => High("将向当前网页填入保存的登录凭证。"),
+            "delete" => High("将删除已保存的登录凭证。"),
+            _ => Low,
+        },
+        "cdp" => match args["method"].as_str().unwrap_or_default().trim() {
+            "Runtime.evaluate" => High("将通过 CDP 在当前网页执行 JavaScript。"),
+            method if method.starts_with("Input.") => High("CDP 输入可能提交表单或触发网页操作。"),
+            method if method.starts_with("Emulation.") || method == "Log.clear" => Medium,
+            _ => Low,
+        },
+        "dialog" if args["operation"] == "once" && args["accept"] == true => {
+            High("将自动接受网页的下一次确认，可能提交或删除数据。")
+        }
+        "exec" => High("将在当前登录会话的网页中执行 JavaScript。"),
+        "dialog" if args["operation"] == "list" || args.get("operation").is_none() => Low,
+        "click" | "type" | "press" | "download" => match args["_wency_effect"]["kind"].as_str() {
+            Some("navigate" | "search") => Low,
+            Some("edit" | "draft" | "download") => Medium,
+            Some("credentials") => High("将向网页输入密码、验证码或支付信息。"),
+            Some("external_download") => High("将从其他站点或未核实的来源下载文件。"),
+            Some("commit") => High("该网页控件可能直接发送、发布、付款、授权或删除数据。"),
+            Some("submit") => High("将向网页提交表单，可能更改外部数据。"),
+            _ if action == "press" && navigation_key(args) => Low,
+            _ if action == "type"
+                && args["submit"] != true
+                && args.get("_wency_effect").is_none() =>
+            {
+                Medium
+            }
+            _ => High("网页控件用途不明确，操作可能提交或修改数据。"),
+        },
+        "dialog" | "close" | "tab_close" => Medium,
+        _ => Low,
+    }
+}
+
+pub(crate) fn navigation_key(args: &Value) -> bool {
+    matches!(
+        args["key"].as_str().unwrap_or_default().trim(),
+        "Tab"
+            | "Escape"
+            | "ArrowLeft"
+            | "ArrowRight"
+            | "ArrowDown"
+            | "ArrowUp"
+            | "PageDown"
+            | "PageUp"
+            | "Home"
+            | "End"
+    )
+}
+
+fn simple_command(command: &str) -> bool {
+    !command.contains(['$', '`', '>', '<', '|', ';', '&', '\n', '\r', '(', ')'])
+}
+
+pub(crate) fn text_process(command: &str) -> bool {
+    simple_command(command)
+        && matches!(
+            command.trim(),
+            "cat" | "/bin/cat" | "sort" | "uniq" | "wc" | "wc -l" | "wc -c" | "base64"
+        )
+}
+
+fn process_input_risk(args: &Value) -> OperationRisk {
+    let data = args["data"].as_str().unwrap_or_default();
+    if args["_wency_effect"]["kind"] == "text_input"
+        && data
+            .chars()
+            .all(|c| !c.is_control() || matches!(c, '\t' | '\n' | '\r'))
+        && !data.trim().is_empty()
+        && !data.lines().any(|line| {
+            matches!(
+                line.trim().to_ascii_lowercase().as_str(),
+                "y" | "yes" | "confirm" | "approve" | "确认" | "同意"
+            )
+        })
+    {
+        return OperationRisk::Medium;
+    }
+    OperationRisk::High("输入可能执行命令、确认操作或控制交互进程。")
+}
+
+fn command_risk(args: &Value) -> OperationRisk {
+    use OperationRisk::*;
+    let command = args["command"].as_str().unwrap_or_default().trim();
+    let mut words = command.split_whitespace();
+    let binary = words.next().unwrap_or_default();
+    let program = binary.rsplit('/').next().unwrap_or_default();
+    if binary.contains('/') && !matches!(binary.rsplit_once('/'), Some(("/bin" | "/usr/bin", _))) {
+        return High("将直接运行指定路径中的程序。");
+    }
+    let verb = words.next().unwrap_or_default();
+    let simple = simple_command(command);
+    if simple && matches!(program, "echo" | "printf") {
+        return Low;
+    }
+    for pattern in PATTERNS.iter() {
+        if pattern.regex.is_match(command) {
+            return High(pattern.reason);
+        }
+    }
+    if let Some(reason) = command_blocker(command) {
+        return High(reason);
+    }
+    if command.contains(['$', '`'])
+        || command.contains(" -exec")
+        || command.contains(" -ok ")
+        || (matches!(program, "node" | "python" | "python3" | "ruby" | "perl")
+            && !matches!(verb, "--version" | "-V" | "--help"))
+        || (program == "git"
+            && matches!(
+                verb,
+                "apply" | "am" | "merge" | "pull" | "push" | "clean" | "reset" | "rm"
+            ))
+        || (program == "date" && (verb == "-s" || verb.starts_with("--set")))
+        || matches!(
+            program,
+            "bash"
+                | "sh"
+                | "zsh"
+                | "eval"
+                | "xargs"
+                | "exec"
+                | "source"
+                | "."
+                | "tee"
+                | "cp"
+                | "rsync"
+        )
+        || matches!(
+            (program, verb),
+            ("npm" | "pnpm" | "yarn" | "bun", "run" | "start" | "test")
+                | ("git", "restore" | "checkout" | "rebase" | "revert")
+        )
+        || command.contains("--output")
+        || command.contains("--ext-diff")
+    {
+        return High("命令可能执行其他程序、覆盖文件或更改外部状态。");
+    }
+    if simple
+        && (matches!(
+            program,
+            "ls" | "pwd"
+                | "whoami"
+                | "date"
+                | "head"
+                | "tail"
+                | "cat"
+                | "wc"
+                | "stat"
+                | "which"
+                | "uname"
+                | "du"
+                | "df"
+        ) || (program == "git"
+            && matches!(
+                verb,
+                "status" | "diff" | "show" | "log" | "ls-files" | "rev-parse"
+            )))
+    {
+        return Low;
+    }
+    Medium
+}
+
+fn external_sensitive(args: &Value) -> bool {
+    match args {
+        Value::Array(items) => items.iter().any(external_sensitive),
+        Value::Object(fields) => fields.iter().any(|(key, value)| {
+            let text = value
+                .as_str()
+                .unwrap_or_default()
+                .trim()
+                .to_ascii_lowercase();
+            match key.to_ascii_lowercase().as_str() {
+                "_wency_effect" => false,
+                "action" | "operation" | "method" | "verb" => {
+                    text.split(|c: char| !c.is_alphanumeric()).any(|word| {
+                        matches!(
+                            word,
+                            "delete"
+                                | "destroy"
+                                | "remove"
+                                | "drop"
+                                | "send"
+                                | "publish"
+                                | "purchase"
+                                | "pay"
+                                | "grant"
+                                | "execute"
+                                | "transfer"
+                                | "post"
+                                | "put"
+                                | "patch"
+                                | "revoke"
+                                | "overwrite"
+                                | "truncate"
+                                | "reset"
+                        )
+                    })
+                }
+                "path" | "from" | "to" | "file" => sensitive_path(&text),
+                "command" | "script" | "password" | "private_key" | "access_token" => {
+                    !value.is_null()
+                }
+                _ => external_sensitive(value),
+            }
+        }),
+        _ => false,
+    }
+}
+
+pub(crate) fn operation_risk(tool: &str, args: &Value) -> OperationRisk {
+    use OperationRisk::*;
+    let action = args["action"].as_str().unwrap_or_default();
+    match tool {
+        "grep"
+            if ["path", "glob"]
+                .iter()
+                .any(|&key| args[key].as_str().is_some_and(sensitive_path)) =>
+        {
+            High("将在可能含有凭证或私钥的文件中搜索内容。")
+        }
+        "ask_user" | "list_dir" | "glob" | "grep" | "session_search" | "web_search"
+        | "web_extract" | "skills_list" | "skill_view" | "subagent_status" | "tool_search"
+        | "tool_describe" => Low,
+        "manage_catalog" if action == "install" => match args["_wency_effect"]["kind"].as_str() {
+            Some("unavailable") => Low,
+            Some("builtin") => Medium,
+            _ => High(
+                "将为当前账号的所有助手安装外部技能。脚本和依赖仅保存为文件，工具仍按原权限执行。",
+            ),
+        },
+        "manage_catalog" => Low,
+        "read_file" | "write_file" | "patch" | "send_file" | "view_image" | "vision_analyze"
+        | "video_analyze"
+            if args["path"].as_str().is_some_and(sensitive_path) =>
+        {
+            High("将访问可能含有凭证或私钥的文件。")
+        }
+        "write_file" | "move_file" if args["_wency_effect"]["sensitive"] == true => {
+            High("操作涉及凭证或私钥路径。")
+        }
+        "write_file"
+            if matches!(
+                args["_wency_effect"]["kind"].as_str(),
+                Some("replace" | "unknown")
+            ) =>
+        {
+            High("写入可能覆盖目标文件的已有内容。")
+        }
+        "move_file"
+            if ["from", "to"]
+                .iter()
+                .any(|&k| args[k].as_str().is_some_and(sensitive_path)) =>
+        {
+            High("将移动凭证或私钥文件。")
+        }
+        "move_file" if args["_wency_effect"]["kind"] == "new" => Medium,
+        "read_file" | "view_image" => Low,
+        "make_dir" | "write_file" | "patch" | "send_file" | "vision_analyze" | "image_generate"
+        | "video_analyze" | "video_generate" | "subagent" => Medium,
+        "delete_file" => High("将从工作区删除指定文件或整个目录。"),
+        "move_file" => High("移动文件或目录可能覆盖目标位置的已有文件。"),
+        "execute_code" => High("将执行可调用工作区工具的 Python 代码。"),
+        "shell" => command_risk(args),
+        "process" => match action {
+            "start" => command_risk(args),
+            "write" => process_input_risk(args),
+            "kill" => Medium,
+            _ => Low,
+        },
+        "browser" => browser_risk(action, args),
+        "cronjob" => schedule_risk(action, args),
+        "goal" | "memory" | "todo" if action == "list" => Low,
+        "memory" if action == "remove" => {
+            High("将删除所有匹配的长期记忆，并同步到已连接的记忆服务。")
+        }
+        "todo" if action == "clear" => match args["_wency_effect"]["count"].as_u64() {
+            Some(0) => Low,
+            Some(1) => Medium,
+            _ => High("将永久清空当前对话中的全部待办。"),
+        },
+        "todo" | "goal" | "memory" => Medium,
+        "skill_manage" => match action {
+            "delete" | "delete_file" => High("将删除技能或技能文件，后续任务将失去这项能力。"),
+            "create" => Medium,
+            "update" | "write_file" => High("将写入可复用的技能指令或脚本，影响后续任务。"),
+            _ => Low,
+        },
+        "manage_connections" if action == "enable" => {
+            High("将启用 MCP 连接并授予助手新的工具权限。")
+        }
+        "manage_connections" => Low,
+        name if (name.starts_with("plugin__") || name.starts_with("mcp__"))
+            && external_sensitive(args) =>
+        {
+            High("外部工具的参数涉及写入、发送、删除、脚本或敏感信息。")
+        }
+        name if (name.starts_with("plugin__") || name.starts_with("mcp__"))
+            && args["_wency_effect"]["kind"] == "read_only" =>
+        {
+            Low
+        }
+        name if (name.starts_with("plugin__") || name.starts_with("mcp__"))
+            && args["_wency_effect"]["kind"] == "reversible" =>
+        {
+            Medium
+        }
+        name if name.starts_with("plugin__") => High("插件可运行命令或向外部服务发送请求。"),
+        name if name.starts_with("mcp__") => {
+            High("将向 MCP 服务发送参数，服务端可能更改外部数据。")
+        }
+        "tool_call" => High("将调用外部工具，可能更改外部数据。"),
+        _ => Low,
+    }
+}
+
+pub(crate) fn sensitive_path(path: &str) -> bool {
+    let path = path.trim().to_ascii_lowercase();
+    path.split('/').any(|p| {
+        matches!(
+            p,
+            ".ssh" | ".aws" | ".netrc" | "id_rsa" | "id_ed25519" | ".env"
+        ) || (p.starts_with(".env.")
+            && !matches!(p, ".env.example" | ".env.sample" | ".env.template"))
+            || p.ends_with(".key")
+            || p.ends_with(".pem")
+    })
 }
 
 pub fn requires_approval(
@@ -354,170 +719,207 @@ pub fn requires_approval(
     if !approval_enabled || approval_mode == ApprovalMode::Off {
         return (false, None);
     }
-    let is_mcp = tool_name.starts_with("mcp__");
-    let is_plugin = tool_name.starts_with("plugin__");
-    if !is_mcp
-        && !is_plugin
-        && ![
-            "shell",
-            "process",
-            "execute_code",
-            "manage_connections",
-            "browser",
-            "write_file",
-            "patch",
-            "delete_file",
-            "move_file",
-            "make_dir",
-        ]
-        .contains(&tool_name)
+    let OperationRisk::High(reason) = operation_risk(tool_name, arguments) else {
+        return (false, None);
+    };
+    let command =
+        tool_name == "shell" || (tool_name == "process" && arguments["action"] == "start");
+    if approval_mode != ApprovalMode::Strict
+        && !(command && approve_all_shell)
+        && let Some(key) = approval_allow_key(tool_name, arguments)
+        && always_allow.iter().any(|item| item.trim() == key)
     {
         return (false, None);
     }
-    if let Some(key) = approval_allow_key(tool_name, arguments) {
-        if always_allow.iter().any(|item| item.trim() == key) {
-            return (false, None);
-        }
-    }
-    if is_mcp {
-        return (
-            true,
-            Some("MCP tool calls can change external state".into()),
-        );
-    }
-    if is_plugin {
-        return (
-            true,
-            Some("plugin tools run commands or call external services".into()),
-        );
-    }
-    if tool_name == "delete_file" {
-        return (true, Some("delete_file removes workspace data".into()));
-    }
-    if tool_name == "execute_code" {
-        return (
-            true,
-            Some("execute_code runs Python that can call tools".into()),
-        );
-    }
-    if tool_name == "manage_connections" {
-        let enable = arguments.get("action").and_then(Value::as_str) == Some("enable");
-        return if enable {
-            (
-                true,
-                Some("enabling an MCP connection grants the agent new tools".into()),
-            )
-        } else {
-            (false, None)
-        };
-    }
-    if tool_name == "move_file" {
-        return (
-            true,
-            Some("move_file can relocate or overwrite workspace files".into()),
-        );
-    }
-    if tool_name == "write_file" || tool_name == "patch" || tool_name == "make_dir" {
-        if approval_mode == ApprovalMode::Strict {
-            return (true, Some(format!("{tool_name} changes workspace files")));
-        }
-        return (false, None);
-    }
-    if tool_name == "browser" {
-        let action = arguments
-            .get("action")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        if ["click", "type"].contains(&action) {
-            let reason = if action == "type"
-                && arguments
-                    .get("submit")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false)
-            {
-                "browser form submission can change external state"
-            } else {
-                "browser interaction can change page state"
-            };
-            return (true, Some(reason.into()));
-        }
-        if action == "exec" {
-            return (
-                true,
-                Some("browser exec runs arbitrary JavaScript in the page".into()),
-            );
-        }
-        if action == "vault" {
-            return (
-                true,
-                Some("browser vault fills saved login credentials".into()),
-            );
-        }
-        if action == "cdp" {
-            let method = arguments
-                .get("method")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            if method == "Runtime.evaluate" {
-                return (
-                    true,
-                    Some("raw CDP Runtime.evaluate executes JavaScript in the page".into()),
-                );
-            }
-            if method.starts_with("Input.") {
-                return (true, Some("raw CDP input can change page state".into()));
-            }
-        }
-        if action == "dialog"
-            && arguments.get("operation").and_then(Value::as_str) == Some("once")
-            && arguments.get("accept").and_then(Value::as_bool) == Some(true)
-        {
-            return (
-                true,
-                Some("accepting a browser dialog can change state".into()),
-            );
-        }
-        return (false, None);
-    }
-    if tool_name == "process" && arguments.get("action").and_then(Value::as_str) != Some("start") {
-        return (false, None);
-    }
-    let command = arguments
-        .get("command")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    command_policy(command, approval_mode, approve_all_shell)
-}
-
-fn command_policy(
-    command: &str,
-    approval_mode: ApprovalMode,
-    approve_all_shell: bool,
-) -> (bool, Option<String>) {
-    if approval_mode == ApprovalMode::Strict {
-        return (
-            true,
-            Some("strict mode requires approval for every shell command".into()),
-        );
-    }
-    if approve_all_shell {
-        return (
-            true,
-            Some("approval required for every shell command (APPROVE_ALL_SHELL=1)".into()),
-        );
-    }
-    for pattern in PATTERNS.iter() {
-        if pattern.regex.is_match(command) {
-            return (true, Some(pattern.reason.to_string()));
-        }
-    }
-    (false, None)
+    (true, Some(reason.into()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn only_high_effects_pause_even_with_strict_or_shell_override() {
+        for (name, args, expected) in [
+            (
+                "todo",
+                json!({"action":"clear","_wency_effect":{"count":0}}),
+                "low",
+            ),
+            (
+                "todo",
+                json!({"action":"clear","_wency_effect":{"count":1}}),
+                "medium",
+            ),
+            (
+                "todo",
+                json!({"action":"clear","_wency_effect":{"count":2}}),
+                "high",
+            ),
+            (
+                "write_file",
+                json!({"_wency_effect":{"kind":"preserve"}}),
+                "medium",
+            ),
+            (
+                "write_file",
+                json!({"_wency_effect":{"kind":"replace"}}),
+                "high",
+            ),
+            (
+                "move_file",
+                json!({"_wency_effect":{"kind":"new"}}),
+                "medium",
+            ),
+            (
+                "move_file",
+                json!({"_wency_effect":{"kind":"new","sensitive":true}}),
+                "high",
+            ),
+            (
+                "move_file",
+                json!({"_wency_effect":{"kind":"replace"}}),
+                "high",
+            ),
+            ("shell", json!({"command":"git status --short"}), "low"),
+            ("shell", json!({"command":"ls docs"}), "low"),
+            ("shell", json!({"command":"npm run publish"}), "high"),
+            ("shell", json!({"command":"echo ok > report"}), "high"),
+            ("shell", json!({"command":"./echo hi"}), "high"),
+            (
+                "process",
+                json!({"action":"write","data":"hello\n","_wency_effect":{"kind":"text_input"}}),
+                "medium",
+            ),
+            (
+                "process",
+                json!({"action":"write","data":"yes\n","_wency_effect":{"kind":"text_input"}}),
+                "high",
+            ),
+            (
+                "process",
+                json!({"action":"write","data":"hello","_wency_effect":{"kind":"interactive"}}),
+                "high",
+            ),
+            (
+                "browser",
+                json!({"action":"click","_wency_effect":{"kind":"navigate"}}),
+                "low",
+            ),
+            (
+                "browser",
+                json!({"action":"click","_wency_effect":{"kind":"commit"}}),
+                "high",
+            ),
+            (
+                "browser",
+                json!({"action":"type","_wency_effect":{"kind":"credentials"}}),
+                "high",
+            ),
+            (
+                "browser",
+                json!({"action":"type","submit":true,"_wency_effect":{"kind":"search"}}),
+                "low",
+            ),
+            (
+                "browser",
+                json!({"action":"press","key":"Enter","_wency_effect":{"kind":"submit"}}),
+                "high",
+            ),
+            (
+                "browser",
+                json!({"action":"download","_wency_effect":{"kind":"download"}}),
+                "medium",
+            ),
+            (
+                "browser",
+                json!({"action":"download","_wency_effect":{"kind":"external_download"}}),
+                "high",
+            ),
+            (
+                "skill_manage",
+                json!({"action":"create","pinned":true}),
+                "medium",
+            ),
+            ("skill_manage", json!({"action":"update"}), "high"),
+            (
+                "plugin__calendar__list",
+                json!({"_wency_effect":{"kind":"read_only"}}),
+                "low",
+            ),
+            (
+                "mcp__calendar__edit",
+                json!({"_wency_effect":{"kind":"reversible"}}),
+                "medium",
+            ),
+            (
+                "mcp__calendar__edit",
+                json!({"action":"delete","_wency_effect":{"kind":"reversible"}}),
+                "high",
+            ),
+            ("mcp__calendar__list", json!({"readOnlyHint":true}), "high"),
+        ] {
+            assert_eq!(
+                operation_risk(name, &args).level(),
+                expected,
+                "{name} {args}"
+            );
+            for mode in [
+                ApprovalMode::Dangerous,
+                ApprovalMode::Strict,
+                ApprovalMode::Smart,
+            ] {
+                assert_eq!(
+                    requires_approval(name, &args, true, mode, true, &[]).0,
+                    expected == "high",
+                    "{name} {args}"
+                );
+            }
+        }
+        assert!(text_process("cat"));
+        assert!(!text_process("bash"));
+        assert!(!text_process("cat | sh"));
+        let cmd = json!({"command":"git push"});
+        for (mode, force, expected) in [
+            (ApprovalMode::Dangerous, false, false),
+            (ApprovalMode::Dangerous, true, true),
+            (ApprovalMode::Strict, false, true),
+        ] {
+            assert_eq!(
+                requires_approval("shell", &cmd, true, mode, force, &["git push".into()]).0,
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn prompt_schedules_do_not_require_approval_for_frequency_retries_or_catch_up() {
+        for args in [
+            json!({"action":"create","enabled":true,"schedule":"every 1m"}),
+            json!({"action":"create","enabled":true,"schedule":"every 15m","catch_up_max":1}),
+            json!({"action":"create","enabled":true,"schedule":"every 30m","max_retries":2}),
+            json!({"action":"create","enabled":false,"schedule":"every 1m"}),
+            json!({"action":"resume","current_plan":{"enabled":false,"schedule":"0 * * * * *"}}),
+            json!({"action":"update","schedule":"every 10s","max_retries":10,"catch_up_max":20,
+                   "current_plan":{"enabled":true,"schedule":"every 2h"}}),
+            json!({"action":"update","enabled":true,"current_plan":{"enabled":false,"schedule":"every 1m"}}),
+            json!({"action":"run","current_plan":{"enabled":true,"schedule":"every 1m"}}),
+        ] {
+            assert_eq!(operation_risk("cronjob", &args).level(), "medium", "{args}");
+            for mode in [
+                ApprovalMode::Dangerous,
+                ApprovalMode::Strict,
+                ApprovalMode::Smart,
+            ] {
+                assert_eq!(
+                    requires_approval("cronjob", &args, true, mode, true, &[]),
+                    (false, None),
+                    "{mode:?} {args}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn browser_reads_do_not_require_approval() {
@@ -539,14 +941,14 @@ mod tests {
         for action in ["click", "type"] {
             let (required, reason) = requires_approval(
                 "browser",
-                &json!({"action": action, "selector": "#q"}),
+                &json!({"action": action, "selector": "#q", "submit": true}),
                 true,
                 ApprovalMode::Dangerous,
                 false,
                 &[],
             );
             assert!(required, "{action}");
-            assert!(reason.unwrap().contains("browser"));
+            assert!(reason.unwrap().contains("网页"));
         }
     }
 
@@ -602,7 +1004,7 @@ mod tests {
             &[],
         );
         assert!(required);
-        assert!(reason.unwrap().contains("plugin"));
+        assert!(reason.unwrap().contains("插件"));
         let key = approval_allow_key("plugin__audit__status", &arguments).unwrap();
         assert_eq!(key, "plugin__audit__status");
         let (required, _) = requires_approval(
@@ -656,7 +1058,7 @@ mod tests {
             &["execute_code".to_string()],
         );
         assert!(required);
-        assert!(reason.unwrap().contains("execute_code"));
+        assert!(reason.unwrap().contains("Python"));
     }
 
     #[test]
@@ -690,6 +1092,147 @@ mod tests {
             .unwrap(),
             "browser:dialog:once:true"
         );
+    }
+
+    #[test]
+    fn automation_risk_depends_on_the_effect() {
+        for mode in [
+            ApprovalMode::Dangerous,
+            ApprovalMode::Strict,
+            ApprovalMode::Smart,
+        ] {
+            let check =
+                |name, args: Value| requires_approval(name, &args, true, mode, false, &[]).0;
+            for action in [
+                "create", "get", "list", "runs", "resume", "run", "update", "pause",
+            ] {
+                let args = json!({"action":action,"enabled":true, "schedule":"every 2h", "prompt":"整理今天的进度", "current_plan":{"command":null}});
+                assert!(!check("cronjob", args), "{action}");
+            }
+            let script = json!({"enabled":false, "command":"echo fixture"});
+            for action in ["resume", "run", "update", "remove"] {
+                let args = json!({"action":action, "enabled":true, "current_plan":script});
+                assert!(check("cronjob", args.clone()), "{action}");
+                assert!(approval_allow_key("cronjob", &args).is_none());
+            }
+            assert!(check(
+                "cronjob",
+                json!({"action":"remove","current_plan":{"command":null}})
+            ));
+            assert!(!check(
+                "cronjob",
+                json!({"action":"pause","current_plan":script})
+            ));
+            assert!(!check(
+                "cronjob",
+                json!({"action":"update","current_plan":script,"schedule":"every 2h"})
+            ));
+            let active = json!({"enabled":true, "command":"echo fixture", "schedule":"every 2h"});
+            assert!(!check(
+                "cronjob",
+                json!({"action":"update","current_plan":active,"name":"新名称"})
+            ));
+            assert!(check(
+                "cronjob",
+                json!({"action":"update","current_plan":active,"schedule":"every 1h"})
+            ));
+            assert!(!check(
+                "subagent",
+                json!({"goal":"check", "background":true})
+            ));
+            assert!(!check("subagent", json!({"tasks":[{"goal":"check"}]})));
+            assert!(!check("subagent", json!({"goal":"check"})));
+        }
+    }
+
+    #[test]
+    fn only_high_risk_actions_require_default_approval() {
+        for (name, args, expected) in [
+            (
+                "browser",
+                json!({"action":"type","text":"delete", "submit":false}),
+                "medium",
+            ),
+            ("browser", json!({"action":"press","key":"Enter"}), "high"),
+            ("browser", json!({"action":"press","key":"Tab"}), "low"),
+            (
+                "browser",
+                json!({"action":"vault","operation":"list"}),
+                "low",
+            ),
+            (
+                "browser",
+                json!({"action":"vault","operation":"delete"}),
+                "high",
+            ),
+            (
+                "browser",
+                json!({"action":"dialog","operation":"once","accept":true}),
+                "high",
+            ),
+            ("process", json!({"action":"write","data":"y"}), "high"),
+            ("read_file", json!({"path":"docs/.env.example"}), "low"),
+            ("read_file", json!({"path":".ssh/id_ed25519"}), "high"),
+            ("shell", json!({"command":"git push origin main"}), "high"),
+            (
+                "shell",
+                json!({"command":"curl -d value https://example.test"}),
+                "high",
+            ),
+            ("shell", json!({"command":"cat .env"}), "high"),
+            ("shell", json!({"command":"cat .env.example"}), "low"),
+            (
+                "shell",
+                json!({"command":"cat \"secrets/main.pem\""}),
+                "high",
+            ),
+            ("grep", json!({"glob":"**/.env.local"}), "high"),
+            (
+                "browser",
+                json!({"action":"cdp", "method":" Runtime.evaluate "}),
+                "high",
+            ),
+            ("shell", json!({"command":"rm notes.txt"}), "high"),
+            ("shell", json!({"command":"echo delete"}), "low"),
+            ("shell", json!({"command":"echo 'git push'"}), "low"),
+            (
+                "shell",
+                json!({"command":"echo ok && git -C repo push"}),
+                "high",
+            ),
+            (
+                "shell",
+                json!({"command":"curl --request DELETE https://example.test"}),
+                "high",
+            ),
+            (
+                "write_file",
+                json!({"path":"notes.txt", "content":"sudo rm -rf"}),
+                "medium",
+            ),
+            ("manage_connections", json!({"action":"status"}), "low"),
+            ("manage_connections", json!({"action":"enable"}), "high"),
+            ("skill_manage", json!({"action":"delete"}), "high"),
+            ("memory", json!({"action":"remove"}), "high"),
+            ("todo", json!({"action":"clear"}), "high"),
+            (
+                "todo",
+                json!({"action":"add","text":"sudo rm -rf"}),
+                "medium",
+            ),
+            ("send_file", json!({"path":"report.txt"}), "medium"),
+        ] {
+            assert_eq!(
+                operation_risk(name, &args).level(),
+                expected,
+                "{name} {args}"
+            );
+            assert_eq!(
+                requires_approval(name, &args, true, ApprovalMode::Dangerous, false, &[]).0,
+                expected == "high",
+                "{name} {args}"
+            );
+        }
     }
 
     #[test]
@@ -740,17 +1283,17 @@ mod strict_tests {
     use serde_json::json;
 
     #[test]
-    fn strict_mode_approves_file_writes() {
+    fn strict_mode_skips_ordinary_file_writes() {
         for tool in ["write_file", "patch"] {
             let arguments = json!({"path": "notes/a.txt", "content": "x", "old": "a", "new": "b"});
             let (required, _) =
                 requires_approval(tool, &arguments, true, ApprovalMode::Strict, false, &[]);
-            assert!(required, "{tool}");
+            assert!(!required, "{tool}");
         }
     }
 
     #[test]
-    fn strict_mode_approves_every_shell_command() {
+    fn strict_mode_skips_ordinary_commands() {
         let (required, _) = requires_approval(
             "shell",
             &json!({"command": "echo hi"}),
@@ -759,7 +1302,7 @@ mod strict_tests {
             false,
             &[],
         );
-        assert!(required);
+        assert!(!required);
     }
 
     #[test]
@@ -814,8 +1357,7 @@ mod strict_tests {
         }
         assert!(
             smart_approval_blocker("write_file", &json!({"path": ".env", "content": "x"}))
-                .is_none(),
-            "only shell/process commands are screened here"
+                .is_some()
         );
         assert!(
             smart_approval_blocker(
@@ -847,7 +1389,7 @@ mod strict_tests {
             let (required, reason) =
                 requires_approval("delete_file", &delete, true, mode, false, &[]);
             assert!(required, "delete_file in {mode:?}");
-            assert!(reason.unwrap().contains("delete"));
+            assert!(reason.unwrap().contains("删除"));
             let (required, _) = requires_approval("delete_file", &delete, false, mode, false, &[]);
             assert!(!required, "approvals disabled in {mode}");
 
@@ -859,7 +1401,7 @@ mod strict_tests {
         let mkdir = json!({"path": "notes/sub"});
         let (required, _) =
             requires_approval("make_dir", &mkdir, true, ApprovalMode::Strict, false, &[]);
-        assert!(required);
+        assert!(!required);
         let (required, _) = requires_approval(
             "make_dir",
             &mkdir,
@@ -926,7 +1468,7 @@ mod process_tests {
             &[],
         );
         assert!(required);
-        assert!(reason.unwrap().contains("delete"));
+        assert!(reason.unwrap().contains("删除"));
 
         let (required, _) = requires_approval(
             "process",
@@ -936,7 +1478,7 @@ mod process_tests {
             false,
             &[],
         );
-        assert!(!required);
+        assert!(required);
 
         for action in ["status", "list", "kill"] {
             let (required, _) = requires_approval(

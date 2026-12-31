@@ -201,6 +201,7 @@ async fn old_database_export_backup_and_isolated_restore_keep_pending_inputs_sep
             "default",
             "old",
             Change::Add(Input {
+                timezone: None,
                 require_review: false,
                 model_choice: None,
                 client_msg_id: name.into(),

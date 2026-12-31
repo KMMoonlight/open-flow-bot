@@ -11,6 +11,7 @@ impl ToolRegistry {
         &self,
         arguments: &Value,
         context: &ToolCallContext,
+        guard: &crate::services::redact::Redactor,
     ) -> Result<Value, String> {
         let action = arguments
             .get("action")
@@ -55,7 +56,7 @@ impl ToolRegistry {
                 let enabled = arguments
                     .get("enabled")
                     .and_then(Value::as_bool)
-                    .unwrap_or(true);
+                    .unwrap_or(false);
                 let max_retries = arguments
                     .get("max_retries")
                     .and_then(Value::as_i64)
@@ -64,10 +65,23 @@ impl ToolRegistry {
                     .get("retry_backoff_seconds")
                     .and_then(Value::as_i64)
                     .unwrap_or(60);
+                let idle_only = arguments
+                    .get("idle_only")
+                    .and_then(Value::as_bool)
+                    .unwrap_or_default();
                 let catch_up_max = arguments
                     .get("catch_up_max")
                     .and_then(Value::as_i64)
                     .unwrap_or(0);
+                let source = crate::db::turns::get(&self.context.db, &context.turn_id)
+                    .await
+                    .map_err(|error| error.to_string())?
+                    .filter(|turn| {
+                        turn.origin == "interactive"
+                            && turn.user_id == context.user_id
+                            && turn.bot_id == context.bot_id
+                            && turn.conversation_id == context.conversation_id
+                    });
                 let row = jobs::create_job(
                     &self.context.db,
                     jobs::JobInput {
@@ -78,12 +92,13 @@ impl ToolRegistry {
                         prompt,
                         command: None,
                         timezone,
-                        conversation_id: None,
+                        conversation_id: source.as_ref().map(|turn| turn.conversation_id.as_str()),
                         skills: &skills,
                         enabled,
                         max_retries,
                         retry_backoff_seconds,
                         catch_up_max,
+                        idle_only,
                     },
                 )
                 .await
@@ -112,18 +127,18 @@ impl ToolRegistry {
                 Ok(json!({"jobs": items}))
             }
             "get" => {
-                let job = self.scoped_job(arguments, context).await?;
+                let job = self.scoped_job(arguments, context, guard).await?;
                 Ok(jobs::serialize_job(&job))
             }
             "runs" => {
-                let job = self.scoped_job(arguments, context).await?;
+                let job = self.scoped_job(arguments, context, guard).await?;
                 let runs = jobs::list_runs(&self.context.db, &job.id, 20)
                     .await
                     .map_err(|error| error.to_string())?;
                 Ok(json!({"job_id": job.id, "runs": runs}))
             }
             "update" => {
-                let job = self.scoped_job(arguments, context).await?;
+                let job = self.scoped_job(arguments, context, guard).await?;
                 let skills = if arguments.get("skills").is_some() {
                     Some(self.cron_skills(arguments, context)?)
                 } else {
@@ -155,8 +170,9 @@ impl ToolRegistry {
                         .get("retry_backoff_seconds")
                         .and_then(Value::as_i64),
                     catch_up_max: arguments.get("catch_up_max").and_then(Value::as_i64),
+                    idle_only: arguments.get("idle_only").and_then(Value::as_bool),
                 };
-                let job = jobs::update_job(&self.context.db, &job.id, changes)
+                let job = jobs::update_checked_job(&self.context.db, job, changes)
                     .await
                     .map_err(|error| error.to_string())?
                     .ok_or("job not found")?;
@@ -172,11 +188,11 @@ impl ToolRegistry {
                 Ok(jobs::serialize_job(&job))
             }
             "pause" | "resume" => {
-                let job = self.scoped_job(arguments, context).await?;
+                let job = self.scoped_job(arguments, context, guard).await?;
                 let enabled = action == "resume";
-                let job = jobs::update_job(
+                let job = jobs::update_checked_job(
                     &self.context.db,
-                    &job.id,
+                    job,
                     JobChanges {
                         name: None,
                         schedule: None,
@@ -189,6 +205,7 @@ impl ToolRegistry {
                         max_retries: None,
                         retry_backoff_seconds: None,
                         catch_up_max: None,
+                        idle_only: None,
                     },
                 )
                 .await
@@ -199,7 +216,7 @@ impl ToolRegistry {
                 Ok(jobs::serialize_job(&job))
             }
             "run" => {
-                let job = self.scoped_job(arguments, context).await?;
+                let job = self.scoped_job(arguments, context, guard).await?;
                 let scheduler = self
                     .scheduler
                     .get()
@@ -215,7 +232,7 @@ impl ToolRegistry {
                 )
                 .await;
                 let run = scheduler
-                    .run_job_now(&job.id, "manual")
+                    .run_checked_job(&job, "manual")
                     .await
                     .map_err(|error| error.to_string())?;
                 let status = run
@@ -226,10 +243,13 @@ impl ToolRegistry {
                 Ok(json!({"status": status, "run": run}))
             }
             "remove" => {
-                let job = self.scoped_job(arguments, context).await?;
-                jobs::delete_job(&self.context.db, &job.id)
+                let job = self.scoped_job(arguments, context, guard).await?;
+                if !jobs::delete_checked_job(&self.context.db, &job)
                     .await
-                    .map_err(|error| error.to_string())?;
+                    .map_err(|error| error.to_string())?
+                {
+                    return Err("计划已变更，请重新核对。".into());
+                }
                 self.audit_job(context, "job.deleted", &job.id, json!({}))
                     .await;
                 Ok(json!({"deleted": true}))
@@ -270,6 +290,7 @@ impl ToolRegistry {
         &self,
         arguments: &Value,
         context: &ToolCallContext,
+        guard: &crate::services::redact::Redactor,
     ) -> Result<jobs::JobRow, String> {
         let job_id = arguments
             .get("job_id")
@@ -277,11 +298,19 @@ impl ToolRegistry {
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .ok_or("job_id is required")?;
-        jobs::get_job(&self.context.db, job_id)
+        let job = jobs::get_job(&self.context.db, job_id)
             .await
             .map_err(|error| error.to_string())?
             .filter(|row| row.user_id == context.user_id && row.bot_id == context.bot_id)
-            .ok_or_else(|| "job not found".to_string())
+            .ok_or_else(|| "job not found".to_string())?;
+        if let Some(expected) = arguments.get("current_plan") {
+            let mut current = jobs::serialize_job(&job);
+            guard.clean(&mut current);
+            if current != *expected {
+                return Err("计划已变更，请重新核对。".into());
+            }
+        }
+        Ok(job)
     }
 
     async fn audit_job(

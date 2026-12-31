@@ -117,21 +117,21 @@ fn validate(input: &NewBoard) -> ApiResult<()> {
             }
             "verify" if t.depends.len() == 1 && t.path.is_none() && t.files.is_empty() => {
                 let source = all[&t.depends[0]];
+                let csv = source
+                    .path
+                    .as_deref()
+                    .is_some_and(|p| p.to_ascii_lowercase().ends_with(".csv"));
                 if source.kind != "write"
                     || source.owner == t.owner
-                    || source.files.is_empty()
-                    || !source
-                        .path
-                        .as_deref()
-                        .is_some_and(|p| p.to_ascii_lowercase().ends_with(".csv"))
-                    || t.rows.is_some_and(|n| !(1..=5000).contains(&n))
+                    || (csv && source.files.is_empty())
+                    || t.rows.is_some_and(|n| !csv || !(1..=5000).contains(&n))
                 {
                     return Err(bad(
-                        "请选择带原件的 CSV 交付和独立审查成员。业务行数可选 1 至 5000 行",
+                        "请选择另一位成员交付的文件。核对 CSV 时需要原件，目标行数可选 1 至 5000 行",
                     ));
                 }
             }
-            _ => return Err(bad("请选择只读分析、文件交付或独立 CSV 审查")),
+            _ => return Err(bad("请选择只读分析、文件交付或独立核验")),
         }
     }
     for t in &input.tasks {

@@ -40,8 +40,13 @@ const port = async () => {
 const actual = await port();
 let writes = 0,
   uncertain = false,
+  expired = false,
   refuse = false;
 const proxy = createServer((req, res) => {
+  if (expired && req.method === "PROPFIND") {
+    res.writeHead(403).end();
+    return;
+  }
   if (req.method === "PUT") {
     writes++;
     if (refuse) {
@@ -116,7 +121,6 @@ DocumentRoot "${storage}"
       const c = await conversation("文档登记");
       const pc = await page(c);
       await button(pc, "添加与工具").click();
-      await button(pc, "文件").click();
       await button(pc, "云端文档").click();
       const connect = pc.getByRole("region", { name: "读取云端文档" });
       await field(connect, "文档目录").fill("还在编辑");
@@ -156,7 +160,7 @@ DocumentRoot "${storage}"
       await button(pc, "更多成果操作").last().click();
       await button(pc, "发送文档").click();
       await field(pc, "文档正文").fill("准备交付的合同摘要");
-      await pc.getByText(/选择附件 · 0 份/).click();
+      await pc.getByText("选择附件",{exact:true}).click();
       await pc.getByRole("checkbox", { name: /invoice.txt/ }).check();
       await button(pc, "保存草稿").click();
       await button(pc, "确认写入文档").waitFor();
@@ -262,20 +266,29 @@ DocumentRoot "${storage}"
       assert.ok(!(await request("/me")).capabilities.includes("report_delivery"));
       await field(restricted, "消息内容").fill("请给我一段摘要");
       await button(restricted, "发送").click();
-      await button(restricted, "更多成果操作").last().click();
+      await button(restricted, "复制回复").last().waitFor();
+      const actions = button(restricted, "更多成果操作").last();
+      if (await actions.count()) await actions.click();
       assert.equal(await button(restricted, "发送文档").count(), 0);
-      await button(restricted, "整理文档草稿").click();
-      await field(restricted, "文档正文").fill("下午继续整理的文档");
-      await button(restricted, "保存草稿").click();
-      await restricted.getByText(/管理员开启文档投递后/).waitFor();
+      assert.equal(await button(restricted, "整理文档草稿").count(), 0);
       assert.equal(await button(restricted, "确认写入文档").count(), 0);
-      assert.equal(await restricted.getByText(/确认后将在此目录/).count(), 0);
-      const local = (await reports()).drafts.find((v) => v.body === "下午继续整理的文档");
-      assert.equal(local.state, "draft");
-      await submit(local, "confirm", {}, 403);
-      assert.equal(await decision(local.id), undefined);
+      await request("/documents/drafts", {
+        turn: d.chat.turn, body: "没有投递权限", target: dest.id, target_revision: again.revision,
+      }, { status: 403 });
+      await submit(fresh, "edit", { body: "禁止修改" }, 403);
+      await submit(fresh, "confirm", {}, 403);
+      assert.equal(await decision(fresh.id), undefined);
       assert.equal(writes, before);
-      console.log("PASS UX11.5 draft-only account, preserved local copy, no send button, approval or remote write");
+      const alert = async () => (await request("/notifications")).entries.find(n => n.type === "alert.connection" && n.data.target === dest.id);
+      expired = true;
+      await request(path, { action: "test", id: dest.id, revision: again.revision }, { status: 403 });
+      assert.equal((await alert()).data.active, true);
+      expired = false;
+      const stale = (await reports()).links.find(l => l.id === dest.id);
+      await request(path, { ...link, id: dest.id, revision: stale.revision });
+      assert.equal(await alert(), undefined);
+      console.log("PASS connection alert resolved after WebDAV authorization recovered");
+      console.log("PASS UX11.5 import-only account, new drafts and edits blocked, no send button, approval or remote write");
     },
     true,
     engine

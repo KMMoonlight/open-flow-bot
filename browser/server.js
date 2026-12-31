@@ -6,6 +6,7 @@ const dns = require('dns').promises;
 const net = require('net');
 const fs = require('fs').promises;
 const { chromium } = require('playwright');
+const { inspectEffect } = require('./effects');
 
 const PORT = Number(process.env.PORT || 8091);
 const TOKEN = process.env.BROWSER_TOKEN || '';
@@ -728,7 +729,7 @@ function activePage(session) {
   return session.pages[session.active];
 }
 
-async function runAction(session, action, body) {
+async function runAction(session, action, body, target) {
   const page = activePage(session);
   session.lastUsed = Date.now();
 
@@ -757,7 +758,7 @@ async function runAction(session, action, body) {
     case 'click': {
       const selector = requireString(body.selector, 'selector');
       try {
-        await page.locator(selector).first().click({ timeout: ACTION_TIMEOUT_MS });
+        await (target ?? page.locator(selector).first()).click({ timeout: ACTION_TIMEOUT_MS });
       } catch (error) {
         throw badRequest(`click failed: ${error.message || error}`);
       }
@@ -768,10 +769,21 @@ async function runAction(session, action, body) {
       const selector = requireString(body.selector, 'selector');
       const text = typeof body.text === 'string' ? body.text : '';
       if (text.length > 20_000) throw badRequest('text is too long');
-      const locator = page.locator(selector).first();
+      const locator = target ?? page.locator(selector).first();
       try {
         await locator.fill(text, { timeout: ACTION_TIMEOUT_MS });
         if (body.submit === true) {
+          if (target) {
+            const current = await inspectEffect(page, action, body, ACTION_TIMEOUT_MS);
+            try {
+              if (current.effect.version !== body.checked_target.version ||
+                  !await target.evaluate((node, other) => node === other, current.handle)) {
+                throw badRequest('输入后网页控件已变化，请重新核对。');
+              }
+            } finally {
+              await current.handle.dispose();
+            }
+          }
           await locator.press('Enter', { timeout: ACTION_TIMEOUT_MS });
           await settle(page);
         }
@@ -800,7 +812,7 @@ async function runAction(session, action, body) {
       const key = requireString(body.key, 'key');
       if (key.length > 64) throw badRequest('key is too long');
       try {
-        await page.keyboard.press(key, { timeout: ACTION_TIMEOUT_MS });
+        await (target ?? page.keyboard).press(key, { timeout: ACTION_TIMEOUT_MS });
       } catch (error) {
         throw badRequest(`press failed: ${error.message || error}`);
       }
@@ -911,7 +923,7 @@ async function runAction(session, action, body) {
       try {
         [download] = await Promise.all([
           page.waitForEvent('download', { timeout: ACTION_TIMEOUT_MS }),
-          page.locator(selector).first().click({ timeout: ACTION_TIMEOUT_MS }),
+          (target ?? page.locator(selector).first()).click({ timeout: ACTION_TIMEOUT_MS }),
         ]);
       } catch (error) {
         throw badRequest(`download failed: ${error.message || error}`);
@@ -1192,6 +1204,7 @@ async function handleAction(body) {
       'exec',
       'dialog',
       'vault_fill',
+      'inspect_effect',
     ].includes(action)
   ) {
     throw badRequest('unknown action');
@@ -1230,8 +1243,23 @@ async function handleAction(body) {
     }
     if (session.private && ['exec','cdp','console','dialog'].includes(action)) throw badRequest('use browser navigation after handoff');
     if (session.returnSite && session.returnSite!==handoff.site(activePage(session))) throw badRequest('browser site changed');
-    session.returnSite=null;
-    const result=await runAction(session, action, body);
+    const preview = action === 'inspect_effect';
+    let target;
+    let result;
+    try {
+      if (preview || body.checked_target) {
+        const inspected = await inspectEffect(activePage(session), preview ? body.operation : action, body, ACTION_TIMEOUT_MS);
+        target = inspected.handle;
+        if (preview) return inspected.effect;
+        if (inspected.effect.version !== body.checked_target.version || inspected.effect.kind !== body.checked_target.kind) {
+          throw badRequest('网页控件已变化，请重新核对。');
+        }
+      }
+      session.returnSite=null;
+      result = await runAction(session, action, body, target);
+    } finally {
+      await target?.dispose();
+    }
     if (session.place && (session.place.until<=Date.now() || (session.pages.length && handoff.site(activePage(session))!==session.place.site))) throw badRequest('check the selected site and login');
     return result;
   });

@@ -1,0 +1,29 @@
+import { StrictMode, type ReactNode } from "react";
+import { createRoot } from "react-dom/client";
+import { BrandMark } from "@/components/BrandMark";
+import "@/index.css";
+
+function isMobileBrowser() {
+  const { userAgentData } = navigator as Navigator & {
+    userAgentData?: { mobile: boolean; platform: string };
+  };
+  return userAgentData?.mobile ||
+    /^(Android|iOS)$/i.test(userAgentData?.platform ?? "") ||
+    /Android|iPhone|iPad|iPod|Mobile|Tablet|Windows Phone|HarmonyOS|Silk\//i.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+}
+
+export function renderDesktop(app: ReactNode, onStart?: () => void) {
+  const root = createRoot(document.getElementById("root")!);
+  if (isMobileBrowser()) {
+    root.render(
+      <main className="flex min-h-dvh flex-col items-center justify-center gap-4 bg-canvas p-6 text-center">
+        <BrandMark size={40} />
+        <h1 className="text-page font-semibold text-ink">请在电脑上打开 Wency</h1>
+      </main>,
+    );
+    return;
+  }
+  root.render(<StrictMode>{app}</StrictMode>);
+  onStart?.();
+}

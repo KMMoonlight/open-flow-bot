@@ -58,27 +58,6 @@ pub async fn fail(db: &SqlitePool, id: &str, error: &str) -> Result<(), sqlx::Er
     Ok(())
 }
 
-pub async fn mark_cancelled(db: &SqlitePool, id: &str) -> Result<(), sqlx::Error> {
-    sqlx::query("UPDATE job_runs SET status = 'cancelled', finished_at = ? WHERE id = ?")
-        .bind(now_iso())
-        .bind(id)
-        .execute(db)
-        .await?;
-    Ok(())
-}
-
-pub async fn running_for_job(
-    db: &SqlitePool,
-    job_id: &str,
-) -> Result<Option<(String, String, String)>, sqlx::Error> {
-    sqlx::query_as(
-        "SELECT jr.id, jr.turn_id, t.conversation_id FROM job_runs jr JOIN turns t ON t.id = jr.turn_id WHERE jr.job_id = ? AND jr.status = 'running' AND jr.turn_id IS NOT NULL ORDER BY jr.started_at DESC LIMIT 1",
-    )
-    .bind(job_id)
-    .fetch_optional(db)
-    .await
-}
-
 pub async fn get_view(db: &SqlitePool, id: &str) -> Result<Option<Value>, sqlx::Error> {
     #[derive(sqlx::FromRow)]
     struct RunRow {
@@ -113,4 +92,14 @@ pub async fn get_view(db: &SqlitePool, id: &str) -> Result<Option<Value>, sqlx::
             "error": row.error,
         })
     }))
+}
+
+pub(crate) async fn last_two_failed(db: &SqlitePool, job_id: &str) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar::<_, bool>(
+        "SELECT COUNT(*)=2 AND SUM(status='failed')=2 FROM
+                (SELECT status FROM job_runs WHERE job_id=? ORDER BY rowid DESC LIMIT 2)",
+    )
+    .bind(job_id)
+    .fetch_one(db)
+    .await
 }

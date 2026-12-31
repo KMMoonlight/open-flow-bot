@@ -122,15 +122,15 @@ pub async fn delete_cascade(
     .execute(&mut *conn)
     .await?;
     crate::db::events::delete_for_conversation(&mut *conn, conversation_id).await?;
+    sqlx::query("DELETE FROM jobs WHERE idle_only = 1 AND conversation_id = ?")
+        .bind(conversation_id)
+        .execute(&mut *conn)
+        .await?;
     sqlx::query("UPDATE jobs SET conversation_id = NULL WHERE conversation_id = ?")
         .bind(conversation_id)
         .execute(&mut *conn)
         .await?;
     sqlx::query("UPDATE webhooks SET conversation_id = NULL WHERE conversation_id = ?")
-        .bind(conversation_id)
-        .execute(&mut *conn)
-        .await?;
-    sqlx::query("DELETE FROM conversation_heartbeats WHERE conversation_id = ?")
         .bind(conversation_id)
         .execute(&mut *conn)
         .await?;
@@ -372,19 +372,7 @@ mod tests {
         create(&pool, "c-1", "u-1", "b-1", "hello", "2024-01-01T00:00:00Z")
             .await
             .unwrap();
-        sqlx::query(
-            "INSERT INTO conversation_heartbeats(conversation_id, user_id, bot_id, prompt, interval_seconds, next_run_at, created_at, updated_at) \
-             VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
-        )
-        .bind("c-1")
-        .bind("u-1")
-        .bind("b-1")
-        .bind("keep going")
-        .bind(600)
-        .bind(now_iso())
-        .bind(now_iso())
-        .bind(now_iso())
-            .execute(&pool)
+        crate::db::heartbeats::upsert(&pool, "c-1", "u-1", "b-1", "keep going", 600, true)
             .await
             .unwrap();
 

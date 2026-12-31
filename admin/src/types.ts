@@ -6,6 +6,7 @@ import type { DeviceResponse } from "./api-types/DeviceResponse";
 import type { MeResponse } from "./api-types/MeResponse";
 import type { UserSettingsView } from "./api-types/UserSettingsView";
 import type { SetupStatus as SetupStatusGenerated } from "./api-types/SetupStatus";
+import type { ModelOption } from "./api-types/ModelOption";
 import type { ProfileList } from "./api-types/ProfileList";
 import type { ProfileResponse } from "./api-types/ProfileResponse";
 import type { SecretResponse } from "./api-types/SecretResponse";
@@ -65,11 +66,12 @@ export interface Heartbeat {
   database: boolean;
 }
 
-export interface ModelInfo {
+export interface ModelInfo extends Partial<Omit<ModelOption, "provider" | "model">> {
   id: string;
   object: "model";
   created: number;
   owned_by: string;
+  discovered?: boolean;
 }
 
 export interface ModelsResponse {

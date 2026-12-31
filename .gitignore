@@ -1,4 +1,6 @@
 .env
+/docker-compose.override.yml
+/output/
 /data/
 /data-rs/
 backend-rs/target/

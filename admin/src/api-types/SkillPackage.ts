@@ -1,0 +1,1 @@
+export type SkillPackage = { name: string, description: string, source: string, path: string, version: string, digest: string, tools: Array<string>, compatibility: string, files: Array<string>, scripts: Array<string>, dependencies: Array<string>, bytes: number, };

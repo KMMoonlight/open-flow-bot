@@ -14,6 +14,7 @@ impl ToolRegistry {
         &self,
         arguments: &Value,
         context: &ToolCallContext,
+        guard: &crate::services::redact::Redactor,
     ) -> Result<Value, String> {
         let command = arguments
             .get("command")
@@ -36,7 +37,11 @@ impl ToolRegistry {
             .context
             .executor
             .exec(&context.executor_scope(), command, cwd, timeout)
-            .await;
+            .await
+            .map(|mut output| {
+                guard.clean_output(&mut output);
+                output
+            });
         if let Some(check) = proof {
             crate::services::review::evidence::after_command(
                 &self.context,
@@ -57,6 +62,7 @@ impl ToolRegistry {
         &self,
         arguments: &Value,
         context: &ToolCallContext,
+        guard: &crate::services::redact::Redactor,
     ) -> Result<Value, String> {
         let action = arguments
             .get("action")
@@ -90,6 +96,7 @@ impl ToolRegistry {
                     .executor
                     .process_status(&context.executor_scope(), id)
                     .await?;
+                guard.clean_output(&mut value);
                 truncate_process_output(&mut value);
                 Ok(value)
             }
@@ -110,6 +117,7 @@ impl ToolRegistry {
                     .executor
                     .process_wait(&context.executor_scope(), id, timeout)
                     .await?;
+                guard.clean_output(&mut value);
                 truncate_process_output(&mut value);
                 Ok(value)
             }
@@ -158,6 +166,7 @@ impl ToolRegistry {
         &self,
         arguments: &Value,
         context: &ToolCallContext,
+        guard: &crate::services::redact::Redactor,
     ) -> Result<Value, String> {
         let code = arguments
             .get("code")
@@ -249,7 +258,8 @@ impl ToolRegistry {
             .await;
         let _ = shutdown_tx.send(());
         let _ = server.await;
-        let value = result?;
+        let mut value = result?;
+        guard.clean_output(&mut value);
         let text = |key: &str, limit: usize| {
             value
                 .get(key)
@@ -282,8 +292,18 @@ impl ToolRegistry {
         arguments: &Value,
         context: &ToolCallContext,
     ) -> String {
+        let guard = match crate::services::redact::Redactor::load(
+            &self.context.db,
+            &self.context.config,
+            &context.user_id,
+        )
+        .await
+        {
+            Ok(guard) => guard,
+            Err(error) => return json!({"error":error}).to_string(),
+        };
         let result = match name {
-            "shell" => self.shell(arguments, context).await,
+            "shell" => self.shell(arguments, context, &guard).await,
             "read_file" => self.read_file(arguments, context).await,
             "write_file" => self.write_file(arguments, context).await,
             "patch" => self.patch(arguments, context).await,
@@ -297,8 +317,8 @@ impl ToolRegistry {
             other => Err(format!("tool '{other}' is not available to execute_code")),
         };
         match result {
-            Ok(value) => value.to_string(),
-            Err(error) => json!({"error": error}).to_string(),
+            Ok(value) => guard.output(&value.to_string()),
+            Err(error) => json!({"error": guard.plain(&error)}).to_string(),
         }
     }
 }
@@ -424,6 +444,10 @@ async fn execute_code_bridge(
             axum::Json(json!({"error": "hook produced invalid arguments"})),
         );
     }
+    bridge
+        .registry
+        .prepare_effect(name, &mut arguments, &bridge.context)
+        .await;
     let count = bridge
         .calls
         .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -460,26 +484,22 @@ async fn execute_code_bridge(
                 })),
             );
         }
-        let (needs_approval, reason) = crate::agent::policy::requires_approval(
-            name,
-            &arguments,
-            true,
-            crate::services::settings::ApprovalMode::Dangerous,
-            false,
-            &[],
+    }
+    if let crate::agent::policy::OperationRisk::High(reason) =
+        crate::agent::policy::operation_risk(name, &arguments)
+    {
+        return (
+            StatusCode::OK,
+            axum::Json(json!({
+                "result": {
+                    "error": if name == "shell" { "blocked by execute_code command policy" } else { "blocked by execute_code tool policy" },
+                    "reason": reason,
+                    "message": "This operation requires approval. Call it as a top-level tool instead."
+                }
+            })),
         );
-        if needs_approval {
-            return (
-                StatusCode::OK,
-                axum::Json(json!({
-                    "result": {
-                        "error": "blocked by execute_code command policy",
-                        "reason": reason,
-                        "message": "This command would require approval; call it as a top-level tool instead."
-                    }
-                })),
-            );
-        }
+    }
+    if name == "shell" {
         if let Some(message) = hooks::pre_command(
             &bridge.registry.context.db,
             bridge.registry.context.config.clone(),

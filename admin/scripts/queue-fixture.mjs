@@ -74,7 +74,7 @@ export async function fixture(run, enabled = true, progress = null) {
         const reply=await fetch(realExecutor+req.url,{method:'POST',headers:{'content-type':'application/json','x-executor-token':secret},body:JSON.stringify(body)});
         res.writeHead(reply.status,{'content-type':'application/json'});return res.end(await reply.text());
       }
-      assert.match(req.url, /^\/(?:exec|read|list|write|patch|export|snapshots(?:[/?][a-zA-Z0-9/_?=&%-]*)?)$/);
+      assert.match(req.url, /^\/(?:exec|read|list|write|file-state|move|process\/(?:start|status|write|kill)|patch|export|snapshots(?:[/?][a-zA-Z0-9/_?=&%-]*)?)$/);
       const body = req.method === 'GET' ? undefined : await json(req);
       const scope=new URL(req.url,'http://localhost').searchParams.get('scope');
       if(progress.workbench&&body?.scope?.startsWith(alice.user_id+'/.worktrees/')){
@@ -88,7 +88,7 @@ export async function fixture(run, enabled = true, progress = null) {
         assert.equal(body?.scope ?? scope, alice?.user_id);
       }
       if (scope && !(req.url.startsWith('/snapshots') && scope===progress.snapshotUser)) assert.equal(scope,alice?.user_id);
-      if (req.url === '/exec') assert.ok(progress.commands.has(body.command), 'only fixed fixture commands');
+      if (req.url === '/exec' || req.url === '/process/start') assert.ok(progress.commands.has(body.command), 'only fixed fixture commands');
       await progress.beforeTool?.(req.url, body);
       const reply = await fetch(realExecutor + req.url, {
         method: req.method, headers: { 'content-type': 'application/json', 'x-executor-token': secret },
@@ -118,6 +118,7 @@ export async function fixture(run, enabled = true, progress = null) {
   const stream = async (req, res) => {
     if (req.url === '/health') return res.end('{}');
     if (await progress?.http?.(req, res)) return;
+    if (req.method === 'GET' && req.url === '/v1/models') return res.writeHead(404).end();
     if (req.url === '/v1/embeddings' && progress?.onEmbed) {
       progress.onEmbed(await json(req));
       res.writeHead(200, { 'content-type': 'application/json' });
@@ -150,7 +151,7 @@ export async function fixture(run, enabled = true, progress = null) {
     res.end('data: ' + JSON.stringify({ choices }) + '\n\ndata: [DONE]\n\n');
   };
   const server = createServer((req, res) => stream(req, res).catch(error => {
-    errors.push(error.message);
+    errors.push(req.method+' '+req.url+' '+(error.stack || error.message));
     res.writeHead(500).end();
   }));
   try {
@@ -198,7 +199,7 @@ export async function fixture(run, enabled = true, progress = null) {
     const launch = async (on, { dispatch = true, userIds = [], instructions = !!progress, executions = !!progress,
       pause = !!progress?.realExecutor, side = !!progress?.realExecutor, review = !!progress?.review,
       redo = !!progress?.redo, restore = !!progress?.restore, teams = !!progress?.teams, features = progress?.features ?? [] } = {}) => {
-      backend = await start(join(admin, '../backend-rs/target/debug/api'), [], root, {
+      backend = await start(process.env.WENCY_TEST_API || join(admin, '../backend-rs/target/debug/api'), [], root, {
         ADDR: address + ':' + apiPort, DATA_DIR: join(root, 'data'),
         EXECUTOR_URL: mock, EXECUTOR_TOKEN: secret, MODEL_PROVIDER: 'openai',
         OPENAI_BASE_URL: mock + '/v1', OPENAI_API_KEY: randomUUID(), OPENAI_MODEL: model,
@@ -275,7 +276,8 @@ export async function fixture(run, enabled = true, progress = null) {
     async function page(path, mobile = false, waitForChat = true, account = alice, viewport) {
       if (!browser) {
         await start(process.execPath, [join(admin, 'node_modules/vite/bin/vite.js'),
-          ...(process.env.WEB_TEST_PREVIEW ? ['preview'] : []), '--host', address, '--port', String(webPort), '--strictPort'],
+          ...(process.env.WEB_TEST_PREVIEW ? ['preview'] : []),
+          ...(process.env.WEB_TEST_PREVIEW && process.env.WENCY_TEST_DIST ? ['--outDir',process.env.WENCY_TEST_DIST] : []), '--host', address, '--port', String(webPort), '--strictPort'],
         admin, { VITE_API_PROXY: api }, base);
         browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined });
       }
@@ -283,7 +285,7 @@ export async function fixture(run, enabled = true, progress = null) {
         hasTouch: mobile, isMobile: mobile });
       tab.setDefaultTimeout(7000);
       await applyPreviewPolicy(tab.context());
-      tab.on('pageerror', e => errors.push(e.message));
+      tab.on('pageerror', e => errors.push(tab.url()+' '+(e.stack || e.message)));
       if(account.token!=null)await tab.addInitScript(({origin,token}) => {
         if (window === window.top && location.origin === origin) localStorage.setItem('wency.console.token',token);
       }, {origin:base,token:account.token});

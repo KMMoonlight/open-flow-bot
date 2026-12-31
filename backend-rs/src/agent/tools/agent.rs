@@ -132,9 +132,24 @@ impl ToolRegistry {
                 Ok(json!({"removed": id}))
             }
             "clear" => {
-                let removed = crate::db::todos::clear(&self.context.db, conversation_id)
+                let mut tx = self
+                    .context
+                    .db
+                    .begin_with("BEGIN IMMEDIATE")
+                    .await
+                    .map_err(|e| e.to_string())?;
+                if let Some(expected) = arguments.get("_wency_effect") {
+                    let rows = crate::db::todos::list_for_conversation(&mut *tx, conversation_id)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    if super::effects::todo_effect(&rows) != *expected {
+                        return Err("待办已变更，请重新核对。".into());
+                    }
+                }
+                let removed = crate::db::todos::clear(&mut *tx, conversation_id)
                     .await
                     .map_err(|error| error.to_string())?;
+                tx.commit().await.map_err(|e| e.to_string())?;
                 Ok(json!({"removed": removed}))
             }
             other => Err(format!("unknown todo action: {other}")),

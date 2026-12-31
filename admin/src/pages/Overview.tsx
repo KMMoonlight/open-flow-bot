@@ -1,23 +1,19 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import type { StartView } from "@/api-types/StartView";
 import { Link } from "react-router-dom";
 import {
   Activity,
   AlertCircle,
-  ArrowUpRight,
   Bell,
-  CheckCircle2,
   Cpu,
   Database,
   Server,
-  X,
 } from "lucide-react";
 import { useAuth } from "@/auth";
+import { modelTitle } from "@/reasoning";
 import { auditSummary } from "@/auditSummary";
 import { api, formatDate, formatDuration, formatNumber, formatUsd } from "@/api";
 import { useAsync, useDocumentTitle } from "@/hooks";
-import { EmptyIllustration } from "@/components/EmptyIllustration";
-import { TrendChart, type TrendPoint } from "@/components/TrendChart";
 import {
   Badge,
   Card,
@@ -36,38 +32,6 @@ import type {
   UsersResponse,
 } from "@/types";
 
-const ONBOARDING_KEY = "wency.admin.onboardingDismissed";
-
-function readOnboardingDismissed(): boolean {
-  try {
-    return localStorage.getItem(ONBOARDING_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
-
-function buildDailySeries(entries: AuditResponse["entries"]): TrendPoint[] {
-  const days: { key: string; label: string; value: number }[] = [];
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  for (let offset = 6; offset >= 0; offset--) {
-    const d = new Date(today);
-    d.setDate(today.getDate() - offset);
-    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-    const label = `${d.getMonth() + 1}/${d.getDate()}`;
-    days.push({ key, label, value: 0 });
-  }
-  const index = new Map(days.map((d) => [d.key, d]));
-  for (const entry of entries) {
-    const date = new Date(entry.created_at);
-    if (Number.isNaN(date.getTime())) continue;
-    const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-    const bucket = index.get(key);
-    if (bucket) bucket.value += 1;
-  }
-  return days.map(({ label, value }) => ({ label, value }));
-}
-
 function formatTarget(target: string | null | undefined, userNames: Map<string, string>) {
   if (!target) return null;
   const matched = userNames.get(target);
@@ -82,7 +46,6 @@ export function OverviewPage() {
   const auth = useAuth();
   const token = auth.token!;
   const me = auth.me;
-  const [onboardingDismissed, setOnboardingDismissed] = useState(readOnboardingDismissed);
 
   const start = useAsync(
     (signal) => api.get<StartView>("/v1/workspace/start", token, undefined, signal),
@@ -113,7 +76,7 @@ export function OverviewPage() {
     [token],
   );
   const audit = useAsync(
-    () => api.get<AuditResponse>("/v1/audit", token, { limit: 100 }),
+    () => api.get<AuditResponse>("/v1/audit", token, { limit: 8 }),
     [token],
   );
   const users = useAsync(
@@ -158,42 +121,16 @@ export function OverviewPage() {
     return map;
   }, [users.data]);
 
-  const trendData = useMemo(
-    () => buildDailySeries(audit.data?.entries ?? []),
-    [audit.data],
-  );
-
-  const recentEntries = useMemo(
-    () => (audit.data?.entries ?? []).slice(0, 8),
-    [audit.data],
-  );
-
-  const alerts: { label: string; to?: string; action?: string }[] = [];
-  if (!models.loading && !models.error && availableModels.length === 0) {
-    alerts.push({ label: "尚未连接可用模型服务", to: "/config", action: "去配置" });
-  }
+  const recentEntries = audit.data?.entries ?? [];
+  const alerts: string[] = [];
   if (health.data && health.data.executor === false) {
-    alerts.push({ label: "执行器当前离线" });
+    alerts.push("执行器当前离线");
   }
   if (health.data && health.data.browser === false) {
-    alerts.push({ label: "浏览器服务当前异常" });
+    alerts.push("浏览器服务当前异常");
   }
 
-  const showOnboarding =
-    !onboardingDismissed &&
-    !models.loading &&
-    !models.error &&
-    availableModels.length === 0;
-
-  const dismissOnboarding = () => {
-    setOnboardingDismissed(true);
-    try {
-      localStorage.setItem(ONBOARDING_KEY, "1");
-    } catch {
-      void 0;
-    }
-  };
-
+  const needsProvider = !models.loading && !models.error && !availableModels.length && (!start.data?.ready || start.data.provider === "mock");
   const primaryMetrics = [
     { label: "对话轮次", value: formatNumber(data?.turns), highlight: false },
     { label: "累计 Token", value: formatNumber(data?.total_tokens), highlight: false },
@@ -253,93 +190,9 @@ export function OverviewPage() {
         >
           <AlertCircle size={16} strokeWidth={1.5} className="shrink-0 text-warning" />
           <div className="flex flex-1 flex-wrap items-center gap-x-4 gap-y-1">
-            {alerts.map((item) => (
-              <span key={item.label} className="inline-flex items-center gap-2">
-                <span>{item.label}</span>
-                {item.to && item.action ? (
-                  <Link to={item.to} className="font-medium text-primary-active underline-offset-2 hover:underline">
-                    {item.action}
-                  </Link>
-                ) : null}
-              </span>
-            ))}
+            {alerts.map(item => <span key={item}>{item}</span>)}
           </div>
         </div>
-      ) : null}
-
-      {showOnboarding ? (
-        <Card className="mb-4 overflow-hidden">
-          <div className="flex items-center justify-between border-b border-hairline px-5 py-3">
-            <div className="flex items-center gap-2">
-              <h2 className="title text-ink">快速完成首次部署</h2>
-              <Badge tone="neutral">3 步就绪</Badge>
-            </div>
-            <button
-              type="button"
-              onClick={dismissOnboarding}
-              aria-label="收起部署引导"
-              className="btn btn-ghost h-8 w-8 rounded-lg p-0"
-            >
-              <X size={16} strokeWidth={1.5} />
-            </button>
-          </div>
-          <div className="grid gap-px bg-hairline md:grid-cols-3">
-            {[
-              {
-                step: "1",
-                title: "配置模型服务",
-                desc: "填写兼容 OpenAI 或 Anthropic 的服务地址与密钥",
-                to: "/config",
-                cta: "前往配置",
-                done: availableModels.length > 0,
-              },
-              {
-                step: "2",
-                title: "选择默认模型",
-                desc: "为成员对话与定时任务指定默认模型",
-                to: "/models",
-                cta: "选择模型",
-                done: Boolean(start.data?.ready && start.data.provider !== "mock"),
-              },
-              {
-                step: "3",
-                title: "进入工作空间",
-                desc: "创建常用助手并开始第一轮真实对话",
-                href: "/",
-                cta: "打开用户端",
-                done: (data?.turns ?? 0) > 0,
-              },
-            ].map((item) => (
-              <div key={item.step} className="flex flex-col justify-between gap-3 bg-surface p-4">
-                <div>
-                  <div className="flex items-center gap-2 text-[12px] text-ink-muted">
-                    {item.done ? (
-                      <CheckCircle2 size={16} strokeWidth={1.75} className="text-positive" />
-                    ) : (
-                      <span className="inline-flex h-4 w-4 items-center justify-center rounded-full border border-hairline-strong font-mono text-[11px] text-ink">
-                        {item.step}
-                      </span>
-                    )}
-                    <span className="font-medium text-ink">{item.title}</span>
-                  </div>
-                  <p className="mt-2 text-[12px] leading-relaxed text-ink-muted">{item.desc}</p>
-                </div>
-                <div>
-                  {item.to ? (
-                    <Link to={item.to} className="app-link text-[12px] font-medium">
-                      {item.cta}
-                    </Link>
-                  ) : (
-                    <a href={item.href} className="app-link inline-flex items-center gap-1 text-[12px] font-medium">
-                      {item.cta}
-                      <ArrowUpRight size={16} strokeWidth={1.5} />
-                    </a>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        </Card>
       ) : null}
 
       {metrics.error ? (
@@ -388,24 +241,6 @@ export function OverviewPage() {
 
       <div className="mt-6 grid min-w-0 items-start gap-6 xl:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
         <div className="space-y-6">
-          <Card className="overflow-hidden">
-            <CardHeader
-              title="近 7 天活动趋势"
-              action={
-                <span className="text-[12px] text-ink-faint tabular-nums">
-                  基于近期审计事件
-                </span>
-              }
-            />
-            <div className="p-6">
-              {audit.loading ? (
-                <LoadingRows rows={3} columns={2} />
-              ) : (
-                <TrendChart data={trendData} unit="条事件" ariaLabel="近 7 天活动趋势图" />
-              )}
-            </div>
-          </Card>
-
           <Card className="overflow-hidden">
             <CardHeader
               title="当前账号最近活动"
@@ -523,8 +358,8 @@ export function OverviewPage() {
             <CardHeader
               title="对话准备情况"
               action={
-                <Link to="/models" className="app-link text-[12px] font-medium">
-                  模型配置
+                <Link to={needsProvider ? "/config" : "/models"} className="app-link text-[12px] font-medium">
+                  {needsProvider ? "配置模型服务" : start.data?.ready ? "模型配置" : "选择默认模型"}
                 </Link>
               }
             />
@@ -541,13 +376,13 @@ export function OverviewPage() {
                           "本地演示"
                         ) : (
                           <span className="font-mono text-[12px] text-ink">
-                            {start.data.provider} / {start.data.model}
+                            {modelTitle(start.data.model ?? "", availableModels.find(item =>
+                              item.id === start.data?.provider + "/" + start.data?.model
+                            )?.name, start.data.provider)}
                           </span>
                         )
                       ) : (
-                        <Link to="/models" className="app-link">
-                          连接模型
-                        </Link>
+                        "尚未就绪"
                       )}
                     </p>
                     <p>
@@ -567,7 +402,7 @@ export function OverviewPage() {
                               key={model.id}
                               className="rounded-md border border-hairline bg-canvas px-2 py-1 font-mono text-[12px] text-ink-secondary"
                             >
-                              {model.id}
+                              {modelTitle(model.id, model.name)}
                             </span>
                           ))}
                           {availableModels.length > 8 ? (
@@ -577,16 +412,7 @@ export function OverviewPage() {
                           ) : null}
                         </div>
                       </div>
-                    ) : !models.loading && !models.error ? (
-                      <div className="flex flex-col items-center rounded-lg border border-hairline bg-canvas/50 px-4 py-5 text-center">
-                        <EmptyIllustration kind="model" className="mb-2 text-ink-muted" />
-                        <div className="text-[13px] font-medium text-ink">添加模型服务</div>
-                        <p className="mt-1 text-[12px] text-ink-muted">先添加模型服务，再到「模型」页选择默认模型</p>
-                        <Link to="/config" className="btn btn-primary btn-sm mt-3">
-                          配置模型服务
-                        </Link>
-                      </div>
-                    ) : null}
+                    ) : models.error ? <ErrorBanner message={models.error} onRetry={models.reload} /> : null}
                     <details className="text-[12px] text-ink-muted">
                       <summary className="cursor-pointer py-1 text-ink-secondary tabular-nums">
                         当前账号 · {chatFeatures.filter(([, on]) => on).length} /{" "}
@@ -600,7 +426,7 @@ export function OverviewPage() {
                         ))}
                       </ul>
                       <p className="leading-relaxed">
-                        当前使用{start.data.standard ? "基础组合" : "逐项配置"}（可通过 <code className="code">WENCY_CHAT_PRESET=standard</code> 或 <code className="code">individual</code> 切换，账号级开关优先）。
+                        当前使用{start.data.standard ? "基础组合" : "逐项配置"}。
                       </p>
                     </details>
                   </>

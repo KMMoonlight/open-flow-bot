@@ -20,7 +20,6 @@ pub(crate) struct PersistInputs<'a> {
     pub output_tokens_total: i64,
     pub input_price: f64,
     pub output_price: f64,
-    pub max_turn_tokens: i64,
 }
 
 impl AgentRuntime {
@@ -54,12 +53,6 @@ impl AgentRuntime {
             step.output_price,
         )
         .await?;
-        if step.max_turn_tokens > 0
-            && step.input_tokens_total + step.output_tokens_total > step.max_turn_tokens
-        {
-            self.fail(turn, "turn token budget exceeded").await?;
-            return Ok(StepFlow::Done);
-        }
         Ok(StepFlow::Continue)
     }
 }
@@ -67,7 +60,6 @@ impl AgentRuntime {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::status::TurnStatus;
     use crate::state::build_state;
     use tempfile::TempDir;
 
@@ -142,7 +134,6 @@ mod tests {
                     output_tokens_total: 5,
                     input_price: 1.0,
                     output_price: 2.0,
-                    max_turn_tokens: 0,
                 },
             )
             .await
@@ -183,7 +174,6 @@ mod tests {
                     output_tokens_total: 5,
                     input_price: 1.0,
                     output_price: 2.0,
-                    max_turn_tokens: 0,
                 },
             )
             .await
@@ -229,7 +219,6 @@ mod tests {
                     output_tokens_total: 0,
                     input_price: 0.0,
                     output_price: 0.0,
-                    max_turn_tokens: 0,
                 },
             )
             .await
@@ -242,7 +231,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn stops_when_the_turn_budget_is_spent() {
+    async fn records_large_usage_without_stopping_the_turn() {
         let (_dir, state, turn) = setup().await;
         let seq = state
             .runtime
@@ -259,22 +248,21 @@ mod tests {
                     text: "spent",
                     calls: &[],
                     reasoning: &[],
-                    input_tokens_total: 60,
-                    output_tokens_total: 50,
+                    input_tokens_total: 54_841,
+                    output_tokens_total: 1_220,
                     input_price: 0.0,
                     output_price: 0.0,
-                    max_turn_tokens: 100,
                 },
             )
             .await
             .unwrap();
-        assert!(matches!(flow, StepFlow::Done));
+        assert!(matches!(flow, StepFlow::Continue));
         let stored = crate::db::turns::get(&state.db, "turn-1")
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(stored.status, TurnStatus::Failed);
-        assert_eq!(stored.error.as_deref(), Some("turn token budget exceeded"));
+        assert_eq!(stored.total_tokens, 56_061);
+        assert!(stored.error.is_none());
         let messages = crate::db::messages::final_messages(&state.db, "conv-1")
             .await
             .unwrap();
@@ -305,7 +293,6 @@ mod tests {
                         output_tokens_total: 5 * (index as i64 + 1),
                         input_price: 0.0,
                         output_price: 0.0,
-                        max_turn_tokens: 0,
                     },
                 )
                 .await

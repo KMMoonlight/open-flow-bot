@@ -1,9 +1,10 @@
-import { useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
-import { ArrowDown, ArrowUp, ChevronDown, ListOrdered, Paperclip, Pause, Pencil, Play, X } from "lucide-react";
-import { ApiError, errorMessage, uploadFile } from "@/api";
-import { Button, ConfirmDialog, ErrorBanner, Modal } from "@/components/ui";
-import { ModelField,modelLabel,type Selection } from "./ModelSelection";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import "./queue.css";
+import { AlertCircle, ArrowDown, ArrowUp, ChevronDown, CornerDownRight, ListEnd, MoreHorizontal, Trash2, Paperclip, Pause, Pencil, Play } from "lucide-react";
+import { ApiError, errorMessage, fileBlob, uploadFile } from "@/api";
+import { Button, ConfirmDialog, ErrorBanner, Field, Modal, Textarea } from "@/components/ui";
+import { AttachmentChip } from "./AttachmentChip";
+import { ModelField, modelLabel, type Selection } from "./ModelSelection";
 import type { QueueItem } from "@/api-types/QueueItem";
 import type { QueueAttachment } from "@/api-types/QueueAttachment";
 import type { ConversationQueue } from "./useConversationQueue";
@@ -47,6 +48,7 @@ function EditQueueItem({ target, queue, token, close,models }: {
   const busy = queue.saving || uploading;
   const stale = revision !== queue.data?.revision;
   const missing = files.some(file => !file.name);
+  const input = useRef<HTMLTextAreaElement>(null);
 
   async function attach(file: File) {
     if (file.size > 50 * 1024 * 1024) { setError(queueProblem("请选择 50 MB 以内的文件")); return; }
@@ -66,33 +68,100 @@ function EditQueueItem({ target, queue, token, close,models }: {
     } catch (cause) { setError(queueProblem(cause)); }
   }
 
-  return <Modal open onClose={() => { if (!busy) close(); }} title="编辑待发消息" footer={<>
+  return <Modal open onClose={() => { if (!busy) close(); }} title="编辑待发消息" width="max-w-lg" footer={<>
     <Button variant="ghost" disabled={busy} onClick={close}>取消</Button>
     <Button variant="primary" loading={queue.saving} disabled={busy || stale || missing || (!text.trim() && !files.length)} onClick={() => void save()}>保存修改</Button>
   </>}>
-    {models.data&&<div className="ws-model-fields"><ModelField value={model} menu={models.data} update={choose}/></div>}
-    {item.require_review && <p className="ws-queue-note">完成后由我验收</p>}
-    <textarea className="ws-queue-edit" aria-label="待发内容" rows={4} value={text} readOnly={busy} onChange={event => setText(event.target.value)} />
-    {files.map(f => <div className="ws-queue-file" key={f.id}>
-      <span>{f.name || "待更新的附件"}</span>
-      <button type="button" aria-label={`移除 ${f.name || "待更新的附件"}`} disabled={busy} onClick={() => setFiles(current => current.filter(it => it.id !== f.id))}><X size={16} strokeWidth={1.5} /></button>
-    </div>)}
-    <input ref={picker} hidden type="file" aria-label="上传待发附件" onChange={event => {
-      const file = event.target.files?.[0];
-      if (file) void attach(file);
-      event.target.value = "";
-    }} />
-    <Button icon={Paperclip} loading={uploading} disabled={busy || files.length >= 16} onClick={() => picker.current?.click()}>添加附件</Button>
-    {missing && <p role="status" className="ws-queue-warning">移除原附件后即可添加新文件。</p>}
-    {stale && <p role="alert" className="ws-queue-warning">待发列表已更新。可复制当前草稿，返回列表后继续编辑。</p>}
-    {error && <><ErrorBanner message={error.message} /><TurnLink id={error.turnId} onClick={close} /></>}
+    <div className="ws-queue-editor">
+      {models.data && <div className="ws-model-fields">
+        <ModelField value={model} menu={models.data} update={choose} />
+      </div>}
+      {item.require_review && <p className="text-action text-ink-muted">完成后由我验收</p>}
+      <Field label="待发内容">
+        <Textarea ref={input} rows={2} value={text} readOnly={busy} onChange={event => setText(event.target.value)} />
+      </Field>
+      <div className="ws-materials ws-queue-files" role="group" aria-label="待发附件">
+        {files.map((file, index) => <AttachmentChip key={file.id}
+          name={file.name || "待更新的附件"}
+          detail={files.some(other => other.id !== file.id && other.name === file.name) ? "附件 · " + (index + 1) : undefined}
+          state={file.name ? "ready" : "retry"} disabled={busy}
+          onRemove={keyboard => {
+            setFiles(current => current.filter(it => it.id !== file.id));
+            if (keyboard) input.current?.focus();
+          }} />)}
+        <input ref={picker} hidden type="file" aria-label="上传待发附件" onChange={event => {
+          const file = event.target.files?.[0];
+          if (file) void attach(file);
+          event.target.value = "";
+        }} />
+        <Button variant="ghost" size="sm" icon={Paperclip} loading={uploading} disabled={busy || files.length >= 16}
+          onClick={() => picker.current?.click()}>添加附件</Button>
+      </div>
+      {stale && <p role="alert" className="ws-queue-warning">待发列表已更新。可复制当前草稿，返回列表后继续编辑。</p>}
+      {error && <><ErrorBanner message={error.message} /><TurnLink id={error.turnId} onClick={close} /></>}
+    </div>
   </Modal>;
 }
 
-export function ConversationQueuePanel({ queue, token,models,target,bot }: { queue: ConversationQueue; token: string;models:Selection;target:string|null;bot:string }) {
-  const [redirect,setRedirect]=useState<{id:string;turn:string;revision:number}|null>(null);
-  const [params] = useSearchParams();
-  const [expanded, setExpanded] = useState(params.get("queue")==="1");
+function QueuePreview({ files, token }: { files: QueueAttachment[]; token: string }) {
+  const picture = files.find(file => /\.(?:png|jpe?g|webp|gif|avif|bmp)$/i.test(file.name ?? ""));
+  const [image, setImage] = useState<{id: string; src: string}>();
+  const id = picture?.id;
+  useEffect(() => {
+    if (!id) return;
+    const controller = new AbortController();
+    let src: string | undefined;
+    void fileBlob(`/v1/files/${encodeURIComponent(id)}`, token, controller.signal).then(blob => {
+      if (controller.signal.aborted || !/^image\/(png|jpeg|webp|gif|avif|bmp)$/.test(blob.type)) return;
+      src = URL.createObjectURL(blob);
+      setImage({ id, src });
+    }).catch(() => {});
+    return () => { controller.abort(); if (src) URL.revokeObjectURL(src); };
+  }, [id, token]);
+  if (!files.length) return null;
+  const names = files.map(file => file.name || "待更新的附件").join("、");
+  return <span className="ws-queue-preview" role="img" aria-label={names} title={names}>
+    {image && image.id === id ? <img src={image.src} alt="" onError={() => setImage(undefined)} /> : <Paperclip size={14} />}
+    {files.length > 1 && <small>{files.length}</small>}
+  </span>;
+}
+
+function QueueMenu({ index, children }: { index: number; children: ReactNode }) {
+  const id = useId();
+  const menu = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  return <>
+    <button type="button" ref={trigger} popoverTarget={id} aria-label={`第 ${index + 1} 条更多操作`} title="更多操作"
+      onClick={event => {
+        const panel = menu.current;
+        if (!panel) return;
+        const rect = event.currentTarget.getBoundingClientRect();
+        const top = window.visualViewport?.offsetTop ?? 0;
+        const bottom = top + (window.visualViewport?.height ?? window.innerHeight);
+        const above = rect.top - top > bottom - rect.bottom;
+        panel.style.right = Math.max(8, window.innerWidth - rect.right) + "px";
+        panel.style.top = above ? "auto" : rect.bottom + 4 + "px";
+        panel.style.bottom = above ? window.innerHeight - rect.top + 4 + "px" : "auto";
+        panel.style.maxHeight = Math.max(44, (above ? rect.top - top : bottom - rect.bottom) - 12) + "px";
+      }}><MoreHorizontal size={16} /></button>
+    <div id={id} ref={menu} popover="auto" className="ws-queue-menu" role="group" aria-label="消息操作"
+      onToggle={event => {
+        if (event.newState === "open") menu.current?.querySelector<HTMLButtonElement>("button:enabled")?.focus();
+      }}
+      onClickCapture={event => {
+        if (!(event.target as Element).closest("button")) return;
+        menu.current?.hidePopover();
+        trigger.current?.focus({ preventScroll: true });
+      }}>
+      {children}
+    </div>
+  </>;
+}
+
+export function ConversationQueuePanel({ queue, token, models, target }: {
+  queue: ConversationQueue; token: string; models: Selection; target: string | null;
+}) {
+  const [collapsed, setCollapsed] = useState(false);
   const [edit, setEdit] = useState<EditTarget | null>(null);
   const [confirm, setConfirm] = useState<{ action: "resume" | "clear"; revision: number } | null>(null);
   const [error, setError] = useState<ReturnType<typeof queueProblem> | null>(null);
@@ -102,6 +171,7 @@ export function ConversationQueuePanel({ queue, token,models,target,bot }: { que
   const paused = data?.pause_reason;
   const notice = !data?.enabled ? "排队已关闭，仍可撤回" : !data.dispatch_enabled ? "自动派发已关闭"
     : paused ? reasons[paused] ?? "队列已暂停" : null;
+  if (collapsed && !items.length) setCollapsed(false);
 
   async function run(operation: () => Promise<unknown>) {
     setError(null);
@@ -119,52 +189,50 @@ export function ConversationQueuePanel({ queue, token,models,target,bot }: { que
 
   return <>
     {data && items.length > 0 && <section className="ws-queue" aria-label="待发消息">
-      <div className="ws-queue-head">
-        <button type="button" className="ws-queue-summary" onClick={() => setExpanded(!expanded)} aria-expanded={expanded}
-          aria-label={expanded ? "收起待发列表" : "展开待发列表"}>
-          <ListOrdered size={16} strokeWidth={1.5} /><span>待发 {items.length}</span>
-          {!expanded && <span className="ws-queue-next">下一条 · {items[0].text}</span>}
-          <ChevronDown size={16} strokeWidth={1.5} />
-        </button>
-        {data.dispatch_enabled && <button type="button" className="ws-queue-control" disabled={saving || paused === "attachment"}
-          onClick={() => paused ? setConfirm({ action: "resume", revision }) : void run(() => queue.pause(revision))}>
-          {paused ? <Play size={16} strokeWidth={1.5} /> : <Pause size={16} strokeWidth={1.5} />}{paused ? "继续队列" : "暂停队列"}
-        </button>}
-      </div>
       <span className="sr-only" role="status">待发 {items.length} 条，下一条 {items[0].text.slice(0, 50)}</span>
-      {notice && <p className="ws-queue-warning" role="status">{notice}</p>}
-      {expanded && <ol className="ws-queue-list">
-        {items.map((item, index) => <li key={item.id}>
-          <span className="ws-queue-order">{index + 1}</span>
-          <div className="ws-queue-content">
-            <div>{item.require_review && <small className="ws-supplement-mark">完成后由我验收</small>}{item.text}</div>
-            {item.attachments.length > 0 && <div><Paperclip size={16} strokeWidth={1.5} /> {item.attachments.map(f => f.name ?? "附件待更新").join("、")}</div>}
-            <div className="ws-queue-model">{bot} · {modelLabel(item.model_choice)}</div>
-            {data.enabled&&target&&!item.model_choice&&!item.attachments.length&&!item.require_review&&Array.from(item.text).length<=4000&&
-              (redirect?.id===item.id&&redirect.turn===target&&redirect.revision===revision?
-                <div className="ws-redirect">
-                  <span>补充给 {bot} 正在执行的任务 · 纯文本</span>
-                  <button disabled={saving} type="button" onClick={()=>void run(()=>queue.redirect(item.id,revision,target))}>确认补充</button>
-                  <button type="button" onClick={()=>setRedirect(null)}>保留排队</button>
-                </div>:<button className="ws-redirect-link" type="button" disabled={saving}
-                    onClick={()=>setRedirect({id:item.id,turn:target,revision})}>补充给当前任务</button>)}
-            {data.blocked_item_id === item.id && paused === "attachment" && <span className="ws-queue-warning">可替换或移除原附件</span>}
-          </div>
-          <div className="ws-queue-actions">
-            {data.enabled && <>
-              <button type="button" title="上移" aria-label={`上移第 ${index + 1} 条`} disabled={saving || !index} onClick={() => move(index, -1)}><ArrowUp size={16} strokeWidth={1.5} /></button>
-              <button type="button" title="下移" aria-label={`下移第 ${index + 1} 条`} disabled={saving || index === items.length - 1} onClick={() => move(index, 1)}><ArrowDown size={16} strokeWidth={1.5} /></button>
-              <button type="button" title="编辑" aria-label={`编辑第 ${index + 1} 条`} disabled={saving} onClick={() => {models.reload();setEdit({ item, revision });}}><Pencil size={16} strokeWidth={1.5} /></button>
-            </>}
-            <button type="button" title="撤回" aria-label={`撤回第 ${index + 1} 条`} disabled={saving} onClick={() => void run(() => queue.withdraw(item.id, revision))}><X size={16} strokeWidth={1.5} /></button>
-          </div>
-        </li>)}
+      {notice && <div className="ws-queue-head">
+        <span className="ws-queue-warning">{notice}</span>
+        {data.dispatch_enabled && paused && paused !== "attachment" && <button type="button" disabled={saving}
+          onClick={() => setConfirm({ action: "resume", revision })}><Play size={14} />继续队列</button>}
+      </div>}
+      {collapsed ? <button type="button" className="ws-queue-summary" aria-expanded="false"
+        onClick={() => setCollapsed(false)}>展开待发列表</button> :
+      <ol className="ws-queue-list">
+        {items.map((item, index) => {
+          const label = item.text === "请查看这些附件。" && item.attachments[0]?.name ? item.attachments[0].name : item.text;
+          const guide = data.enabled && target && !item.model_choice && !item.attachments.length && !item.require_review && Array.from(item.text).length <= 4000;
+          return <li key={item.id} className="ws-queue-row">
+            {data.blocked_item_id === item.id && paused === "attachment"
+              ? <AlertCircle className="ws-queue-icon text-danger" size={15} aria-label="附件待更新" role="img" />
+              : <ListEnd className="ws-queue-icon" size={14} strokeWidth={1.5} aria-hidden />}
+            <QueuePreview files={item.attachments} token={token} />
+            <button type="button" className="ws-queue-content" title={item.text}
+              disabled={!data.enabled || saving} onClick={() => { models.reload(); setEdit({item, revision}); }}>
+              {label}
+            </button>
+            {guide && <button className="ws-queue-guide" type="button" disabled={saving}
+              onClick={() => void run(() => queue.redirect(item.id, revision, target))}>
+              <CornerDownRight size={15} strokeWidth={1.75} />引导
+            </button>}
+            <button className="ws-queue-withdraw" type="button" title="撤回" aria-label={`撤回第 ${index + 1} 条`} disabled={saving}
+              onClick={() => void run(() => queue.withdraw(item.id, revision))}><Trash2 size={15} strokeWidth={1.6} /></button>
+            <QueueMenu index={index}>
+              {data.enabled && <>
+                {(item.model_choice || item.require_review) && <span>{[item.model_choice && modelLabel(item.model_choice, models.data), item.require_review && "完成后由我验收"].filter(Boolean).join(" · ")}</span>}
+                <button type="button" disabled={saving} aria-label={`编辑第 ${index + 1} 条`} onClick={() => { models.reload(); setEdit({item, revision}); }}><Pencil size={15} />编辑</button>
+                {index > 0 && <button type="button" disabled={saving} aria-label={`上移第 ${index + 1} 条`} onClick={() => move(index, -1)}><ArrowUp size={15} />上移</button>}
+                {index + 1 < items.length && <button type="button" disabled={saving} aria-label={`下移第 ${index + 1} 条`} onClick={() => move(index, 1)}><ArrowDown size={15} />下移</button>}
+              </>}
+              {data.dispatch_enabled && !paused && <button type="button" disabled={saving} onClick={() => void run(() => queue.pause(revision))}><Pause size={15} />暂停队列</button>}
+              <button type="button" onClick={() => setCollapsed(true)}><ChevronDown size={15} />收起待发列表</button>
+              {items.length > 1 && <button type="button" className="ws-queue-clear" disabled={saving} onClick={() => setConfirm({action:"clear", revision})}><Trash2 size={15} />全部撤回</button>}
+            </QueueMenu>
+          </li>;
+        })}
       </ol>}
-      {expanded && items.length > 1 && <button type="button" className="ws-queue-clear" disabled={saving} onClick={() => setConfirm({ action: "clear", revision })}>全部撤回</button>}
     </section>}
     {edit && <EditQueueItem models={models} target={edit} queue={queue} token={token} close={() => setEdit(null)} />}
     {confirm && <ConfirmDialog open title={confirm.action === "resume" ? "继续执行待发消息？" : "撤回所有待发消息？"}
-      message={confirm.action === "resume" ? "从下一条开始依次发送。" : "将移除待发消息，当前任务照常执行。"}
       confirmLabel={confirm.action === "resume" ? "确认继续" : "确认撤回"} danger={confirm.action === "clear"}
       onClose={() => { if (!saving) setConfirm(null); }} loading={saving}
       onConfirm={() => void run(() => confirm.action === "resume" ? queue.resume(confirm.revision) : queue.clear(confirm.revision))} />}

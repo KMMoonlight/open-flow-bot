@@ -161,7 +161,6 @@ pub struct BrowserOperation {
     pub member: Option<String>,
     pub account: Option<String>,
     pub hours: Option<i64>,
-    pub keep_page: Option<bool>,
     pub key: Option<String>,
     pub text: Option<String>,
     pub x: Option<i64>,
@@ -361,11 +360,6 @@ pub async fn operate(
                         return Err(store::invalid());
                     }
                     if let Some(m) = member {
-                        let page = response.page.as_deref().filter(|p| {
-                            input.keep_page == Some(true)
-                                && p.len() <= 512
-                                && origin(p).as_ref() == Some(&site)
-                        });
                         places::create(
                             &mut tx,
                             &s.config,
@@ -377,7 +371,6 @@ pub async fn operate(
                                 account,
                                 bot: &t.bot_id,
                                 site: &site,
-                                page,
                                 expires: &expires,
                                 ceiling: &stamp(cap),
                             },

@@ -147,6 +147,10 @@ jobs:
         working-directory: admin
         env:
           WEB_TEST_PREVIEW: "1"
+      - run: npm run test:skill-market
+        working-directory: admin
+        env:
+          WEB_TEST_PREVIEW: "1"
       - run: npm run test:memory
         working-directory: admin
         env:
@@ -169,7 +173,7 @@ jobs:
           WEB_TEST_PREVIEW: "1"
           FILE_REVIEW_PYTHON: /usr/bin/python3
         run: |
-          for suite in activity start materials lookup models documents routines delegation exchange places receive session journey
+          for suite in activity start materials lookup models documents routines automation delegation exchange places receive session journey
           do
             npm run "test:$suite"
           done

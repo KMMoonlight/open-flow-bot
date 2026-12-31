@@ -29,79 +29,47 @@ impl Context {
     pub async fn draft(&self, device: &Device, id: &str, c: DraftChange) -> ApiResult<ReportDraft> {
         let u = &device.user_id;
         let action = c.action.as_str();
+        if matches!(action, "edit" | "confirm" | "send") {
+            self.allow(u, "report_delivery")?;
+        }
         let payload = if matches!(action, "confirm" | "send") {
             let frozen: ReportDraft = store::get(&mut *self.db.acquire().await?, u, id).await?;
-            if frozen.revision != c.revision || c.files.is_some() {
+            if frozen.chat.is_none() || frozen.revision != c.revision || c.files.is_some() {
                 return Err(store::changed());
             }
             self.package(u, &frozen).await?
         } else {
             vec![]
         };
-        if matches!(action, "confirm" | "send") {
-            self.allow(u, "report_delivery")?;
-        }
         let mut tx = self.db.begin_with("BEGIN IMMEDIATE").await?;
         if !db::devices::current_in(&mut tx, device).await? {
-            return Err(ApiError::Unauthorized("请重新登录后查看周报".into()));
+            return Err(ApiError::Unauthorized("请重新登录后查看投递记录".into()));
         }
         let mut d: ReportDraft = store::get(&mut tx, u, id).await?;
-        if d.revision != c.revision {
+        if d.revision != c.revision || d.chat.is_none() && action != "reconcile" {
             return Err(store::changed());
         }
         if !matches!(action, "cancel" | "reconcile") {
-            if d.chat.is_some() {
-                self.allow(u, "webdav_documents")?;
-            } else {
-                self.enabled(u)?;
-            }
+            self.allow(u, "webdav_documents")?;
         }
         let mut remote = None;
         let mut request = None;
         match action {
-            "edit" | "regenerate" if editable(&d) => {
+            "edit" if !d.trial && editable(&d) => {
                 let target = c.target.as_deref().unwrap_or(&d.target);
-                let (source, dest) = if let Some(ref chat) = d.chat {
-                    if action != "edit" {
-                        return Err(store::changed());
-                    }
-                    let dest = link(&mut tx, u, target, "webdav").await?;
-                    if dest.bot_id != chat.bot {
-                        return Err(store::changed());
-                    }
-                    if let Some(files) = c.files.as_ref() {
-                        d.files = store::manifest(&mut tx, u, files).await?;
-                    }
-                    (None, dest)
-                } else {
-                    let (src, dest) = pair(&mut tx, u, &d.source, target).await?;
-                    if c.files.is_some() {
-                        return Err(store::changed());
-                    }
-                    (Some(src), dest)
-                };
-                if dest.kind == "webdav" {
-                    self.allow(u, "webdav_documents")?;
+                let chat = d.chat.as_ref().ok_or_else(store::changed)?;
+                let dest = link(&mut tx, u, target, "webdav").await?;
+                if dest.bot_id != chat.bot {
+                    return Err(store::changed());
                 }
-                let body = if action == "regenerate" {
-                    let p: ReportPlan = store::get(&mut tx, u, &d.plan).await?;
-                    plan::render(
-                        &p,
-                        source.as_ref().ok_or_else(store::missing)?,
-                        &d.pulls,
-                        at(&d.start)?,
-                        at(&d.end)?,
-                    )?
-                } else {
-                    c.body.ok_or_else(|| bad("请填写消息正文"))?
-                };
+                if let Some(files) = c.files.as_ref() {
+                    d.files = store::manifest(&mut tx, u, files).await?;
+                }
+                let body = c.body.ok_or_else(|| bad("请填写消息正文"))?;
                 if body.trim().is_empty() || body.len() > 128_000 {
                     return Err(bad("请填写 128 KB 以内的正文"));
                 }
                 d.target = dest.id;
-                if let Some(src) = source {
-                    d.source_revision = src.revision;
-                }
                 d.target_revision = dest.revision;
                 d.body = body;
                 d.invalidate();
@@ -114,32 +82,24 @@ impl Context {
                 if c.target.as_ref() != Some(&d.target) || c.body.is_some() {
                     return Err(store::changed());
                 }
-                let (source_rev, dest) = if let Some(ref chat) = d.chat {
-                    let src = store::original(&mut tx, u, &chat.turn).await?;
-                    let dest = link(&mut tx, u, &d.target, "webdav").await?;
-                    let ids: Vec<_> = d.files.iter().map(|v| v.id.clone()).collect();
-                    if src.turn != chat.turn
-                        || src.bot != dest.bot_id
-                        || d.files != store::manifest(&mut tx, u, &ids).await?
-                    {
-                        return Err(store::changed());
-                    }
-                    (src.seq, dest)
-                } else {
-                    let (src, dest) = pair(&mut tx, u, &d.source, &d.target).await?;
-                    (src.revision, dest)
-                };
-                if dest.kind == "webdav" {
-                    self.allow(u, "webdav_documents")?;
-                    documents::root()?;
-                    let digest = documents::digest(&payload);
-                    if action == "send" && d.digest.as_ref() != Some(&digest) {
-                        return Err(store::changed());
-                    }
-                    d.digest = Some(digest);
-                    remote = Some(dest.clone());
+                let chat = d.chat.as_ref().ok_or_else(store::changed)?;
+                let src = store::original(&mut tx, u, &chat.turn).await?;
+                let dest = link(&mut tx, u, &d.target, "webdav").await?;
+                let ids: Vec<_> = d.files.iter().map(|v| v.id.clone()).collect();
+                if src.turn != chat.turn
+                    || src.bot != dest.bot_id
+                    || d.files != store::manifest(&mut tx, u, &ids).await?
+                {
+                    return Err(store::changed());
                 }
-                if source_rev != d.source_revision || dest.revision != d.target_revision {
+                documents::root()?;
+                let digest = documents::digest(&payload);
+                if action == "send" && d.digest.as_ref() != Some(&digest) {
+                    return Err(store::changed());
+                }
+                d.digest = Some(digest);
+                remote = Some(dest.clone());
+                if src.seq != d.source_revision || dest.revision != d.target_revision {
                     return Err(ApiError::Conflict(
                         "授权已更新，请保存本版后重新确认".into(),
                     ));
@@ -181,13 +141,24 @@ impl Context {
         store::save(&mut tx, u, &d).await?;
         log(&mut tx, u, Some(&device.id), id, action, d.revision).await?;
         tx.commit().await?;
-        let Some(check) = request else { return Ok(d) };
+        let Some(check) = request else {
+            if action == "cancel" {
+                crate::services::alerts::Alert::Delivery
+                    .set(&self.db, Some(&self.config), u, id, false)
+                    .await;
+            }
+            return Ok(d);
+        };
         let key = d.delivery_key.as_deref().ok_or_else(store::changed)?;
         let real = remote.is_some();
         let r = if let Some(dest) = remote {
             self.remote_receipt(u, &dest, &d, payload, check).await
         } else {
-            self.inbox(u, &d, key, check).await
+            match store::local_receipt(&self.db, u, key).await {
+                Ok(Some(r)) => Receipt::Received(r),
+                Ok(None) => Receipt::Absent,
+                Err(_) => Receipt::Unknown,
+            }
         };
         let mut tx = self.db.begin_with("BEGIN IMMEDIATE").await?;
         let current: ReportDraft = store::get(&mut tx, u, id).await?;
@@ -204,20 +175,13 @@ impl Context {
                     "模拟群已接收"
                 }
                 .into();
-                if d.chat.is_none() {
-                    let mut p: ReportPlan = store::get(&mut tx, u, &d.plan).await?;
-                    if p.delivered_to.as_ref().is_none_or(|last| last < &d.end) {
-                        p.delivered_to = Some(d.end.clone());
-                        store::save(&mut tx, u, &p).await?;
-                    }
-                }
             }
             Receipt::Absent => {
                 d.state = "failed".into();
                 d.detail = if real {
                     "原稿已保留，请核对目录写入权限后重试"
                 } else {
-                    "模拟群确认本条尚待投递，可重新确认"
+                    "模拟群未接收此记录"
                 }
                 .into();
             }
@@ -235,50 +199,15 @@ impl Context {
         store::save(&mut tx, u, &d).await?;
         log(&mut tx, u, Some(&device.id), id, &d.state, d.revision).await?;
         tx.commit().await?;
+        crate::services::alerts::Alert::Delivery
+            .set(
+                &self.db,
+                Some(&self.config),
+                u,
+                id,
+                d.state == "uncertain" || d.chat.is_some() && d.state != "sent",
+            )
+            .await;
         Ok(d)
-    }
-    async fn inbox(&self, u: &str, d: &ReportDraft, key: &str, check: bool) -> Receipt {
-        if let Some(host) = fixture() {
-            let Ok(client) = github::client() else {
-                return Receipt::Unknown;
-            };
-            let url = format!("{host}/mock-inbox/{key}");
-            let request = if check {
-                client.get(url)
-            } else {
-                client.post(url).json(&serde_json::json!({
-                "receive_id":d.target,"content":d.body,"uuid":key,"msg_type":"text","approved_version":d.approved_version,
-            }))
-            };
-            let Ok(res) = request.send().await else {
-                return Receipt::Unknown;
-            };
-            if res.status().as_u16() == 422 {
-                return Receipt::Absent;
-            }
-            if res.status().as_u16() == 200 {
-                if let Some(value) = res
-                    .headers()
-                    .get("x-mock-receipt")
-                    .and_then(|h| h.to_str().ok())
-                    .filter(|s| !s.is_empty() && s.len() < 128)
-                {
-                    return Receipt::Received(value.to_owned());
-                }
-            }
-            return Receipt::Unknown;
-        }
-        if check {
-            match store::local_receipt(&self.db, u, key).await {
-                Ok(Some(r)) => Receipt::Received(r),
-                Ok(None) => Receipt::Absent,
-                Err(_) => Receipt::Unknown,
-            }
-        } else {
-            match store::local_send(&self.db, u, d, key).await {
-                Ok(r) => Receipt::Received(r),
-                Err(_) => Receipt::Unknown,
-            }
-        }
     }
 }

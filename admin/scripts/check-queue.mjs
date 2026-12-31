@@ -281,7 +281,7 @@ async function acceptance(env) {
     } else {
       const tab = await env.page(path, true);
       await tab.getByText('排队已关闭，仍可撤回').waitFor();
-      await button(tab,'展开待发列表').click();
+      await button(tab,'第 1 条更多操作').click();
       assert.equal(await button(tab,'编辑第 1 条').count(),0);
       await button(tab,'撤回第 1 条').click();
       await tab.getByRole('region',{name:'待发消息'}).waitFor({state:'hidden'});
@@ -315,17 +315,30 @@ async function browserAcceptance({ conversation, page, request, hold, controlled
     await box(tab).fill(text);
     if (await tab.evaluate(() => matchMedia('(pointer: coarse)').matches)) await submit(tab).click();
     else await box(tab).press('Enter');
-    await until(async () => await box(tab).inputValue() === '' && await submit(tab).isDisabled(), 'submitted ' + text);
+    await until(async () => await box(tab).inputValue() === '' && (await button(tab,'停止').isVisible() || await tab.locator('.ws-composer button[type=submit]:disabled').isVisible()), 'submitted ' + text);
   }
   async function expanded(tab) {
-    await button(tab, '展开待发列表').click();
-    await button(tab, '收起待发列表').waitFor();
+    await panel(tab).locator('.ws-queue-row').first().waitFor();
+  }
+  async function more(tab,n=1) {
+    await button(tab,'第 '+n+' 条更多操作').click();
+    await tab.getByRole('group',{name:'消息操作'}).waitFor();
   }
   async function order(tab, expected) {
     await until(async () => {
-      const rows = await panel(tab).locator('.ws-queue-content > div:first-child').allTextContents();
+      const rows = await panel(tab).locator('.ws-queue-content').allTextContents();
       return JSON.stringify(rows) === JSON.stringify(expected);
     }, 'visible queue: ' + expected.join(' → '));
+  }
+  async function checkQueueStart(tab) {
+    const queue = panel(tab);
+    const bounds = await queue.boundingBox();
+    const row = await queue.locator('.ws-queue-row').first().boundingBox();
+    assert.ok(row.y - bounds.y <= 4, 'first message begins at the top of the queue');
+    assert.equal(await button(queue, '暂停队列').count(), 0);
+    assert.equal(await button(queue, '展开待发列表').count(), 0);
+    const status = await queue.getByRole('status').boundingBox();
+    assert.ok(status.width <= 1 && status.height <= 1, 'queue count is only announced');
   }
   async function screenshot(tab, name) {
     const fit = await tab.evaluate(() => {
@@ -479,8 +492,8 @@ async function browserAcceptance({ conversation, page, request, hold, controlled
     const t = await hold(path,'windows-'+i);
     const pc = await page(path);
     const phone = await page(path,true);
-    await submit(pc).waitFor();
-    await submit(phone).waitFor();
+    await button(pc,'停止').waitFor();
+    await button(phone,'停止').waitFor();
     const first = '检查文档中的引用';
     const second = '整理下一步要处理的问题';
     await box(pc).fill('输入法选词');
@@ -494,10 +507,21 @@ async function browserAcceptance({ conversation, page, request, hold, controlled
     await expanded(pc);
     for (const tab of [pc,phone]) await order(tab,[first,second]);
     if (!i) {
+      await checkQueueStart(pc);
+      await checkQueueStart(phone);
       await screenshot(pc,'desktop');
       await screenshot(phone,'mobile');
       await phone.setViewportSize({width:320,height:620});
+      await checkQueueStart(phone);
       await screenshot(phone,'narrow');
+      await more(phone);
+      await button(phone,'收起待发列表').tap();
+      const expand = button(phone,'展开待发列表');
+      assert.equal(await expand.innerText(),'展开待发列表');
+      await screenshot(phone,'collapsed');
+      await expand.tap();
+      await order(phone,[first,second]);
+      await checkQueueStart(phone);
     }
     const endpoint = '**/v1'+path+'/queue/reorder';
     let arrivals = 0;
@@ -512,12 +536,14 @@ async function browserAcceptance({ conversation, page, request, hold, controlled
         await route.fulfill({response});
       });
     }
+    await Promise.all([more(pc),more(phone,2)]);
     await Promise.all([button(pc, '下移第 1 条').click(),button(phone,'上移第 2 条').click()]);
     await until(()=>statuses.length===2, 'two reorder responses');
     assert.deepEqual(statuses.sort(),[200,409]);
     await until(async()=> (await pc.locator('.ws-queue-problem').count()) + (await phone.locator('.ws-queue-problem').count()) === 1,'visible version conflict');
     for (const tab of [pc,phone]) await order(tab,[second,first]);
     await phone.context().setOffline(true);
+    await more(pc,2);
     await button(pc,'编辑第 2 条').click();
     await pc.getByLabel('待发内容').fill('核对来源');
     await button(pc,'保存修改').click();
@@ -537,30 +563,38 @@ async function browserAcceptance({ conversation, page, request, hold, controlled
     await request(path+'/queue',send('甲'));
     await request(path+'/queue',send('乙'));
     const pc = await page(path);
-    const summary = button(pc,'展开待发列表');
+    await order(pc,['甲','乙']);
+    const summary = button(pc,'第 1 条更多操作');
     const focused = node => node.evaluate(el=>el === document.activeElement);
     await summary.focus();
     await pc.keyboard.press('Space');
-    await order(pc,['甲','乙']);
-    assert.equal(await button(pc,'收起待发列表').getAttribute('aria-expanded'),'true');
-    await pc.keyboard.press('Tab');
-    assert.ok(await focused(button(pc,'暂停队列')));
-    await pc.keyboard.press('Tab');
-    assert.ok(await focused(button(pc,'下移第 1 条')));
-    await pc.keyboard.press('Tab');
     const edit = button(pc,'编辑第 1 条');
-    assert.ok(await focused(edit));
+    await until(()=>focused(edit),'keyboard opens actions');
+    await pc.keyboard.press('Escape');
+    assert.ok(await focused(summary));
+    await pc.keyboard.press('Space');
+    await until(()=>focused(edit),'reopen actions');
     await pc.keyboard.press('Enter');
     const dialog = pc.getByRole('dialog',{ name:'编辑待发消息' });
     await dialog.waitFor();
     await until(()=>dialog.evaluate(el=>el.contains(document.activeElement)),'edit dialog receives focus');
     await pc.keyboard.press('Escape');
     await dialog.waitFor({state:'hidden'});
-    assert.ok(await focused(edit), 'escape should restore the edit button');
-    await pc.keyboard.press('Shift+Tab');
+    assert.ok(await focused(summary), 'escape should restore the menu button');
+    await pc.keyboard.press('Space');
+    await until(()=>focused(edit),'menu focus after editing');
+    await pc.keyboard.press('Tab');
+    assert.ok(await focused(button(pc,'下移第 1 条')));
     await pc.keyboard.press('Enter');
     await order(pc,['乙','甲']);
     assert.equal(await panel(pc).getByRole('status').textContent(),'待发 2 条，下一条 乙');
+    await more(pc);
+    await button(pc,'收起待发列表').click();
+    const expand = button(pc,'展开待发列表');
+    assert.equal(await expand.innerText(),'展开待发列表');
+    await expand.press('Enter');
+    await order(pc,['乙','甲']);
+    await checkQueueStart(pc);
     await pc.close();
     t.release();
     await done(path,[t.body.text,'乙','甲'],2);
@@ -570,7 +604,7 @@ async function browserAcceptance({ conversation, page, request, hold, controlled
     const path = await conversation();
     const t = await hold(path,'finish-before-post');
     const pc = await page(path);
-    await submit(pc).waitFor();
+    await button(pc,'停止').waitFor();
     const release = Promise.withResolvers();
     let posts = 0;
     let direct = 0;
@@ -642,6 +676,7 @@ async function browserAcceptance({ conversation, page, request, hold, controlled
     const t = await hold(path,'paused-failure');
     await request(path+'/queue',send('等我核对后再做'));
     const pc = await page(path);
+    await more(pc);
     await button(pc,'暂停队列').click();
     await pc.getByText('已暂停派发',{exact:true}).waitFor();
     await button(pc,'继续队列').click();
@@ -666,28 +701,32 @@ async function browserAcceptance({ conversation, page, request, hold, controlled
     const path = await conversation();
     const t = await hold(path,'manual-pause');
     const phone = await page(path,true);
-    await submit(phone).waitFor();
+    await button(phone,'停止').waitFor();
     await add(phone,'列风险');
     await expanded(phone);
+    await more(phone);
     await button(phone,'暂停队列').click();
     await phone.getByText('已暂停派发',{exact:true}).waitFor();
     await add(phone,'翻译');
     await order(phone,['列风险','翻译']);
     await add(phone,'写摘要');
     await order(phone,['列风险','翻译','写摘要']);
-    await phone.getByText('刚提交的消息排在第 3 条，可编辑或撤回',{exact:true}).waitFor();
+    assert.equal(await phone.locator('.ws-queue-note').count(),0);
     t.release();
     await until(async () => (await request('/turns/'+t.turn.id)).status === 'completed', 'T1 unaffected by manual pause');
     const messages = await request(path+'/messages');
     const reply = messages.messages.findLast(message => message.role === 'assistant');
     await request(path+'/messages/'+reply.seq+'/regenerate', {}, {status:409});
     assert.deepEqual((await request(path+'/messages')).messages,messages.messages);
+    await more(phone,3);
     await button(phone,'上移第 3 条').click();
     await order(phone,['列风险','写摘要','翻译']);
+    await more(phone,2);
     await button(phone,'上移第 2 条').click();
     await order(phone,['写摘要','列风险','翻译']);
     await button(phone,'撤回第 3 条').click();
     await order(phone,['写摘要','列风险']);
+    await more(phone,2);
     await button(phone,'编辑第 2 条').click();
     await phone.getByLabel('待发内容').fill('列出前三个风险');
     await button(phone,'保存修改').click();
@@ -707,12 +746,13 @@ async function browserAcceptance({ conversation, page, request, hold, controlled
     const t = await hold(path,'full');
     for (let i=0; i<20; i++) await request(path+'/queue', send('待发 '+i));
     const pc = await page(path);
-    await submit(pc).waitFor();
+    await button(pc,'停止').waitFor();
     await box(pc).fill('第 21 条草稿');
     await submit(pc).click();
     await pc.getByText('每个会话最多保留 20 条待发消息',{exact:true}).waitFor();
     assert.equal(await box(pc).inputValue(),'第 21 条草稿');
     await expanded(pc);
+    await more(pc);
     await button(pc,'全部撤回').click();
     await button(pc,'确认撤回').click();
     await panel(pc).waitFor({state:'hidden'});
@@ -730,7 +770,7 @@ async function browserAcceptance({ conversation, page, request, hold, controlled
     const path = await conversation();
     const t = await hold(path,'mobile-'+i);
     const phone = await page(path,true);
-    await submit(phone).waitFor();
+    await button(phone,'停止').waitFor();
     await box(phone).fill('手机输入');
     await box(phone).dispatchEvent('keydown',{ key:'Enter', code:'Enter', isComposing:true });
     await box(phone).press('Enter');
@@ -772,7 +812,8 @@ async function browserAcceptance({ conversation, page, request, hold, controlled
       assert.equal(saved.items[0].attachments[0].name,'手机验收.txt');
       await phone.unroute(endpoint);
     }
-    await button(phone,'停止').click();
+    await phone.getByLabel('对话选项',{exact:true}).click();
+    await button(phone,'停止任务').click();
     await phone.getByText('上一项已停止，队列已暂停').waitFor();
     t.release();
     await phone.reload();
@@ -787,7 +828,7 @@ async function browserAcceptance({ conversation, page, request, hold, controlled
     const path = await conversation();
     const t = await hold(path,'tombstone');
     const pc = await page(path);
-    await submit(pc).waitFor();
+    await button(pc,'停止').waitFor();
     const requests = [];
     await pc.route('**/v1'+path+'/queue', async route => {
       if (route.request().method() !== 'POST') return route.continue();
@@ -821,6 +862,8 @@ async function browserAcceptance({ conversation, page, request, hold, controlled
     await request('/files/'+file.id,null,{method:'DELETE'});
     t.release();
     await phone.getByText('附件待更新，可编辑或撤回该条').waitFor();
+    await panel(phone).getByRole('img',{name:'附件待更新'}).waitFor();
+    await more(phone,1);
     await button(phone,'编辑第 1 条').click();
     await button(phone,'移除 待更新的附件').click();
     await phone.getByLabel('上传待发附件').setInputFiles({name:'新文件.txt',mimeType:'text/plain',buffer:Buffer.from('new')});
@@ -837,7 +880,7 @@ async function browserAcceptance({ conversation, page, request, hold, controlled
     const path = await conversation();
     const t = await request(path+'/turns',send('ask-web'));
     const pc = await page(path);
-    await submit(pc).waitFor();
+    await button(pc,'停止').waitFor();
     await add(pc,'审批后执行');
     await panel(pc).waitFor();
     await pc.reload();

@@ -1,1 +1,0 @@
-export type TransferNote = { id: string, conversation_id: string | null, bot_id: string, title: string, mine: boolean, busy: boolean, chars: number, files: number, created_at: string, expires_at: string, };

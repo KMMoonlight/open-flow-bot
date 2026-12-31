@@ -40,6 +40,38 @@ pub async fn find(
     .await
 }
 
+pub(crate) async fn previous_chat_targets(
+    pool: &SqlitePool,
+    turn: &super::models::TurnRow,
+) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "WITH previous AS (
+           SELECT turn_id FROM messages
+           WHERE conversation_id=?1 AND turn_id<>?2 AND draft_content IS NULL
+           ORDER BY seq DESC LIMIT 1
+         ), scoped AS (
+           SELECT id, origin FROM turns WHERE id=(SELECT turn_id FROM previous)
+             AND conversation_id=?1 AND user_id=?3 AND bot_id=?4
+         )
+         SELECT job_id FROM job_runs WHERE turn_id=(SELECT id FROM scoped)
+         UNION
+         SELECT coalesce(json_extract(c.value,'$.arguments.job_id'),
+                         CASE WHEN json_valid(r.content) THEN json_extract(r.content,'$.id') END, '')
+         FROM scoped t JOIN messages m ON m.turn_id=t.id AND m.role='assistant'
+         JOIN json_each(CASE WHEN json_valid(m.tool_calls_json) THEN m.tool_calls_json END) c
+         JOIN messages r ON r.turn_id=t.id AND r.role='tool' AND r.seq>m.seq
+              AND r.tool_call_id=json_extract(c.value,'$.id')
+         WHERE t.origin='interactive' AND c.type='object' AND json_extract(c.value,'$.name')='cronjob'
+           AND json_extract(c.value,'$.arguments.action') IN ('create','get','update','pause','cancel','resume','remove','run','runs')",
+    )
+    .bind(&turn.conversation_id)
+    .bind(&turn.id)
+    .bind(&turn.user_id)
+    .bind(&turn.bot_id)
+    .fetch_all(pool)
+    .await
+}
+
 pub async fn set_next_run(
     pool: &SqlitePool,
     id: &str,
@@ -76,11 +108,19 @@ pub async fn list_for_user(
     .await
 }
 
-pub async fn delete(pool: &SqlitePool, id: &str) -> Result<bool, sqlx::Error> {
-    let result = sqlx::query("DELETE FROM jobs WHERE id = ?")
-        .bind(id)
-        .execute(pool)
-        .await?;
+pub async fn delete(
+    pool: &SqlitePool,
+    job: &crate::services::jobs::JobRow,
+) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query(
+        "DELETE FROM jobs WHERE id = ? AND updated_at = ? AND command IS ? AND enabled = ?",
+    )
+    .bind(&job.id)
+    .bind(&job.updated_at)
+    .bind(&job.command)
+    .bind(job.enabled)
+    .execute(pool)
+    .await?;
     Ok(result.rows_affected() == 1)
 }
 
@@ -100,13 +140,14 @@ pub struct JobInsert<'a> {
     pub max_retries: i64,
     pub retry_backoff_seconds: i64,
     pub catch_up_max: i64,
+    pub idle_only: bool,
     pub next_run_at: Option<&'a str>,
     pub now: &'a str,
 }
 
 pub async fn insert(pool: &SqlitePool, job: JobInsert<'_>) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO jobs(id, user_id, bot_id, name, schedule, kind, timezone, prompt, command, conversation_id, skills_json, enabled, max_retries, retry_backoff_seconds, catch_up_max, next_run_at, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO jobs(id, user_id, bot_id, name, schedule, kind, timezone, prompt, command, conversation_id, skills_json, enabled, max_retries, retry_backoff_seconds, catch_up_max, idle_only, next_run_at, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(job.id)
     .bind(job.user_id)
@@ -123,6 +164,7 @@ pub async fn insert(pool: &SqlitePool, job: JobInsert<'_>) -> Result<(), sqlx::E
     .bind(job.max_retries)
     .bind(job.retry_backoff_seconds)
     .bind(job.catch_up_max)
+    .bind(job.idle_only)
     .bind(job.next_run_at)
     .bind(job.now)
     .bind(job.now)
@@ -218,7 +260,7 @@ pub async fn schedule_retry(
     updated_at: &str,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "UPDATE jobs SET retry_count = retry_count + 1, last_status = 'retrying', next_run_at = ?, updated_at = ? WHERE id = ?",
+        "UPDATE jobs SET retry_count = retry_count + 1, last_status = 'retrying', next_run_at = ?, updated_at = ? WHERE id = ? AND enabled=1",
     )
     .bind(next_run_at)
     .bind(updated_at)
@@ -228,16 +270,18 @@ pub async fn schedule_retry(
     Ok(())
 }
 
-pub async fn mark_cancelled(
+pub async fn mark_stopped(
     pool: &SqlitePool,
     id: &str,
+    started_at: &str,
     updated_at: &str,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "UPDATE jobs SET enabled = 0, retry_count = 0, last_status = 'cancelled', next_run_at = NULL, updated_at = ? WHERE id = ?",
+        "UPDATE jobs SET last_status = 'cancelled', updated_at = ? WHERE id = ? AND last_run_at = ? AND last_status = 'running'",
     )
     .bind(updated_at)
     .bind(id)
+    .bind(started_at)
     .execute(pool)
     .await?;
     Ok(())

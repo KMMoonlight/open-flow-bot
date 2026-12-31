@@ -7,6 +7,7 @@ import type { TeamMessage } from "@/api-types/TeamMessage";
 import type { TeamFile } from "@/api-types/TeamFile";
 import type { memberLabeler } from "./teamTimeline";
 import { BotAvatar } from "./BotAvatar";
+import { sideCommandPattern } from "./delivery";
 
 export function TeamComposer({ token, data, quotes, unquote, refresh, sent, memberName }: {
   memberName: ReturnType<typeof memberLabeler>;
@@ -37,7 +38,8 @@ export function TeamComposer({ token, data, quotes, unquote, refresh, sent, memb
   const allowFiles = ready && data.team.allow_files && (targets.length > 0 ? targets.every(m => m?.allow_files) : false);
   const issue = !ready ? "请选择当前群成员，或在群设置中指定协调者。" :
     files.length && !allowFiles ? "请选择已开启资料阅读的成员，或移除本条附件。" : null;
-  const blocked = !text.trim() || !!issue || sending || uploading;
+  const sideCommand = sideCommandPattern.test(text.trim());
+  const blocked = !text.trim() || sideCommand || !!issue || sending || uploading;
   const current = selectable[index] ?? selectable[0];
   function open(offset: number) {
     setPicker({ start: offset, end: offset + 1 });
@@ -124,9 +126,9 @@ export function TeamComposer({ token, data, quotes, unquote, refresh, sent, memb
         {selectable.map((member, i) =>
           <button key={member.bot_id} type="button" data-active={current?.bot_id === member.bot_id}
             onMouseEnter={() => setIndex(i)} onClick={() => add(member.bot_id)}>
-            <BotAvatar size="sm" bot={{ name: member.display_name, id: member.bot_id }} />
+            <BotAvatar size="sm" bot={{ name: member.display_name, id: member.bot_id, avatar: member.avatar }} />
             <span title={member.bot_id}>{memberName(member.display_name, member.bot_id)}</span>
-            {member.role && <small>{member.role}</small>}
+            {member.role && member.role !== member.display_name && <small>{member.role}</small>}
           </button>)}
       </div>}
       <form className="ws-composer" onSubmit={send}>
@@ -178,7 +180,8 @@ export function TeamComposer({ token, data, quotes, unquote, refresh, sent, memb
           </div>
         </div>
       </form>
-      {mentions.length > 0 && !data.can_manage && !data.team.auto_approve_executors && (
+      {sideCommand ? <p className="ws-team-hint" role="status">侧问仅限单聊</p> :
+        mentions.length > 0 && !data.can_manage && !data.team.auto_approve_executors && (
         <p className="ws-team-hint">发送后等待群主批准执行</p>
       )}
     </div>

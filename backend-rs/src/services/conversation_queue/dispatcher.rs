@@ -62,6 +62,17 @@ async fn pause(
     let event = changed(&mut tx, &ctx).await?;
     tx.commit().await?;
     state.bus.publish_event(event);
+    if reason == "budget" {
+        crate::services::alerts::Alert::Tokens
+            .set(
+                &state.db,
+                Some(&state.config),
+                &ctx.user_id,
+                &ctx.bot_id,
+                true,
+            )
+            .await;
+    }
     Ok(())
 }
 
@@ -83,7 +94,8 @@ async fn dispatch(state: &AppState, user: &str, conversation: &str) -> Result<()
         (ctx.revision, head, action)
     };
     let input = Input {
-        model_choice: head.model_choice.map(|v| v.0),
+        timezone: head.timezone,
+        model_choice: head.model_choice.map(|v| v.0.canonicalized()),
         require_review: head.require_review,
         text: head.text,
         attachments: head.attachments.0,

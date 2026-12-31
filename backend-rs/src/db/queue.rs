@@ -43,7 +43,7 @@ pub async fn pending(
     conversation: &str,
 ) -> Result<Vec<PendingInput>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT id, client_msg_id, text, attachments, created_at, require_review, model_choice FROM queue_items
+        "SELECT id, client_msg_id, text, attachments, created_at, require_review, model_choice, timezone FROM queue_items
          WHERE conversation_id = ? AND position IS NOT NULL ORDER BY position",
     )
     .bind(conversation)
@@ -56,7 +56,7 @@ pub async fn first(
     conversation: &str,
 ) -> Result<Option<PendingInput>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT id, client_msg_id, text, attachments, created_at, require_review, model_choice FROM queue_items
+        "SELECT id, client_msg_id, text, attachments, created_at, require_review, model_choice, timezone FROM queue_items
          WHERE conversation_id = ? AND position IS NOT NULL ORDER BY position LIMIT 1",
     )
     .bind(conversation)
@@ -154,10 +154,10 @@ pub async fn enqueue(
     hash: &str,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO queue_items(id, conversation_id, client_msg_id, request_hash, text, attachments, created_at, require_review, model_choice, position)
-         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM queue_items WHERE conversation_id = ? AND position IS NOT NULL))"
+        "INSERT INTO queue_items(id, conversation_id, client_msg_id, request_hash, text, attachments, created_at, require_review, model_choice, timezone, position)
+         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM queue_items WHERE conversation_id = ? AND position IS NOT NULL))"
     ).bind(&row.id).bind(conversation).bind(&row.client_msg_id).bind(hash).bind(&row.text)
-        .bind(&row.attachments).bind(&row.created_at).bind(row.require_review).bind(&row.model_choice).bind(conversation).execute(db).await?;
+        .bind(&row.attachments).bind(&row.created_at).bind(row.require_review).bind(&row.model_choice).bind(&row.timezone).bind(conversation).execute(db).await?;
     Ok(())
 }
 
@@ -200,7 +200,7 @@ pub async fn finish(
     turn: Option<&str>,
 ) -> Result<(), sqlx::Error> {
     let result = sqlx::query(
-        "UPDATE queue_items SET text = NULL, attachments = NULL, model_choice = NULL, position = NULL,
+        "UPDATE queue_items SET text = NULL, attachments = NULL, model_choice = NULL, timezone = NULL, position = NULL,
              finished_at = ?, turn_id = ? WHERE conversation_id = ? AND id = ? AND position IS NOT NULL"
     ).bind(super::now_iso()).bind(turn).bind(conversation).bind(id).execute(db).await?;
     if result.rows_affected() != 1 {

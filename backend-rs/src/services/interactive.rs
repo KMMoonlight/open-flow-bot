@@ -21,6 +21,13 @@ pub(crate) async fn prepare(
     conversation: &str,
     input: &Input,
 ) -> Result<String> {
+    if let Some(choice) = &input.model_choice {
+        state
+            .runtime
+            .providers
+            .refresh_provider(&choice.provider)
+            .await;
+    }
     let mut files = Vec::new();
     for id in &input.attachments {
         let file = db::files::find_for_user(&state.db, id, user)
@@ -167,7 +174,9 @@ pub(crate) async fn store(
         .take(60)
         .collect::<String>();
     db::conversations::touch_input(db, cid, &title, &now).await?;
-    crate::agent::turn::ready_to_start(&mut *db, &id).await?;
+    let timezone = (content == input.text && !input.require_review && input.attachments.is_empty())
+        .then_some(input.timezone.as_deref().unwrap_or_default());
+    crate::agent::turn::ready_to_start(&mut *db, &id, timezone).await?;
     let event = stage_event(
         db,
         ctx,
@@ -259,7 +268,7 @@ pub(crate) async fn submit(
         }
         tx.commit().await?;
     }
-    input.validate_review(&state.config, user)?;
+    input.validate_options(&state.config, user)?;
     let content = prepare(state, user, conversation, &input).await?;
     let _guard = TURN_CREATE_LOCK.lock().await;
     let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
@@ -273,17 +282,19 @@ pub(crate) async fn submit(
         return Err(QueueError::Invalid("unknown attachment"));
     }
     let model = if input.model_choice.is_some() {
-        Some(
-            crate::services::model_choices::resolve(
-                state,
-                &mut tx,
-                user,
-                &ctx.bot_id,
-                &input,
-                &content,
-            )
-            .await?,
-        )
+        match super::model_choices::resolve(state, &mut tx, user, &ctx.bot_id, &input, &content)
+            .await
+        {
+            Ok(model) => Some(model),
+            Err(QueueError::CapacityBudget) => {
+                tx.rollback().await?;
+                super::alerts::Alert::Tokens
+                    .set(&state.db, Some(&state.config), user, &ctx.bot_id, true)
+                    .await;
+                return Err(QueueError::CapacityBudget);
+            }
+            Err(error) => return Err(error),
+        }
     } else {
         None
     };

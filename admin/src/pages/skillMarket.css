@@ -1,0 +1,175 @@
+.skill-market,
+.skill-info {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.65;
+}
+.skill-toolbar,
+.skill-buttons,
+.skill-row,
+.skill-copy small {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.skill-toolbar select {
+  width: auto;
+}
+.skill-search {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+.skill-search svg {
+  position: absolute;
+  top: 50%;
+  left: 12px;
+  transform: translateY(-50%);
+  color: var(--color-ink-muted);
+  pointer-events: none;
+}
+.skill-search .input {
+  padding-left: 36px;
+}
+.skill-row {
+  padding: 16px 0;
+  gap: 16px;
+  justify-content: space-between;
+}
+.skill-row + .skill-row {
+  border-top: 1px solid var(--color-hairline);
+}
+.skill-copy {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.skill-copy small {
+  color: var(--color-ink-muted);
+  font-size: 13px;
+}
+.skill-copy h2,
+.skill-copy h3,
+.skill-info h3 {
+  color: var(--color-ink);
+  font-size: 16px;
+  font-weight: 600;
+}
+.skill-copy p,
+.skill-info dd {
+  color: var(--color-ink-secondary);
+}
+.skill-row > .btn,
+.skill-row > .skill-buttons,
+.skill-row svg {
+  flex-shrink: 0;
+}
+.skill-info .skill-buttons {
+  flex-wrap: wrap;
+}
+.skill-info dl {
+  display: grid;
+  gap: 4px 12px;
+  grid-template-columns: auto minmax(0, 1fr);
+}
+.skill-info dt,
+.skill-empty {
+  color: var(--color-ink-muted);
+}
+.skill-info summary {
+  cursor: pointer;
+  padding: 4px 0;
+}
+.skill-info pre {
+  white-space: pre-wrap;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--color-canvas);
+  font-size: 13px;
+}
+.skill-directory {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.skill-directory > h2 {
+  margin-bottom: 4px;
+  color: var(--color-ink-secondary);
+  font-size: 14px;
+  font-weight: 600;
+}
+.skill-directory .skill-stat {
+  display: inline-block;
+}
+.skill-directory h3 a:hover {
+  text-decoration: underline;
+}
+.skill-directory > .btn {
+  justify-self: center;
+}
+.skill-empty {
+  padding: 32px 0;
+  text-align: center;
+}
+@media (max-width: 639px) {
+  .ws-app .ui-tabs-underline.skill-tabs {
+    justify-content: space-between;
+    gap: 0;
+  }
+  .ws-app .ui-tabs-underline.skill-tabs > a {
+    padding-inline: 4px;
+  }
+  .skill-market,
+  .skill-info {
+    font-size: 15px;
+  }
+  .dialog-panel:has(#skill-import) .btn {
+    padding-inline: 8px;
+  }
+  .dialog-panel:has(#skill-import) .skill-import-back {
+    margin-right: auto;
+  }
+  .skill-row:has(> .skill-buttons) {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .skill-row > .skill-buttons {
+    justify-content: space-between;
+    gap: 4px;
+  }
+  .skill-row > .skill-buttons .btn {
+    padding-inline: 8px;
+  }
+  .skill-toolbar select {
+    max-width: 112px;
+  }
+  .skill-market .input,
+  .skill-info .input {
+    font-size: 16px;
+  }
+}
+@media (pointer: coarse) {
+  .skill-directory h3 a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+  .skill-directory .skill-copy {
+    gap: 0;
+  }
+  .skill-directory .skill-row {
+    padding-block: 8px 12px;
+  }
+  .skill-directory > .btn,
+  .skill-row .btn,
+  .skill-info summary,
+  .skill-info .btn,
+  .skill-info .up-link {
+    min-height: 44px;
+  }
+}

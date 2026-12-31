@@ -5,6 +5,12 @@ use ts_rs::TS;
 #[derive(Clone, Serialize, Deserialize, TS)]
 pub struct SkillManifest {
     pub kind: String,
+    #[serde(default)]
+    pub accept: String,
+    #[serde(default)]
+    pub output: String,
+    #[serde(default)]
+    pub multiple: bool,
     pub title: String,
     pub name: String,
     pub description: String,

@@ -6,12 +6,16 @@ use sha2::{Digest, Sha256};
 use tokio::sync::mpsc;
 use tokio::time::{Duration, sleep};
 
+use super::model_catalog::{Catalog, Model, Snapshot};
 use super::types::{Message, ProviderEvent, ToolCall};
 
 #[derive(Clone, Debug, Default)]
 pub struct RequestOptions {
     pub reasoning_effort: Option<String>,
     pub max_output_tokens: Option<u32>,
+    pub adaptive: bool,
+    pub validated_effort: bool,
+    pub disable_thinking: bool,
 }
 
 pub(crate) fn streaming_client(timeout: Duration) -> Result<reqwest::Client, reqwest::Error> {
@@ -23,6 +27,14 @@ pub(crate) fn streaming_client(timeout: Duration) -> Result<reqwest::Client, req
 
 #[async_trait]
 pub trait Provider: Send + Sync {
+    fn protocol(&self) -> &str {
+        ""
+    }
+
+    async fn list_models(&self) -> Vec<Model> {
+        vec![]
+    }
+
     async fn stream(
         &self,
         messages: Vec<Message>,
@@ -329,9 +341,14 @@ async fn send_text(tx: &mpsc::Sender<ProviderEvent>, text: &str) {
     }
 }
 
+struct Registered {
+    provider: Arc<dyn Provider>,
+    default_model: Option<String>,
+    catalog: Catalog,
+}
+
 pub struct ProviderRouter {
-    providers: std::sync::RwLock<std::collections::HashMap<String, Arc<dyn Provider>>>,
-    models: std::sync::RwLock<std::collections::HashMap<String, String>>,
+    providers: std::sync::RwLock<std::collections::HashMap<String, Arc<Registered>>>,
     fallbacks: std::sync::RwLock<Vec<String>>,
 }
 
@@ -349,7 +366,6 @@ impl ProviderRouter {
     pub fn new(config: &crate::config::Config) -> Arc<Self> {
         let router = Self {
             providers: std::sync::RwLock::new(std::collections::HashMap::new()),
-            models: std::sync::RwLock::new(std::collections::HashMap::new()),
             fallbacks: std::sync::RwLock::new(Vec::new()),
         };
         router.reload_static(config);
@@ -362,13 +378,8 @@ impl ProviderRouter {
                 .providers
                 .write()
                 .unwrap_or_else(|error| error.into_inner());
-            let mut models = self
-                .models
-                .write()
-                .unwrap_or_else(|error| error.into_inner());
             for name in STATIC_PROVIDERS {
                 providers.remove(*name);
-                models.remove(*name);
             }
         }
         *self
@@ -476,33 +487,93 @@ impl ProviderRouter {
     }
 
     pub fn register(&self, name: &str, provider: Arc<dyn Provider>, default_model: Option<String>) {
+        self.register_catalog(name, provider, default_model, Vec::new());
+    }
+
+    pub(crate) fn register_catalog(
+        &self,
+        name: &str,
+        provider: Arc<dyn Provider>,
+        default_model: Option<String>,
+        models: Vec<Model>,
+    ) {
+        let catalog = if models.is_empty() {
+            Catalog::default()
+        } else {
+            Catalog::seeded(models)
+        };
+        let registered = Registered {
+            provider,
+            default_model: default_model.filter(|m| !m.trim().is_empty()),
+            catalog,
+        };
         self.providers
             .write()
-            .unwrap_or_else(|error| error.into_inner())
-            .insert(name.to_string(), provider);
-        let mut models = self
-            .models
-            .write()
-            .unwrap_or_else(|error| error.into_inner());
-        match default_model {
-            Some(model) if !model.trim().is_empty() => {
-                models.insert(name.to_string(), model);
-            }
-            _ => {
-                models.remove(name);
-            }
-        }
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(name.into(), Arc::new(registered));
     }
 
     pub fn unregister(&self, name: &str) {
         self.providers
             .write()
-            .unwrap_or_else(|error| error.into_inner())
+            .unwrap_or_else(|e| e.into_inner())
             .remove(name);
-        self.models
-            .write()
-            .unwrap_or_else(|error| error.into_inner())
-            .remove(name);
+    }
+
+    pub(crate) async fn refresh_models(&self, force: bool) {
+        use futures_util::StreamExt;
+        let providers = self
+            .providers
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .cloned()
+            .collect::<Vec<_>>();
+        futures_util::stream::iter(providers)
+            .for_each_concurrent(8, |entry| async move {
+                entry.catalog.refresh(entry.provider.as_ref(), force).await;
+            })
+            .await;
+    }
+
+    pub(crate) async fn refresh_provider(&self, name: &str) {
+        let entry = self
+            .providers
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(name)
+            .cloned();
+        if let Some(entry) = entry {
+            entry.catalog.refresh(entry.provider.as_ref(), false).await;
+        }
+    }
+
+    pub(crate) fn catalog(&self, name: &str) -> Snapshot {
+        self.providers
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(name)
+            .map(|entry| entry.catalog.snapshot())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn capabilities(
+        &self,
+        name: &str,
+        model: &str,
+    ) -> super::model_capabilities::Capabilities {
+        self.catalog(name)
+            .models
+            .iter()
+            .find(|item| item.id == model)
+            .map(|item| item.capabilities.clone())
+            .unwrap_or_else(|| {
+                super::model_capabilities::Capabilities::for_model(
+                    self.get(name).protocol(),
+                    model,
+                    &Value::Null,
+                )
+            })
     }
 
     pub fn is_available(&self, name: &str) -> bool {
@@ -520,7 +591,7 @@ impl ProviderRouter {
         providers
             .get(name)
             .or_else(|| providers.get("mock"))
-            .cloned()
+            .map(|entry| entry.provider.clone())
             .expect("mock provider is always registered")
     }
 
@@ -537,11 +608,11 @@ impl ProviderRouter {
     }
 
     pub fn default_model(&self, name: &str) -> Option<String> {
-        self.models
+        self.providers
             .read()
-            .unwrap_or_else(|error| error.into_inner())
+            .unwrap_or_else(|e| e.into_inner())
             .get(name)
-            .cloned()
+            .and_then(|entry| entry.default_model.clone())
     }
 
     pub fn fallback_names(&self) -> Vec<String> {

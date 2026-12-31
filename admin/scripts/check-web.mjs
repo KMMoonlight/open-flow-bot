@@ -6,7 +6,7 @@ import { mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium } from 'playwright';
+import { chromium, devices } from 'playwright';
 import { applyPreviewPolicy, checkChat } from './check-chat.mjs';
 
 const adminDir = fileURLToPath(new URL('..', import.meta.url));
@@ -66,6 +66,55 @@ async function api(page, method, url, data) {
 async function closeDialog(page) {
   await page.getByRole('dialog').waitFor({ state: 'hidden' });
 }
+async function checkMobileAccess(base, storageState) {
+  for (const [device, paths, session] of [
+    ['iPhone 13', ['/login', '/admin/login', '/']],
+    ['Pixel 7', ['/conversations/example?turn=1', '/notifications/open/123', '/admin/'], storageState],
+    ['iPad Pro 11 landscape', ['/', '/admin/users'], storageState],
+    ['iPadOS desktop', ['/approvals', '/admin/login'], storageState],
+  ]) {
+    const context = await browser.newContext({ ...devices[device], storageState: session });
+    if (device === 'iPadOS desktop') {
+      await context.addInitScript(() => {
+        Object.defineProperty(navigator, 'platform', { value: 'MacIntel' });
+        Object.defineProperty(navigator, 'maxTouchPoints', { value: 5 });
+      });
+    }
+    await applyPreviewPolicy(context);
+    const requests = [];
+    const tab = await context.newPage();
+    tab.on('pageerror', error => errors.push(error.message));
+    tab.on('request', request => {
+      if (new URL(request.url()).pathname.startsWith('/v1/')) requests.push(request.url());
+    });
+    for (const path of paths) {
+      await tab.goto(base + path);
+      await tab.getByRole('heading', { level: 1, name: '请在电脑上打开 Wency' }).waitFor();
+      assert.equal(tab.url(), base + path);
+      assert.equal(await tab.locator('form, button, a, link[rel="manifest"]').count(), 0);
+      await noOverflow(tab, device + path);
+    }
+    assert.deepEqual(requests, [], device);
+    assert.equal(await tab.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).length), 0);
+    await context.close();
+  }
+  console.log('PASS: phones and tablets stop before login, session requests and worker registration on both Web entries');
+}
+async function checkChatAvatars(page, tone) {
+  const chat = page.getByLabel('对话消息');
+  const user = chat.locator('.ws-message-user .ui-avatar-user');
+  const assistant = chat.locator('.ws-message-bot .ws-avatar');
+  await page.locator(`.ws-bot-pill .ws-avatar[data-tone="${tone}"]`).waitFor();
+  await assistant.waitFor();
+  await user.waitFor();
+  await user.locator('img').evaluate(img => img.decode());
+  assert.equal(await assistant.getAttribute('data-tone'), tone);
+  assert.ok(await chat.locator('.ws-message').evaluateAll(rows => rows.every(row => {
+    const content = row.querySelector('.ws-message-content').getBoundingClientRect();
+    const avatar = row.querySelector('.ws-avatar, .ui-avatar-user').getBoundingClientRect();
+    return row.classList.contains('ws-message-user') ? avatar.left > content.right : avatar.right < content.left;
+  })));
+}
 
 try {
   const apiPort = await freePort();
@@ -100,8 +149,12 @@ try {
   await page.getByRole('heading', { name: '总览', exact: true }).waitFor();
   assert.equal(await page.evaluate(() => document.documentElement.dataset.app), 'admin');
 
-  await page.getByRole('link', { name: '配置模型服务' }).waitFor();
+  await page.getByRole('link', { name: '配置模型服务', exact: true }).waitFor();
+  assert.equal(await page.getByText('配置模型服务', { exact: true }).count(), 1);
+  assert.equal(await page.getByRole('button', { name: '收起部署引导' }).count(), 0);
+  assert.equal(await page.getByText('近 7 天活动趋势').count(), 0);
   console.log('PASS: initial setup recovers from a failed request and links to model configuration');
+  await checkMobileAccess(base, await context.storageState());
 
   await page.goto(`${base}/admin/users`);
   await page.getByRole('button', { name: '新建用户' }).click();
@@ -150,17 +203,98 @@ try {
   await page.getByText('语义搜索', { exact: true }).waitFor({ state: 'hidden' });
   await page.getByText('memory-check after', { exact: true }).waitFor();
   assert.equal(await page.getByText('memory-check before', { exact: true }).count(), 0);
+  assert.equal(await page.locator('main').getByRole('combobox').count(), 0);
   console.log('PASS: editing a memory refreshes both search and the unfiltered list');
 
+  await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto(`${base}/bots`);
   for (const name of ['写作 Bot', '资料研究 Bot']) {
-    await page.getByRole('button', { name: '新建助手', exact: true }).first().click();
+    if (name === '写作 Bot') await page.getByRole('link', { name: '新建助手', exact: true }).click();
+    else await page.getByRole('button', { name: '新建助手', exact: true }).first().click();
+    const dialog = page.getByRole('dialog', { name: '新建助手' });
+    assert.equal(await dialog.getByText('从模板快速填写').count(), 0);
+    assert.ok(await dialog.getByRole('radio', { name: '自动' }).isChecked());
     await page.getByLabel('名称', { exact: true }).fill(name);
+    if (name === '写作 Bot') {
+      await dialog.getByRole('radio', { name: '小猫' }).check();
+      await dialog.getByRole('radio', { name: '樱花粉' }).check();
+      assert.equal(await dialog.locator('.ws-clay-option .ws-avatar[data-tone="6"]').count(), 20);
+      await page.route('**/v1/bots', route => route.fulfill({ status: 503, json: { detail: '保存失败' } }), { times: 1 });
+      await dialog.getByRole('button', { name: '创建助手', exact: true }).click();
+      const error = dialog.getByRole('alert');
+      await error.waitFor();
+      assert.ok(await error.evaluate(el => el.checkVisibility() && document.elementFromPoint(
+        el.getBoundingClientRect().left + 12, el.getBoundingClientRect().bottom - 4,
+      )?.closest('[role="alert"]') === el));
+      assert.ok(await dialog.getByRole('radio', { name: '小猫' }).isChecked());
+      assert.ok(await dialog.getByRole('radio', { name: '樱花粉' }).isChecked());
+    }
     await page.getByRole('button', { name: '创建助手', exact: true }).click();
     await closeDialog(page);
     await page.locator("main").getByText(name, { exact: true }).waitFor();
     await page.getByRole('navigation', { name: '助手列表' }).getByRole('button', { name: new RegExp(name) }).waitFor();
+    const card = page.getByRole('article').filter({ hasText: name });
+    assert.equal(await card.locator('.ws-avatar').getAttribute('data-tone'), name === '写作 Bot' ? '6' : '5');
+    assert.equal(await card.locator('.ws-avatar').getAttribute('data-shape'), name === '写作 Bot' ? 'cat' : 'dome');
   }
+  const writer = page.getByRole('article').filter({ hasText: '写作 Bot' });
+  for (const [avatar, tone] of [['自动', '3'], ['水滴', '2']]) {
+    await writer.getByRole('button', { name: '更换头像' }).click();
+    if (avatar === '水滴') await page.getByRole('dialog').getByRole('radio', { name: '薄荷绿' }).check();
+    await page.getByRole('dialog').getByRole('radio', { name: avatar, exact: true }).check();
+    await page.getByRole('button', { name: '保存更改', exact: true }).click();
+    await closeDialog(page);
+    await writer.locator(`.ws-avatar[data-tone="${tone}"]`).waitFor();
+  }
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.getByRole('link', { name: '新建群聊', exact: true }).click();
+  await page.getByRole('textbox', { name: '群名' }).waitFor();
+  await page.getByRole('button', { name: '取消', exact: true }).click();
+  await page.getByLabel('账号与设置', { exact: true }).click();
+  await page.getByRole('link', { name: '更换我的头像' }).click();
+  await page.getByRole('radio', { name: '人物 3' }).check();
+  await page.getByRole('button', { name: '保存头像' }).click();
+  await closeDialog(page);
+  assert.equal((await api(page, 'GET', `${base}/v1/me`)).user.avatar, 'face:3');
+  console.log('PASS: sidebar creation paths, assistant avatar edit and account avatar persistence');
+  await page.getByRole('button', { name: '更换头像', exact: true }).click();
+  const input = page.getByLabel('选择头像图片', { exact: true });
+  await input.setInputFiles({ name: 'broken.png', mimeType: 'image/png', buffer: Buffer.from('invalid') });
+  await page.getByRole('dialog').getByRole('alert').waitFor();
+  assert.ok(await page.getByRole('radio', { name: '人物 3' }).isChecked());
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 320;
+    canvas.height = 160;
+    canvas.getContext('2d').fillRect(0, 0, 160, 160);
+    return canvas.toDataURL().split(',')[1];
+  });
+  await input.setInputFiles({ name: 'profile.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') });
+  const preview = page.getByAltText('头像预览');
+  const beforeCrop = await preview.getAttribute('src');
+  await page.getByRole('slider', { name: '左右调整' }).press('Home');
+  assert.notEqual(await preview.getAttribute('src'), beforeCrop);
+  await page.getByRole('button', { name: '保存头像' }).click();
+  await closeDialog(page);
+  await page.reload();
+  const uploaded = page.locator('main .ui-avatar-user img');
+  await uploaded.evaluate(img => img.decode());
+  assert.deepEqual(await uploaded.evaluate(img => [img.naturalWidth, img.naturalHeight]), [128, 128]);
+  console.log('PASS: invalid avatar recovery, image crop, upload and reload');
+  const defaultMemory = await api(page, 'GET', `${base}/v1/memories`);
+  const memoryBots = await api(page, 'GET', `${base}/v1/bots`);
+  await page.goto(`${base}/files`);
+  await page.getByRole('link', { name: '记忆', exact: true }).click();
+  const memoryFilter = page.getByRole('combobox', { name: '按助手筛选记忆' });
+  await page.getByText('memory-check after', { exact: true }).waitFor();
+  assert.equal(await memoryFilter.inputValue(), defaultMemory.bot_id);
+  assert.deepEqual(await memoryFilter.locator('option').evaluateAll(options => options.map(o => o.value)), memoryBots.map(b => b.id));
+  await memoryFilter.selectOption({ label: '写作 Bot' });
+  await page.getByText('添加第一条记忆', { exact: true }).waitFor();
+  await memoryFilter.selectOption(defaultMemory.bot_id);
+  await page.getByText('memory-check after', { exact: true }).waitFor();
+  console.log('PASS: memory filter hides for one assistant, selects the default and switches between real assistants');
+
   await page.goto(base);
   await page.getByRole('heading', { name: '开始一项工作' }).waitFor();
   assert.equal(await page.evaluate(() => document.documentElement.dataset.app), 'workspace');
@@ -187,21 +321,21 @@ try {
   const homeConversation = await api(page, 'GET', `${base}/v1${new URL(page.url()).pathname}`);
   const allBots = await api(page, 'GET', `${base}/v1/bots`);
   assert.equal(homeConversation.bot_id, allBots.find((bot) => bot.name === '写作 Bot').id);
+  await checkChatAvatars(page, '2');
   console.log('PASS: Bot search, live Bot list, details and keyboard send with a real attachment');
 
   await page.goto(`${base}/conversations`);
+  await page.getByLabel('按助手筛选对话').selectOption({label: '写作 Bot'});
   await page.getByRole('button', { name: '新建对话', exact: true }).first().click();
-  await page.getByLabel('标题', { exact: true }).fill('Web 跨设备会话');
-  await page.getByRole('dialog').getByLabel('助手', { exact: true }).selectOption({ label: '写作 Bot' });
-  await page.getByRole('button', { name: '创建对话', exact: true }).click();
-  await closeDialog(page);
-  await page.getByRole('textbox', { name: '消息内容' }).fill('/echo web-smoke-response');
-  await page.getByRole('button', { name: '发送', exact: true }).click();
+  await page.getByRole('textbox', { name: '任务内容' }).fill('/echo web-smoke-response');
+  assert.equal(await page.getByRole('dialog').count(), 0);
+  await page.getByRole('button', { name: '开始对话', exact: true }).click();
   await page.getByLabel('对话消息').getByText('web-smoke-response', { exact: true }).waitFor();
   await page.reload();
   await page.getByLabel('对话消息').getByText('web-smoke-response', { exact: true }).waitFor();
   const chatUrl = page.url();
-  assert.equal(await page.getByRole('heading', { name: 'Web 跨设备会话' }).count(), 1);
+  await checkChatAvatars(page, '2');
+  assert.equal((await api(page, 'GET', base + '/v1' + new URL(chatUrl).pathname)).bot_id, homeConversation.bot_id);
   console.log('PASS: multiple Bots and conversation replies');
 
   await checkChat({ context, base, api, output, errors });
@@ -231,14 +365,55 @@ try {
   await new Promise((resolve) => mcp.listen(0, '127.0.0.1', resolve));
   await page.goto(`${base}/mcp`);
   await page.getByRole('button', { name: '添加服务', exact: true }).first().click();
+  await page.getByRole('button', { name: '粘贴配置', exact: true }).focus();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await page.getByRole('button', { name: '手动配置', exact: true }).getAttribute('aria-pressed'), 'true');
   await page.getByLabel('名称', { exact: true }).fill('外部服务回归');
-  await page.getByLabel('URL', { exact: true }).fill(`http://127.0.0.1:${mcp.address().port}/mcp`);
+  await page.getByLabel('服务地址', { exact: true }).fill(`http://127.0.0.1:${mcp.address().port}/mcp`);
+  await page.getByLabel('认证方式', { exact: true }).selectOption('header');
   await page.getByLabel('已保存的凭证', { exact: true }).selectOption('external_api_token');
-  await page.getByRole('button', { name: '添加', exact: true }).click();
+  await page.getByRole('button', { name: '添加并连接', exact: true }).click();
   await closeDialog(page);
-  await page.getByText('外部服务回归', { exact: true }).first().waitFor();
+  await page.getByRole('article', { name: '外部服务回归' }).getByText('已连接 · 1 个工具').waitFor();
   assert.ok(authenticatedCalls > 0, 'MCP request must use the saved credential');
   console.log('PASS: encrypted credentials connect to an authenticated MCP service');
+
+  const endpoint = `http://127.0.0.1:${mcp.address().port}/mcp`;
+  const mcpDialog = page.getByRole('dialog');
+  const callsBeforeImport = authenticatedCalls;
+  await page.getByRole('button', { name: '添加服务', exact: true }).click();
+  await mcpDialog.getByRole('textbox').fill(JSON.stringify({ mcpServers: {
+    '项目进度': { url: endpoint, headers: { Authorization: 'Bearer smoke-private-token' } },
+    '不完整的配置': { args: [] },
+  } }));
+  await mcpDialog.getByRole('button', { name: '解析配置' }).click();
+  await mcpDialog.getByLabel('选择要添加的服务').selectOption('1');
+  assert.ok(await mcpDialog.getByRole('button', { name: '添加并连接' }).isDisabled());
+  await mcpDialog.getByLabel('选择要添加的服务').selectOption('0');
+  assert.equal(authenticatedCalls, callsBeforeImport);
+  await mcpDialog.getByRole('button', { name: '添加并连接' }).click();
+  await closeDialog(page);
+  await page.getByRole('article', { name: '项目进度' }).getByText('已连接 · 1 个工具').waitFor();
+  assert.equal(authenticatedCalls, callsBeforeImport * 2);
+  const importedServers = await api(page, 'GET', `${base}/v1/mcp/servers`);
+  assert.ok(!JSON.stringify(importedServers).includes('smoke-private-token'));
+
+  await page.getByRole('button', { name: '添加服务', exact: true }).click();
+  await mcpDialog.getByRole('button', { name: '通过链接' }).click();
+  await mcpDialog.getByLabel('服务地址').fill(endpoint);
+  await mcpDialog.getByRole('button', { name: '添加并连接' }).click();
+  await closeDialog(page);
+  const byLink = page.getByRole('article', { name: '127.0.0.1' });
+  await byLink.getByText('连接失败').waitFor();
+  await byLink.getByRole('button', { name: '编辑' }).click();
+  await mcpDialog.getByLabel('认证方式').selectOption('bearer');
+  await mcpDialog.getByLabel('访问令牌').fill('smoke-private-token');
+  await mcpDialog.getByRole('button', { name: '保存并连接' }).click();
+  await closeDialog(page);
+  await byLink.getByText('已连接 · 1 个工具').waitFor();
+  assert.equal((await api(page, 'GET', `${base}/v1/mcp/servers`)).length, importedServers.length + 1);
+  console.log('PASS: MCP JSON import, preview, link, failed connection and in-place repair');
 
   const mobile = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, storageState: await context.storageState() });
   const phone = await mobile.newPage();
@@ -252,12 +427,16 @@ try {
   await phone.getByRole('dialog').waitFor({ state: 'hidden' });
   assert.ok(await phone.getByRole('button', { name: '打开菜单' }).evaluate((element) => document.activeElement === element), 'Closing navigation must restore focus after its exit');
   await phone.getByRole('button', { name: '新建助手', exact: true }).click();
+  const avatar = phone.getByRole('radio', { name: '圆顶' });
+  await avatar.tap();
+  assert.ok(await avatar.isChecked());
   const bounds = await phone.getByRole('dialog').boundingBox();
   assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 390);
   await phone.keyboard.press('Escape');
   await phone.screenshot({ path: path.join(output, 'mobile-bots.png'), fullPage: true, animations: 'disabled' });
   await phone.goto(chatUrl);
   await phone.getByLabel('对话消息').getByText('web-smoke-response', { exact: true }).waitFor();
+  await checkChatAvatars(phone, '2');
   const composerBounds = await phone.getByRole('textbox', { name: '消息内容' }).boundingBox();
   assert.ok(composerBounds.y > 0 && composerBounds.y + composerBounds.height < 844, 'Mobile composer must stay in the viewport');
   await phone.getByRole('textbox', { name: '消息内容' }).fill('手机换行');
@@ -279,7 +458,7 @@ try {
   await closeDialog(phone);
   assert.equal(await phone.evaluate(() => document.body.style.overflow), '');
   await phone.emulateMedia({ reducedMotion: 'no-preference' });
-  console.log('PASS: mobile navigation, scroll locking and form dialogs');
+  console.log('PASS: narrow desktop touch navigation, scroll locking and form dialogs');
   console.log('PASS: animated panels restore focus; reduced motion disables animations and releases scroll lock');
 
   const workspacePaths = ['/', '/bots', '/conversations', '/connections/credentials', '/connections', '/account', '/settings', '/jobs', '/approvals', '/notifications', '/files', '/memories', '/skills', '/goals', '/subagents', '/snapshots', '/webhooks', '/hooks', '/devices', '/search'];

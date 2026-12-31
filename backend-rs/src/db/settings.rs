@@ -14,8 +14,8 @@ pub async fn value(
     Ok(row.map(|(value,)| value))
 }
 
-pub async fn set(
-    pool: &SqlitePool,
+pub async fn set<'e>(
+    pool: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
     user_id: &str,
     key: &str,
     value: &str,

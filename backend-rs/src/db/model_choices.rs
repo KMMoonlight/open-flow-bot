@@ -139,7 +139,7 @@ pub async fn usage(
               SUM(CASE WHEN estimated THEN input_tokens+output_tokens ELSE 0 END),
               SUM(status<>'completed'),0,SUM(CASE WHEN cost_usd>0 THEN cost_usd END),
               SUM(CASE WHEN cost_usd>0 THEN 0 ELSE 1 END)
-            FROM side_questions WHERE turn_id IN (SELECT id FROM chain) AND user_id=?2 HAVING COUNT(*)>0
+            FROM side_questions WHERE turn_id IN (SELECT id FROM chain) AND user_id=?2 AND model<>'' HAVING COUNT(*)>0
          )
          SELECT a.*,COALESCE(p.provider,json_extract(r.choice,'$.provider')) provider,
             COALESCE(p.model,json_extract(r.choice,'$.model')) model,

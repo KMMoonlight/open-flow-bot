@@ -21,18 +21,30 @@ pub struct SkillUpsert {
     pub pinned: Option<bool>,
 }
 
-pub async fn list(State(state): State<AppState>, device: Device) -> Json<Vec<SkillSummary>> {
+#[derive(Deserialize)]
+pub struct SkillFilter {
+    personal: Option<bool>,
+}
+
+pub async fn list(
+    State(state): State<AppState>,
+    device: Device,
+    axum::extract::Query(filter): axum::extract::Query<SkillFilter>,
+) -> Json<Vec<SkillSummary>> {
     let store = SkillStore::new(state.config.skills_dir_for_user(&device.user_id));
-    let skills: Vec<SkillSummary> = store
-        .list()
-        .into_iter()
-        .map(|skill| SkillSummary {
-            name: skill.name,
-            description: skill.description,
-            updated_at: skill.updated_at,
-            pinned: skill.pinned,
-        })
-        .collect();
+    let skills: Vec<SkillSummary> = if filter.personal.unwrap_or(false) {
+        store.personal()
+    } else {
+        store.list()
+    }
+    .into_iter()
+    .map(|skill| SkillSummary {
+        name: skill.name,
+        description: skill.description,
+        updated_at: skill.updated_at,
+        pinned: skill.pinned,
+    })
+    .collect();
     Json(skills)
 }
 
@@ -124,7 +136,7 @@ pub async fn upsert(
     ))
 }
 
-async fn job_skill_references(
+pub(super) async fn job_skill_references(
     state: &AppState,
     user_id: &str,
 ) -> Result<std::collections::HashMap<String, i64>, ApiError> {

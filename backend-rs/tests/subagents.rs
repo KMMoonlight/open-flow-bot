@@ -155,6 +155,23 @@ async fn background_subagent_returns_run_and_completes() {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
     assert_eq!(notification.as_deref(), Some("subagent.completed"));
+    let (status, inbox) = call(&state, &token, "GET", "/v1/notifications", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(inbox["entries"], json!([]));
+    assert_eq!(inbox["unread_count"], 0);
+    let (status, activity) = call(
+        &state,
+        &token,
+        "POST",
+        "/v1/notifications/activity",
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        activity["conversation_unread"],
+        json!([{"conversation":latest["child_conversation_id"],"count":1}])
+    );
 }
 
 #[tokio::test]

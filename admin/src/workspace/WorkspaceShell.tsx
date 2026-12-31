@@ -1,3 +1,4 @@
+import { animateList } from "@/components/listMotion";
 import { Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate, useNavigationType } from "react-router-dom";
 import {
@@ -6,28 +7,30 @@ import {
   ChevronRight,
   ChevronsUpDown,
   Clock3,
+  Moon,
   FolderKanban,
   FolderOpen,
   History,
   Inbox,
   LogOut,
   Menu,
+  MessageSquare,
   Plus,
   Search,
   Settings2,
-  Users,
   X,
 } from "lucide-react";
 import { BrandMark } from "@/components/BrandMark";
+import { enterMenu, enterNavigation, useIdentityMotion, usePageMotion, usePanelShift } from "@/components/motion";
 import { useDevMode } from "@/devMode";
-import { ThemeToggle } from "@/theme";
+import { ThemeToggle, useTheme } from "@/theme";
 import { useRoutePanel } from "@/hooks";
 import { formatRelative } from "@/api";
 import { useAuth } from "@/auth";
 import { useDialog } from "@/components/useDialog";
 import { BotAvatar, GroupAvatar, UserAvatar, botName } from "./BotAvatar";
-import { CommandPalette } from "./CommandPalette";
 import { WorkspaceProvider, useWorkspace } from "./WorkspaceContext";
+import { UnreadCount } from "./UnreadCount";
 import { Results } from "./Discovery";
 import { usePresence } from "./usePresence";
 import { dismissMenu, useMenu } from "./dismissMenu";
@@ -54,18 +57,18 @@ function Navigation({ onNavigate }: { onNavigate?: () => void }) {
     botPresence,
     conversations,
     recentChats,
-    unread,
     notices,
     decisions,
     summaryOnly,
     activeBot,
     selectBot,
-    loading,
     error,
     refresh,
   } = useWorkspace();
   const location = useLocation();
+  const unreadChats = recentChats.items.filter(chat => chat.unreadCount);
   const [query, setQuery] = useState("");
+  const { cycle } = useTheme();
   const openSearch = useRef<HTMLButtonElement>(null);
   const closeSearch = () => {
     setSearching(false);
@@ -88,9 +91,7 @@ function Navigation({ onNavigate }: { onNavigate?: () => void }) {
     location.pathname.startsWith("/snapshots");
   const inAutomation =
     location.pathname.startsWith("/jobs") ||
-    location.pathname.startsWith("/goals") ||
-    location.pathname.startsWith("/webhooks") ||
-    location.pathname.startsWith("/hooks");
+    location.pathname.startsWith("/goals");
   const accountMenu = useMenu();
   function leave() {
     accountMenu.current?.removeAttribute("open");
@@ -106,8 +107,21 @@ function Navigation({ onNavigate }: { onNavigate?: () => void }) {
   const showConnections =
     devMode ||
     !!me?.capabilities?.some((c) =>
-      ["webdav_documents", "github_reports", "weekly_drafts", "browser_handoff"].includes(c),
+      ["webdav_documents", "document_history", "report_history", "browser_handoff", "browser_history"].includes(c),
     );
+  const term = query.trim();
+  const shortcuts = [
+    { label: "新建对话", to: activeBot ? "/?bot=" + encodeURIComponent(activeBot.id) : "/", icon: Plus },
+    { label: "新建助手", to: "/bots?new=1", icon: Plus },
+    ...(me?.bot_teams_enabled ? [{ label: "新建群聊", to: "/teams?new=1", icon: Plus }] : []),
+    { label: "更换我的头像", to: "/account?avatar=1", icon: Settings2 },
+    { label: "待我处理", to: history ? "/executions?filter=attention" : "/approvals", icon: Inbox },
+    { label: "资料库与文件", to: "/files", icon: FolderOpen },
+    { label: "定时任务与自动化", to: "/jobs", icon: Clock3 },
+    { label: "通知", to: "/notifications", icon: Inbox },
+    { label: "偏好设置", to: "/settings", icon: Settings2 },
+    ...(showConnections ? [{ label: "服务与凭证", to: "/connections", icon: Settings2 }] : []),
+  ].filter(item => term ? item.label.includes(term) : item.icon === Plus);
   const sortedBots = bots
     .map((bot) => {
       const liveRank = botPresence.has(bot.id) ? 500 : 0;
@@ -124,7 +138,8 @@ function Navigation({ onNavigate }: { onNavigate?: () => void }) {
   const visibleProjects = projects.slice(0, 5);
 
   return (
-    <div className="ws-navigation">
+    <div ref={onNavigate ? undefined : enterNavigation} className="ws-navigation">
+      <div aria-hidden="true" className="nav-selection" />
       <div className="ws-side-top">
         <Brand />
         <div className="ws-side-actions">
@@ -144,14 +159,8 @@ function Navigation({ onNavigate }: { onNavigate?: () => void }) {
           </button>
         </div>
       </div>
-      {!searching && (
-        <Link to={activeBot ? `/?bot=${activeBot.id}` : "/"} onClick={leave} className="ws-new-chat">
-          <Plus size={16} strokeWidth={1.5} />
-          新对话
-        </Link>
-      )}
       {searching && (
-        <label className="ws-side-search">
+        <label ref={enterMenu} className="ws-side-search">
           <Search size={16} strokeWidth={1.5} aria-hidden="true" />
           <input
             autoFocus
@@ -213,21 +222,35 @@ function Navigation({ onNavigate }: { onNavigate?: () => void }) {
       )}
       <div className="ws-side-scroll">
         {searching ? (
-          <Results compact fixed={query.trim() ? undefined : "saved"} term={query} leave={leave} />
+          <>
+            <nav aria-label="快速操作" className="ws-hub-nav">
+              {shortcuts.map(({ label, icon: Icon, to }) => (
+                <Link key={to} to={to} className="ws-hub-link" onClick={leave}>
+                  <Icon size={16} strokeWidth={1.5} /><span>{label}</span>
+                </Link>
+              ))}
+              {"切换主题".includes(term) && (
+                <button type="button" className="ws-hub-link" onClick={() => { cycle(); leave(); }}>
+                  <Moon size={16} strokeWidth={1.5} /><span>切换主题</span>
+                </button>
+              )}
+            </nav>
+            <Results compact fixed={term ? undefined : "saved"} term={query} leave={leave} />
+          </>
         ) : (
           <>
             <div className="ws-section-label">
-              <span>助手</span>
-              <Link to="/bots" onClick={leave} aria-label="管理助手" title="管理助手">
-                <Settings2 size={15} strokeWidth={1.5} />
+              <Link to="/bots" onClick={leave}>管理助手</Link>
+              <Link to="/bots?new=1" onClick={leave}>
+                <Plus size={14} strokeWidth={1.5} />新建助手
               </Link>
             </div>
-            <nav aria-label="助手列表" className="ws-bot-list">
+            <nav ref={animateList} aria-label="助手列表" className="ws-bot-list">
               {visibleBots.map((bot) => {
                 const live = botPresence.get(bot.id);
                 const preview = recentChats.items.find((item) => item.bot_id === bot.id);
-                const unreadBot = conversations.some((c) => c.bot_id === bot.id && unread.has(c.id));
                 const name = botName(bot, botNames);
+                const newChatLabel = `与「${name}」开始新对话`;
                 const hint = live
                   ? live.label
                   : preview
@@ -242,34 +265,36 @@ function Navigation({ onNavigate }: { onNavigate?: () => void }) {
                   activeBot?.id === bot.id &&
                   (location.pathname === "/" || location.pathname.startsWith("/conversations/"));
                 return (
-                  <button
-                    key={bot.id}
-                    type="button"
-                    className={`ws-bot-row ${isBotActive ? "is-active" : ""}`}
-                    title={`${name} · ${hint}`}
-                    onClick={() => {
-                      selectBot(bot);
-                      leave();
-                    }}
-                    aria-current={isBotActive ? "true" : undefined}
-                  >
-                    <BotAvatar bot={bot} size="sm" status={live?.state} />
-                    <span className="ws-bot-row-name">{name}</span>
-                    {live ? (
-                      <span className="ws-bot-live" data-state={live.state}>
-                        {live.state === "waiting" ? "待确认" : "运行中"}
-                      </span>
-                    ) : unreadBot ? (
-                      <i className="ws-unread-dot" title="有新消息" />
-                    ) : null}
-                  </button>
+                  <div key={bot.id} className={`ws-bot-row ${isBotActive ? "is-active" : ""}`}>
+                    <button
+                      type="button"
+                      title={`${name} · ${hint}`}
+                      onClick={() => {
+                        selectBot(bot);
+                        leave();
+                      }}
+                      aria-current={isBotActive ? "true" : undefined}
+                    >
+                      <BotAvatar bot={bot} size="sm" status={live?.state} />
+                      <span className="ws-bot-row-name">{name}</span>
+                      {live ? (
+                        <span className="ws-bot-live" data-state={live.state}>
+                          {live.state === "waiting" ? "待确认" : "运行中"}
+                        </span>
+                      ) : null}
+                    </button>
+                    <Link
+                      to={`/?bot=${encodeURIComponent(bot.id)}`}
+                      className="ws-icon"
+                      aria-label={newChatLabel}
+                      title={newChatLabel}
+                      onClick={leave}
+                    >
+                      <Plus size={16} strokeWidth={1.5} />
+                    </Link>
+                  </div>
                 );
               })}
-              {!loading && !error && !visibleBots.length && (
-                <Link to="/bots" className="ws-side-empty" onClick={leave}>
-                  创建助手
-                </Link>
-              )}
             </nav>
             {bots.length > 6 && (
               <button
@@ -284,17 +309,16 @@ function Navigation({ onNavigate }: { onNavigate?: () => void }) {
             {(teamsEnabled || projectsEnabled) && (
               <>
                 <div className="ws-section-label ws-recent-label">
-                  <span>群聊</span>
-                  <Link
-                    to={teamsEnabled ? "/teams" : "/projects"}
-                    onClick={leave}
-                    aria-label={teamsEnabled ? "全部群聊" : "全部协作项目"}
-                    title={teamsEnabled ? "全部群聊" : "全部协作项目"}
-                  >
-                    <Plus size={15} strokeWidth={1.5} />
+                  <Link to={teamsEnabled ? "/teams" : "/projects"} onClick={leave}>
+                    {teamsEnabled ? "全部群聊" : "全部协作项目"}
                   </Link>
+                  {me?.bot_teams_enabled && (
+                    <Link to="/teams?new=1" onClick={leave}>
+                      <Plus size={14} strokeWidth={1.5} />新建群聊
+                    </Link>
+                  )}
                 </div>
-                <nav aria-label="群聊" className="ws-channel-list">
+                <nav ref={animateList} aria-label="群聊" className="ws-channel-list">
                   {teamsEnabled &&
                     visibleTeams.map((team) => (
                       <NavLink
@@ -313,22 +337,6 @@ function Navigation({ onNavigate }: { onNavigate?: () => void }) {
                         ) : null}
                       </NavLink>
                     ))}
-                  {teamsEnabled && visibleTeams.length === 0 && (
-                    <NavLink
-                      to="/teams"
-                      end
-                      onClick={leave}
-                      className={({ isActive }) => `ws-channel-row ws-channel-muted ${isActive ? "is-active" : ""}`}
-                    >
-                      <Users size={15} strokeWidth={1.5} />
-                      <span>新建群聊</span>
-                    </NavLink>
-                  )}
-                  {teamsEnabled && teams.length > 6 && (
-                    <Link to="/teams" onClick={leave} className="ws-side-empty">
-                      全部群聊 · {teams.length}
-                    </Link>
-                  )}
                   {projectsEnabled &&
                     visibleProjects.map((project) => (
                       <NavLink
@@ -375,8 +383,19 @@ function Navigation({ onNavigate }: { onNavigate?: () => void }) {
               >
                 <History size={15} strokeWidth={1.5} />
                 <span>历史对话</span>
-                {unread.size > 0 && <i className="ws-unread-dot" title="有未读对话" />}
               </NavLink>
+              {location.pathname !== "/conversations" && unreadChats.length > 0 && (
+                <nav aria-label="未读对话">
+                  {unreadChats.slice(0, 3).map(chat => (
+                    <NavLink key={chat.id} to={`/conversations/${chat.id}`} onClick={leave}
+                      className={({ isActive }) => `ws-channel-row ${isActive ? "is-active" : ""}`}>
+                      <MessageSquare size={15} strokeWidth={1.5} />
+                      <span>{chat.title || "新对话"}</span>
+                      <UnreadCount count={chat.unreadCount} />
+                    </NavLink>
+                  ))}
+                </nav>
+              )}
             </div>
           </>
         )}
@@ -390,6 +409,9 @@ function Navigation({ onNavigate }: { onNavigate?: () => void }) {
               <ChevronsUpDown size={14} strokeWidth={1.5} className="ws-account-chevron" />
             </summary>
             <nav aria-label="账号菜单" className="ws-account-popover">
+              <Link to="/account?avatar=1" onClick={leave}>
+                更换我的头像
+              </Link>
               <Link to="/account" onClick={leave}>
                 账号与安全
               </Link>
@@ -404,11 +426,6 @@ function Navigation({ onNavigate }: { onNavigate?: () => void }) {
               <Link to="/settings" onClick={leave}>
                 偏好设置
               </Link>
-              {devMode && (
-                <Link to="/subagents" onClick={leave}>
-                  后台协作
-                </Link>
-              )}
             </nav>
           </details>
           <ThemeToggle />
@@ -431,7 +448,7 @@ function usePageScroll() {
     if (!page?.classList.contains("ws-main-page")) return;
     const history = positions.current;
     const top = history.get(type === "POP" ? key : state?.restoreKey) ?? 0;
-    const list = ["/search", "/files", "/search/messages", "/notifications", "/conversations", "/approvals"].includes(
+    const list = ["/search", "/files", "/notifications", "/conversations", "/approvals"].includes(
       pathname,
     );
     if (list || type !== "REPLACE") page.scrollTop = top;
@@ -457,6 +474,11 @@ function usePageScroll() {
   return main;
 }
 
+function PageContent({ titleSlot }: { titleSlot: HTMLDivElement | null }) {
+  const page = usePageMotion<HTMLDivElement>();
+  return <div ref={page} className="ws-page-content"><Outlet context={{ titleSlot }} /></div>;
+}
+
 function Shell() {
   const location = useLocation();
   const navigate = useNavigate();
@@ -467,28 +489,30 @@ function Shell() {
   const chat = location.pathname === "/" || /^\/conversations\/[^/]+$/.test(location.pathname);
   const reviewing = new URLSearchParams(location.search).get("review") === "1";
   const showChatBar = chat && !reviewing;
-  const [modelSlot, setModelSlot] = useState<HTMLDivElement | null>(null);
   const [titleSlot, setTitleSlot] = useState<HTMLDivElement | null>(null);
-  const [palette, setPalette] = useState(false);
   const room = /^\/teams\/[^/]+\/?$/.test(location.pathname);
   const [drawer, setDrawer] = useRoutePanel(location.pathname);
   const [details, setDetails] = useRoutePanel(chat ? "chat" : "other");
-  const drawerPresence = usePresence(drawer);
-  const detailsPresence = usePresence(details);
+  const pill = useIdentityMotion<HTMLButtonElement>(showChatBar ? activeBot?.id : undefined);
+  const identity = useIdentityMotion<HTMLDivElement>(details ? activeBot?.id : undefined);
   const [desktop, setDesktop] = useState(() => window.matchMedia("(min-width: 1024px)").matches);
   useEffect(() => {
-    const openPaletteEvent = () => setPalette(true);
+    const openSearch = () => {
+      if (!desktop) setDrawer(true);
+      requestAnimationFrame(() => {
+        const side = document.querySelector(desktop ? ".ws-sidebar" : ".ws-drawer");
+        const box = side?.querySelector<HTMLInputElement>(".ws-side-search input");
+        if (box) {
+          box.focus();
+          box.select();
+        } else side?.querySelector<HTMLButtonElement>(".ws-side-actions button")?.click();
+      });
+    };
     const quick = (event: KeyboardEvent) => {
       if (event.isComposing || event.altKey) return;
       const mod = event.ctrlKey || event.metaKey;
       if (!mod) return;
       const key = event.key.toLowerCase();
-      if (event.shiftKey && key === "p") {
-        if (document.querySelector('[aria-modal="true"]:not(.ws-drawer):not(.ui-cmd-panel)')) return;
-        event.preventDefault();
-        setPalette((open) => !open);
-        return;
-      }
       if (document.querySelector('[aria-modal="true"]:not(.ws-drawer)')) return;
       if (event.shiftKey && key === "o") {
         event.preventDefault();
@@ -502,30 +526,23 @@ function Shell() {
         }
         return;
       }
-      if (event.shiftKey || key !== "k") return;
+      if (event.shiftKey ? key !== "p" : key !== "k") return;
       event.preventDefault();
-      if (!desktop) setDrawer(true);
-      requestAnimationFrame(() => {
-        const side = document.querySelector(desktop ? ".ws-sidebar" : ".ws-drawer");
-        const box = side?.querySelector<HTMLInputElement>(".ws-side-search input");
-        if (box) {
-          box.focus();
-          box.select();
-        } else side?.querySelector<HTMLButtonElement>(".ws-side-actions button")?.click();
-      });
+      openSearch();
     };
     window.addEventListener("keydown", quick);
-    window.addEventListener("wency:command-palette", openPaletteEvent);
+    window.addEventListener("wency:search", openSearch);
     return () => {
       window.removeEventListener("keydown", quick);
-      window.removeEventListener("wency:command-palette", openPaletteEvent);
+      window.removeEventListener("wency:search", openSearch);
     };
   }, [desktop, setDrawer, details, setDetails, chat, navigate, activeBot]);
   const shellRef = useRef<HTMLDivElement>(null);
-  const drawerRef = useRef<HTMLElement>(null);
-  const detailsRef = useRef<HTMLElement>(null);
-  useDialog(drawerPresence.present, drawerRef, () => setDrawer(false));
-  useDialog(detailsPresence.present && !desktop, detailsRef, () => setDetails(false));
+  const { present: drawerPresent, panel: drawerRef, scrim: drawerScrim } = usePresence(drawer, "left");
+  const { present: detailsPresent, panel: detailsRef, scrim: detailsScrim } = usePresence(details, desktop ? "inline" : "right");
+  const column = usePanelShift(detailsPresent && desktop);
+  useDialog(drawerPresent, drawerRef, () => setDrawer(false));
+  useDialog(detailsPresent && !desktop, detailsRef, () => setDetails(false));
   useEffect(() => {
     const query = window.matchMedia("(min-width: 1024px)");
     const resize = () => {
@@ -549,15 +566,15 @@ function Shell() {
   }, [setDrawer]);
 
   return (
-    <div ref={shellRef} className={`workspace-app ws-app ${details && desktop ? "ws-with-details" : ""}`}>
+    <div ref={shellRef} className={`workspace-app ws-app ${detailsPresent && desktop ? "ws-with-details" : ""}`}>
       {desktop && (
         <aside className="ws-sidebar">
           <Navigation />
         </aside>
       )}
-      {drawerPresence.present && (
-        <div className="ws-drawer-layer" data-state={drawerPresence.state}>
-          <div className="ws-scrim" onClick={() => setDrawer(false)} aria-hidden="true" />
+      {drawerPresent && (
+        <div className="ws-drawer-layer" data-state={drawer ? "open" : "closing"}>
+          <div ref={drawerScrim} className="ws-scrim" onClick={() => setDrawer(false)} aria-hidden="true" />
           <aside
             ref={drawerRef}
             id="workspace-navigation"
@@ -578,7 +595,7 @@ function Shell() {
           </aside>
         </div>
       )}
-      <section className="ws-main-column">
+      <section ref={column} className="ws-main-column">
         {(showChatBar || !desktop) && (
           <header className={`ws-topbar${showChatBar && location.pathname !== "/" ? " has-chat" : ""}`}>
             {!desktop && (
@@ -596,9 +613,9 @@ function Shell() {
             {showChatBar ? (
               <>
                 <div className="ws-title-slot" ref={setTitleSlot} />
-                <div className="ws-model-slot" ref={setModelSlot} />
                 <button
                   type="button"
+                  ref={pill}
                   className={`ws-bot-pill ${details ? "is-open" : ""}`}
                   aria-label="查看助手详情"
                   aria-describedby="active-assistant"
@@ -616,32 +633,21 @@ function Shell() {
             ) : (
               <Brand />
             )}
-            {!desktop && (
-              <Link
-                to={activeBot ? `/?bot=${activeBot.id}` : "/"}
-                className="ws-icon ws-top-new"
-                aria-label="新对话"
-                title="新对话"
-              >
-                <Plus size={18} strokeWidth={1.5} />
-              </Link>
-            )}
           </header>
         )}
         <main ref={main} className={`workspace-main ws-main ${chat || room ? "ws-main-chat" : "ws-main-page"}`}>
-          <div className="ws-page-content">
-            <Suspense fallback={<p className="up-meta" role="status">正在加载…</p>}>
-              <Outlet context={{ titleSlot, modelSlot }} />
-            </Suspense>
-          </div>
+          <Suspense fallback={<div className="ws-page-content"><p className="up-meta" role="status">正在加载…</p></div>}>
+            <PageContent titleSlot={titleSlot} />
+          </Suspense>
         </main>
       </section>
-      {detailsPresence.present && (
+      {detailsPresent && (
         <>
           {!desktop && (
             <div
+              ref={detailsScrim}
               className="ws-details-scrim ws-scrim"
-              data-state={detailsPresence.state}
+              data-state={details ? "open" : "closing"}
               aria-hidden="true"
               onClick={() => setDetails(false)}
             />
@@ -649,7 +655,7 @@ function Shell() {
           <aside
             ref={detailsRef}
             className="ws-details"
-            data-state={detailsPresence.state}
+            data-state={details ? "open" : "closing"}
             role={desktop ? "complementary" : "dialog"}
             aria-modal={!desktop || undefined}
             aria-label="助手详情"
@@ -665,9 +671,13 @@ function Shell() {
                 <X size={16} strokeWidth={1.5} />
               </button>
             </div>
-            <div className="ws-details-identity">
+            <div ref={identity} className="ws-details-identity">
               <BotAvatar bot={activeBot} size="xl" status={activeStatus} />
               <h2>{assistant}</h2>
+              <Link className="btn btn-ghost mt-2" to={activeBot ? `/bots?edit=${encodeURIComponent(activeBot.id)}` : "/bots"} onClick={() => setDetails(false)}>
+                编辑助手与头像
+                <ArrowUpRight size={16} strokeWidth={1.5} />
+              </Link>
               {activeBot?.description && <p>{activeBot.description}</p>}
             </div>
             <div className="ws-detail-section">
@@ -683,15 +693,10 @@ function Shell() {
                 记忆
                 <ChevronRight size={16} strokeWidth={1.5} />
               </Link>
-              <Link to="/bots" onClick={() => setDetails(false)}>
-                编辑此助手
-                <ArrowUpRight size={16} strokeWidth={1.5} />
-              </Link>
             </nav>
           </aside>
         </>
       )}
-      <CommandPalette open={palette} onClose={() => setPalette(false)} />
     </div>
   );
 }

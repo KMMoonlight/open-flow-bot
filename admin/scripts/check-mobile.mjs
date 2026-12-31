@@ -7,7 +7,7 @@ import { fixture,until,options,rounds,button,field,capture,visible } from './upg
 
 let mock,code=201;
 const deliveries=[],hooks=[];
-const path='/web-push',features=['web_push','voice_input','voice_playback','camera_capture'];
+const path='/web-push',features=['web_push','voice_playback','camera_capture'];
 const engine={features,releaseAll(){},async onRequest(){return false;},
  apiEnv(info){mock=info.mock;return {WEB_PUSH_TEST_ORIGIN:mock,WEB_PUSH_SUBJECT:'mailto:test@example.org'};},
  async http(req,res){
@@ -132,10 +132,15 @@ async function ui(ctx){
    const data=await (await phone.request.get(base+icon.src)).body();assert.equal(data.readUInt32BE(16),size);
  }
  await phone.evaluate(()=>{
-   Object.defineProperty(Notification,'requestPermission',{configurable:true,value:async()=>'denied'});
+   Object.defineProperty(Notification,'permission',{configurable:true,get:()=>'default'});
+   Object.defineProperty(Notification,'requestPermission',{configurable:true,value:async()=>{
+     Object.defineProperty(Notification,'permission',{configurable:true,get:()=>'denied'});
+     return 'denied';
+   }});
  });
  await button(phone,'开启浏览器推送').click();
- await visible(phone,'当前使用站内通知，可在浏览器设置中开启通知权限。');
+ await phone.locator('#device-notifications button:disabled').waitFor();
+ assert.equal((await phone.locator('#device-notifications').innerText()).replace(/\s/g,''),'站内通知开启浏览器推送');
  assert.equal((await info(request)).subscription,null);
  await phone.evaluate(url=>{
    Object.defineProperty(Notification,'requestPermission',{configurable:true,value:async()=>'granted'});
@@ -147,6 +152,8 @@ async function ui(ctx){
      return sub={endpoint:url,unsubscribe:async()=>{sub=null;return true;}};
    };
  },mock+'/push-test/'+randomUUID());
+ await button(phone,'通知设置').tap();
+ await button(phone,'通知设置').tap();
  await button(phone,'开启浏览器推送').click();
  await visible(phone,'已订阅浏览器推送');
  await phone.getByRole('checkbox',{name:/本机免打扰/}).check();
@@ -168,8 +175,16 @@ async function ui(ctx){
  await button(phone,'通知设置').click();
  assert.equal(await button(phone,'通知设置').getAttribute("aria-expanded"),"false");
  const link=phone.getByRole('link',{name:'回答问题',exact:true});
- await link.first().click();
- await visible(phone,'提问详情');
+ const anchor=task.c+'?turn='+task.t.id+'&approval='+task.a.id;
+ assert.equal(await link.first().getAttribute('href'),anchor);
+ const notice=phone.getByRole('article',{name:'待回答'});
+ const heading=await notice.getByRole('heading').boundingBox();
+ await phone.touchscreen.tap(heading.x+heading.width/2,heading.y+heading.height/2);
+ await phone.waitForURL(base+anchor);
+ const card=phone.getByLabel('对话消息').locator('[data-approval-id="'+task.a.id+'"]');
+ await card.waitFor();
+ await until(()=>card.evaluate(el=>el.contains(document.activeElement)),'focus the notification question');
+ assert.equal(await phone.getByRole('region',{name:'需要你回答'}).count(),1);
  const answer=field(phone,'确认继续测试吗？');
  await answer.fill('从手机输入');
  await capture(ctx,phone,'mobile-approval');
@@ -177,11 +192,18 @@ async function ui(ctx){
  await visible(phone,'设备离线，联网后核对最新状态。');
  assert.equal(await button(phone,'提交回答').isDisabled(),true);
  const pc=await page('/approvals/'+task.a.id,false,false);
+ await pc.waitForURL(base+anchor);
+ await until(()=>field(pc,'确认继续测试吗？').evaluate(el=>el===document.activeElement),'old link focuses the inline question');
  await field(pc,'确认继续测试吗？').fill('电脑已处理');
  await button(pc,'提交回答').click();
  await visible(pc,'已回答');
  const reading=Promise.withResolvers(),resumeRead=Promise.withResolvers();
- const detail='**/v1/approvals/'+task.a.id;
+ const detail=url=>url.pathname==='/v1/approvals'&&url.searchParams.get('turn_id')===task.t.id;
+ const transcript=url=>url.pathname==='/v1'+task.c+'/messages';
+ await phone.route(transcript,async route=>{
+   await resumeRead.promise;
+   await route.continue().catch(()=>{});
+ });
  await phone.route(detail,async route=>{
    reading.resolve();
    await resumeRead.promise;
@@ -197,12 +219,14 @@ async function ui(ctx){
  } finally { resumeRead.resolve(); }
  await visible(phone,'已回答');
  await phone.unroute(detail);
+ await phone.unroute(transcript);
  assert.equal(await button(phone,'提交回答').count(),0);
- await visible(phone,'已提交 · 电脑已处理');
+ await visible(phone,'电脑已处理');
  await capture(ctx,phone,'mobile-resolved');
  await until(async()=>(await request('/turns/'+task.t.id)).status==='completed','latest task');
- await phone.getByRole('link',{name:'查看任务'}).click();
  await phone.locator('[data-reply-turn="'+task.t.id+'"]').waitFor();
+ assert.equal(await card.count(),1);
+ assert.equal(await phone.getByRole('link',{name:'查看任务'}).count(),0);
  assert.equal(await phone.locator('.ws-exec-card').count(),0);
  await pc.close();await phone.close();
  console.log('PASS E3.3 worker activation, installed icon sizes, push refusal and recovery, hidden preview, deep link, desktop decision and offline phone revalidation');
@@ -210,45 +234,32 @@ async function ui(ctx){
  const speaking=await ask(ctx,'仅文字');
  const chat=await page(speaking.c,true);
  await chat.evaluate(()=>{
-    class Recognition{
-      start(){
-        if(window.refuseVoice){this.onerror({error:'not-allowed'});return;}
-        this.onresult({results:[[{transcript:'允许一次'}]]});
-      }
-      abort(){this.onend?.();}
-      stop(){this.onend?.();}
-    }
-    window.SpeechRecognition=Recognition;
     window.speechSynthesis.speak=task=>{window.readText=task.text;};
     window.speechSynthesis.cancel=()=>{window.readText='';};
  });
  const input=field(chat,'消息内容');
  await input.fill('原始草稿');
  await button(chat,'添加与工具').click();
- await button(chat,'语音输入').click();
- await visible(chat,'允许一次');
- await button(chat,'删除录音').click();assert.equal(await input.inputValue(),'原始草稿');
+ assert.equal(await button(chat,'语音输入').count(),0);
+ await button(chat,'拍照').waitFor();
  await button(chat,'添加与工具').click();
- await button(chat,'语音输入').click();
- await button(chat,'结束语音输入').click();
- assert.equal(await input.inputValue(),'原始草稿\n允许一次');
+ assert.equal(await input.inputValue(),'原始草稿');
  assert.equal((await request('/approvals/'+speaking.a.id)).status,'pending');
  for(const width of [320,360,375,390]){
   await chat.setViewportSize({width,height:750});
-  const [stop,send]=await Promise.all(['.ws-stop','.ws-composer button[type=submit]'].map(s=>chat.locator(s).boundingBox()));
-  if(Math.abs(stop.y-send.y)>1){
-    await capture(ctx,chat,'mobile-wrap');
-    console.log(width,await chat.locator('.ws-composer-row').evaluate(el=>Array.from(el.children,c=>[c.tagName,c.className,c.offsetTop,c.offsetWidth,c.offsetHeight,getComputedStyle(c).order])));
-    assert.fail('stop/send share row at '+width);
-  }
+  const slot=chat.locator('.ws-composer .ws-send');
+  assert.equal(await slot.count(),1);
+  const send=await slot.boundingBox();
+  assert.equal(await slot.getAttribute('type'),'submit');
+  assert.ok(send.width>=44 && send.height>=44 && send.x+send.width<=width);
+  await input.fill('');
+  const stop=await button(chat,'停止').boundingBox();
+  assert.deepEqual(stop,send);
+  await input.fill('原始草稿');
  }
  await capture(ctx,chat,'mobile-draft');
- await button(chat,'删除转写').click();
  assert.equal(await input.inputValue(),'原始草稿');
- await chat.evaluate(()=>{window.refuseVoice=true;});
  await button(chat,'添加与工具').click();
- await button(chat,'语音输入').click();
- await visible(chat,'语音输入已结束，可继续输入文字或在浏览器设置中开启麦克风。');
  const camera=chat.getByLabel('照片附件');
  assert.equal(await camera.getAttribute('capture'),'environment');
  await camera.setInputFiles({name:'photo.png',mimeType:'image/png',buffer:await readFile(new URL('../public/icon-192.png',import.meta.url))});
@@ -269,5 +280,5 @@ async function ui(ctx){
  await button(fallback,'添加与工具').click();
  await button(fallback,'拍照').waitFor();
  await fallback.close();
- console.log('PASS E3.4 microphone consent, editable transcription, stop, discard, no automatic approval, camera attachment, playback stop and text-only fallback');
+ console.log('PASS E3.4 manual input without microphone, no automatic approval, camera attachment, playback stop and text-only fallback');
 }

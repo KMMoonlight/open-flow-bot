@@ -1,6 +1,6 @@
 {
   "function": {
-    "description": "Move or rename a workspace file or directory. Missing parent directories are created. Requires approval.",
+    "description": "Move or rename a workspace file or directory. Missing parent directories are created. Overwriting a destination or moving sensitive files requires approval.",
     "name": "move_file",
     "parameters": {
       "additionalProperties": false,

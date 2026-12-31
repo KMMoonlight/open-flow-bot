@@ -368,6 +368,7 @@ pub async fn revise(
         selected.push(Selected::prepare(state, &records, file, &mut text, &mut budget).await?);
     }
     let input = Input {
+        timezone: None,
         model_choice: None,
         require_review: row.pending,
         client_msg_id: format!("review-{}", Uuid::new_v4().simple()),

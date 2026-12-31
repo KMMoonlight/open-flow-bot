@@ -1,21 +1,21 @@
 .ws-message-bot:has(.ws-result-files,.ws-versions) .ws-message-content { width:min(100%,760px); max-width:100%; }
 .ws-message-bot:has(.ws-result-files,.ws-versions) .ws-message-bubble { width:fit-content; max-width:100%; }
 .ws-result-files { display:grid; gap: 8px; max-width:100%; margin-block: 8px 2px; grid-template-columns:minmax(0,1fr); }
-.ws-result-files .ws-output { width:fit-content; min-width:min(100%,330px); max-width:100%; }
+.ws-result-files .ws-output { width:100%; min-width:0; max-width:100%; background:transparent; border:0; border-radius:0; }
+.ws-result-files .ws-output + .ws-output { border-top:1px solid var(--ws-border); }
 .ws-result-files .ws-output:has(.ws-output-preview) { width:100%; }
 .ws-folder-changes { padding-block: 8px; }
 .ws-folder-changes small,.ws-folder-changes p { font-size:12px; color:var(--color-ink-muted); }
 .ws-folder-changes .ws-output-head > span { overflow-wrap:anywhere; font-size:13px; }
 .ws-message-bot:has(.ws-folder-changes) .ws-message-content { width:min(100%,760px); max-width:100%; }
 .ws-output-head,.ws-output-actions,.ws-version-actions,.ws-location { display:flex; align-items:center; flex-wrap:wrap; gap: 4px; }
-.ws-output-head { padding: 4px 8px; }
+.ws-output-head { padding-block: 4px; }
 .ws-output-head .ws-file-info { flex:1 1 auto; padding: 0; min-width:0; }
 .ws-output-head .ws-file small { font-size:12px; color:var(--color-primary-active); font-weight:400; }
 .ws-output-actions { margin-left:auto; gap: 2px; }
 .ws-output-actions button,.ws-version-actions button,.ws-version-actions select,.ws-location button,.ws-version-actions a,
 .ws-output-checks summary { min-height:34px; display:inline-flex; align-items:center; justify-content:center; padding: 0 8px; border-radius:7px; font-size:12px; color:var(--color-primary-active); cursor:pointer; }
 .ws-output-actions button:hover,.ws-output-actions button[aria-expanded=true],.ws-version-actions button:hover,.ws-location button:hover { background:var(--color-primary-wash); }
-.ws-primary-output { color:var(--color-primary-active); background:var(--color-primary-wash); padding: 4px 8px; font-size: var(--text-meta); border-radius:6px; }
 .ws-code-summary,.ws-result-files > strong { font-size:13px; color:var(--color-ink-secondary); font-weight:500; }
 .ws-output-preview.ws-review { border-top:1px solid var(--ws-border); height:auto; overflow:visible; }
 .ws-output-preview>.up-stack,.ws-output-preview .up-page { padding: 8px 12px; }

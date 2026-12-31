@@ -46,6 +46,7 @@ pub struct QueueContext {
 
 #[derive(Debug, FromRow)]
 pub struct PendingInput {
+    pub timezone: Option<String>,
     pub model_choice: Option<sqlx::types::Json<crate::services::model_choices::ModelChoice>>,
     pub require_review: bool,
     pub id: String,
@@ -338,7 +339,7 @@ pub const SECRET_COLUMNS: &str =
 
 pub const JOB_COLUMNS: &str = "id, name, schedule, kind, timezone, prompt, conversation_id, \
 skills_json, enabled, next_run_at, last_run_at, last_status, created_at, updated_at, user_id, \
-bot_id, max_retries, retry_backoff_seconds, retry_count, command, catch_up_max";
+bot_id, max_retries, retry_backoff_seconds, retry_count, command, catch_up_max, idle_only";
 
 pub const PROVIDER_OAUTH_COLUMNS: &str = "provider, api_mode, base_url, model, token_url, \
 client_id, scope, token_style, extra_headers_json, account_header, account_id, access_secret, \

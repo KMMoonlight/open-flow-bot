@@ -41,13 +41,13 @@ pub mod search;
 pub mod secrets;
 pub mod settings;
 pub mod side;
+pub mod skill_packages;
 pub mod skills;
 pub mod snapshots;
 pub mod start;
 pub mod subagents;
 pub mod sync;
 pub mod teams;
-pub mod transfers;
 pub mod turns;
 pub mod users;
 pub mod web_push;
@@ -87,7 +87,6 @@ pub fn app(state: AppState) -> Router {
             get(projects::session).post(projects::edit_session),
         )
         .route("/v1/projects/{id}/changes", get(projects::changes))
-        .route("/v1/projects/{id}/sources", get(projects::sources))
         .route("/v1/projects/{id}/preview", post(projects::preview))
         .route(
             "/v1/projects/{id}/artifacts/{item}",
@@ -140,8 +139,6 @@ pub fn app(state: AppState) -> Router {
         .route("/v1/documents/drafts", post(reports::new_document))
         .route("/v1/reports", get(reports::center))
         .route("/v1/reports/connections", post(reports::connection))
-        .route("/v1/reports/preview", post(reports::preview))
-        .route("/v1/reports/plans", post(reports::plan))
         .route("/v1/reports/drafts/{id}", post(reports::draft))
         .route("/v1/model-choices/effects", get(model_choices::effects))
         .route(
@@ -239,6 +236,20 @@ pub fn app(state: AppState) -> Router {
         )
         .route("/v1/subagents/{run_id}", get(subagents::get))
         .route("/v1/subagents/{run_id}/cancel", post(subagents::cancel))
+        .route("/v1/skill-packages", get(skill_packages::list))
+        .route("/v1/skill-packages/search", get(skill_packages::search))
+        .route(
+            "/v1/skill-packages/preview",
+            post(skill_packages::preview).layer(DefaultBodyLimit::max(13 * 1024 * 1024)),
+        )
+        .route(
+            "/v1/skill-packages/install",
+            post(skill_packages::install).layer(DefaultBodyLimit::max(13 * 1024 * 1024)),
+        )
+        .route(
+            "/v1/skill-packages/installed/{name}",
+            get(skill_packages::detail).post(skill_packages::change),
+        )
         .route("/v1/skills", get(skills::list).post(skills::upsert))
         .route("/v1/skills/curator", get(skills::curator))
         .route("/v1/skills/{name}", get(skills::get).delete(skills::delete))
@@ -248,7 +259,6 @@ pub fn app(state: AppState) -> Router {
             get(routines::list),
         )
         .route("/v1/routines/preview", post(routines::preview))
-        .route("/v1/routines/skill", post(routines::save))
         .route("/v1/jobs/{job_id}/gaps", post(routines::acknowledge))
         .route("/v1/jobs", get(jobs::list).post(jobs::create))
         .route(
@@ -258,14 +268,7 @@ pub fn app(state: AppState) -> Router {
         .route("/v1/jobs/{job_id}/runs", get(jobs::runs))
         .route("/v1/jobs/{job_id}/run", post(jobs::run))
         .route("/v1/jobs/{job_id}/cancel", post(jobs::cancel))
-        .route(
-            "/v1/drafts/transfers",
-            get(transfers::list).post(transfers::save),
-        )
-        .route(
-            "/v1/drafts/transfers/{id}",
-            post(transfers::take).delete(transfers::remove),
-        )
+        .route("/v1/jobs/{job_id}/runs/{run_id}/stop", post(jobs::stop_run))
         .route("/v1/drafts/resolve", post(queue::resolve_draft))
         .route(
             "/v1/files",
@@ -289,6 +292,7 @@ pub fn app(state: AppState) -> Router {
             post(compress::compress),
         )
         .route("/v1/settings", get(settings::get).put(settings::update))
+        .route("/v1/avatars/{id}", get(settings::photo))
         .route(
             "/v1/model-profiles",
             get(model_profiles::list)

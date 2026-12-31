@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use serde_json::Value;
 use sqlx::SqlitePool;
 
+use crate::config::DEFAULT_MAX_STEPS;
 use crate::services::notification_prefs::Prefs as NotificationPrefs;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,7 +53,6 @@ pub struct UserSettings {
     pub auto_memory: bool,
     pub max_steps: i64,
     pub max_context_tokens: i64,
-    pub max_turn_tokens: i64,
     pub daily_token_budget: i64,
     pub input_cost_per_million: f64,
     pub output_cost_per_million: f64,
@@ -67,6 +67,7 @@ pub struct UserSettings {
 
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct UserSettingsView {
+    pub user_avatar: String,
     pub busy_send_mode: String,
     pub model_provider: String,
     pub model: String,
@@ -75,7 +76,6 @@ pub struct UserSettingsView {
     pub auto_memory: bool,
     pub max_steps: i64,
     pub max_context_tokens: i64,
-    pub max_turn_tokens: i64,
     pub daily_token_budget: i64,
     pub input_cost_per_million: f64,
     pub output_cost_per_million: f64,
@@ -103,9 +103,8 @@ impl UserSettings {
             approval_mode: ApprovalMode::Dangerous,
             approval_enabled: true,
             auto_memory: false,
-            max_steps: 20,
+            max_steps: DEFAULT_MAX_STEPS,
             max_context_tokens: 12_000,
-            max_turn_tokens: 50_000,
             daily_token_budget: 0,
             input_cost_per_million: 0.0,
             output_cost_per_million: 0.0,
@@ -160,6 +159,7 @@ impl UserSettings {
 
     pub fn view(&self) -> UserSettingsView {
         UserSettingsView {
+            user_avatar: self.raw("user_avatar").unwrap_or_default().to_owned(),
             busy_send_mode: busy_send_mode(self.raw("busy_send_mode")).to_owned(),
             model_provider: self.model_provider.clone(),
             model: self.model.clone(),
@@ -171,7 +171,6 @@ impl UserSettings {
             auto_memory: self.auto_memory,
             max_steps: self.max_steps,
             max_context_tokens: self.max_context_tokens,
-            max_turn_tokens: self.max_turn_tokens,
             daily_token_budget: self.daily_token_budget,
             input_cost_per_million: self.input_cost_per_million,
             output_cost_per_million: self.output_cost_per_million,
@@ -196,9 +195,8 @@ impl UserSettings {
         );
         self.approval_enabled = self.flag("approval_enabled", true);
         self.auto_memory = self.flag("auto_memory", false);
-        self.max_steps = parse_i64(self.raw("max_steps")).unwrap_or(20);
+        self.max_steps = parse_i64(self.raw("max_steps")).unwrap_or(DEFAULT_MAX_STEPS);
         self.max_context_tokens = parse_i64(self.raw("max_context_tokens")).unwrap_or(12_000);
-        self.max_turn_tokens = parse_i64(self.raw("max_turn_tokens")).unwrap_or(50_000);
         self.daily_token_budget = parse_i64(self.raw("daily_token_budget")).unwrap_or(0);
         self.input_cost_per_million = parse_f64(self.raw("input_cost_per_million")).unwrap_or(0.0);
         self.output_cost_per_million =
@@ -286,7 +284,6 @@ mod tests {
             raw(&[("allowed_tools", r#"[" shell ","","read_file"]"#)]),
             raw(&[("disabled_tools", " web_search , , browser ")]),
             raw(&[("max_context_tokens", "32000")]),
-            raw(&[("max_turn_tokens", "0")]),
             raw(&[("daily_token_budget", "1000")]),
             raw(&[("input_cost_per_million", "3.5")]),
             raw(&[("input_cost_per_million", "")]),
@@ -332,15 +329,11 @@ mod tests {
         let max_steps: i64 = raw
             .get("max_steps")
             .and_then(|value| value.parse().ok())
-            .unwrap_or(20);
+            .unwrap_or(200);
         let max_context_tokens: i64 = raw
             .get("max_context_tokens")
             .and_then(|value| value.parse().ok())
             .unwrap_or(12_000);
-        let max_turn_tokens: i64 = raw
-            .get("max_turn_tokens")
-            .and_then(|value| value.parse().ok())
-            .unwrap_or(50_000);
         let daily_token_budget: i64 = raw
             .get("daily_token_budget")
             .and_then(|value| value.parse().ok())
@@ -383,7 +376,6 @@ mod tests {
             "auto_memory": auto_memory,
             "max_steps": max_steps,
             "max_context_tokens": max_context_tokens,
-            "max_turn_tokens": max_turn_tokens,
             "daily_token_budget": daily_token_budget,
             "input_cost_per_million": input_cost_per_million,
             "output_cost_per_million": output_cost_per_million,
@@ -401,6 +393,10 @@ mod tests {
             let legacy = legacy_serialize(&fixture);
             let mut typed = UserSettings::from_raw(fixture.clone()).to_json();
             assert_eq!(
+                typed.as_object_mut().unwrap().remove("user_avatar"),
+                Some(json!(""))
+            );
+            assert_eq!(
                 typed.as_object_mut().unwrap().remove("busy_send_mode"),
                 Some(json!("queue"))
             );
@@ -411,9 +407,8 @@ mod tests {
     #[test]
     fn defaults_match_the_legacy_ones() {
         let settings = UserSettings::from_raw(HashMap::new());
-        assert_eq!(settings.max_steps, 20);
+        assert_eq!(settings.max_steps, 200);
         assert_eq!(settings.max_context_tokens, 12_000);
-        assert_eq!(settings.max_turn_tokens, 50_000);
         assert_eq!(settings.daily_token_budget, 0);
         assert!(settings.approval_enabled);
         assert!(!settings.auto_memory);
@@ -475,20 +470,16 @@ mod tests {
 
     #[test]
     fn numeric_fields_echo_stored_values_without_clamping() {
-        let settings = UserSettings::from_raw(raw(&[
-            ("max_steps", "0"),
-            ("max_context_tokens", "-5"),
-            ("max_turn_tokens", "200000"),
-        ]));
+        let settings =
+            UserSettings::from_raw(raw(&[("max_steps", "0"), ("max_context_tokens", "-5")]));
         assert_eq!(settings.max_steps, 0);
         assert_eq!(settings.max_context_tokens, -5);
-        assert_eq!(settings.to_json()["max_turn_tokens"], 200_000);
 
         let settings = UserSettings::from_raw(raw(&[
             ("max_steps", "999999999999999999999"),
             ("max_context_tokens", " 12000"),
         ]));
-        assert_eq!(settings.max_steps, 20);
+        assert_eq!(settings.max_steps, 200);
         assert_eq!(settings.max_context_tokens, 12_000);
     }
 }

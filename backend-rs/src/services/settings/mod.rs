@@ -1,3 +1,4 @@
+pub(crate) mod avatar;
 pub mod types;
 
 pub use types::{ApprovalMode, UserSettings, parse_bool};
@@ -24,11 +25,16 @@ pub async fn set_user_settings(
     db: &SqlitePool,
     user_id: &str,
     values: &[(String, String)],
+    photo: Option<&[u8]>,
 ) -> Result<(), sqlx::Error> {
+    let mut tx = db.begin().await?;
     for (key, value) in values {
-        crate::db::settings::set(db, user_id, key, value).await?;
+        if key == "user_avatar" {
+            avatar::replace(&mut tx, user_id, value, photo).await?;
+        }
+        crate::db::settings::set(&mut *tx, user_id, key, value).await?;
     }
-    Ok(())
+    tx.commit().await
 }
 
 pub fn setting_truthy(value: &str) -> bool {
@@ -62,6 +68,45 @@ pub struct SettingsLayers {
     pub merged: UserSettings,
     pub bot: Option<crate::services::users::BotRow>,
     pub bot_json: serde_json::Map<String, Value>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct ContextLimits {
+    fallback: i64,
+    bot: Option<i64>,
+}
+
+impl SettingsLayers {
+    pub(crate) fn context_limits(&self) -> ContextLimits {
+        ContextLimits {
+            fallback: self.user.max_context_tokens,
+            bot: self
+                .bot_json
+                .contains_key("max_context_tokens")
+                .then_some(self.merged.max_context_tokens),
+        }
+    }
+}
+
+pub(crate) fn known_window(model: &str) -> Option<i64> {
+    match model.trim().rsplit('/').next().unwrap_or_default() {
+        id if crate::agent::reasoning::deepseek(id) => Some(1_000_000),
+        "gpt-4o" | "gpt-4o-mini" => Some(128_000),
+        "gpt-4.1" | "gpt-4.1-mini" => Some(1_047_576),
+        "gpt-5" => Some(400_000),
+        "claude-sonnet-5-5" => Some(1_000_000),
+        "gemini-2.5-pro" => Some(1_048_576),
+        _ => None,
+    }
+}
+
+impl ContextLimits {
+    pub(crate) fn window(self, model: &str, context_window: Option<i64>) -> i64 {
+        let window = context_window
+            .or_else(|| known_window(model))
+            .unwrap_or(self.fallback);
+        self.bot.map_or(window, |cap| window.min(cap)).max(1)
+    }
 }
 
 pub async fn load_layers(

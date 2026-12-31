@@ -145,14 +145,14 @@ await fixture(
     await until(async () => !(await r.innerText()).includes("交接后补充清单"), "撤权更新可见记录");
     await act(alice, "role", { member: beta, role: "executor" });
     await request(path, null, { ...bob, status: 404 });
-    const shared = await confirm({ ...intent, kind: "read" });
+    await request(base + "/preview", { ...intent, kind: "read" }, { status: 403 });
     assert.equal((await decisions(bob)).length, 0);
     await act(bob, "leave", { member: beta });
     const newer = await invite(bob, "Beta", "executor");
     assert.notEqual(newer, beta);
-    await request(base + "/" + shared.id, null, { ...bob, status: 404 });
+    await request(base + "/" + current.id, null, { ...bob, status: 404 });
     console.log(
-      "UX14.3 PASS two-person handoff, recipient-account return, role change retires links and open decisions, rejoin is fresh, read-only creates no decision"
+      "UX14.3 PASS two-person handoff, recipient-account return, role change retires links and open decisions, rejoin is fresh, read-only creation refused"
     );
   },
   true,

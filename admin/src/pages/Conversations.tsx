@@ -1,7 +1,10 @@
+import { animateList } from "@/components/listMotion";
 import { useBotNames } from "@/workspace/useBotNames";
 import { recentConversations } from "@/workspace/recentConversations";
+import { UnreadCount } from "@/workspace/UnreadCount";
+import { useWorkspace } from "@/workspace/WorkspaceContext";
 import { useListParams } from "@/useListParams";
-import { useMemo, useState, type FormEvent } from "react";
+import { useMemo } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
   ArrowRight,
@@ -10,35 +13,27 @@ import {
   Search,
 } from "lucide-react";
 import { useAuth } from "@/auth";
-import { api, errorMessage, formatRelative } from "@/api";
-import { invalidate, useAsync, useDocumentTitle } from "@/hooks";
+import { api, formatRelative } from "@/api";
+import { useAsync, useDocumentTitle } from "@/hooks";
 import {
   Button,
   Card,
   EmptyState,
   ErrorBanner,
-  Field,
   Input,
   LoadingRows,
-  Modal,
   PageHeader,
   Select,
-  useToast,
 } from "@/components/ui";
 import type { Bot, ConversationSummary } from "@/types";
 
 export function ConversationsPage() {
   const token = useAuth().token!;
+  const { unread, activeBot } = useWorkspace();
   const navigate = useNavigate();
-  const toast = useToast();
   const { params, set, term: query } = useListParams();
   const botFilter = params.get("assistant") ?? "";
   const includeArchived = params.get("archived") === "true";
-  const [creating, setCreating] = useState(false);
-  const [title, setTitle] = useState("");
-  const [newBot, setNewBot] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
   useDocumentTitle("全部对话");
 
   const conversations = useAsync(
@@ -55,7 +50,7 @@ export function ConversationsPage() {
   const botNames = useBotNames(bots.data);
 
   const visible = useMemo(() => {
-    const grouped = recentConversations(conversations.data ?? []).items;
+    const grouped = recentConversations(conversations.data ?? [], undefined, unread).items;
     const term = query.trim().toLowerCase();
     if (!term) return grouped;
     return grouped.filter(
@@ -63,32 +58,11 @@ export function ConversationsPage() {
         item.title.toLowerCase().includes(term) ||
         item.last_message.toLowerCase().includes(term),
     );
-  }, [conversations.data, query]);
+  }, [conversations.data, query, unread]);
 
-  async function create(event: FormEvent) {
-    event.preventDefault();
-    setFormError(null);
-    setBusy(true);
-    try {
-      const conversation = await api.post<{ id: string }>(
-        "/v1/conversations",
-        token,
-        {
-          title: title.trim() || undefined,
-          bot_id: newBot || undefined,
-        },
-      );
-      invalidate("conversations");
-      toast.push("对话已创建");
-      setCreating(false);
-      setTitle("");
-      setNewBot("");
-      navigate(`/conversations/${conversation.id}`);
-    } catch (caught) {
-      setFormError(errorMessage(caught));
-    } finally {
-      setBusy(false);
-    }
+  function startChat() {
+    const bot = bots.data?.find(item => item.id === botFilter && !item.archived_at)?.id ?? activeBot?.id;
+    navigate(bot ? "/?bot=" + encodeURIComponent(bot) : "/");
   }
 
   return (
@@ -99,10 +73,7 @@ export function ConversationsPage() {
           <Button
             variant="primary"
             icon={MessageSquarePlus}
-            onClick={() => {
-              setFormError(null);
-              setCreating(true);
-            }}
+            onClick={startChat}
           >
             新建对话
           </Button>
@@ -167,7 +138,7 @@ export function ConversationsPage() {
                   <Button
                     variant="primary"
                     icon={MessageSquarePlus}
-                    onClick={() => setCreating(true)}
+                    onClick={startChat}
                   >
                     新建对话
                   </Button>
@@ -175,60 +146,18 @@ export function ConversationsPage() {
               }
             />
           ) : (
-            <div className="ws-conversation-list">
+            <div ref={animateList} className="ws-conversation-list">
               {visible.map((item) => <Link key={item.id} to={`/conversations/${item.id}`} className="ws-conversation-item">
                 <span className="ws-conversation-icon"><MessagesSquare size={18} strokeWidth={1.5} /></span>
                 <span className="ws-conversation-copy"><strong>{item.title}</strong><span>{item.last_message || "开始你的第一条消息"}</span><small>{botNames.get(item.bot_id) ?? "助手"}</small></span>
-                <span className="ws-conversation-time">{formatRelative(item.updated_at)}</span><ArrowRight size={16} strokeWidth={1.5} className="text-ink-faint" />
+                <span className="ws-conversation-time">{formatRelative(item.updated_at)}</span>
+                {item.unreadCount ? <UnreadCount count={item.unreadCount} /> : <ArrowRight size={16} strokeWidth={1.5} className="text-ink-faint" />}
               </Link>)}
             </div>
           )}
         </Card>
       )}
 
-      <Modal
-        open={creating}
-        onClose={() => setCreating(false)}
-        title="新建对话"
-        footer={
-          <>
-            <Button variant="ghost" onClick={() => setCreating(false)} disabled={busy}>
-              取消
-            </Button>
-            <Button variant="primary" onClick={create} loading={busy} type="submit">
-              创建对话
-            </Button>
-          </>
-        }
-      >
-        <form onSubmit={create} className="space-y-3">
-          <Field label="标题">
-            <Input
-              value={title}
-              onChange={(event) => setTitle(event.target.value)}
-              placeholder="新对话"
-              maxLength={200}
-              autoFocus
-            />
-          </Field>
-          <Field label="助手">
-            <Select
-              value={newBot}
-              onChange={(event) => setNewBot(event.target.value)}
-            >
-              <option value="">使用账号默认助手</option>
-              {(bots.data ?? [])
-                .filter((bot) => !bot.archived_at)
-                .map((bot) => (
-                  <option key={bot.id} value={bot.id}>
-                    {botNames.get(bot.id)}
-                  </option>
-                ))}
-            </Select>
-          </Field>
-          {formError ? <ErrorBanner message={formError} /> : null}
-        </form>
-      </Modal>
     </div>
   );
 }

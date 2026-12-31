@@ -1,5 +1,4 @@
 use super::*;
-use crate::db::reports;
 use serde_json::json;
 
 pub(super) async fn recheck(
@@ -24,54 +23,6 @@ pub(super) async fn recheck(
     } else {
         Err(denied())
     }
-}
-
-pub(super) async fn delivery(
-    conn: &mut SqliteConnection,
-    p: &str,
-    a: &Access,
-    d: &Device,
-    x: &ProjectAction,
-    v: &ProjectItem,
-) -> ApiResult<()> {
-    if v.kind != "delivery" {
-        return Err(changed());
-    }
-    let target = x.target.as_deref().ok_or_else(changed)?;
-    let dest: reports::ReportLink = reports::get(conn, &a.owner, target).await?;
-    if !dest.active
-        || dest.kind != "feishu_mock"
-        || dest.bot_id != a.bot_id
-        || Some(dest.revision) != x.target_revision
-    {
-        return Err(changed());
-    }
-    let file = artifact(conn, p, v.related.as_deref().ok_or_else(missing)?).await?;
-    if file.kind != "result" || file.text != v.text {
-        return Err(changed());
-    }
-    let now = now_iso();
-    if x.action == "approve" && v.state == "requested" {
-        sqlx::query("UPDATE project_items SET state='confirmed',target=?,target_revision=?,approval=?,approved_by=?,
-            approval_device=?,revision=revision+1,updated_at=? WHERE project=? AND id=?")
-            .bind(target).bind(dest.revision).bind(&a.member).bind(&a.name).bind(&d.id)
-            .bind(now).bind(p).bind(&v.id).execute(conn).await?;
-    } else if x.action == "send" && v.state == "confirmed" {
-        let receipt = id();
-        let updated=sqlx::query("UPDATE project_items SET state='sent',receipt=?,revision=revision+1,updated_at=?
-            WHERE project=? AND id=? AND approval=? AND approval_device=? AND target=? AND target_revision=?")
-            .bind(&receipt).bind(&now).bind(p).bind(&v.id).bind(&a.member).bind(&d.id).bind(target).bind(dest.revision)
-            .execute(&mut *conn).await?;
-        if updated.rows_affected() != 1 {
-            return Err(changed());
-        }
-        sqlx::query("INSERT INTO weekly_inbox(user_id,delivery_key,draft_id,target,body,receipt,created_at) VALUES(?,?,?,?,?,?,?)")
-            .bind(&a.owner).bind(format!("project:{}",file.id)).bind(format!("project:{}",v.id))
-            .bind(target).bind(&v.text).bind(&receipt).bind(now).execute(conn).await?;
-    } else {
-        return Err(changed());
-    }
-    Ok(())
 }
 
 async fn valid(conn: &mut SqliteConnection, c: &Config, j: &Job) -> ApiResult<bool> {
@@ -162,7 +113,6 @@ pub async fn recover(pool: &SqlitePool, c: &Config) -> ApiResult<()> {
             || !c.permits("project_sharing", &owner)
             || !c.permits("project_sharing", &actor)
             || state == "requested"
-                && !(c.permits("weekly_drafts", &owner) && c.permits("report_delivery", &owner))
         {
             "cancelled"
         } else {

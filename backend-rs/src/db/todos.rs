@@ -33,12 +33,12 @@ pub async fn create(
     Ok(())
 }
 
-pub async fn list_for_conversation(
-    pool: &SqlitePool,
+pub async fn list_for_conversation<'a>(
+    pool: impl sqlx::Executor<'a, Database = sqlx::Sqlite>,
     conversation_id: &str,
 ) -> Result<Vec<(String, String, String, String, String)>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT id, content, status, created_at, updated_at FROM todos WHERE conversation_id = ? ORDER BY CASE status WHEN 'in_progress' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END, created_at",
+        "SELECT id, content, status, created_at, updated_at FROM todos WHERE conversation_id = ? ORDER BY CASE status WHEN 'in_progress' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END, created_at, id",
     )
     .bind(conversation_id)
     .fetch_all(pool)
@@ -91,7 +91,10 @@ pub async fn delete(
     Ok(result.rows_affected() > 0)
 }
 
-pub async fn clear(pool: &SqlitePool, conversation_id: &str) -> Result<u64, sqlx::Error> {
+pub async fn clear<'a>(
+    pool: impl sqlx::Executor<'a, Database = sqlx::Sqlite>,
+    conversation_id: &str,
+) -> Result<u64, sqlx::Error> {
     let result = sqlx::query("DELETE FROM todos WHERE conversation_id = ?")
         .bind(conversation_id)
         .execute(pool)

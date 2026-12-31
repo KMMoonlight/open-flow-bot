@@ -24,8 +24,8 @@ await fixture(
     const tab = await page("/", true, false, newcomer, { width: 320, height: 620 });
     const ask = field(tab, "任务内容");
     await ask.fill("第一份草稿");
-    await button(tab, "整理纪要").click();
-    assert.match(await ask.inputValue(), /^第一份草稿\n整理/);
+    assert.equal(await button(tab, "整理纪要").count(), 0);
+    assert.equal(await ask.inputValue(), "第一份草稿");
     assert.ok(tab.url().endsWith("/"));
     assert.equal(await tab.locator(".ws-nav-count,.ws-resume-list").count(), 0);
     await capture(ctx, tab, "ux07-new", ".ws-welcome");
@@ -38,14 +38,13 @@ await fixture(
       .waitFor();
     const path = new URL(tab.url()).pathname;
     await tab.goto(new URL("/", tab.url()).href);
-    const last = tab.locator(".ws-resume-list a").first();
-    await last.waitFor();
-    assert.equal(await last.getAttribute("href"), path);
+    assert.equal(await tab.locator(".ws-resume-list,.ws-briefing").count(), 0);
     await capture(ctx, tab, "ux07-return", ".ws-welcome");
-    await last.click();
-    assert.equal(new URL(tab.url()).pathname, path);
+    await button(tab, "打开菜单").click();
+    await tab.locator('a[href="' + path + '"]').first().click();
+    await tab.waitForURL("**" + path);
     await tab.close();
-    console.log("PASS UX07.1 first message from a 320px phone, editable idea → conversation → last position");
+    console.log("PASS UX07.1 first message from a 320px phone, conversation → sidebar history");
     const start = "/workspace/start?bot_id=" + dev.id;
     assert.equal((await request(start)).can_browse, false);
     await request(start + "&files=true", null, { status: 403 });
@@ -60,24 +59,42 @@ await fixture(
     );
     assert.deepEqual((await request(start + "&files=true")).files, ["会议 纪要.txt"]);
     const work = await page("/?bot=" + dev.id, false, false);
-    await button(work, "工作区文件").click();
-    await button(work, "会议 纪要.txt").click();
+    assert.equal(await button(work, "工作区文件").count(), 0);
+    await button(work, "搜索工作空间").waitFor();
+    await work.keyboard.press("Control+Shift+p");
+    const search = field(work, "搜索工作空间");
+    await search.fill("切换主题");
+    await button(work, "切换主题").waitFor();
+    await search.press("Escape");
+    await work.keyboard.press("Control+k");
+    await search.waitFor();
+    await search.press("Escape");
+    await field(work, "任务内容").fill("@会议");
+    await work.getByRole("option").filter({hasText:"会议 纪要.txt"}).click();
     assert.equal(await field(work, "任务内容").inputValue(), '@"会议 纪要.txt" ');
     await work
       .getByLabel("上传对话附件")
       .setInputFiles({ name: "资料.txt", mimeType: "text/plain", buffer: Buffer.from("abc") });
-    await button(work, "提取要点").click();
-    assert.match(await field(work, "任务内容").inputValue(), /^@"会议 纪要.txt"\n提炼/);
+    assert.equal(await button(work, "提取要点").count(), 0);
+    assert.equal(await field(work, "任务内容").inputValue(), '@"会议 纪要.txt" ');
     await until(async () => await button(work, "开始对话").isEnabled(), "attachment prepared");
     await capture(ctx, work, "ux07-material");
     await work.close();
+    const history = await page("/conversations", false, false);
+    await history.getByLabel("按助手筛选对话").selectOption(dev.id);
+    await button(history, "新建对话").first().click();
+    await field(history, "任务内容").waitFor();
+    assert.equal(new URL(history.url()).searchParams.get("bot"), dev.id);
+    assert.equal(await history.getByRole("dialog").count(), 0);
+    await history.close();
     console.log(
       "PASS UX07.2 workspace grant, another account denied, scoped list, workspace + attachment + editable prompt"
     );
     const admin = await page("/admin/", false, false, ctx.owner);
     await admin.getByText("对话准备情况", { exact: true }).waitFor();
+    assert.equal(await admin.getByText("近 7 天活动趋势").count(), 0);
     await admin.getByText(/当前账号 ·/).click();
-    await admin.getByText("WENCY_CHAT_PRESET=standard", { exact: true }).waitFor();
+    await admin.getByText("当前使用基础组合。", { exact: true }).waitFor();
     await capture(ctx, admin, "ux07-admin");
     await admin.close();
     console.log("PASS UX07.3 administrator readiness, preset defaults and explicit opt out");

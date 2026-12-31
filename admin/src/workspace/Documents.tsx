@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { api } from "@/api";
+import { api, formatDate } from "@/api";
 import { useAuth } from "@/auth";
 import { useAsync } from "@/hooks";
 import { Button, ErrorBanner, Input, Select, Textarea } from "@/components/ui";
@@ -184,7 +184,7 @@ export function DocumentImport({ add, close }: { add: AddFiles; close: () => voi
   );
 }
 
-export function DocumentExport({ message, edition, delivery }: { message: Message; edition: number; delivery: boolean }) {
+export function DocumentExport({ message }: { message: Message }) {
   const { center, id, choose, token } = useFolders();
   const [body, edit] = useState(message.content);
   const [files, setFiles] = useState<string[]>([]);
@@ -216,14 +216,11 @@ export function DocumentExport({ message, edition, delivery }: { message: Messag
       {center.data && bot && (
         <>
           <div className="up-row up-spread">
-            <strong>
-              {delivery ? "发送文档" : "文档草稿"} · 第 {edition} 版回复
-            </strong>
             {history.length > 0 && (
               <Select aria-label="投递记录" value={d?.id ?? "_new"} onChange={(e) => select(e.target.value)}>
                 {history.map((v) => (
                   <option value={v.id} key={v.id}>
-                    {v.state === "sent" ? "已核对" : "文档"} · {v.id.slice(-6)}
+                    {v.repo} · 第 {v.approved_version ?? v.revision} 版 · {formatDate(v.checked_at)}
                   </option>
                 ))}
                 <option value="_new">另存为新草稿</option>
@@ -234,7 +231,6 @@ export function DocumentExport({ message, edition, delivery }: { message: Messag
             <Draft key={d.id + ":" + d.revision} data={center.data} d={d} reload={center.reload} />
           ) : (
             <>
-              {!delivery && <small>草稿保存在 Wency，可从「文件」继续编辑。</small>}
               <ChooseFolder data={center.data} bot={bot} selected={link} onChoose={choose} reload={center.reload} />
               <label className="up-field">
                 文档正文

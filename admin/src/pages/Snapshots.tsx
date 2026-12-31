@@ -1,5 +1,5 @@
 import { useSearchParams } from "react-router-dom";
-import { HubTabs } from "@/workspace/HubTabs";
+import { HubHeader } from "@/workspace/HubTabs";
 import { Recovery, RecoveryLog } from "./Recovery";
 import type { RecoveryHistory } from "@/api-types/RecoveryHistory";
 import { useState } from "react";
@@ -17,7 +17,6 @@ import {
   Input,
   LoadingRows,
   Modal,
-  PageHeader,
   useToast,
 } from "@/components/ui";
 import type { Snapshot, SnapshotDiff } from "@/types";
@@ -94,8 +93,8 @@ export function SnapshotsPage() {
 
   return (
     <div className="animate-fade-up">
-      <HubTabs group="library" />
-      <PageHeader
+      <HubHeader
+        group="library"
         title="工作区快照"
         actions={
           <>
@@ -128,7 +127,6 @@ export function SnapshotsPage() {
             <EmptyState
               icon={History}
               title="创建首个快照"
-              description="保存工作区文件，随时对比改动、下载和恢复。"
             />
           ) : (
             <div className="overflow-x-auto">
@@ -147,9 +145,10 @@ export function SnapshotsPage() {
                         <div className="font-semibold text-ink" title={snapshot.label}>
                           {snapshotLabel(snapshot.label)}
                         </div>
-                        <div className="font-mono text-[12px] text-ink-faint">
-                          {snapshot.id}
-                        </div>
+                        <details className="text-[12px] text-ink-muted">
+                          <summary className="cursor-pointer font-mono">{snapshot.id.slice(0, 8)}</summary>
+                          <code className="break-all">{snapshot.id}</code>
+                        </details>
                       </td>
                       <td className="whitespace-nowrap text-[12px] text-ink-faint">
                         {formatDate(snapshot.created_at)}
@@ -222,7 +221,7 @@ export function SnapshotsPage() {
         {diff ? (
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2">
-              <Badge tone="neutral">当前工作区 vs 快照</Badge>
+              <span className="text-[13px] text-ink-muted">当前工作区与快照</span>
               {diff.truncated ? <Badge tone="orange">已截断</Badge> : null}
               {diff.untracked.length ? (
                 <Badge tone="blue">{diff.untracked.length} 个未跟踪文件</Badge>

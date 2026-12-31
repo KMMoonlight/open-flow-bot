@@ -1,6 +1,6 @@
 {
   "function": {
-    "description": "Search the local plugin and skill catalog. The API backend has no hosted plugin catalog, so install returns instructions for adding a manifest or creating a skill instead.",
+    "description": "Search local skills, plugins and the skill market. For public skills.sh discovery use kind skills.sh with a short public query or omit the query to browse. When the user asks to install a skill, use install with one skill item. Accept a market id, skills.sh skill URL from search or the user, public GitHub repository/tree/SKILL.md URL, or file:<file_id> from an attached SKILL.md or ZIP. If several directories match, ask which to install then supply path. Never run bundled scripts or install dependencies as part of installation. Report the actual outcome.",
     "name": "manage_catalog",
     "parameters": {
       "additionalProperties": false,
@@ -21,6 +21,10 @@
               },
               "kind": {
                 "type": "string"
+              },
+              "path": {
+                "type": "string",
+                "description": "Relative skill directory from a multi-skill archive, only if needed."
               }
             },
             "required": [
@@ -29,13 +33,14 @@
             ],
             "type": "object"
           },
-          "maxItems": 10,
+          "maxItems": 1,
           "type": "array"
         },
         "kind": {
           "description": "Filter for search.",
           "enum": [
             "all",
+            "skills.sh",
             "plugin",
             "skill"
           ],

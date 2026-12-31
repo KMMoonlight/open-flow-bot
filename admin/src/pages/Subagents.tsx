@@ -1,3 +1,4 @@
+import { useProgressRefresh } from "@/workspace/useProgressRefresh";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Ban, Bot, RefreshCw, ScrollText } from "lucide-react";
@@ -13,7 +14,6 @@ import {
   ErrorBanner,
   LoadingRows,
   Modal,
-  PageHeader,
   useToast,
 } from "@/components/ui";
 import type { SubagentRun } from "@/types";
@@ -52,7 +52,7 @@ export function SubagentsPage() {
   const { devMode } = useDevMode();
   const token = authToken!;
   const toast = useToast();
-  useDocumentTitle("后台协作");
+  useDocumentTitle("执行记录 · 子任务");
 
   const runs = useAsync(
     () => api.get<SubagentRun[]>("/v1/subagents", token),
@@ -70,13 +70,12 @@ export function SubagentsPage() {
     }
   }
 
+  useProgressRefresh(runs.reload, runs.loading, 4000);
   const rows = runs.data ?? [];
 
   return (
     <div className="animate-fade-up">
-      <PageHeader
-        title="后台协作"
-        actions={
+      <div className="mb-3 flex justify-end">
           <Button
             variant="utility"
             icon={RefreshCw}
@@ -85,9 +84,7 @@ export function SubagentsPage() {
           >
             刷新
           </Button>
-        }
-      />
-
+      </div>
       {runs.error ? (
         <ErrorBanner message={runs.error} onRetry={runs.reload} />
       ) : (
@@ -98,7 +95,6 @@ export function SubagentsPage() {
             <EmptyState
               icon={Bot}
               title="暂无后台协作记录"
-              description="主助手在需要并行处理时会拆分后台任务，每次运行都会记在这里。"
             />
           ) : (
             <div className="overflow-x-auto">

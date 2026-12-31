@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdir, readdir, readFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { button, capture, complete, field, fixture, gate, options, rounds, until, visible } from "./upgrade-fixture.mjs";
@@ -105,7 +105,9 @@ async function legacy() {
   } finally { db.close(); }
 }
 async function setup(ctx) {
-  await mkdir(join(ctx.root,"workspaces",ctx.alice.user_id),{recursive:true});
+  const workspace=join(ctx.root,"workspaces",ctx.alice.user_id);
+  await mkdir(workspace,{recursive:true});
+  for(const file of ["邀请函.txt","会议安排.txt","本周安排.txt"]) await writeFile(join(workspace,file),"原有安排");
   await ctx.request("/bots/"+ctx.dev.id+"/settings",{
     allowed_tools:["ask_user","write_file","read_file","send_file"], max_steps:8,
     model_provider:"openai",model:"queue-fixture",approval_mode:"strict",approval_enabled:true,
@@ -281,18 +283,15 @@ async function web(ctx) {
     await visible(reply(tab),answer);
     assert.equal(await tab.locator(".ws-exec-card,.ws-inline-review,.ws-pending-action").count(),0);
     assert.doesNotMatch(await tab.locator(".ws-chat").innerText(),/待验收|未运行验证|查看交付|确认结果|工作台/);
-    for(const name of ["继续修改","复制回复","更多成果操作"]) assert.equal(await button(reply(tab),name).count(),1);
+    for(const name of ["复制回复","更多成果操作"]) assert.equal(await button(reply(tab),name).count(),1);
     for(const name of ["引用回复","执行详情"]) assert.equal(await button(reply(tab),name).count(),0);
     await capture(ctx,tab,tab===pc?"ux01-answer-desktop":"ux01-answer-mobile",".ws-message-content,.ws-message-actions");
     await composer(tab).fill("我的草稿");
     const more = button(reply(tab),"更多成果操作");
     await more.click();
-    await button(reply(tab),"引用回复").click();
-    assert.equal(await composer(tab).inputValue(),"我的草稿\n\n> "+answer+"\n\n");
-    await button(reply(tab),"继续修改").click();
-    assert.ok((await composer(tab).inputValue()).endsWith("请修改上一条回复，"));
+    for(const name of ["继续修改","引用回复"]) assert.equal(await button(reply(tab),name).count(),0);
+    assert.equal(await composer(tab).inputValue(),"我的草稿");
     assert.equal((await request(path+"/messages")).messages.filter(m=>m.role==="user").length,1);
-    await more.click();
     await button(reply(tab),"执行详情").click();
     await tab.getByRole("dialog").getByText("已完成",{exact:true}).first().waitFor();
     await tab.keyboard.press("Escape");
@@ -305,7 +304,7 @@ async function web(ctx) {
   await visible(reply(phone),answer);
   assert.equal(await phone.getByText("确认结果",{exact:true}).count(),0);
   await quiet(ctx);
-  console.log("PASS UX01.4 desktop and phone read, copy, quote, edit, preserve draft, on-demand details and historical links");
+  console.log("PASS UX01.4 desktop and phone read, copy, preserve draft, on-demand details and historical links");
 
   await pc.getByLabel("对话选项").click();
   await button(pc,"完成后由我验收").click();
@@ -370,6 +369,15 @@ async function web(ctx) {
   assert.deepEqual((await current(ctx,true)).items.map(i=>i.id),[document.id]);
   await visible(pane(narrow),invite);
   assert.equal(await pane(narrow).getByText("未运行验证").count(),0);
+  const toolbar = pane(narrow).locator(".ws-file-toolbar");
+  await button(toolbar, "全屏查看").waitFor();
+  assert.ok(await toolbar.locator("button").evaluateAll(buttons => {
+    const bounds = buttons.map(button => button.getBoundingClientRect());
+    return bounds.every(rect => rect.top === bounds[0].top && rect.height === bounds[0].height && rect.height >= 44 && rect.width >= 44);
+  }));
+  const actions = pane(narrow).locator(".ws-decision button");
+  assert.equal(await actions.count(), 3);
+  assert.ok(await actions.evaluateAll(buttons => new Set(buttons.map(b => b.getBoundingClientRect().top)).size === 1));
   await capture(ctx,narrow,"ux01-file-mobile",".ws-inline-review,.ws-decision,.ws-file-toolbar");
   const download=narrow.waitForEvent("download");
   await button(pane(narrow),"下载").click();
@@ -447,18 +455,25 @@ async function web(ctx) {
   assert.doesNotMatch(await permission.innerText(),/本周安排\.txt|周五下午三点开会/);
   await capture(ctx,chat,"ux05-inbox-desktop",".ws-exec-card");
   await chat.locator('[data-decision-id="'+ask.id+'"]').getByRole("link",{name:"去回答"}).click();
-  await field(chat,"使用哪个时间？").waitFor();
+  await byId(chat,ask).getByRole("heading",{name:"使用哪个时间？"}).waitFor();
   await visible(byId(chat,write),"本周安排.txt");
   assert.equal(await button(byId(list,ask),"跳过").count(),0);
   await list.getByRole("radio",{name:"早上"}).check();
+  await button(byId(list,ask),"自行填写").click();
   await field(list,"使用哪个时间？").fill("周一上午");
-  assert.ok(!(await list.getByRole("radio",{name:"早上"}).isChecked()));
+  assert.equal(await byId(list,ask).getByRole("radio").count(),0);
+  await button(byId(list,ask),"返回选项").click();
+  assert.ok(await byId(list,ask).getByRole("radio",{name:"早上"}).isChecked());
+  await button(byId(list,ask),"自行填写").click();
+  assert.equal(await field(list,"使用哪个时间？").inputValue(),"周一上午");
   assert.equal(await chat.locator(".ws-exec-card").count(),0);
   await capture(ctx,chat,"ux05-choices-desktop",".ws-pending-action,.ws-operation");
   await capture(ctx,list,"ux05-choices-mobile",".ws-pending-action,.ws-operation");
   await button(byId(list,ask),"提交回答").click();
-  await byId(chat,ask).waitFor({state:"detached",timeout:10000});
-  await chat.locator(".ws-pending-actions").getByRole("link",{name:/已回答.*查看处理记录/}).waitFor();
+  await byId(chat,ask).getByRole("button",{name:"提交回答"}).waitFor({state:"detached",timeout:10000});
+  await visible(byId(chat,ask),"周一上午");
+  assert.equal(await byId(chat,ask).getByRole("link").count(),0);
+  assert.ok(await button(byId(chat,write),"拒绝").isEnabled());
   assert.equal((await request("/approvals/"+ask.id)).answer,"周一上午");
   assert.deepEqual((await current(ctx)).items.map(i=>i.id),[write.id]);
   await visible(notifications,"已回答");

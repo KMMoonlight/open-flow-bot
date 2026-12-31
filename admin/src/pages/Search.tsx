@@ -1,11 +1,11 @@
 import { useState } from "react";
 import { DatabaseZap, Search as SearchIcon } from "lucide-react";
 import { Link } from "react-router-dom";
-import { useListParams, useListReturn } from "@/useListParams";
+import { useListParams } from "@/useListParams";
 import { useAuth } from "@/auth";
 import { useDevMode } from "@/devMode";
 import { api, errorMessage, formatRelative } from "@/api";
-import { useAsync, useDocumentTitle, useDebounced } from "@/hooks";
+import { useAsync, useDebounced } from "@/hooks";
 import {
   Badge,
   Button,
@@ -13,8 +13,6 @@ import {
   CardHeader,
   EmptyState,
   ErrorBanner,
-  Input,
-  PageHeader,
   Select,
   Spinner,
   useToast,
@@ -26,14 +24,9 @@ export function SearchPage() {
   const { devMode } = useDevMode();
   const token = authToken!;
   const toast = useToast();
-  useDocumentTitle("消息检索");
   const { params, set, term: query } = useListParams();
   const mode = params.get("mode") ?? "";
   const role = params.get("role") ?? "";
-  const back = new URLSearchParams(params);
-  back.delete("mode");
-  back.delete("role");
-  const resultsLink = useListReturn("/search", back);
   const debounced = useDebounced(query.trim(), 350);
   const [indexing, setIndexing] = useState(false);
   const activeQuery = query.trim().length >= 2;
@@ -70,10 +63,6 @@ export function SearchPage() {
 
   return (
     <div className="animate-fade-up">
-      <PageHeader
-        title="消息检索"
-        actions={<Link className="app-link text-[13px]" {...resultsLink}>返回综合搜索</Link>}
-      />
       {devMode && (
         <details className="mb-3 text-[13px] text-ink-muted">
           <summary className="min-h-11 cursor-pointer py-3">语义检索设置</summary>
@@ -91,23 +80,7 @@ export function SearchPage() {
         </details>
       )}
 
-      <Card className="mb-3">
-        <div className="flex flex-col gap-2 p-3 sm:flex-row sm:items-center">
-          <div className="relative flex-1">
-            <SearchIcon
-              size={16} strokeWidth={1.5}
-              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-faint"
-            />
-            <Input
-              value={query}
-              aria-label="搜索历史消息"
-              onChange={event => set("q", event.target.value)}
-              placeholder="搜索历史消息（至少 2 个字符）"
-              className="pl-9"
-              maxLength={240}
-              autoFocus={!query}
-            />
-          </div>
+      <div className="mb-3 flex items-center gap-2">
           <div className="w-full sm:w-[150px]">
             <Select
               value={mode}
@@ -132,28 +105,21 @@ export function SearchPage() {
               <option value="system">系统</option>
             </Select>
           </div>
-        </div>
-      </Card>
+      </div>
 
       {error ? (
         <ErrorBanner message={error} onRetry={search.reload} />
       ) : !activeQuery ? (
-        <Card>
-          <EmptyState
-            icon={SearchIcon}
-            title="输入至少 2 个字符开始搜索"
-            description="可按关键词、含义或消息角色查找。"
-          />
-        </Card>
+        query.trim() && <p role="status" className="text-[13px] text-ink-muted">至少输入 2 个字符</p>
       ) : (
         <Card className="overflow-hidden">
           <CardHeader
             title={result ? `找到 ${hits.length} 条结果` : "搜索中"}
             action={
               result ? (
-                <Badge tone="neutral">
+                <span className="text-[12px] text-ink-muted">
                   {result.mode === "semantic" ? "语义" : "关键词"}
-                </Badge>
+                </span>
               ) : loading ? (
                 <Spinner className="h-3.5 w-3.5" />
               ) : null
@@ -163,7 +129,6 @@ export function SearchPage() {
             <EmptyState
               icon={SearchIcon}
               title={loading ? "搜索中…" : "换个关键词查找消息"}
-              description={loading ? undefined : "换个关键词，或切换到语义模式试试。"}
             />
           ) : (
             <div className="divide-y divide-hairline">

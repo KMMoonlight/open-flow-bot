@@ -1,6 +1,11 @@
-import { useId } from "react";
+import { Check } from "lucide-react";
+import { useEffect, useId, useState } from "react";
+import { fileBlob } from "@/api";
+import { useAuth } from "@/auth";
 import type { Bot as BotType } from "@/types";
 import { NotionFace } from "./NotionFace";
+import { animateAvatar } from "./avatarMotion";
+import { shapePaths, clayValue, parseClay, shapeIds, shapeNames, tones, type ClayShape } from "./clay";
 
 export function botName(bot?: { name: string; id?: string } | null, names?: ReadonlyMap<string, string>) {
   return names?.get(bot?.id ?? "") ?? (!bot || bot.name === "Default" ? "默认助手" : bot.name);
@@ -15,24 +20,19 @@ function stableHash(input: string): number {
   return hash >>> 0;
 }
 
-type ClayShape = "pebble" | "cloud" | "drop" | "pillow" | "dome" | "mochi";
+type AvatarBot = Partial<Pick<BotType, "id" | "name" | "avatar">>;
 
-const SHAPES: Record<ClayShape, string> = {
-  pebble: "M20 3 C31.5 3 37 8.5 37 20 C37 31.5 31.5 37 20 37 C8.5 37 3 31.5 3 20 C3 8.5 8.5 3 20 3 Z",
-  cloud:
-    "M20 4.8 C25.4 4.8 29 7.5 30.2 11.4 C34.2 12.2 37.2 15.6 37.2 20.1 C37.2 24.4 34.4 27.8 30.6 28.7 C29.5 32.8 25.6 35.8 20 35.8 C14.4 35.8 10.5 32.8 9.4 28.7 C5.6 27.8 2.8 24.4 2.8 20.1 C2.8 15.6 5.8 12.2 9.8 11.4 C11 7.5 14.6 4.8 20 4.8 Z",
-  drop: "M20 3.2 C24.6 3.2 35 14.8 35 23.8 C35 31.5 28.6 36.8 20 36.8 C11.4 36.8 5 31.5 5 23.8 C5 14.8 15.4 3.2 20 3.2 Z",
-  pillow:
-    "M20 5.5 C29.8 5.5 36.8 9.2 36.8 20 C36.8 30.8 29.8 34.5 20 34.5 C10.2 34.5 3.2 30.8 3.2 20 C3.2 9.2 10.2 5.5 20 5.5 Z",
-  dome: "M20 3.4 C29.5 3.4 35.8 10.6 35.8 21.6 C35.8 29.8 32.8 36.2 20 36.2 C7.2 36.2 4.2 29.8 4.2 21.6 C4.2 10.6 10.5 3.4 20 3.4 Z",
-  mochi:
-    "M20 4.2 C26.8 4.2 36.2 16.4 36.2 25.4 C36.2 32.6 30.2 36.2 20 36.2 C9.8 36.2 3.8 32.6 3.8 25.4 C3.8 16.4 13.2 4.2 20 4.2 Z",
-};
+const userChoices = [
+  { value: "", label: "自动" },
+  ...[1, 2, 3, 4, 5].map(index => ({ value: `face:${index}`, label: `人物 ${index}` })),
+];
 
-function botIdentity(bot?: Pick<BotType, "id" | "name"> | null): { shape: ClayShape; tone: number; delay: number } {
+function botIdentity(bot?: AvatarBot | null): { shape: ClayShape; tone: number; delay: number } {
   const name = bot?.name ?? "";
   const seed = stableHash(`${bot?.id || ""}:${name}`);
   const delay = (seed % 7) * 0.6;
+  const selected = parseClay(bot?.avatar);
+  if (selected) return { shape: selected.shape, tone: selected.tone, delay };
   if (!bot || name === "Default" || name === "默认助手") {
     return { shape: "pebble", tone: 0, delay: 0 };
   }
@@ -48,13 +48,106 @@ function botIdentity(bot?: Pick<BotType, "id" | "name"> | null): { shape: ClaySh
   if (/研究|资料|调研|分析|search|research/i.test(name)) {
     return { shape: "dome", tone: 5, delay };
   }
-  const shapes: ClayShape[] = ["mochi", "pebble", "cloud", "pillow", "dome", "drop"];
-  return { shape: shapes[seed % shapes.length], tone: seed % 6, delay };
+  const automatic: ClayShape[] = ["mochi", "pebble", "cloud", "pillow", "dome", "drop"];
+  return { shape: automatic[seed % automatic.length], tone: seed % 6, delay };
+}
+
+const faces: Partial<Record<ClayShape, { y: number; spread: number; height: number }>> = {
+  heart: { y: 19, spread: 5, height: 8 },
+  star: { y: 21, spread: 5, height: 7 },
+  flower: { y: 20, spread: 4.5, height: 7 },
+  flame: { y: 24, spread: 5, height: 8 },
+  cat: { y: 21, spread: 6, height: 7 },
+  rabbit: { y: 24, spread: 5.5, height: 7 },
+  bear: { y: 20, spread: 6, height: 6.5 },
+  frog: { y: 14, spread: 9, height: 6 },
+  fox: { y: 21, spread: 6, height: 6 },
+  owl: { y: 20, spread: 7, height: 7 },
+  penguin: { y: 19, spread: 5, height: 6.5 },
+  octopus: { y: 18, spread: 6, height: 7 },
+  sprout: { y: 25, spread: 5, height: 6.5 },
+  planet: { y: 18, spread: 4.5, height: 7 },
+};
+
+function ClayDetails({ shape }: { shape: ClayShape }) {
+  const shine = "var(--clay-shine)";
+  const ink = "var(--clay-eye)";
+  const cheek = "var(--clay-blush)";
+  switch (shape) {
+    case "cat":
+      return <>
+        <path d="M8 13V7L13 11M32 13V7L27 11" fill={shine} />
+        <path data-part="smile" d="M17 26Q19 28 20 25Q21 28 23 26" stroke={ink} strokeWidth="1.6" strokeLinecap="round" />
+        <path data-part="whiskers" d="M6 23L10 24M6 27L10 26M34 23L30 24M34 27L30 26" stroke={ink} strokeWidth="1.4" strokeLinecap="round" />
+      </>;
+    case "rabbit":
+      return <>
+        <path data-part="ears" d="M10 6L13 14M30 6L27 14" stroke={shine} strokeWidth="3" strokeLinecap="round" />
+        <path d="M18 27Q20 26 22 27L20 29Z" fill={ink} />
+      </>;
+    case "bear":
+      return <>
+        <circle cx="9" cy="10" r="3.5" fill={shine} />
+        <circle cx="31" cy="10" r="3.5" fill={shine} />
+        <ellipse data-part="muzzle" cx="20" cy="27" rx="7" ry="5" fill={shine} />
+        <ellipse data-part="nose" cx="20" cy="25" rx="3" ry="2" fill={ink} />
+      </>;
+    case "frog":
+      return <>
+        <circle cx="11" cy="14" r="6" fill={shine} />
+        <circle cx="29" cy="14" r="6" fill={shine} />
+        <path data-part="smile" d="M12 24Q20 30 28 24" stroke={ink} strokeWidth="2" strokeLinecap="round" />
+      </>;
+    case "fox":
+      return <>
+        <path data-part="mask" d="M7 7L9 16L13 12M33 7L31 16L27 12M2 23Q14 22 20 30Q26 22 38 23L20 39Z" fill={shine} />
+        <path d="M16.8 28Q20 26 23.2 28Q20 34 16.8 28" fill={ink} />
+      </>;
+    case "owl":
+      return <>
+        <circle data-part="left-disc" cx="13" cy="20" r="7" fill={shine} />
+        <circle data-part="right-disc" cx="27" cy="20" r="7" fill={shine} />
+        <path d="M17 25L20 24L23 25L20 29Z" fill={ink} />
+      </>;
+    case "penguin":
+      return <>
+        <path d="M20 15C8 4 1 35 20 35C39 35 32 4 20 15Z" fill={shine} />
+        <path d="M16 24L20 22L24 24L20 27Z" fill={ink} />
+      </>;
+    case "octopus":
+      return <circle data-part="mouth" cx="20" cy="25" r="2.6" stroke={ink} strokeWidth="2" />;
+    case "planet":
+      return <path data-part="ring" transform="rotate(0 20 20)" d="M6 17C-6 26 5 35 26 28C37 24 43 15 34 15" stroke="var(--clay-top)" strokeWidth="3" strokeLinecap="round" />;
+    case "flower":
+      return <circle data-part="center" cx="20" cy="20" r="10.5" fill={shine} />;
+    case "heart":
+    case "sprout":
+    case "star":
+      return <>
+        <ellipse cx="11.5" cy={(faces[shape]?.y ?? 20) + 4} rx="2.5" ry="1.5" fill={cheek} />
+        <ellipse cx="28.5" cy={(faces[shape]?.y ?? 20) + 4} rx="2.5" ry="1.5" fill={cheek} />
+      </>;
+    default:
+      return null;
+  }
 }
 
 function ClayEyes({ shape, status }: { shape: ClayShape; status?: "running" | "waiting" | "error" }) {
   const shiftY = status === "running" ? -1.1 : 0;
   const shiftX = status === "running" ? 0.8 : 0;
+
+  const face = faces[shape];
+  if (face) {
+    return <>
+      <ClayDetails shape={shape} />
+      <g transform={`translate(${shiftX} ${shiftY})`}>
+        <g className="ws-avatar-eyes" fill="var(--clay-eye)">
+          <rect x={18 - face.spread} y={face.y - face.height / 2} width="4" height={face.height} rx="2" />
+          <rect x={18 + face.spread} y={face.y - face.height / 2} width="4" height={face.height} rx="2" />
+        </g>
+      </g>
+    </>;
+  }
 
   if (shape === "drop") {
     return (
@@ -135,8 +228,8 @@ function ClayEyes({ shape, status }: { shape: ClayShape; status?: "running" | "w
   if (shape === "mochi") {
     return (
       <g transform={`translate(${shiftX} ${shiftY})`}>
-        <ellipse cx="10.6" cy="26.2" rx="2.4" ry="1.35" fill="var(--clay-blush)" />
-        <ellipse cx="29.4" cy="26.2" rx="2.4" ry="1.35" fill="var(--clay-blush)" />
+        <ellipse data-part="blush" cx="10.6" cy="26.2" rx="2.4" ry="1.35" fill="var(--clay-blush)" />
+        <ellipse data-part="blush" cx="29.4" cy="26.2" rx="2.4" ry="1.35" fill="var(--clay-blush)" />
         <g className="ws-avatar-eyes">
           <rect
             x="13.1"
@@ -170,12 +263,96 @@ function ClayEyes({ shape, status }: { shape: ClayShape; status?: "running" | "w
   );
 }
 
+function BotAvatarPicker({ bot, value, onChange }: {
+  bot?: AvatarBot;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const selected = parseClay(value);
+  const { shape, tone } = selected ?? (bot ? botIdentity(bot) : { shape: "pebble", tone: 1 });
+  return (
+    <div className="ws-clay-picker">
+      <div role="radiogroup" aria-label="头像形状">
+        <div className="mb-1 flex items-center justify-between">
+          <span className="text-action font-medium text-ink-secondary">
+            头像形状 {selected && <span className="ml-1 font-normal text-ink-muted">{shapeNames[shape]}</span>}
+          </span>
+          <label className="flex cursor-pointer items-center gap-1.5 text-action text-ink-secondary">
+            <input type="radio" name="avatar-shape" value="" checked={!selected}
+              onChange={() => onChange("")} className="accent-primary" />
+            自动
+          </label>
+        </div>
+        <div className="ws-clay-grid">
+          {shapeIds.map(id => (
+            <label key={id} title={shapeNames[id]}>
+              <input type="radio" name="avatar-shape" aria-label={shapeNames[id]} value={id}
+                checked={selected?.shape === id} onChange={() => onChange(clayValue(id, tone))} />
+              <span className="ws-clay-option"><BotAvatar bot={{ avatar: clayValue(id, tone) }} /></span>
+            </label>
+          ))}
+        </div>
+      </div>
+      <fieldset className="mt-2 min-w-0">
+        <legend className="label">颜色 {selected && <span aria-hidden="true" className="ml-1 font-normal text-ink-muted">{tones[tone]}</span>}</legend>
+        <div className="ws-clay-grid">
+          {tones.map((name, index) => (
+            <label key={name} title={name}>
+              <input type="radio" name="avatar-tone" aria-label={name} value={index}
+                checked={selected?.tone === index} onChange={() => onChange(clayValue(shape, index))} />
+              <span className="ws-clay-swatch" style={{
+                background: `radial-gradient(circle at 32% 22%, var(--avatar-bot-${index}-top), var(--avatar-bot-${index}-mid) 56%, var(--avatar-bot-${index}-bot))`,
+                color: `var(--avatar-bot-${index}-eye)`,
+              }}>
+                {selected?.tone === index && <Check size={16} strokeWidth={2} aria-hidden="true" />}
+              </span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
+    </div>
+  );
+}
+
+export function AvatarPicker({ kind, value, onChange, bot }: {
+  bot?: AvatarBot;
+  kind: "bot" | "user";
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  if (kind === "bot") return <BotAvatarPicker bot={bot} value={value} onChange={onChange} />;
+  return (
+    <fieldset className="min-w-0">
+      <legend className="label">头像</legend>
+      <div className="flex max-w-xs flex-wrap justify-between">
+        {userChoices.map(option => (
+          <label key={option.value} title={option.label} className="relative flex size-11 shrink-0 items-center justify-center">
+            <input
+              type="radio"
+              name="avatar"
+              aria-label={option.label}
+              value={option.value}
+              checked={value === option.value}
+              data-autofocus={value === option.value ? "" : undefined}
+              onChange={() => onChange(option.value)}
+              className="peer absolute inset-0 size-full cursor-pointer opacity-0"
+            />
+            <span className="pointer-events-none flex size-10 items-center justify-center rounded-lg text-action text-ink-muted peer-hover:bg-canvas peer-checked:bg-primary-wash peer-checked:text-primary-active peer-checked:ring-2 peer-checked:ring-primary-active peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-ink">
+              {!option.value ? option.label : <UserAvatar user={{ avatar: option.value }} size="md" />}
+            </span>
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
 export function BotAvatar({
   bot,
   size = "md",
   status,
 }: {
-  bot?: Pick<BotType, "id" | "name"> | null;
+  bot?: AvatarBot | null;
   size?: "sm" | "md" | "lg" | "xl";
   status?: "running" | "waiting" | "error";
 }) {
@@ -183,16 +360,18 @@ export function BotAvatar({
   const { shape, tone, delay } = botIdentity(bot);
   const gradId = `clay-grad-${uid}`;
   const clipId = `clay-clip-${uid}`;
-  const body = SHAPES[shape];
+  const body = shapePaths[shape];
+  const turn = shape === "star" || shape === "flower" ? "rotate(0 20 20)" : undefined;
 
   return (
     <span
       className={`ws-avatar ws-avatar-${size}`}
       data-tone={tone}
+      data-shape={shape}
       style={{ ["--clay-delay" as string]: `${delay}s` }}
       aria-hidden="true"
     >
-      <svg viewBox="0 0 40 40" fill="none" aria-hidden="true">
+      <svg key={shape} ref={animateAvatar} viewBox="0 0 40 40" fill="none" aria-hidden="true">
         <defs>
           <radialGradient id={gradId} cx="32%" cy="22%" r="78%" fx="30%" fy="20%">
             <stop offset="0%" stopColor="var(--clay-top)" />
@@ -200,12 +379,13 @@ export function BotAvatar({
             <stop offset="100%" stopColor="var(--clay-bot)" />
           </radialGradient>
           <clipPath id={clipId}>
-            <path d={body} />
+            <path data-part="body" transform={turn} d={body} />
           </clipPath>
         </defs>
-        <path d={body} fill={`url(#${gradId})`} />
+        <path data-part="body" transform={turn} d={body} fill={`url(#${gradId})`} />
         <g clipPath={`url(#${clipId})`}>
           <ellipse
+            data-part="shine"
             cx="14.5"
             cy="9.2"
             rx="7.5"
@@ -213,12 +393,50 @@ export function BotAvatar({
             fill="var(--clay-shine)"
             transform="rotate(-22 14.5 9.2)"
           />
+          {shape === "dome" && (
+            <path data-part="wave" d="M2 28Q20 14 38 28" transform="translate(0 0)" opacity="0"
+              stroke="var(--clay-shine)" strokeWidth="2.5" />
+          )}
         </g>
         <ClayEyes shape={shape} status={status} />
       </svg>
       {status ? <i className="ws-avatar-status" data-state={status} /> : null}
     </span>
   );
+}
+
+const photos = new Map<string, { url: Promise<string>; users: number }>();
+
+function AccountPhoto({ id, seed }: { id: string; seed: number }) {
+  const { token } = useAuth();
+  const [image, setImage] = useState<{ key: string; url: string } | null>(null);
+  const key = token + "/" + id;
+  useEffect(() => {
+    if (!token) return;
+    let photo = photos.get(key);
+    if (!photo) {
+      const url = fileBlob(`/v1/avatars/${encodeURIComponent(id)}`, token)
+        .then(blob => URL.createObjectURL(blob)).catch(() => "");
+      photo = { url, users: 0 };
+      photos.set(key, photo);
+    }
+    photo.users++;
+    let active = true;
+    void photo.url.then(url => {
+      if (active && url) setImage({ key, url });
+      if (!url && photos.get(key) === photo) photos.delete(key);
+    });
+    return () => {
+      active = false;
+      if (--photo.users === 0) {
+        if (photos.get(key) === photo) photos.delete(key);
+        void photo.url.then(url => { if (url) URL.revokeObjectURL(url); });
+      }
+    };
+  }, [id, key, token]);
+  return image?.key === key
+    ? <img src={image.url} alt="" className="size-full object-cover" />
+    : <NotionFace seed={seed} />;
 }
 
 export function UserAvatar({
@@ -228,7 +446,7 @@ export function UserAvatar({
   size = "sm",
   className,
 }: {
-  user?: { id?: string | null; name?: string | null } | null;
+  user?: { id?: string | null; name?: string | null; avatar?: string | null } | null;
   name?: string | null;
   id?: string | null;
   size?: "xs" | "sm" | "md" | "lg";
@@ -236,7 +454,8 @@ export function UserAvatar({
 }) {
   const label = (name ?? user?.name ?? "").trim();
   const key = (id ?? user?.id ?? label) || "user";
-  const seed = stableHash(key);
+  const photo = user?.avatar?.startsWith("photo:") ? user.avatar : null;
+  const seed = stableHash(user?.avatar && !photo ? `user:${user.avatar}` : key);
   const tone = seed % 6;
   return (
     <span
@@ -244,7 +463,7 @@ export function UserAvatar({
       data-tone={tone}
       aria-hidden="true"
     >
-      <NotionFace seed={seed} />
+      {photo ? <AccountPhoto id={photo} seed={seed} /> : <NotionFace seed={seed} />}
     </span>
   );
 }

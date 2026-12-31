@@ -62,6 +62,9 @@ pub async fn post(
 ) -> ApiResult<TeamDispatch> {
     let owner = store::owner_of(&state.db, user, tid, false).await?;
     writable(state, &owner)?;
+    if matches!(post.text.split_whitespace().next(), Some("/side" | "/btw")) {
+        return Err(ApiError::BadRequest("侧问仅限单聊".into()));
+    }
     if post.text.trim().is_empty()
         || post.text.chars().count() > 8000
         || post.client_msg_id.trim().is_empty()
@@ -241,20 +244,12 @@ async fn run(state: &AppState, user: &str, job: &mut Job) -> Result<Option<Strin
     }
     messages.push(Message::user(redact(&job.post.content)));
     let input = tokens::estimate_messages(&messages);
-    let profile = super::model_profiles::get(&state.db, &provider, &model)
+    let profile = super::model_profiles::resolve(&state.runtime, &provider, &model)
         .await
         .map_err(|_| "model")?;
-    let mut cap = settings
-        .max_context_tokens
-        .min(layers.user.max_context_tokens);
-    if let Some(window) = profile.and_then(|p| p.context_window) {
-        cap = cap.min(window);
-    }
-    for limit in [settings.max_turn_tokens, layers.user.max_turn_tokens] {
-        if limit > 0 {
-            cap = cap.min(limit);
-        }
-    }
+    let mut cap = layers
+        .context_limits()
+        .window(&model, profile.context_window);
     if let Some(daily) = [settings.daily_token_budget, layers.user.daily_token_budget]
         .into_iter()
         .filter(|n| *n > 0)

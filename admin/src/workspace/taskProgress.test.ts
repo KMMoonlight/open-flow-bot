@@ -31,9 +31,21 @@ describe("in-chat progress",()=>{
       info.steps.push({kind:"tool.finished",tool,result,created_at:"",duration_ms:2});
     expect(show(info).completed).toBe("读取文件");
     expect(show(info,[],{...running,pause_requested:true}).current).toMatch(/收尾/);
-    expect(show(info,[],{...running,status:"paused",can_resume:true}).current).toMatch(/进度已保存/);
+    expect(show(info,[],{...running,status:"paused",can_resume:true})).toMatchObject({current:"已暂停",next:""});
+    expect(show(info,[],{...running,status:"paused",can_resume:false}).current).toBe("进度待核对");
     expect(show(info,[],{...running,status:"cancelled"}).current).toBe("已停止生成");
-    expect(show(info,[],{...running,status:"interrupted"}).current).toBe("回复已中断");
+    expect(show(info,[],{...running,status:"interrupted",can_resume:true})).toMatchObject({
+      current:"回复已中断",next:"",receipt:"",
+    });
+    for (const status of ["failed","cancelled","interrupted"])
+      expect(show(info,[],{...running,status}).next).toBe("");
+  });
+  it("summarizes model server errors and preserves other reasons",()=>{
+    const failed = {...running,status:"failed"};
+    const reason = (error:string) => taskProgress({...failed,error},[],toolHistory([])).current;
+    expect(reason("provider error: model provider returned 502 Bad Gateway: gateway error")).toBe("模型服务异常（502）");
+    expect(reason("模型未配置")).toBe("模型未配置");
+    expect(reason("")).toBe("执行失败");
   });
   it("keeps an unknown write receipt separate from a safe read",()=>{
     const write={turn_id:"t",role:"assistant",tool_calls:[{id:"x",name:"write_file"}]} as Message;
@@ -47,8 +59,8 @@ describe("in-chat progress",()=>{
       turn_id:"t",role:"assistant",tool_calls:[{id:"x",function:{name,arguments:args}}],
     } as Message],{...running,status:"interrupted"}).receipt;
     const data={path:"project/核对记录.txt",content:"PRIVATE"};
-    expect(unknown("write_file",JSON.stringify(data))).toBe("核对记录.txt · 操作回执待核对");
-    expect(unknown("shell",data)).toBe("操作回执待核对");
-    expect(unknown("write_file","bad")).toBe("操作回执待核对");
+    expect(unknown("write_file",JSON.stringify(data))).toBe("核对记录.txt · 操作结果待核对");
+    expect(unknown("shell",data)).toBe("操作结果待核对");
+    expect(unknown("write_file","bad")).toBe("操作结果待核对");
   });
 });

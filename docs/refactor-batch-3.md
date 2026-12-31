@@ -9,10 +9,10 @@
 | 相对 `backend-rs/src/` 的路径 | 调用数 |
 | --- | ---: |
 | `routes/` | 0 |
-| `services/` | 13 |
-| `agent/` | 27 |
+| `services/` | 17 |
+| `agent/` | 31 |
 | `bin/admin.rs` | 16 |
-| `db/` | 760 |
+| `db/` | 773 |
 | `auth.rs` 和 `config_center.rs` | 0 |
 
 - [服务层](../backend-rs/src/services/)仍有保留期清理、用户删除、备份校验等查询。[回合处理](../backend-rs/src/agent/turn/)中可以找到消息持久化、状态变更和模型路由有关的调用。

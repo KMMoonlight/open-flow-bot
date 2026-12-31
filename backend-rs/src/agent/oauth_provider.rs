@@ -131,6 +131,17 @@ fn is_auth_error(error: &anyhow::Error) -> bool {
 
 #[async_trait]
 impl Provider for OAuthProvider {
+    fn protocol(&self) -> &str {
+        self.profile.api_mode()
+    }
+
+    async fn list_models(&self) -> Vec<super::model_catalog::Model> {
+        match self.provider_for(false).await {
+            Ok(provider) => provider.list_models().await,
+            Err(_) => vec![],
+        }
+    }
+
     async fn stream(
         &self,
         messages: Vec<Message>,

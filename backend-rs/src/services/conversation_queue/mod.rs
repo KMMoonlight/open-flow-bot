@@ -46,6 +46,7 @@ type Result<T> = std::result::Result<T, QueueError>;
 
 #[derive(Deserialize)]
 pub struct Input {
+    pub timezone: Option<String>,
     pub model_choice: Option<crate::services::model_choices::ModelChoice>,
     pub client_msg_id: String,
     pub text: String,
@@ -73,7 +74,14 @@ impl Input {
         }
     }
 
-    pub(crate) fn validate_review(&self, config: &Config, user: &str) -> Result<()> {
+    pub(crate) fn validate_options(&self, config: &Config, user: &str) -> Result<()> {
+        if self
+            .timezone
+            .as_deref()
+            .is_some_and(|zone| zone.parse::<chrono_tz::Tz>().is_err())
+        {
+            return Err(QueueError::Invalid("请选择有效时区"));
+        }
         if self.require_review && !config.review_for(user) {
             return Err(QueueError::Conflict("账号启用交付审阅后可指定验收".into()));
         }
@@ -289,7 +297,7 @@ async fn view(
     let items = rows
         .into_iter()
         .map(|row| QueueItem {
-            model_choice: row.model_choice.map(|v| v.0),
+            model_choice: row.model_choice.map(|v| v.0.canonicalized()),
             id: row.id,
             text: row.text,
             require_review: row.require_review,
@@ -385,6 +393,21 @@ pub async fn mutate(
     conversation: &str,
     change: Change,
 ) -> Result<QueueResponse> {
+    let choice = match &change {
+        Change::Add(input) => input.model_choice.as_ref(),
+        Change::Edit {
+            selection: Some(selection),
+            ..
+        } => selection.choice.as_ref(),
+        _ => None,
+    };
+    if let Some(choice) = choice {
+        state
+            .runtime
+            .providers
+            .refresh_provider(&choice.provider)
+            .await;
+    }
     let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
     let mut ctx = queue::context(&mut tx, user, conversation)
         .await?
@@ -418,7 +441,7 @@ pub async fn mutate(
                 tx.commit().await?;
                 return Ok(snapshot);
             }
-            body.validate_review(&state.config, user)?;
+            body.validate_options(&state.config, user)?;
             validate(&mut tx, user, &body.text, &body.attachments).await?;
             let pending = queue::pending(&mut tx, conversation).await?;
             if pending.len() >= MAX_ITEMS {
@@ -440,6 +463,7 @@ pub async fn mutate(
                 }
             }
             let row = PendingInput {
+                timezone: body.timezone,
                 model_choice: body.model_choice.map(sqlx::types::Json),
                 require_review: body.require_review,
                 id: uuid::Uuid::new_v4().simple().to_string(),

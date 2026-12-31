@@ -92,10 +92,10 @@ pub async fn claim(
 ) -> Result<bool, sqlx::Error> {
     let n=sqlx::query("INSERT INTO side_questions
         (id,turn_id,user_id,client_msg_id,question,through_seq,through_at,provider,model,status,created_at)
-        VALUES(?,?,?,?,?,?,?,?,?,'running',?) ON CONFLICT DO NOTHING")
+        VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING")
         .bind(&item.id).bind(&item.turn_id).bind(user).bind(&item.client_msg_id)
         .bind(&item.question).bind(item.through_seq).bind(&item.through_at)
-        .bind(&item.provider).bind(&item.model).bind(&item.created_at).execute(db).await?;
+        .bind(&item.provider).bind(&item.model).bind(&item.status).bind(&item.created_at).execute(db).await?;
     Ok(n.rows_affected() == 1)
 }
 

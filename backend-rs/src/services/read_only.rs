@@ -1,6 +1,5 @@
 use crate::agent::{
     AgentRuntime,
-    providers::RequestOptions,
     types::{Message, ProviderEvent},
 };
 use std::time::Duration;
@@ -21,12 +20,22 @@ pub(crate) async fn ask(
     input: i64,
     max_output: u32,
 ) -> Answer {
-    let options = RequestOptions {
-        max_output_tokens: Some(max_output),
-        ..Default::default()
-    };
-    let provider =
-        super::model_budget::for_user(&runtime.db, user, runtime.providers.get(provider));
+    let mut options = super::model_profiles::resolve(runtime, provider, model)
+        .await
+        .map(|caps| caps.options())
+        .unwrap_or_default();
+    options.max_output_tokens = Some(
+        options
+            .max_output_tokens
+            .unwrap_or(max_output)
+            .min(max_output),
+    );
+    let provider = super::model_budget::for_user(
+        &runtime.db,
+        &runtime.config,
+        user,
+        runtime.providers.get(provider),
+    );
     let (sender, mut rx) = mpsc::channel(16);
     let mut answer = String::new();
     let mut usage = None;

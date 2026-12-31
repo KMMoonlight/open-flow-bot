@@ -65,7 +65,8 @@ export async function checkChat({ context, base, api, output, errors }) {
   await box().fill('下一条草稿');
   assert.equal(await box().inputValue(),'下一条草稿');
   assert.equal(await page.getByRole('button', { name: '排到后面' }).count(), 0, 'The feature is disabled in the legacy chat suite');
-  await page.getByRole('button', { name: '停止', exact: true }).click();
+  await page.getByLabel('对话选项', { exact: true }).click();
+  await page.getByRole('button', { name: '停止任务', exact: true }).click();
   await page.getByText('已停止生成', { exact: true }).waitFor();
   await page.getByRole('button', { name: '停止', exact: true }).waitFor({ state: 'hidden' });
   await page.reload();
@@ -81,24 +82,47 @@ export async function checkChat({ context, base, api, output, errors }) {
     await page.reload();
     await page.getByText(text, { exact: true }).waitFor();
     assert.equal(await page.getByRole('button', { name: '停止', exact: true }).count(), 0);
+    assert.equal(await page.locator('.ws-turn-progress button').count(),0);
+    if (status === 'failed') {
+      const menu=page.getByLabel('对话选项',{exact:true});
+      const edit=page.getByRole('button',{name:'编辑原消息',exact:true});
+      await box().fill('先保留这条草稿');
+      await menu.click();
+      assert.equal(await edit.count(),0);
+      await page.keyboard.press('Escape');
+      assert.equal(await box().inputValue(),'先保留这条草稿');
+      await box().fill('');
+      await menu.click();
+      await edit.click();
+      assert.equal(await box().inputValue(),saved.messages.find(m=>m.turn_id===turnId && m.role==='user').content);
+      assert.ok(await box().evaluate(element=>document.activeElement===element));
+      await box().fill('');
+    }
     await page.unroute(`**/v1/turns/${turnId}`);
   }
   const resume = page.getByRole('button', { name: '继续执行', exact: true });
   assert.equal(await resume.count(), 0);
   let resumed = false;
+  const releaseResume = Promise.withResolvers();
   await page.route(`**/v1/turns/${turnId}`, (route) => route.fulfill({
     json: resumed ? turn : { ...turn, status: 'interrupted', can_resume: true },
   }));
-  await page.route(`**/v1/turns/${turnId}/resume`, (route) => {
+  await page.route(`**/v1/turns/${turnId}/resume`, async (route) => {
     assert.equal(route.request().method(), 'POST');
+    await releaseResume.promise;
     resumed = true;
     return route.fulfill({ json: turn });
   });
   await page.reload();
-  await resume.waitFor();
+  await page.getByText('回复已中断',{exact:true}).waitFor();
+  assert.equal(await resume.count(),0);
+  await box().fill('继续');
+  const requestResume=page.waitForRequest(r=>r.url().endsWith('/turns/'+turnId+'/resume'));
+  await send().click();
+  await requestResume;
   await box().fill('保留未发送的输入');
-  await resume.click();
-  await resume.waitFor({ state: 'hidden' });
+  releaseResume.resolve();
+  await page.getByText('已停止生成',{exact:true}).waitFor();
   assert.ok(resumed);
   assert.equal(await box().inputValue(), '保留未发送的输入');
   await page.unroute(`**/v1/turns/${turnId}/resume`);
@@ -134,6 +158,8 @@ export async function checkChat({ context, base, api, output, errors }) {
 
   await reply('/ask 选择一个发布环境|测试环境|生产环境', '选择一个发布环境');
   const action = page.getByRole('region', { name: '需要你回答' });
+  assert.equal(await action.getByRole('textbox').count(), 0);
+  assert.ok(await action.getByRole('button', { name: '提交回答' }).isDisabled());
   await action.getByRole('radio', { name: '测试环境', exact: true }).check();
   await action.getByRole('button', { name: '提交回答', exact: true }).click();
   await action.waitFor({ state: 'hidden' });
@@ -143,8 +169,13 @@ export async function checkChat({ context, base, api, output, errors }) {
   await send().click();
   await action.getByRole('checkbox', { name: 'Web', exact: true }).check();
   await action.getByRole('checkbox', { name: '邮件', exact: true }).check();
+  await action.getByRole('button', { name: '下一题' }).click();
   await action.getByRole('textbox', { name: '补充说明', exact: true }).fill('周五发布');
-  assert.equal(await action.getByRole('button', { name: '跳过', exact: true }).count(), 0);
+  await action.getByRole('button', { name: '上一题' }).click();
+  assert.ok(await action.getByRole('checkbox', { name: '邮件', exact: true }).isChecked());
+  await action.getByRole('button', { name: '下一题' }).click();
+  assert.equal(await action.getByRole('textbox', { name: '补充说明' }).inputValue(), '周五发布');
+  assert.equal(await action.getByRole('button', { name: /跳过/ }).count(), 0);
   await action.getByRole('button', { name: '提交回答', exact: true }).click();
   await action.waitFor({ state: 'hidden' });
   await page.getByRole('button',{name:'停止',exact:true}).waitFor({state:'hidden'});
@@ -242,7 +273,12 @@ export async function checkChat({ context, base, api, output, errors }) {
   }
   await api(page, 'POST', `${base}/v1/conversations/${conversation.id}/turns`, { text: '/ask 手机确认一下方向|保持简洁|增加细节', client_msg_id: crypto.randomUUID() });
   const phoneAction = phone.getByRole('region', { name: '需要你回答' });
-  await phoneAction.getByRole('radio', { name: '保持简洁', exact: true }).check();
+  const concise = phoneAction.getByRole('radio', { name: '保持简洁', exact: true });
+  await concise.tap();
+  assert.ok(await concise.isChecked());
+  assert.ok((await phoneAction.boundingBox()).height < 200);
+  assert.ok(await phoneAction.locator('label, button').evaluateAll(nodes =>
+    nodes.every(node => node.offsetHeight >= 44 && node.offsetWidth >= 44)));
   await phone.screenshot({ path: path.join(output, 'chat-pending-mobile.png'), animations: 'disabled' });
   await phoneAction.getByRole('button', { name: '提交回答', exact: true }).click();
   await phoneAction.waitFor({ state: 'hidden' });

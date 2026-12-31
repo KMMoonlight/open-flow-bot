@@ -405,7 +405,7 @@ export function ConfigPage() {
         onClose={() => setConfirmRestart(false)}
         onConfirm={restart}
         title="重启 API？"
-        message="容器会重启 API 进程，期间连接会短暂断开。已保存的配置将在重启后全部生效。"
+        message="连接将短暂断开，重启后应用已保存的配置。"
         confirmLabel="重启"
         loading={restarting}
       />
@@ -441,7 +441,7 @@ function GroupCard({
   return (
     <Card className="overflow-hidden">
       <CardHeader title={group.label} />
-      <div className="grid gap-2 p-3 sm:grid-cols-2 xl:grid-cols-3">
+      <div className="grid max-w-[960px] gap-x-6 gap-y-4 p-4 sm:grid-cols-2 xl:grid-cols-3">
         {fields.map((field) => (
           <ConfigInput
             key={field.key}
@@ -495,8 +495,8 @@ function ConfigInput({
   if (field.kind === "bool") {
     return (
       <div className={wide ? "sm:col-span-2 xl:col-span-3" : ""}>
-        <span className="label">{field.label}</span>
-        <div className="flex min-h-9 items-center gap-2">
+        <div className="flex min-h-9 flex-wrap items-center gap-3">
+          <span className="text-[13px] font-medium">{field.label}</span>
           <Toggle
             checked={(draft ?? field.value ?? "false") === "true"}
             onChange={(checked) => onEdit(field.key, checked ? "true" : "false")}

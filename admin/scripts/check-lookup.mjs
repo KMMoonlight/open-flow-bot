@@ -55,13 +55,14 @@ await fixture(
     const scope = tab.locator(".ws-discovery");
     await scope.getByLabel("结果类型").selectOption("result");
     await scope.getByLabel("起始日期").fill("2020-01-02");
-    await scope.getByRole("link", { name: "消息全文和语义检索" }).click();
-    assert.equal(await tab.getByLabel("搜索历史消息").inputValue(), "银杏报价");
+    await scope.getByLabel("结果类型").selectOption("messages");
+    assert.equal(await scope.getByLabel("查找过去的内容").inputValue(), "银杏报价");
     await tab.getByLabel("检索方式").selectOption("keyword");
     await tab.getByLabel("消息角色").selectOption("assistant");
     const original = tab.locator("main a").filter({ hasText: /银杏报价/ }).first();
     assert.match(await original.getAttribute("href"), /\?message=\d+$/);
     await tab.getByRole("link", { name: "返回综合搜索" }).click();
+    await scope.getByLabel("起始日期").waitFor();
     assert.equal(await scope.getByLabel("结果类型").inputValue(), "result");
     assert.equal(await scope.getByLabel("起始日期").inputValue(), "2020-01-02");
     const hit = scope.locator(".ws-lookup-hit").filter({ hasText: /完成 找出银杏/ });
@@ -133,13 +134,12 @@ await fixture(
     await until(async () => Math.abs((await phone.locator(".ws-main-page").evaluate(el => el.scrollTop)) - position) < 3, "restore search position");
     await phone.goto(new URL("/search?kind=file&q=批次&page=2", phone.url()).href);
     await phone.getByText("第 2 页").waitFor();
-    const results = phone.getByRole("link", { name: "消息全文和语义检索" });
-    await results.click();
+    await phone.getByLabel("结果类型").selectOption("messages");
     await phone.getByLabel("检索方式").selectOption("keyword");
     await phone.getByLabel("消息角色").selectOption("user");
     await phone.waitForURL(url => url.searchParams.get("role") === "user" && url.searchParams.get("mode") === "keyword");
     await phone.getByRole("link", { name: "返回综合搜索" }).click();
-    await phone.waitForURL(url => url.pathname === "/search");
+    await phone.waitForURL(url => url.pathname === "/search" && !url.searchParams.has("scope"));
     assert.equal(new URL(phone.url()).searchParams.get("page"), "2");
     assert.equal(await phone.getByLabel("查找过去的内容").inputValue(), "批次");
     await phone.getByText("第 2 页").waitFor();
@@ -177,10 +177,10 @@ await fixture(
       .getByText(/完成 找出银杏/)
       .first()
       .waitFor();
-    await button(basic, "继续修改").click();
-    await until(async () => /银杏/.test(await field(basic, "消息内容").inputValue()), "edit in latest composer");
+    assert.equal(await button(basic, "继续修改").count(), 0);
+    await button(basic, "复制回复").first().waitFor();
     await basic.close();
-    console.log("PASS UX09.4 message location and continuing an old answer with execution history switched off");
+    console.log("PASS UX09.4 message location and copying an old answer with execution history switched off");
   },
   true,
   engine

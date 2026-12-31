@@ -16,7 +16,6 @@ pub struct BrowserPlace {
     pub bot: String,
     pub account: String,
     pub site: String,
-    pub page: Option<String>,
     pub expires_at: String,
     pub ceiling: String,
     pub revision: String,
@@ -147,7 +146,6 @@ pub struct Grant<'a> {
     pub account: &'a str,
     pub bot: &'a str,
     pub site: &'a str,
-    pub page: Option<&'a str>,
     pub expires: &'a str,
     pub ceiling: &'a str,
 }
@@ -159,8 +157,8 @@ pub async fn create(
     g: Grant<'_>,
 ) -> ApiResult<()> {
     check_member(db, c, u, g.member).await?;
-    sqlx::query("INSERT INTO browser_places(id,user_id,member,bot_id,account,site,page,expires_at,ceiling,revision) VALUES(?,?,?,?,?,?,?,?,?,?)")
-        .bind(g.id).bind(u).bind(g.member).bind(g.bot).bind(g.account).bind(g.site).bind(g.page).bind(g.expires).bind(g.ceiling)
+    sqlx::query("INSERT INTO browser_places(id,user_id,member,bot_id,account,site,expires_at,ceiling,revision) VALUES(?,?,?,?,?,?,?,?,?)")
+        .bind(g.id).bind(u).bind(g.member).bind(g.bot).bind(g.account).bind(g.site).bind(g.expires).bind(g.ceiling)
         .bind(uuid::Uuid::new_v4().simple().to_string()).execute(&mut *db).await?;
     link(db, cid, g.id).await
 }

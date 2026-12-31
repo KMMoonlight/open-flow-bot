@@ -2,7 +2,73 @@ use super::*;
 use crate::services::boards::evidence;
 use std::{collections::BTreeSet, fs};
 
-pub(super) const KINDS: [&str; 3] = ["csv", "project", "weekly"];
+const PACKAGES: &[&str] = &[
+    include_str!("catalog/csv/SKILL.md"),
+    include_str!("catalog/project/SKILL.md"),
+    include_str!("catalog/records/SKILL.md"),
+];
+
+#[derive(Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum Operation {
+    MergeRows,
+    Headings,
+    DatedLinks,
+}
+
+#[derive(Deserialize)]
+pub(super) struct Recipe {
+    operation: Operation,
+    pub accept: String,
+    pub output: String,
+    #[serde(default)]
+    headings: Vec<(String, Vec<String>)>,
+    #[serde(default)]
+    columns: Vec<String>,
+    #[serde(default)]
+    sample: String,
+    #[serde(default)]
+    expected: String,
+}
+impl Recipe {
+    pub fn multiple(&self) -> bool {
+        self.operation == Operation::MergeRows
+    }
+}
+
+fn field<'a>(document: &'a str, key: &str) -> ApiResult<&'a str> {
+    document
+        .split_once(key)
+        .and_then(|(_, v)| v.lines().next())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| bad("请检查技能说明"))
+}
+
+fn package(kind: &str) -> ApiResult<&'static str> {
+    PACKAGES
+        .iter()
+        .copied()
+        .find(|s| {
+            field(s, "name: wency-").ok() == Some(kind) || field(s, "legacy: ").ok() == Some(kind)
+        })
+        .ok_or_else(|| bad("请选择目录中的技能"))
+}
+
+pub(super) fn recipe(kind: &str) -> ApiResult<Recipe> {
+    serde_json::from_str(field(package(kind)?, "metadata: ")?).map_err(ApiError::internal)
+}
+
+pub(crate) fn catalog() -> ApiResult<Vec<SkillManifest>> {
+    PACKAGES
+        .iter()
+        .map(|doc| {
+            let kind = field(doc, "name: wency-")?;
+            compile(kind, recipe(kind)?.multiple(), None, "可信目录".into(), 1)
+        })
+        .collect()
+}
+
 pub(super) fn compile(
     kind: &str,
     save: bool,
@@ -11,35 +77,21 @@ pub(super) fn compile(
     version: i64,
 ) -> ApiResult<SkillManifest> {
     let mut tools = vec!["skill_view".into(), "read_file".into()];
-    let (title, description, input, example, check, steps) = match kind {
-        "csv" => (
-            "合并 CSV",
-            "合并多份表头一致的表格，按完整行去重，保留首次出现的顺序",
-            "选择 2 至 8 份 UTF-8 CSV，第一行为相同表头，每份至多 5000 条记录",
-            "两份各 3 条、重合 1 条的表格合并为 merged.csv，共 5 条记录",
-            "核对表头、完整行内容、去重后行数和首次出现顺序",
-            "按选择顺序解析 CSV 引号和换行。核对字段名和顺序。将公式文本按普通文本保存，按全部字段去重。输出一份带单个表头的 UTF-8 CSV。",
-        ),
-        "project" => (
-            "项目巡检",
-            "从 README 核对项目说明、启动和测试步骤",
-            "选择一份项目说明 README.md，建议包含安装、运行与测试章节",
-            "项目说明齐全，已找到安装、运行和测试步骤，共 4 项",
-            "逐项列出命中的行号和待补充的章节",
-            "读取说明文档，依次核对项目标题、安装、启动和测试章节。逐项列出证据行和补充建议，标明此次检查范围为说明文档。",
-        ),
-        "weekly" => (
-            "周报草稿",
-            "从选定的工作清单生成按日期排序的周报草稿",
-            "选择一份 UTF-8 CSV，表头为 日期,标题,链接，日期格式为 YYYY-MM-DD，链接使用 HTTPS",
-            "周报草稿含 3 条工作记录，每条附来源链接",
-            "按链接去重，核对日期范围、记录数和每一条来源",
-            "读取选定周期的工作记录。按日期和原始顺序整理，以链接为依据去重，写出周期、总数和带来源的逐条摘要。交给用户审阅。",
-        ),
-        _ => return Err(bad("请选择目录中的模板")),
-    };
-    if target.is_some_and(|v| kind != "csv" || !(1..=5000).contains(&v)) {
-        return Err(bad("请为 CSV 填写 1 至 5000 的目标行数"));
+    let doc = package(kind)?;
+    let spec = recipe(kind)?;
+    let title = field(doc, "\n# ")?;
+    let description = field(doc, "description: ")?;
+    let input = field(doc, "## 输入\n")?;
+    let example = field(doc, "## 示例\n")?;
+    let check = field(doc, "## 核验\n")?;
+    let steps = doc
+        .split_once("## 步骤\n")
+        .and_then(|(_, section)| section.split_once("\n## "))
+        .map(|(steps, _)| steps.trim())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| bad("请补充技能步骤"))?;
+    if target.is_some_and(|v| !spec.multiple() || !(1..=5000).contains(&v)) {
+        return Err(bad("请为表格填写 1 至 5000 的目标行数"));
     }
     if save {
         tools.push("write_file".into());
@@ -66,6 +118,9 @@ pub(super) fn compile(
     );
     Ok(SkillManifest {
         kind: kind.into(),
+        multiple: spec.multiple(),
+        accept: spec.accept,
+        output: spec.output,
         title: title.into(),
         name,
         description: description.into(),
@@ -131,17 +186,13 @@ fn merge(files: &[String], target: Option<usize>) -> ApiResult<(String, String)>
     let check = evidence::compare(&normalized, &output, target).map_err(|e| bad(&e))?;
     Ok((output, check))
 }
-fn inspect(input: &str) -> (String, String) {
-    let mut body = String::from("# 项目说明巡检\n\n");
+fn headings(input: &str, title: &str, spec: &Recipe) -> (String, String) {
+    let mut body = format!("# {title}\n\n");
     let mut n = 0;
-    for (label, keys) in [
-        ("项目标题", &["# "][..]),
-        ("安装", &["安装", "install", "setup"][..]),
-        ("运行", &["运行", "启动", "start", "run"][..]),
-        ("测试", &["测试", "test"][..]),
-    ] {
+    for (label, keys) in &spec.headings {
         let line = input.lines().position(|l| {
-            l.trim_start().starts_with('#') && keys.iter().any(|k| l.to_lowercase().contains(k))
+            l.trim_start().starts_with('#')
+                && keys.iter().any(|k| l.to_lowercase().contains(k.as_str()))
         });
         if let Some(i) = line {
             n += 1;
@@ -150,19 +201,19 @@ fn inspect(input: &str) -> (String, String) {
             body += &format!("- 待补充{label}章节\n");
         }
     }
-    (body, format!("已定位 {n} / 4 项说明"))
+    (body, format!("已定位 {n} / {} 项说明", spec.headings.len()))
 }
-fn weekly(input: &str) -> ApiResult<(String, String)> {
+fn dated_links(input: &str, title: &str, spec: &Recipe) -> ApiResult<(String, String)> {
     let rows = evidence::records(input).map_err(|e| bad(&e))?;
-    if rows[0] != ["日期", "标题", "链接"] {
-        return Err(bad("请按 日期,标题,链接 整理表头"));
+    if rows[0] != spec.columns || rows[0].len() != 3 {
+        return Err(bad(&format!("请按 {} 整理表头", spec.columns.join(","))));
     }
     let mut seen = BTreeSet::new();
     let mut entries = vec![];
     for row in rows.into_iter().skip(1) {
         let date = chrono::NaiveDate::parse_from_str(&row[0], "%Y-%m-%d")
             .map_err(|_| bad("请核对日期"))?;
-        let url = reqwest::Url::parse(&row[2]).map_err(|_| bad("请核对工作记录的链接"))?;
+        let url = reqwest::Url::parse(&row[2]).map_err(|_| bad("请核对来源链接"))?;
         if url.scheme() != "https"
             || !url.username().is_empty()
             || url.password().is_some()
@@ -180,29 +231,30 @@ fn weekly(input: &str) -> ApiResult<(String, String)> {
     }
     entries.sort_by_key(|row| row.0);
     let summary = format!(
-        "{} 至 {} · {} 条工作记录",
+        "{} 至 {} · {} 条记录",
         entries[0].0,
         entries.last().unwrap().0,
         entries.len()
     );
-    let mut body = format!("# 周报草稿\n\n{summary}\n\n");
+    let mut body = format!("# {title}\n\n{summary}\n\n");
     for (_, line) in entries {
         body += &line
     }
     Ok((body, summary))
 }
 pub(super) fn run(m: &SkillManifest, files: &[String]) -> ApiResult<SkillOutput> {
-    let (name, (body, result)) = match (m.kind.as_str(), files) {
-        ("csv", _) => ("merged.csv", merge(files, m.target)?),
-        ("project", [input]) => ("inspection.md", inspect(input)),
-        ("weekly", [input]) => ("weekly.md", weekly(input)?),
+    let spec = recipe(&m.kind)?;
+    let (body, result) = match (&spec.operation, files) {
+        (Operation::MergeRows, _) => merge(files, m.target)?,
+        (Operation::Headings, [input]) => headings(input, &m.title, &spec),
+        (Operation::DatedLinks, [input]) => dated_links(input, &m.title, &spec)?,
         _ => return Err(bad("请根据模板的输入说明选择文件")),
     };
     if body.len() > 1024 * 1024 {
         return Err(bad("请分批处理，每批输出至多 1 MB"));
     }
     Ok(SkillOutput {
-        name: name.into(),
+        name: spec.output,
         digest: digest(&body),
         body,
         result,
@@ -214,19 +266,22 @@ pub(super) fn trial(m: &SkillManifest) -> ApiResult<String> {
         .tempdir()
         .map_err(ApiError::internal)?;
     let target = m.target.unwrap_or(5);
-    let data=match m.kind.as_str(){
-        "csv"=>{
-            let mut a=String::from("id,名称\n");
-            let mut b=a.clone();
-            for i in 1..=target{
-                let line=format!("{i},\"项目,{i}\"\n");
-                if i<=(target/2+1){a+=&line;}
-                if i > target / 2 { b += &line; }
+    let spec = recipe(&m.kind)?;
+    let data = if spec.multiple() {
+        let mut a = String::from("id,名称\n");
+        let mut b = a.clone();
+        for i in 1..=target {
+            let line = format!("{i},\"项目,{i}\"\n");
+            if i <= (target / 2 + 1) {
+                a += &line;
             }
-            vec![a,b]
-        },
-        "project"=>vec!["# 示例\n## 安装\n## 运行\n## 测试".into()],
-        _=>vec!["日期,标题,链接\n2026-01-01,记录,https://example.org/1\n2026-01-01,记录,https://example.org/1".into()],
+            if i > target / 2 {
+                b += &line;
+            }
+        }
+        vec![a, b]
+    } else {
+        vec![spec.sample.clone()]
     };
     let mut files = vec![];
     for (i, body) in data.into_iter().enumerate() {
@@ -235,10 +290,10 @@ pub(super) fn trial(m: &SkillManifest) -> ApiResult<String> {
         files.push(fs::read_to_string(path).map_err(ApiError::internal)?);
     }
     let output = run(m, &files)?;
-    let ok = match m.kind.as_str() {
-        "csv" => evidence::records(&output.body).is_ok_and(|rows| rows.len() == target + 1),
-        "project" => output.result.contains("4 / 4"),
-        _ => output.body.matches("https://example.org/1").count() == 1,
+    let ok = if spec.multiple() {
+        evidence::records(&output.body).is_ok_and(|rows| rows.len() == target + 1)
+    } else {
+        output.result.contains(&spec.expected) || output.body.matches(&spec.expected).count() == 1
     };
     if m.save {
         let path = tmp.path().join(&output.name);

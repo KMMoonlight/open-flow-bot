@@ -1,26 +1,18 @@
-import { useEffect, useId, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { Link, useOutletContext } from "react-router-dom";
-import { ChevronDown } from "lucide-react";
-import { api, errorMessage, formatUsd } from "@/api";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Check, ChevronDown } from "lucide-react";
+import { api, errorMessage } from "@/api";
 import { useAsync } from "@/hooks";
-import { ErrorBanner, useToast } from "@/components/ui";
+import { available, effectiveChoice, effortLabels, modelChoice, modelOption, modelTitle } from "@/reasoning";
+import { ErrorBanner, Field, Select } from "@/components/ui";
+import { enterMenu } from "@/components/motion";
 import type { ModelChoice } from "@/api-types/ModelChoice";
 import type { ModelMenu } from "@/api-types/ModelMenu";
 import type { Draft } from "./drafts";
 
-const strengths: Record<string, string> = { low: "低", medium: "中", high: "高" };
-const localResetTime = () => {
-  const utc = new Date();
-  utc.setUTCHours(0, 0, 0, 0);
-  return utc.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-};
 const address = (c: ModelChoice) => c.provider + " / " + c.model;
-export function modelLabel(c?: ModelChoice | null) {
-  return c ? c.model + (c.effort ? " · 推理" + strengths[c.effort] : "") : "跟随助手设置";
+export function modelLabel(c: ModelChoice, menu: ModelMenu | null) {
+  return modelTitle(c.model, modelOption(menu, c)?.name) + (c.effort ? " · 推理" + (effortLabels[c.effort] ?? c.effort) : "");
 }
-const available = (menu: ModelMenu, c: ModelChoice) =>
-  menu.options.some((o) => o.model === c.model && o.provider === c.provider && !!c.effort === !!o.effort);
 export function ModelField({
   menu,
   value,
@@ -31,42 +23,46 @@ export function ModelField({
   update: (c: ModelChoice | null) => void;
 }) {
   const valid = !value || available(menu, value);
+  const option = modelOption(menu, value);
+  const effort = value?.effort ?? option?.effort;
   return (
     <>
-      <label>
-        模型
-        <select
-          aria-label="执行模型"
-          value={value ? address(value) : ""}
-          onChange={(e) => update(menu.options.find((c) => address(c) === e.target.value) ?? null)}
+      <Field label="执行模型">
+        <Select
+          value={!valid ? "invalid" : value ? address(value) : ""}
+          onChange={(e) => update(modelChoice(menu.options.find((c) => address(c) === e.target.value)))}
         >
-          <option value="">跟随助手设置{menu.follow ? " · " + modelLabel(menu.follow) : ""}</option>
+          <option value="">跟随助手设置{menu.follow ? " · " + modelLabel(menu.follow, menu) : ""}</option>
           {!valid && value && (
-            <option disabled value={address(value)}>
+            <option disabled value="invalid">
               {address(value)} · 请选择
             </option>
           )}
           {menu.options.map((c) => (
             <option key={address(c)} value={address(c)}>
-              {address(c)}
+              {modelTitle(c.model, c.name, c.provider)}
             </option>
           ))}
-        </select>
-      </label>
-      {value?.effort && valid && (
-        <label>
-          推理强度
-          <select aria-label="推理强度" value={value.effort} onChange={(e) => update({ ...value, effort: e.target.value })}>
-            {Object.entries(strengths).map(([n, label]) => (
+        </Select>
+      </Field>
+      {value && valid && !!option?.efforts?.length && (
+        <Field label="推理强度">
+          <Select value={effort ?? ""} onChange={(e) => update({ ...value, effort: e.target.value || null })}>
+            {!option.effort && <option value="">默认</option>}
+            {option.efforts.map(n => (
               <option key={n} value={n}>
-                {label}
+                {effortLabels[n]}
               </option>
             ))}
-          </select>
-        </label>
+          </Select>
+        </Field>
       )}
     </>
   );
+}
+
+export function saveModelChoice(token: string, id: string, choice: ModelChoice | null) {
+  return api.post<ModelMenu>("/v1/model-choices", token, { conversation_id: id, choice });
 }
 
 export function useModelSelection(
@@ -83,8 +79,9 @@ export function useModelSelection(
   );
   const { reload, setData, data } = result;
   const [open, toggle] = useState(false);
-  const [error, report] = useState("");
-  const [saving, save] = useState(false);
+  const [pending, setPending] = useState<Draft["selection"]>();
+  const [failure, setFailure] = useState<{ choice: ModelChoice | null; message: string }>();
+  const writes = useRef(Promise.resolve());
   useEffect(() => {
     const check = () => {
       if (!document.hidden) reload();
@@ -92,69 +89,108 @@ export function useModelSelection(
     document.addEventListener("visibilitychange", check);
     return () => document.removeEventListener("visibilitychange", check);
   }, [reload]);
-  const current = draft.selection ? draft.selection.choice : data?.selected ?? null;
+  const selection = pending ?? draft.selection;
+  const current = effectiveChoice(data, selection ? selection.choice : data?.selected);
   const paused = !!data && !!current && !available(data, current);
-  const remaining =
-    data &&
-    ((data.daily_tokens > 0 && data.used_tokens >= data.daily_tokens * 0.8) ||
-      (data.daily_micros > 0 && data.used_micros >= data.daily_micros * 0.8));
-  const apply = async () => {
-    if (!id || saving) return null;
-    save(true);
-    report("");
-    try {
-      const updated = await api.post<ModelMenu>("/v1/model-choices", token, { conversation_id: id, choice: current });
-      setData(updated);
-      patch({ selection: undefined });
-      toggle(false);
-      return updated;
-    } catch (e) {
-      report(errorMessage(e));
-      return null;
-    } finally {
-      save(false);
+  const choose = (choice: ModelChoice | null) => {
+    setFailure(undefined);
+    if (!id) {
+      patch({ selection: choice ? { choice } : undefined });
+      return;
     }
+    setPending({ choice });
+    const write = writes.current.then(async () => {
+      try {
+        setData(await saveModelChoice(token, id, choice));
+        if (draft.selection) patch({ selection: undefined });
+      } catch (cause) {
+        if (writes.current === write) {
+          setFailure({ choice, message: errorMessage(cause) });
+          reload();
+        }
+      } finally {
+        if (writes.current === write) setPending(undefined);
+      }
+    });
+    writes.current = write;
   };
   return {
-    current,
-    open,
-    toggle,
-    data,
-    error: result.error || error,
-    paused,
-    reload,
-    saving,
-    busy: saving || (!data && result.loading),
+    current, open, toggle, data, paused, reload, choose,
+    saving: !!pending,
     starting: !data && result.loading,
-    initialError: !data ? result.error : null,
-    remaining,
-    id,
-    apply,
-    choose: (choice: ModelChoice | null) => { report(""); patch({ selection: { choice } }); },
-    scope: draft.selection ? "本条" : data?.selected ? "当前对话" : "助手默认",
-    reset: () => { report(""); patch({ selection: undefined }); },
+    error: failure ? "模型选择未保存。" + failure.message : result.error,
+    retry: failure ? () => choose(failure.choice) : reload,
   };
 }
 export type Selection = ReturnType<typeof useModelSelection>;
 
-export function ModelSelection({ value: m }: { value: Selection }) {
-  const { data, current, id, open, saving, toggle } = m;
-  const toast = useToast();
+export function ModelSelection({ value: m, disabled }: { value: Selection; disabled?: boolean }) {
+  const { data, current, open, toggle } = m;
+  const active = current ?? data?.follow;
+  const option = modelOption(data, active);
+  const efforts = m.paused ? [] : option?.efforts ?? [];
+  const effort = efforts.length && active?.effort ? effortLabels[active.effort] : null;
+  const name = m.paused ? "重选模型" : option?.name ?? active?.model ?? (m.starting ? "加载中…" : "默认");
+  const title = !m.paused && active ? modelTitle(active.model, option?.name) : name;
   const panelId = useId();
-  const { modelSlot } = useOutletContext<{ modelSlot: HTMLDivElement | null }>();
   const trigger = useRef<HTMLButtonElement>(null);
-  const options = useRef<HTMLElement>(null);
-  const label = m.paused ? "重新选择模型" : m.scope === "助手默认"
-    ? "默认模型" : m.scope + " · " + modelLabel(current);
-  const description = m.scope === "助手默认" && data?.follow ? modelLabel(data.follow) : label;
+  const panel = useRef<HTMLElement>(null);
   const ready = !!data;
+  const duplicates = useMemo(() => {
+    const seen = new Set<string>();
+    const repeated = new Set<string>();
+    for (const option of data?.options ?? []) {
+      if (seen.has(option.model)) repeated.add(option.model);
+      seen.add(option.model);
+    }
+    return repeated;
+  }, [data]);
+
+  useLayoutEffect(() => {
+    const button = trigger.current;
+    const menu = panel.current;
+    if (!open || !button || !menu) return;
+    const viewport = window.visualViewport;
+    const place = () => {
+      const rect = button.getBoundingClientRect();
+      const formTop = button.form?.getBoundingClientRect().top ?? rect.top;
+      const edge = (viewport?.offsetTop ?? 0) + 12;
+      const top = (formTop - edge >= 192 ? formTop : rect.top) - 8;
+      const left = Math.max(12, rect.right - menu.offsetWidth);
+      menu.style.left = left + "px";
+      menu.style.top = top + "px";
+      menu.style.maxHeight = Math.max(0, top - edge) + "px";
+    };
+    place();
+    const finish = enterMenu(menu);
+    const observer = new ResizeObserver(place);
+    observer.observe(button);
+    observer.observe(menu);
+    if (button.form) observer.observe(button.form);
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    viewport?.addEventListener("resize", place);
+    return () => {
+      finish?.();
+      observer.disconnect();
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+      viewport?.removeEventListener("resize", place);
+    };
+  }, [open]);
+
   useEffect(() => {
-    if (open) options.current?.querySelector<HTMLElement>("select, button")?.focus({ preventScroll: true });
+    if (!open) return;
+    const selected = panel.current?.querySelector<HTMLButtonElement>('.ws-model-list [aria-pressed="true"]')
+      ?? panel.current?.querySelector<HTMLButtonElement>("button");
+    selected?.focus({ preventScroll: true });
+    selected?.scrollIntoView({ block: "nearest" });
   }, [open, ready]);
+
   useEffect(() => {
-    if (!open || saving || !modelSlot) return;
+    if (!open) return;
     const outside = (event: Event) => {
-      if (event.target instanceof Node && !modelSlot.contains(event.target)) toggle(false);
+      if (event.target instanceof Node && !trigger.current?.parentElement?.contains(event.target)) toggle(false);
     };
     document.addEventListener("pointerdown", outside, true);
     document.addEventListener("focusin", outside);
@@ -162,93 +198,84 @@ export function ModelSelection({ value: m }: { value: Selection }) {
       document.removeEventListener("pointerdown", outside, true);
       document.removeEventListener("focusin", outside);
     };
-  }, [open, saving, modelSlot, toggle]);
-  const persist = async () => {
-    const saved = await m.apply();
-    if (!saved || !trigger.current) return;
-    toast.push("本对话默认模型已更新为" + modelLabel(saved.selected));
-    requestAnimationFrame(() => {
-      if (document.activeElement === document.body) trigger.current?.focus({ preventScroll: true });
-    });
-  };
+  }, [open, toggle]);
+
   const close = () => {
-    m.toggle(false);
+    toggle(false);
     trigger.current?.focus({ preventScroll: true });
   };
   return (
-    <>
-      {!m.open && m.initialError && <ErrorBanner message="请刷新模型选择后继续发送。" onRetry={m.reload} />}
-      {!m.open && m.remaining && <button type="button" className="ws-redirect-link" onClick={() => m.toggle(true)}>查看剩余额度</button>}
-      {modelSlot && createPortal(<>
-        <button ref={trigger} type="button" className="ws-model-chip" aria-label="选择模型"
-          aria-description={description} title={description} aria-expanded={open} aria-controls={open ? panelId : undefined} disabled={saving}
-          data-model={!m.paused && m.scope !== "助手默认" ? current?.model ?? "跟随助手" : undefined}
-          onKeyDown={e => { if (e.key === "Escape" && open && !e.nativeEvent.isComposing) { e.stopPropagation(); close(); } }}
-          data-scope={m.paused ? "重选" : m.scope === "助手默认" ? "模型" : m.scope === "当前对话" ? "对话" : "本条"}
-          onClick={() => {
-            if (m.open) close();
-            else { m.reload(); m.toggle(true); }
-          }}>
-          <span>{label}</span><ChevronDown size={16} strokeWidth={1.5} />
-        </button>
+    <div className="ws-model-picker" onKeyDown={event => {
+      if (!open || event.nativeEvent.isComposing) return;
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        event.preventDefault();
+        close();
+        return;
+      }
+      const buttons = Array.from(panel.current?.querySelectorAll<HTMLButtonElement>("button:enabled") ?? []);
+      const index = buttons.findIndex(item => item === event.target);
+      if (index < 0) return;
+      const next = event.key === "ArrowUp" || event.key === "ArrowLeft" ? index - 1
+        : event.key === "ArrowDown" || event.key === "ArrowRight" ? index + 1
+        : event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 : null;
+      if (next === null) return;
+      event.preventDefault();
+      buttons[(next + buttons.length) % buttons.length].focus();
+    }}>
+      <button ref={trigger} type="button" className="ws-model-chip" aria-label="选择模型"
+        title={title} aria-description={effort ? title + "，思考程度" + effort : title}
+        aria-expanded={open} aria-controls={open ? panelId : undefined}
+        aria-busy={m.saving || m.starting} disabled={disabled} data-unavailable={m.paused || undefined}
+        onClick={() => {
+          if (open) close();
+          else { m.reload(); toggle(true); }
+        }}>
+        <span>{name}</span>
+        {effort && <span className="ws-model-level">{effort}</span>}
+        <ChevronDown size={16} strokeWidth={1.5} aria-hidden="true" />
+      </button>
       {open && (
-        <section
-          id={panelId} ref={options} className="ws-model-options"
-          aria-label="选择模型"
-          onKeyDown={(e) => {
-            if (e.key === "Escape" && !e.nativeEvent.isComposing && !m.saving) {
-              e.stopPropagation();
-              close();
-            }
-          }}
-        >
-          {m.error && <ErrorBanner message={m.error} onRetry={m.reload} />}
-          {data && (
-            <>
-              <p aria-live="polite">{m.scope === "本条" ? "仅本条 · 已选" + modelLabel(current) : "选择后立即用于本条草稿"}</p>
-              <fieldset className="ws-model-fields" disabled={m.saving}>
-                <ModelField menu={data} value={current} update={m.choose} />
-              </fieldset>
-              <div className="ws-model-fields">
-                <button type="button" disabled={saving} onClick={close}>完成</button>
-                {m.scope === "本条" && (
-                  <button type="button" disabled={saving} onClick={() => { m.reset(); close(); }}>还原</button>
-                )}
-              </div>
-              <small>
-                由我的账号计费
-                {data.daily_tokens > 0
-                  ? " · 今日还可用 " + Math.max(0, data.daily_tokens - data.used_tokens).toLocaleString() + " tokens"
-                  : ""}
-                {data.daily_micros > 0
-                  ? " · 今日剩余 " + formatUsd(Math.max(0, data.daily_micros - data.used_micros) / 1e6)
-                  : ""}
-              </small>
-              {m.remaining && <small>可精简本条内容，或在每日 {localResetTime()}（本地时间）额度更新后继续。</small>}
-              {data.dynamic_items.length > 0 && (
-                <small>已有 {data.dynamic_items.length} 条待发消息跟随助手设置，本次选择用于新消息。</small>
-              )}
-              {id && <div className="ws-model-default">
-                <small>后续新消息也使用此选择</small>
-                <button type="button" disabled={m.paused || m.busy || m.scope !== "本条"} onClick={persist}>
-                  {saving ? "正在保存…" : "设为对话默认"}
-                </button>
-              </div>}
-              <div className="ws-model-fields">
-                <Link to="/bots">助手默认</Link>
-                <Link to="/settings">账号偏好</Link>
-              </div>
-            </>
-          )}
+        <section id={panelId} ref={panel} className="ws-model-options" aria-label="选择模型">
+          <div className="ws-model-heading">选择模型</div>
+          {m.error && <ErrorBanner message={m.error} onRetry={m.retry} />}
           {m.starting && <p role="status">正在读取模型…</p>}
-          {!data && (
-            <button type="button" onClick={close}>
-              收起
-            </button>
+          {data && (
+            <div className="ws-model-list">
+              {[null, ...data.options].map(choice => {
+                const selected = choice ? !m.paused && current?.provider === choice.provider && current.model === choice.model : !current;
+                const duplicate = choice && duplicates.has(choice.model);
+                return (
+                  <button key={choice ? address(choice) : ""} type="button" aria-pressed={selected}
+                    onClick={() => {
+                      if (!selected) m.choose(modelChoice(choice));
+                      if (selected || !choice?.efforts?.length) close();
+                    }}>
+                    <span>
+                      {choice?.name ?? choice?.model ?? "默认"}
+                      {choice?.name && choice.name !== choice.model && <span className="ws-model-id">{choice.model}</span>}
+                    </span>
+                    {duplicate && <span className="ws-model-provider">{choice.provider}</span>}
+                    {selected && <Check size={16} strokeWidth={1.5} aria-hidden="true" />}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {active && efforts.length > 0 && (
+            <div className="ws-model-effort" role="group" aria-label="思考程度">
+              <span>思考程度</span>
+              {efforts.map(value => (
+                <button key={value} type="button" aria-pressed={active.effort === value}
+                  onClick={() => {
+                    if (current?.effort !== value) m.choose({ ...active, effort: value });
+                    close();
+                  }}>{effortLabels[value]}</button>
+              ))}
+            </div>
           )}
         </section>
       )}
-      </>, modelSlot)}
-    </>
+    </div>
   );
 }

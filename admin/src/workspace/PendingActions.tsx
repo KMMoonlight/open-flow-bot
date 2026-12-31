@@ -1,30 +1,18 @@
-import { useEffect, useId, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { useProgressRefresh, useApprovalClock } from "./useProgressRefresh";
 import { api, errorMessage, ApiError, formatDate } from "@/api";
 import { Badge, Button, ErrorBanner } from "@/components/ui";
+import { jobScheduleLabel } from "@/pages/jobSchedule";
 import { invalidate, useAsync } from "@/hooks";
-import { approvalLabel, approvalStatus, canSubmitApproval, clarification, operationFields } from "./approvalText";
+import { approvalLabel, approvalStatus, canSubmitApproval, operationFields } from "./approvalText";
 import { toolName } from "./executionText";
+import { QuestionForm } from "./QuestionForm";
+import { AnsweredQuestion } from "./QuestionRecord";
 import type { Approval } from "@/types";
 
-type ApprovalRisk = "low" | "medium" | "high";
-
-function approvalRisk(item: Approval): ApprovalRisk {
-  if (item.tool === "ask_user") return "low";
-  const tool = item.tool.toLowerCase();
-  const payload = JSON.stringify(item.action ?? "").toLowerCase();
-  if (
-    /(shell|exec|bash|cmd|terminal|delete|remove|drop|destroy|reset|force|secret|payment|transfer|billing)/.test(tool) ||
-    /(rm\s+-rf|sudo\s|drop\s+table|force\s+push|--force)/.test(payload)
-  ) {
-    return "high";
-  }
-  return "medium";
-}
-
 export function Operation({ item }: { item: Approval }) {
-  const fields = operationFields(item.action);
+  const fields = operationFields(item.action, item.tool);
   const technical = item.reason === item.tool + " changes workspace files";
   const raw = <pre>{JSON.stringify(item.action, null, 2)}</pre>;
   return <>
@@ -37,30 +25,30 @@ export function Operation({ item }: { item: Approval }) {
   </>;
 }
 
-export function PendingAction({ item, token, onDone, disabled, allowRule }: {
-  item: Approval; token: string; onDone: () => void; disabled?: boolean; allowRule?: boolean;
+function chatRemoval(item: Approval) {
+  if (item.tool !== "cronjob" || !item.action || typeof item.action !== "object") return;
+  const action = item.action as Record<string, unknown>;
+  if (action.action !== "remove" || !action.current_plan || typeof action.current_plan !== "object") return;
+  const plan = action.current_plan as Record<string, unknown>;
+  if (typeof plan.name !== "string" || typeof plan.schedule !== "string" || typeof plan.timezone !== "string") return;
+  const time = jobScheduleLabel(plan.schedule, plan.timezone);
+  return { name: plan.name, time: time === "自定义周期" ? plan.schedule : time, zone: plan.timezone };
+}
+
+export function PendingAction({ item, token, onDone, disabled, allowRule, onJobRemoval }: {
+  item: Approval; token: string; onDone: () => void; disabled?: boolean; allowRule?: boolean; onJobRemoval?: (card: HTMLElement | null) => void;
 }) {
-  const { questions, canSkip } = clarification(item.action);
-  const [answers, setAnswers] = useState<Record<number, string>>({});
-  const [selections, setSelections] = useState<Record<number, string[]>>({});
   const [busy, setBusy] = useState(false);
   const [settled, setSettled] = useState<string>();
   const lock = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const ask = item.tool === "ask_user";
-  const heading = useId();
-  const resolved = questions.map((question, index) => {
-    const values = [...(selections[index] ?? []), ...(answers[index]?.trim() ? [answers[index].trim()] : [])];
-    return question.multiple ? values : values.join("；");
-  });
-  const complete = resolved.every(value => value.length > 0);
 
-  async function decide(decision: "allow_once" | "allow_always" | "skip" | "deny") {
+  async function decide(decision: "allow_once" | "allow_always" | "skip" | "deny", answer?: string) {
     if (lock.current || disabled || settled || !canSubmitApproval(item)) return;
     lock.current = true;
     setBusy(true); setError(null);
     try {
-      const answer = questions.length > 1 ? JSON.stringify({ answers: resolved }) : Array.isArray(resolved[0]) ? resolved[0].join("；") : resolved[0];
       const result = await api.post<Approval>(`/v1/approvals/${item.id}/decision`, token, {
         decision, version:item.version, ...(ask && decision === "allow_once" ? { answer } : {}),
       });
@@ -75,45 +63,34 @@ export function PendingAction({ item, token, onDone, disabled, allowRule }: {
   }
 
   if (settled) return <p role="status">{settled}</p>;
-  const risk = approvalRisk(item);
-  return <section className="ws-pending-action" data-approval-id={item.id} data-risk={risk} aria-label={ask ? "需要你回答" : "需要你确认"}>
+  if (ask) return <QuestionForm item={item} busy={busy} disabled={disabled} error={error}
+    onAnswer={answer => void decide("allow_once", answer)} onSkip={() => void decide("skip")} />;
+  const risk = item.risk ?? "medium";
+  const removal = onJobRemoval && chatRemoval(item);
+  return <section ref={removal ? onJobRemoval : undefined} className={removal ? "ws-pending-action ws-job-removal" : "ws-pending-action"} tabIndex={-1}
+    data-approval-id={item.id} data-risk={risk} aria-label="需要你确认">
     <div className="ws-pending-head">
-      <h2 id={heading}>{ask ? (questions.length === 1 ? questions[0].question : `请补充 ${questions.length} 项信息`) : "确认" + toolName(item.tool)}</h2>
-      {!ask && (
-        <Badge tone={risk === "high" ? "red" : "orange"}>
-          {risk === "high" ? "高风险操作" : "需确认"}
-        </Badge>
-      )}
+      <h2>{removal ? `删除「${removal.name}」？` : item.tool==="manage_catalog" ? "确认安装技能" : "确认" + toolName(item.tool)}</h2>
+      <Badge tone={risk === "high" ? "red" : "orange"}>
+        {risk === "high" ? "高风险操作" : "需确认"}
+      </Badge>
     </div>
-    <p className="ws-approval-scope">{ask ? "回答后继续" : "仅本次执行"} · {formatDate(item.expires_at)} 到期</p>
+    {!removal && <p className="ws-approval-scope">{item.tool === "cronjob" ? "仅授权本次操作" : "仅本次执行"} · {formatDate(item.expires_at)} 到期</p>}
     <fieldset className="ws-approval-fields" disabled={disabled || busy}>
-      {ask ? questions.map(({question,multiple,options}, index) => <fieldset key={index}
-        aria-labelledby={questions.length === 1 ? heading : undefined}>
-        {questions.length > 1 && <legend>{question}</legend>}
-        {!!options.length && <div className="ws-answer-options">{options.map(option => <label key={option}>
-          <input type={multiple ? "checkbox" : "radio"} name={`${item.id}-${index}`} checked={selections[index]?.includes(option) ?? false}
-            onChange={() => {
-              if (!multiple) setAnswers(current => ({...current, [index]:""}));
-              setSelections(current => ({ ...current, [index]: multiple
-                ? current[index]?.includes(option) ? current[index].filter(value => value !== option) : [...(current[index] ?? []), option]
-                : [option] }));
-            }} />{option}</label>)}</div>}
-        <textarea aria-label={question} value={answers[index] ?? ""} onChange={event => {
-          if (!multiple) setSelections(current => ({...current,[index]:[]}));
-          setAnswers(current => ({...current,[index]:event.target.value}));
-        }} placeholder={options.length ? "也可以直接填写回答…" : "填写回答…"} rows={2} />
-      </fieldset>) : <Operation item={item} />}
+      {removal ? <>
+        <details>
+          <summary>{removal.time}（{removal.zone}） · 任务详情</summary>
+          <p>请在 {formatDate(item.expires_at)} 前确认</p>
+          <pre>{JSON.stringify(item.action, null, 2)}</pre>
+        </details>
+        <p>{item.reason || "删除后将停止执行，任务和运行记录都会移除。"}</p>
+      </> : <Operation item={item} />}
       {error && <ErrorBanner message={error} />}
       <div className="ws-pending-buttons">
-        {ask ? <>
-          <Button loading={busy} disabled={!complete} variant="primary" onClick={() => void decide("allow_once")}>提交回答</Button>
-          {canSkip && <Button onClick={() => void decide("skip")}>跳过</Button>}
-        </> : <>
-          <Button loading={busy} variant={risk === "high" ? "danger" : "primary"} onClick={() => void decide("allow_once")}>允许一次</Button>
-          <Button onClick={() => void decide("deny")}>拒绝</Button>
-        </>}
+        <Button loading={busy} variant={risk === "high" ? "danger" : "primary"} onClick={() => void decide("allow_once")}>{removal ? "确认删除" : "允许一次"}</Button>
+        <Button onClick={() => void decide("deny")}>{removal ? "保留任务" : "拒绝"}</Button>
       </div>
-      {allowRule && !ask && item.allow_key && <details><summary>设置长期授权</summary>
+      {allowRule && item.allow_key && <details><summary>设置长期授权</summary>
         <p>此账号后续遇到同类「{toolName(item.tool)}」操作时自动放行</p>
         <details><summary>匹配规则标识</summary><pre>{item.allow_key}</pre></details>
         <Button onClick={() => void decide("allow_always")}>始终允许</Button>
@@ -122,39 +99,31 @@ export function PendingAction({ item, token, onDone, disabled, allowRule }: {
   </section>;
 }
 
-export function PendingActions({ turnId, token, onDone }: { turnId: string; token: string; onDone: () => void }) {
+export function PendingActions({ turnId, token, target, onDone, onJobRemoval }: {
+  turnId: string; token: string; target: string | null; onDone: () => void; onJobRemoval: (card: HTMLElement | null) => void;
+}) {
   const actions = useAsync(signal => api.get<Approval[]>("/v1/approvals", token, {
     status: "all", turn_id:turnId, limit: 200,
   }, signal), [token,turnId]);
   const { online, now, ready } = useApprovalClock(actions.data);
-  const [params] = useSearchParams();
-  const target = params.get("approval");
-  const focused = useRef<string | null>(null);
-  const region = useRef<HTMLDivElement>(null);
   const items = actions.data?.filter(item => item.turn_id === turnId);
   const pending = items?.filter(item => approvalStatus(item,now) === "pending")
     .sort((a,b) => Number(b.tool==="ask_user") - Number(a.tool==="ask_user"));
   const receipts = items?.filter(item => approvalStatus(item,now) !== "pending" &&
     (target === item.id || pending?.some(other => other.created_at <= (item.decided_at ?? item.expires_at))));
   useProgressRefresh(actions.reload,actions.loading,online ? 4000 : 0);
-  useEffect(() => {
-    if (!target || focused.current === target || !online || !actions.data) return;
-    const node = region.current?.querySelector<HTMLElement>(`[data-approval-id="${CSS.escape(target)}"]`);
-    if (!node) return;
-    focused.current = target;
-    node.scrollIntoView({block:"center"});
-    node.querySelector<HTMLElement>("textarea, input, button:enabled")?.focus({preventScroll:true});
-  },[actions.data, target, online]);
-  return <div className="ws-pending-actions" ref={region}>
+  return <div className="ws-pending-actions">
     {actions.loading && !actions.data && <p className="ws-working" role="status">正在读取待确认操作…</p>}
     {actions.error && <ErrorBanner message={actions.error} onRetry={actions.reload} />}
-    {!online && <p role="status">联网后核对最新状态</p>}
+    {!online && <p role="status">设备离线，联网后核对最新状态。</p>}
     {pending?.length === 0 && <p role="status" className="ws-working">正在同步处理结果…</p>}
-    {receipts?.map(item => <Link className="up-link" key={item.id} to={"/approvals/"+encodeURIComponent(item.id)}>
-      {toolName(item.tool)} · {approvalLabel(approvalStatus(item,now),item.tool==="ask_user")} · 查看处理记录
-    </Link>)}
-    {items && target && !items.some(a=>a.id===target) && <Link className="up-link" to={"/approvals/"+encodeURIComponent(target)}>查看这次处理记录</Link>}
-    {pending?.map(item => <PendingAction key={item.version} item={item} token={token}
+    {receipts?.map(item => item.tool === "ask_user" ?
+      <AnsweredQuestion key={item.id} item={item} status={approvalStatus(item,now)} /> :
+      <Link className="up-link" data-approval-id={item.id} key={item.id} to={"/approvals/"+encodeURIComponent(item.id)}>
+        {toolName(item.tool)} · {approvalLabel(approvalStatus(item,now),false)} · 查看处理记录
+      </Link>)}
+    {items && target && !items.some(a=>a.id===target) && <p role="status">这条记录已移除或访问权限已变化</p>}
+    {pending?.map(item => <PendingAction key={item.version} item={item} token={token} onJobRemoval={onJobRemoval}
       disabled={!ready || !!actions.error} onDone={() => { actions.reload(); onDone(); }} />)}
   </div>;
 }

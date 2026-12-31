@@ -3,7 +3,7 @@ import type { Message, Turn } from "@/types";
 import { callsOf, type ToolCall, type toolHistory } from "./toolHistory";
 import { toolName } from "./executionText";
 
-type Context = Pick<Turn, "id" | "status" | "pause_requested" | "can_resume">;
+type Context = Pick<Turn, "id" | "status" | "pause_requested" | "can_resume"> & Partial<Pick<Turn, "error">>;
 type History = ReturnType<typeof toolHistory>;
 const readOnly = new Set(["ask_user","read_file","list_dir","grep","glob","view_image","session_search",
   "tool_search","tool_describe","skills_list","skill_view","subagent_status","web_search","web_extract"]);
@@ -45,22 +45,24 @@ export function taskProgress(turn: Context, messages: Message[], history: Histor
     s.result === "ok" && !!s.tool && !readOnly.has(s.tool));
   const file = awaiting.length === 1 && !["running","queued","waiting_approval"].includes(turn.status)
     ? pendingFile(awaiting[0]) : "";
-  const receipt = uncertain ? (file ? file+" · " : "")+"操作回执待核对" : effects ? "可核对已执行的操作" : "";
+  const receipt = uncertain ? (file ? file+" · " : "")+"操作结果待核对" : "";
   const risk = effects || !!actual?.summary.incomplete;
   let current = "等待服务响应";
   let next = "准备生成";
   if (turn.status === "paused") {
-    current = turn.can_resume ? "已暂停，进度已保存" : "已暂停，进度待核对";
-    next = turn.can_resume ? "继续时从上次位置接着处理" : "查看已有步骤，停止后可重新安排";
+    current = turn.can_resume ? "已暂停" : "进度待核对";
+    next = turn.can_resume ? "" : "查看已有步骤，停止后可重新安排";
   } else if (turn.status === "interrupted") {
     current = "回复已中断";
-    next = turn.can_resume ? "继续执行将重新生成本次回复，按实际用量计费" : risk ? "核对已有结果，补充剩余要求" : "可编辑原消息后重发";
+    next = "";
   } else if (turn.status === "cancelled") {
     current = "已停止生成";
-    next = "已保留当前内容";
+    next = "";
   } else if (turn.status === "failed") {
-    current = "执行失败";
-    next = risk ? "核对已有结果，补充剩余要求" : "可编辑原消息后重发";
+    const error = turn.error?.trim();
+    const gateway = error?.match(/^provider error: model provider returned (5\d\d)\b/);
+    current = gateway ? `模型服务异常（${gateway[1]}）` : error || "执行失败";
+    next = "";
   } else if (turn.status === "completed") {
     current = "已完成";
     next = "在原对话查看结果";

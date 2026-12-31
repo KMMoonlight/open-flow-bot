@@ -65,7 +65,6 @@ pub async fn purge_user(
         "DELETE FROM turns WHERE user_id = ?",
         "DELETE FROM messages WHERE conversation_id IN (SELECT id FROM conversations WHERE user_id = ?)",
         "DELETE FROM conversation_summaries WHERE conversation_id IN (SELECT id FROM conversations WHERE user_id = ?)",
-        "DELETE FROM conversation_heartbeats WHERE user_id = ?",
         "DELETE FROM conversations WHERE user_id = ?",
         "DELETE FROM job_runs WHERE job_id IN (SELECT id FROM jobs WHERE user_id = ?)",
         "DELETE FROM jobs WHERE user_id = ?",

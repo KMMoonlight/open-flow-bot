@@ -177,11 +177,11 @@ export function Recovery({ target, label, token, onChange }: {
     {data && !info.loading && !info.error && <>
       <Card className="space-y-2 p-4">
         <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
-          {["overwrite", "restore", "remove"].map(value => <span key={value}>
-            {actions[value]} {data.files.filter(f => f.action === value).length}
-          </span>)}
-          <span>未跟踪 {data.files.filter(f => f.untracked).length}</span>
-          <span>保留忽略项 {data.ignored}</span>
+          {["overwrite", "restore", "remove", "untracked"].map(value => {
+            const count = data.files.filter(f => value === "untracked" ? f.untracked : f.action === value).length;
+            return count > 0 && <span key={value}>{value === "untracked" ? "未跟踪" : actions[value]} {count}</span>;
+          })}
+          {data.ignored > 0 && <span>保留忽略项 {data.ignored}</span>}
         </div>
         <Changes key={data.version} data={data} token={token} base={base} />
       </Card>
@@ -189,8 +189,7 @@ export function Recovery({ target, label, token, onChange }: {
         {prepared ? <div role="status" className="space-y-2">
           <p>已保存并核对 <Backup item={receipt} /></p>
           <p>本次恢复 {receipt.changes} 项 · 确认有效至 {formatDate(receipt.expires_at)}</p>
-        </div> : <p>{data.can_prepare ? "保存当前工作区后，即可确认恢复。" :
-          notes[data.blocked ?? ""] ?? "可查看差异和下载快照文件。"}</p>}
+        </div> : !data.can_prepare && <p>{notes[data.blocked ?? ""] ?? "可查看差异和下载快照文件。"}</p>}
         {data.can_prepare && <Button icon={prepared ? RotateCcw : Save} variant="primary"
           loading={pending} onClick={() => void submit()}>
           {prepared ? "确认恢复完整工作区" : "保存保护副本"}

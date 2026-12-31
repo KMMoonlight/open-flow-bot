@@ -120,7 +120,17 @@ async fn job_crud_and_validation() {
     .await;
     assert_eq!(status, StatusCode::CREATED);
     assert_eq!(job["kind"], "interval");
-    assert!(job["next_run_at"].is_string());
+    assert_eq!(job["enabled"], false);
+    assert!(job["next_run_at"].is_null());
+    let (_, active) = call(
+        &state,
+        &token,
+        "PATCH",
+        &format!("/v1/jobs/{}", job["id"].as_str().unwrap()),
+        Some(json!({"enabled":true})),
+    )
+    .await;
+    assert!(active["next_run_at"].is_string());
     let job_id = job["id"].as_str().unwrap();
 
     let (status, paused) = call(
@@ -391,6 +401,46 @@ async fn job_approval_is_fail_closed() {
 }
 
 #[tokio::test]
+async fn frequent_jobs_respect_the_users_daily_token_budget() {
+    let (_dir, state, token) = setup().await;
+    let (status, job) = call(
+        &state,
+        &token,
+        "POST",
+        "/v1/jobs",
+        Some(json!({"name":"frequent","enabled":true,"schedule":"every 1m","prompt":"/echo ok"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{job}");
+    let id = job["id"].as_str().unwrap();
+    for (limit, expected) in [(1, "completed"), (1, "failed"), (100_000, "completed")] {
+        let (status, settings) = call(
+            &state,
+            &token,
+            "PUT",
+            "/v1/settings",
+            Some(json!({"values":{"daily_token_budget":limit}})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{settings}");
+        sqlx::query("UPDATE jobs SET next_run_at = '2000-01-01T00:00:00.000Z' WHERE id = ?")
+            .bind(id)
+            .execute(&state.db)
+            .await
+            .unwrap();
+        let runs = state.scheduler.tick().await.unwrap();
+        assert_eq!(runs.len(), 1, "{runs:?}");
+        assert_eq!(runs[0]["status"], expected, "{runs:?}");
+        if expected == "failed" {
+            let turn_id = runs[0]["turn_id"].as_str().unwrap();
+            let (_, turn) =
+                call(&state, &token, "GET", &format!("/v1/turns/{turn_id}"), None).await;
+            assert_eq!(turn["error"], "daily token budget exceeded", "{turn}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn scheduler_tick_runs_due_job() {
     let (_dir, state, token) = setup().await;
     let (_, job) = call(
@@ -398,7 +448,7 @@ async fn scheduler_tick_runs_due_job() {
         &token,
         "POST",
         "/v1/jobs",
-        Some(json!({
+        Some(json!({"enabled": true,
             "name": "tick",
             "schedule": "every 1h",
             "prompt": "/echo tick"
@@ -430,7 +480,7 @@ async fn scheduler_catches_up_missed_runs_within_budget() {
         &token,
         "POST",
         "/v1/jobs",
-        Some(json!({
+        Some(json!({"enabled": true,
             "name": "catch up",
             "schedule": "every 1m",
             "command": "echo cron",
@@ -484,7 +534,7 @@ async fn scheduler_runs_once_without_catch_up_budget() {
         &token,
         "POST",
         "/v1/jobs",
-        Some(json!({
+        Some(json!({"enabled": true,
             "name": "no catch up",
             "schedule": "every 1h",
             "prompt": "/echo tick"
@@ -521,7 +571,7 @@ async fn scheduler_stops_catch_up_after_a_failure() {
         &token,
         "POST",
         "/v1/jobs",
-        Some(json!({
+        Some(json!({"enabled": true,
             "name": "catch up fails",
             "schedule": "every 1m",
             "command": "rm -rf /",
@@ -552,7 +602,7 @@ async fn scheduler_pause_skips_due_jobs_until_resumed() {
         &token,
         "POST",
         "/v1/jobs",
-        Some(json!({
+        Some(json!({"enabled": true,
             "name": "pausable",
             "schedule": "every 1h",
             "prompt": "/echo tick"
@@ -620,7 +670,7 @@ async fn no_agent_job_respects_command_denylist() {
         &token,
         "POST",
         "/v1/jobs",
-        Some(json!({
+        Some(json!({"enabled": true,
             "name": "denied script",
             "schedule": "every 1h",
             "command": "echo cron"
@@ -654,7 +704,7 @@ async fn webhook_payload_reaches_no_agent_job_environment() {
         &token,
         "POST",
         "/v1/jobs",
-        Some(json!({
+        Some(json!({"enabled": true,
             "name": "hooked script",
             "schedule": "every 1h",
             "command": "echo cron"
@@ -669,7 +719,7 @@ async fn webhook_payload_reaches_no_agent_job_environment() {
         &token,
         "POST",
         "/v1/webhooks",
-        Some(json!({"name": "script-hook", "job_id": job_id})),
+        Some(json!({"enabled": true, "name": "script-hook", "job_id": job_id})),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED);
@@ -693,14 +743,14 @@ async fn webhook_payload_reaches_no_agent_job_environment() {
 }
 
 #[tokio::test]
-async fn job_retries_failed_run_and_can_be_cancelled() {
+async fn job_legacy_cancel_pauses_without_rewriting_last_result() {
     let (_dir, state, token) = setup().await;
     let (status, _) = call(
         &state,
         &token,
         "PUT",
         "/v1/settings",
-        Some(json!({"values": {"max_turn_tokens": 1000}})),
+        Some(json!({"values": {"max_steps": 1}})),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -710,10 +760,10 @@ async fn job_retries_failed_run_and_can_be_cancelled() {
         &token,
         "POST",
         "/v1/jobs",
-        Some(json!({
+        Some(json!({"enabled": true,
             "name": "retry",
             "schedule": "in 1h",
-            "prompt": "x".repeat(6000),
+            "prompt": "/tool-search read",
             "max_retries": 1,
             "retry_backoff_seconds": 60
         })),
@@ -748,5 +798,106 @@ async fn job_retries_failed_run_and_can_be_cancelled() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(cancelled["enabled"], false);
-    assert_eq!(cancelled["last_status"], "cancelled");
+    assert_eq!(cancelled["last_status"], "retrying");
+    assert!(cancelled["next_run_at"].is_null());
+}
+
+#[tokio::test]
+async fn stop_scheduled_run_preserves_next_trigger_and_history() {
+    let (started, mut received) = tokio::sync::mpsc::channel(1);
+    let app = Router::new().route(
+        "/exec",
+        post(move || {
+            let started = started.clone();
+            async move {
+                if started.send(()).await.is_ok() {
+                    std::future::pending::<()>().await;
+                }
+                Json(json!({"exit_code":0,"stdout":"done","stderr":"","timed_out":false}))
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let (_dir, state, token) = setup_with_executor(&format!("http://{addr}")).await;
+    let (status, job) = call(
+        &state,
+        &token,
+        "POST",
+        "/v1/jobs",
+        Some(
+            json!({"enabled":true, "name":"report", "schedule":"every 1h",
+            "command":"echo done", "max_retries":2, "catch_up_max":3}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let id = job["id"].as_str().unwrap();
+    let path = format!("/v1/jobs/{id}");
+    let due = || {
+        sqlx::query("UPDATE jobs SET next_run_at = ? WHERE id = ?")
+            .bind((chrono::Utc::now() - chrono::Duration::hours(4)).to_rfc3339())
+            .bind(id)
+            .execute(&state.db)
+    };
+    due().await.unwrap();
+    let scheduler = state.scheduler.clone();
+    let tick = tokio::spawn(async move { scheduler.tick().await.unwrap() });
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(5), received.recv())
+            .await
+            .unwrap(),
+        Some(())
+    );
+    drop(received);
+    let (_, running) = call(&state, &token, "GET", &path, None).await;
+    let run_id = running["active_run_id"].as_str().unwrap();
+    let stop = format!("{path}/runs/{run_id}/stop");
+    let (status, _) = call(
+        &state,
+        &token,
+        "POST",
+        &format!("{path}/runs/stale/stop"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (status, _) = tokio::time::timeout(
+        Duration::from_secs(5),
+        call(&state, &token, "POST", &stop, None),
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let runs = tick.await.unwrap();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0]["status"], "cancelled");
+    let (_, after) = call(&state, &token, "GET", &path, None).await;
+    assert!(after["active_run_id"].is_null());
+    assert_eq!(after["enabled"], true);
+    assert_eq!(after["retry_count"], 0);
+    assert_eq!(after["last_status"], "cancelled");
+    let next =
+        chrono::DateTime::parse_from_rfc3339(after["next_run_at"].as_str().unwrap()).unwrap();
+    assert!(next > chrono::Utc::now());
+    assert!(state.scheduler.tick().await.unwrap().is_empty());
+    assert_eq!(
+        call(&state, &token, "POST", &stop, None).await.0,
+        StatusCode::CONFLICT
+    );
+    sqlx::query("UPDATE jobs SET next_run_at = ? WHERE id = ?")
+        .bind((chrono::Utc::now() - chrono::Duration::seconds(1)).to_rfc3339())
+        .bind(id)
+        .execute(&state.db)
+        .await
+        .unwrap();
+    let next_runs = state.scheduler.tick().await.unwrap();
+    assert_eq!(next_runs.len(), 1);
+    assert_eq!(next_runs[0]["status"], "completed");
+    let (_, ledger) = call(&state, &token, "GET", &format!("{path}/runs"), None).await;
+    assert_eq!(ledger.as_array().unwrap().len(), 2);
+    assert_eq!(ledger[1]["id"], run_id);
+    assert_eq!(ledger[1]["status"], "cancelled");
+    server.abort();
 }

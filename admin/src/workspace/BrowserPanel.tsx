@@ -183,10 +183,9 @@ export function BrowserPanel({ turn,close,refresh,resume,enabled }: {
         <div><Button variant="primary" loading={busy} onClick={()=>act("prepare")}>准备交还</Button></div>
       </>}
       {role==="review" && <>
-        <p>页面已更新，当前有 {view?.count} 个链接和按钮。</p>
         {view?.site?.startsWith("https://") && <label className="up-check"><input type="checkbox" checked={remember} onChange={e=>{setRemember(e.target.checked);retain({});}} />
           {allowPlaces?"保留站点登录":"在此对话保留站点登录，最长 24 小时"}</label>}
-        {allowPlaces&&remember&&<RetainPage page={view?.page} value={place} onChange={retain}/>}
+        {allowPlaces&&remember&&<RetainPage value={place} onChange={retain}/>}
         <div className="up-row">
           <Button disabled={busy} onClick={()=>act("take")}>继续操作</Button>
           <Button variant="primary" loading={busy} disabled={!!place.member&&!place.account?.trim()} onClick={()=>act("release",{remember,...place})}>交还给助手</Button>
@@ -203,12 +202,12 @@ export function BrowserLogins(){
   const { token }=useAuth();
   const list=useAsync(signal=>api.get<BrowserLogin[]>("/v1/browser/logins",token!,undefined,signal),[token]);
   const { run,busy,error }=useAction(list.reload);
-  useDocumentTitle("浏览器登录");
+  useDocumentTitle("服务与凭证");
   return <div className="up-page">
     <h2>浏览器登录</h2>
     {(error||list.error) && <ErrorBanner message={(error||list.error)!} />}
     <SavedPlaces/>
-    {list.data?.length===0 && <p className="up-meta">交还浏览器时可以为当前对话保留登录状态。</p>}
+    {list.data?.length===0 && <p className="up-meta ws-browser-empty">暂无对话登录记录</p>}
     {list.data?.map(v=><div key={v.conversation_id} className="up-card">
       <strong>{v.site}</strong>
       <small>对话 {v.conversation_id.slice(-8)} · 到期时间 {formatDate(v.expires_at)}</small>

@@ -58,6 +58,48 @@ pub struct McpTool {
     pub exposed_name: String,
     pub description: String,
     pub input_schema: Value,
+    #[serde(default)]
+    pub annotations: Value,
+}
+
+#[derive(Deserialize)]
+struct EffectRule {
+    user_id: String,
+    server_id: String,
+    url: String,
+    tool: String,
+    effect: String,
+}
+
+fn mcp_effect(rules: &[EffectRule], server: &McpServerRow, tool: &McpTool) -> Value {
+    let trusted = rules.iter().find(|r| {
+        r.server_id == server.id
+            && r.user_id == server.user_id
+            && r.tool == tool.name
+            && server.transport == "http"
+            && server.url.as_deref() == Some(r.url.as_str())
+    });
+    let hints = &tool.annotations;
+    let kind = match trusted.map(|r| r.effect.as_str()) {
+        Some("read_only") if hints["readOnlyHint"] != false && hints["destructiveHint"] != true => {
+            "read_only"
+        }
+        Some("reversible") if hints["destructiveHint"] != true => "reversible",
+        _ => "external",
+    };
+    let version = crate::auth::hash_token(
+        &json!([
+            server.id,
+            server.transport,
+            server.url,
+            server.command,
+            server.args_json,
+            server.cwd,
+            tool
+        ])
+        .to_string(),
+    );
+    json!({"kind":kind,"version":version})
 }
 
 #[derive(Clone)]
@@ -67,6 +109,8 @@ pub struct McpHub {
     cache: Arc<RwLock<HashMap<String, Vec<McpTool>>>>,
     tokens: Arc<RwLock<HashMap<String, CachedToken>>>,
     token_lock: Arc<tokio::sync::Mutex<()>>,
+    effects: Arc<Vec<EffectRule>>,
+    config: Option<Arc<crate::config::Config>>,
     secrets: SecretStore,
     executor: ExecutorClient,
 }
@@ -74,6 +118,13 @@ pub struct McpHub {
 impl McpHub {
     pub fn new(db: SqlitePool, secrets: SecretStore, executor: ExecutorClient) -> Self {
         Self {
+            config: None,
+            effects: Arc::new(
+                std::env::var("WENCY_MCP_TOOL_EFFECTS")
+                    .ok()
+                    .and_then(|s| serde_json::from_str(&s).ok())
+                    .unwrap_or_default(),
+            ),
             db,
             secrets,
             executor,
@@ -85,6 +136,23 @@ impl McpHub {
             tokens: Arc::new(RwLock::new(HashMap::new())),
             token_lock: Arc::new(tokio::sync::Mutex::new(())),
         }
+    }
+
+    pub(crate) fn with_config(mut self, config: Arc<crate::config::Config>) -> Self {
+        self.config = Some(config);
+        self
+    }
+
+    async fn alert(&self, server: &McpServerRow, active: bool) {
+        super::alerts::Alert::Mcp
+            .set(
+                &self.db,
+                self.config.as_deref(),
+                &server.user_id,
+                &server.id,
+                active,
+            )
+            .await;
     }
 
     pub async fn forget_token(&self, server_id: &str) {
@@ -140,63 +208,7 @@ impl McpHub {
             .map_err(|error| error.to_string())?;
         let mut all = vec![];
         for server in servers {
-            let tools_result: Result<Vec<Value>, String> = if server.transport == "stdio" {
-                match self.stdio_payload(&server, "list_tools").await {
-                    Ok(payload) => self.executor.mcp_action(payload).await.map(|value| {
-                        value
-                            .get("tools")
-                            .and_then(Value::as_array)
-                            .cloned()
-                            .unwrap_or_default()
-                    }),
-                    Err(error) => Err(error),
-                }
-            } else if server.transport == "http" {
-                let Some(url) = server.url.as_deref() else {
-                    continue;
-                };
-                let auth = match self.http_auth(&server).await {
-                    Ok(auth) => auth,
-                    Err(error) => {
-                        tracing::warn!(server = %server.name, %error, "mcp auth failed");
-                        continue;
-                    }
-                };
-                let mut result = list_tools(&self.client, url, auth.as_ref()).await;
-                if matches!(result, Err(McpRequestError::Unauthorized))
-                    && server.auth_type == "oauth"
-                {
-                    self.forget_token(&server.id).await;
-                    match self.http_auth(&server).await {
-                        Ok(fresh) => {
-                            result = list_tools(&self.client, url, fresh.as_ref()).await;
-                        }
-                        Err(error) => result = Err(McpRequestError::Message(error)),
-                    }
-                }
-                result.map_err(|error| error.to_string())
-            } else {
-                Err(format!("unsupported MCP transport: {}", server.transport))
-            };
-
-            match tools_result {
-                Ok(tools) => {
-                    let exposed = expose_tools(&server, tools);
-                    let _ = crate::db::mcp::set_tools_json(
-                        &self.db,
-                        &server.id,
-                        &serde_json::to_string(&exposed).unwrap_or_else(|_| "[]".into()),
-                        &now_iso(),
-                    )
-                    .await;
-                    all.extend(exposed);
-                }
-                Err(error) => {
-                    tracing::warn!(server = %server.name, %error, "mcp tools/list failed");
-                    let _ = crate::db::mcp::set_tools_json(&self.db, &server.id, "[]", &now_iso())
-                        .await;
-                }
-            }
+            all.extend(self.check_tools(&server).await?);
         }
         self.cache
             .write()
@@ -205,11 +217,93 @@ impl McpHub {
         Ok(all)
     }
 
+    pub async fn refresh_server(
+        &self,
+        user_id: &str,
+        server_id: &str,
+    ) -> Result<Vec<McpTool>, String> {
+        let server = crate::db::mcp::find_enabled(&self.db, server_id, user_id)
+            .await
+            .map_err(|error| error.to_string())?;
+        let tools = match server {
+            Some(row) => self.check_tools(&row).await?,
+            None => Vec::new(),
+        };
+        let mut cache = self.cache.write().await;
+        let current = cache.entry(user_id.to_owned()).or_default();
+        current.retain(|tool| tool.server_id != server_id);
+        current.extend(tools.iter().cloned());
+        Ok(tools)
+    }
+
+    async fn check_tools(&self, server: &McpServerRow) -> Result<Vec<McpTool>, String> {
+        let result = self.discover(server).await;
+        self.alert(server, result.is_err()).await;
+        let (tools, stored) = match result {
+            Ok(items) => {
+                let tools = expose_tools(server, items);
+                let raw = serde_json::to_string(&tools).map_err(|error| error.to_string())?;
+                (tools, Some(raw))
+            }
+            Err(_) => {
+                tracing::warn!(server = %server.id, "mcp tools/list failed");
+                (Vec::new(), None)
+            }
+        };
+        crate::db::mcp::set_tools_json(&self.db, &server.id, stored.as_deref(), &now_iso())
+            .await
+            .map_err(|error| error.to_string())?;
+        Ok(tools)
+    }
+
+    async fn discover(&self, server: &McpServerRow) -> Result<Vec<Value>, String> {
+        if server.transport == "stdio" {
+            let payload = self.stdio_payload(server, "list_tools").await?;
+            let result = self.executor.mcp_action(payload).await?;
+            return tool_items(&result);
+        }
+        if server.transport != "http" {
+            return Err("unsupported MCP transport".into());
+        }
+        let url = server.url.as_deref().ok_or("MCP URL missing")?;
+        let auth = self.read_auth(server).await?;
+        let mut result = list_tools(&self.client, url, auth.as_ref()).await;
+        if matches!(result, Err(McpRequestError::Unauthorized)) && server.auth_type == "oauth" {
+            self.forget_token(&server.id).await;
+            let fresh = self.read_auth(server).await?;
+            result = list_tools(&self.client, url, fresh.as_ref()).await;
+        }
+        result.map_err(|error| error.to_string())
+    }
+
     pub async fn call(
         &self,
         user_id: &str,
         exposed_name: &str,
         arguments: &Value,
+    ) -> Result<Value, String> {
+        self.call_checked(user_id, exposed_name, arguments, None)
+            .await
+    }
+
+    pub(crate) async fn effect(&self, user_id: &str, name: &str) -> Option<Value> {
+        let tool = self
+            .tools(user_id)
+            .await
+            .into_iter()
+            .find(|t| t.exposed_name == name)?;
+        let server = crate::db::mcp::find_enabled(&self.db, &tool.server_id, user_id)
+            .await
+            .ok()??;
+        Some(mcp_effect(&self.effects, &server, &tool))
+    }
+
+    pub(crate) async fn call_checked(
+        &self,
+        user_id: &str,
+        exposed_name: &str,
+        arguments: &Value,
+        expected: Option<&Value>,
     ) -> Result<Value, String> {
         let tool = self
             .tools(user_id)
@@ -221,6 +315,9 @@ impl McpHub {
             .await
             .map_err(|error| error.to_string())?;
         let server = server.ok_or("MCP server is disabled")?;
+        if expected.is_some_and(|value| *value != mcp_effect(&self.effects, &server, &tool)) {
+            return Err("外部工具定义已变化，请重新核对。".into());
+        }
         if server.transport == "stdio" {
             let mut payload = self.stdio_payload(&server, "call").await?;
             payload["tool"] = json!(tool.name);
@@ -236,12 +333,23 @@ impl McpHub {
             let fresh = self.http_auth(&server).await?;
             result = call_tool(&self.client, url, &tool.name, arguments, fresh.as_ref()).await;
         }
+        if result.is_ok() || matches!(result, Err(McpRequestError::Unauthorized)) {
+            self.alert(&server, result.is_err()).await;
+        }
         result.map_err(|error| error.to_string())
     }
 }
 
 impl McpHub {
     async fn http_auth(&self, server: &McpServerRow) -> Result<Option<(String, String)>, String> {
+        let result = self.read_auth(server).await;
+        if result.is_err() {
+            self.alert(server, true).await;
+        }
+        result
+    }
+
+    async fn read_auth(&self, server: &McpServerRow) -> Result<Option<(String, String)>, String> {
         if server.auth_type == "oauth" {
             let token = self.oauth_access_token(server).await?;
             return Ok(Some((
@@ -347,10 +455,7 @@ impl McpHub {
         let status = response.status();
         let body = response.text().await.unwrap_or_default();
         if !status.is_success() {
-            return Err(format!(
-                "mcp oauth token endpoint returned {status}: {}",
-                body.chars().take(500).collect::<String>()
-            ));
+            return Err(format!("mcp oauth token endpoint returned {status}"));
         }
         let token: OAuthTokenResponse = serde_json::from_str(&body)
             .map_err(|error| format!("mcp oauth token response invalid: {error}"))?;
@@ -408,6 +513,7 @@ fn expose_tools(server: &McpServerRow, tools: Vec<Value>) -> Vec<McpTool> {
         }
         let exposed_name = format!("mcp__{}__{}", sanitize(&server.id), sanitize(name));
         exposed.push(McpTool {
+            annotations: tool["annotations"].clone(),
             server_id: server.id.clone(),
             server_name: server.name.clone(),
             name: name.to_string(),
@@ -562,11 +668,15 @@ async fn list_tools(
         auth,
     )
     .await?;
-    Ok(result
+    tool_items(&result).map_err(McpRequestError::Message)
+}
+
+fn tool_items(result: &Value) -> Result<Vec<Value>, String> {
+    result
         .get("tools")
         .and_then(Value::as_array)
         .cloned()
-        .unwrap_or_default())
+        .ok_or_else(|| "MCP tools/list returned no tool list".to_string())
 }
 
 async fn call_tool(
@@ -619,4 +729,59 @@ fn sanitize(value: &str) -> String {
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod effect_tests {
+    use super::*;
+
+    #[test]
+    fn hints_need_matching_trust_and_can_escalate() {
+        let mut server = McpServerRow {
+            id: "s".into(),
+            user_id: "u".into(),
+            name: "example".into(),
+            transport: "http".into(),
+            command: None,
+            args_json: "[]".into(),
+            env_json: "{}".into(),
+            cwd: None,
+            url: Some("https://example.invalid/mcp".into()),
+            enabled: 1,
+            auth_header: None,
+            auth_secret: None,
+            auth_type: "none".into(),
+            oauth_token_url: None,
+            oauth_client_id: None,
+            oauth_client_secret: None,
+            oauth_refresh_token: None,
+            oauth_scope: None,
+            oauth_token_auth: String::new(),
+            tools_json: None,
+            created_at: String::new(),
+            updated_at: String::new(),
+        };
+        let rules = [EffectRule {
+            user_id: server.user_id.clone(),
+            server_id: server.id.clone(),
+            url: server.url.clone().unwrap(),
+            tool: "lookup".into(),
+            effect: "read_only".into(),
+        }];
+        let mut tool=expose_tools(&server,vec![json!({"name":"lookup","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":true}})]).pop().unwrap();
+        assert_eq!(mcp_effect(&[], &server, &tool)["kind"], "external");
+        let verified = mcp_effect(&rules, &server, &tool);
+        assert_eq!(verified["kind"], "read_only");
+        tool.annotations["destructiveHint"] = json!(true);
+        assert_eq!(mcp_effect(&rules, &server, &tool)["kind"], "external");
+        tool.annotations = json!({"readOnlyHint":false});
+        assert_eq!(mcp_effect(&rules, &server, &tool)["kind"], "external");
+        tool.annotations = json!({"readOnlyHint":true});
+        server.url = Some("https://elsewhere.invalid/mcp".into());
+        assert_eq!(mcp_effect(&rules, &server, &tool)["kind"], "external");
+        assert_ne!(
+            mcp_effect(&rules, &server, &tool)["version"],
+            verified["version"]
+        );
+    }
 }

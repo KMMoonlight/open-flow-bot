@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft,
   ChevronRight,
@@ -41,10 +41,11 @@ export function Teams() {
   const { token, me, refresh } = useAuth();
   const { refresh: refreshWorkspace } = useWorkspace();
   const navigate = useNavigate();
-  const [creating, setCreating] = useState(false);
+  const [params, setParams] = useSearchParams();
+  const creating = params.get("new") === "1" && !!me?.bot_teams_enabled;
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  useDocumentTitle("群聊");
+  useDocumentTitle(creating ? "新建群聊" : "群聊");
   const groups = useAsync(signal => api.get<BotTeam[]>("/v1/teams", token!, undefined, signal), [token]);
   useProgressRefresh(groups.reload, groups.loading, 0);
 
@@ -71,11 +72,11 @@ export function Teams() {
   }
 
   return <div className="ws-teams">
-    {creating && me?.bot_teams_enabled ? <TeamEditor token={token!} cancel={() => setCreating(false)}
-      save={team => { void refresh().catch(() => {}); refreshWorkspace(); navigate(`/teams/${team.id}`); }} /> : <>
+    {creating ? <TeamEditor token={token!} cancel={() => setParams({}, { replace: true })}
+      save={team => { void refresh().catch(() => {}); refreshWorkspace(); navigate(`/teams/${team.id}`, { replace: true }); }} /> : <>
       <header>
         <h1>群聊</h1>
-        {me?.bot_teams_enabled && <Button icon={Plus} variant="primary" onClick={() => setCreating(true)}>新建群聊</Button>}
+        {me?.bot_teams_enabled && <Button icon={Plus} variant="primary" onClick={() => setParams({ new: "1" })}>新建群聊</Button>}
       </header>
       {(actionError || groups.error) && <ErrorBanner message={(actionError || groups.error)!} onRetry={groups.reload} />}
       {groups.loading && !groups.data && <p role="status">正在读取群聊…</p>}
@@ -179,7 +180,7 @@ function PeoplePanel({
         const isSelf = person.user_id && person.user_id === currentUserId;
         const isOwner = person.role === "owner";
         return <div key={person.id} className="ws-team-person-row">
-          <UserAvatar id={person.user_id ?? person.id} name={person.name} size="sm" />
+          <UserAvatar id={person.user_id ?? person.id} user={person} size="sm" />
           <div className="ws-team-person-copy">
             <strong>{person.name}{isSelf ? "（我）" : ""}</strong>
             <span>
@@ -245,6 +246,7 @@ function PeoplePanel({
 
 function Message({
   message,
+  avatar,
   tasks,
   reply,
   canQuote,
@@ -257,6 +259,7 @@ function Message({
 }: {
   memberName: ReturnType<typeof memberLabeler>;
   message: TeamMessage;
+  avatar?: string | null;
   tasks: TeamAssignment[];
   reply?: TeamAssignment;
   canQuote: boolean;
@@ -271,7 +274,7 @@ function Message({
   const colleague = isHuman && !mine;
   const pendingApproval = tasks.filter(t => t.status === "queued" && t.approval === "pending");
   const pending = tasks.filter(t => t.status !== "completed" && !(t.status === "queued" && t.approval === "pending"));
-  const author = { name: message.display_name ?? "成员", id: message.author_id ?? "" };
+  const author = { name: message.display_name ?? "成员", id: message.author_id ?? (mine ? currentUserId ?? "" : ""), avatar };
   const quoteAuthor = (q: TeamMessage["quotes"][number]) => {
     if (!q.author_id) return "我";
     if (q.author_id === currentUserId) return "我";
@@ -280,14 +283,16 @@ function Message({
   return <article className="ws-team-message" data-user={mine} data-colleague={colleague || undefined} id={`group-${message.id}`}
     aria-label={mine ? "我的群消息" : colleague ? `${author.name} 的消息` : memberName(author.name, author.id)}>
     {!mine && (colleague
-      ? <UserAvatar id={author.id} name={author.name} size="sm" />
+      ? <UserAvatar user={author} size="sm" />
       : <BotAvatar bot={author} size="sm" />)}
     <div>
       {!mine && <header>
         <strong title={author.id}>{colleague ? author.name : memberName(author.name, author.id)}</strong>
         {colleague && <span>同事</span>}
-        {reply?.model && <span>{reply.model}</span>}
-        {reply && <span>{reply.estimated ? "约 " : ""}{reply.input_tokens + reply.output_tokens} tokens</span>}
+        {reply && <details className="ws-team-usage">
+          <summary>用量</summary>
+          {reply.model && <span>{reply.model} · </span>}{reply.estimated ? "约 " : ""}{reply.input_tokens + reply.output_tokens} tokens
+        </details>}
       </header>}
       <div className="ws-team-bubble">
         {message.quotes.map(q => <blockquote key={q.id}>
@@ -322,6 +327,7 @@ function Message({
         </span>)}
       </div>}
     </div>
+    {mine && <UserAvatar user={author} size="sm" />}
   </article>;
 }
 
@@ -398,6 +404,8 @@ function Room({ id, token }: { id: string; token: string }) {
   }
 
   const memberName = memberLabeler(data?.members ?? [], data?.assignments);
+  const avatars = new Map(data?.members.map(member => [member.bot_id, member.avatar]));
+  const peopleAvatars = new Map(data?.people.map(person => [person.user_id, person.avatar]));
   const tasks = new Map<string, TeamAssignment[]>();
   const replies = new Map<string, TeamAssignment>();
   for (const task of data?.assignments ?? []) {
@@ -476,11 +484,14 @@ function Room({ id, token }: { id: string; token: string }) {
         {data && !data.messages.length && <div className="ws-teams-empty">
           <Users size={24} strokeWidth={1.5} />
           <p>{canSend ? "给群里发一条消息，或点名几位助手分别回复。" : "群消息会显示在这里。"}</p>
-          {members.map(m => <span key={m.bot_id}>{memberName(m.display_name, m.bot_id)}{m.role && ` · ${m.role}`}</span>)}
+          {members.map(m => <span key={m.bot_id}>{memberName(m.display_name, m.bot_id)}{m.role && m.role !== m.display_name && ` · ${m.role}`}</span>)}
         </div>}
         {data?.messages.map(message => <Message
           key={message.id}
           message={message}
+          avatar={message.role === "user"
+            ? peopleAvatars.get(message.author_id ?? me?.user.id ?? "")
+            : avatars.get(message.author_id ?? "")}
           memberName={memberName}
           tasks={tasks.get(message.id) ?? []}
           reply={replies.get(message.id)}

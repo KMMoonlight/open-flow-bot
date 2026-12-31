@@ -356,7 +356,6 @@ function CodeThreads({data,token,endpoint,active,mobile,locked,reload,switchTab}
       <option value="">新建 Codex 会话</option>
       {threads.map(r=><option key={r.id} value={r.id}>{r.code?.title} · {formatDate(r.created_at)}</option>)}
     </select>
-    <p>{data.directory==="."?"主工作区":data.directory} · {w.branch} · {w.head.slice(0,8)}</p>
     {action.error&&<ErrorBanner message={action.error} onRetry={reload}/>}
     {running&&!mobile&&<div className="wb-actions">
       <span role="status">{phases[running.code?.stage??""]??"运行中"} · 到期 {formatDate(running.expires_at)}</span>
@@ -364,9 +363,9 @@ function CodeThreads({data,token,endpoint,active,mobile,locked,reload,switchTab}
     </div>}
     {history.map((r,i)=><details key={r.id} open={i===0}>
       <summary>{describe(r)} · {formatDate(r.created_at)} · {r.code?.writable?"修改建议":"只读"}</summary>
-      <p>{r.code?.branch} · {r.code?.head.slice(0,8)} · 启动版本 {r.revision.slice(0,8)}
-        {r.revision!==w.revision?" · 历史版本":""}
-        {r.code?.usage!=null?` · CLI 回执 ${r.code.usage.toLocaleString()} tokens`:""}{r.code?.billing&&r.code.billing!==w.cli_cost?` · ${r.code.billing}`:""}</p>
+      {r.revision!==w.revision && <p title={r.code?.branch}>历史版本 · {r.code?.head.slice(0,8)} · {r.revision.slice(0,8)}</p>}
+      {r.code?.usage!=null && <p>{r.code.usage.toLocaleString()} tokens</p>}
+      {r.code?.billing && r.code.billing!==w.cli_cost && <p>{r.code.billing}</p>}
       {r.code?.file&&<p>参考文件 · {r.code.file}</p>}
       {r.stdout&&<pre className="wb-answer" aria-label="Codex 回复">{r.stdout}</pre>}
       {r.code?.edit&&<section className="wb-edit" aria-label="文件修改建议">
@@ -388,7 +387,7 @@ function CodeThreads({data,token,endpoint,active,mobile,locked,reload,switchTab}
           <option value="">{writable?"选择要修改的文件":"附上当前版本的文件（可选）"}</option>
           {options.map(f=><option key={f.path} value={f.path}>{f.path}</option>)}
         </select>}
-      {target&&<small>本次将 {target.path} 的当前内容发给 Codex{writable?"，可先预览建议再应用到工作树。":"。"}</small>}
+      {target&&<small>发送给 Codex 的文件为 {target.path}</small>}
       {needsFile&&<small>选择一个 64 KB 以内的文本文件，可生成修改建议。</small>}
       <textarea rows={3} className="wb-input" aria-label="编程要求" placeholder={row?"继续这段会话…":"描述这次编程任务…"} value={prompt}
         onKeyDown={e=>{if(!e.nativeEvent.isComposing&&e.key==="Enter"&&(e.metaKey||e.ctrlKey)){e.preventDefault();submit();}}}

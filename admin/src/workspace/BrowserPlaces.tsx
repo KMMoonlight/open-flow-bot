@@ -16,11 +16,9 @@ const url = "/v1/browser/environments";
 export function RetainPage({
   value,
   onChange,
-  page,
 }: {
   value: Partial<BrowserOperation>;
   onChange: (v: Partial<BrowserOperation>) => void;
-  page?: string | null;
 }) {
   const { token } = useAuth();
   const projects = useAsync((signal) => api.get<ProjectSummary[]>("/v1/projects", token!, undefined, signal), [token]);
@@ -63,16 +61,6 @@ export function RetainPage({
               ))}
             </select>
           </label>
-          {page && (
-            <label className="up-check">
-              <input
-                type="checkbox"
-                checked={!!value.keep_page}
-                onChange={(e) => onChange({ ...value, keep_page: e.target.checked })}
-              />
-              记住页面位置 · {page}
-            </label>
-          )}
         </>
       )}
     </div>
@@ -123,11 +111,9 @@ function usePlaces(chat?: string) {
 export function BrowserPlacePicker({
   chat,
   locked,
-  insert,
 }: {
   chat: string;
   locked: boolean;
-  insert: (text: string) => void;
 }) {
   const { data, error, loading, busy, change, reload } = usePlaces(chat);
   const chosen = data?.items.find((row) => row.id === data.selected);
@@ -137,7 +123,7 @@ export function BrowserPlacePicker({
     <details className="ws-browser-picker">
       <summary>
         <Globe2 size={16} strokeWidth={1.5} />
-        {chosen ? `${chosen.title} · ${chosen.account} · ${chosen.site}` : data.login ?? "独立浏览器"}
+        {chosen ? chosen.title : data.login ?? "独立浏览器"}
       </summary>
       <div className="up-stack">
         {!data.login && (
@@ -155,7 +141,7 @@ export function BrowserPlacePicker({
             <option value="">独立环境</option>
             {data.items.map((r) => (
               <option key={r.id} value={r.id}>
-                {r.title} · {r.account} · {r.site} · {formatDate(r.expires_at)} 到期
+                {r.title} · {r.account} · {r.site}
               </option>
             ))}
           </select>
@@ -163,15 +149,10 @@ export function BrowserPlacePicker({
         {locked && <span>任务和队列完成后可切换环境</span>}
         {chosen && (
           <span>
-            我的 {chosen.bot} · 此站点登录至 {formatDate(chosen.expires_at)}
+            {chosen.bot} · {formatDate(chosen.expires_at)} 到期
           </span>
         )}
-        {chosen?.page && (
-          <button type="button" className="up-link" onClick={() => insert("打开 " + chosen.page)}>
-            带入页面地址 · {chosen.page}
-          </button>
-        )}
-        <Link to="/connections/browser" className="up-link">
+        <Link to="/connections?type=browser" className="up-link">
           管理浏览器登录
         </Link>
       </div>
@@ -198,7 +179,6 @@ export function SavedPlaces() {
             </Link>{" "}
             · 我的 {v.bot} · {v.chats} 段对话
           </span>
-          {v.page && <span>{v.page}</span>}
           <span>到期时间 {formatDate(v.expires_at)}</span>
           {confirm === v.id ? (
             <div className="up-row">

@@ -13,6 +13,7 @@ use crate::state::AppState;
 pub struct CreateRequest {
     pub name: String,
     pub kind: String,
+    #[serde(default)]
     pub model: String,
     #[serde(default)]
     pub base_url: String,
@@ -27,6 +28,7 @@ pub struct CreateRequest {
 #[derive(Deserialize)]
 pub struct UpdateRequest {
     pub kind: String,
+    #[serde(default)]
     pub model: String,
     #[serde(default)]
     pub base_url: String,
@@ -108,27 +110,28 @@ pub async fn create(
     admin: Admin,
     Json(body): Json<CreateRequest>,
 ) -> ApiResult<Json<ProviderConnectionResult>> {
+    let mut config = input(
+        body.name,
+        body.kind,
+        body.model,
+        body.base_url,
+        body.api_key,
+        body.api_version,
+        body.enabled,
+    );
+    let models =
+        provider_connections::discover_default(&state.db, &state.secrets, &mut config, None)
+            .await?;
     let _guard = state.config_save_lock.lock().await;
-    let row = provider_connections::create(
-        &state.db,
-        &state.secrets,
-        input(
-            body.name,
-            body.kind,
-            body.model,
-            body.base_url,
-            body.api_key,
-            body.api_version,
-            body.enabled,
-        ),
-    )
-    .await
-    .map_err(ApiError::BadRequest)?;
+    let row = provider_connections::create(&state.db, &state.secrets, config)
+        .await
+        .map_err(ApiError::BadRequest)?;
     provider_connections::register_row(
         &state.runtime.providers,
         &state.secrets,
         &state.config,
         &row,
+        models,
     )
     .await
     .map_err(ApiError::BadRequest)?;
@@ -153,32 +156,36 @@ pub async fn update(
     admin: Admin,
     Json(body): Json<UpdateRequest>,
 ) -> ApiResult<Json<ProviderConnectionResult>> {
-    let _guard = state.config_save_lock.lock().await;
-    provider_connections::get(&state.db, &name)
+    let existing = provider_connections::get(&state.db, &name)
         .await
         .map_err(ApiError::Internal)?
         .ok_or_else(|| ApiError::NotFound(format!("provider '{name}' was not found")))?;
-    let row = provider_connections::update(
+    let mut config = input(
+        name.clone(),
+        body.kind,
+        body.model,
+        body.base_url,
+        body.api_key,
+        body.api_version,
+        body.enabled,
+    );
+    let models = provider_connections::discover_default(
         &state.db,
         &state.secrets,
-        &name,
-        input(
-            name.clone(),
-            body.kind,
-            body.model,
-            body.base_url,
-            body.api_key,
-            body.api_version,
-            body.enabled,
-        ),
+        &mut config,
+        Some(&existing),
     )
-    .await
-    .map_err(ApiError::BadRequest)?;
+    .await?;
+    let _guard = state.config_save_lock.lock().await;
+    let row = provider_connections::update(&state.db, &state.secrets, &name, config)
+        .await
+        .map_err(ApiError::BadRequest)?;
     provider_connections::register_row(
         &state.runtime.providers,
         &state.secrets,
         &state.config,
         &row,
+        models,
     )
     .await
     .map_err(ApiError::BadRequest)?;

@@ -27,7 +27,7 @@
 .ws-decision > div, .ws-revise .ws-review-line > div { margin-left: auto; }
 .ws-review-range { margin-top: 4px; }
 .ws-checks ol { display: grid; gap: 4px; padding: 0; margin: 12px 0 0; max-height: 200px; overflow-y: auto; }
-.ws-checks li { padding: 12px 16px; border-radius: 10px; background: var(--ws-sidebar); }
+.ws-checks li { padding: 8px 0; border-bottom: 1px solid var(--ws-border); }
 .ws-checks li .ws-review-line { column-gap: 12px; }
 .ws-checks li code { color: var(--color-ink-secondary); font-size: 13px; }
 .ws-check-version { margin: 4px 0 0 24px; font-size: 11px; color: var(--color-ink-faint); }
@@ -108,18 +108,21 @@
   .ws-change label { flex-basis: 44px; }
   .ws-review nav button { width: 44px; }
   .ws-checks { padding-block: 12px; }
-  .ws-checks li { padding: 8px; }
+  .ws-checks li { padding: 6px 0; }
   .ws-check-version { margin-left: 0; }
   .ws-review-line, .ws-review-range, .ws-check-version { gap: 4px 8px; }
   .ws-decision { margin-block: 12px; }
-  .ws-decision > div { width: 100%; margin-left: 0; justify-content: flex-end; flex-wrap: wrap; }
-  .ws-decision .btn, .ws-revise .btn { padding-inline: 12px; font-size: 13px; }
+  .ws-decision > div { width: 100%; margin-left: 0; justify-content: flex-end; flex-wrap: wrap; gap: 4px; }
+  .ws-revise .btn { padding-inline: 12px; font-size: 13px; }
+  .ws-decision .btn { flex: 1; white-space: nowrap; padding-inline: 4px; font-size: 13px; }
+  .ws-decision .btn > svg:not(.animate-spin) { display: none; }
   .ws-changes { max-height: 220px; padding: 4px; }
   .ws-file-header { padding: 10px 12px; gap: 6px; }
   .ws-file-toolbar { flex-wrap: nowrap; gap: 4px; width: 100%; }
-  .ws-file-toolbar button { gap: 4px; padding-inline: 8px; }
+  .ws-file-toolbar button { flex: none; min-width: 44px; gap: 4px; padding-inline: 6px; white-space: nowrap; }
+  .ws-file-toolbar button[aria-pressed] svg, .ws-file-dl-btn span { display: none; }
   .ws-file-full-btn span { display: none; }
   .ws-file-full-btn { width: 44px; padding: 0; margin-left: auto; }
-  .ws-file-dl-btn { padding-inline: 8px; }
+  .ws-file-toolbar .ws-file-dl-btn { width: 44px; padding: 0; }
   .ws-revise textarea { font-size: 16px; }
 }

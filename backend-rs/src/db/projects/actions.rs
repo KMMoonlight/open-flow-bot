@@ -69,7 +69,6 @@ impl Edit<'_> {
     ) -> ApiResult<String> {
         let state = match kind {
             "instruction" => "queued",
-            "delivery" => "requested",
             _ => "published",
         };
         if state != "published" {
@@ -196,35 +195,14 @@ impl Edit<'_> {
     }
     async fn shared(&self, conn: &mut SqliteConnection) -> ApiResult<String> {
         let v = sources::prepare(
-            conn,
             self.d,
             self.p,
             self.x.selection.as_ref().ok_or_else(missing)?,
-        )
-        .await?;
+        )?;
         if Some(&v.digest) != self.x.digest.as_ref() {
             return Err(ApiError::Conflict("请重新预览本次共享的内容".into()));
         }
         self.post(conn, &v.kind, &v.title, &v.text, None).await
-    }
-    async fn request(&self, conn: &mut SqliteConnection) -> ApiResult<String> {
-        if !self.a.delivery(self.c) {
-            return Err(denied());
-        }
-        let related = self.x.related.as_ref().ok_or_else(missing)?;
-        let v = artifact(conn, self.p, related).await?;
-        if v.kind != "result" {
-            return Err(bad("请选择一份任务结果"));
-        }
-        let existing:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM project_items WHERE project=? AND related=? AND kind='delivery' AND state IN ('requested','confirmed','sent'))")
-            .bind(self.p).bind(related).fetch_one(&mut *conn).await?;
-        if existing {
-            return Err(ApiError::Conflict(
-                "该结果已有发送记录，请查看项目时间线或队列".into(),
-            ));
-        }
-        self.post(conn, "delivery", "申请发送到模拟群", &v.text, Some(related))
-            .await
     }
     async fn mutate(&self, conn: &mut SqliteConnection) -> ApiResult<(String, Option<Job>)> {
         let key = self.x.item.as_ref().ok_or_else(missing)?;
@@ -259,40 +237,33 @@ impl Edit<'_> {
                 sqlx::query("UPDATE project_items SET text=?,device=?,revision=revision+1,updated_at=? WHERE project=? AND id=?")
                     .bind(self.text()?).bind(&self.d.id).bind(now_iso()).bind(self.p).bind(key).execute(&mut *conn).await?;
             }
-            "run" | "approve" | "send" => {
+            "run" => {
                 self.a.manager()?;
                 reports::bot(conn, &self.a.owner, &self.a.bot_id).await?;
                 grants::recheck(conn, self.c, self.p, key).await?;
-                if self.x.action == "run" {
-                    if v.state != "queued" {
-                        return Err(changed());
-                    }
-                    let running:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM project_items WHERE project=? AND state='running')")
-                        .bind(self.p).fetch_one(&mut *conn).await?;
-                    if running {
-                        return Err(ApiError::Conflict("当前执行结束后可启动下一条指令".into()));
-                    }
-                    let reference = if let Some(k) = &v.related {
-                        Some(artifact(conn, self.p, k).await?.text)
-                    } else {
-                        None
-                    };
-                    sqlx::query("UPDATE project_items SET state='running',approval=?,approved_by=?,approval_device=?,revision=revision+1,updated_at=? WHERE project=? AND id=?")
-                        .bind(&self.a.member).bind(&self.a.name).bind(&self.d.id).bind(now_iso()).bind(self.p).bind(key).execute(&mut *conn).await?;
-                    job = Some(Job {
-                        project: self.p.into(),
-                        item: key.clone(),
-                        owner: self.a.owner.clone(),
-                        bot_id: self.a.bot_id.clone(),
-                        instruction: v.text,
-                        reference,
-                    });
-                } else {
-                    if !self.a.delivery(self.c) {
-                        return Err(denied());
-                    }
-                    grants::delivery(conn, self.p, &self.a, self.d, &self.x, &v).await?;
+                if v.state != "queued" {
+                    return Err(changed());
                 }
+                let running:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM project_items WHERE project=? AND state='running')")
+                        .bind(self.p).fetch_one(&mut *conn).await?;
+                if running {
+                    return Err(ApiError::Conflict("当前执行结束后可启动下一条指令".into()));
+                }
+                let reference = if let Some(k) = &v.related {
+                    Some(artifact(conn, self.p, k).await?.text)
+                } else {
+                    None
+                };
+                sqlx::query("UPDATE project_items SET state='running',approval=?,approved_by=?,approval_device=?,revision=revision+1,updated_at=? WHERE project=? AND id=?")
+                        .bind(&self.a.member).bind(&self.a.name).bind(&self.d.id).bind(now_iso()).bind(self.p).bind(key).execute(&mut *conn).await?;
+                job = Some(Job {
+                    project: self.p.into(),
+                    item: key.clone(),
+                    owner: self.a.owner.clone(),
+                    bot_id: self.a.bot_id.clone(),
+                    instruction: v.text,
+                    reference,
+                });
             }
             _ => return Err(denied()),
         }
@@ -324,8 +295,7 @@ impl Edit<'_> {
                         .await?
                     }
                     "publish" => self.shared(conn).await?,
-                    "request" => self.request(conn).await?,
-                    "edit" | "cancel" | "run" | "approve" | "send" => {
+                    "edit" | "cancel" | "run" => {
                         return self.mutate(conn).await;
                     }
                     _ => return Err(bad("请选择项目操作")),

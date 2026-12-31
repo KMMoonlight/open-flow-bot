@@ -1,1 +1,1 @@
-export type ProfileResponse = { provider: string, model: string, reasoning_effort: string | null, context_window: number | null, max_output_tokens: number | null, supports_images: boolean, created_at: string, updated_at: string, };
+export type ProfileResponse = { provider: string, model: string, reasoning_effort: string | null, context_window: number | null, max_output_tokens: number | null, supports_images: boolean | null, supports_reasoning: boolean | null, efforts: Array<string> | null, supports_tools: boolean | null, created_at: string, updated_at: string, };

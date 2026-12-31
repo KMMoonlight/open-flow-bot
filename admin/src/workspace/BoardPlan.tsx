@@ -1,5 +1,7 @@
+import { useAsync } from "@/hooks";
+import type { SkillLibrary } from "@/api-types/SkillLibrary";
 import { useRef, useState } from "react";
-import { FileSpreadsheet, Plus, X } from "lucide-react";
+import { Plus, X } from "lucide-react";
 import { api, uploadFile } from "@/api";
 import { Button, ErrorBanner, Input, Select } from "@/components/ui";
 import type { BoardSpec } from "@/api-types/BoardSpec";
@@ -14,7 +16,7 @@ function task(owner: string, key: string): BoardSpec {
   return { key, goal: "", condition: "", owner, kind: "read", depends: [], files: [],
     tokens: 8000, retries: 1, path: null, rows: null };
 }
-export const kinds: Record<string,string> = { read: "只读分析", write: "交付文件", verify: "核验 CSV" };
+export const kinds: Record<string,string> = { read: "只读分析", write: "交付文件", verify: "核验交付" };
 
 export function BoardPlan({ token, group, features, save, close }: {
   token: string; group: TeamPage; features: string[]; save: (b: TaskBoard) => void; close: () => void;
@@ -32,18 +34,32 @@ export function BoardPlan({ token, group, features, save, close }: {
   const [clientId] = useState(() => crypto.randomUUID());
   const serial = useRef(2);
   const { busy, run, error } = useAction();
-  const csv = () => {
-    setGoal("合并 CSV 并核对原件");
+  const enabled = features.includes("skill_versions");
+  const templates = useAsync(signal => enabled
+    ? api.get<SkillLibrary>("/v1/skill-library",token,undefined,signal)
+    : Promise.resolve(null), [token,enabled]);
+  function applySkill(kind:string) {
+    const m = templates.data?.templates.find(s => s.kind === kind);
+    if (!m) return;
+    const extension = m.output.split(".").pop();
+    const steps = m.content.match(/## 步骤\n([^\n]+)/)?.[1] ?? m.description;
+    setGoal(m.title);
     setTasks([
-      { ...task(first, "T1"), kind: "write", goal: "合并原表，按完整行去重，保留表头与原始顺序",
-        condition: "每条原始记录保留一次", path: "交付.csv" },
-      { ...task(team.coordinator_id, "T2"), kind: "verify", goal: "逐行核对交付与原件",
-        condition: "核对表头、完整行内容、去重后行数和首次出现顺序", depends: ["T1"] },
+      { ...task(first,"T1"),kind:"write",goal:steps,
+        condition:m.check,path:"交付."+extension },
+      { ...task(team.coordinator_id,"T2"),kind:"verify",goal:"核验交付文件",
+        condition:extension==="csv"?m.check:"核对原件和文件版本，检查格式，交由用户确认内容",depends:["T1"] },
     ]);
     serial.current = 3;
-  };
+  }
   const change = (key: string, fields: Partial<BoardSpec>) =>
-    setTasks(list => list.map(t => t.key === key ? { ...t, ...fields } : t));
+    setTasks(list => list.map(t => {
+      if (t.key === key) return { ...t, ...fields };
+      if (t.kind === "verify" && t.depends.includes(key) && "path" in fields && !fields.path?.toLowerCase().endsWith(".csv")) {
+        return { ...t, rows:null };
+      }
+      return t;
+    }));
   const add = (key: string, selected: File[]) => run(async () => {
     const uploaded: TeamFile[] = [];
     const old = tasks.find(t => t.key === key)!.files;
@@ -59,7 +75,12 @@ export function BoardPlan({ token, group, features, save, close }: {
   return <form className="up-stack" onSubmit={e => { e.preventDefault(); void create(); }}>
     <fieldset className="up-stack" disabled={busy}>
       <div className="up-row up-spread"><h2>新建任务</h2>
-        <Button type="button" icon={FileSpreadsheet} onClick={csv}>合并 CSV</Button>
+        {!!templates.data?.templates.length && !goal && tasks.length===1 && !tasks[0].goal && !tasks[0].files.length &&
+          <Select aria-label="从技能模板创建" value="" onChange={e=>applySkill(e.target.value)}>
+            <option value="" disabled>从技能模板创建</option>
+            {templates.data.templates.map(m=><option key={m.kind} value={m.kind}>{m.title}</option>)}
+          </Select>}
+        {templates.error && <ErrorBanner message={templates.error} onRetry={templates.reload}/>}
       </div>
       <label className="up-field">目标<Input required value={goal} maxLength={300} placeholder="这次要交付什么？" onChange={e => setGoal(e.target.value)} /></label>
       <div className="up-grid">
@@ -75,11 +96,11 @@ export function BoardPlan({ token, group, features, save, close }: {
           <div className="up-row"><strong>{t.key}</strong>
             <Select className="up-grow" aria-label={t.key+" 分工"} value={t.kind} onChange={e => {
               const kind = e.target.value;
-              update({ kind, path: kind === "write" ? "交付.csv" : null, rows: null,
+              update({ kind, path: kind === "write" ? "交付.md" : null, rows: null,
                 depends: [], files: kind === "verify" ? [] : t.files });
             }}>{Object.entries(kinds).map(([k,v]) => <option key={k} value={k}>{v}</option>)}</Select>
             <Select className="up-grow" aria-label={t.key+" 负责人"} required value={t.owner} onChange={e => update({ owner: e.target.value })}>
-              {active.map(m => <option key={m.bot_id} value={m.bot_id}>{label(m.display_name, m.bot_id)} · {m.role}</option>)}</Select>
+              {active.map(m => <option key={m.bot_id} value={m.bot_id}>{label(m.display_name, m.bot_id)}{m.role && m.role !== m.display_name && " · "+m.role}</option>)}</Select>
             {tasks.length > 1 && <button type="button" className="ws-icon" aria-label={"移除 "+t.key} onClick={() =>
               setTasks(tasks.filter(a => a !== t).map(a => ({ ...a, depends: a.depends.filter(k => k !== t.key) })))}>
               <X size={16} strokeWidth={1.5} /></button>}
@@ -88,17 +109,17 @@ export function BoardPlan({ token, group, features, save, close }: {
           <div className="up-grid">
             <label className="up-field">验收条件<Input required value={t.condition} maxLength={500} onChange={e => update({ condition: e.target.value })} /></label>
             {t.kind === "write" && <label className="up-field">文件名<Input required value={t.path ?? ""} onChange={e => update({ path: e.target.value })} /></label>}
-            {t.kind === "verify" && <label className="up-field">业务要求行数（选填）<Input type="number" min={1} max={5000} placeholder="按原件去重后计算" value={t.rows ?? ""} onChange={e => update({ rows: e.target.value ? +e.target.value : null })} /></label>}
+            {t.kind === "verify" && tasks.some(a=>t.depends.includes(a.key) && a.path?.toLowerCase().endsWith(".csv")) && <label className="up-field">业务要求行数（选填）<Input type="number" min={1} max={5000} placeholder="按原件去重后计算" value={t.rows ?? ""} onChange={e => update({ rows: e.target.value ? +e.target.value : null })} /></label>}
           </div>
           {tasks.length > 1 && <div className="up-row"><small>前置任务</small>
             {tasks.filter(a => a !== t && (t.kind !== "verify" || a.kind === "write")).map(a =>
               <label className="up-check" key={a.key}><input type={t.kind === "verify" ? "radio" : "checkbox"} checked={t.depends.includes(a.key)}
-                onChange={e => update({ depends: t.kind === "verify" ? [a.key] : e.target.checked ? [...t.depends,a.key] : t.depends.filter(k => k !== a.key) })} />{a.key}</label>)}
+                onChange={e => update({ rows:null, depends: t.kind === "verify" ? [a.key] : e.target.checked ? [...t.depends,a.key] : t.depends.filter(k => k !== a.key) })} />{a.key}</label>)}
           </div>}
           {t.kind !== "verify" && team.allow_files && <div className="up-row">
-            <input aria-label={t.key+" 原件"} type="file" accept=".txt,.md,.csv,.json" multiple onChange={e => {
+            <label className="up-link relative focus-within:ring-2">添加原件<input className="sr-only" aria-label={t.key+" 原件"} type="file" accept=".txt,.md,.csv,.json" multiple onChange={e => {
               void add(t.key, Array.from(e.target.files ?? [])); e.target.value = "";
-            }} />
+            }} /></label>
             {t.files.map(id => <button type="button" className="up-link" key={id} onClick={() => update({ files: t.files.filter(v => v !== id) })}>
               {files.find(f => f.id === id)?.name}<X size={16} strokeWidth={1.5} /></button>)}
           </div>}

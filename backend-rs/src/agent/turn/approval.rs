@@ -35,7 +35,108 @@ pub(crate) enum Resolved {
     Retry,
 }
 
+pub(super) const CHANGED: &str = "操作对象、权限或预算已变化，请核对后重新发起。";
+
 impl AgentRuntime {
+    pub(super) async fn approval_action(
+        &self,
+        turn: &TurnRow,
+        call: &ToolCall,
+    ) -> Result<serde_json::Value> {
+        let mut action = call.arguments.clone();
+        if call.name == "cronjob"
+            && let Some(fields) = action.as_object_mut()
+        {
+            fields.remove("current_plan");
+            if matches!(
+                fields.get("action").and_then(serde_json::Value::as_str),
+                Some("update" | "resume" | "run" | "remove" | "pause")
+            ) && let Some(id) = fields.get("job_id").and_then(serde_json::Value::as_str)
+            {
+                let job = crate::services::jobs::get_job(&self.db, id.trim())
+                    .await?
+                    .filter(|job| job.user_id == turn.user_id && job.bot_id == turn.bot_id);
+                let mut current = job
+                    .as_ref()
+                    .map(crate::services::jobs::serialize_job)
+                    .unwrap_or_default();
+                let guard =
+                    crate::services::redact::Redactor::load(&self.db, &self.config, &turn.user_id)
+                        .await
+                        .map_err(anyhow::Error::msg)?;
+                guard.clean(&mut current);
+                fields.insert("current_plan".into(), current);
+            }
+        }
+        if call.name != "cronjob" {
+            let context = crate::agent::tools::ToolCallContext {
+                conversation_id: turn.conversation_id.clone(),
+                turn_id: turn.id.clone(),
+                user_id: turn.user_id.clone(),
+                bot_id: turn.bot_id.clone(),
+                workspace_subdir: turn.workspace_subdir.clone(),
+            };
+            self.registry
+                .prepare_effect(&call.name, &mut action, &context)
+                .await;
+        } else if let Some(fields) = action.as_object_mut() {
+            fields.remove("_wency_effect");
+        }
+        if let Some(fields) = action.as_object_mut() {
+            fields.remove("_wency_once");
+        }
+        Ok(action)
+    }
+
+    pub(super) async fn automation_still_allowed(
+        &self,
+        turn: &TurnRow,
+        call: &ToolCall,
+        action: Option<&str>,
+    ) -> Result<bool> {
+        let layers =
+            crate::services::settings::load_layers(&self.db, &turn.user_id, &turn.bot_id).await?;
+        if layers
+            .bot
+            .as_ref()
+            .is_none_or(|bot| bot.user_id != turn.user_id || bot.archived_at.is_some())
+        {
+            return Ok(false);
+        }
+        let settings = layers.merged;
+        if !tool_permitted(
+            &call.name,
+            &settings.allowed_tools,
+            &settings.disabled_tools,
+        ) || !crate::db::account_limits::active(&self.db, &turn.user_id).await?
+        {
+            return Ok(false);
+        }
+        if settings.daily_token_budget > 0
+            && (call.name == "subagent" || call.arguments["action"] == "run")
+        {
+            let today = chrono::Utc::now()
+                .format("%Y-%m-%dT00:00:00.000Z")
+                .to_string();
+            if crate::db::turns::tokens_since(&self.db, &turn.user_id, &today).await?
+                >= settings.daily_token_budget
+            {
+                return Ok(false);
+            }
+        }
+        let current = self.approval_action(turn, call).await?;
+        Ok(match action {
+            Some(saved) => {
+                let mut snapshot = serde_json::from_str::<serde_json::Value>(saved)?;
+                if let Some(fields) = snapshot.as_object_mut() {
+                    fields.remove("_wency_once");
+                }
+                current == snapshot
+            }
+            None => current == call.arguments,
+        })
+    }
+
     pub(super) async fn resolve_calls(
         &self,
         turn: &TurnRow,
@@ -71,6 +172,11 @@ impl AgentRuntime {
             }
         }
         let mut calls = permitted;
+        for call in &mut calls {
+            if !inputs.hook_blocked.contains_key(&call.id) {
+                call.arguments = self.approval_action(turn, call).await?;
+            }
+        }
 
         let deny_patterns = inputs.settings.deny_commands.clone();
         let mut decisions: Vec<(bool, Option<String>)> = calls
@@ -83,6 +189,9 @@ impl AgentRuntime {
                 )
                 .is_some()
                 {
+                    return (false, None);
+                }
+                if crate::agent::policy::hardline_violation(&call.name, &call.arguments).is_some() {
                     return (false, None);
                 }
                 requires_approval(
@@ -98,10 +207,11 @@ impl AgentRuntime {
         for (index, call) in calls.iter().enumerate() {
             if inputs.hook_blocked.contains_key(&call.id) {
                 decisions[index] = (false, None);
-            } else if let Some(message) = inputs.hook_approved.get(&call.id) {
-                if !decisions[index].0 {
-                    decisions[index] = (true, Some(message.clone()));
-                }
+            } else if decisions[index].0
+                && call.name != "ask_user"
+                && let Some(message) = inputs.hook_approved.get(&call.id)
+            {
+                decisions[index].1 = Some(message.clone());
             }
         }
         if inputs.approval_enabled && inputs.approval_mode == ApprovalMode::Smart {
@@ -109,7 +219,12 @@ impl AgentRuntime {
             let mut reviewed_decisions = Vec::with_capacity(decisions.len());
             let mut denied: Vec<(ToolCall, Option<String>)> = vec![];
             for (call, decision) in std::mem::take(&mut calls).into_iter().zip(decisions) {
-                if !decision.0 || call.name == "ask_user" {
+                if !decision.0
+                    || inputs.hook_approved.contains_key(&call.id)
+                    || (self.config.approve_all_shell
+                        && matches!(call.name.as_str(), "shell" | "process"))
+                    || matches!(call.name.as_str(), "ask_user" | "cronjob" | "subagent")
+                {
                     reviewed_calls.push(call);
                     reviewed_decisions.push(decision);
                     continue;
@@ -209,8 +324,15 @@ impl AgentRuntime {
                     return Ok(Resolved::Retry);
                 }
             } else {
-                self.suspend(turn, &calls, &decisions, &inputs.hook_blocked, progress)
-                    .await?;
+                self.suspend(
+                    turn,
+                    &calls,
+                    &decisions,
+                    &inputs.hook_blocked,
+                    progress,
+                    inputs.approval_mode == ApprovalMode::Strict,
+                )
+                .await?;
                 return Ok(Resolved::Suspended);
             }
         }

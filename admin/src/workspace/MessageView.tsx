@@ -2,10 +2,10 @@ import { Link } from "react-router-dom";
 import { useAuth } from "@/auth";
 import { checkable, checkLink } from "./FileCheck";
 import { BranchAction } from "./BranchAction";
+import { BotAvatar, UserAvatar } from "./BotAvatar";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import type { ReuseContext } from "./Reuse";
 import { ResultActions } from "./ResultActions";
 import { ChevronDown, MoreHorizontal, Copy, Download, FileText, Loader2, PencilLine, Wrench } from "lucide-react";
 import { ExecutionDialog, useExecution } from "./ExecutionCard";
@@ -15,12 +15,14 @@ import { mayWrite } from "./taskProgress";
 import { changeSummary, codeFile, feedbackSummary, orderedOutputs, replyFiles, versionMessage, type EditChoice } from "./reviewTargets";
 import "./chatResults.css";
 import { approvalLabel } from "./approvalText";
+import { QuestionRecord } from "./QuestionRecord";
 import { callsOf, type ToolCall, type toolHistory } from "./toolHistory";
 import { api, downloadFile, errorMessage, fileBlob, formatBytes } from "@/api";
 import { ErrorBanner, Modal, useToast } from "@/components/ui";
+import { enterItem, enterMessage } from "@/components/motion";
 import { useAsync } from "@/hooks";
 import type { TaskReview } from "@/api-types/TaskReview";
-import type { Attachment, FileText as ExtractedText, Message } from "@/types";
+import type { Attachment, Bot, FileText as ExtractedText, Message } from "@/types";
 
 const OutputPreview = lazy(()=>import("./OutputPreview").then(m=>({default:m.OutputPreview})));
 
@@ -95,17 +97,21 @@ function ToolRecord({ call, result, active }: { call:ToolCall; result?:Message; 
   const name = call.name || call.function?.name || "工具调用";
   const args = call.arguments ?? call.function?.arguments ?? {};
   const receipt = result?.approval;
-  return <details className="ws-tool-result ws-call" data-operations={receipt && result?.turn_id}
-    data-write={mayWrite(call) ? result ? "recorded" : "pending" : undefined}>
-    <summary><Wrench size={16} strokeWidth={1.5}/><span>{toolName(name)}</span>
-      <span className="ws-call-state">{receipt ? approvalLabel(receipt.status,name==="ask_user") :
-        result ? "已返回结果" : active ? "等待回执" : "回执待核对"}</span><ChevronDown size={16} strokeWidth={1.5}/></summary>
-    {receipt && <Link className="up-link" to={"/approvals/"+encodeURIComponent(receipt.id)}>查看处理记录</Link>}
-    <pre>{typeof args==="string" ? args : JSON.stringify(args,null,2)}</pre>
-    {result && <pre>{result.content || "工具已执行完毕。"}</pre>}
-  </details>;
+  const question = receipt && name === "ask_user";
+  return <>
+    {question && <QuestionRecord id={receipt.id} status={receipt.status} action={args} output={result.content} />}
+    <details className="ws-tool-result ws-call" data-operations={receipt && result?.turn_id}
+      data-write={mayWrite(call) ? result ? "recorded" : "pending" : undefined}>
+      <summary><Wrench size={16} strokeWidth={1.5}/><span>{question ? "查看提问原始记录" : toolName(name)}</span>
+        {!question && <span className="ws-call-state">{receipt ? approvalLabel(receipt.status,false) :
+          result ? "已返回结果" : active ? "等待回执" : "回执待核对"}</span>}<ChevronDown size={16} strokeWidth={1.5}/></summary>
+      {receipt && !question && <Link className="up-link" to={"/approvals/"+encodeURIComponent(receipt.id)}>查看处理记录</Link>}
+      <pre>{typeof args==="string" ? args : JSON.stringify(args,null,2)}</pre>
+      {result && <pre>{outputText(result.content) || "工具已执行完毕。"}</pre>}
+    </details>
+  </>;
 }
-import { userText } from "./messageText";
+import { messageBody, outputText, reasoningText, userText } from "./messageText";
 import { Speak } from "./Voice";
 
 function ReplyDetail({ turn, id, token, close }: { turn: string; id:string; token: string; close: () => void }) {
@@ -113,11 +119,11 @@ function ReplyDetail({ turn, id, token, close }: { turn: string; id:string; toke
   return <ExecutionDialog info={info} inChat close={close} />;
 }
 
-export type ReplyAction = (message: Message, modify: boolean, target?: EditChoice) => void;
+export type ReplyAction = (message: Message, target?: EditChoice) => void;
 
-type FileProps = {message:Message;token:string;onReply?:ReplyAction;edition?:number};
+type FileProps = {message:Message;token:string;onReply?:ReplyAction};
 
-function WorkspaceChanges({message,token,onReply,edition}:FileProps) {
+function WorkspaceChanges({message,token,onReply}:FileProps) {
   const url=`/v1/turns/${encodeURIComponent(message.turn_id!)}/review`;
   const {data,error,reload}=useAsync(signal=>api.get<TaskReview>(url,token,undefined,signal),[url,token]);
   if (error) return <ErrorBanner message={error} onRetry={reload}/>;
@@ -127,13 +133,13 @@ function WorkspaceChanges({message,token,onReply,edition}:FileProps) {
     .map(({key,kind,path,size})=>({key,kind,path,size:size ?? 0}));
   return <div className="ws-folder-changes">
     <small>{data.shared ? "共享工作区 · 期间变化" : "工作区变化"}</small>
-    <ResultFiles message={{...message,outputs}} token={token} onReply={onReply} edition={edition} changes={data}/>
+    <ResultFiles message={{...message,outputs}} token={token} onReply={onReply} changes={data}/>
     {(!outputs.length || outputs.length<changed.length) &&
       <p>文件详情中可查看保留的记录，或在对话中添加原件继续。</p>}
   </div>;
 }
 
-function ResultFiles({message,token,onReply,changes,edition}:FileProps & {changes?:TaskReview}) {
+function ResultFiles({message,token,onReply,changes}:FileProps & {changes?:TaskReview}) {
   const files=orderedOutputs(message.outputs ?? [],message.content);
   const [preview,setPreview]=useState<{key:string; diff:boolean}|null>(()=>
     changes && files.length===1 ? {key:files[0].key, diff:files[0].kind==="deleted" || codeFile(files[0].path)} : null);
@@ -144,15 +150,13 @@ function ResultFiles({message,token,onReply,changes,edition}:FileProps & {change
     setPreview(previous=>previous?.key===key && previous.diff===diff ? null : {key,diff});
   return <div className="ws-result-files">
     {message.delivery==="partial" && <strong>已保存的部分结果</strong>}
-    {summary && <div className="ws-code-summary">{summary}</div>}
-    {files.map((file,i)=>{
+    {summary && files.length>1 && <div className="ws-code-summary">{summary}</div>}
+    {files.map(file=>{
       const entry=changes?.files.find(f=>f.key===file.key);
       const canDownload=entry?.can_download ?? true;
       const canDiff=entry?.can_diff ?? (file.kind!=="attachment" && codeFile(file.path));
       return <div className="ws-file-card ws-output" key={file.key}>
       <div className="ws-output-head">
-        {edition && <span className="ws-output-edition">第 {edition} 版</span>}
-        {!changes && files.length>1 && i===0 && <small className="ws-primary-output">主要结果</small>}
         {canDownload ? <FileDownload name={file.path} token={token} size={file.size} label
           path={file.kind==="attachment" ? "/v1/files/"+encodeURIComponent(file.key.slice(5)) :
             `/v1/turns/${encodeURIComponent(turn)}/review/files/${encodeURIComponent(file.key)}/download`}/>
@@ -164,19 +168,19 @@ function ResultFiles({message,token,onReply,changes,edition}:FileProps & {change
           {canDiff && <button type="button" aria-expanded={preview?.key===file.key && preview.diff} onClick={()=>open(file.key,true)}>
             {preview?.key===file.key && preview.diff ? "收起差异" : "查看差异"}</button>}
           {onReply && (!entry || entry.can_select) && <button type="button" aria-label={"修改 "+file.path}
-            onClick={()=>onReply(message,true,{key:file.key,source:changes})}>修改</button>}
+            onClick={()=>onReply(message,{key:file.key,source:changes})}>修改</button>}
         </div>
       </div>
       {preview?.key===file.key && <Suspense fallback={<p role="status" className="ws-review-notice">正在打开预览…</p>}>
         <OutputPreview token={token} key={file.key+String(preview.diff)} turn={turn} fileKey={file.key} diff={preview.diff} known={changes}
-          edit={onReply ? choice=>onReply(message,true,choice) : undefined}/>
+          edit={onReply ? choice=>onReply(message,choice) : undefined}/>
       </Suspense>}
     </div>;})}
   </div>;
 }
 
-export function MessageView({ message:original, reuse, botName, token, results, active, animate = false, branch = false, onReply, renderReview, hasProgress }: {
-  reuse?: ReuseContext; branch?: boolean; message: Message; botName: string; token: string; results: ReturnType<typeof toolHistory>;
+export function MessageView({ message:original, bot, botName, token, results, active, animate = false, branch = false, onReply, renderReview, hasProgress }: {
+  branch?: boolean; message: Message; bot?: Bot; botName: string; token: string; results: ReturnType<typeof toolHistory>;
   active: boolean; animate?: boolean; hasProgress?: boolean; onReply?: ReplyAction; renderReview?: (message:Message, edition:number)=>React.ReactNode;
 }) {
   const { me } = useAuth();
@@ -190,15 +194,10 @@ export function MessageView({ message:original, reuse, botName, token, results, 
   const index=selected ? versions.indexOf(selected)+1 : 0;
   const inline = message.delivery==="pending" && renderReview?.(message,index+1);
   const toast = useToast();
-  const raw = message.is_draft ? message.draft_content ?? message.content : message.content;
-  const content = message.role === "user" ? userText(raw, message.attachments) : raw;
+  const raw = messageBody(message);
+  const content = message.role === "user" ? userText(raw, message.attachments) : outputText(raw);
   const calls = callsOf(message);
-  const reasoning = Array.isArray(message.reasoning) ? message.reasoning.flatMap((block) => {
-    if (block?.type === "redacted_thinking") return [];
-    if (typeof block?.text === "string") return [block.text];
-    if (typeof block?.thinking === "string") return [block.thinking];
-    return [];
-  }).join("\n\n") : "";
+  const reasoning = reasoningText(message.reasoning);
   async function copy() {
     try { await navigator.clipboard.writeText(content); toast.push("已复制"); }
     catch { toast.push("可选中文字手动复制", "error"); }
@@ -207,7 +206,7 @@ export function MessageView({ message:original, reuse, botName, token, results, 
     return message.attachments?.length ? <div className="ws-message-files">{message.attachments.map(file =>
       <FileAttachment file={file} key={file.id} token={token} />)}</div> : null;
   }
-  if (message.role === "tool") return <div className={animate ? "ws-message-enter" : undefined}><details className="ws-tool-result">
+  if (message.role === "tool") return <div ref={animate ? enterItem : undefined}><details className="ws-tool-result">
     <summary><Wrench size={16} strokeWidth={1.5} /><span>查看执行结果</span><ChevronDown size={16} strokeWidth={1.5} /></summary>
     <pre>{content || "工具已执行完毕。"}</pre>
   </details>{message.attachments?.length ? <div className="ws-message-files">{message.attachments.map((file) => <FileAttachment key={file.id} file={file} token={token} />)}</div> : null}</div>;
@@ -217,29 +216,40 @@ export function MessageView({ message:original, reuse, botName, token, results, 
     { outputs:message.outputs ?? [], media:message.attachments };
   const showBubble = Boolean(content || media?.length);
   const supplement = message.role === "user" && message.id.startsWith("instruction-");
-  const visibleCalls = calls.filter(call => !message.turn_id || results.pairs.get(call)?.approval);
-  const process = !selected ? results.process.get(message.seq)?.filter(call => !active || results.pairs.has(call)) : undefined;
+  const record = (call: ToolCall, index: number) =>
+    <ToolRecord key={index} call={call} result={results.pairs.get(call)} active={active} />;
+  const operations = calls.map((call, index) => {
+    if (!message.turn_id || results.pairs.get(call)?.approval) return record(call, index);
+    const group = results.groups.get(call);
+    if (!group) return null;
+    const rows = group.map((item, i) => !active || results.pairs.has(item) ? record(item, i) : null).filter(Boolean);
+    if (!rows.length) return null;
+    return <details key={index} className="ws-tool-history" data-operations={message.turn_id}>
+      <summary>执行过程 · {rows.length} 项<ChevronDown size={16} strokeWidth={1.5}/></summary>
+      {rows}
+    </details>;
+  }).filter(Boolean);
   const reply = message.role === "assistant" && !message.is_draft &&
     (!!message.delivery || !!outputs.length || (!calls.length && showBubble));
-  if (message.role==="assistant" && !reply && !showBubble && !reasoning && !visibleCalls.length && !process?.length) return null;
+  if (message.role==="assistant" && !reply && !showBubble && !reasoning && !operations.length) return null;
   const turn = message.turn_id;
   const review = !inline && me?.task_review_enabled && (message.delivery || outputs.length) && turn
     ? taskLink({ conversation_id:message.conversation_id, turn_id:turn }, true) : null;
   const fileDetails = outputs.length>0;
   const showChanges = !!review && message.delivery==="files" && !fileDetails && !message.attachments?.length;
-  const quote = content && onReply ? () => onReply(message, false) : undefined;
   const inspect = turn && (!hasProgress || selected) && me?.execution_records_enabled ? () => setDetails(true) : undefined;
-  const canReuse = sourceKey && !active && !message.is_draft;
-  const hasOptions = quote || inspect || (canReuse && (reuse || (turn && me?.capabilities?.includes("webdav_documents")) ||
-    (content && me?.capabilities?.includes("project_sharing"))));
+  const exportable = !!sourceKey && !active && !message.is_draft;
+  const share = exportable && !!content && !!me?.capabilities?.includes("project_sharing");
+  const documents = exportable && !!turn && !!me?.capabilities?.includes("report_delivery") && me.capabilities.includes("webdav_documents");
+  const hasOptions = inspect || share || documents;
   const actionKey = sourceKey ?? message.id;
   const close = () => {
     setActions(undefined);
     more.current?.focus({ preventScroll: true });
   };
   const picking=!!versions.length;
-  const replyToVersion: ReplyAction | undefined = onReply && ((item, modify, choice) =>
-    onReply(item, modify, choice && { ...choice, edition:index+1 }));
+  const replyToVersion: ReplyAction | undefined = onReply && ((item, choice) =>
+    onReply(item, choice && { ...choice, edition:index+1 }));
   const link = last?.status==="completed" && selected ? selected : last;
   const feedback = feedbackSummary(last?.status!=="completed" ? last?.feedback : selected?.feedback);
   return <article id={message.role === "user" && message.turn_id && !supplement ? `turn-${message.turn_id}` : undefined}
@@ -247,7 +257,10 @@ export function MessageView({ message:original, reuse, botName, token, results, 
     data-result-seq={reply && (review || last || inline) ? original.seq : undefined}
     data-read-chat={reply ? message.conversation_id : undefined}
     data-reply-turn={reply ? original.turn_id : undefined} data-result-turn={reply ? message.turn_id : undefined}
-    className={`ws-message ${message.role === "user" ? "ws-message-user" : "ws-message-bot"} ${animate ? "ws-message-enter" : ""}`} aria-label={message.role === "user" ? "你的消息" : `${botName}的回复`} aria-busy={message.is_draft && active}>
+    ref={animate ? enterMessage : undefined}
+    className={`ws-message ${message.role === "user" ? "ws-message-user" : "ws-message-bot"}`} aria-label={message.role === "user" ? "你的消息" : `${botName}的回复`} aria-busy={message.is_draft && active}>
+    {message.role === "user" ? <UserAvatar user={me?.user} size="md" /> :
+      (showBubble || reply) && <BotAvatar bot={bot} />}
     <div className="ws-message-content">
       {last && link && <section className="ws-versions" aria-label="修改记录">
         <div className="ws-version-actions">
@@ -278,26 +291,21 @@ export function MessageView({ message:original, reuse, botName, token, results, 
           message={{ ...message,turn_id:last.turn_id,conversation_id:last.conversation_id,delivery:"partial",outputs:last.outputs }}/> : null}
         {last.more && <Link to={taskLink(last)}>查看后续版本</Link>}
       </section>}
-      {supplement && <small className="ws-supplement-mark">本次补充</small>}
       {reasoning && <details className="ws-reasoning"><summary>思考过程<ChevronDown size={16} strokeWidth={1.5} /></summary><Markdown>{reasoning}</Markdown></details>}
       {showBubble && <div className="ws-message-bubble">
         {content ? message.role === "assistant" ? <Markdown>{content}</Markdown> : <p className="ws-user-text">{content}</p> : null}
         {media?.length ? <div className="ws-message-files">{media.map((file) => <FileAttachment key={file.id} file={file} token={token} />)}</div> : null}
       </div>}
       {selected?.truncated && <Link className="ws-delivery-link" to={taskLink(selected)}>阅读完整回复</Link>}
-      {visibleCalls.map((call,index) => <ToolRecord key={call.id ?? index} call={call} result={results.pairs.get(call)} active={active} />)}
-      {!!process?.length && <details className="ws-tool-history" data-operations={message.turn_id}>
-        <summary>执行过程 · {process.length} 项<ChevronDown size={16} strokeWidth={1.5}/></summary>
-        {process.map((call,index) => <ToolRecord key={index} call={call} result={results.pairs.get(call)} active={active}/>)}
-      </details>}
+      {operations}
       {branch && message.role === "user" && !supplement && !message.is_draft && message.seq > 0 &&
         <BranchAction compact token={token} id={message.conversation_id} seq={message.seq} />}
       {reply && <>
-        {review && turn && fileDetails && <ResultFiles message={{...message,outputs}} key={turn} token={token} edition={index + 1} onReply={replyToVersion}/>}
+        {review && turn && fileDetails && <ResultFiles message={{...message,outputs}} key={turn} token={token} onReply={replyToVersion}/>}
         {showChanges && turn && <>
           <button type="button" className="ws-delivery-link" aria-expanded={changesOpen===turn}
             onClick={()=>setChangesOpen(changesOpen===turn?null:turn)}>{changesOpen===turn?"收起文件变化":"查看文件变化"}</button>
-          {changesOpen===turn && <WorkspaceChanges message={message} token={token} edition={index + 1} onReply={replyToVersion}/>}
+          {changesOpen===turn && <WorkspaceChanges message={message} token={token} onReply={replyToVersion}/>}
         </>}
         {review && message.delivery && !showChanges && (!fileDetails || message.delivery==="accepted" || message.delivery==="withdrawn") &&
           !(last && (message.delivery==="revision" || message.delivery==="changes_requested")) &&
@@ -306,15 +314,15 @@ export function MessageView({ message:original, reuse, botName, token, results, 
           </Link>}
         <div className="ws-message-actions" role="group" aria-label="回复操作">
           {content && <button type="button" onClick={() => void copy()} aria-label="复制回复" title="复制回复"><Copy size={16} strokeWidth={1.5} />复制</button>}
-          {onReply && !inline && !fileDetails && <button type="button" onClick={() => onReply(message, true)} aria-label="继续修改" title="继续修改">
+          {onReply && picking && selected !== current && content && !inline && !fileDetails && <button type="button" onClick={() => onReply(message)} aria-label="继续修改" title="继续修改">
             <PencilLine size={16} strokeWidth={1.5} />修改</button>}
           {review && (fileDetails || showChanges) && <Link to={review} aria-label="文件详情" title="文件详情"><FileText size={16} strokeWidth={1.5} />详情</Link>}
           {content && <Speak text={content}/>}
           {hasOptions && <button ref={more} type="button" aria-label="更多成果操作" aria-expanded={actions === actionKey}
             onClick={() => setActions(actions === actionKey ? undefined : actionKey)}><MoreHorizontal size={16} strokeWidth={1.5} />更多</button>}
         </div>
-        {hasOptions && actions === actionKey && <ResultActions key={actionKey} context={canReuse ? reuse : undefined}
-          message={message} edition={index + 1} quote={quote} inspect={inspect} exportable={!!canReuse} close={close} />}
+        {hasOptions && actions === actionKey && <ResultActions key={actionKey}
+          message={message} edition={index + 1} inspect={inspect} share={share} documents={documents} close={close} />}
         {inline}
         {details && message.turn_id && <ReplyDetail turn={message.turn_id} id={message.conversation_id} token={token} close={() => setDetails(false)} />}
       </>}

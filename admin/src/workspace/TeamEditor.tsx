@@ -67,7 +67,7 @@ export function TeamEditor({ token, page, save, cancel }: {
     }
   }
   return <form ref={form} className="ws-team-edit" aria-label="群设置" onSubmit={submit}>
-    <h2>{page ? "群设置" : "新建群聊"}</h2>
+    {page ? <h2>群设置</h2> : <h1>新建群聊</h1>}
     <fieldset disabled={pending}>
       <label>群名<Input required maxLength={64} value={name} placeholder="例如，交付组"
         onChange={e => setName(e.target.value)} /></label>
@@ -79,7 +79,7 @@ export function TeamEditor({ token, page, save, cancel }: {
       {bots.map(bot => {
         const id = bot.id;
         const member = members.find(m => m.bot_id === id);
-        const label = memberName(bot.name, id, true);
+        const label = memberName(bot.name, id);
         return <div className="ws-team-edit-member" key={id}>
           <label className="ws-team-toggle">
             <input type="checkbox" aria-label={`加入 ${label}`} checked={!!member} disabled={!member && members.length >= 8}
@@ -97,7 +97,7 @@ export function TeamEditor({ token, page, save, cancel }: {
           </>}
         </div>;
       })}
-      {!bots.length && !loading && <Link to="/bots">添加助手</Link>}
+      {!bots.length && !loading && <Link to="/bots?new=1">新建助手</Link>}
     </fieldset>
     {problem && <ErrorBanner message={problem} />}
     {stale && <p role="status">群设置已更新，重新打开可查看最新成员。</p>}

@@ -1460,7 +1460,22 @@ fn replay_stream(turn: &TurnRow, model: &str, content: &str, reasoning: Option<&
         .into_response()
 }
 
-pub async fn models(State(state): State<AppState>, device: Device) -> Json<Value> {
+#[derive(serde::Deserialize)]
+pub struct ModelQuery {
+    #[serde(default)]
+    refresh: bool,
+}
+
+pub async fn models(
+    State(state): State<AppState>,
+    device: Device,
+    axum::extract::Query(query): axum::extract::Query<ModelQuery>,
+) -> Json<Value> {
+    let force = query.refresh
+        && crate::auth::user_is_admin(&state, &device.user_id)
+            .await
+            .unwrap_or(false);
+    state.runtime.providers.refresh_models(force).await;
     let created = chrono::Utc::now().timestamp();
     let settings = settings::raw_user_settings(&state.db, &device.user_id)
         .await
@@ -1486,12 +1501,37 @@ pub async fn models(State(state): State<AppState>, device: Device) -> Json<Value
             "created": created,
             "owned_by": "wency",
         }));
-        if let Some(model) = state.runtime.providers.default_model(&name) {
+        let catalog = state.runtime.providers.catalog(&name);
+        let fallback = state
+            .runtime
+            .providers
+            .default_model(&name)
+            .filter(|id| !catalog.current && !catalog.models.iter().any(|m| m.id == *id));
+        let entries = catalog
+            .models
+            .iter()
+            .map(|entry| (&entry.id, entry.name.as_deref(), entry.capabilities.clone()))
+            .chain(
+                fallback
+                    .iter()
+                    .map(|id| (id, None, state.runtime.providers.capabilities(&name, id))),
+            );
+        for (model, display_name, caps) in entries {
             data.push(json!({
                 "id": format!("{name}/{model}"),
+                "name": display_name,
                 "object": "model",
                 "created": created,
                 "owned_by": name,
+                "discovered": catalog.current,
+                "context_window":caps.context_window,
+                "max_output_tokens":caps.max_output_tokens,
+                "supports_images":caps.supports_images,
+                "supports_reasoning":caps.supports_reasoning,
+                "supports_reasoning_effort":caps.supports_reasoning_effort,
+                "supports_tools":caps.supports_tools,
+                "efforts": caps.reasoning.levels,
+                "effort": caps.reasoning.default,
             }));
         }
     }
@@ -1628,26 +1668,20 @@ pub async fn chat_completions(
         let mut messages = direct_messages(&state, &body.messages).await?;
         let (provider_name, model) =
             direct_route(&state, &device.user_id, body.model.as_deref()).await?;
-        let profile = model_profiles::get(&state.db, &provider_name, &model).await?;
-        if profile
-            .as_ref()
-            .is_some_and(|profile| !profile.images_enabled())
-        {
+        let profile = model_profiles::resolve(&state.runtime, &provider_name, &model).await?;
+        if profile.supports_images == Some(false) {
             strip_images(&mut messages);
         }
-        let options = RequestOptions {
-            reasoning_effort: profile
-                .as_ref()
-                .and_then(|profile| profile.reasoning_effort.clone()),
-            max_output_tokens: profile
-                .as_ref()
-                .and_then(|profile| profile.max_output_tokens)
-                .and_then(|value| u32::try_from(value).ok()),
-        };
+        if profile.supports_tools == Some(false) && !tools.is_empty() {
+            return Err(OpenAiError::invalid("请选择支持工具调用的模型"));
+        }
+        let provider = state.runtime.providers.get(&provider_name);
+        let options = profile.options();
         let provider = crate::services::model_budget::for_user(
             &state.db,
+            &state.config,
             &device.user_id,
-            state.runtime.providers.get(&provider_name),
+            provider,
         );
         let id = format!("chatcmpl-{}", uuid::Uuid::new_v4().simple());
         let created = chrono::Utc::now().timestamp();

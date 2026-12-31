@@ -12,22 +12,7 @@
     {"src": "/icon-192.png", "type": "image/png", "sizes": "192x192"},
     {"src": "/icon-512.png", "type": "image/png", "sizes": "512x512"}
   ],
-  "share_target": {
-    "action": "/share-target",
-    "method": "POST",
-    "enctype": "multipart/form-data",
-    "params": {
-      "title": "title",
-      "text": "text",
-      "url": "url",
-      "files": [{
-        "name": "files",
-        "accept": ["image/*", "text/*", "audio/*", "video/*", "application/pdf", ".csv", ".md", ".xlsx", ".docx", ".pptx", ".zip"]
-      }]
-    }
-  },
   "shortcuts": [
-    {"name": "接续与分享", "url": "/share"},
     {"name": "新对话", "url": "/"},
     {"name": "待我确认", "url": "/approvals"},
     {"name": "查看任务", "url": "/executions"}

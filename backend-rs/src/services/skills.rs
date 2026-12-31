@@ -1,3 +1,4 @@
+pub mod packages;
 use std::path::{Component, Path, PathBuf};
 
 use chrono::{DateTime, Utc};
@@ -40,12 +41,24 @@ impl SkillStore {
     }
 
     pub fn list(&self) -> Vec<SkillMeta> {
+        let mut skills = self.personal();
+        skills.extend(
+            self.installations()
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|item| self.package_skill(item)),
+        );
+        skills.sort_by(|a, b| a.name.cmp(&b.name));
+        skills
+    }
+
+    pub fn personal(&self) -> Vec<SkillMeta> {
         let Ok(entries) = std::fs::read_dir(&self.root) else {
             return vec![];
         };
         let mut skills: Vec<SkillMeta> = entries
             .flatten()
-            .filter(|entry| entry.path().is_dir())
+            .filter(|entry| entry.path().is_dir() && entry.file_name() != ".installed")
             .filter_map(|entry| read_skill(&entry.path()))
             .collect();
         skills.sort_by(|a, b| a.name.cmp(&b.name));
@@ -56,7 +69,7 @@ impl SkillStore {
         if !valid_name(name) {
             return None;
         }
-        read_skill(&self.root.join(name))
+        read_skill(&self.root.join(name)).or_else(|| self.package_skill(self.installed(name).ok()?))
     }
 
     pub fn upsert(
@@ -66,14 +79,40 @@ impl SkillStore {
         content: &str,
         pinned: Option<bool>,
     ) -> Result<SkillMeta, String> {
+        self.store(name, description, content, pinned, false)
+    }
+
+    pub(crate) fn store(
+        &self,
+        name: &str,
+        description: &str,
+        content: &str,
+        pinned: Option<bool>,
+        create_only: bool,
+    ) -> Result<SkillMeta, String> {
         if !valid_name(name) {
             return Err("name must match [a-z0-9][a-z0-9_-]{0,63}".into());
         }
         if content.chars().count() > 100_000 {
             return Err("skill content is too large (max 100000 chars)".into());
         }
+        let _guard = packages::WRITE.lock().map_err(|e| e.to_string())?;
+        if self.installed_exists(name) {
+            return Err("已安装同名技能，请换个名称或在已安装中管理".into());
+        }
         let directory = self.root.join(name);
-        std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+        if create_only {
+            std::fs::create_dir_all(&self.root).map_err(|error| error.to_string())?;
+            std::fs::create_dir(&directory).map_err(|error| {
+                if error.kind() == std::io::ErrorKind::AlreadyExists {
+                    "已有同名技能，请换个名称或明确更新原技能。".to_string()
+                } else {
+                    error.to_string()
+                }
+            })?;
+        } else {
+            std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+        }
         let description = description.trim().replace('\n', " ");
         let body = content.trim();
         let pinned = pinned.unwrap_or_else(|| self.get(name).is_some_and(|skill| skill.pinned));
@@ -122,7 +161,7 @@ impl SkillStore {
     }
 
     pub fn index_text(&self) -> String {
-        let skills = self.list();
+        let skills = self.personal();
         if skills.is_empty() {
             return String::new();
         }
@@ -144,7 +183,9 @@ impl SkillStore {
         if Path::new(relative).is_absolute() {
             return Err("path must be relative to the skill directory".into());
         }
-        let root = self.root.join(name);
+        let root = self
+            .active_path(name)
+            .unwrap_or_else(|| self.root.join(name));
         if !root.is_dir() {
             return Err("skill not found".into());
         }
@@ -326,6 +367,28 @@ fn split_frontmatter(raw: &str) -> (&str, &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn create_does_not_replace_an_existing_skill() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let store = SkillStore::new(dir.path().to_path_buf());
+        store
+            .store("summary", "first", "original", None, true)
+            .unwrap();
+        assert!(
+            store
+                .store("summary", "second", "changed", Some(true), true)
+                .is_err()
+        );
+        let original = store.get("summary").unwrap();
+        assert_eq!(original.description, "first");
+        assert!(!original.pinned);
+        assert!(
+            std::fs::read_to_string(dir.path().join("summary/SKILL.md"))
+                .unwrap()
+                .contains("original")
+        );
+    }
 
     #[test]
     fn reads_skill_reference_files_without_escaping() {

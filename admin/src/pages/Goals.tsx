@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { HubTabs } from "@/workspace/HubTabs";
+import { HubHeader } from "@/workspace/HubTabs";
 import { Plus, RefreshCw, Target, Trash2 } from "lucide-react";
 import { useAuth } from "@/auth";
 import { api, errorMessage, formatRelative } from "@/api";
@@ -15,7 +15,6 @@ import {
   Field,
   LoadingRows,
   Modal,
-  PageHeader,
   Select,
   Textarea,
   useToast,
@@ -129,19 +128,29 @@ export function GoalsPage() {
 
   return (
     <div className="animate-fade-up">
-      <HubTabs group="automation" />
-      <PageHeader
+      <HubHeader
+        group="automation"
         title="目标"
+        fullWidthActions
         actions={
           <>
+            <div className="mr-auto min-w-0 w-[150px] max-sm:flex-1">
+              <Select aria-label="目标状态" value={status} onChange={(event) => setStatus(event.target.value)}>
+                <option value="">全部状态</option>
+                {STATUSES.map((item) => (
+                  <option key={item} value={item}>
+                    {STATUS_LABEL[item]}
+                  </option>
+                ))}
+              </Select>
+            </div>
             <Button
               variant="utility"
               icon={RefreshCw}
+              aria-label="刷新"
               onClick={goals.reload}
               loading={goals.loading}
-            >
-              刷新
-            </Button>
+            />
             <Button
               variant="primary"
               icon={Plus}
@@ -153,17 +162,6 @@ export function GoalsPage() {
         }
       />
 
-      <div className="mb-3 max-w-[200px]">
-        <Select value={status} onChange={(event) => setStatus(event.target.value)}>
-          <option value="">全部状态</option>
-          {STATUSES.map((item) => (
-            <option key={item} value={item}>
-              {STATUS_LABEL[item]}
-            </option>
-          ))}
-        </Select>
-      </div>
-
       {goals.error ? (
         <ErrorBanner message={goals.error} onRetry={goals.reload} />
       ) : (
@@ -174,11 +172,10 @@ export function GoalsPage() {
             <EmptyState
               icon={Target}
               title="创建第一个目标"
-              description="目标让助手在多轮对话中持续朝一个方向推进，跨轮次保留进度。"
             />
           ) : (
             <div className="overflow-x-auto">
-              <table className="table-shell mobile-cards">
+              <table className="table-shell mobile-cards mobile-summary">
                 <thead>
                   <tr>
                     <th>目标</th>
@@ -193,7 +190,7 @@ export function GoalsPage() {
                     return (
                     <tr key={goal.id}>
                       <td data-label="目标">
-                        <div className="max-w-[420px] truncate font-medium text-ink">
+                        <div className="max-w-[420px] break-words font-medium text-ink">
                           {goal.objective}
                         </div>
                         <Link
@@ -301,9 +298,6 @@ export function GoalsPage() {
               rows={3}
             />
           </Field>
-          <p className="text-[12px] text-ink-faint">
-            目标会随会话一起进入上下文，助手每次回复后更新进度。
-          </p>
         </div>
       </Modal>
 
