@@ -27,12 +27,9 @@ pub struct McpCreate {
     pub auth_type: Option<String>,
     pub oauth_token_url: Option<String>,
     pub oauth_client_id: Option<String>,
-    /// Name of the encrypted secret holding the OAuth client secret.
     pub oauth_client_secret: Option<String>,
-    /// Name of the encrypted secret holding the refresh token.
     pub oauth_refresh_token: Option<String>,
     pub oauth_scope: Option<String>,
-    /// `body` (client_secret_post) or `basic` (client_secret_basic).
     pub oauth_token_auth: Option<String>,
     #[serde(default = "default_true")]
     pub enabled: bool,
@@ -69,20 +66,15 @@ pub struct McpCall {
     pub arguments: Value,
 }
 
-/// MCP 服务器的对外形状。
-///
-/// 注意 `env_keys`：只回环境变量的**键名**，不回值——值在密钥库里加密保存。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct McpServerResponse {
     pub id: String,
     pub user_id: String,
     pub name: String,
-    /// 只可能是 `stdio` 或 `http`（写入时由路由校验），生成到 TS 时保留这个窄类型。
     #[ts(type = "\"stdio\" | \"http\"")]
     pub transport: String,
     pub url: Option<String>,
     pub command: Option<String>,
-    /// 启动参数（stdio 传输用）；写入时就是字符串数组。
     pub args: Vec<String>,
     pub env_keys: Vec<String>,
     pub cwd: Option<String>,
@@ -386,23 +378,17 @@ pub async fn delete(
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
-/// 一个已发现的 MCP 工具。
-///
-/// 外层字段（服务器、暴露名）由本仓库决定；`input_schema` 是外部服务器给的 JSON
-/// Schema，所以标 unknown——**不要把别人的 schema 抄成我们的类型**。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct McpToolView {
     pub server_id: String,
     pub server_name: String,
     pub name: String,
-    /// 注册给模型的完整工具名（`mcp__server__tool` 形式）。
     pub exposed_name: String,
     pub description: String,
     #[ts(type = "unknown")]
     pub input_schema: Value,
 }
 
-/// 工具列表（刷新后与缓存读取共用）。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct McpToolList {
     pub tools: Vec<McpToolView>,
@@ -450,9 +436,6 @@ pub async fn call(
     device: Device,
     Json(body): Json<McpCall>,
 ) -> ApiResult<Json<Value>> {
-    // Direct calls bypass the agent's approval loop. A stdio server executes a
-    // command in the API container, so only an administrator may invoke one
-    // through this shortcut.
     let server_id = state
         .mcp
         .tools(&device.user_id)
@@ -474,9 +457,6 @@ pub async fn call(
         .call(&device.user_id, &body.name, &body.arguments)
         .await
         .map_err(ApiError::BadRequest)?;
-    // **原样透传**：这是外部 MCP 工具自己的响应体，本仓库不解析、不改写。
-    // 包一层 `{result: ...}` 会改变线上契约（集成测试断言的是 `result["content"]`），
-    // 而形状又由对端决定，包了也换不来类型安全。
     Ok(Json(result))
 }
 

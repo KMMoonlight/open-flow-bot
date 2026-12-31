@@ -87,8 +87,6 @@ impl McpHub {
         }
     }
 
-    /// Drop a cached OAuth access token, for example after the server config
-    /// changed or the server rejected the token.
     pub async fn forget_token(&self, server_id: &str) {
         self.tokens.write().await.remove(server_id);
     }
@@ -102,9 +100,6 @@ impl McpHub {
             .unwrap_or_default()
     }
 
-    /// Non-blocking view of the cached tool list, used from synchronous
-    /// schema construction and bridge-call expansion. Returns an empty list
-    /// only while a refresh is holding the write lock.
     pub fn cached_tools(&self, user_id: &str) -> Vec<McpTool> {
         self.cache
             .try_read()
@@ -113,7 +108,6 @@ impl McpHub {
     }
 
     pub fn schemas(&self, user_id: &str) -> Vec<Value> {
-        // Called from sync contexts; use a blocking read only when uncontended.
         self.cached_tools(user_id)
             .into_iter()
             .map(|tool| {
@@ -172,8 +166,6 @@ impl McpHub {
                 if matches!(result, Err(McpRequestError::Unauthorized))
                     && server.auth_type == "oauth"
                 {
-                    // The cached access token was rejected; force a refresh
-                    // and retry once before reporting the server as broken.
                     self.forget_token(&server.id).await;
                     match self.http_auth(&server).await {
                         Ok(fresh) => {
@@ -249,9 +241,6 @@ impl McpHub {
 }
 
 impl McpHub {
-    /// Resolve the HTTP headers for a server. OAuth servers get a cached
-    /// bearer token, refreshed when it is close to expiry. Static-header
-    /// servers keep their existing behavior.
     async fn http_auth(&self, server: &McpServerRow) -> Result<Option<(String, String)>, String> {
         if server.auth_type == "oauth" {
             let token = self.oauth_access_token(server).await?;
@@ -277,8 +266,6 @@ impl McpHub {
                 return Ok(cached.value.clone());
             }
         }
-        // Serialize refreshes: rotating refresh tokens are single-use, so two
-        // concurrent refreshes could race and invalidate each other.
         let _guard = self.token_lock.lock().await;
         if let Some(cached) = self.tokens.read().await.get(&server.id) {
             if cached.expires_at > Instant::now() {

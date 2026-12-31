@@ -1,0 +1,4 @@
+PASS U03: two devices, five-row preview, diff, original file, exact download, human acceptance, preserved chat draft
+PASS F06: B2 scoped cell selection populates editable revision
+PASS U04: execution list, failure over model claim, explicit selection and feedback, two-way links
+PASS U05: live version check, purged snapshot removes preview and disables unsupported actions, flag off restores chat

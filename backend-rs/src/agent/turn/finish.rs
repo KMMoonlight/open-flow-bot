@@ -1,9 +1,3 @@
-//! 无工具调用时的收尾。
-//!
-//! 两条互斥路径：pre-verify 门要求返工（`Continue`，回到循环继续跑）、正常完成
-//! （打 `post_llm_call` 钩子 + 落终态 + 抽记忆）。抽成枚举而不是布尔，是因为
-//! "回到循环"与"结束本轮"是两种控制流，用 `bool` 读不出方向。
-
 use anyhow::Result;
 
 use crate::agent::runtime::{AgentRuntime, turn_scope};
@@ -12,18 +6,11 @@ use crate::services::hooks;
 use crate::services::settings::UserSettings;
 use serde_json::json;
 
-/// 一个 step 的结束方式。
 pub(crate) enum StepEnd {
-    /// 继续下一轮循环（pre-verify 要求返工）。
     Continue,
-    /// 本轮结束。
     Done,
 }
 
-/// 一个 step 的产物 + 需要在收尾时更新的循环状态。
-///
-/// 打成一个结构体而不是摊成 6 个参数：这些值总是一起出现，且 `verify_rounds`
-/// 是可写引用，混在长参数表里很容易传错位置。
 pub(crate) struct StepOutcome<'a> {
     pub text: &'a str,
     pub user_message: &'a str,

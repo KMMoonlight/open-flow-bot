@@ -302,7 +302,6 @@ for line in sys.stdin:
     assert_eq!(result["content"], "stdio:hello:secret-value");
 }
 
-/// 一次授权请求记下来的东西：表单参数 + 可选的 grant 类型。
 type RecordedGrant = (HashMap<String, String>, Option<String>);
 
 #[derive(Clone, Default)]
@@ -568,7 +567,6 @@ async fn deferred_mcp_tools_use_search_describe_and_call_bridge() {
     assert_eq!(server["tool_count"], 1);
     let user_id = server["user_id"].as_str().unwrap();
 
-    // Deferred means the provider sees the bridge, not every MCP schema.
     let schemas = state.runtime.registry.schemas(user_id);
     let names: Vec<&str> = schemas
         .iter()
@@ -645,8 +643,6 @@ async fn deferred_mcp_tools_use_search_describe_and_call_bridge() {
     let called = latest_tool_message(&state, &conversation_id).await;
     assert!(called.contains("mcp-echo:hello"), "{called}");
 
-    // The bridge may only name cached MCP tools. It must not become a way to
-    // invoke a core tool (or an unknown tool) without normal policy checks.
     let (status, turn) = call(
         &state,
         &token,
@@ -698,7 +694,6 @@ async fn deferred_mcp_bridge_calls_still_require_approval() {
     assert_eq!(status, StatusCode::ACCEPTED, "{turn}");
     assert_eq!(turn["status"], "waiting_approval", "{turn}");
 
-    // The approval names the concrete MCP tool, not the tool_call wrapper.
     let (status, approvals) =
         call(&state, &token, "GET", "/v1/approvals?status=pending", None).await;
     assert_eq!(status, StatusCode::OK);

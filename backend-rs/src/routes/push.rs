@@ -14,7 +14,6 @@ pub struct PushRegistration {
     pub provider: String,
 }
 
-/// 推送令牌注册结果。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct PushRegistered {
     pub device_id: String,

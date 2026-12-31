@@ -159,8 +159,6 @@ async fn curator_reports_and_archives_only_unused_skills() {
     .await;
     assert_eq!(status, StatusCode::CREATED);
 
-    // A job run records real skill usage. Deleting the job afterwards keeps
-    // the "referenced_by_jobs" protection out of the curator decision.
     let (status, _) = call(
         &state,
         &token,

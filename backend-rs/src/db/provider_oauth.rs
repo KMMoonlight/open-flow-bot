@@ -1,8 +1,3 @@
-//! `provider_oauth` 表的读路径与删除。
-//!
-//! **不包含 `upsert_profile`**：它有 17 个字段，只被一处调用；为它造一个 17 字段的结构体
-//! 是形式主义，收益小于维护成本。那条语句留在 `services::provider_oauth`，并在那里注明。
-
 use sqlx::SqlitePool;
 
 use crate::services::provider_oauth::OAuthProfile;
@@ -34,7 +29,6 @@ pub async fn delete(pool: &SqlitePool, provider: &str) -> Result<u64, sqlx::Erro
     Ok(result.rows_affected())
 }
 
-/// 刷新后写回新的 refresh token 与过期时间。
 pub async fn set_refresh_state(
     pool: &SqlitePool,
     provider: &str,

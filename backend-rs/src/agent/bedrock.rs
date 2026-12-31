@@ -8,12 +8,6 @@ use super::types::{Message, ProviderEvent, ToolCall};
 
 type HmacSha256 = Hmac<Sha256>;
 
-/// AWS Bedrock Converse provider with SigV4 request signing.
-///
-/// Bedrock's streaming event protocol is binary, so this provider uses the
-/// non-streaming `converse` action and emits the complete answer as one text
-/// chunk. Tool calls, images, system prompts and usage accounting behave the
-/// same as with the other providers.
 pub struct BedrockProvider {
     access_key: String,
     secret_key: String,
@@ -42,7 +36,6 @@ impl BedrockProvider {
         }
     }
 
-    /// Override the endpoint, used by tests and by private Bedrock endpoints.
     pub fn with_base_url(mut self, base_url: String) -> Self {
         self.base_url = base_url.trim_end_matches('/').to_string();
         self
@@ -115,9 +108,6 @@ impl BedrockProvider {
                 let content = serde_json::from_str::<Value>(&message.content)
                     .unwrap_or_else(|_| json!({"result": message.content}));
                 let mut blocks = vec![json!({"json": content})];
-                // Tool results can carry screenshots or rendered images; keep
-                // them attached to the toolResult block so the model sees them
-                // in the same turn as the result.
                 for image in &message.images {
                     blocks.push(json!({
                         "image": {
@@ -153,8 +143,6 @@ impl BedrockProvider {
             if parts.is_empty() {
                 continue;
             }
-            // Converse rejects consecutive messages with the same role, so
-            // merge them while keeping content order.
             if let Some(last) = converted.last_mut() {
                 if last.get("role").and_then(Value::as_str) == Some(role) {
                     if let Some(existing) = last.get_mut("content").and_then(Value::as_array_mut) {
@@ -191,7 +179,6 @@ impl BedrockProvider {
         if !tools.is_empty() {
             body["toolConfig"] = json!({"tools": tools});
         }
-        // `modelId` is part of the URL for Converse, not the body.
         let _ = model;
         body
     }

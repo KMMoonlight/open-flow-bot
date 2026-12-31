@@ -53,8 +53,6 @@ fn walk_dir(
             Ok(file_type) => file_type,
             Err(_) => continue,
         };
-        // Never follow symlinks: they could point outside the workspace even
-        // though the requested root itself was canonicalized.
         if file_type.is_symlink() {
             continue;
         }
@@ -129,8 +127,6 @@ fn compile_glob(pattern: &str) -> Result<Regex, String> {
     Regex::new(&out).map_err(|error| error.to_string())
 }
 
-/// Recursive literal or regex search under `root`. Returns paths relative to
-/// the search root so results stay meaningful inside the user's workspace.
 pub fn search(
     root: PathBuf,
     pattern: String,
@@ -207,7 +203,6 @@ pub fn search(
     }))
 }
 
-/// Glob paths under `root`, matching against the path relative to the root.
 pub fn glob(root: PathBuf, pattern: String, max_results: usize) -> Result<Value, String> {
     let matcher = compile_glob(&pattern)?;
     let max_results = max_results.clamp(1, 1_000);

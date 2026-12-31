@@ -8,21 +8,12 @@ use tokio::time::{Duration, sleep};
 
 use super::types::{Message, ProviderEvent, ToolCall};
 
-/// Per-request model settings. Providers that do not support an option simply
-/// ignore it, so the same profile can be shared across protocols.
 #[derive(Clone, Debug, Default)]
 pub struct RequestOptions {
-    /// `low`, `medium` or `high`.
     pub reasoning_effort: Option<String>,
-    /// Per-model output cap in tokens.
     pub max_output_tokens: Option<u32>,
 }
 
-/// HTTP client for streamed provider responses.
-///
-/// A whole-request timeout would abort a long answer while its body is still
-/// arriving. Bound connection setup separately and use the same duration as an
-/// idle read timeout, so slow but progressing streams can finish.
 pub(crate) fn streaming_client(timeout: Duration) -> Result<reqwest::Client, reqwest::Error> {
     reqwest::Client::builder()
         .connect_timeout(timeout.min(Duration::from_secs(30)))
@@ -40,8 +31,6 @@ pub trait Provider: Send + Sync {
         tx: mpsc::Sender<ProviderEvent>,
     ) -> anyhow::Result<()>;
 
-    /// Apply per-model request options. The default keeps the provider's
-    /// configured behaviour for adapters without model-level knobs.
     async fn stream_with_options(
         &self,
         messages: Vec<Message>,
@@ -346,8 +335,6 @@ pub struct ProviderRouter {
     fallbacks: std::sync::RwLock<Vec<String>>,
 }
 
-/// Providers built from the base config. OAuth profiles and console-added
-/// provider connections use other names and survive a reload.
 pub(crate) const STATIC_PROVIDERS: &[&str] = &[
     "mock",
     "openai",
@@ -369,8 +356,6 @@ impl ProviderRouter {
         Arc::new(router)
     }
 
-    /// Rebuild the environment-configured providers after a console change.
-    /// OAuth subscription providers registered separately are left untouched.
     pub fn reload_static(&self, config: &crate::config::Config) {
         {
             let mut providers = self
@@ -490,8 +475,6 @@ impl ProviderRouter {
         }
     }
 
-    /// Add or replace a provider at runtime. OAuth subscription profiles use
-    /// this to register themselves after the static environment providers.
     pub fn register(&self, name: &str, provider: Arc<dyn Provider>, default_model: Option<String>) {
         self.providers
             .write()
@@ -511,8 +494,6 @@ impl ProviderRouter {
         }
     }
 
-    /// Remove a runtime provider, used when a console-managed connection is
-    /// deleted or disabled.
     pub fn unregister(&self, name: &str) {
         self.providers
             .write()
@@ -524,9 +505,6 @@ impl ProviderRouter {
             .remove(name);
     }
 
-    /// Whether this provider has the credentials/configuration it needs.
-    /// `get` still falls back to mock for compatibility, but the runtime must
-    /// not silently answer with mock text when a real provider was requested.
     pub fn is_available(&self, name: &str) -> bool {
         self.providers
             .read()
@@ -546,7 +524,6 @@ impl ProviderRouter {
             .expect("mock provider is always registered")
     }
 
-    /// Registered provider names, sorted for stable API error messages.
     pub fn names(&self) -> Vec<String> {
         let mut names: Vec<String> = self
             .providers
@@ -559,7 +536,6 @@ impl ProviderRouter {
         names
     }
 
-    /// Model used when the user did not choose one for this provider.
     pub fn default_model(&self, name: &str) -> Option<String> {
         self.models
             .read()

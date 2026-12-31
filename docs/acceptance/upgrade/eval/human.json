@@ -1,0 +1,26 @@
+{
+  "mode": "human-review",
+  "status": "未测",
+  "reviews": [],
+  "live_model": {
+    "status": "未测",
+    "provider": null,
+    "model": null,
+    "cost_usd": null
+  },
+  "fields_for_review": [
+    "scenario_id",
+    "round",
+    "artifact_version",
+    "evidence",
+    "correctness",
+    "completeness",
+    "usability",
+    "corrections",
+    "recoveries",
+    "approvals_given",
+    "human_wait_ms",
+    "reviewer",
+    "notes"
+  ]
+}

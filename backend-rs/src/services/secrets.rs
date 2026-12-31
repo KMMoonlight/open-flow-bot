@@ -29,7 +29,6 @@ pub struct SecretRow {
     pub updated_at: String,
 }
 
-/// 写入密钥后的回执（不回明文）。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct SecretWritten {
     pub name: String,
@@ -37,11 +36,9 @@ pub struct SecretWritten {
     pub updated_at: String,
 }
 
-/// 密钥条目的对外形状：只有元数据，明文从不返回。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct SecretResponse {
     pub name: String,
-    /// 当前加密所用密钥的标识（轮换后变化）。
     pub key_id: String,
     pub created_at: String,
     pub updated_at: String,
@@ -93,6 +90,15 @@ impl SecretStore {
         name: &str,
         value: &str,
     ) -> Result<SecretWritten, String> {
+        self.put_in(&self.db, user_id, name, value).await
+    }
+    pub(crate) async fn put_in<'e>(
+        &self,
+        db: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+        user_id: &str,
+        name: &str,
+        value: &str,
+    ) -> Result<SecretWritten, String> {
         let current_id = self
             .current_id
             .as_deref()
@@ -113,7 +119,7 @@ impl SecretStore {
         let now = now_iso();
         let id = uuid::Uuid::new_v4().simple().to_string();
         crate::db::secrets::upsert(
-            &self.db,
+            db,
             crate::db::secrets::SecretWrite {
                 id: &id,
                 user_id,
@@ -146,7 +152,6 @@ impl SecretStore {
             .map_err(|_| "secret is not UTF-8".to_string())
     }
 
-    /// 列出条目（只回元数据，**不回明文**）。
     pub async fn list(&self, user_id: &str) -> Result<Vec<SecretResponse>, String> {
         let rows = crate::db::secrets::list(&self.db, user_id)
             .await
@@ -163,7 +168,6 @@ impl SecretStore {
             .ciphers
             .get(current_id)
             .ok_or("secret vault is not initialized")?;
-        // 与 `list` 是同一条查询（只差 ORDER BY，轮换不需要顺序）。
         let rows = crate::db::secrets::list(&self.db, user_id)
             .await
             .map_err(|error| error.to_string())?;

@@ -13,11 +13,6 @@ use crate::services::skills::SkillStore;
 use crate::agent::executor_client::ExecutorClient;
 use crate::agent::providers::ProviderRouter;
 
-// 工具实现按领域拆在下面的子模块里，每个子模块都能用一个 `impl ToolRegistry`
-// 块继续加方法。子模块里的 `use super::*;` 是为了拿本模块的私有常量
-// （`MAX_*`、`IMAGE_MIMES`、`BROWSER_CDP_METHODS`）、`ExecuteCodeBridge` 与
-// `ensure_public_url`——机械拆分阶段的权宜。**在本模块新增顶层项时注意**：
-// glob 会让子模块静默改指同名项，新增前先 grep 一下有没有同名。
 mod agent;
 mod browser;
 mod fs;
@@ -41,6 +36,13 @@ mod web;
 use tokio::sync::OnceCell;
 use tokio::sync::mpsc;
 
+pub(crate) fn builtin_name(value: &str) -> Option<&'static str> {
+    spec::TOOL_SPECS
+        .iter()
+        .find(|tool| tool.name == value)
+        .map(|tool| tool.name)
+}
+
 const IMAGE_MIMES: [&str; 4] = ["image/png", "image/jpeg", "image/webp", "image/gif"];
 const MAX_VIEW_IMAGE_BYTES: usize = 5 * 1024 * 1024;
 const MAX_EXEC_CODE_CHARS: usize = 50_000;
@@ -51,9 +53,6 @@ const MAX_EXECUTE_CODE_TOOL_ARGS_CHARS: usize = 200_000;
 const MAX_EXECUTE_CODE_STDOUT_CHARS: usize = 50_000;
 const MAX_EXECUTE_CODE_STDERR_CHARS: usize = 10_000;
 
-/// Raw CDP methods exposed by the browser tool. Fetch/network interception,
-/// cookie/storage access, navigation and target management are deliberately
-/// absent: they would bypass the SSRF guard or expose credentials.
 const BROWSER_CDP_METHODS: &[&str] = &[
     "Runtime.evaluate",
     "Runtime.getProperties",
@@ -98,9 +97,6 @@ pub struct ToolCallContext {
     pub turn_id: String,
     pub user_id: String,
     pub bot_id: String,
-    /// Workspace-relative directory for this turn. Subagents running in an
-    /// isolated git worktree set this to `.worktrees/<name>` so every
-    /// executor path resolves there instead of the shared workspace root.
     pub workspace_subdir: Option<String>,
 }
 
@@ -122,9 +118,7 @@ impl ToolCallContext {
 #[derive(Clone)]
 pub struct ToolRegistry {
     context: ToolContext,
-    /// 宿主能力（provider 路由 + 子代理）。晚绑定：registry 先建、runtime 后建。
     host: Arc<OnceCell<Arc<dyn ToolHost>>>,
-    /// 调度器能力。部分部署可能永远不 attach，所以是 `Option` 语义。
     scheduler: Arc<OnceCell<Arc<dyn SchedulerHandle>>>,
 }
 
@@ -137,21 +131,12 @@ impl ToolRegistry {
         }
     }
 
-    /// 绑定宿主能力。
-    ///
-    /// 返回 `Err` 而不是静默覆盖：重复 attach 说明启动流程被改坏了（曾经是
-    /// `let _ = self.runtime.set(..)`，绑不上时工具只会在被调用时回一句
-    /// "runtime is not ready"，没有任何启动期提示）。
     pub fn attach_host(&self, host: Arc<dyn ToolHost>) -> anyhow::Result<()> {
         self.host
             .set(host)
             .map_err(|_| anyhow::anyhow!("tool host already attached"))
     }
 
-    /// 当前绑定的宿主，未绑定时返回 `None`（只有单测与构造期会走到）。
-    ///
-    /// 读取刻意只对本 crate 开放：`attach_host` 是 `pub` 供 `state.rs` 注入，
-    /// 但外部不该拿到宿主引用自己调用子代理——那会绕过 turn 的生命周期管理。
     pub(crate) fn host(&self) -> Option<Arc<dyn ToolHost>> {
         self.host.get().cloned()
     }
@@ -238,15 +223,7 @@ impl ToolRegistry {
             "goal" => self.goal(arguments, context).await,
             "tool_search" => self.tool_search(arguments, context).await,
             "tool_describe" => self.tool_describe(arguments, context).await,
-            // Valid bridge calls are expanded into their concrete tool calls
-            // by the runtime before this point. Reaching here means the
-            // wrapper was malformed or used outside a turn, so refuse instead
-            // of executing nested calls without approval.
             "tool_call" => Err("tool_call must contain a valid calls list of MCP tools".into()),
-            // ask_user is resolved by the runtime when the answer arrives; it
-            // must never fall through to direct execution. Malformed calls
-            // reach this arm and get a useful validation error instead of an
-            // unanswerable approval request.
             "ask_user" => Err(match super::clarification::normalize(arguments) {
                 Err(error) => format!("invalid ask_user call: {error}"),
                 Ok(_) => "ask_user must be resolved through the approval flow".into(),
@@ -263,19 +240,6 @@ impl ToolRegistry {
     fn shell_quote(value: &str) -> String {
         format!("'{}'", value.replace('\'', "'\\''"))
     }
-    /// 辅助多模态调用（vision）该用的 provider/model。
-    ///
-    /// 在 [`Self::base_tool_model`] 之上叠一层**环境级** vision 配置，优先级最高：
-    ///
-    /// | 配置 | 效果 |
-    /// | --- | --- |
-    /// | `VISION_PROVIDER` | 连 provider 一起换，model 用 `VISION_MODEL` 或该 provider 的默认 |
-    /// | 只设 `VISION_MODEL` | 只换 model，provider 沿用基础解析结果 |
-    /// | 都没设 | 完全用基础解析（bot → 用户 → 环境） |
-    ///
-    /// 这不是"第三套解析路径"：分层解析只在 `model_route::resolve_aux_model` 里发生一次，
-    /// 这里只是**允许部署方用一个环境变量把 vision 整体指到别的端点**——比如主模型不支持
-    /// 图像时把它指到能看图的服务。这条优先于 bot/用户设置是刻意的。
     async fn tool_model(&self, context: &ToolCallContext) -> (String, String) {
         let (mut provider, mut model) = self.base_tool_model(context).await;
         if let Some(vision_provider) = self.context.config.vision_provider.as_deref() {
@@ -294,10 +258,6 @@ impl ToolRegistry {
         (provider, model)
     }
 
-    /// 辅助调用（vision / 记忆 / 审批）该用的 provider 与 model。
-    ///
-    /// 解析逻辑统一在 `agent::model_route::resolve_aux_model`（bot → 用户 → 环境配置），
-    /// 这里只补 provider 的默认模型兜底。
     async fn base_tool_model(&self, context: &ToolCallContext) -> (String, String) {
         let resolved = crate::agent::model_route::resolve_aux_model(
             &self.context.db,
@@ -316,9 +276,6 @@ impl ToolRegistry {
         (resolved.provider, model)
     }
 
-    /// Prefer the process-wide router so OAuth-registered providers are
-    /// visible to auxiliary calls; fall back to a config-only router in unit
-    /// tests and before the runtime is attached.
     fn provider_router(&self) -> Arc<ProviderRouter> {
         self.host()
             .map(|host| host.providers())
@@ -347,7 +304,6 @@ pub(crate) async fn resolve_public_addrs(
         return Err("url must be http(s)".into());
     }
     let host = url.host_str().ok_or("url has no host")?;
-    // `host_str` keeps the brackets around IPv6 literals.
     let host = host
         .strip_prefix('[')
         .and_then(|value| value.strip_suffix(']'))
@@ -386,11 +342,6 @@ pub(crate) async fn resolve_public_addrs(
     Ok(addrs)
 }
 
-/// Build a client pinned to the addresses that were just validated.
-///
-/// Validating a hostname and then letting it resolve again leaves a DNS
-/// rebinding window between the check and the connection. `resolve_to_addrs`
-/// makes the HTTP client use the checked addresses for this request.
 pub(crate) async fn public_client(
     url: &reqwest::Url,
     allow_private: bool,
@@ -432,7 +383,6 @@ pub(crate) fn is_private_ip(ip: std::net::IpAddr) -> bool {
                 || v4.is_link_local()
                 || v4.is_unspecified()
                 || v4.is_broadcast()
-                // Carrier-grade NAT, including some cloud metadata services.
                 || (octets[0] == 100 && (64..=127).contains(&octets[1]))
         }
         std::net::IpAddr::V6(v6) => {
@@ -453,8 +403,5 @@ struct ExecuteCodeBridge {
     context: ToolCallContext,
     token: String,
     calls: Arc<std::sync::atomic::AtomicUsize>,
-    /// Paths successfully written by nested `write_file` / `patch` calls.
-    /// Returned with the execute_code result so the runtime can trigger the
-    /// `pre_verify` gate just as it does for direct edits.
     edited: Arc<std::sync::Mutex<Vec<String>>>,
 }

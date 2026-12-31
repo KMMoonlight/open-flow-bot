@@ -9,7 +9,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund
 
-COPY server.js ./
+COPY server.js handoff.js ./
 
 ENV NODE_ENV=production \
     PORT=8091 \

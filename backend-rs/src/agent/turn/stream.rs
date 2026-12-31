@@ -1,14 +1,3 @@
-//! 一次 provider 调用的流式采集。
-//!
-//! 这段是 turn 里唯一"边收边发"的地方，动了会直接影响断线重连与前端渲染，因此
-//! 独立成一个函数并保留原有顺序：先建草稿（`begin_assistant_draft`），每收到一段
-//! 文本就 `update_draft` 并发 `Delta`，最后由 B6 段落库。**草稿与落库必须成对**，
-//! 所以这里只负责"建 + 更新"，收尾仍由调用方在工具决议之后做。
-//!
-//! provider 回退（`provider_names`）与单 provider 内的重试是两层循环：外层的
-//! `break 'providers` 依赖"已经推给客户端的 delta 不能重放"，所以一旦有内容就
-//! 不再换 provider。
-
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -24,32 +13,27 @@ use crate::agent::types::ProviderEvent;
 use crate::agent::types::{Message, ToolCall};
 use crate::db::models::TurnRow;
 use crate::events::WsFrame;
+use crate::services::instructions::Delivery;
 use crate::services::model_profiles;
 use crate::services::{hooks, tokens};
 use tokio::sync::mpsc;
 
-/// 调用一次 provider 需要的外部输入。
 pub(crate) struct StreamInputs<'a> {
+    pub delivery: Option<&'a Delivery>,
+    pub used_memories: &'a [(String, i64)],
     pub model: &'a str,
     pub primary_provider: &'a str,
     pub allowed_tools: &'a [String],
     pub disabled_tools: &'a [String],
     pub supports_images: bool,
-    /// 配了 `transform_llm_output` 钩子时不能边收边发：钩子要看完整个回答才能改写。
     pub transform_hooks: bool,
     pub estimated_input_tokens: i64,
     pub input_price: f64,
     pub output_price: f64,
-    /// 主模型画像：provider 回退时要判断"换 provider 后是否仍需收紧上下文"。
     pub model_profile: Option<model_profiles::Profile>,
-    /// bot 级上下文上限，回退时重新计算裁剪预算。
     pub bot_context_tokens: Option<i64>,
 }
 
-/// 一次 provider 调用的产物。
-///
-/// `provider_error` 非空表示所有 provider 都失败了——此时调用方应当落用量、写失败
-/// 终态并结束本轮（函数内部已经 `return Ok(None)`，不会走到这里）。
 pub(crate) struct ProviderCall {
     pub message_id: String,
     pub message_seq: i64,
@@ -58,8 +42,6 @@ pub(crate) struct ProviderCall {
     pub reasoning: Vec<Value>,
 }
 
-/// `Ok(None)` 表示 provider 全部失败、失败已经落库，调用方直接结束本轮。
-/// 一次回退候选要用的全部参数：provider、模型、请求选项、裁剪后的消息。
 struct AttemptPlan {
     name: String,
     provider: Arc<dyn Provider>,
@@ -68,7 +50,6 @@ struct AttemptPlan {
     messages: Vec<Message>,
 }
 
-/// 一次 provider 调用的产出。成功与失败都带回来，由调用方决定重试还是回退。
 struct AttemptRun {
     text: String,
     calls: Vec<ToolCall>,
@@ -78,11 +59,38 @@ struct AttemptRun {
     cancelled: bool,
 }
 
+struct StepDraft<'a> {
+    id: String,
+    seq: Option<i64>,
+    delivery: Option<&'a Delivery>,
+    only_context_rejections: bool,
+}
+
+impl StepDraft<'_> {
+    async fn ensure(&mut self, runtime: &AgentRuntime, turn: &TurnRow) -> Result<bool> {
+        if self.seq.is_none() {
+            if runtime.cancel_if_requested(turn).await? {
+                return Ok(false);
+            }
+            if let Some(batch) = self.delivery {
+                if !batch.acknowledge(runtime, turn).await? {
+                    return Ok(false);
+                }
+            }
+            self.seq = Some(runtime.begin_assistant_draft(turn, &self.id).await?);
+        }
+        Ok(true)
+    }
+
+    async fn persist(&self, runtime: &AgentRuntime, text: &str) -> Result<()> {
+        if let Some(seq) = self.seq {
+            runtime.update_draft(seq, text).await?;
+        }
+        Ok(())
+    }
+}
+
 impl AgentRuntime {
-    /// 为某个候选 provider 准备一次调用：模型、profile、选项、消息裁剪。
-    ///
-    /// 回退链上每个 provider 的模型与 profile 都不一样（主 provider 用本轮选择的
-    /// 模型，回退用各自的默认模型），所以这段每个候选都要重算一次。
     async fn plan_attempt(
         &self,
         inputs: &StreamInputs<'_>,
@@ -143,17 +151,11 @@ impl AgentRuntime {
         })
     }
 
-    /// 跑**一次** provider 流式调用：发钩子、按 delta 推送、定期落草稿、可被取消。
-    ///
-    /// 从 `stream_provider_call` 里搬出来的：原来重试、回退、流式循环、产物处理全在
-    /// 一个 349 行的函数里，想看清"重试是怎么决定的"要跳过近 200 行流式细节。现在
-    /// 这里只负责一次调用，重试与回退留在调用方。
     #[allow(clippy::too_many_arguments)]
     async fn run_attempt(
         &self,
         turn: &TurnRow,
-        message_id: &str,
-        message_seq: i64,
+        draft: &mut StepDraft<'_>,
         plan: &AttemptPlan,
         attempt: usize,
         message_count: usize,
@@ -167,7 +169,8 @@ impl AgentRuntime {
         let mut provider_usage: Option<(i64, i64)> = None;
         let provider_error: Option<String>;
         let (tx, mut rx) = mpsc::channel::<ProviderEvent>(64);
-        let provider_task = plan.provider.clone();
+        let provider_task =
+            crate::services::model_budget::for_user(&self.db, &turn.user_id, plan.provider.clone());
         let messages_task = plan.messages.clone();
         let tools_task = tools.to_vec();
         let model_task = plan.model.clone();
@@ -208,23 +211,27 @@ impl AgentRuntime {
         loop {
             tokio::select! {
                 event = rx.recv() => {
+                    if event.is_some() && !matches!(event,Some(ProviderEvent::Done))
+                        && !draft.ensure(self,turn).await? {
+                        handle.abort();
+                        return Ok(AttemptRun {text,calls,reasoning,usage:provider_usage,error:None,cancelled:true});
+                    }
                     match event {
                         Some(ProviderEvent::Text(delta)) => {
+                            let first = text.is_empty() && !delta.is_empty();
                             text.push_str(&delta);
                             if publish_deltas {
+                                if first || last_persist.elapsed() >= std::time::Duration::from_secs(1) {
+                                    draft.persist(self,&text).await?;
+                                    last_persist = Instant::now();
+                                }
                                 self.bus.publish(WsFrame::Delta {
                                     user_id: turn.user_id.clone(),
                                     bot_id: turn.bot_id.clone(),
                                     turn_id: turn.id.clone(),
-                                    message_id: message_id.to_string(),
+                                    message_id: draft.id.clone(),
                                     delta,
                                 });
-                                if last_persist.elapsed()
-                                    >= std::time::Duration::from_secs(1)
-                                {
-                                    self.update_draft(message_seq, &text).await?;
-                                    last_persist = Instant::now();
-                                }
                             }
                         }
                         Some(ProviderEvent::ToolCalls(value)) => calls = value,
@@ -240,7 +247,7 @@ impl AgentRuntime {
                 _ = ticker.tick() => {
                     if self.cancel_if_requested(turn).await? {
                         handle.abort();
-                        self.update_draft(message_seq, &text).await?;
+                        draft.persist(self,&text).await?;
                         return Ok(AttemptRun {
                             text,
                             calls,
@@ -253,12 +260,30 @@ impl AgentRuntime {
                 }
             }
         }
-        self.update_draft(message_seq, &text).await?;
         let outcome = match handle.await {
             Ok(Ok(())) => Ok(()),
-            Ok(Err(error)) => Err(format!("provider error: {error}")),
-            Err(error) => Err(format!("provider task failed: {error}")),
+            Ok(Err(error)) => {
+                draft.only_context_rejections &= error.is::<crate::agent::keys::ContextRejected>();
+                Err(format!("provider error: {error}"))
+            }
+            Err(error) => {
+                draft.only_context_rejections = false;
+                Err(format!("provider task failed: {error}"))
+            }
         };
+        if self.cancel_if_requested(turn).await?
+            || outcome.is_ok() && !draft.ensure(self, turn).await?
+        {
+            return Ok(AttemptRun {
+                text,
+                calls,
+                reasoning,
+                usage: provider_usage,
+                error: None,
+                cancelled: true,
+            });
+        }
+        draft.persist(self, &text).await?;
         let attempt_duration = attempt_started.elapsed().as_millis() as i64;
         match outcome {
             Ok(()) => {
@@ -366,8 +391,13 @@ impl AgentRuntime {
         input_tokens_total: &mut i64,
         output_tokens_total: &mut i64,
     ) -> Result<Option<ProviderCall>> {
+        let claim = crate::db::model_choices::claimed(&self.db, &turn.id).await?;
+        let pinned = claim.as_ref().filter(|(_, p)| *p);
         let mut provider_names = vec![inputs.primary_provider.to_string()];
         for fallback in self.providers.fallback_names() {
+            if pinned.is_some() {
+                break;
+            }
             if !self.providers.is_available(&fallback) {
                 tracing::warn!(provider = %fallback, "skipping unconfigured fallback provider");
                 continue;
@@ -386,22 +416,58 @@ impl AgentRuntime {
                         && (inputs.supports_images || name != "view_image")
                 })
         });
-        let message_id = Uuid::new_v4().simple().to_string();
-        let message_seq = self.begin_assistant_draft(turn, &message_id).await?;
+        let mut draft = StepDraft {
+            id: Uuid::new_v4().simple().to_string(),
+            seq: None,
+            delivery: inputs.delivery,
+            only_context_rejections: true,
+        };
+        if inputs.delivery.is_none() && !draft.ensure(self, turn).await? {
+            return Ok(None);
+        }
         let mut text = String::new();
         let mut calls: Vec<ToolCall> = vec![];
         let mut reasoning: Vec<Value> = vec![];
         let mut provider_error: Option<String> = None;
         'providers: for (provider_index, provider_name) in provider_names.iter().enumerate() {
-            let plan = self.plan_attempt(&inputs, provider_name, messages).await?;
+            let mut plan = self.plan_attempt(&inputs, provider_name, messages).await?;
+            if let Some((choice, _)) = pinned {
+                plan.options.reasoning_effort = choice.effort.clone();
+            }
+            if inputs.delivery.is_some() && plan.messages.len() != messages.len() {
+                provider_error = Some("context window too small for turn instructions".into());
+                continue;
+            }
             let message_count = messages.len();
             let tool_count = tools.len();
             for attempt in 1..=self.config.provider_retries.max(1) {
+                if !inputs.used_memories.is_empty() {
+                    if let Err(e) = crate::db::memory_control::record(
+                        &self.db,
+                        &turn.user_id,
+                        &turn.bot_id,
+                        "",
+                        &turn.id,
+                        inputs.used_memories,
+                    )
+                    .await
+                    {
+                        provider_error = Some(e.to_string());
+                        break 'providers;
+                    }
+                }
+                let record = crate::db::model_choices::start_attempt(
+                    &self.db,
+                    &turn.id,
+                    &plan.name,
+                    &plan.model,
+                    attempt > 1 || provider_index > 0,
+                )
+                .await?;
                 let run = self
                     .run_attempt(
                         turn,
-                        &message_id,
-                        message_seq,
+                        &mut draft,
                         &plan,
                         attempt,
                         message_count,
@@ -410,6 +476,13 @@ impl AgentRuntime {
                         !inputs.transform_hooks,
                     )
                     .await?;
+                crate::db::model_choices::finish_attempt(
+                    &self.db,
+                    record,
+                    run.usage,
+                    run.error.is_none() && !run.cancelled,
+                )
+                .await?;
                 if run.cancelled {
                     return Ok(None);
                 }
@@ -443,6 +516,12 @@ impl AgentRuntime {
             }
         }
         if let Some(error) = provider_error {
+            if let Some(batch) = draft
+                .delivery
+                .filter(|_| draft.seq.is_none() && draft.only_context_rejections)
+            {
+                batch.reject_context(self, turn).await?;
+            }
             self.update_usage(
                 turn,
                 *input_tokens_total,
@@ -454,6 +533,10 @@ impl AgentRuntime {
             self.fail(turn, &error).await?;
             return Ok(None);
         }
+        let message_id = draft.id;
+        let message_seq = draft
+            .seq
+            .ok_or_else(|| anyhow::anyhow!("missing provider response"))?;
         if inputs.transform_hooks && (!text.is_empty() || !calls.is_empty()) {
             let data = json!({
                 "response": text,
@@ -479,8 +562,6 @@ impl AgentRuntime {
             {
                 text = apply_text_transform(&text, &replacement);
             }
-            // The stream was buffered while this hook was active, so send
-            // the final (possibly transformed) text as one delta.
             if !text.is_empty() {
                 self.bus.publish(WsFrame::Delta {
                     user_id: turn.user_id.clone(),

@@ -1,11 +1,3 @@
-//! Browser login credentials stored in the encrypted secret vault.
-//!
-//! Credentials never enter the model conversation: users save them through
-//! `PUT /v1/browser/credentials`, the `browser` tool can only list site
-//! metadata, fill a form, or delete an entry. The password is decrypted inside
-//! the backend and passed to the browser sidecar only for the duration of one
-//! fill action.
-
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -22,9 +14,6 @@ pub struct BrowserCredential {
     pub site: String,
     pub username: String,
     pub password: String,
-    /// Origin components remembered at save time. Older entries omit them and
-    /// are still accepted, but new fills are restricted to the same scheme and
-    /// port as the URL the user saved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scheme: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -35,8 +24,6 @@ pub struct BrowserCredential {
     pub password_selector: Option<String>,
 }
 
-/// Normalize a URL or bare host into the vault key. Ports and paths are
-/// ignored so the same login works on every page of a site.
 pub fn normalize_site(raw: &str) -> Result<String, String> {
     let raw = raw.trim();
     if raw.is_empty() {
@@ -52,7 +39,7 @@ pub fn normalize_site(raw: &str) -> Result<String, String> {
         return Err("site must use http or https".into());
     }
     if !parsed.username().is_empty() || parsed.password().is_some() {
-        return Err("site must not contain credentials".into());
+        return Err("请填写站点地址，账号与密码填入对应字段".into());
     }
     let host = parsed
         .host_str()
@@ -63,7 +50,7 @@ pub fn normalize_site(raw: &str) -> Result<String, String> {
         return Err("invalid site hostname".into());
     }
     if host.starts_with('[') || host.contains(':') {
-        return Err("IPv6 sites are not supported for browser credentials".into());
+        return Err("请用站点域名或 IPv4 地址保存登录凭据".into());
     }
     Ok(host)
 }
@@ -89,8 +76,6 @@ fn validate_selector(value: Option<&str>) -> Result<Option<String>, String> {
 
 fn validate(credential: &BrowserCredential) -> Result<BrowserCredential, String> {
     let site = normalize_site(&credential.site)?;
-    // Keep the exact scheme and port from the saved URL so a later fill can
-    // reject a downgrade to http or a different application on the same host.
     let raw_site = credential.site.trim();
     let origin = if raw_site.contains("://") {
         reqwest::Url::parse(raw_site)
@@ -110,7 +95,7 @@ fn validate(credential: &BrowserCredential) -> Result<BrowserCredential, String>
         ));
     }
     if credential.password.contains(['\n', '\r']) {
-        return Err("password must not contain newlines".into());
+        return Err("请填写单行密码".into());
     }
     Ok(BrowserCredential {
         site,
@@ -123,19 +108,14 @@ fn validate(credential: &BrowserCredential) -> Result<BrowserCredential, String>
     })
 }
 
-/// 浏览器凭据的对外形状。
-///
-/// **`password` 永不出现**——它是写进密钥库的，读出来只用于自动填充。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct BrowserCredentialView {
     pub site: String,
     pub username: String,
-    /// 保存时记住的 origin 组件；老条目可能没有。
     pub scheme: Option<String>,
     pub port: Option<u16>,
     pub username_selector: Option<String>,
     pub password_selector: Option<String>,
-    /// `list` 才有；`save` 的回执里没有这一项。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<String>,
 }

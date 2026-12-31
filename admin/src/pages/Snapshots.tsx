@@ -1,3 +1,7 @@
+import { useSearchParams } from "react-router-dom";
+import { HubTabs } from "@/workspace/HubTabs";
+import { Recovery, RecoveryLog } from "./Recovery";
+import type { RecoveryHistory } from "@/api-types/RecoveryHistory";
 import { useState } from "react";
 import { Camera, GitCompare, History, RefreshCw, RotateCcw } from "lucide-react";
 import { useAuth } from "@/auth";
@@ -7,7 +11,6 @@ import {
   Badge,
   Button,
   Card,
-  ConfirmDialog,
   EmptyState,
   ErrorBanner,
   Field,
@@ -18,6 +21,23 @@ import {
   useToast,
 } from "@/components/ui";
 import type { Snapshot, SnapshotDiff } from "@/types";
+
+const automaticLabels = new Map([
+  ["initial", "工作区起点"], ["snapshot", "工作区快照"], ["manual snapshot", "手动快照"],
+  ["task start", "任务开始前"], ["task end", "任务结束时"],
+  ["before verification", "验证前"], ["after verification", "验证后"],
+  ["before shell", "执行命令前"], ["before risky shell", "执行高风险命令前"],
+  ["before execute_code", "运行代码前"], ["before write_file", "写入文件前"],
+  ["before binary write", "写入二进制文件前"], ["before patch", "应用补丁前"],
+  ["before delete", "删除前"], ["before move", "移动前"], ["before mkdir", "创建文件夹前"],
+  ["before MCP tool call", "调用 MCP 工具前"], ["before process", "启动进程前"],
+  ["before risky process", "启动高风险进程前"], ["before process input", "向进程发送内容前"],
+]);
+function snapshotLabel(label?: string) {
+  const backup = label?.match(/^恢复保护副本 · ([a-f0-9]{40}|[a-f0-9]{64})$/);
+  if (backup) return `保护副本 · 恢复到 ${backup[1].slice(0, 10)} 前`;
+  return label ? automaticLabels.get(label) ?? label : "工作区快照";
+}
 
 export function SnapshotsPage() {
   const { token: authToken } = useAuth();
@@ -36,7 +56,9 @@ export function SnapshotsPage() {
   const [creating, setCreating] = useState(false);
   const [label, setLabel] = useState("");
   const [busy, setBusy] = useState(false);
-  const [restoreTarget, setRestoreTarget] = useState<Snapshot | null>(null);
+  const [params, setParams] = useSearchParams();
+  const target = params.get("restore");
+  const history = useAsync(signal => api.get<RecoveryHistory>("/v1/snapshots/recoveries", token, undefined, signal), [token]);
   const [diff, setDiff] = useState<SnapshotDiff | null>(null);
 
   async function create() {
@@ -47,19 +69,6 @@ export function SnapshotsPage() {
       setLabel("");
       snapshots.reload();
       toast.push("快照已创建");
-    } catch (error) {
-      toast.push(errorMessage(error), "error");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function restore(snapshot: Snapshot) {
-    setBusy(true);
-    try {
-      await api.post(`/v1/snapshots/${snapshot.id}/restore`, token);
-      setRestoreTarget(null);
-      toast.push("工作区已恢复到该快照");
     } catch (error) {
       toast.push(errorMessage(error), "error");
     } finally {
@@ -80,9 +89,12 @@ export function SnapshotsPage() {
   }
 
   const rows = snapshots.data ?? [];
+  if (target) return <Recovery key={target} target={target} label={snapshotLabel(rows.find(row => row.id === target)?.label)}
+    token={token} onChange={() => { snapshots.reload(); history.reload(); }} />;
 
   return (
     <div className="animate-fade-up">
+      <HubTabs group="library" />
       <PageHeader
         title="工作区快照"
         actions={
@@ -90,7 +102,7 @@ export function SnapshotsPage() {
             <Button
               variant="utility"
               icon={RefreshCw}
-              onClick={snapshots.reload}
+              onClick={() => { snapshots.reload(); history.reload(); }}
               loading={snapshots.loading}
             >
               刷新
@@ -115,12 +127,12 @@ export function SnapshotsPage() {
           ) : !rows.length ? (
             <EmptyState
               icon={History}
-              title="还没有快照"
-              description="快照基于 git 记录工作区状态，可以对比改动并整仓回滚。"
+              title="创建首个快照"
+              description="保存工作区文件，随时对比改动、下载和恢复。"
             />
           ) : (
             <div className="overflow-x-auto">
-              <table className="table-shell">
+              <table className="table-shell ws-snapshot-list">
                 <thead>
                   <tr>
                     <th>标签</th>
@@ -132,10 +144,10 @@ export function SnapshotsPage() {
                   {rows.map((snapshot) => (
                     <tr key={snapshot.id}>
                       <td>
-                        <div className="font-semibold text-ink">
-                          {snapshot.label || "（无标签）"}
+                        <div className="font-semibold text-ink" title={snapshot.label}>
+                          {snapshotLabel(snapshot.label)}
                         </div>
-                        <div className="font-mono text-[11px] text-ink-faint">
+                        <div className="font-mono text-[12px] text-ink-faint">
                           {snapshot.id}
                         </div>
                       </td>
@@ -147,18 +159,18 @@ export function SnapshotsPage() {
                           <button
                             type="button"
                             onClick={() => openDiff(snapshot)}
-                            className="btn btn-ghost h-7 gap-1 px-1.5 text-[11px]"
+                            className="btn btn-ghost h-8 gap-2 px-2 text-[13px]"
                           >
-                            <GitCompare size={13} />
+                            <GitCompare size={16} strokeWidth={1.5} />
                             对比
                           </button>
                           <button
                             type="button"
-                            onClick={() => setRestoreTarget(snapshot)}
-                            className="btn btn-ghost h-7 gap-1 px-1.5 text-[11px]"
+                            onClick={() => setParams({ restore: snapshot.id })}
+                            className="btn btn-ghost h-8 gap-2 px-2 text-[13px]"
                           >
-                            <RotateCcw size={13} />
-                            恢复
+                            <RotateCcw size={16} strokeWidth={1.5} />
+                            恢复预览
                           </button>
                         </div>
                       </td>
@@ -216,8 +228,8 @@ export function SnapshotsPage() {
                 <Badge tone="blue">{diff.untracked.length} 个未跟踪文件</Badge>
               ) : null}
             </div>
-            <pre className="max-h-[52vh] overflow-auto rounded-lg border border-hairline bg-canvas p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-ink-secondary">
-              {diff.diff || diff.stat || "没有差异"}
+            <pre className="max-h-[52vh] overflow-auto rounded-lg border border-hairline bg-canvas p-3 font-mono text-[12px] leading-relaxed whitespace-pre-wrap text-ink-secondary">
+              {diff.diff || diff.stat || "工作区与快照一致"}
             </pre>
             {diff.untracked.length ? (
               <div className="text-[12px] text-ink-muted">
@@ -232,24 +244,8 @@ export function SnapshotsPage() {
         ) : null}
       </Modal>
 
-      <ConfirmDialog
-        open={Boolean(restoreTarget)}
-        onClose={() => setRestoreTarget(null)}
-        onConfirm={() => restoreTarget && restore(restoreTarget)}
-        title="恢复到这个快照？"
-        message={
-          <>
-            工作区会被回滚到{" "}
-            <strong className="font-semibold text-ink">
-              {restoreTarget?.label || restoreTarget?.id}
-            </strong>{" "}
-            的状态，之后的未提交改动会丢失。
-          </>
-        }
-        confirmLabel="恢复"
-        danger
-        loading={busy}
-      />
+      {history.data && <RecoveryLog items={history.data.items} />}
+      {history.error && <ErrorBanner message={history.error} onRetry={history.reload} />}
     </div>
   );
 }

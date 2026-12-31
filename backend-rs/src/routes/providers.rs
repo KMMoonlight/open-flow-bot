@@ -71,7 +71,6 @@ fn input(
     }
 }
 
-/// provider 连接列表（含类型目录）。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct ProviderConnectionList {
     pub connections: Vec<provider_connections::ConnectionResponse>,
@@ -79,14 +78,12 @@ pub struct ProviderConnectionList {
     pub vault_enabled: bool,
 }
 
-/// 单条连接的操作回执。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct ProviderConnectionResult {
     pub connection: provider_connections::ConnectionResponse,
     pub vault_enabled: bool,
 }
 
-/// 删除回执：带上被删的名字，界面据此提示删了哪个。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct ProviderDeleted {
     pub deleted: String,

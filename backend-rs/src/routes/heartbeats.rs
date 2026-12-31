@@ -17,9 +17,6 @@ pub struct SetRequest {
     pub enabled: Option<bool>,
 }
 
-/// Conversations are user-owned, so every heartbeat operation first proves
-/// ownership. The bot binding is taken from the conversation rather than the
-/// request body to keep it consistent with the turn it will produce.
 async fn conversation_bot(
     state: &AppState,
     user_id: &str,
@@ -51,7 +48,7 @@ pub async fn set(
     let bot_id = conversation_bot(&state, &device.user_id, &conversation_id).await?;
     let prompt = body.prompt.trim();
     if prompt.is_empty() {
-        return Err(ApiError::BadRequest("prompt must not be empty".into()));
+        return Err(ApiError::BadRequest("请输入定期检查的提示词".into()));
     }
     if prompt.chars().count() > heartbeats::MAX_PROMPT_CHARS {
         return Err(ApiError::BadRequest(format!(

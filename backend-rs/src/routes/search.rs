@@ -50,10 +50,8 @@ struct Filters {
     until: Option<String>,
 }
 
-/// 全文/语义检索的一条命中。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct SearchHit {
-    /// 消息序号（会话内自增）。
     pub seq: i64,
     pub conversation_id: String,
     pub conversation_title: String,
@@ -62,7 +60,6 @@ pub struct SearchHit {
     pub created_at: String,
 }
 
-/// 检索结果。`mode` 说明这次实际用了哪条路径：`semantic` / `keyword` / `hybrid`。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct SearchResults {
     pub query: String,
@@ -70,7 +67,6 @@ pub struct SearchResults {
     pub hits: Vec<SearchHit>,
 }
 
-/// 补齐索引的结果。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct IndexResult {
     pub indexed: i64,
@@ -172,9 +168,6 @@ async fn keyword_search(
     limit: i64,
     filters: &Filters,
 ) -> Result<Vec<HitRow>, sqlx::Error> {
-    // unicode61 keeps a whole CJK run as one token. Use the trigram index for
-    // a whitespace-free CJK query of at least three characters so substrings
-    // such as 中文检索 match in the middle of a sentence.
     if trigram_candidate(q) {
         if let Ok(rows) = search_fts_trigram(state, user_id, q, limit, filters).await {
             if !rows.is_empty() {
@@ -411,8 +404,6 @@ fn apply_filters(builder: &mut QueryBuilder<'_, Sqlite>, filters: &Filters) {
     }
 }
 
-/// Accept either RFC3339 timestamps or plain `YYYY-MM-DD` dates. Dates expand
-/// to the start/end of the day so `until` includes the named day.
 fn normalize_time(value: &str, end_of_day: bool) -> Result<String, ApiError> {
     let value = value.trim();
     if let Ok(parsed) = chrono::DateTime::parse_from_rfc3339(value) {

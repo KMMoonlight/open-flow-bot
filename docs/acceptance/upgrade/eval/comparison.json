@@ -1,0 +1,242 @@
+{
+  "config": {
+    "protocol": 1,
+    "mode": "scripted-smoke",
+    "provider": "openai",
+    "model": "scripted-smoke",
+    "endpoint": "loopback",
+    "casebook": "fa7fdca20a61f14d016cc07960c5dbb319a25c079ca67ce2450a9e378e2238f9",
+    "ids": [
+      "release",
+      "trace",
+      "owner",
+      "stock",
+      "latency",
+      "queue",
+      "invoice",
+      "window",
+      "flags",
+      "duplicates",
+      "port",
+      "timeout",
+      "typo",
+      "checklist",
+      "header",
+      "route",
+      "switch",
+      "cleanup",
+      "timezone",
+      "insert",
+      "sort",
+      "unique",
+      "errors",
+      "csv",
+      "totals",
+      "markdown",
+      "units",
+      "filter",
+      "redact",
+      "invert"
+    ],
+    "prices": null,
+    "max_steps": 6,
+    "sampling": "provider-default",
+    "timeout_ms": 120000,
+    "provider_retries": 1,
+    "tools": [
+      "read_file",
+      "patch",
+      "write_file"
+    ],
+    "sandbox": "none",
+    "automatic_memory": false,
+    "runtime": {
+      "platform": "darwin",
+      "kernel": "27.3.0",
+      "arch": "arm64",
+      "node": "v25.6.0"
+    }
+  },
+  "status": "已完成",
+  "before": {
+    "rounds": [
+      {
+        "complete": true,
+        "planned": 30,
+        "attempted": 30,
+        "unattempted": 0,
+        "passed": 30,
+        "pass_rate": 1,
+        "p50_ms": 20,
+        "p95_ms": 21,
+        "timed": 30,
+        "tool_calls": 50,
+        "tool_errors": 0,
+        "total_tokens": 25182,
+        "cost_usd": null,
+        "cost_per_success_usd": null,
+        "waiting_approval": 0,
+        "corrections": 0,
+        "recoveries": 0,
+        "approvals_given": 0,
+        "human_wait_ms": 0,
+        "failed": []
+      },
+      {
+        "complete": true,
+        "planned": 30,
+        "attempted": 30,
+        "unattempted": 0,
+        "passed": 30,
+        "pass_rate": 1,
+        "p50_ms": 22,
+        "p95_ms": 27,
+        "timed": 30,
+        "tool_calls": 50,
+        "tool_errors": 0,
+        "total_tokens": 25182,
+        "cost_usd": null,
+        "cost_per_success_usd": null,
+        "waiting_approval": 0,
+        "corrections": 0,
+        "recoveries": 0,
+        "approvals_given": 0,
+        "human_wait_ms": 0,
+        "failed": []
+      },
+      {
+        "complete": true,
+        "planned": 30,
+        "attempted": 30,
+        "unattempted": 0,
+        "passed": 30,
+        "pass_rate": 1,
+        "p50_ms": 19,
+        "p95_ms": 23,
+        "timed": 30,
+        "tool_calls": 50,
+        "tool_errors": 0,
+        "total_tokens": 25182,
+        "cost_usd": null,
+        "cost_per_success_usd": null,
+        "waiting_approval": 0,
+        "corrections": 0,
+        "recoveries": 0,
+        "approvals_given": 0,
+        "human_wait_ms": 0,
+        "failed": []
+      }
+    ],
+    "complete": true,
+    "range": {
+      "pass_rate": [
+        1,
+        1
+      ],
+      "p50_ms": [
+        19,
+        22
+      ],
+      "p95_ms": [
+        21,
+        27
+      ],
+      "total_tokens": [
+        25182,
+        25182
+      ],
+      "cost_per_success_usd": null
+    }
+  },
+  "after": {
+    "rounds": [
+      {
+        "complete": true,
+        "planned": 30,
+        "attempted": 30,
+        "unattempted": 0,
+        "passed": 30,
+        "pass_rate": 1,
+        "p50_ms": 18,
+        "p95_ms": 21,
+        "timed": 30,
+        "tool_calls": 50,
+        "tool_errors": 0,
+        "total_tokens": 25182,
+        "cost_usd": null,
+        "cost_per_success_usd": null,
+        "waiting_approval": 0,
+        "corrections": 0,
+        "recoveries": 0,
+        "approvals_given": 0,
+        "human_wait_ms": 0,
+        "failed": []
+      },
+      {
+        "complete": true,
+        "planned": 30,
+        "attempted": 30,
+        "unattempted": 0,
+        "passed": 30,
+        "pass_rate": 1,
+        "p50_ms": 19,
+        "p95_ms": 22,
+        "timed": 30,
+        "tool_calls": 50,
+        "tool_errors": 0,
+        "total_tokens": 25182,
+        "cost_usd": null,
+        "cost_per_success_usd": null,
+        "waiting_approval": 0,
+        "corrections": 0,
+        "recoveries": 0,
+        "approvals_given": 0,
+        "human_wait_ms": 0,
+        "failed": []
+      },
+      {
+        "complete": true,
+        "planned": 30,
+        "attempted": 30,
+        "unattempted": 0,
+        "passed": 30,
+        "pass_rate": 1,
+        "p50_ms": 19,
+        "p95_ms": 21,
+        "timed": 30,
+        "tool_calls": 50,
+        "tool_errors": 0,
+        "total_tokens": 25182,
+        "cost_usd": null,
+        "cost_per_success_usd": null,
+        "waiting_approval": 0,
+        "corrections": 0,
+        "recoveries": 0,
+        "approvals_given": 0,
+        "human_wait_ms": 0,
+        "failed": []
+      }
+    ],
+    "complete": true,
+    "range": {
+      "pass_rate": [
+        1,
+        1
+      ],
+      "p50_ms": [
+        18,
+        19
+      ],
+      "p95_ms": [
+        21,
+        22
+      ],
+      "total_tokens": [
+        25182,
+        25182
+      ],
+      "cost_per_success_usd": null
+    }
+  },
+  "regressions": []
+}

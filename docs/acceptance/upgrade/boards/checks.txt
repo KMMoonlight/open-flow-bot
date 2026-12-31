@@ -1,0 +1,11 @@
+PASS C2.1 C3.1 dependency cycle, file conflict, approval race, 6 to 5, exact versions, owner and opt-in note 1
+PASS C2.2 independent parallel reads, cancellation, budget release and read-only reviewer 1
+PASS C3.2 second failure stops, unrelated work preserved, final acceptance held 1
+PASS C2.3 C3.3 startup interruption, serial mode, manual correction, read-only rollback
+PASS C2.1 C3.1 dependency cycle, file conflict, approval race, 6 to 5, exact versions, owner and opt-in note 2
+PASS C2.2 independent parallel reads, cancellation, budget release and read-only reviewer 2
+PASS C3.2 second failure stops, unrelated work preserved, final acceptance held 2
+PASS C2.1 C3.1 dependency cycle, file conflict, approval race, 6 to 5, exact versions, owner and opt-in note 3
+PASS C2.2 independent parallel reads, cancellation, budget release and read-only reviewer 3
+PASS C3.2 second failure stops, unrelated work preserved, final acceptance held 3
+PASS C2 UI planner, CSV uploads, scoped approval, mobile verification, pinned download and final receipt

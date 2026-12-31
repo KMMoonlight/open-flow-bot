@@ -1,4 +1,7 @@
+import { useBotNames } from "@/workspace/useBotNames";
+import { HubTabs } from "@/workspace/HubTabs";
 import { useMemo, useState, type FormEvent } from "react";
+import { Link } from "react-router-dom";
 import {
   Clock3,
   History,
@@ -103,7 +106,7 @@ function RunsModal({
         <div className="divide-y divide-hairline rounded-lg border border-hairline">
           {runs.data.map((run) => (
             <div key={run.id} className="flex items-start gap-3 px-3 py-3">
-              <span className="mt-0.5">
+              <span className="mt-1">
                 <Badge tone={statusTone(run.status)}>{run.status}</Badge>
               </span>
               <div className="min-w-0 flex-1">
@@ -114,15 +117,15 @@ function RunsModal({
                     : " → 进行中"}
                 </div>
                 {run.error ? (
-                  <div className="mt-1 break-words text-[11px] text-[#b42318]">
+                  <div className="mt-1 break-words text-[12px] text-danger">
                     {run.error}
                   </div>
                 ) : run.output ? (
                   <details className="mt-1">
-                    <summary className="cursor-pointer text-[11px] text-ink-muted">
+                    <summary className="cursor-pointer text-[12px] text-ink-muted">
                       查看输出
                     </summary>
-                    <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap rounded bg-canvas p-2 text-[11px] text-ink-secondary">
+                    <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap rounded bg-canvas p-2 text-[12px] text-ink-secondary">
                       {run.output}
                     </pre>
                   </details>
@@ -135,14 +138,15 @@ function RunsModal({
           ))}
         </div>
       ) : (
-        <EmptyState icon={History} title="还没有运行记录" />
+        <EmptyState icon={History} title="运行记录为空" />
       )}
     </Modal>
   );
 }
 
 export function JobsPage() {
-  const token = useAuth().token!;
+  const auth = useAuth();
+  const token = auth.token!;
   const toast = useToast();
   const [query, setQuery] = useState("");
   const [creating, setCreating] = useState(false);
@@ -155,13 +159,9 @@ export function JobsPage() {
   useDocumentTitle("定时任务");
 
   const jobs = useAsync(() => api.get<Job[]>("/v1/jobs", token), [token]);
-  const bots = useAsync(() => api.get<Bot[]>("/v1/bots", token), [token]);
+  const bots = useAsync((signal) => api.get<Bot[]>("/v1/bots", token, undefined, signal), [token], "bots");
 
-  const botNames = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const bot of bots.data ?? []) map.set(bot.id, bot.name);
-    return map;
-  }, [bots.data]);
+  const botNames = useBotNames(bots.data);
 
   const visible = useMemo(() => {
     const term = query.trim().toLowerCase();
@@ -200,11 +200,11 @@ export function JobsPage() {
     event.preventDefault();
     setFormError(null);
     if (!form.name.trim() || !form.schedule.trim()) {
-      setFormError("名称和 schedule 不能为空");
+      setFormError("请填写名称和执行时间");
       return;
     }
     if (!form.command.trim() && !form.prompt.trim()) {
-      setFormError("请填写 prompt 或 command");
+      setFormError("请填写指令或命令");
       return;
     }
     setBusy(true);
@@ -214,10 +214,8 @@ export function JobsPage() {
       schedule: form.schedule.trim(),
       prompt: command ? "" : form.prompt,
       command: command || (editing ? "" : null),
-      // The backend only accepts bot_id on create; PATCH silently ignores it.
       bot_id: editing ? undefined : form.bot_id || undefined,
       timezone: form.timezone || "UTC",
-      // A no_agent command cannot carry skills.
       skills: command
         ? []
         : form.skills
@@ -302,6 +300,7 @@ export function JobsPage() {
 
   return (
     <div className="animate-fade-up">
+      <HubTabs group="automation" />
       <PageHeader
         title="定时任务"
         actions={
@@ -312,19 +311,23 @@ export function JobsPage() {
       />
 
       <div className="mb-2 flex flex-wrap items-center gap-2">
+        {auth.me?.capabilities?.some(k => ["weekly_drafts","report_history"].includes(k)) && document.documentElement.dataset.app === "workspace" &&
+          <Link className="ws-jobs-executions" to="/jobs/reports">每周报告</Link>}
+        {auth.me?.execution_records_enabled && document.documentElement.dataset.app === "workspace" &&
+          <Link className="ws-jobs-executions" to="/executions">查看执行记录</Link>}
         <div className="relative min-w-[220px] flex-1 sm:max-w-xs">
           <Search
-            size={15}
+            size={16} strokeWidth={1.5}
             className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-faint"
           />
           <Input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="搜索任务名称或 schedule"
+            placeholder="搜索定时任务"
             className="pl-9"
           />
         </div>
-        <span className="ml-auto text-[11px] text-ink-faint">
+        <span className="ml-auto text-[12px] text-ink-faint">
           {jobs.data?.filter((job) => job.enabled).length ?? 0} 个已启用
         </span>
       </div>
@@ -338,7 +341,7 @@ export function JobsPage() {
           ) : visible.length === 0 ? (
             <EmptyState
               icon={Clock3}
-              title={jobs.data?.length ? "没有匹配的任务" : "还没有定时任务"}
+              title={jobs.data?.length ? "换个关键词查找任务" : "创建第一个定时任务"}
               action={
                 !jobs.data?.length ? (
                   <Button variant="primary" icon={Plus} onClick={openCreate}>
@@ -349,12 +352,12 @@ export function JobsPage() {
             />
           ) : (
             <div className="overflow-x-auto">
-              <table className="table-shell">
+              <table className="table-shell mobile-cards">
                 <thead>
                   <tr>
                     <th>任务</th>
-                    <th className="hidden md:table-cell">Schedule</th>
-                    <th className="hidden lg:table-cell">Bot</th>
+                    <th className="hidden md:table-cell">执行周期</th>
+                    <th className="hidden lg:table-cell">助手</th>
                     <th>下次运行</th>
                     <th>状态</th>
                     <th className="w-[210px]">操作</th>
@@ -363,39 +366,39 @@ export function JobsPage() {
                 <tbody>
                   {visible.map((job) => (
                     <tr key={job.id}>
-                      <td>
+                      <td data-label="任务">
                         <button
                           type="button"
                           onClick={() => openEdit(job)}
                           className="block min-w-[160px] text-left"
                         >
                           <div className="font-semibold text-ink">{job.name}</div>
-                          <div className="mt-0.5 line-clamp-1 text-[11px] text-ink-faint">
+                          <div className="mt-1 line-clamp-1 text-[12px] text-ink-faint">
                             {job.command
                               ? `脚本 · ${job.command}`
-                              : job.prompt || "（空 prompt）"}
+                              : job.prompt || "未填写指令"}
                           </div>
                         </button>
                       </td>
-                      <td className="hidden md:table-cell">
+                      <td data-label="执行周期" className="hidden md:table-cell">
                         <span className="code">{job.schedule}</span>
                       </td>
-                      <td className="hidden lg:table-cell">
+                      <td data-label="助手" className="hidden lg:table-cell">
                         <Badge tone="neutral">
                           {botNames.get(job.bot_id) ?? job.bot_id.slice(0, 8)}
                         </Badge>
                       </td>
-                      <td className="whitespace-nowrap text-[12px] text-ink-muted">
+                      <td data-label="下次运行" className="whitespace-nowrap text-[12px] text-ink-muted">
                         {job.enabled && job.next_run_at
                           ? formatRelative(job.next_run_at)
                           : job.enabled
                             ? "待调度"
                             : "已暂停"}
                       </td>
-                      <td>
+                      <td data-label="状态">
                         <div className="flex flex-col gap-1">
                           <Badge tone={job.enabled ? "green" : "neutral"}>
-                            {job.enabled ? "enabled" : "paused"}
+                            {job.enabled ? "已启用" : "已暂停"}
                           </Badge>
                           {job.last_status ? (
                             <Badge tone={statusTone(job.last_status)}>
@@ -404,49 +407,49 @@ export function JobsPage() {
                           ) : null}
                         </div>
                       </td>
-                      <td>
+                      <td data-label="操作">
                         <div className="flex items-center gap-1">
                           <button
                             type="button"
                             onClick={() => runNow(job)}
-                            className="btn btn-ghost h-7 w-7 p-0"
+                            className="btn btn-ghost h-8 w-8 p-0"
                             title="立即运行"
                           >
-                            <Play size={13} />
+                            <Play size={16} strokeWidth={1.5} />
                           </button>
                           <button
                             type="button"
                             onClick={() => toggle(job)}
-                            className="btn btn-ghost h-7 w-7 p-0"
+                            className="btn btn-ghost h-8 w-8 p-0"
                             title={job.enabled ? "暂停" : "启用"}
                           >
-                            {job.enabled ? <Pause size={13} /> : <Zap size={13} />}
+                            {job.enabled ? <Pause size={16} strokeWidth={1.5} /> : <Zap size={16} strokeWidth={1.5} />}
                           </button>
                           <button
                             type="button"
                             onClick={() => setRunsJob(job)}
-                            className="btn btn-ghost h-7 w-7 p-0"
+                            className="btn btn-ghost h-8 w-8 p-0"
                             title="运行记录"
                           >
-                            <History size={13} />
+                            <History size={16} strokeWidth={1.5} />
                           </button>
                           {job.enabled ? (
                             <button
                               type="button"
                               onClick={() => cancel(job)}
-                              className="btn btn-ghost h-7 w-7 p-0"
+                              className="btn btn-ghost h-8 w-8 p-0"
                               title="取消"
                             >
-                              <Square size={12} />
+                              <Square size={16} strokeWidth={1.5} />
                             </button>
                           ) : null}
                           <button
                             type="button"
                             onClick={() => setDeleteTarget(job)}
-                            className="btn btn-ghost h-7 w-7 p-0 text-ink-faint"
+                            className="btn btn-ghost h-8 w-8 p-0 text-ink-faint"
                             title="删除"
                           >
-                            <Trash2 size={13} />
+                            <Trash2 size={16} strokeWidth={1.5} />
                           </button>
                         </div>
                       </td>
@@ -496,7 +499,7 @@ export function JobsPage() {
               required
             />
           </Field>
-          <Field label="Schedule">
+          <Field label="执行周期">
             <Input
               value={form.schedule}
               onChange={(event) =>
@@ -516,7 +519,7 @@ export function JobsPage() {
               placeholder="UTC"
             />
           </Field>
-          <Field label="Bot">
+          <Field label="助手">
             <Select
               value={form.bot_id}
               onChange={(event) =>
@@ -524,10 +527,10 @@ export function JobsPage() {
               }
               disabled={Boolean(editing)}
             >
-              <option value="">默认 Bot</option>
+              <option value="">使用账号默认助手</option>
               {(bots.data ?? []).map((bot) => (
                 <option key={bot.id} value={bot.id}>
-                  {bot.name}
+                  {botNames.get(bot.id)}
                 </option>
               ))}
             </Select>

@@ -22,20 +22,17 @@ fn default_limit() -> i64 {
     50
 }
 
-/// 通知列表。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct NotificationList {
     pub entries: Vec<crate::services::notifications::NotificationResponse>,
     pub unread_count: i64,
 }
 
-/// 未读数。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct UnreadCount {
     pub unread_count: i64,
 }
 
-/// 全部标记已读的结果。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct ReadAllResult {
     pub updated: u64,
@@ -117,4 +114,86 @@ pub async fn delete(
         return Err(ApiError::NotFound("notification not found".into()));
     }
     Ok(axum::http::StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ActivityRead {
+    #[serde(default)]
+    seen: Vec<String>,
+    tab: Option<String>,
+    visible: Option<bool>,
+    received: Option<i64>,
+    #[serde(default)]
+    decisions: bool,
+}
+
+#[derive(serde::Serialize, ts_rs::TS)]
+pub struct ActivityFeed {
+    pub items: Vec<crate::db::activity::ActivityItem>,
+    pub unread: i64,
+    pub target: Option<crate::db::activity::ActivityItem>,
+    pub decisions: Option<i64>,
+}
+
+pub async fn activity(
+    State(state): State<AppState>,
+    device: Device,
+    Json(input): Json<ActivityRead>,
+) -> ApiResult<Json<ActivityFeed>> {
+    use crate::db::activity;
+    if input.seen.len() > 100
+        || input.seen.iter().any(|id| id.is_empty() || id.len() > 128)
+        || input.tab.is_some() != input.visible.is_some()
+        || input
+            .tab
+            .as_ref()
+            .is_some_and(|id| uuid::Uuid::parse_str(id).is_err())
+    {
+        return Err(ApiError::BadRequest("请核对阅读记录".into()));
+    }
+    let user = &device.user_id;
+    if let (Some(tab), Some(visible)) = (input.tab, input.visible)
+        && state.config.permits("web_push", user)
+    {
+        activity::visibility(&state.db, &device, &tab, visible).await?;
+    }
+    if !input.seen.is_empty() {
+        activity::acknowledge(&state.db, user, &input.seen).await?;
+    }
+    let target = if let Some(received) = input.received
+        && state.config.permits("web_push", user)
+    {
+        activity::pushed(&state.db, &device, received).await?
+    } else {
+        None
+    };
+    let items = activity::unread(&state.db, user).await?;
+    let unread = notifications::unread_count(&state.db, user).await?;
+    let decisions = if input.decisions && state.config.executions_for(user) {
+        let occupied = state.browser_control.occupied(&device).await;
+        Some(
+            crate::db::executions::decisions(
+                &state.db,
+                &state.config,
+                &device,
+                false,
+                &occupied,
+                1,
+                0,
+            )
+            .await?
+            .first()
+            .map(|x| x.total)
+            .unwrap_or_default(),
+        )
+    } else {
+        None
+    };
+    Ok(Json(ActivityFeed {
+        items,
+        unread,
+        target,
+        decisions,
+    }))
 }

@@ -15,6 +15,8 @@ pub enum ApiError {
     NotFound(String),
     #[error("{0}")]
     Conflict(String),
+    #[error("这条消息已开始执行，可在对话中查看进度。")]
+    QueueItemDispatched(String),
     #[error("{0}")]
     PayloadTooLarge(String),
     #[error("{0}")]
@@ -37,6 +39,7 @@ impl ApiError {
             Self::Forbidden(_) => "forbidden",
             Self::NotFound(_) => "not_found",
             Self::Conflict(_) => "conflict",
+            Self::QueueItemDispatched(_) => "queue_item_dispatched",
             Self::PayloadTooLarge(_) => "payload_too_large",
             Self::TooManyRequests(_) => "too_many_requests",
             Self::ServiceUnavailable(_) => "service_unavailable",
@@ -52,19 +55,17 @@ impl IntoResponse for ApiError {
             Self::Unauthorized(_) => StatusCode::UNAUTHORIZED,
             Self::Forbidden(_) => StatusCode::FORBIDDEN,
             Self::NotFound(_) => StatusCode::NOT_FOUND,
-            Self::Conflict(_) => StatusCode::CONFLICT,
+            Self::Conflict(_) | Self::QueueItemDispatched(_) => StatusCode::CONFLICT,
             Self::PayloadTooLarge(_) => StatusCode::PAYLOAD_TOO_LARGE,
             Self::TooManyRequests(_) => StatusCode::TOO_MANY_REQUESTS,
             Self::ServiceUnavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         };
-        let code = self.code();
-        let message = self.to_string();
-        (
-            status,
-            axum::Json(json!({ "code": code, "detail": message })),
-        )
-            .into_response()
+        let mut body = json!({ "code": self.code(), "detail": self.to_string() });
+        if let Self::QueueItemDispatched(turn_id) = self {
+            body["turn_id"] = turn_id.into();
+        }
+        (status, axum::Json(body)).into_response()
     }
 }
 

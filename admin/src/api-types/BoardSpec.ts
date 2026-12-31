@@ -1,0 +1,1 @@
+export type BoardSpec = { key: string, goal: string, owner: string, kind: string, condition: string, depends: Array<string>, files: Array<string>, path: string | null, rows: number | null, tokens: number, retries: number, };

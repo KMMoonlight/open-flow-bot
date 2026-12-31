@@ -1,0 +1,295 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>WencyBot · 在原对话里完成工作</title>
+  <style>
+    * { box-sizing:border-box }
+    html { scroll-padding-top:80px }
+    body { margin:0; font:16px/1.7 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif; background:#f7f8fa; color:#191a24 }
+    header,main,footer,nav div { width:min(1180px,92%); margin:auto }
+    a { color:#3447c2; text-decoration:none }
+    a:hover { text-decoration:underline; text-underline-offset:4px }
+    a:focus-visible { outline:3px solid #3447c2; outline-offset:3px }
+    header { padding:54px 0 32px }
+    header small { font-size:14px; font-weight:550; color:#3447c2 }
+    h1 { font-size:clamp(28px,4vw,48px); letter-spacing:-.025em; font-weight:650; margin:12px 0 6px; line-height:1.3 }
+    p { margin:0; color:#535765 }
+    nav { position:sticky; top:0; z-index:1; background:#fff; border-block:1px solid #e0e3ec }
+    nav div { display:flex; align-items:center; gap:30px }
+    nav a { display:flex; min-height:48px; align-items:center; color:#34384e; font-size:15px }
+    nav a:first-child { font-weight:600; color:#3447c2 }
+    nav a:last-child { margin-left:auto; color:#535765 }
+    section { padding:46px 0 20px }
+    section+section { border-top:1px solid #dde0ea; margin-top:30px }
+    h2 { font-weight:620; font-size:clamp(21px,2.7vw,28px); margin:0 0 4px }
+    h2 span { font:600 14px/1 ui-monospace,monospace; padding-right:16px; color:#3447c2; vertical-align:middle }
+    .desktop,.phones { display:grid; align-items:start; gap:32px 26px; margin-top:30px }
+    .desktop { grid-template-columns:repeat(2,minmax(0,1fr)) }
+    .phones { grid-template-columns:repeat(3,minmax(0,1fr)) }
+    figure { min-width:0; margin:0 }
+    figure a { display:flex; align-items:center; justify-content:center; border-radius:14px; background:#ebedf4; cursor:zoom-in }
+    img { display:block; width:100%; max-width:100%; border:1px solid #dfe1e9; border-radius:11px; height:auto }
+    .phones a { height:clamp(410px,50vw,565px); padding:18px }
+    .phones img { width:auto; height:auto; max-height:100%; box-shadow:0 2px 10px #111a4112 }
+    figcaption { margin:14px 1px 0 }
+    figcaption b { font-weight:590 }
+    figcaption span { margin-left:9px; color:#666b7a; font:12px ui-monospace,monospace; white-space:nowrap }
+    figcaption p { margin-top:3px; font-size:14px }
+    .single { display:block }
+    .single figure { display:flex; align-items:center; gap:28px }
+    .single figure a { width:32%; height:450px }
+    footer { padding:20px 0 40px; margin-top:32px; border-top:1px solid #dde0ea; font-size:14px; color:#535765 }
+    footer a { margin-right:18px }
+    @media(max-width:800px) {
+      nav div { gap:0; justify-content:space-between }
+      nav a:last-child { margin-left:0 }
+      .desktop,.phones { gap:24px 12px }
+      .phones a { padding:7px; height:40vw }
+      .desktop { grid-template-columns:1fr }
+    }
+    @media(max-width:640px) {
+      header { padding:30px 0 22px }
+      nav a { font-size:13px }
+      nav a:last-child { display:none }
+      h2 span { padding-right:9px; font-size:12px }
+      section { padding:30px 0 4px }
+      .phones { grid-template-columns:1fr }
+      .single figure { display:block }
+      .phones a,.single figure a { padding:12px; height:auto; width:100% }
+      .phones img { max-height:70vh; max-width:100%; object-fit:contain }
+    }
+    @media print {
+      nav { display:none }
+      figure { break-inside:avoid }
+      body,figure a { background:white }
+    }
+  </style>
+</head>
+<body id="top">
+  <header>
+    <small>WencyBot　/　第二轮产品升级　/　2026-12-30</small>
+    <h1>在原对话里完成工作</h1>
+    <p>28 张本地验收截图，覆盖桌面与手机触屏仿真。点开任一张可查看原尺寸。</p>
+  </header>
+  <nav aria-label="按步骤查看"><div>
+    <a href="#ux02">发送与草稿</a>
+    <a href="#ux03">进展与恢复</a>
+    <a href="#ux04">修改结果</a>
+    <a href="#evidence">核对版本</a>
+    <a href="#top">回到开头 ↑</a>
+  </div></nav>
+  <main>
+    <section id="ux02">
+      <h2><span>UX02</span>输入、切换和发送</h2>
+      <p>按账号偏好发送，临时选择只影响这一条。即使连接中断，随后写下的内容仍属于原会话。</p>
+      <div class="phones">
+        <figure>
+          <a href="progress-settings-mobile.png" title="查看原尺寸">
+            <img src="progress-settings-mobile.png" width="375" height="750" alt="设置默认方式。账号内选择排队或直接执行。">
+          </a>
+          <figcaption><b>设置默认方式</b><span>375 × 750</span><p>账号内选择排队或直接执行。</p></figcaption>
+        </figure>
+        <figure>
+          <a href="progress-pending-narrow.png" title="查看原尺寸">
+            <img src="progress-pending-narrow.png" width="320" height="620" alt="执行中补充。补充回执与下一条输入分开。">
+          </a>
+          <figcaption><b>执行中补充</b><span>320 × 620</span><p>补充回执与下一条输入分开。</p></figcaption>
+        </figure>
+        <figure>
+          <a href="progress-question-mobile.png" title="查看原尺寸">
+            <img src="progress-question-mobile.png" width="375" height="750" alt="等你回答。回答当前问题时保留新草稿。">
+          </a>
+          <figcaption><b>等你回答</b><span>375 × 750</span><p>回答当前问题时保留新草稿。</p></figcaption>
+        </figure>
+      </div>
+      <div class="phones">
+        <figure>
+          <a href="progress-retained-narrow.png" title="查看原尺寸">
+            <img src="progress-retained-narrow.png" width="320" height="680" alt="恰好错过末步。取回该条补充，自己决定下一步。">
+          </a>
+          <figcaption><b>恰好错过末步</b><span>320 × 680</span><p>取回该条补充，自己决定下一步。</p></figcaption>
+        </figure>
+        <figure>
+          <a href="queue-ux02-recover-file.png" title="查看原尺寸">
+            <img src="queue-ux02-recover-file.png" width="375" height="750" alt="原件已变更。在原来的位置重新选择第一份附件。">
+          </a>
+          <figcaption><b>原件已变更</b><span>375 × 750</span><p>在原来的位置重新选择第一份附件。</p></figcaption>
+        </figure>
+        <figure>
+          <a href="queue-ux02-replaced-file.png" title="查看原尺寸">
+            <img src="queue-ux02-replaced-file.png" width="375" height="750" alt="替换完成。第二份附件、顺序和文字保持原样。">
+          </a>
+          <figcaption><b>替换完成</b><span>375 × 750</span><p>第二份附件、顺序和文字保持原样。</p></figcaption>
+        </figure>
+      </div>
+    </section>
+    <section id="ux03">
+      <h2><span>UX03</span>看进展，决定如何继续</h2>
+      <p>同一项工作在不同时间只展示当前最有用的信息。可以随时查看已完成的动作和下一步。</p>
+      <div class="desktop">
+        <figure>
+          <a href="progress-stream-desktop.png" title="查看原尺寸">
+            <img src="progress-stream-desktop.png" width="1280" height="900" alt="正在回复。答案逐步出现，等待提示随之收起。">
+          </a>
+          <figcaption><b>正在回复</b><span>1280 × 900</span><p>答案逐步出现，等待提示随之收起。</p></figcaption>
+        </figure>
+        <figure>
+          <a href="progress-summary-desktop.png" title="查看原尺寸">
+            <img src="progress-summary-desktop.png" width="1280" height="900" alt="查看进展。按需展开已完成的部分、当前步骤和下一步。">
+          </a>
+          <figcaption><b>查看进展</b><span>1280 × 900</span><p>按需展开已完成的部分、当前步骤和下一步。</p></figcaption>
+        </figure>
+      </div>
+      <div class="phones">
+        <figure>
+          <a href="review-pausing-mobile.png" title="查看原尺寸">
+            <img src="review-pausing-mobile.png" width="375" height="750" alt="收到暂停请求。当前操作先完成收尾。">
+          </a>
+          <figcaption><b>收到暂停请求</b><span>375 × 750</span><p>当前操作先完成收尾。</p></figcaption>
+        </figure>
+        <figure>
+          <a href="review-paused-narrow.png" title="查看原尺寸">
+            <img src="review-paused-narrow.png" width="320" height="620" alt="进度已保存。可以从保存处继续。">
+          </a>
+          <figcaption><b>进度已保存</b><span>320 × 620</span><p>可以从保存处继续。</p></figcaption>
+        </figure>
+        <figure>
+          <a href="review-side-narrow.png" title="查看原尺寸">
+            <img src="review-side-narrow.png" width="320" height="620" alt="单独询问。由用户决定是否带回主任务。">
+          </a>
+          <figcaption><b>单独询问</b><span>320 × 620</span><p>由用户决定是否带回主任务。</p></figcaption>
+        </figure>
+      </div>
+      <div class="phones">
+        <figure>
+          <a href="review-ux03-resume-mobile.png" title="查看原尺寸">
+            <img src="review-ux03-resume-mobile.png" width="375" height="750" alt="写入已有回执。从保存处继续，保留已完成操作和草稿。">
+          </a>
+          <figcaption><b>写入已有回执</b><span>375 × 750</span><p>从保存处继续，保留已完成操作和草稿。</p></figcaption>
+        </figure>
+        <figure>
+          <a href="review-ux03-inspect-narrow.png" title="查看原尺寸">
+            <img src="review-ux03-inspect-narrow.png" width="320" height="650" alt="写入回执待核对。按文件名定位到这一笔写入。">
+          </a>
+          <figcaption><b>写入回执待核对</b><span>320 × 650</span><p>按文件名定位到这一笔写入。</p></figcaption>
+        </figure>
+        <figure>
+          <a href="review-ux03-stopped-mobile.png" title="查看原尺寸">
+            <img src="review-ux03-stopped-mobile.png" width="375" height="750" alt="主动停止。拿到已保存的阶段文件，后续消息暂停派发。">
+          </a>
+          <figcaption><b>主动停止</b><span>375 × 750</span><p>拿到已保存的阶段文件，后续消息暂停派发。</p></figcaption>
+        </figure>
+      </div>
+    </section>
+    <section id="ux04">
+      <h2><span>UX04</span>修改就在原回复</h2>
+      <p>选中一处内容，在原输入框里说清楚修改要求。查看具体版本、下载文件或进入修改过程。</p>
+      <div class="desktop">
+        <figure>
+          <a href="ux04-revised-text.png" title="查看原尺寸">
+            <img src="ux04-revised-text.png" width="1280" height="900" alt="文字交付。原处切换回复，修改过程可以回看。">
+          </a>
+          <figcaption><b>文字交付</b><span>1280 × 900</span><p>原处切换回复，修改过程可以回看。</p></figcaption>
+        </figure>
+        <figure>
+          <a href="review-ux04-code.png" title="查看原尺寸">
+            <img src="review-ux04-code.png" width="1280" height="900" alt="代码变化。查看差异并指定第 2 行。">
+          </a>
+          <figcaption><b>代码变化</b><span>1280 × 900</span><p>查看差异并指定第 2 行。</p></figcaption>
+        </figure>
+      </div>
+      <div class="phones">
+        <figure>
+          <a href="review-ux04-cell-narrow.png" title="查看原尺寸">
+            <img src="review-ux04-cell-narrow.png" width="320" height="690" alt="修改一个单元格。第 1 版的 B2 已选中，修改意见保留在输入框中。">
+          </a>
+          <figcaption><b>修改一个单元格</b><span>320 × 690</span><p>输入框保留第 1 版的 B2 和修改意见。</p></figcaption>
+        </figure>
+        <figure>
+          <a href="review-ux04-document.png" title="查看原尺寸">
+            <img src="review-ux04-document.png" width="375" height="750" alt="标记文档区域。指出第 1 页右上，反馈携带这版文件的标识。">
+          </a>
+          <figcaption><b>标记文档区域</b><span>375 × 750</span><p>指出第 1 页右上，反馈携带这版文件的标识。</p></figcaption>
+        </figure>
+        <figure>
+          <a href="review-ux04-ready-narrow.png" title="查看原尺寸">
+            <img src="review-ux04-ready-narrow.png" width="320" height="690" alt="拿到新版。原回复显示第 2 版，随时可以回看上一版。">
+          </a>
+          <figcaption><b>拿到新版</b><span>320 × 690</span><p>原回复显示第 2 版，随时可以回看上一版。</p></figcaption>
+        </figure>
+      </div>
+      <div class="desktop">
+        <figure>
+          <a href="review-ux04-in-flight.png" title="查看原尺寸">
+            <img src="review-ux04-in-flight.png" width="1280" height="900" alt="等待修改。保留可用版本和查看修改过程的链接。">
+          </a>
+          <figcaption><b>等待修改</b><span>1280 × 900</span><p>保留可用版本和查看修改过程的链接。</p></figcaption>
+        </figure>
+        <figure>
+          <a href="review-ux04-history.png" title="查看原尺寸">
+            <img src="review-ux04-history.png" width="1280" height="900" alt="较早的报价。在后面已有 204 条消息的对话里就地更新。">
+          </a>
+          <figcaption><b>较早的报价</b><span>1280 × 900</span><p>在后面已有 204 条消息的对话里就地更新。</p></figcaption>
+        </figure>
+        <figure>
+          <a href="review-ux04-previous.png" title="查看原尺寸">
+            <img src="review-ux04-previous.png" width="1280" height="900" alt="第 4 次尝试失败。仍然可以取回第 3 版。">
+          </a>
+          <figcaption><b>第 4 次尝试失败</b><span>1280 × 900</span><p>仍然可以取回第 3 版。</p></figcaption>
+        </figure>
+        <figure>
+          <a href="review-ux04-protected-copy.png" title="查看原尺寸">
+            <img src="review-ux04-protected-copy.png" width="1280" height="900" alt="从第 2 版另作副本。原文保留，附件标签说明所选版本。">
+          </a>
+          <figcaption><b>从第 2 版另作副本</b><span>1280 × 900</span><p>原文保留，附件标签说明所选版本。</p></figcaption>
+        </figure>
+      </div>
+    </section>
+    <section id="evidence">
+      <h2><span>UX04</span>按版本核对结果</h2>
+      <p>自动检查只说明确实核对过的内容。人工确认由约定的处理人完成。</p>
+      <div class="desktop">
+        <figure>
+          <a href="review-ux04-workspace.png" title="查看原尺寸">
+            <img src="review-ux04-workspace.png" width="1280" height="900" alt="工作区在这段时间的变化。在对话里展开文件变化和对应的实际检查。">
+          </a>
+          <figcaption><b>工作区在这段时间的变化</b><span>1280 × 900</span><p>在对话里展开文件变化和对应的实际检查。</p></figcaption>
+        </figure>
+        <figure>
+          <a href="boards-plan.png" title="查看原尺寸">
+            <img src="boards-plan.png" width="1280" height="900" alt="按原件推算规模。输入六条数据，去重后预计五条。业务行数选填。">
+          </a>
+          <figcaption><b>按原件推算规模</b><span>1280 × 900</span><p>输入六条数据，去重后预计五条。业务行数选填。</p></figcaption>
+        </figure>
+        <figure>
+          <a href="boards-order.png" title="查看原尺寸">
+            <img src="boards-order.png" width="1280" height="900" alt="首版顺序有差异。前 3 条正确，第 4 条开始偏离原件顺序。">
+          </a>
+          <figcaption><b>首版顺序有差异</b><span>1280 × 900</span><p>前 3 条正确，第 4 条开始偏离原件顺序。</p></figcaption>
+        </figure>
+        <figure>
+          <a href="boards-evidence.png" title="查看原尺寸">
+            <img src="boards-evidence.png" width="1280" height="900" alt="返工后的版本。按原件首次出现的顺序核对第 2 版。">
+          </a>
+          <figcaption><b>返工后的版本</b><span>1280 × 900</span><p>按原件首次出现的顺序核对第 2 版。</p></figcaption>
+        </figure>
+      </div>
+      <div class="phones single">
+        <figure>
+          <a href="boards-mobile.png" title="查看原尺寸">
+            <img src="boards-mobile.png" width="375" height="750" alt="人工确认交付。指定人员可以先下载，再独立确认。">
+          </a>
+          <figcaption><b>人工确认交付</b><span>375 × 750</span><p>指定人员可以先下载，再独立确认。</p></figcaption>
+        </figure>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <a href="regression.txt">本地回归结果</a><a href="scenarios.txt">专项通过记录</a><a href="#top">回到开头 ↑</a>
+    <p>界面来自项目本机服务与预设的模型响应。场景均使用临时测试账号和示例文件。</p>
+  </footer>
+</body>
+</html>

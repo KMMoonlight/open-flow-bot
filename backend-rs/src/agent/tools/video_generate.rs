@@ -112,8 +112,6 @@ impl ToolRegistry {
         }))
     }
 
-    /// xAI video generation, editing and extension. The API is asynchronous:
-    /// submit a job, poll `/videos/{request_id}` and download the result.
     async fn video_generate_xai(
         &self,
         prompt: &str,

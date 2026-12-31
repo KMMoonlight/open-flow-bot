@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useState } from "react";
 import { DatabaseZap, Search as SearchIcon } from "lucide-react";
 import { Link } from "react-router-dom";
+import { useListParams, useListReturn } from "@/useListParams";
 import { useAuth } from "@/auth";
+import { useDevMode } from "@/devMode";
 import { api, errorMessage, formatRelative } from "@/api";
-import { useDocumentTitle, useDebounced } from "@/hooks";
+import { useAsync, useDocumentTitle, useDebounced } from "@/hooks";
 import {
   Badge,
   Button,
@@ -21,55 +23,29 @@ import type { SearchResponse } from "@/types";
 
 export function SearchPage() {
   const { token: authToken } = useAuth();
+  const { devMode } = useDevMode();
   const token = authToken!;
   const toast = useToast();
-  useDocumentTitle("搜索");
-
-  const [query, setQuery] = useState("");
-  const [mode, setMode] = useState("");
-  const [role, setRole] = useState("");
+  useDocumentTitle("消息检索");
+  const { params, set, term: query } = useListParams();
+  const mode = params.get("mode") ?? "";
+  const role = params.get("role") ?? "";
+  const back = new URLSearchParams(params);
+  back.delete("mode");
+  back.delete("role");
+  const resultsLink = useListReturn("/search", back);
   const debounced = useDebounced(query.trim(), 350);
-  const [result, setResult] = useState<SearchResponse | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [indexing, setIndexing] = useState(false);
-
-  const params = useMemo(() => {
-    const search = new URLSearchParams();
-    if (debounced.length >= 2) search.set("q", debounced);
-    if (mode) search.set("mode", mode);
-    if (role) search.set("role", role);
-    return search.toString();
-  }, [debounced, mode, role]);
-
-  const activeQuery = debounced.length >= 2;
-
-  useEffect(() => {
-    if (debounced.length < 2) {
-      setResult(null);
-      setError(null);
-      return;
-    }
-    let cancelled = false;
-    setLoading(true);
-    setError(null);
-    api
-      .get<SearchResponse>(`/v1/search?${params}`, token)
-      .then((payload) => {
-        if (!cancelled) setResult(payload);
-      })
-      .catch((caught) => {
-        if (cancelled) return;
-        setError(errorMessage(caught));
-        setResult(null);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [debounced, params, token]);
+  const activeQuery = query.trim().length >= 2;
+  const ready = activeQuery && query.trim() === debounced;
+  const search = useAsync(
+    (signal) => ready
+      ? api.get<SearchResponse>("/v1/search", token, { q: debounced, mode, role }, signal)
+      : Promise.resolve(null),
+    [token, ready, debounced, mode, role],
+  );
+  const { data: result, error } = search;
+  const loading = !ready || search.loading;
 
   async function runIndex() {
     setIndexing(true);
@@ -79,6 +55,7 @@ export function SearchPage() {
         failed: number;
         remaining: number;
       }>("/v1/search/index?limit=50", token);
+      search.reload();
       toast.push(
         `已索引 ${payload.indexed} 条，失败 ${payload.failed}，剩余 ${payload.remaining}`,
       );
@@ -94,48 +71,59 @@ export function SearchPage() {
   return (
     <div className="animate-fade-up">
       <PageHeader
-        title="搜索"
-        actions={
-          <Button
-            variant="utility"
-            icon={DatabaseZap}
-            onClick={runIndex}
-            loading={indexing}
-          >
-            构建向量索引
-          </Button>
-        }
+        title="消息检索"
+        actions={<Link className="app-link text-[13px]" {...resultsLink}>返回综合搜索</Link>}
       />
+      {devMode && (
+        <details className="mb-3 text-[13px] text-ink-muted">
+          <summary className="min-h-11 cursor-pointer py-3">语义检索设置</summary>
+          <div className="flex flex-wrap items-center gap-3">
+            <p>建立索引后可以按含义查找历史消息，每次处理 50 条。</p>
+            <Button
+              variant="utility"
+              icon={DatabaseZap}
+              onClick={runIndex}
+              loading={indexing}
+            >
+              构建向量索引
+            </Button>
+          </div>
+        </details>
+      )}
 
       <Card className="mb-3">
         <div className="flex flex-col gap-2 p-3 sm:flex-row sm:items-center">
           <div className="relative flex-1">
             <SearchIcon
-              size={15}
-              className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-faint"
+              size={16} strokeWidth={1.5}
+              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-faint"
             />
             <Input
               value={query}
-              onChange={(event) => setQuery(event.target.value)}
+              aria-label="搜索历史消息"
+              onChange={event => set("q", event.target.value)}
               placeholder="搜索历史消息（至少 2 个字符）"
-              className="pl-8"
-              autoFocus
+              className="pl-9"
+              maxLength={240}
+              autoFocus={!query}
             />
           </div>
-          <div className="w-[150px]">
+          <div className="w-full sm:w-[150px]">
             <Select
               value={mode}
-              onChange={(event) => setMode(event.target.value)}
+              aria-label="检索方式"
+              onChange={event => set("mode", event.target.value, { preservePage: true })}
             >
               <option value="">自动</option>
               <option value="keyword">关键词</option>
               <option value="semantic">语义</option>
             </Select>
           </div>
-          <div className="w-[130px]">
+          <div className="w-full sm:w-[130px]">
             <Select
               value={role}
-              onChange={(event) => setRole(event.target.value)}
+              aria-label="消息角色"
+              onChange={event => set("role", event.target.value, { preservePage: true })}
             >
               <option value="">全部角色</option>
               <option value="user">用户</option>
@@ -148,13 +136,13 @@ export function SearchPage() {
       </Card>
 
       {error ? (
-        <ErrorBanner message={error} />
+        <ErrorBanner message={error} onRetry={search.reload} />
       ) : !activeQuery ? (
         <Card>
           <EmptyState
             icon={SearchIcon}
-            title="输入关键词开始搜索"
-            description="关键词模式走 FTS5 全文索引，语义模式需要先构建向量索引。"
+            title="输入至少 2 个字符开始搜索"
+            description="可按关键词、含义或消息角色查找。"
           />
         </Card>
       ) : (
@@ -174,7 +162,7 @@ export function SearchPage() {
           {!hits.length ? (
             <EmptyState
               icon={SearchIcon}
-              title={loading ? "搜索中…" : "没有匹配的消息"}
+              title={loading ? "搜索中…" : "换个关键词查找消息"}
               description={loading ? undefined : "换个关键词，或切换到语义模式试试。"}
             />
           ) : (
@@ -182,17 +170,17 @@ export function SearchPage() {
               {hits.map((hit) => (
                 <Link
                   key={`${hit.conversation_id}-${hit.seq}`}
-                  to={`/conversations/${hit.conversation_id}`}
-                  className="block px-3 py-2.5 transition-colors hover:bg-canvas"
+                  to={`/conversations/${hit.conversation_id}?message=${hit.seq}`}
+                  className="block px-3 py-3 transition-colors hover:bg-canvas"
                 >
                   <div className="mb-1 flex items-center gap-2">
                     <Badge tone={hit.role === "user" ? "blue" : "neutral"}>
-                      {hit.role}
+                      {{ user: "用户", assistant: "助手", tool: "工具", system: "系统" }[hit.role] ?? hit.role}
                     </Badge>
                     <span className="truncate text-[12px] font-medium text-ink">
                       {hit.conversation_title || "未命名会话"}
                     </span>
-                    <span className="ml-auto whitespace-nowrap text-[11px] text-ink-faint">
+                    <span className="ml-auto whitespace-nowrap text-[12px] text-ink-faint">
                       {formatRelative(hit.created_at)}
                     </span>
                   </div>

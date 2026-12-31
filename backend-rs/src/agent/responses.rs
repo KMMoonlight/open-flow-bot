@@ -10,12 +10,6 @@ use super::providers::{Provider, RequestOptions, streaming_client};
 use super::sse::SseBuffer;
 use super::types::{Message, ProviderEvent, ToolCall};
 
-/// OpenAI Responses API provider (`POST /responses`).
-///
-/// Chat Completions and Responses differ in both the message shape and the
-/// streaming events. This adapter converts the internal history into
-/// `input` items, flattens tool schemas, and reassembles function calls from
-/// the Responses SSE stream.
 pub struct OpenAIResponsesProvider {
     api_keys: ApiKeyRing,
     base_url: String,
@@ -56,10 +50,6 @@ impl OpenAIResponsesProvider {
                 }
                 "assistant" => {
                     input.append(&mut pending_images);
-                    // Reasoning items must be replayed with the function calls
-                    // they produced while a tool loop is in progress. Only
-                    // items carrying OpenAI's encrypted payload can be sent
-                    // back with store=false.
                     let awaiting_tools = messages
                         .get(index + 1)
                         .is_some_and(|next| next.role == "tool");
@@ -164,9 +154,6 @@ struct PendingCall {
     arguments: String,
 }
 
-/// Responses API reasoning items can only be sent back when they carry the
-/// encrypted payload returned for `store=false` conversations. Anything else
-/// (for example reasoning saved by another provider) must be dropped.
 fn replayable_reasoning(item: &Value) -> bool {
     item.get("type").and_then(Value::as_str) == Some("reasoning")
         && item

@@ -1,0 +1,1 @@
+export type SideAnswer = { instruction_status: string | null, id: string, turn_id: string, client_msg_id: string, question: string, answer: string | null, through_seq: number, through_at: string, provider: string, model: string, status: string, input_tokens: number, output_tokens: number, cost_usd: number | null, estimated: boolean, created_at: string, };

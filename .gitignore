@@ -1,14 +1,11 @@
 .env
-data/*
-!data/.gitkeep
-data-rs/*
-!data-rs/.gitkeep
+/data/
+/data-rs/
 backend-rs/target/
 **/.venv/
 **/__pycache__/
 *.pyc
 .pytest_cache/
-backend/*.egg-info/
 .DS_Store
 dist/
 build/

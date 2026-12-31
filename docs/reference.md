@@ -1,8 +1,6 @@
-# Personal Agent — Backend
+# WencyBot 后端参考
 
-> **后端实现为 Rust。** 主实现在 [backend-rs](backend-rs/README.md)，`docker-compose.yml` 用 Rust 多阶段构建。早期的 Python 原型已于 2026-11 删除（git 历史里仍可查）。
->
-一个自托管的多用户 personal agent 后端。每个用户可以拥有多个 Bot：Bot 有独立身份、人格、会话和记忆，但共享该用户的 workspace、文件、技能和 MCP 配置。
+[Rust 后端](../backend-rs/README.md)支持多个用户。每个用户可以创建多个 Bot，各自拥有身份、会话和记忆。同一账号下的 Bot 共享工作区、文件、技能与 MCP 配置。
 
 仓库提供用户工作空间 `/` 和管理后台 `/admin/`（[Web 说明](../admin/README.md)）。用户端用于 Bot 对话、任务、文件与个人凭证，管理端用于用户、模型、实例配置和运维；两个应用共享后端 API。
 
@@ -44,9 +42,10 @@ Web console (React)
 
 ```
 backend-rs/       Rust API、agent loop、工具、executor 服务
-admin/            Web 管理控制台（React + Vite + Tailwind）
+admin/            用户工作空间与管理后台（React + Vite + Tailwind）
 browser/          Playwright 浏览器侧车（Node.js）
-docker-compose.yml        Rust 部署（唯一受支持的部署方式）
+searxng/          搜索侧车配置
+docker-compose.yml  单实例部署
 Caddyfile
 .env.example
 data-rs/          运行时卷：db、files、workspace、snapshots、memory、skills、plugins、logs、backups
@@ -56,93 +55,23 @@ research/         模块调研与原始笔记
 
 ## 部署（OrbStack / Linux 服务器）
 
-> 服务器上的完整步骤、DNS、防火墙、备份和排错见 [DEPLOY.md](DEPLOY.md)。
+> 服务器上的完整步骤、DNS、防火墙、备份和排错见 [DEPLOY.md](../DEPLOY.md)。
 
-### 1. 准备环境变量
+### 部署入口
 
-```bash
-cp .env.example .env
-```
+首次安装可按[快速开始](../README.md#开始用)配置域名、运行用户与三组独立密钥。服务器的目录权限、服务健康检查、网络入口和备份恢复以[部署指南](../DEPLOY.md)为准。升级旧库时先阅读[数据库迁移说明](refactor-batch-3.md#修改数据库结构)。
 
-至少改这几项：
+### 网页登录与设备配对
 
-```ini
-DOMAIN=agent.example.com          # 有域名就填；纯局域网测试用 :80
-EXECUTOR_TOKEN=<openssl rand -hex 32 的输出>
-BROWSER_TOKEN=<再生成一个 openssl rand -hex 32 的输出>
-AGENT_UID=<id -u>
-AGENT_GID=<id -g>
-# 模型在控制台的「配置 → Provider」和「模型」页设置；
-# 也可以在这里设置 MODEL_PROVIDER=openai 并填写 OPENAI_API_KEY。
-```
+首次访问 `/admin/login` 设置默认管理员 `Default` 的密码。管理员在后台创建账号并设置密码，用户访问 `/login` 登录。两个 Web 入口共享同源登录状态。详见[登录与初始化](../admin/README.md#登录与初始化)。
 
-生成 token：
+API 客户端也可以用一次性配对码取得设备令牌。先运行 `docker compose exec api admin user list`，将目标账号的 ID 赋给 `USER_ID`，再运行以下命令。
 
 ```bash
-openssl rand -hex 32
+docker compose exec api admin pair --user "$USER_ID"
 ```
 
-`EXECUTOR_TOKEN` 和 `BROWSER_TOKEN` 必须是两个不同的随机值；compose 会在缺失时直接拒绝启动。
-
-### 2. 准备数据目录
-
-```bash
-mkdir -p data-rs/{db,files,workspace,snapshots,memory,skills,plugins,logs,backups}
-```
-
-Linux 服务器上确保目录属于 `AGENT_UID:AGENT_GID`：
-
-```bash
-sudo chown -R "$(id -u):$(id -g)" data-rs
-```
-
-macOS / OrbStack 通常不需要 `sudo`，但 `AGENT_UID` / `AGENT_GID` 要填 `id -u` / `id -g` 的值（通常是 501 / 20）。
-
-### 3. 启动
-
-```bash
-docker compose up -d --build
-docker compose ps
-curl -sS https://agent.example.com/v1/health
-```
-
-两个 Web 应用与 API 同源，用户访问根地址，管理员访问 `/admin/`：
-
-```bash
-open https://agent.example.com/        # 用户工作空间
-open https://agent.example.com/admin/  # 管理后台
-```
-
-全新实例先在管理后台设置密码、配置模型并创建用户，用户随后在根地址登录。
-
-如果你还没有域名：
-
-```ini
-DOMAIN=:80
-```
-
-然后访问 `http://<服务器 IP>/v1/health`。这只适合内网测试，不要直接暴露到公网。
-
-### 4. DNS 与端口
-
-- 把 `DOMAIN` 的 A 记录指向服务器公网 IP。
-- 放行 80/443；Caddy 会自动申请 Let's Encrypt 证书。
-- 如果用 Cloudflare Tunnel：把 tunnel 指向 `http://localhost:80`，`DOMAIN` 设为 `:80`，TLS 交给 Cloudflare。
-- 如果用 Tailscale：直接把 `DOMAIN=:80`，App 通过 Tailscale IP 访问，不走公网。
-
-### 5. 创建用户并配对第一台设备
-
-后端没有账号密码，采用“管理员建用户 + 一次性配对码”：
-
-```bash
-# 创建用户，输出 user_id
-docker compose exec api admin user create Alice alice@example.com
-
-# 为该用户生成配对码
-docker compose exec api admin pair --user <USER_ID>
-```
-
-已有设备登录控制台后，可在「设备 → 添加设备」生成配对码（`POST /v1/pair/codes`，10 分钟有效）。
+已登录的用户也可在「账号与安全 → 登录设备 → 添加设备」生成配对码（`POST /v1/pair/codes`，10 分钟有效）。
 
 输出类似：
 
@@ -161,19 +90,7 @@ curl -sS -X POST https://agent.example.com/v1/pair \
   -d '{"code":"7KQ2MD","device_name":"MacBook","platform":"macos"}'
 ```
 
-返回的 `token` 只出现一次，客户端存进 Keychain/Keystore。之后所有请求带：
-
-```
-Authorization: Bearer <token>
-```
-
-用户端和管理端都用账户 + 密码登录（`POST /v1/auth/login`）。首次打开 `/admin/login` 时会要求设置管理员密码（`POST /v1/auth/password/setup`，至少 8 位），密码用 PBKDF2-HMAC-SHA256 存储；也可以在服务器上设置或重置：
-
-```bash
-docker compose exec api admin user passwd Alice 'secret-passphrase'
-```
-
-登录后可在「设置 → 账户密码」修改（`POST /v1/auth/password`）。控制台把 token 存在浏览器 `localStorage` 的 `wency.console.token`，收到 401 时立即清除并返回登录页。
+客户端保存返回的设备令牌，访问受保护的 HTTP 接口时发送 `Authorization: Bearer <token>`。Web 客户端使用同源 `localStorage` 中的 `wency.console.token`，收到未授权响应后清除失效会话。密码修改与重置见[账号管理](../DEPLOY.md#6-初始化管理后台与创建用户)。
 
 查看/撤销设备：
 
@@ -219,70 +136,62 @@ Anthropic 的 prompt cache 断点默认使用 1 小时 TTL（`ANTHROPIC_CACHE_TT
 
 ## 本地开发（不用 Docker）
 
-需要 Rust 1.85+。
+[Cargo.toml](../backend-rs/Cargo.toml) 声明的最低 Rust 版本为 1.85。下面的命令分别在仓库根目录的新终端中执行，使用本地测试目录和模拟模型。示例令牌只用于回环地址上的本地开发。
 
-后端：
-
-```bash
-cd backend-rs
-DATA_DIR=./data TURN_INLINE=1 \
-MODEL_PROVIDER=mock BROWSER_ENABLED=1 \
-EXECUTOR_URL=http://127.0.0.1:8090 EXECUTOR_TOKEN=dev \
-ADDR=127.0.0.1:8080 cargo run --bin api
-```
-
-执行器（另一个终端）：
+**执行器**　Linux 默认使用 Bubblewrap，需要可用的用户命名空间。macOS 使用系统的 `sandbox-exec`，在执行器终端先运行 `export SANDBOX_MODE=seatbelt`。
 
 ```bash
-cd backend-rs
-WORKSPACE_DIR=./data/workspace FILES_DIR=./data/files \
-SNAPSHOTS_DIR=./data/snapshots \
-EXECUTOR_TOKEN=dev \
-BROWSER_URL=http://127.0.0.1:8091 BROWSER_TOKEN=dev-browser \
-ADDR=127.0.0.1:8090 cargo run --bin executor
+WORKSPACE_DIR=./data-rs/workspace FILES_DIR=./data-rs/files SNAPSHOTS_DIR=./data-rs/snapshots \
+EXECUTOR_TOKEN=dev-executor-token ADDR=127.0.0.1:8090 \
+cargo run --locked --manifest-path backend-rs/Cargo.toml --bin executor
 ```
 
-浏览器侧车（第三个终端）：
+**API**　执行器和 API 使用相同的 `EXECUTOR_TOKEN`，共用文件目录。
+
+```bash
+DATA_DIR=./data-rs MODEL_PROVIDER=mock ADDR=127.0.0.1:8080 \
+EXECUTOR_URL=http://127.0.0.1:8090 EXECUTOR_TOKEN=dev-executor-token \
+cargo run --locked --manifest-path backend-rs/Cargo.toml --bin api
+```
+
+在另一个终端用 `curl -fsS http://127.0.0.1:8080/v1/ready` 核对就绪状态。按[前端开发步骤](../admin/README.md#本地开发)启动 Vite，首次访问 `/admin/login` 完成初始化。
+
+**浏览器侧车（可选）**　需要浏览器工具时，在 API 启动命令前设置 `BROWSER_ENABLED=1`，在执行器启动命令前设置 `BROWSER_URL=http://127.0.0.1:8091` 和 `BROWSER_TOKEN=dev-browser`。另开终端启动[浏览器侧车](../browser/README.md)。
 
 ```bash
 cd browser
-npm install
+npm ci
 npx playwright install chromium
-BROWSER_TOKEN=dev-browser PORT=8091 node server.js
+BROWSER_BIND=127.0.0.1 BROWSER_TOKEN=dev-browser PORT=8091 node server.js
 ```
 
-不想本地装 Chromium 时，用 `docker compose up -d browser` 起浏览器容器，然后把 `BROWSER_URL` 改成容器地址。
-
-创建用户并生成配对码：
-
-```bash
-cd backend-rs
-DATA_DIR=./data cargo run --bin admin -- user create Alice alice@example.com
-DATA_DIR=./data cargo run --bin admin -- pair --user <USER_ID>
-```
-
-测试：
-
-```bash
-cd backend-rs
-cargo test
-```
+Compose 默认只在容器网络中提供浏览器侧车端口。使用 Compose 部署整套服务时，执行器通过服务名 `browser` 访问侧车。
 
 ## API 速览
 
-所有 `/v1/*` 除 `/health`、`/pair`、`/setup/status`、`/hooks/{secret}` 外都需要 Bearer token。
+业务 HTTP 请求使用设备 Bearer 令牌。健康检查、就绪检查、OpenAPI、初始化状态、首次设置密码、登录和兑换配对码可在取得设备令牌前访问。生成新配对码需要已登录的设备。入站 Webhook 使用自己的密钥与校验规则，WebSocket 在连接后的首帧提交令牌。
+
+下表列出常用接口。完整路径和方法见[路由注册](../backend-rs/src/routes/mod.rs)和 [OpenAPI](../backend-rs/openapi.json)。
 
 | 方法 | 路径 | 用途 |
 |---|---|---|
 | GET | `/v1/health` | 健康检查（DB + executor + browser） |
-| GET | `/v1/ready` | readiness；DB/executor 不可用时 503 |
+| GET | `/v1/ready` | 数据库或执行器不可用，或浏览器明确报告故障时返回 503 |
 | GET | `/v1/openapi.json` | OpenAPI 3.1 文档；控制台「API 文档」页把它渲染成可检索的网页（参数、示例、curl） |
+| GET | `/v1/setup/status` | 查询首次初始化状态 |
+| POST | `/v1/auth/password/setup` | 首次设置管理员密码 |
+| POST | `/v1/auth/login` | 账号密码登录并创建 Web 设备 |
+| POST | `/v1/auth/password` | 修改当前用户密码 |
+| POST | `/v1/pair/codes` | 为当前用户创建配对码 |
 | POST | `/v1/pair` | 配对码换设备 token |
 | GET | `/v1/me` | 当前设备 + 当前用户 |
 | GET | `/v1/models` | OpenAI 兼容模型列表（`wency`、已注册 provider、`provider/model`；配置 embeddings 时含 embedding 模型） |
 | POST | `/v1/embeddings` | OpenAI 兼容 embeddings 代理；支持字符串/字符串数组、`encoding_format=float\|base64`，需要配置 `OPENAI_API_KEY` 与 `EMBEDDING_MODEL` |
 | POST | `/v1/chat/completions` | OpenAI 兼容对话入口；支持 `stream`、`tools`/`tool_choice` 客户端函数调用、`messages` 内联图片、`Idempotency-Key`（`user` 仅为客户端兼容字段，可忽略）；system/developer 消息作为本轮客户端指令，`model` 可写成 `provider/model` |
 | GET/POST | `/v1/bots` | 当前用户的 Bot 列表/新建 |
+| GET/POST | `/v1/teams` | [群聊](#bot-teams)列表和创建 |
+| GET/PUT | `/v1/teams/{team_id}` | 时间线、成员、指派及群设置 |
+| POST | `/v1/teams/{team_id}/messages` | 用户发言、选择成员、引用及投递资料 |
 | GET/POST | `/v1/goals` | 目标列表/新建；`?bot_id=&status=` |
 | GET/POST | `/v1/memories` | Bot 记忆列表/新增；`?bot_id=` |
 | GET | `/v1/memories/search?q=` | 语义/子串记忆检索 |
@@ -290,20 +199,40 @@ cargo test
 | PATCH/DELETE | `/v1/goals/{id}` | 更新状态/目标、删除 |
 | GET/PATCH/DELETE | `/v1/bots/{id}` | Bot 详情/更新/归档；`POST /v1/bots/{id}/restore` 恢复 |
 | GET/PUT | `/v1/bots/{id}/settings` | Bot 级设置与工具 allowlist（覆盖用户级设置） |
-| GET/POST | `/v1/conversations` | 会话列表/新建；`?bot_id=&limit=&offset=` |
+| GET/POST | `/v1/conversations` | 会话列表或新建。查询支持 `bot_id`、`limit`、`offset` 和 `summary_only=true`（简短脱敏标题，消息预览为空） |
 | GET | `/v1/conversations/{id}/messages` | 消息分页；`?limit=&after_seq=&before_seq=`，返回 `first_seq`/`last_seq`/`has_more` |
+| POST | `/v1/drafts/resolve` | 按设备所属账号只读查询[发送回执和可用附件](#draft-recovery) |
 | GET | `/v1/conversations/{id}/export?format=markdown\|json` | 导出会话 |
 | PATCH/DELETE | `/v1/conversations/{id}` | 重命名/归档/删除会话 |
-| POST | `/v1/conversations/{id}/branch` | 从指定消息分支新会话 |
+| GET | `/v1/conversations/{id}/branch-preview` | [分支预览](#branch-redo)，必填 `message_seq` |
+| POST | `/v1/conversations/{id}/branch` | 复制普通历史或用 `redo` 创建分支草稿 |
 | DELETE | `/v1/conversations/{id}/messages/{seq}` | 删除单条非 tool 消息 |
 | POST | `/v1/conversations/{id}/messages/{seq}/regenerate` | 删除该回答及其后内容并重新生成 |
 | POST | `/v1/conversations/{id}/turns` | 发起一轮；正文中的 `@path`、`@"path with spaces"`、`@https://…` 会展开为带 nonce 边界的只读上下文（最多 10 个，单条 20k 字符、总计 60k，外部页面经 SSRF 校验并按不可信数据处理） |
+| GET/POST/DELETE | `/v1/conversations/{id}/queue` | 查询、排到队尾、按版本撤回全部待发消息 |
+| PATCH/DELETE | `/v1/conversations/{id}/queue/{item_id}` | 编辑或撤回一条待发消息 |
+| POST | `/v1/conversations/{id}/queue/reorder` | 提交完整的待发顺序 |
+| POST | `/v1/conversations/{id}/queue/pause`、`…/resume` | 暂停或明确继续后续消息 |
 | GET/PUT/DELETE | `/v1/conversations/{id}/heartbeat` | 会话心跳：周期性 prompt（最短 60 秒），prompt 中的 `@` 引用会在触发时展开；仅在会话空闲时触发，遗漏 tick 合并为一次 |
 | POST | `/v1/conversations/{id}/heartbeat/pause`（或 `/resume`） | 暂停/恢复心跳；恢复后从当前时间重新计时 |
-| GET | `/v1/turns/{id}` | turn 状态、token/cost 用量 |
+| GET | `/v1/turns/{id}` | turn 状态、token/cost 用量和当前能否恢复（`can_resume`） |
 | POST | `/v1/turns/{id}/cancel` | 取消 |
+| POST | `/v1/turns/{id}/pause`、`…/resume` | 请求[主动暂停](#turn-pause)，或继续暂停及可恢复的中断任务 |
+| GET/POST | `/v1/turns/{id}/side` | 读取本地进度与[侧问](#turn-pause)记录，或发起一次独立模型请求 |
+| GET/POST | `/v1/turns/{id}/instructions` | 查询或提交[本回合补充](#turn-instructions) |
+| GET | `/v1/conversations/{id}/instructions` | 按 `before_seq` 翻页查询本会话补充记录 |
+| GET | `/v1/executions` | 按状态、会话和游标筛选[执行记录](#execution-records) |
+| GET | `/v1/executions/decisions?review_only=false&offset=0` | 当前用户、当前设备可处理的决定与总数。每页 30 项 |
+| GET | `/v1/turns/{id}/execution` | 查询单次任务的进度、步骤、文件、参与者和用量 |
+| GET | `/v1/turns/{id}/review` | [交付审阅](#task-review)、文件版本、验证记录与审阅决定 |
+| GET | `/v1/turns/{id}/review/files/{key}`、`…/download` | 预览、`?diff=true` 差异或下载交付版本 |
+| POST | `/v1/turns/{id}/review/accept`、`…/revise`、`…/withdraw` | 确认当前版、带原文或选中文件发起关联修改，或撤回本次验收 |
 | GET/POST | `/v1/snapshots` | 工作区快照列表/创建 |
-| POST | `/v1/snapshots/{id}/restore` | 恢复工作区快照 |
+| GET | `/v1/snapshots/{id}/restore-preview` | [完整工作区恢复](#workspace-recovery)预览 |
+| GET | `/v1/snapshots/{id}/files/{index}/download` | 下载指定快照文件 |
+| POST | `/v1/snapshots/{id}/restore-prepare` | 按当前预览版本保存保护副本 |
+| POST | `/v1/snapshots/{id}/restore` | 传入保护回执和明确确认，返回核对结果 |
+| GET | `/v1/snapshots/recoveries` | 最近 30 条保护和恢复记录 |
 | GET | `/v1/snapshots/{id}/diff` | 查看快照与当前工作区的差异（stat、diff、未跟踪文件） |
 | GET | `/v1/notifications` | 通知收件箱；`?unread=true&bot_id=&limit=&offset=` |
 | POST | `/v1/notifications/{id}/read` | 标记已读 |
@@ -311,14 +240,17 @@ cargo test
 | DELETE | `/v1/notifications/{id}` | 删除通知 |
 | POST | `/v1/notifications/read-all` | 全部已读 |
 | GET | `/v1/notifications/unread-count` | 未读数 |
-| GET | `/v1/approvals?status=pending&limit=&offset=` | 待审批 |
+| POST | `/v1/notifications/activity` | 同步当前设备的活动、可见通知与待处理事项 |
+| GET/POST | `/v1/web-push` | 查询或更新当前设备的浏览器推送设置 |
+| GET | `/v1/approvals?status=pending&turn_id=&limit=&offset=` | 当前有效的提问与审批。`turn_id` 可选，`status=all` 含历史记录 |
 | GET | `/v1/approvals/{id}` | 审批详情 |
-| POST | `/v1/approvals/{id}/decision` | `allow_once` / `allow_always` / `deny` |
-| GET/POST | `/v1/files` | 文件列表（`limit`/`offset`）/上传（multipart，≤50MB） |
+| POST | `/v1/approvals/{id}/decision` | 提交 `decision` 和当前 `version`。一次授权 `allow_once`、拒绝 `deny`、匹配到 `allow_key` 时可选的长期授权 `allow_always`。回答提问使用 `allow_once` 和 `answer`，可选题支持 `skip` |
+| GET/POST | `/v1/lookup` | 搜索账号有权查看的内容。`kind` 选范围，`pinned_only=true` 只看已固定，可组合筛选后分页。旧的 `kind=saved` 仍查看全部固定内容。POST 按 `key` 和 `pinned` 更新固定状态。 |
+| GET/POST | `/v1/files` | 文件列表（`q` 按文件名匹配字面子串，`id` 精确定位本人文件，筛选后按 `limit`/`offset` 分页）/上传（multipart，≤50MB） |
 | GET/DELETE | `/v1/files/{id}` | 下载（支持 Range）/删除未附加文件 |
 | GET | `/v1/files/{id}/text` | 读取提取后的文档文本（分页） |
 | GET | `/v1/sync?since_seq=` | 断线增量同步 |
-| GET/PUT | `/v1/settings` | 模型、审批、上下文/token 预算、成本单价 |
+| GET/PUT | `/v1/settings` | 模型、审批、上下文/token 预算、成本单价、忙时发送偏好 `busy_send_mode` |
 | GET/PUT/DELETE | `/v1/model-profiles` | 按 `provider`/`model` 配置上下文长度、最大输出 token、思考程度（low/medium/high）和图片输入；DELETE 用查询参数指定模型 |
 | GET/PUT | `/v1/config` | 服务端运行时配置；密钥只返回是否已配置；`POST /v1/config/restart` 重启容器内 API |
 | GET | `/v1/secrets` | 凭证名称列表（不返回值） |
@@ -359,7 +291,7 @@ WebSocket 首帧：
 {"type":"hello","token":"<device token>","since_seq":0}
 ```
 
-`hello` 响应包含 `server_seq` 和 `replay_truncated`。如果 `replay_truncated=true`，说明内存重放超过 200 条，客户端应先调用 `/v1/sync`。
+`hello` 响应包含 `server_seq` 和 `replay_truncated`。服务端先订阅实时事件，再读取该用户的事件序号。若 `replay_truncated=true`，说明待重放的历史事件超过 200 条，客户端应先调用 `/v1/sync`。握手序号之后的事件走实时通道。消费者落后超过广播缓冲区时连接会关闭，重连后需要重新同步。
 
 客户端可以发送 ack：
 
@@ -381,7 +313,273 @@ WebSocket 首帧：
 
 断线后先 `GET /v1/sync?since_seq=<最后 seq>`，再重连 WS。服务端重启时，`queued/running` 的 turn 会被标记为 `interrupted`，不会永久卡住。
 
-同一会话同时只允许一个 active turn（`queued/running/waiting_approval`）；第二个请求返回 `409`。同一用户默认最多 4 个并发 active turn，可用 `MAX_CONCURRENT_TURNS_PER_USER` 调整。
+聊天页只在 `can_resume=true` 时提供「继续执行」。交互回合在用户消息和附件落库后排队，或在下一次模型请求前保存检查点。处理模型输出和执行工具前会撤下检查点。服务重启后，只能恢复当前用户会话末尾、没有待审批或待确认工具结果、没有被取消且检查点仍与最后一条完整消息匹配的回合。缺失检查点的旧记录和后台任务不能使用此入口。
+
+恢复在同一事务中认领原回合并删除该回合未完成的回答草稿。并发请求只有一个能认领，状态变化返回 409，超过并发限制返回 429。已完成的工具结果、已用步数、验证进度及已记录的用量保留。恢复会重新准备上下文并调用模型，相关钩子可能再次触发，模型也可能决定发起新的操作。未返回用量的中断请求仍可能被提供商计费。
+
+同一会话同时只允许一个 active turn（`queued/running/waiting_approval/paused`）。直接发送成功或以相同内容重试已创建的请求时返回 `202` 和原回合。忙时提交新请求返回 `409`。同一用户默认最多 4 个并发 active turn，可用 `MAX_CONCURRENT_TURNS_PER_USER` 调整。
+
+<a id="conversation-queue"></a>
+
+### 交互会话的待发消息
+
+启用方法见[部署说明](../DEPLOY.md#conversation-queue)。空闲且待发列表为空时使用 `POST …/turns`。忙时选择排队或队列仍有待发项时使用 `POST …/queue`。选择直接执行时使用[当前回合补充接口](#turn-instructions)。队列提交成功表示服务端已受理。服务端独立派发，领取前的正文保存在待发列表中。
+
+两种新回合入口都支持可选布尔值 `require_review`，默认 `false`。对话选项中的「完成后由我验收」和原输入框的 `/review ` 前缀由 Web 客户端转换为该字段。正文、附件和该字段一起参与请求去重。发送后只绑定这一次交付，已有排队和直接执行偏好保持原值。通过「引用回复」添加的 `> ` 引用行按原文保留，新写在引用外的 `@` 仍可加载资料。
+
+下表的相对路径均以 `/v1/conversations/{id}/queue` 为起点，认证使用设备令牌。成功响应为 `200` 和当前[队列快照](../admin/src/api-types/QueueResponse.ts)。所有操作都以当前账号和会话限定可见范围。
+
+| 方法和相对路径 | 参数示例 | 使用规则 |
+| --- | --- | --- |
+| GET | 无 | 返回 `enabled`、`dispatch_enabled`、`revision`、`items`、`pause_reason`、`predecessor_id`、`blocked_item_id`、`receipt` |
+| POST | `{"client_msg_id":"m-42","text":"整理风险","attachments":[]}` | 客户端生成唯一标识，重试保持原标识和内容。返回 `receipt.id`、`turn_id` 和 `withdrawn` |
+| PATCH `/{item_id}` | `{"revision":3,"text":"整理前三个风险","attachments":["file-id"]}` | 整体替换正文和附件。移除所有附件传空数组 |
+| DELETE `/{item_id}?revision=4` | 无请求体 | 仅撤回该条，重复撤回返回当前快照 |
+| DELETE `?revision=5` | 无请求体 | 一次撤回该版本的全部待发项，已启动的回合不受影响 |
+| POST `/reorder` | `{"revision":6,"ids":["item-b","item-a"]}` | 完整的待发项 ID 必须各出现一次 |
+| POST `/pause`、`/resume` | `{"revision":7}` | 暂停不取消当前回合。继续只确认后续任务，不重试前序回合 |
+
+**去重和冲突**　新请求先查同会话的 `client_msg_id`。同一原始正文和有序附件 ID 列表可安全重试。即使待发项已编辑，重试最初的 POST 也只返回回执，保留编辑结果。直接发送的请求改从队列重试时，已有回合会作为回执返回。待发项未领取时，改走直接发送会返回 409，领取后可查到原回合。迁移前没有请求摘要的旧回合沿用原直接重试行为，跨入口无法核对时返回 409。
+
+**容量和附件**　每个会话最多 20 条待发消息，每条 1–32000 个 Unicode 字符且不能全为空白，附件至多 16 个不同的本人文件 ID。`client_msg_id` 非空且不超过 128 字节。文件通过原上传接口保存，入队和派发分别核验归属。列表里的 `attachments` 包含 `id` 和 `name`，已删除文件的名字为 `null`。正文中的引用和附件预览在建立回合前读取。
+
+**版本与错误**　`queue.changed` 的事件负载只包含 `{"revision":8}`。收到通知、重连、页面重新可见或修改冲突后重新 GET，忽略低于本地版本的快照。400 表示内容、附件或排序不合法，403 表示试用写入未开放，404 表示没有可见的目标。409 可能是版本过期、标识冲突或状态变化。若 `code=queue_item_dispatched`，同一响应的 `turn_id` 可用于定位已启动回合。429 表示待发列表已满，保留草稿。每次用户操作都应使用刚读到的版本，不能把过期排序静默套用到新版。
+
+**执行与恢复**　派发器在入队、终态事件、容量释放和服务启动时核对状态，每 15 秒补查。审批未决或用户并发已满时等待。成功后只领取下一项。`manual` 表示手动暂停，`failed`、`cancelled`、`interrupted` 和 `unknown` 需要核对前序操作，`permission` 表示账号、会话或 Bot 不可用。`attachment` 用 `blocked_item_id` 指明问题条目。修正或撤回该条后，如有剩余项仍需确认继续。若要恢复中断的原回合，先按 `can_resume` 使用 `/v1/turns/{id}/resume`，核对结果后再确认队列。
+
+待发项尚未处理完时，重新生成旧回答会返回 409，防止回退历史。Webhook 等其他入口仍沿用原协议。确认继续只适用于已核对的前序回合及其结果。即使已经确认，等待容量期间如果有其他回合插入，队列也会以 `unknown` 暂停，`predecessor_id` 指向需要重新核对的最新回合。手动暂停期间当前任务失败或被取消，暂停原因会更新，旧版本的确认请求返回 409。
+
+**数据保留**　`conversation_queues` 和 `queue_items` 继承会话所有权，随会话删除。领取或撤回时清除待发表中的正文和附件引用。已派发回执保留回合关联，已撤回回执按 24 小时窗口去重，后续入队时清理到期记录。撤回不会删除已上传的文件。会话导出仅包含对话历史，`admin user export` 在 `pending_inputs` 单列本人的待发项，实例备份含队列状态。
+
+<a id="draft-recovery"></a>
+
+### 本地草稿和发送回执
+
+浏览器按账号、设备和目标对话保存草稿。新对话按 Bot 区分。草稿包括文字、选区、附件标识与名称、本条发送方式和可选的原回合或修改对象。一次发送保留一份待核对的请求，之后输入的文字单独保存。退出账号时清除本机记录。浏览器限制持久化时沿用当前页面内存，已发送内容按原规则在服务端同步。
+
+`POST /v1/drafts/resolve` 只读，返回 [DraftStatus](../admin/src/api-types/DraftStatus.ts)。请求只需标识，草稿正文留在设备。`files` 可省略，`available` 返回仍归当前用户所有的文件标识。提交 `conversation_id` 时配对提供原 `client_msg_id`，补充消息加 `instruction_for`，修改请求加 `revision_for`，两者取其一。修改请求使用被修改版本所在的会话和回合。回执查找与附件检查共享一次数据库读事务。标识最长 128 字节，归属不匹配返回 `404`。
+
+| `state` | 客户端处理 |
+| --- | --- |
+| `draft` | 仅核对附件，例如 `{"files":["f1","f2"]}`。缺项可移除并重新添加 |
+| `turn` | 消息已提交或排队项已派发。`turn_id` 对应原回合 |
+| `queued`、`withdrawn` | `item_id` 对应待发项。已撤回的消息留给用户重新安排 |
+| `instruction`、`revision` | 原补充已登记，或该修改已生成关联回合。刷新原消息和对应记录 |
+| `missing` | 本次读取尚未查到。用户主动重试时，再次核对原标识及附件，沿用该次请求标识 |
+
+网络异常时保留原请求和后续草稿。刷新、恢复连接或返回前台时先读取回执。确认原任务已结束时，直接补充由用户选择作为新消息发送，或在有后续工作的情况下排队。
+
+已登记的补充如果在末步结束后进入 `not_applied`，当前对话可显示原文与去向按钮。转发使用固定的 `instruction-<补充 ID>` 作为新消息的 `client_msg_id`，与补充记录内的转入队列共用。`forward_status` 可从队列项或同一用户同一会话的已发回合取得。后续正在编辑的草稿与这次提交各自保存。`unconfirmed` 保留原送达状态，用户先在补充记录核对。
+
+<a id="turn-instructions"></a>
+
+### 任务执行中发送消息
+
+试用开关与名单见[部署说明](../DEPLOY.md#task-progress)。`GET /v1/me` 提供 `conversation_queue_enabled`、`turn_instructions_enabled`、`has_turn_instructions`、`execution_records_enabled` 和 `busy_send_mode`。其中 `has_turn_instructions` 表示账号已有补充记录，停用写入后仍可查看。
+
+`GET /v1/settings` 与 `PUT /v1/settings` 读写同一账号偏好。正文 `{"values":{"busy_send_mode":"direct"}}` 选择直接执行，`queue` 为默认的排队。更新时只传要改的字段。偏好决定 Web 输入框的默认动作，每个 API 仍执行自己声明的操作。上次偏好、单条临时选择、普通发送和手动审批各自独立。
+
+| 操作 | 请求与响应 |
+| --- | --- |
+| `POST /v1/turns/{id}/instructions` | 正文 `{"client_msg_id":"req-314","text":"只列三点"}`。返回 `200` 和一条 [TurnInstruction](../admin/src/api-types/TurnInstruction.ts)。请求标识非空且最多 128 字节，纯文本 1–4000 字，每回合最多 20 条。`@` 引用按原文传入 |
+| `GET /v1/turns/{id}/instructions` | 该回合的全部回执，按服务端 `seq` 升序排列 |
+| `GET /v1/conversations/{id}/instructions?before_seq=…` | 读取指定序号之前最近的 40 条。首次省略游标，每页按 `seq` 升序，传回 `next_before_seq` 读取上页。两个查询都返回 `{enabled, items, next_before_seq}` |
+
+**提交与重试**　按当前设备所属用户、会话、Bot 和目标回合检查归属。相同回合、相同 `client_msg_id`、相同正文返回原回执。已完成的回合收到末步补充时直接保留为 `not_applied`。空白或超限返回 `400`，功能关闭时的新请求返回 `403`，查找其他用户的回合返回 `404`。标识复用但内容变动、非交互回合或等待提问与审批时返回 `409`。带附件或额外字段返回 `422`，超过 20 条返回 `429`。已受理请求仍可用原标识查询回执。
+
+| 回执 `status` | 页面显示 | 可核对的事实 |
+| --- | --- | --- |
+| `pending` | 待加入 | 本回合已经保存该条补充，等待下次准备模型请求 |
+| `sending` | 等待模型回执 | 确定了 `target_step`，正在等待模型返回。步骤编号从 1 开始 |
+| `applied` | 本轮已接收 | 本次请求携带该补充，已收到模型事件或成功响应。`message_seq` 与 `applied_at` 指向保存的用户消息与加入时间。`turn_status` 对应原回合，完成后入口显示「本轮已完成」，切到新回合后显示「原任务已完成」 |
+| `not_applied` | 已保留，待安排 | 原回合已结束、上下文已满、权限变更或功能已关闭。`reason` 标明原因 |
+| `unconfirmed` | 送达待确认 | 请求已进入发送阶段，收到模型响应之前连接中断等导致结果仍待确认。`reason=no_ack` |
+
+[回合主循环](../backend-rs/src/agent/turn/core.rs)在上批工具全部结束后读取待加入内容。按序逐条检查剩余空间，整条放入或保留。模型重试和切换服务复用本批内容，之后到达的补充进入下一次准备。模型回传有效事件或成功完成后，[回执服务](../backend-rs/src/services/instructions.rs)在同一事务中提交用户消息、回执、检查点及事件，随后才创建回复草稿。`instruction.changed` 仅用于触发重新读取。首次加载、断线重连、任务结束和原消息删除时均从 REST 更新记录。
+
+**保留与转入队列**　仅在用户确认后，把可重用的原文作为新任务提交至本会话的待发接口。使用固定 `client_msg_id=instruction-{补充 ID}`，`forward_status` 表示 `queued`、`dispatched` 或 `withdrawn`。转入后适用[队列去重与撤回窗口](#conversation-queue)。已加入的正文只在消息表保存，单条消息删除后原回执的 `message_seq` 为空，`text` 为空串。删除会话会一并清理回执。`admin user export` 的 `turn_instructions` 单列本人回执，备份包含回执表。
+
+<a id="turn-pause"></a>
+
+### 主动暂停、继续与独立侧问
+
+开关和试用范围见[部署说明](../DEPLOY.md#turn-review)。`GET /v1/me` 返回账号实际可用的 `turn_pause_enabled`、`side_questions_enabled` 和 `task_review_enabled`。以下路径以 `/v1/turns/{id}` 为起点，要求本人设备令牌。
+
+| 操作 | 行为 |
+| --- | --- |
+| `POST /pause` | 空请求体，返回 `200` 和 [TurnResponse](../admin/src/api-types/TurnResponse.ts)。交互回合处于 `queued` 或 `running` 时，`pause_requested=true` 表示等待当前操作结束。重复点击读取同一状态，已结束时保留终态。审批或提问中返回 `409`，处理后可暂停 |
+| `POST /resume` | 空请求体，`paused` 和有有效检查点的 `interrupted` 共用。以同一回合 ID 继续。服务端核对最后已提交消息、同会话后继、审批、取消状态和检查点。主动暂停还复核账号、Bot、会话、步数及用量预算，冲突返回 `409`。两个并发请求中只有一个取得执行权 |
+| `GET /side` | 返回 [SidePage](../admin/src/api-types/SidePage.ts)。本地读取进度、已提交消息截止位置 `through_seq`、时间、工具返回次数、主任务用量、当前模型及每百万 tokens 的输入输出美元单价、`quote` 与本轮问答历史 |
+| `POST /side` | 传入 `{"client_msg_id":"q1","through_seq":3,"quote":"…","question":"目前处理到哪一步？"}`，返回 `202` 和 [SideAnswer](../admin/src/api-types/SideAnswer.ts)。`through_seq`、`quote` 取自摘要。通过 GET 跟踪 `running / completed / failed / interrupted` |
+
+主动暂停在工具批次和结果全部落库后生效。若暂停先于新工具批次的认领，已发出的模型请求照常计入用量，继续时重新生成下一步。当前请求直接返回最终答案时允许正常完成。`paused` 保留会话占用与一个用户并发名额，待发队列保持原顺序。重启保留 `paused`，停用入口仍可通过 `/resume` 和 `/cancel` 处理。`turn.pause_requested`、`turn.paused` 事件用来刷新任务卡。
+
+侧问正文 1–2000 字，标识最多 128 字节。每回合至多 20 条，同一用户同时运行 1 条。原标识、问题和截止位置一起重试可取得原回执。价格或模型变化时刷新报价后再发。独立请求使用本次任务截止位置前至多 12 条已提交的用户和助手文字节选，总计至多 8000 字，输出上限 1024 tokens。另附最近 12 条工具回执的内置工具名，其他名称统一记为 `other`。回执表示工具已有响应，实际结果以主任务记录为准。工具参数与原文、附件列表、推理、草稿和主任务的执行权限留在主线。用量计入账号总量与日预算，`estimated` 标明估算，`cost_usd=null` 表示价格待配置。服务重启时在途问题标为 `interrupted`，由用户决定后续提问。
+
+用户选择「加入当前任务」时，客户端用 `side-<回答 ID>` 作 `client_msg_id` 调用[补充接口](#turn-instructions)，`instruction_status` 返回对应回执。侧问表随原回合清理，账号导出中单列 `side_questions`。
+
+<a id="execution-records"></a>
+
+### 执行记录与详情
+
+对话在等待期间展示一行当前动作，收到正文增量后直接显示内容。「进展」根据当前回合的已成功工具回执、服务和助手状态、暂停请求和检查点生成摘要。执行细节保留在「执行过程」「执行详情」。停止或中断时，已确认的写入和回执待核对的操作分别展示。可恢复性以服务端 `can_resume` 和当前操作回执为准。
+
+`GET /v1/executions?filter=all&limit=20` 按 `created_at` 和回合 ID 倒序返回 `{items,next_before}`。可选 `conversation_id` 限定会话，`limit` 取 1–50，下一页把 `next_before` 作为 `before`。最后一页游标为空。列表以回合为单位，含对话、定时任务等有回合 ID 的执行。仅执行命令的作业继续在 `/jobs` 中查看。待发项领取后进入执行记录。
+
+| `filter` | 显示范围 |
+| --- | --- |
+| `all` | 当前账号的全部可见回合 |
+| `active` | `queued`、`running` |
+| `attention` | 存在有效问题、操作授权、签收或可人工恢复的回合。普通主动暂停保留在会话 |
+| `review` | `completed` 且当前用户有明确、有效的待签收版本，`review_status=pending` |
+| `ended` | `completed`、`cancelled`、`failed`、`interrupted` |
+
+筛选可以重叠。`status` 取自回合，`action` 取自已观察到的状态、提问与工具活动，完成后的延迟事件保留原终态。普通完成回合的 `review_status` 为 `null`。阅读、下载、批注和点击通知各自保留本身的含义。`first_message_seq` 用于跨越最近 200 条消息的窗口定位原始任务，`/conversations/{conversation_id}?turn={id}` 可以直接打开。
+
+**按决定查询**　Web 端「待我处理」和「待验收」使用 `GET /v1/executions/decisions`，返回 [DecisionPage](../admin/src/api-types/DecisionPage.ts)。`items` 按更新时间倒序，`total` 是匹配的决定数量。同一回合里一个提问和一次写入分别计算。任务板只按最终交付签收一次，独立写入、预算和人工恢复各有入口。该列表也涵盖需要本人处理的待发队列、协作指令、已请求的投递及待核对回执。`review_only=true` 筛选个人签收与任务板最终验收。内容、版本和权限以打开后的原资源为准。
+
+**原处与历史**　消息的可选 `delivery` 标记关联交付状态，工具回复的 `approval` 指向对应的处理记录。通知列表读取时核对 `approval_status` 与 `review_status`。原审批、审批页、管理概览和列表按同一有效期与处理状态计算。Web 端提交审批时携带 `version`，过期或已有结果返回 `409`。历史客户端仍可按原有审批 ID 提交。详见[第二轮验收](product-upgrade-v2-acceptance.md)。
+
+**消息中的下载入口**　开启审阅后，`GET /v1/conversations/{id}/messages` 的最终回复可带 `outputs`，最多三个 [ChatOutput](../admin/src/api-types/ChatOutput.ts)。每项包含 `key`、展示用 `path` 和字节数 `size`。使用这条消息的 `turn_id` 和该 `key` 调用 `GET /v1/turns/{turn_id}/review/files/{key}/download`。服务端核对归属和快照，读取这一回合结束时的文件。文件名相同的后续写入保留各自的版本。即使最后的工具调用之后只有文件，入口也会跟随对应消息。
+
+适用范围为本次成功写入、有快照记录、变化为新增或修改、大小在 8 MiB 以内且符合审阅访问规则的文件。消息页只查询元数据。既有附件使用 `attachments`，其余改动从交付详情查看。旧快照的路径来源沿用原记录，升级时保留原来的查看入口。
+
+`GET /v1/turns/{id}/execution` 返回 [ExecutionDetail](../admin/src/api-types/ExecutionDetail.ts)。同一个读取事务获取摘要、最近 200 条重要事件和最多各 100 条审批、子代理及消息关联文件。`incomplete=true` 表示部分记录，例如事件过期、相关行截断或字段缺失。步骤按发生顺序显示，工具结果包含工具名、结果状态和耗时。输入、输出和总用量使用回合已记录值。`cost_usd` 返回已保存的正数费用，缺少可靠价格时返回 `null`，页面显示“价格待配置”。
+
+**可见范围**　入口按账号开放。列表、详情、游标和关联资源都检查用户归属，管理员查询也遵守同一范围。关闭入口返回 `403`，其他用户的回合或游标返回 `404`。目标使用交互请求首行、定时任务名称或来源标签。可疑凭证与结构化参数使用简短替代名。步骤使用预选字段，原始工具输入输出、审批回答、密钥和自动化提示词留在各自来源中。执行记录页与历史定位页的导航使用 `summary_only=true`。见[验收与回退](progress-acceptance.md#b1)。
+
+<a id="task-review"></a>
+
+### 交付审阅与关联修改
+
+启用审阅后，`GET /v1/conversations/{id}/messages` 在原回复上返回可选的 `outputs` 与 `revisions`。工作区快捷入口最多 3 个，来自本回合已确认的文件写入。附件保留原文件地址，共享工作区的其他变化可以在回复下按需展开。服务端停止回合后会尝试保留已确认的文件，`delivery=partial` 表示可用的部分结果。草稿更新与正式落库都按回合状态检查，停止前的已保存草稿仍可见。
+
+`revisions` 按明确的修改关系从早到晚列出同一用户的关联回合，每次最多 32 层。单次修订包括进度、修改要求、最多 32,000 字的正文、最多 16 个附件和本回合文件入口。`truncated` 引导用户打开完整正文，`more` 可转入后续记录。最新可用版本由完成状态和内容决定。修订等待中、失败、停止或中断时保留前一版。详情见 [ChatRevision](../admin/src/api-types/ChatRevision.ts) 和[复验用例](product-upgrade-v2-02-acceptance.md#ux04)。
+
+启用审阅时，`GET /v1/conversations` 对只有一个修订回合且原会话仍可见的记录返回可选字段 `revision_of`，指向本账号的上一级会话。客户端只在「最近对话」和选择助手进入最近对话时按已载入的关联归并。搜索、全部对话、修订过程链接、权限和独立工作区沿用原会话标识。在修订会话中新增独立回合后，列表恢复单列。关闭审阅时省略该字段。
+
+入口为 `/conversations/{conversation_id}?turn={id}&review=1`。每次查询限定当前用户、原会话、任务和执行范围。以下相对路径以 `/v1/turns/{id}/review` 为起点。
+
+| 操作 | 返回内容 |
+| --- | --- |
+| `GET` | [TaskReview](../admin/src/api-types/TaskReview.ts) 包括范围、始末时间、基准与结束快照 ID、内容版本、当前工作区与结束版本的比较、可用能力、验证和人工决定。任务结束后可读 |
+| `GET /files/{key}` | 使用清单里的 `key` 获取文本预览。加 `?diff=true` 读取同一路径的始末差异。`binary` 表示二进制，`truncated` 表示部分内容。版本和真实路径均由服务端决定 |
+| `GET /files/{key}/download` | 返回结束版本或原附件的字节流，`Content-Disposition: attachment`。操作依照清单中的 `can_preview / can_download / can_diff / can_select` |
+| `POST /accept` | 提交 `{"version":"<signoff_version>"}`。同一版本重复确认读取同一结果。历史自主审阅保留空请求体调用方式 |
+| `POST /withdraw` | 提交 `{"version":"<signoff_version>"}`。标记 `withdrawn_at`，保留原交付与已有操作 |
+| `POST /revise` | 传 `{"client_msg_id":"edit-1","feedback":"按编号倒序","file_keys":["change-0"],"version":"<signoff_version>"}`。纯文字使用空 `file_keys`。返回 `202` 与 `{turn_id,conversation_id}`。原记录改为 `changes_requested`，两端分别提供 `revision` 和 `parent`。原标识、对应版本、反馈和有序文件清单相同的重试返回原关联任务 |
+
+**签收版本**　`requested_at` 表示已约定签收。`signoff_version` 在交付时绑定这次原文和结果记录，`pending` 表示当前有效，`can_decide` 指示当前可操作性。按签收约定提交时，请使用 `signoff_version`，工作区的 `version` 用于对照检查。版本变化、撤回或过期返回 `409`。已签收的版本保留决定。纯文字修改引用该版本的原文，修改后的新版沿用签收要求。
+
+**版本与范围**　`shared=true` 表示共享工作区，清单按“期间变化”呈现。`baseline` 和 `end` 是影子 Git 提交，`version` 和命令的 `version` 是可直接对照的内容树。`current` 为 `true` 表示当前可见文件与结束版本相同，`false` 表示已变化，`null` 表示缺少比较条件。`partial` 汇总清单截断、基准缺失、大文件和快照清理等情况。每次最多展示 200 项工作区文件、100 个交付附件和最近 100 条验证回执。快照文件预览与差异源文件限 128 KiB，下载限 8 MiB。快照清理后，文件元数据、历史命令回执和原对话附件按各自保留规则读取。
+
+**验证结论**　`execution.summary.verification` 是结束时的记录，审阅页还对照当前工作区。通过仅表示已记录的测试命令在对应版本返回成功。服务端在执行器返回时提取命令名、脱敏摘要、开始与结束时间、退出码和受检版本。可识别的独立命令包括 `cargo test`、`npm test`、`pytest`、`python3 -B -m unittest` 和 `node --test`。任意脚本、串接命令和模型文字各自保留在步骤或对话中。
+
+| `verification` | 含义 |
+| --- | --- |
+| `passed` | 已识别的测试回执成功，所核对内容版本相同 |
+| `failed` | 命令失败或超时。仅相同命令与目录的重跑才会替代旧结论 |
+| `not_run` | 本次没有识别到测试命令，或测试工具明确报告运行 0 项 |
+| `missing` | 缺少退出码、受检版本或完整回执 |
+| `stale` | 验证期间、验证后至结束时或当前可见工作区内容已变化 |
+
+**修改与保留**　每份交付只能作一次决定。修改要求支持 1–4000 字，文件修改选 1–16 个不同文件，合计至多 16 MiB。快照内容按用户文件配额保存，原附件复用。新对话沿用同一 Bot 的正常执行权限、审批、预算和工作区，继承原文或所选文件和反馈，`@` 引用按原文处理。关联任务有独立的执行状态。请求体校验、停用、归属、决定冲突、文件大小或容量限制分别使用 `400/422`、`403`、`404`、`409`、`413` 和 `429`。`turn.reviewed` 和 `turn.review_withdrawn` 通知其他设备刷新。清理回合同时清理审阅表及命令回执。账号导出中单列 `task_reviews`。见[交付验收](review-acceptance.md#b2)。
+
+<a id="branch-redo"></a>
+
+### 从用户消息新建分支
+
+`GET /v1/me` 的 `branch_redo_enabled`、`snapshot_restore_enabled`、`bot_teams_enabled` 分别控制重做、完整恢复和群聊的写入口。`has_bot_teams` 供停用后展示已有群。每项按账号独立启用，参见[部署配置](../DEPLOY.md#branch-team)。
+
+1. 选一条正式的用户输入，以该对话内的 `seq` 调用 `GET /v1/conversations/{id}/branch-preview?message_seq=123`。`message_count`、`first_seq` 和 `last_seq` 对应此前的已提交历史。`prompt` 是选中输入，`files` 按 `message_seq` 区分草稿附件和历史附件。详细数据参见 [BranchPreview](../admin/src/api-types/BranchPreview.ts)。
+2. `can_create=true` 时，把预览返回的 `version` 和新的请求标识原样放入下列请求。选择 `redo` 时由服务端决定标题和截止位置。原有普通复制仍可单独传 `title`、`up_to_seq`。
+
+```http
+POST /v1/conversations/{id}/branch
+Content-Type: application/json
+
+{"redo":{"message_seq":123,"version":"<预览版本>","client_msg_id":"<本次 UUID>"}}
+```
+
+3. 用返回的 `id` 打开新会话。`GET /v1/conversations/{id}` 的 `branch.source_id` 可回原对话，`branch.text` 和 `branch.files` 是初始草稿。历史按顺序复制到新消息，引用同一账号的附件。分支共享原工作区。用户明确发送后按正常任务的工具权限、审批与预算处理，首个回合入库时消费初始草稿。即使删除原对话，仍保留分支历史及初始草稿引用的附件。用户在输入框继续编辑的内容遵循普通输入框生命周期。
+4. 同一账号用相同标识重试同一请求会得到同一份分支。改换位置、源内容或附件时返回 `409`，重新预览。停用后已有对话、初始草稿和预览仍可读。旧 `regenerate` 操作会改写原对话，Web 重做入口使用上述分支流程。
+
+<a id="bot-teams"></a>
+
+### 个人 Bot 群聊
+
+群、成员、消息、子会话和指派分别写入 `bot_teams`、`team_members`、`team_messages`、`team_sessions`、`team_assignments`。所有列表、详情、编辑、派发和引用都以访问令牌的账号为边界。群聊历史与普通会话、搜索、记忆和任务队列分别存放。
+
+```http
+POST /v1/teams
+Content-Type: application/json
+
+{
+  "name": "交付组",
+  "coordinator_id": "<开发 Bot ID>",
+  "allow_files": true,
+  "members": [
+    {"bot_id": "<开发 Bot ID>", "role": "整理开发方案", "allow_files": true},
+    {"bot_id": "<审查 Bot ID>", "role": "核对交付清单", "allow_files": true}
+  ]
+}
+```
+
+- `GET /v1/bots` 选择当前账号有效成员。群名 1–64 字，启用 1–8 位不同成员，协调者来自成员列表。`role` 是群内分工，最多 240 字。群和成员的 `allow_files` 默认均为 `false`。创建返回 `201` 和群对象，`revision` 初始为 1。
+- `GET /v1/teams` 按最近活动排序。`GET /v1/teams/{team_id}` 返回 [TeamPage](../admin/src/api-types/TeamPage.ts)，含成员、本页消息和相关指派。每页最多 50 条，按序号升序。`has_more=true` 时传 `?before_seq=<本页第一条序号>`。`active=true` 表示还有指派在排队或运行。
+- `PUT /v1/teams/{team_id}` 使用创建时的完整字段并加上最新 `revision`。名单以本次提交为准。成员退出、停用或分工改变后，相关待派发项转为 `blocked`。已完成回复保留当时的名字、Bot ID、模型和用量。再次加入可接收新的指派。
+
+```http
+POST /v1/teams/{team_id}/messages
+Content-Type: application/json
+
+{
+  "client_msg_id": "<本次 UUID>",
+  "revision": 1,
+  "text": "请分别核对这份交付清单。",
+  "mentions": ["<开发 Bot ID>", "<审查 Bot ID>"],
+  "quote_ids": ["<本群消息 ID>"],
+  "file_ids": ["<本人上传的文件 ID>"]
+}
+```
+
+**派发规则**　正文 1–8000 字。`mentions` 省略或为空时投给协调者，选择多人时按选择顺序各建一个独立子会话和一条指派。只有用户的结构化 `mentions` 参与分派。文本、网页、引用和回复中的 `@` 均作为内容。返回 `202` 和 `message_id`、`assignments`。重试使用相同请求 ID 和相同载荷，变更内容使用新 ID。版本过期或复用标识提交不同内容返回 `409`。
+
+**资料与权限**　可选本群最多 4 条消息，每条取前 2000 字的正文。最多选择 4 个通过 `POST /v1/files` 上传的 UTF-8 文本文件，每个上限 128 KiB，扩展名为 TXT、MD、CSV、JSON。读取时校验所属账号、存储目录、大小和摘要，核对用户与 Bot 两层 `read_file` 授权、群开关、成员开关及本次选择。成员模型收到当前正文、明确选择的资料、自己的 Bot 身份和群内分工。私聊历史、私有提示、记忆、凭证和其他群材料保持独立。本阶段给模型的工具列表为空。
+
+**运行与用量**　每个账号的群指派串行执行，排队和运行合计最多 32 项。按被点名 Bot 的配置解析模型，核对上下文、单次和当日额度，单次输出上限 2048 tokens，超时 90 秒。指派回执包含 `provider`、`model`、`session_id`、`response_id` 和用量，计入账号当日与累计用量。模型未回传用量时可用 `estimated` 识别估算。状态依次为 `queued`、`running`，终态为 `completed`、`blocked`、`failed` 或 `interrupted`。服务重启将待处理和执行中的指派标记为 `interrupted`，后续由用户重新发起。停用后保留只读历史。
+
+<a id="upgrade-api"></a>
+### 任务板、日常工作与协作项目
+
+以下路径均相对 `/v1`，使用设备 Bearer 身份。`GET /me` 的 `capabilities` 返回服务端当前授予该账号的功能名和历史入口。权限、账号与设备状态仍由服务端在请求时检查。数据结构见[OpenAPI](../backend-rs/openapi.json)，类型同步命令见[接口类型与 OpenAPI 同步](refactor-batch-6.md#修改响应字段)。写操作以响应中最新的版本为准。收到 409 时重新读取，保留用户草稿，核对差异后由用户再次提交。
+
+| 入口 | 方法和参数 | 返回与约束 |
+| --- | --- | --- |
+| `/teams/{team_id}/boards` | GET、POST `NewBoard` | 当前账号群聊里的任务板、结论和任务模板。创建时核对依赖、写入目标、成员权限与总预算。 |
+| `/boards/{id}/actions` | POST `BoardChange` | `approve`、`resume`、`budget`、`retry`、`accept`、`cancel`、`remember`。按 `revision` 提交，确认和保存结论核对交付版本。 |
+| `/boards/{id}/files/{run}`、`/board-notes/{id}` | GET 运行产物，DELETE 指定结论 | 下载指定不可变版本。删除结论保留原运行。 |
+| `/turns/{turn_id}/browser` | POST，字段 `operation` | 用 `view` 和 `frame` 查看。暂停后 `take`，设备票据用于 `click`、`type`、`press` 和 `scroll`。`prepare` 核对交还站点，`release` 交还，任务另行继续。`leave` 释放设备控制，`clear` 清理。 |
+| `/browser/logins` | GET 列表，DELETE `/browser/logins/{conversation_id}` | 当前账号主动保存的登录范围和期限，清除按对话执行。 |
+| `/reports`、`/reports/connections` | GET 汇总，POST 连接 | `connect`、`test`、`disconnect`。同一 Bot 的 GitHub 只读仓库和飞书模拟群分别授权。 |
+| `/reports/preview`、`/reports/plans` | POST `ReportSchedule`，POST `PlanChange` | 预览时区与下一周期。`create`、`update`、`pause`、`resume`、`trial`、`retry`、`combine` 用于计划管理和补跑。 |
+| `/reports/drafts/{id}` | POST `DraftChange` | `edit`、`regenerate`、`confirm`、`send`、`reconcile`、`cancel`。核对目标、来源授权版本、草稿版本和确认设备。结果未知时先查回执。 |
+| `/file-checks`、`/file-checks/download` | POST `CheckFile`，GET 同名查询字段 | `kind=upload` 对应本人上传 ID，`turn` 对应交付回合和文件键，`board` 对应任务板和运行 ID。下载携带检查返回的 `sha256`。 |
+| `/turns/{turn_id}/workbench` | GET 面板，POST `DevAction` | `read`、`fork`、`save`、`check`、`commit`、`merge`、`terminal`、`cli`、`preview`、`status`、`input`、`stop`。写入带版本，提交与合并还需 `confirm` 匹配版本。运行位置由执行器决定。 |
+| `/skill-library` | GET 列表、POST `SkillDraft` | `POST /skill-library/{skill_id}` 支持 `repair`、`update`、`test`、`activate`、`disable`。试跑和授权后选择版本，`POST /skill-library/{skill_id}/run` 校验锁定版本和输入范围。 |
+| `/memory-control` | GET 中心，POST `MemoryEdit` | `create`、`edit`、`confirm`、`remove`、`inject`、`sync`、`reindex`。`GET /memory-control/uses/{task_id}` 查询实际使用的版本与作用范围。 |
+| `/web-push` | GET 设备状态，POST `WebPushChange` | `enable`、`quiet`、`disable`。服务端只向允许的浏览器推送端点发送空载荷。设备登录后获取站内内容。 |
+| `/users/{user_id}/resources` | GET | 本人或管理员查看账号执行器和模型配额。 |
+
+<a id="project-api"></a>
+### 多人项目
+
+1. `GET /projects` 列出当前用户已加入的项目和待处理邀请。`POST /projects` 提交 `title` 和本人 `bot_id`。`GET /projects/{id}` 返回成员、当前队列、最近 60 条历史和可选接收目标。带 `before` 请求更早的序号。待接受的用户仅能读取邀请摘要。
+2. `POST /projects/{id}` 的 `ProjectAction` 同时携带 `membership`、`revision` 和 `action`。负责人用 `invite` 指定 `invitee` 账号名和 `observer` 或 `executor` 角色。对方选择 `accept` 或 `decline`。`role`、`remove` 使用成员 ID，`leave` 退出项目。重邀会生成新 ID。
+3. `GET /projects/{id}/sources?conversation_id=…` 只列出本人的已完成消息。`POST /projects/{id}/preview` 接收 `conversation_id` 与 `seq`，或 `file_name` 与 `file_text`。检查预览后用 `publish` 提交原 `selection` 和 `digest`。正文上限 16000 字，支持 UTF-8 TXT、Markdown、CSV。`GET /projects/{id}/artifacts/{item}` 每次鉴权后返回共享副本。
+4. `message` 只发言。`submit` 进入待执行队列，`text` 最多 4000 字，可用 `related` 指定一份已发布的摘录、文件或结果。`edit`、`run` 和 `cancel` 传 `item` 与 `version`。项目同时最多一条运行、合计 32 条待处理请求。结果附申请成员与审批成员，状态与用量持久化。
+5. `request` 以 `related` 指定任务结果。`approve` 和 `send` 传投递项 `item`、`version`、`target`、`target_revision`，仅负责人在同一确认设备上执行。接收端是本地模拟群。同一结果只产生一张回执。
+6. `GET /projects/{id}/changes?membership=…&revision=…` 最多长轮询 12 秒，只返回项目编号与版本。订阅每次检查都重新验证设备与成员身份。发生变化重新读取项目，401、403 或 404 时清空本地视图并结束订阅。历史页面与下载均以当前授权为准。
 
 ### OpenAI 兼容入口
 
@@ -408,14 +606,11 @@ curl -sS https://agent.example.com/v1/chat/completions \
 
 ## 配置键与覆盖层
 
-配置有四层，从低到高：**环境变量 → 控制台覆盖（`config_overrides`）→ bot 的
-`settings_json` → 逐轮覆盖**。`config_center` 负责中间两层，`turn/plan.rs` 负责
-最后两层（模型、上下文、审批相关的键）。
+[实例配置](../backend-rs/src/config.rs)先从环境读取，管理后台支持的配置项还可以由 `config_overrides` 覆盖。[账号与 Bot 设置](../backend-rs/src/services/settings/)和[回合计划](../backend-rs/src/agent/turn/plan.rs)分别处理用户偏好、Bot 设置及允许逐轮覆盖的参数。下表只列出管理后台的配置项。部署开关与账号名单见[部署指南](../DEPLOY.md#2-配置-env)。
 
-- `apply_one`（env/控制台 → `Config`）与 `field_value`（`Config` → 控制台展示）是
-  写/读一对，**104 个键在这两处各有一个分支**。Rust 没有字段反射，这是唯一直白的
-  写法；把 104 个键收进数据表的收益评估过，见 `apply_one` 的注释。
-- **全部 104 个键都出现在控制台**（`SECTIONS`）——没有"只给环境变量"的隐藏键。其中 73 个标了 `advanced`，界面默认折叠在"高级"里；39 个标了 `hot`，改完立即生效，其余要靠重启容器。**这三个数字由 `tests/config_specs.rs::reference_doc_key_counts_match_the_code` 盯着**，代码改了不更新文档就会红。
+- [config_center.rs](../backend-rs/src/config_center.rs) 中，`apply_one` 应用配置，`field_value` 读取展示值。104 个键在这两处各有一个分支。
+- 这 104 个键都出现在控制台。修改字段后请同步检查界面分组、高级选项和热更新标记。
+
 - `refresh_derived` 只处理 4 组派生（responses API 继承 openai 的 key / base_url /
   model，以及 key pool 取第一个当单 key）。
 - 行为护栏：`tests/config_specs.rs` 对 104 个键 × 3 个探针值做"应用 → 读回"快照，
@@ -569,7 +764,7 @@ curl -sS -X PUT https://agent.example.com/v1/settings \
 ### 身份模型
 
 - 用户由管理员创建，不开放注册。
-- 用户通过一次性配对码绑定设备；设备 token 只属于一个用户。
+- 网页登录和一次性配对码都能创建设备会话。每个设备令牌只属于一个用户。
 - 每个用户可以有多个 Bot。
 - Bot 有独立名称、描述、头像、persona 和会话/记忆。
 - Bot 不是安全边界；安全边界是用户。
@@ -614,7 +809,7 @@ POST   /v1/conversations/{id}/messages/{seq}/regenerate
 
 图片附件会作为视觉输入发送给支持 vision 的 OpenAI 兼容模型（png/jpeg/webp/gif，单图 ≤8MB，最多 4 张）。在 **模型** 页面为某个模型关闭「图片输入」后，该模型的请求会省略图片附件，并在上下文里注明省略数量。
 
-文档附件在上传时会提取文本并写入同目录的 `<sha256>.txt` sidecar，支持 PDF、DOCX、PPTX、EPUB、HTML 以及常见文本/代码/JSON/CSV/YAML 格式。发起 turn 时会把每份文档的前 8KB 注入消息（总预算 24KB），并在附件列表里给出 `extracted_text` 路径，模型可用 `read_file` 继续分页读取；客户端也可以用 `GET /v1/files/{id}/text?offset=&limit=` 读取全文。扫描版 PDF 需要 OCR，当前不支持。
+文档附件在上传时会提取文本并写入同目录的 `<sha256>.txt` sidecar，支持 PDF、DOCX、PPTX、EPUB、HTML 以及常见文本/代码/JSON/CSV/YAML 格式。发起 turn 时会把每份文档的前 8KB 注入消息（总预算 24KB），并在附件列表里给出 `extracted_text` 路径，模型可用 `read_file` 继续分页读取；客户端也可以用 `GET /v1/files/{id}/text?offset=&limit=` 读取全文。扫描版 PDF 可在文件页按需执行 [OCR 检查](#upgrade-api)。上传时的自动提取仅处理已有文本层。
 
 ### Job 可靠性
 
@@ -705,11 +900,13 @@ PUT /v1/bots/{id}/settings
 
 ```bash
 admin user create <name> [email]
+admin user passwd <name> <password>
+admin user role <user_id> <admin|user>
 admin user list
 admin user disable <user_id>
 admin user enable <user_id>
 admin user export <user_id> <target-dir>
-ADMIN_DELETE_CONFIRM=1 admin user delete <user_id>   # 不可逆
+ADMIN_DELETE_CONFIRM=1 admin user delete <user_id>
 
 admin pair [--user <user_id>]
 admin devices
@@ -725,13 +922,9 @@ admin oauth delete <provider>
 
 ### 隔离边界
 
-当前是**逻辑隔离**：workspace/files/snapshots 按 `user_id` 分目录，服务端所有查询都按 `user_id`/`bot_id` 过滤；但所有用户的 shell 仍运行在同一个 executor 容器和同一个 OS 用户下。
+工作区、文件库和快照按用户分目录。默认本地命令、后台进程与 stdio MCP 在 Bubblewrap 的独立挂载命名空间中运行。系统程序与必要配置只读，临时目录独立，当前作用域的工作区挂到 `/workspace`，当前用户的文件库挂到 `/files`。沙箱不挂载快照目录。启动时会检查三个数据根目录是否互相嵌套、重叠或位于共享的系统路径中。
 
-因此：
-
-- 适合信任的用户（自己多设备、家庭、小团队）。
-- 不适合把 shell 交给不受信任的外部用户。
-- 需要 Grok 级隔离时，下一步是把 executor 换成 per-user container/microVM runner；现有 API 和路径作用域可以保留。
+执行器进程、宿主机内核和默认网络仍由用户共享。适合自己、家庭或受信任的小团队。向不受信任的用户开放命令前，应进一步隔离执行器实例和网络。外部终端使用各自的隔离策略。
 
 ## 浏览器
 
@@ -856,7 +1049,7 @@ executor 的 shell/process/job 命令可以通过 `TERMINAL_BACKEND` 交给外�
 
 | 值 | 行为 |
 |---|---|
-| `local` / `host` | 默认；配置 bwrap 时在 bubblewrap 中执行 |
+| `local` / `host` | 默认使用 Bubblewrap |
 | `docker` | `docker run --rm -i`，挂载用户 workspace，默认 `ubuntu:24.04`，可用 `TERMINAL_DOCKER_IMAGE` / `TERMINAL_DOCKER_NETWORK` / `TERMINAL_DOCKER_ARGS` 调整 |
 | `ssh` | `ssh -o BatchMode=yes`，需要 `TERMINAL_SSH_HOST`，可选 user/port/key/workdir/opts |
 | `singularity` / `apptainer` | `singularity exec --bind <workspace>:/workspace`，需要 `TERMINAL_SINGULARITY_IMAGE` |
@@ -876,16 +1069,29 @@ executor 在写入前会用影子 git 仓库做快照，默认覆盖：
 - `move_file`
 - 命中危险模式的 shell 命令（`rm`、`mv`、`dd`、`sed -i`、`git reset --hard` 等）
 
-快照存放在 `data-rs/snapshots`，不污染 `/workspace`。API：
+<a id="workspace-recovery"></a>
 
-```bash
+### 完整工作区恢复
+
+快照保存在执行器的影子 Git 仓库中。私有对话、群聊、邮件和外部系统有各自的记录。恢复操作只处理预览范围内的工作区文件。忽略项和独立工作树保留原状。列表与读取接口使用当前账号的范围，完整恢复使用个人工作区根目录。
+
+```http
 GET  /v1/snapshots?limit=50
-POST /v1/snapshots              {"label":"before experiment"}
-POST /v1/snapshots/{id}/restore
+POST /v1/snapshots                                  {"label":"交付前"}
 GET  /v1/snapshots/{id}/diff
+GET  /v1/snapshots/{id}/restore-preview
+GET  /v1/snapshots/{id}/files/{index}/download
+POST /v1/snapshots/{id}/restore-prepare              {"version":"<预览版本>"}
+POST /v1/snapshots/{id}/restore                      {"plan_id":"<保护副本回执 ID>","confirm":true}
+GET  /v1/snapshots/recoveries
 ```
 
-恢复前会先自动创建一条 `before rollback` 快照，因此回滚本身也可撤销；随后用 `git read-tree --reset -u` + `git clean -fd` 把索引和工作区切换到目标快照，快照之后新增的未跟踪文件会被删除，被 `.gitignore` 忽略的文件保留。`GET /v1/snapshots/{id}/diff` 返回 `stat`、与当前工作区的 diff（最多 200k 字符，超出时 `truncated=true`）和未跟踪文件列表，便于回滚前确认。
+1. `diff` 给出提交统计、文本差异与未跟踪清单，差异最多 20 万字符。`restore-preview` 返回 [RecoveryPlan](../admin/src/api-types/RecoveryPlan.ts)。`files` 中 `overwrite`、`restore`、`remove`、`unchanged` 表示覆盖、还原、移除和原样保留。`untracked` 单列当前未跟踪文件。若实时目录暂时缺失，`snapshot` 表示可供核对的目标文件。下载使用服务端返回的 `download_index`，取自仍在保留范围内的指定版本。
+2. `can_prepare=true` 时传 `version` 保存保护副本。服务端核对所有者、活跃任务、后台进程、工作区文件和版本，验证保护副本的清单与当前内容一致，返回 [RecoveryReceipt](../admin/src/api-types/RecoveryReceipt.ts)。`id` 是确认所需的 `plan_id`，`backup_id` 是可重新预览的快照 ID。
+3. 用户确认后提交 `plan_id` 和 `confirm=true`，有效期十分钟。确认绑定账号、目标、保护副本和工作区版本。执行器重新核对当前内容，逐项写入或移除预览清单里的路径，随后复核内容、可执行位和忽略项。工作区变化、重复使用过期确认或并发恢复返回 `409`。已成功的同一确认重试返回原回执。旧客户端的空请求已停用。
+4. 以回执 `status` 判断实际结果。`prepared` 表示已保存副本，`applying` 表示正在处理，`restored` 表示全量核对完成，`conflict` 表示版本冲突，`failed` 或 `interrupted` 需再次核对。文件逐一写入，异常可能留下部分变更。通过 `backup_id` 进入相同的预览与确认流程可恢复保护副本。`recoveries` 返回最近 30 条记录，保护副本和目标遵循同一套快照保留策略。审计事件 `snapshot.recovery` 保存标识、数量和状态。
+
+**只读范围**　旧快照缺少完整覆盖标记、有跳过的文件、存在受保护路径、目标将被保留策略淘汰、用户有活跃任务或超出容量时，保留差异和可下载文件。当前范围最多 5000 个路径、256 个变化、每个版本 128 MiB，单文件至多 8 MiB，同时受快照配置限制。下载和写入使用普通文件，符号链接、共享硬链接和受保护的凭证路径有单独检查。常规权限沿用已有文件，新还原文件在 Unix 上默认限所有者。`SNAPSHOT_RESTORE_ENABLED=0` 关闭保护与确认入口，保留历史核对。
 
 `SNAPSHOTS_ENABLED=0` 可关闭；关闭后写入不再受快照失败影响。保留策略：`SNAPSHOTS_MAX_COUNT`（默认 50，0 关闭）按**提交数**保留最新快照（同一秒内创建的多个快照也会正确裁剪），`SNAPSHOTS_MAX_TOTAL_MB`（默认 500，0 关闭）限制影子仓库大小，`SNAPSHOTS_MAX_FILE_MB`（默认 10）跳过超过该大小的文件，`SNAPSHOTS_SHELL_ALWAYS=0` 可只让命中危险模式的 shell 命令触发快照。
 
@@ -896,8 +1102,9 @@ GET  /v1/snapshots/{id}/diff
 - **限流**：默认配对 5 次 / 10 分钟 / IP，认证 API 240 次 / 分钟 / 设备。可用 `PAIR_RATE_LIMIT`、`PAIR_RATE_WINDOW_SECONDS`、`API_RATE_LIMIT`、`API_RATE_WINDOW_SECONDS` 调整，`RATE_LIMIT_ENABLED=0` 关闭。
 - **审计**：设备配对/撤销、会话、turn、工具执行、审批、文件、settings、模型配置、jobs、skills、MCP、webhook、snapshot、子代理都会写 `audit_log`；通过 `GET /v1/audit` 查询。
 - **上下文预算**：`max_context_tokens` 控制每次送给模型的历史长度，按从旧到新裁剪，保留 system prompt 和最新完整 turn。模型配置里的上下文长度会覆盖该全局预算；Bot 级 `max_context_tokens` 若更小，仍会作为上限生效。
-- **Turn 预算**：`max_turn_tokens` 超限会把 turn 标为 `failed`；`daily_token_budget` 为 0 表示不限，超限后新 turn 直接失败。
-- **成本**：设置 `input_cost_per_million` / `output_cost_per_million` 后，turn 会记录估算的 `input_tokens`、`output_tokens`、`total_tokens`、`cost_usd`。
+- **Turn 预算**：`max_turn_tokens` 和 `max_steps` 按整个回合累计，等待审批或用户回答不会清零。每步落库后检查 token 用量，超限时保留本步用量并将回合标为 `failed`。`daily_token_budget` 为 0 表示不限，达到日预算后新回合直接失败。
+- **成本**：设置 `input_cost_per_million` / `output_cost_per_million` 后，turn 会记录 `input_tokens`、`output_tokens`、`total_tokens` 和估算成本 `cost_usd`。等待审批时调整单价只影响恢复后的新增用量。
+- **审批恢复**：待审批记录保存已用步数、已修改路径和 `pre_verify` 返工次数。恢复时合并新批准的文件修改，验证钩子可看到整个回合的修改路径。服务重启后仍有待处理审批的回合保留这些进度。旧版记录缺少的进度按初始值处理，已记录的 token 和成本仍然保留。
 - **Tracing**：设置 `OTEL_EXPORTER_OTLP_ENDPOINT` 后，turn 和工具执行会以 OTLP/HTTP JSON 发送到 collector（`/v1/traces`）。
 - **保留策略**：后台每小时清理过期数据，默认 `EVENT_RETENTION_DAYS=90`、`JOB_RUN_RETENTION_DAYS=90`、`SUBAGENT_RUN_RETENTION_DAYS=90`、`NOTIFICATION_RETENTION_DAYS=30`、`WEBHOOK_DELIVERY_RETENTION_DAYS=30`；设为 0 关闭。`SNAPSHOT_RETENTION_DAYS` 默认 0。
 - **存储配额**：`USER_STORAGE_QUOTA_BYTES` 默认 0（不限）；超过时上传返回 `413 payload_too_large`。
@@ -1008,12 +1215,11 @@ stdio：
 
 桥接只能调用当前用户缓存中的 MCP 工具，不能借它调用 shell 等核心工具。`TOOL_SEARCH_ENABLED=0` 可关闭延迟加载，恢复为一次性下发所有 MCP schema；默认 `auto`（等同开启，仅在存在 MCP 工具时生效）。
 
-密钥轮换：
+**凭证库密钥轮换**　[轮换接口](../backend-rs/src/routes/secrets.rs)使用当前设备所属的用户 ID。[服务实现](../backend-rs/src/services/secrets.rs)只重新加密该用户的凭证。
 
-1. 新密钥写入 `SECRETS_KEY`，旧密钥写入 `SECRETS_KEY_PREVIOUS`
-2. 启动后调用 `POST /v1/secrets/rotate`
-3. 确认所有凭证的 `key_id` 已更新
-4. 删除 `SECRETS_KEY_PREVIOUS` 并重启
+1. 备份数据库和原密钥。将新密钥写入 `SECRETS_KEY`，旧密钥写入 `SECRETS_KEY_PREVIOUS`，重新创建 API 容器。
+2. 对每个相关账号分别调用 `POST /v1/secrets/rotate`，核对凭证列表中的 `key_id`。
+3. 单独核对服务端凭证和其他仍依赖旧密钥的数据。确认全部可用后再移除 `SECRETS_KEY_PREVIOUS` 并重新创建 API 容器。旧备份所需的密钥应随备份保留。
 
 设备 token 轮换：
 
@@ -1025,7 +1231,9 @@ POST /v1/devices/{device_id}/rotate
 
 ## 推送与通知
 
-设备 Webhook 通知订阅：
+[浏览器推送](../backend-rs/src/routes/web_push.rs)和设备 Webhook 分开管理。启用 `WEB_PUSH_ENABLED` 后，用户可在支持推送的浏览器中授权当前设备，通过 `/v1/web-push` 设置订阅、静默时间或停用。账号范围与部署参数见[试用配置](../DEPLOY.md#upgrade-trials)。
+
+设备 Webhook 使用以下订阅接口。
 
 ```bash
 PUT /v1/devices/{device_id}/push
@@ -1042,7 +1250,7 @@ PUT /v1/devices/{device_id}/push
 
 `/v1/notifications` 和 `/v1/sync` 都会返回未读通知。
 
-后端直接向已注册的设备 Webhook 发送通知。配置 `PUSH_WEBHOOK_URL` 后，审批和 turn 事件也会 POST 到该地址，可接入 ntfy、Slack relay 或自建服务；载荷的 `targets` 保留为空数组。设备订阅只接受 `webhook`，升级时会清除旧的原生推送注册。
+后端直接向已注册的设备 Webhook 发送通知。配置 `PUSH_WEBHOOK_URL` 后，审批和 turn 事件也会 POST 到该地址，可接入 ntfy、Slack relay 或自建服务；载荷的 `targets` 保留为空数组。`/v1/devices/{device_id}/push` 的 `provider` 只接受 `webhook`。
 
 ## 运维
 
@@ -1053,52 +1261,11 @@ docker compose logs -f api
 docker compose logs -f executor
 ```
 
-**备份**
+**备份与恢复**
 
-先停服务，再打包整个数据卷，避免拷到写了一半的 SQLite WAL：
+定时备份默认每 24 小时生成一份，保留最近 7 份。可通过 `BACKUP_INTERVAL_HOURS`、`BACKUP_KEEP` 和 `BACKUP_DIR` 调整。配置 `BACKUP_ENCRYPTION_KEY` 后，备份保存为加密的 `.wba` 文件。管理后台支持手动创建和校验。
 
-```bash
-docker compose stop api executor
-tar -czf backup.tgz data-rs
-docker compose start api executor
-```
-
-也可以使用 CLI（会 `VACUUM INTO` 数据库并复制 files/workspace/memory/skills/snapshots）：
-
-```bash
-docker compose exec api admin backup /data/backups/2026-10-20
-
-# 清理旧审计
-docker compose exec api admin audit prune 90
-```
-
-定时备份默认开启：每 `BACKUP_INTERVAL_HOURS`（默认 24）小时生成一份，保留 `BACKUP_KEEP`（默认 7）份，落在 `BACKUP_DIR`（默认 `data-rs/backups`），配置了 `BACKUP_ENCRYPTION_KEY` 时整份加密为 `.wba`。控制台的「备份」页可以手动触发与校验，恢复仍然只能在服务器上做。
-
-恢复需要先停 api，并显式确认：
-
-```bash
-docker compose stop api
-docker compose run --rm -e ADMIN_RESTORE_CONFIRM=1 api admin restore /data/backups/2026-10-20
-docker compose start api
-```
-
-SQLite 是单文件加 WAL；不要在运行中直接 `cp` 数据库文件。
-
-**升级**
-
-```bash
-git pull
-docker compose up -d --build
-```
-
-当前 schema 由 `backend-rs/migrations` 管理；改表必须新增迁移脚本，不要依赖自动建表。
-
-**重置（会删数据）**
-
-```bash
-docker compose down
-rm -rf data-rs
-```
+恢复前停止 API 和执行器的写入，使用 `admin backup` 输出的完整路径。备份、恢复和用户导出命令见[部署指南](../DEPLOY.md#10-备份)。数据库升级见[更新与迁移](../DEPLOY.md#9-更新)。
 
 ## 安全边界
 
@@ -1107,19 +1274,19 @@ rm -rf data-rs
 - `BROWSER_TOKEN` 是 executor 与 browser 之间的共享密钥，必须改，且不能与 `EXECUTOR_TOKEN` 相同。
 - 设备 token 只存 SHA-256，可随时撤销。
 - 审批默认拒绝无人值守的危险命令和浏览器交互；需要更严格时用 `APPROVAL_MODE=strict`，需要辅助模型分流危险/安全命令时用 `APPROVAL_MODE=smart`。
-- executor 只挂 `/workspace` 和 `/files`，不挂数据库、不挂 `.env`、不挂 `docker.sock`。
+- Compose 给执行器挂载 `/workspace`、`/files` 和 `/snapshots`。执行器负责保存快照，默认命令沙箱只能访问当前作用域的工作区和文件库。
 - browser 容器无持久卷、无端口映射；浏览器进程即使被页面逃逸，也只能看到容器内部。
 - `web_extract` 与 `browser open` 默认阻止 localhost、私网、link-local 和云 metadata 地址；`web_extract` 手动跟随重定向并逐跳校验。需要在局域网/本机调试时设 `ALLOW_PRIVATE_URLS=1`；`WEB_BLOCKLIST=example.com,...` 可按域名（含子域）屏蔽站点。
 - system prompt 明确工具输出、网页、上传文件和项目上下文是不可信数据，不能覆盖用户指令或审批策略；危险操作仍需审批或触发 hardline。
 - 工具输出和审计 detail 会做常见密钥模式脱敏（`sk-*`、Bearer、AKIA、GitHub token、私钥块、服务端 env 密钥）。
 - 工作区快照存放在 `data-rs/snapshots`，恢复会删除快照中不存在的未跟踪文件，执行前确认。
 - 配对接口按 IP 限流；服务端只存 token 哈希。
-- 数据库未做静态加密；服务器磁盘加密和备份加密需要你自己加。
-- 当前是多用户 + 多 Bot，但 executor 仍是逻辑隔离；不受信任用户需要 per-user 沙箱。
-- executor 支持 `SANDBOX_MODE=auto|bwrap|none`：使用 bubblewrap 时，shell 只 bind mount 当前用户的 `/workspace` 和 `/files`，清除环境变量，隐藏 `/snapshots`，其他用户目录不可见。
-- `SANDBOX_NETWORK=0` 会在 sandbox 内关闭网络；默认 `1` 保留网络。
+- SQLite 数据库文件默认未加密。备份可通过 `BACKUP_ENCRYPTION_KEY` 单独加密。
+- 执行器默认隔离本地命令的挂载目录，仍共享服务进程和内核。
+- [执行器](../backend-rs/src/executor/mod.rs)支持 `SANDBOX_MODE=auto|bwrap|seatbelt|none`。Linux 默认使用 Bubblewrap，macOS 本地开发可选择 Seatbelt。
+- `SANDBOX_NETWORK=0` 关闭命令沙箱网络。Bubblewrap 默认开启网络，Seatbelt 默认关闭。Compose 中的显式配置优先。
 - `EGRESS_PROXY_URL` 可把 shell 的 HTTP(S) 流量导向代理，但不是强制出口 allowlist。
-- `bwrap` 需要 user namespaces；compose 给 executor 设置了 `seccomp=unconfined`。如果运行环境不允许 user namespaces，`auto` 会回退到 `none` 并打印警告。
+- `bwrap` 需要 user namespaces；compose 给 executor 设置了 `seccomp=unconfined`。默认 `bwrap` 与兼容值 `auto` 均在探测失败时退出。只有可信单用户开发环境才应显式设置 `none`。可运行 `bash scripts/verify-sandbox.sh` 验证部署环境。
 - Bot 不是安全边界；跨 Bot 的数据隔离依赖服务端查询过滤。
 
 ## 当前范围
@@ -1130,7 +1297,7 @@ rm -rf data-rs
 - 多 Bot：独立身份/persona/system prompt、独立会话与记忆，共享用户底层资源
 - 设备配对、撤销、Webhook 通知订阅；配对与 API 限流
 - 会话、消息、turn、取消；每会话单 active turn
-- 服务重启恢复：`queued/running` 标记 `interrupted`，审批过期自动恢复 turn
+- 服务重启恢复：`queued/running` 标记 `interrupted`，支持从有效检查点手动恢复交互回合，审批过期按审批流程处理
 - 流式草稿落库：`message.draft` + `draft_content`，断线可恢复半截回答
 - mock / OpenAI 兼容 / OpenAI Responses / Anthropic Messages / 原生 Gemini / AWS Bedrock Converse / Azure OpenAI 模型，流式输出（Bedrock 当前为非流式），多级 provider fallback（fallback 使用目标 provider 的默认模型；未配置的 provider 跳过，不静默降级到 mock）
 - 工具：shell、process（后台进程，支持 status/wait/write/kill）、read_file、write_file、patch、delete_file、move_file、make_dir、list_dir、send_file、view_image、grep、glob、session_search、todo、web_search、web_extract、browser、memory、skills、subagent、插件工具（`plugin__<plugin>__<tool>`，shell/webhook，始终审批）、MCP（`tool_search` / `tool_describe` / `tool_call` 按需发现）、`execute_code`（Python 脚本通过回环/内网工具桥调用 allowlist 内的工具，嵌套调用同样受 Bot 工具 allow/deny 约束）、`vision_analyze`、`image_generate`、`video_analyze`、`video_generate`、`manage_connections`、`manage_catalog`
@@ -1169,66 +1336,35 @@ rm -rf data-rs
 - 备份/恢复 CLI：`admin backup` / `admin restore`；`/v1/backups` 提供列表/创建/校验，恢复保持 CLI-only 并要求 `ADMIN_RESTORE_CONFIRM=1`
 - 管理员用户管理：`/v1/users` 建号/设置或重置网页登录密码/改角色/停用/删除，新用户名不区分大小写且不能重复；重置密码或停用会撤销设备，删除需二次确认且留审计。普通用户可通过 `POST /v1/auth/password` 修改自己的密码
 - Web 控制台覆盖运维面：用户、设备、备份、文件、快照、密钥与浏览器凭证、生命周期钩子、Webhook、插件、目标、子代理、全文/语义搜索
-- GitHub Actions CI：后端 `cargo fmt --check` + `cargo test --all-targets`，控制台 typecheck + build
+- [CI 工作流](../.github/workflows/ci.yml)包括后端格式、测试、文档与 Clippy 检查，前端类型、Lint、测试与构建，以及浏览器回归和执行环境隔离检查。
 
-还没做：
+[试用入口与配置](../DEPLOY.md#upgrade-trials)包括 Bot 任务板、浏览器接管、模拟群周报、文件检查与可选本地 OCR、开发工作台、版本技能、记忆管理、手机审批与浏览器语音、多人协作项目。文件页按需识别扫描件，既有上传提取路径保持原有行为。
 
-- 扫描版 PDF 的 OCR：无文本层的 PDF 只在错误里说明"需要 OCR"，不会自动识别
-- 语音 STT/TTS、IM 网关/A2A/ACP
+其他集成范围
+
+- 独立的服务端语音识别与语音合成、IM 网关、A2A 和 ACP 仍需另行接入。
 - 控制台不做 CORS：`Caddyfile` 把控制台与 `/v1` 放在同一来源，跨域部署需要自己加代理
 
-### 测试覆盖率（怎么量、现在是多少）
+### 测试覆盖率
 
-覆盖率不是靠猜的，跑：
+在仓库根目录执行以下命令可生成当前工作区的覆盖率摘要。覆盖率按需测量，日常回归见[工程维护清单](backlog.md#本地检查)。
 
 ```bash
 rustup component add llvm-tools-preview
 cargo install cargo-llvm-cov --locked
-cd backend-rs && cargo llvm-cov --all-targets --summary-only
+cd backend-rs
+cargo llvm-cov --all-targets --summary-only
 ```
 
-**当前基线（2026-11，`482` 个测试）**：
+<a id="single-instance"></a>
+<a id="单实例部署有意选择不是还没做"></a>
+### 单实例部署
 
-| 指标 | 数值 |
-| --- | --- |
-| 行覆盖 | **73.8%**（63528 行，未覆盖 16669） |
-| 函数覆盖 | **71.4%**（4393 个，未覆盖 1258） |
-| 区域覆盖 | **76.4%** |
+每个数据库只运行一个 API 实例。SQLite 在 WAL 模式下仍然串行写入。每用户并发回合上限 `MAX_CONCURRENT_TURNS_PER_USER` 依赖进程内锁，多个 API 进程无法共同维护这个上限。
 
-已知的**零覆盖区域**（不是没测到，是根本没测）：
+重启会把 `queued` 和 `running` 回合标为 `interrupted`。有有效检查点的交互回合可以手动继续，恢复时可能再次调用模型。详情见[更新与恢复](../DEPLOY.md#只跑一个-api-实例)。
 
-| 文件 | 行数 | 覆盖 |
-| --- | --- | --- |
-| `bin/admin.rs`（运维 CLI：备份/恢复/删用户/导出） | 1525 | 22.9%（补 `tests/admin_cli.rs` 之前是 **0%**） |
-| `routes/snapshots.rs`（透传 executor） | 125 | 0% |
-| `routes/model_profiles.rs` | 81 | 0% |
-| `agent/tools/video.rs` | 329 | 5.8% |
-| `routes/providers.rs` | 166 | 6.6% |
-| `services/memory.rs` | 120 | 6.7% |
-
-`bin/api.rs` 与 `bin/executor.rs` 是进程入口，0% 属正常。
-
-`bin/admin.rs` 原本是 **0%**——1525 行、全是破坏性操作（`user delete`、`restore`、`purge`），
-却一个测试都没有。已补 `tests/admin_cli.rs`（9 个测试，用 `env!("CARGO_BIN_EXE_admin")`
-起真进程 + 独立 `DATA_DIR`），覆盖建用户/列表/配对码/改角色/导出/备份/恢复确认/删除确认，
-现在 **22.9%**。剩下未覆盖的主要是 `oauth`、`user passwd`、`audit prune`、`devices` 等分支。
-
-**覆盖率没有接进 CI**：`cargo llvm-cov` 要重新插桩编译一遍（本机约十分钟量级），
-会让现有 backend job 的时间翻倍。现在它是**按需跑的度量工具**，基线记在上面；
-要变成硬门槛再单独加一个 job。
-
-### 单实例部署（有意选择，不是"还没做"）
-
-本服务**有意只支持单实例**。这是权衡后的决定，读文档的人不该以为是疏忽：
-
-- 存储是 SQLite（WAL、单写者）。多开 API 实例写操作照样串行，**加副本的吞吐收益很小**；
-- 每用户并发回合上限 `MAX_CONCURRENT_TURNS_PER_USER` 由**进程内**锁（`TURN_CREATE_LOCK`）
-  保证，两个实例同时跑时这个上限会被突破成「上限 × 实例数」——**部署时请按单实例理解**；
-- 重启会把 `queued` / `running` 的回合标成 `interrupted`，**不能续跑**；用户重发即可。
-
-如果将来确实要多实例，**不是加一个队列能解决的**：得先把状态层换掉（或做读写分离），
-再谈跨进程认领。代码里已经留好替换点 `agent::runtime::TurnQueue`——当前只有
-`InProcessQueue`（行为与改造前逐字节一致），换实现时不需要改 `run_turn` 和那五个调用点。
+[运行时](../backend-rs/src/agent/runtime.rs)通过 `TurnQueue` 提交任务，目前采用 `InProcessQueue`。多实例部署还需要跨进程认领任务、共享并发限制和数据库写入协调。
 
 ## 设计文档
 

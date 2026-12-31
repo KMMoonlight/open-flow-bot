@@ -1,0 +1,9 @@
+PASS E1.1 tool discovery and load, dependency repair, extra consent, pin, rollback, disable, cache and durable provenance
+PASS E1.2 second account, five records, quoted fields, formula as text, inconsistent headers and foreign input
+PASS E1.3 weekly draft and gated rollback with history
+PASS E1.4 desktop catalog, consent, five-row file download, mobile diff, disable and retained usage
+PASS E1.1 tool discovery and load, dependency repair, extra consent, pin, rollback, disable, cache and durable provenance
+PASS E1.2 second account, five records, quoted fields, formula as text, inconsistent headers and foreign input
+PASS E1.3 weekly draft and gated rollback with history
+PASS E1.5 approved delivery → reviewed draft, no source files, paths or cross-user access
+PASS E1.6 approved board → private skill with five-row gate, original names removed

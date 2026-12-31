@@ -30,6 +30,7 @@ struct ProcessEntry {
     stdout: RingBuffer,
     stderr: RingBuffer,
     stdin: Option<ChildStdin>,
+    codex: Option<super::workbench::codex::Stream>,
 }
 
 #[derive(Default)]
@@ -61,6 +62,28 @@ impl ProcessRegistry {
         command: &str,
         cwd: &Path,
     ) -> Result<Value, String> {
+        self.start_limited(config, scope, command, cwd, None).await
+    }
+    pub(super) async fn start_limited(
+        &self,
+        config: &ExecutorConfig,
+        scope: &str,
+        command: &str,
+        cwd: &Path,
+        seconds: Option<u64>,
+    ) -> Result<Value, String> {
+        self.launch(config, scope, command, cwd, seconds, None)
+            .await
+    }
+    pub(super) async fn launch(
+        &self,
+        config: &ExecutorConfig,
+        scope: &str,
+        command: &str,
+        cwd: &Path,
+        seconds: Option<u64>,
+        agent: Option<&super::workbench::codex::Launch<'_>>,
+    ) -> Result<Value, String> {
         if command.trim().is_empty() {
             return Err("command is required".into());
         }
@@ -82,7 +105,6 @@ impl ProcessRegistry {
             if running >= 32 {
                 return Err("too many background processes for this user (max 32)".into());
             }
-            // Finished entries stay queryable, but do not grow without bound.
             if finished.len() > 64 {
                 finished.sort();
                 let excess = finished.len() - 64;
@@ -91,8 +113,21 @@ impl ProcessRegistry {
                 }
             }
         }
-        let sandbox = sandbox_args(config, scope, command, cwd, &[]);
-        let mut process = if let Some(args) = &sandbox {
+        let mut sandbox = sandbox_args(config, scope, command, cwd, &[]);
+        if config.sandbox_mode == super::SandboxMode::Seatbelt
+            && seconds.is_some()
+            && std::env::var("DEV_CLI_COMMAND").is_ok_and(|preset| preset.trim() == command)
+        {
+            if let Some(args) = sandbox.as_mut() {
+                super::seatbelt::cli(args)?;
+            }
+        }
+        let mut schema = None;
+        let mut process = if let Some(cli) = agent {
+            let (command, file) = cli.command(config, sandbox.as_deref())?;
+            schema = file;
+            command
+        } else if let Some(args) = &sandbox {
             let mut process = Command::new(&config.bwrap_bin);
             process.args(args);
             process
@@ -102,20 +137,22 @@ impl ProcessRegistry {
             process
         };
         process
-            .current_dir(if sandbox.is_some() {
-                Path::new("/")
-            } else {
-                cwd
-            })
+            .current_dir(
+                if sandbox.is_some() && config.sandbox_mode != super::SandboxMode::Seatbelt {
+                    Path::new("/")
+                } else {
+                    cwd
+                },
+            )
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(false);
+        super::runner::local_child_env(&mut process);
+        if config.sandbox_mode == super::SandboxMode::Seatbelt {
+            super::seatbelt::env(&mut process, config, scope, &[]);
+        }
         if sandbox.is_none() {
-            process.env(
-                "HOME",
-                std::env::var("HOME").unwrap_or_else(|_| "/tmp".into()),
-            );
             if let Some(proxy) = &config.egress_proxy_url {
                 for key in [
                     "HTTP_PROXY",
@@ -129,16 +166,24 @@ impl ProcessRegistry {
                 }
             }
         }
-        #[cfg(unix)]
-        {
-            use std::os::unix::process::CommandExt;
-            process.as_std_mut().process_group(0);
+        if let Some(cli) = agent {
+            cli.env(&mut process);
         }
-        let mut child = process.spawn().map_err(|error| error.to_string())?;
+        let (mut child, lease) = super::limits::spawn(config, scope, &mut process)
+            .await
+            .map_err(|e| e.to_string())?;
         let pid = child.id();
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
-        let stdin = child.stdin.take();
+        let mut stdin = child.stdin.take();
+        if let Some(cli) = agent
+            && let Some(mut pipe) = stdin.take()
+        {
+            let input = cli.prompt.as_bytes().to_vec();
+            tokio::spawn(async move {
+                let _ = pipe.write_all(&input).await;
+            });
+        }
         let id = uuid::Uuid::new_v4().simple().to_string();
         let entry = Arc::new(Mutex::new(ProcessEntry {
             id: id.clone(),
@@ -152,28 +197,48 @@ impl ProcessRegistry {
             stdout: RingBuffer::default(),
             stderr: RingBuffer::default(),
             stdin,
+            codex: agent.map(|_| Default::default()),
         }));
         self.entries.lock().await.insert(id.clone(), entry.clone());
 
         let stdout_entry = entry.clone();
-        tokio::spawn(async move {
+        let out = tokio::spawn(async move {
             drain(stdout, stdout_entry, true).await;
         });
         let stderr_entry = entry.clone();
-        tokio::spawn(async move {
+        let err = tokio::spawn(async move {
             drain(stderr, stderr_entry, false).await;
         });
         tokio::spawn(async move {
-            let status = child.wait().await;
+            let _schema_guard = schema;
+            let (status, reason) = if let Some(seconds) = seconds {
+                match tokio::time::timeout(std::time::Duration::from_secs(seconds), child.wait())
+                    .await
+                {
+                    Ok(status) => (status, lease.reason()),
+                    Err(_) => {
+                        if let Some(id) = child.id() {
+                            super::limits::kill_group(id);
+                        }
+                        let _ = child.start_kill();
+                        (child.wait().await, Some("time_limit".to_string()))
+                    }
+                }
+            } else {
+                (child.wait().await, lease.reason())
+            };
+            drop(lease);
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(1), async {
+                tokio::join!(out, err)
+            })
+            .await;
             let mut entry = entry.lock().await;
             if entry.status == "running" {
-                entry.status = "exited".into();
+                entry.status = reason.unwrap_or_else(|| "exited".into());
             }
             if let Ok(status) = status {
                 entry.exit_code = status.code();
             }
-            // Release the pipe so a process waiting on stdin can exit during
-            // shutdown and no descriptor is leaked with the registry entry.
             entry.stdin.take();
         });
         Ok(json!({"id": id, "pid": pid, "status": "running"}))
@@ -191,9 +256,6 @@ impl ProcessRegistry {
         Some(entry_json(&entry, true))
     }
 
-    /// Write raw bytes to a running process's stdin. This is how the model
-    /// drives interactive tools (REPLs, prompts, passwordless logins started
-    /// by the user) without exposing a host TTY.
     pub async fn write(&self, scope: &str, id: &str, data: &str) -> Result<Option<Value>, String> {
         if data.len() > 64 * 1024 {
             return Err("process input is too large (max 64KB)".into());
@@ -226,9 +288,6 @@ impl ProcessRegistry {
         Ok(Some(entry_json(&entry, false)))
     }
 
-    /// Wait for a process to exit, up to `timeout`. The returned object has a
-    /// `timed_out` flag so the model can distinguish "still running" from
-    /// "failed to exit".
     pub async fn wait(
         &self,
         scope: &str,
@@ -265,6 +324,28 @@ impl ProcessRegistry {
         }
     }
 
+    pub(super) async fn running_in(&self, scope: &str) -> bool {
+        let entries: Vec<_> = self.entries.lock().await.values().cloned().collect();
+        for entry in entries {
+            let entry = entry.lock().await;
+            if entry.scope == scope && entry.status == "running" {
+                return true;
+            }
+        }
+        false
+    }
+
+    pub(super) async fn has_running(&self, scope: &str) -> bool {
+        let entries: Vec<_> = self.entries.lock().await.values().cloned().collect();
+        for entry in entries {
+            let entry = entry.lock().await;
+            if super::scope_root(&entry.scope) == scope && entry.status == "running" {
+                return true;
+            }
+        }
+        false
+    }
+
     pub async fn list(&self, scope: &str) -> Value {
         let entries: Vec<_> = self.entries.lock().await.values().cloned().collect();
         let mut output = vec![];
@@ -295,8 +376,7 @@ impl ProcessRegistry {
         if let Some(pid) = entry.pid {
             #[cfg(unix)]
             unsafe {
-                // The child was started in its own process group.
-                libc::kill(-(pid as i32), libc::SIGTERM);
+                libc::kill(-(pid as i32), libc::SIGKILL);
             }
             #[cfg(not(unix))]
             {
@@ -324,7 +404,11 @@ async fn drain<R: AsyncRead + Unpin>(
             Ok(n) => {
                 let mut entry = entry.lock().await;
                 if stdout {
-                    entry.stdout.push(&buffer[..n]);
+                    if let Some(stream) = entry.codex.as_mut() {
+                        stream.push(&buffer[..n])
+                    } else {
+                        entry.stdout.push(&buffer[..n]);
+                    }
                 } else {
                     entry.stderr.push(&buffer[..n]);
                 }
@@ -347,6 +431,9 @@ fn entry_json(entry: &ProcessEntry, include_output: bool) -> Value {
         "stderr_truncated": entry.stderr.truncated,
     });
     if include_output {
+        if let Some(stream) = entry.codex.as_ref() {
+            value["codex"] = stream.receipt();
+        }
         value["stdout"] = Value::String(entry.stdout.text());
         value["stderr"] = Value::String(entry.stderr.text());
     }
@@ -396,7 +483,6 @@ mod tests {
             .await
             .unwrap_err();
         assert!(error.contains("max 32"), "{error}");
-        // Limits are per user, not executor-wide.
         registry
             .start(&config, "u2", "sleep 30", dir.path())
             .await

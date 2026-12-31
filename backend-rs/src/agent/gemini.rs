@@ -10,7 +10,6 @@ use super::providers::{Provider, RequestOptions, streaming_client};
 use super::sse::SseBuffer;
 use super::types::{Message, ProviderEvent, ToolCall};
 
-/// Native Google Gemini `streamGenerateContent` provider.
 pub struct GeminiProvider {
     api_keys: ApiKeyRing,
     base_url: String,
@@ -68,9 +67,6 @@ impl GeminiProvider {
         (!declarations.is_empty()).then(|| json!({"functionDeclarations": declarations}))
     }
 
-    /// Google reports an invalid key as HTTP 400 with `API_KEY_INVALID`, not
-    /// as 401/403. Treat that specific body as a credential failure so the key
-    /// ring can try the next key.
     fn invalid_key_response(status: u16, body: &str) -> bool {
         status == 400
             && (body.contains("API_KEY_INVALID")
@@ -137,10 +133,6 @@ impl GeminiProvider {
                         .ok()
                         .filter(Value::is_object)
                         .unwrap_or_else(|| json!({"result": message.content}));
-                    // Tool results may carry images (for example screenshots).
-                    // Gemini accepts inlineData parts next to a
-                    // functionResponse, but text is already embedded in the
-                    // response object, so only images are appended here.
                     let mut parts = vec![json!({
                         "functionResponse": {
                             "name": name,
@@ -182,7 +174,6 @@ impl GeminiProvider {
 }
 
 impl GeminiProvider {
-    /// Gemini 2.5 uses a token budget; Gemini 3 uses relative thinking levels.
     fn thinking_config(model: &str, options: &RequestOptions) -> Option<Value> {
         let effort = options.reasoning_effort.as_deref()?;
         let model = model.to_ascii_lowercase();
@@ -202,9 +193,6 @@ impl GeminiProvider {
                 "high" => 24_576,
                 _ => return None,
             };
-            // `thinkingBudget` is part of `maxOutputTokens`; Google rejects
-            // requests where the advertised answer has no room left. Reserve
-            // at least 1024 tokens for the visible response.
             let budget = match options.max_output_tokens {
                 Some(limit) => {
                     let available = limit.saturating_sub(1_024);
@@ -284,8 +272,6 @@ impl GeminiProvider {
                 "gemini returned {status}: {}",
                 body.chars().take(1000).collect::<String>()
             );
-            // Google reports an invalid key as HTTP 400 with a structured
-            // API_KEY_INVALID reason instead of 401/403, so rotate on that too.
             let bad_key = Self::invalid_key_response(status.as_u16(), &body);
             if (!should_rotate_key(status) && !bad_key) || index + 1 == order.len() {
                 anyhow::bail!(last_error);

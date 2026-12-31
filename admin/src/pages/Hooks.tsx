@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { HubTabs } from "@/workspace/HubTabs";
 import {
   Activity,
   FlaskConical,
@@ -244,6 +245,7 @@ export function HooksPage() {
 
   return (
     <div className="animate-fade-up">
+      <HubTabs group="automation" />
       <PageHeader
         title="生命周期钩子"
         actions={
@@ -272,12 +274,12 @@ export function HooksPage() {
           ) : !rows.length ? (
             <EmptyState
               icon={Activity}
-              title="还没有生命周期钩子"
-              description="钩子可以监听 Agent 的执行事件（工具调用前后、会话起止、子代理上下线等），执行 shell 命令或回调 HTTP 端点。"
+              title="添加生命周期钩子"
+              description="监听助手执行事件（工具调用前后、会话起止、后台协作等），执行命令或回调 HTTP 接口"
             />
           ) : (
             <div className="overflow-x-auto">
-              <table className="table-shell">
+              <table className="table-shell mobile-cards">
                 <thead>
                   <tr>
                     <th>钩子</th>
@@ -290,22 +292,22 @@ export function HooksPage() {
                 <tbody>
                   {rows.map((hook) => (
                     <tr key={hook.id}>
-                      <td>
+                      <td data-label="钩子">
                         <div className="flex items-center gap-2 font-semibold text-ink">
                           {hook.kind === "shell" ? (
-                            <Wrench size={13} className="text-ink-muted" />
+                            <Wrench size={16} strokeWidth={1.5} className="text-ink-muted" />
                           ) : (
-                            <WebhookIcon size={13} className="text-ink-muted" />
+                            <WebhookIcon size={16} strokeWidth={1.5} className="text-ink-muted" />
                           )}
                           {hook.name}
                         </div>
-                        <div className="font-mono text-[11px] text-ink-faint">
+                        <div className="font-mono text-[12px] text-ink-faint">
                           {hook.kind === "shell"
                             ? String((hook.config.command as string) ?? "")
                             : String((hook.config.url as string) ?? "")}
                         </div>
                       </td>
-                      <td>
+                      <td data-label="事件">
                         <div className="flex flex-wrap gap-1">
                           {hook.events.slice(0, 3).map((event) => (
                             <Badge key={event} tone="neutral">
@@ -320,46 +322,46 @@ export function HooksPage() {
                           ) : null}
                         </div>
                       </td>
-                      <td>
+                      <td data-label="状态">
                         <Toggle
                           checked={hook.enabled}
                           onChange={() => toggle(hook)}
                         />
                       </td>
-                      <td className="hidden whitespace-nowrap text-[12px] text-ink-faint lg:table-cell">
+                      <td data-label="更新时间" className="hidden whitespace-nowrap text-[12px] text-ink-faint lg:table-cell">
                         {formatDate(hook.updated_at)}
                       </td>
-                      <td>
+                      <td data-label="操作">
                         <div className="flex flex-wrap items-center gap-1">
                           <button
                             type="button"
                             onClick={() => startEdit(hook)}
-                            className="btn btn-ghost h-7 px-1.5 text-[11px]"
+                            className="btn btn-ghost h-8 px-2 text-[13px]"
                           >
                             编辑
                           </button>
                           <button
                             type="button"
                             onClick={() => openDeliveries(hook)}
-                            className="btn btn-ghost h-7 gap-1 px-1.5 text-[11px]"
+                            className="btn btn-ghost h-8 gap-2 px-2 text-[13px]"
                           >
-                            <ScrollText size={13} />
+                            <ScrollText size={16} strokeWidth={1.5} />
                             记录
                           </button>
                           <button
                             type="button"
                             onClick={() => test(hook)}
-                            className="btn btn-ghost h-7 gap-1 px-1.5 text-[11px]"
+                            className="btn btn-ghost h-8 gap-2 px-2 text-[13px]"
                           >
-                            <FlaskConical size={13} />
+                            <FlaskConical size={16} strokeWidth={1.5} />
                             测试
                           </button>
                           <button
                             type="button"
                             onClick={() => setDeleteTarget(hook)}
-                            className="btn btn-ghost h-7 gap-1 px-1.5 text-[11px] text-[#b42318]"
+                            className="btn btn-ghost h-8 gap-2 px-2 text-[13px] text-danger"
                           >
-                            <Trash2 size={13} />
+                            <Trash2 size={16} strokeWidth={1.5} />
                             删除
                           </button>
                         </div>
@@ -466,7 +468,7 @@ export function HooksPage() {
                       setDraft({ ...draft, secret: event.target.value })
                     }
                     placeholder={
-                      editingId ? "留空表示不修改" : "用于 HMAC 签名校验"
+                      editingId ? "留空沿用当前值" : "用于 HMAC 签名校验"
                     }
                     autoComplete="new-password"
                   />
@@ -484,13 +486,13 @@ export function HooksPage() {
               </>
             )}
             <div>
-              <div className="label mb-1.5">监听事件</div>
+              <div className="label mb-2">监听事件</div>
               <div className="max-h-56 overflow-auto rounded-lg border border-hairline p-2">
                 <div className="grid gap-1 sm:grid-cols-2">
                   {EVENTS.map((event) => (
                     <label
                       key={event}
-                      className="flex cursor-pointer items-center gap-1.5 rounded px-1 py-0.5 font-mono text-[11px] text-ink-muted hover:bg-canvas"
+                      className="flex cursor-pointer items-center gap-2 rounded px-1 py-0.5 font-mono text-[12px] text-ink-muted hover:bg-canvas"
                     >
                       <input
                         type="checkbox"
@@ -548,7 +550,7 @@ export function HooksPage() {
                 <tbody>
                   {deliveries.rows.map((row) => (
                     <tr key={row.id}>
-                      <td className="font-mono text-[11px] text-ink">{row.event}</td>
+                      <td className="font-mono text-[12px] text-ink">{row.event}</td>
                       <td>
                         <Badge
                           tone={row.status === "ok" ? "green" : "red"}
@@ -557,7 +559,7 @@ export function HooksPage() {
                           {row.response_code ? ` ${row.response_code}` : ""}
                         </Badge>
                         {row.error ? (
-                          <div className="mt-0.5 text-[11px] text-[#b42318]">
+                          <div className="mt-1 text-[12px] text-danger">
                             {row.error}
                           </div>
                         ) : null}
@@ -574,7 +576,7 @@ export function HooksPage() {
               </table>
             </div>
           ) : (
-            <EmptyState icon={ScrollText} title="还没有投递记录" />
+            <EmptyState icon={ScrollText} title="投递记录为空" />
           )
         ) : null}
       </Modal>
@@ -588,7 +590,7 @@ export function HooksPage() {
           <>
             钩子{" "}
             <strong className="font-semibold text-ink">{deleteTarget?.name}</strong>{" "}
-            会被删除，之后相关事件不会再触发它。
+            将被删除，相关事件的触发规则同时移除。
           </>
         }
         confirmLabel="删除"

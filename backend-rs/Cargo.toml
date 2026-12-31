@@ -32,16 +32,17 @@ mime_guess = "2"
 html-escape = "0.2"
 base64 = "0.22"
 aes-gcm = "0.10"
-bytes = "1"
 libc = "0.2"
 http-body-util = "0.1"
 pdf-extract = "0.10"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 ts-rs = { version = "12", features = ["serde-compat"] }
+tempfile = "3"
+csv = "1.4.0"
+ring = "0.17.14"
 
 [dev-dependencies]
 tokio-tungstenite = "0.29"
-tempfile = "3"
 
 [[bin]]
 name = "api"

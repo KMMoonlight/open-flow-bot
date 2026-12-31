@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { HubTabs } from "@/workspace/HubTabs";
 import {
   Copy,
   KeyRound,
@@ -178,6 +179,7 @@ export function WebhooksPage() {
 
   return (
     <div className="animate-fade-up">
+      <HubTabs group="automation" />
       <PageHeader
         title="Webhook 触发"
         actions={
@@ -206,12 +208,12 @@ export function WebhooksPage() {
           ) : !rows.length ? (
             <EmptyState
               icon={WebhookIcon}
-              title="还没有 Webhook"
+              title="添加第一个 Webhook"
               description="给对方一个带密钥的地址，任何外网系统都能通过它唤醒助手或触发定时任务。"
             />
           ) : (
             <div className="overflow-x-auto">
-              <table className="table-shell">
+              <table className="table-shell mobile-cards">
                 <thead>
                   <tr>
                     <th>名称</th>
@@ -224,27 +226,27 @@ export function WebhooksPage() {
                 <tbody>
                   {rows.map((webhook) => (
                     <tr key={webhook.id}>
-                      <td>
+                      <td data-label="名称">
                         <div className="font-semibold text-ink">{webhook.name}</div>
-                        <div className="text-[11px] text-ink-faint">
+                        <div className="text-[12px] text-ink-faint">
                           {webhook.job_id
                             ? `触发任务 ${webhook.job_id}`
                             : "触发一轮对话"}
                         </div>
                       </td>
-                      <td>
+                      <td data-label="触发地址">
                         <button
                           type="button"
                           onClick={() => copyPath(webhook)}
-                          className="btn btn-ghost h-7 gap-1 px-1.5 font-mono text-[11px]"
+                          className="btn btn-ghost h-7 gap-1 px-2 font-mono text-[12px]"
                           title="复制触发地址"
                         >
-                          <Copy size={12} />
+                          <Copy size={16} strokeWidth={1.5} />
                           /v1/hooks/{webhook.secret.slice(0, 8)}…
                         </button>
                       </td>
-                      <td>
-                        <div className="flex items-center gap-1.5">
+                      <td data-label="状态">
+                        <div className="flex items-center gap-2">
                           <Toggle
                             checked={webhook.enabled}
                             onChange={() => toggle(webhook)}
@@ -256,41 +258,41 @@ export function WebhooksPage() {
                           )}
                         </div>
                       </td>
-                      <td className="hidden whitespace-nowrap text-[12px] text-ink-faint lg:table-cell">
+                      <td data-label="创建时间" className="hidden whitespace-nowrap text-[12px] text-ink-faint lg:table-cell">
                         {formatDate(webhook.created_at)}
                       </td>
-                      <td>
+                      <td data-label="操作">
                         <div className="flex flex-wrap items-center gap-1">
                           <button
                             type="button"
                             onClick={() => startEdit(webhook)}
-                            className="btn btn-ghost h-7 px-1.5 text-[11px]"
+                            className="btn btn-ghost h-8 px-2 text-[13px]"
                           >
                             编辑
                           </button>
                           <button
                             type="button"
                             onClick={() => openDeliveries(webhook)}
-                            className="btn btn-ghost h-7 gap-1 px-1.5 text-[11px]"
+                            className="btn btn-ghost h-8 gap-2 px-2 text-[13px]"
                           >
-                            <ScrollText size={13} />
+                            <ScrollText size={16} strokeWidth={1.5} />
                             记录
                           </button>
                           <button
                             type="button"
                             onClick={() => rotate(webhook)}
-                            className="btn btn-ghost h-7 gap-1 px-1.5 text-[11px]"
+                            className="btn btn-ghost h-8 gap-2 px-2 text-[13px]"
                             title="换一个新的密钥地址"
                           >
-                            <KeyRound size={13} />
+                            <KeyRound size={16} strokeWidth={1.5} />
                             轮换
                           </button>
                           <button
                             type="button"
                             onClick={() => setDeleteTarget(webhook)}
-                            className="btn btn-ghost h-7 gap-1 px-1.5 text-[11px] text-[#b42318]"
+                            className="btn btn-ghost h-8 gap-2 px-2 text-[13px] text-danger"
                           >
-                            <Trash2 size={13} />
+                            <Trash2 size={16} strokeWidth={1.5} />
                             删除
                           </button>
                         </div>
@@ -352,7 +354,7 @@ export function WebhooksPage() {
                 onChange={(event) =>
                   setDraft({ ...draft, job_id: event.target.value })
                 }
-                placeholder="填了就触发该任务，而不是新建对话"
+                placeholder="选择后直接触发该任务"
               />
             </Field>
             <label className="flex items-center gap-2 text-[13px] text-ink-secondary">
@@ -413,12 +415,12 @@ export function WebhooksPage() {
                           {row.status}
                         </Badge>
                         {row.error ? (
-                          <div className="mt-0.5 text-[11px] text-[#b42318]">
+                          <div className="mt-1 text-[12px] text-danger">
                             {row.error}
                           </div>
                         ) : null}
                       </td>
-                      <td className="font-mono text-[11px] text-ink-muted">
+                      <td className="font-mono text-[12px] text-ink-muted">
                         {row.conversation_id ?? "—"}
                       </td>
                       <td className="whitespace-nowrap text-[12px] text-ink-faint">
@@ -430,7 +432,7 @@ export function WebhooksPage() {
               </table>
             </div>
           ) : (
-            <EmptyState icon={ScrollText} title="还没有触发记录" />
+            <EmptyState icon={ScrollText} title="触发记录为空" />
           )
         ) : null}
       </Modal>
@@ -446,7 +448,7 @@ export function WebhooksPage() {
             <strong className="font-semibold text-ink">
               {deleteTarget?.name}
             </strong>{" "}
-            会被删除，原触发地址立即失效。
+            及原触发地址将一起移除。
           </>
         }
         confirmLabel="删除"

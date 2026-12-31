@@ -3,8 +3,6 @@ use sqlx::{FromRow, SqlitePool};
 
 use crate::db::now_iso;
 
-// 读路径与标记已读的 SQL 在 `db::notifications`；这里 re-export 保持调用点不变。
-// `create` / `create_unless_muted` 留在服务层：后者要在写库前查通知偏好。
 pub use crate::db::notifications::{
     delete, get, list, mark_all_read, mark_read, mark_unread, unread_count,
 };
@@ -22,17 +20,14 @@ pub struct NotificationRow {
     pub created_at: String,
 }
 
-/// 通知的对外形状。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct NotificationResponse {
     pub id: String,
     pub user_id: String,
     pub bot_id: Option<String>,
-    /// 通知类型（`turn.completed` 这类点分标识）。
     pub r#type: String,
     pub title: String,
     pub body: String,
-    /// 附带的机器可读载荷（形状由产生方决定）。
     #[ts(type = "unknown")]
     pub data: Value,
     pub read_at: Option<String>,
@@ -87,10 +82,6 @@ pub async fn create(
     get(db, user_id, &id).await?.ok_or(sqlx::Error::RowNotFound)
 }
 
-/// Create a notification unless the user muted this type.
-///
-/// Muting is a per-user preference ("I don't care about turn.completed"), so a
-/// muted notification is not recorded at all instead of piling up unread.
 #[allow(clippy::too_many_arguments)]
 pub async fn create_unless_muted(
     db: &SqlitePool,
@@ -103,6 +94,12 @@ pub async fn create_unless_muted(
 ) -> Result<Option<NotificationRow>, sqlx::Error> {
     let prefs = crate::services::notification_prefs::load(db, user_id).await?;
     if prefs.is_muted(kind) {
+        return Ok(None);
+    }
+    if matches!(kind, "turn.completed" | "turn.failed")
+        && let Some(cid) = data.get("conversation_id").and_then(Value::as_str)
+        && crate::db::activity::is_child(db, cid).await?
+    {
         return Ok(None);
     }
     let row = create(db, user_id, bot_id, kind, title, body, data).await?;

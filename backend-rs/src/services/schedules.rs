@@ -50,6 +50,9 @@ pub fn parse_duration(value: &str) -> Result<i64, ScheduleError> {
         .parse()
         .map_err(|_| ScheduleError::Invalid("duration must look like 30m, 2h or 1d".into()))?;
     let unit = value[split..].trim().to_ascii_lowercase();
+    if !(1..=315_360_000).contains(&amount) {
+        return Err(ScheduleError::Invalid("请设置十年以内的间隔".into()));
+    }
     let seconds = match unit.as_str() {
         "s" => amount,
         "m" => amount * 60,
@@ -61,7 +64,7 @@ pub fn parse_duration(value: &str) -> Result<i64, ScheduleError> {
             ));
         }
     };
-    if seconds < 10 {
+    if !(10..=315_360_000).contains(&seconds) {
         return Err(ScheduleError::Invalid(
             "duration must be at least 10 seconds".into(),
         ));

@@ -133,7 +133,6 @@ pub async fn delete(db: &SqlitePool, provider: &str, model: &str) -> Result<bool
     crate::db::model_profiles::delete(db, provider.trim(), model.trim()).await
 }
 
-/// 模型配置档的对外形状。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct ProfileResponse {
     pub provider: String,

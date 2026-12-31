@@ -6,8 +6,6 @@ use sqlx::SqlitePool;
 
 use crate::db::now_iso;
 
-/// Record that an agent actually loaded a skill. The curator uses this to
-/// distinguish unused skills from ones that are read but rarely edited.
 pub async fn record_usage(db: &SqlitePool, user_id: &str, skill: &str) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO skill_usage(user_id, skill, use_count, last_used_at) VALUES(?, ?, 1, ?) \
@@ -33,7 +31,6 @@ pub struct SkillMeta {
     pub content: String,
     pub path: String,
     pub updated_at: String,
-    /// Pinned skills are never archived by the curator.
     pub pinned: bool,
 }
 
@@ -87,8 +84,6 @@ impl SkillStore {
         read_skill(&directory).ok_or_else(|| "skill could not be read back".to_string())
     }
 
-    /// Move a skill out of the active directory without deleting it. The
-    /// archive lives under `.archive/` and is ignored by `list`.
     pub fn archive(&self, name: &str) -> Result<bool, String> {
         if !valid_name(name) {
             return Err("invalid skill name".into());
@@ -138,9 +133,6 @@ impl SkillStore {
         text
     }
 
-    /// Read a supplementary file from a skill directory (for example
-    /// `references/api.md`). The path is canonicalized and must stay inside
-    /// the skill directory, so `..` and symlink escapes are rejected.
     pub fn read_file(&self, name: &str, relative: &str) -> Result<String, String> {
         if !valid_name(name) {
             return Err("invalid skill name".into());
@@ -174,16 +166,11 @@ impl SkillStore {
         std::fs::read_to_string(&resolved).map_err(|_| "file is not valid UTF-8 text".into())
     }
 
-    /// Write a supplementary file under a skill directory. Only normal
-    /// relative paths are accepted, and the resolved target must stay inside
-    /// the skill directory. SKILL.md itself is managed by `upsert`.
     pub fn write_file(&self, name: &str, relative: &str, content: &str) -> Result<(), String> {
         let (root, target) = self.skill_target(name, relative)?;
         if content.len() > 200_000 {
             return Err("skill file is larger than 200KB".into());
         }
-        // symlink_metadata also catches dangling symlinks, which `exists`
-        // reports as absent; writing through one could escape the skill dir.
         if std::fs::symlink_metadata(&target).is_ok() {
             let existing = std::fs::canonicalize(&target)
                 .map_err(|_| "target is a dangling symlink".to_string())?;

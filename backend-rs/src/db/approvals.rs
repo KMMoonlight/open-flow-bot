@@ -1,50 +1,69 @@
-//! `approvals` 表的读写。
-//!
-//! 审批表**没有 `user_id` 列**——归属跟着它所属的 turn 走。所以每条查询都带
-//! `turn_id IN (SELECT id FROM turns WHERE user_id = ?)`，包括那条 `UPDATE`：
-//! 只在前面 fetch 过一次就更新是不够的，中间那一层归属必须在写语句里再确认一次。
-//!
-//! `decide` 的 `WHERE status = 'pending'` 是并发保护：两个客户端同时点同意，
-//! 只有一个能改到，另一个 `rows_affected == 0`。
-
 use sqlx::SqlitePool;
 
 use super::models::{APPROVAL_COLUMNS, ApprovalRow};
+
+#[derive(Clone, Debug, serde::Serialize, ts_rs::TS)]
+pub struct ApprovalReceipt {
+    pub id: String,
+    pub status: String,
+}
+
+pub(crate) async fn receipts(
+    db: &SqlitePool,
+    user: &str,
+    conversation: &str,
+    seqs: &[i64],
+) -> Result<std::collections::HashMap<i64, ApprovalReceipt>, sqlx::Error> {
+    if seqs.is_empty() {
+        return Ok(Default::default());
+    }
+    let rows: Vec<(i64, String, String)> = sqlx::query_as(
+        "SELECT m.seq,a.id,a.status FROM messages m JOIN approval_history a
+           ON a.turn_id=m.turn_id AND a.tool_call_id=m.tool_call_id
+         JOIN turns t ON t.id=a.turn_id AND t.conversation_id=m.conversation_id
+         WHERE a.user_id=? AND m.conversation_id=? AND m.seq IN (SELECT value FROM json_each(?))
+           AND m.role='tool' AND a.status<>'pending' ORDER BY a.created_at,a.id",
+    )
+    .bind(user)
+    .bind(conversation)
+    .bind(sqlx::types::Json(seqs))
+    .fetch_all(db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(seq, id, status)| (seq, ApprovalReceipt { id, status }))
+        .collect())
+}
 
 pub async fn list_for_user(
     pool: &SqlitePool,
     user_id: &str,
     status: Option<&str>,
+    turn_id: Option<&str>,
     limit: i64,
     offset: i64,
 ) -> Result<Vec<ApprovalRow>, sqlx::Error> {
-    match status {
-        Some(status) => {
-            sqlx::query_as(&format!(
-                "SELECT {APPROVAL_COLUMNS} FROM approvals WHERE status = ? \
-                   AND turn_id IN (SELECT id FROM turns WHERE user_id = ?) \
-                 ORDER BY created_at DESC LIMIT ? OFFSET ?"
-            ))
-            .bind(status)
-            .bind(user_id)
-            .bind(limit)
-            .bind(offset)
-            .fetch_all(pool)
-            .await
-        }
-        None => {
-            sqlx::query_as(&format!(
-                "SELECT {APPROVAL_COLUMNS} FROM approvals \
-                 WHERE turn_id IN (SELECT id FROM turns WHERE user_id = ?) \
-                 ORDER BY created_at DESC LIMIT ? OFFSET ?"
-            ))
-            .bind(user_id)
-            .bind(limit)
-            .bind(offset)
-            .fetch_all(pool)
-            .await
-        }
+    let source = if status == Some("pending") {
+        "actionable_approvals"
+    } else {
+        "approval_history"
+    };
+    let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(format!(
+        "SELECT {APPROVAL_COLUMNS} FROM {source} WHERE user_id="
+    ));
+    query.push_bind(user_id);
+    if let Some(status) = status {
+        query.push(" AND status=").push_bind(status);
     }
+    if let Some(id) = turn_id {
+        query.push(" AND turn_id=").push_bind(id);
+    }
+    query
+        .push(" ORDER BY created_at DESC,id DESC LIMIT ")
+        .push_bind(limit)
+        .push(" OFFSET ")
+        .push_bind(offset);
+    query.build_query_as().fetch_all(pool).await
 }
 
 pub async fn find_for_user(
@@ -53,8 +72,7 @@ pub async fn find_for_user(
     user_id: &str,
 ) -> Result<Option<ApprovalRow>, sqlx::Error> {
     sqlx::query_as(&format!(
-        "SELECT {APPROVAL_COLUMNS} FROM approvals WHERE id = ? \
-           AND turn_id IN (SELECT id FROM turns WHERE user_id = ?)"
+        "SELECT {APPROVAL_COLUMNS} FROM approval_history WHERE id = ? AND user_id = ?"
     ))
     .bind(approval_id)
     .bind(user_id)
@@ -62,7 +80,6 @@ pub async fn find_for_user(
     .await
 }
 
-/// 落定一个审批。返回 `false` 表示它不存在、不属于该用户，或已经不是 pending。
 #[allow(clippy::too_many_arguments)]
 pub async fn decide(
     pool: &SqlitePool,
@@ -72,11 +89,15 @@ pub async fn decide(
     decision: &str,
     answer: Option<&str>,
     decided_at: &str,
+    guard: Option<(&crate::auth::Device, &ApprovalRow)>,
 ) -> Result<bool, sqlx::Error> {
     let result = sqlx::query(
         "UPDATE approvals SET status = ?, decision = ?, answer = ?, decided_at = ? \
          WHERE id = ? AND status = 'pending' \
-           AND turn_id IN (SELECT id FROM turns WHERE user_id = ?)",
+           AND turn_id IN (SELECT t.id FROM turns t JOIN users u ON u.id=t.user_id WHERE t.user_id=?6 AND u.disabled_at IS NULL AND t.cancel_requested=0 AND t.status='waiting_approval')
+           AND julianday(expires_at)>julianday('now') AND (?7 IS NULL OR
+            (EXISTS (SELECT 1 FROM devices WHERE id=?7 AND user_id=?6 AND token_hash=?13 AND revoked_at IS NULL)
+            AND action_json=?8 AND tool_call_id=?9 AND expires_at=?10 AND turn_id=?11 AND tool_name=?12))",
     )
     .bind(status)
     .bind(decision)
@@ -84,12 +105,14 @@ pub async fn decide(
     .bind(decided_at)
     .bind(approval_id)
     .bind(user_id)
+    .bind(guard.map(|(d,_)|&d.id)).bind(guard.map(|(_,r)|&r.action_json)).bind(guard.map(|(_,r)|&r.tool_call_id))
+    .bind(guard.map(|(_,r)|&r.expires_at)).bind(guard.map(|(_,r)|&r.turn_id)).bind(guard.map(|(_,r)|&r.tool_name))
+    .bind(guard.map(|(d,_)|&d.token_hash))
     .execute(pool)
     .await?;
     Ok(result.rows_affected() == 1)
 }
 
-/// 重新读一行（决策之后回传给客户端用）。
 pub async fn reload(pool: &SqlitePool, approval_id: &str) -> Result<ApprovalRow, sqlx::Error> {
     sqlx::query_as(&format!(
         "SELECT {APPROVAL_COLUMNS} FROM approvals WHERE id = ?"
@@ -99,7 +122,6 @@ pub async fn reload(pool: &SqlitePool, approval_id: &str) -> Result<ApprovalRow,
     .await
 }
 
-/// 取消某个 turn 下所有待审批（turn 被取消时用）。
 pub async fn cancel_pending_for_turn(pool: &SqlitePool, turn_id: &str) -> Result<u64, sqlx::Error> {
     let result = sqlx::query(
         "UPDATE approvals SET status = 'cancelled' WHERE turn_id = ? AND status = 'pending'",
@@ -110,21 +132,18 @@ pub async fn cancel_pending_for_turn(pool: &SqlitePool, turn_id: &str) -> Result
     Ok(result.rows_affected())
 }
 
-/// 该用户所有待审批（同步端点用）。
 pub async fn pending_for_user(
     pool: &SqlitePool,
     user_id: &str,
 ) -> Result<Vec<ApprovalRow>, sqlx::Error> {
     sqlx::query_as(&format!(
-        "SELECT {APPROVAL_COLUMNS} FROM approvals WHERE status = 'pending' \
-           AND turn_id IN (SELECT id FROM turns WHERE user_id = ?) ORDER BY created_at DESC"
+        "SELECT {APPROVAL_COLUMNS} FROM actionable_approvals WHERE user_id=? ORDER BY created_at DESC,id DESC"
     ))
     .bind(user_id)
     .fetch_all(pool)
     .await
 }
 
-/// 某个 turn 的全部审批记录（不筛状态）。
 pub async fn for_turn(pool: &SqlitePool, turn_id: &str) -> Result<Vec<ApprovalRow>, sqlx::Error> {
     sqlx::query_as(&format!(
         "SELECT {} FROM approvals WHERE turn_id = ?",
@@ -167,7 +186,7 @@ mod tests {
         .ok();
         sqlx::query(
             "INSERT INTO turns(id, conversation_id, user_id, bot_id, status, created_at) \
-             VALUES(?, 'c-1', ?, 'bot-default', 'running', '2024-01-01T00:00:00Z')",
+             VALUES(?, 'c-1', ?, 'bot-default', 'waiting_approval', '2024-01-01T00:00:00Z')",
         )
         .bind(turn_id)
         .bind(user_id)
@@ -186,6 +205,44 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn rotating_the_same_device_invalidates_a_previously_authenticated_reply() {
+        let (_dir, pool) = pool().await;
+        seed_turn(&pool, "t-1", "u-1").await;
+        db::devices::create(&pool, "phone", "u-1", "Phone", "web", "old", "t")
+            .await
+            .unwrap();
+        let old = db::devices::find(&pool, "phone").await.unwrap();
+        let row = reload(&pool, "a-t-1").await.unwrap();
+        assert!(
+            db::devices::rotate_token(&pool, "phone", "u-1", "fresh", "t")
+                .await
+                .unwrap()
+        );
+        let fresh = db::devices::find(&pool, "phone").await.unwrap();
+        for (device, expected) in [(&old, false), (&fresh, true)] {
+            assert_eq!(
+                db::devices::current_in(&mut pool.acquire().await.unwrap(), device)
+                    .await
+                    .unwrap(),
+                expected
+            );
+            let won = decide(
+                &pool,
+                &row.id,
+                "u-1",
+                "allowed",
+                "allow_once",
+                None,
+                "now",
+                Some((device, &row)),
+            )
+            .await
+            .unwrap();
+            assert_eq!(won, expected);
+        }
+    }
+
+    #[tokio::test]
     async fn ownership_follows_the_turn_and_guards_the_update() {
         let (_dir, pool) = pool().await;
         seed_turn(&pool, "t-1", "u-1").await;
@@ -196,7 +253,6 @@ mod tests {
                 .unwrap()
                 .is_some()
         );
-        // 别人的审批读不到
         assert!(
             find_for_user(&pool, "a-t-1", "u-2")
                 .await
@@ -204,7 +260,6 @@ mod tests {
                 .is_none()
         );
 
-        // 写语句本身也带归属：仅靠前面那次 fetch 兜底是不够的。
         assert!(
             !decide(
                 &pool,
@@ -213,7 +268,8 @@ mod tests {
                 "allowed",
                 "allow_once",
                 None,
-                "2024-01-02T00:00:00Z"
+                "2024-01-02T00:00:00Z",
+                None
             )
             .await
             .unwrap()
@@ -226,12 +282,12 @@ mod tests {
                 "allowed",
                 "allow_once",
                 None,
-                "2024-01-02T00:00:00Z"
+                "2024-01-02T00:00:00Z",
+                None
             )
             .await
             .unwrap()
         );
-        // 已落定的审批不能再改（并发点同意时只有一个成功）。
         assert!(
             !decide(
                 &pool,
@@ -240,7 +296,8 @@ mod tests {
                 "denied",
                 "deny",
                 None,
-                "2024-01-03T00:00:00Z"
+                "2024-01-03T00:00:00Z",
+                None
             )
             .await
             .unwrap()

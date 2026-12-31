@@ -1,0 +1,7 @@
+PASS E2.1 legacy cleanup, Friday → Thursday pending and confirmed, unchanged schedule, prompt cache and stale external search
+PASS E2.2 member-only grants, private and team scopes, revocation, expiry and future validity
+PASS E2.3 rollback, disabled injection, offline delete, old extraction suppression, reindex, restart, pending synchronization and redacted history
+PASS E2.4 desktop conflict review and mobile scope, attribution and deletion
+PASS E2.1 legacy cleanup, Friday → Thursday pending and confirmed, unchanged schedule, prompt cache and stale external search
+PASS E2.2 member-only grants, private and team scopes, revocation, expiry and future validity
+PASS E2.3 rollback, disabled injection, offline delete, old extraction suppression, reindex, restart, pending synchronization and redacted history

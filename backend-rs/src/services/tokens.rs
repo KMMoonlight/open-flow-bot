@@ -1,17 +1,11 @@
 use crate::agent::types::Message;
 
-/// Synthetic user message that carries the compressed-history summary. It is
-/// part of the conversation history, not the system prompt, and must survive
-/// trimming because it is the only record of messages that were compressed
-/// away.
 pub const CONTEXT_SUMMARY_PREFIX: &str = "## Earlier conversation summary";
 
 fn is_context_summary(message: &Message) -> bool {
     message.role == "user" && message.content.starts_with(CONTEXT_SUMMARY_PREFIX)
 }
 
-/// Rough token estimate: ~4 ASCII characters per token, one token per
-/// non-ASCII character (CJK, emoji, etc.), plus a small per-message overhead.
 pub fn estimate(text: &str) -> i64 {
     let mut ascii = 0i64;
     let mut other = 0i64;
@@ -40,9 +34,6 @@ pub fn estimate_messages(messages: &[Message]) -> i64 {
         .sum()
 }
 
-/// Shrink old tool results before dropping whole turns. The newest tool
-/// results stay intact; older ones keep a short head plus a marker so the
-/// model still knows what happened without paying for the full output.
 pub fn compact_tool_results(messages: &mut [Message], keep_recent: usize, max_chars: usize) {
     let tool_indexes: Vec<usize> = messages
         .iter()
@@ -60,9 +51,6 @@ pub fn compact_tool_results(messages: &mut [Message], keep_recent: usize, max_ch
     }
 }
 
-/// Keep the system prompt, the compressed-history summary and the newest
-/// messages, dropping whole turns from the front so tool calls never become
-/// orphaned.
 pub fn trim_messages(messages: &mut Vec<Message>, max_tokens: i64) {
     if max_tokens <= 0 || messages.len() <= 1 {
         return;
@@ -73,9 +61,6 @@ pub fn trim_messages(messages: &mut Vec<Message>, max_tokens: i64) {
             break;
         };
         messages.remove(index);
-        // Remove any now-leading assistant/tool messages so trimming never
-        // leaves an orphaned tool result at the front of the history. The
-        // pinned summary may legitimately be the first user message.
         let start = if messages.get(1).is_some_and(is_context_summary) {
             2
         } else {

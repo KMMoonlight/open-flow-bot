@@ -1,0 +1,3 @@
+PASS H01 login, exclusive ownership, owner-bound preview, no model activity during control, sanitized logs and explicit encrypted reuse
+PASS H02 changed origin, explicit disconnect, idle expiry, restart, blocked stale resume and rollback
+PASS H03 desktop preview, mobile control, original and fit, scrolled clicks, password and OTP masks, refreshed handback, explicit resume and clear

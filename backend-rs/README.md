@@ -1,10 +1,8 @@
-# Personal Agent — Rust Backend
+# WencyBot Rust 后端
 
-后端目标实现。Axum + Tokio + SQLx/SQLite。
+服务端使用 Axum、Tokio 和 SQLx，数据保存在 SQLite。部署见[服务器指南](../DEPLOY.md)，开发入口见[本地运行](#本地运行)和[工程维护清单](../docs/backlog.md)。
 
-## 状态
-
-已实现：
+## 主要功能
 
 - 多用户：管理员建用户并设置网页登录密码、重置密码并撤销旧设备、用户名去重、用户级 settings/workspace/files/snapshots 与凭证隔离
 - 多 Bot：独立身份/persona、独立会话与记忆，共享用户底层资源
@@ -12,11 +10,15 @@
 - 会话、消息、turn、mock/OpenAI Chat Completions/OpenAI Responses/Anthropic Messages/原生 Gemini/AWS Bedrock Converse/Azure OpenAI provider、多级 fallback 链（跨 provider 时各用自己的默认模型，未配置 key 的 provider 会被跳过而不是静默回退到 mock）、provider 凭证池（`OPENAI_API_KEYS` / `OPENAI_RESPONSES_API_KEYS` / `ANTHROPIC_API_KEYS` / `GEMINI_API_KEYS` / `AZURE_OPENAI_API_KEYS` 多 key 轮换，401/402/403/429 自动换 key，其他错误不换 key）、OAuth 订阅 provider（`admin oauth login anthropic|openai-codex` 完成 PKCE 授权，或 `oauth import` 读取本机 CLI 凭证；access/refresh token 加密存放在 `server` scope，到期前 2 分钟自动刷新，401/403 强制刷新并重试一次，轮换 refresh token 立即写回；`oauth set/list/delete/refresh` 管理自定义端点）、流式事件总线、WebSocket `/v1/stream`；OpenRouter 可用 `PROVIDER_ROUTING_*` 发送 provider 偏好（仅 openrouter.ai 主机，支持按模型覆盖）；Anthropic prompt cache 支持 `ANTHROPIC_CACHE_TTL=5m|1h|off`（1h 自动附带 extended-cache-ttl beta），压缩/视觉辅助任务可用 `COMPRESSION_*` / `VISION_*` 独立选路并按首选→fallback→主路由去重尝试
 - **OpenAI 兼容入口**：`GET /v1/models` + `POST /v1/chat/completions` + `POST /v1/embeddings`，设备 token 直接作为 Bearer；支持 SSE、内联 `image_url`（data URL/公网，SSRF 校验、单张 5MB、最多 8 张）、`Idempotency-Key` 重放、每轮 `system`/`developer` 客户端指令与 `provider/model` 覆盖；传入 `tools` 时进入客户端工具直连模式（单次 provider 调用、服务端不执行工具/审批、不创建 turn，返回 `tool_calls` 与 `finish_reason=tool_calls`，流式发送增量 `tool_calls`；`tool_choice` 支持 auto/required/none/指定函数）；`/v1/embeddings` 代理配置的 OpenAI 兼容端点，支持字符串/字符串数组与 float/base64 编码；该入口的 turn 记为无人值守，需要人工审批的调用 fail-closed
 - 每会话单 active turn；启动/停机恢复 `interrupted`；流式草稿 `draft_content`
+- [待发队列](../docs/reference.md#conversation-queue)、[回合内补充与发送偏好](../docs/reference.md#turn-instructions)、[只读执行记录](../docs/reference.md#execution-records)分别支持按用户试用。默认关闭，见[开关与恢复](../DEPLOY.md#task-progress)和[验收证据](../docs/progress-acceptance.md)。
+- [主动暂停和独立侧问](../docs/reference.md#turn-pause)与[交付审阅](../docs/reference.md#task-review)可分别按账号试用。迁移 0049–0051 保存检查点状态、侧问用量、文件版本与验证回执。审阅使用执行器的影子 Git 仓库。见[试用开关](../DEPLOY.md#turn-review)和[专项验收](../docs/review-acceptance.md)。
+- [任务板和项目接口](../docs/reference.md#upgrade-api)支持证据验收、邀请和独立审批，另有浏览器交接、周报、文件检查、开发工作台、技能版本、记忆控制、Web 推送与资源隔离。迁移 0054–0062。查看[验收](../docs/upgrade-acceptance.md)与[试用设置](../DEPLOY.md#upgrade-trials)。
+- [分支草稿](../docs/reference.md#branch-redo)、[完整工作区恢复](../docs/reference.md#workspace-recovery)和[个人 Bot 群聊](../docs/reference.md#bot-teams)可独立试用。迁移 0052–0053 保存来源、恢复回执、群消息与成员独立子会话。API 与执行器一起升级，旧版空请求恢复已停用。见[部署](../DEPLOY.md#branch-team)和[验收](../docs/branch-team-acceptance.md)。
 - SQLite 迁移、WAL、审计日志（`/v1/audit`）、事件表、上下限流
 - **executor**：shell/read/read_image/write/patch/delete/move/mkdir/list/search/glob/export/process、路径守卫、超时、token 鉴权；删除与移动会先做快照，并拒绝操作 workspace/files 根目录；搜索跳过 `.git`/`node_modules`/`target` 等目录、二进制文件和符号链接；后台进程带 200KB 输出环形缓冲、stdin 写入、等待退出、每用户 32 个运行中进程上限和进程组 kill；终端后端可选 `local`（bwrap）、`docker`、`ssh`、`singularity`/`apptainer` 或 `TERMINAL_BACKEND_COMMAND` 自定义模板（Modal/Daytona/Vercel 等），外部后端仍剥离敏感环境变量
 - **工具循环**：shell、process、文件（read_file / write_file / patch / delete_file / move_file / make_dir / list_dir）、send_file、view_image、grep、glob、session_search、todo、goal（管理当前会话的持久目标；active 目标发生变化时以一次性 note 挂在当轮 user message 上，不修改缓存中的 system 前缀）、web_search、web_extract、memory、skills、subagent、browser、插件工具（`plugin__<plugin>__<tool>`，shell/webhook，始终受审批约束）、MCP（默认通过 `tool_search` / `tool_describe` / `tool_call` 渐进发现）、cronjob（agent 可直接创建/查询/暂停/恢复/手动运行/删除自己名下的定时任务）、`execute_code`（Python 脚本 + 回环工具桥，嵌套调用受 allowlist/Bot 工具 allow-deny/审批/hardline 约束）、`vision_analyze` / `image_generate` / `video_analyze` / `video_generate`、`manage_connections` / `manage_catalog`；同一轮内的多个工具调用并发执行（上限 4），结果按调用顺序落库，审批与 `ask_user` 仍保持串行；审批通过后的恢复批次同样并发执行；用户消息中的 `@path` / `@"path"` / `@https://…` 会展开为带 nonce 边界的不可信只读上下文（最多 10 个、单条 20k、总计 60k，URL 逐跳 SSRF 校验，正文流式读取上限 2MB）
 - **审批**：危险命令/浏览器交互/strict 模式文件写审批、等待/恢复/过期、`allow_once` / `allow_always` / `deny`；`approval_mode=smart` 由辅助模型判断原本需要审批的调用（ALLOW 仅本次放行、DENY 直接阻止、ASK/超时/解析失败升级人工，20 秒超时，参数截断 4k），凭证读取、`sudo`/`ssh`/`scp`、浏览器表单提交、`execute_code`、浏览器 `exec`/CDP `Runtime.evaluate` 与凭证填表直接升级人工而不询问模型，hardline 与 `deny_commands` 仍先行生效且无人值守仍 fail-closed；`delete_file` 与 `move_file` 在审批开启时始终需要批准（`allow_always` key 分别为 `delete_file:<path>` 与 `move_file:<from>-><to>`），`make_dir` 仅在 strict 模式需要；`execute_code` 在审批开启时始终需要批准且不能 `allow_always`，smart 不自动放行，脚本内无法中途审批的高风险调用直接拒绝；用户级 `deny_commands` glob 黑名单（`*`/`?`）命中 `shell`、`process` start 或 `no_agent` 命令时直接拒绝，先于审批与 `allow_always` 生效；job/webhook/heartbeat 等无人值守 turn 采用 fail-closed（不弹审批，直接阻止）；即使关闭审批也有不可绕过的 hardline 黑名单；`ask_user` 结构化澄清队列（1–5 个问题、`multi_select`、`allow_skip`、`timeout_seconds`，答案存 `approvals.answer`）
-- **文件**：上传、下载、Range、消息附件；工作区 git 快照/回滚（回滚前自动保存 `before rollback`，`GET /v1/snapshots/{id}/diff` 查看差异，`SNAPSHOTS_MAX_COUNT` / `SNAPSHOTS_MAX_TOTAL_MB` / `SNAPSHOTS_MAX_FILE_MB` 限制保留数量、仓库大小与单文件，`SNAPSHOTS_SHELL_ALWAYS=0` 只快照危险 shell）；**settings**；**sync**
+- **文件**：上传、下载、Range、消息附件；工作区 git 快照/回滚（按预览版本保存保护副本，再显式确认完整恢复，`GET /v1/snapshots/{id}/diff` 查看差异，`SNAPSHOTS_MAX_COUNT` / `SNAPSHOTS_MAX_TOTAL_MB` / `SNAPSHOTS_MAX_FILE_MB` 限制保留数量、仓库大小与单文件，`SNAPSHOTS_SHELL_ALWAYS=0` 只快照危险 shell）；**settings**；**sync**
 - **定时任务**：cron / `every 2h` / `in 30m` / `at`，调度器、运行账本、技能挂载；prompt 中的 `@` 引用在每次运行时展开；`MAX_CONCURRENT_JOBS` 控制并发，部分唯一索引防止同一 job 重复运行；`catch_up_max`（0–20，默认 0）允许停机后按遗漏的调度槽补跑，达到预算后跳过剩余槽位，失败立即停止补跑；`scheduler_paused`（用户级，全局 `settings` 表同名键可覆盖所有用户）暂停新的调度和 webhook→job 触发，不打断 in-flight turn，手动运行仍可用；job 带 `command` 时进入 `no_agent` 模式，由 executor 直接执行脚本（不创建 turn/会话，仍受 hardline 与 `deny_commands` 约束），`PATCH command:""` 可切回 agent 模式
 - **会话心跳**：`GET/PUT/DELETE /v1/conversations/{id}/heartbeat`，以及 `/pause`、`/resume`；为单个会话持久化一个周期性 prompt（60 秒–7 天，触发时展开 `@` 文件/URL 引用），调度器只在会话没有 active turn 时触发，忙碌或停机期间遗漏的 tick 合并为一次，触发后从当前时间重新计时；`scheduler_paused` 同样暂停心跳；删除会话会清理心跳，心跳 turn 的 `origin=heartbeat` 与 job/webhook 一样属于无人值守（需要审批的调用直接 fail-closed）
 - **技能**：`SKILL.md` 扫描、CRUD、system prompt 索引、工具 `skills_list` / `skill_view` / `skill_manage`；`skill_view(name, path)` 可读取技能目录内的 `references/` 等补充文件，`skill_manage` 的 `write_file` / `delete_file` 可增删这类文件（只接受普通相对路径，规范化后必须留在技能目录内，拒绝 `..`、绝对路径、符号链接逃逸和大小写变体 `SKILL.md`）；`pinned` 保护、curator 过期报告（14 天 review / 30 天建议归档）、跳过 job 引用技能、手动归档到 `.archive/`；`skill_usage` 记录 `skill_view` 与 job 挂载的实际使用次数/最近使用时间，curator 以最近编辑或最近使用计算活跃度；system prompt 中的技能索引按会话冻结 `SKILL_SNAPSHOT_SECONDS`（默认 30 分钟），中途增删技能不会让缓存前缀失效，模型仍可用 `skills_list` / `skill_view` 查看最新状态
@@ -44,45 +46,19 @@
 - **API 补全**：会话导出、消息游标分页、文件删除、webhook 密钥轮换/投递记录、通知删除/未读、用户启用/导出/删除
 - **保留与并发**：事件/job/subagent/通知/快照保留清理；每用户并发 turn 上限
 - **推理内容**：持久化 provider 原生 reasoning（Anthropic `thinking`/`redacted_thinking`、Responses `reasoning` item、OpenAI Chat `reasoning_content`），随消息 API 以 `reasoning` 字段返回；回放时只发送当前 provider 可接受且带签名的块，跨 provider fallback 不会串格式。Anthropic 扩展思考用 `ANTHROPIC_THINKING_BUDGET_TOKENS` 开启（0 为关闭）
-- **命令执行环境**：未启用沙箱时，executor 在启动子进程前剥离含 `TOKEN`/`SECRET`/`PASSWORD`/`API_KEY` 等特征的环境变量（以及 `SSH_AUTH_SOCK`、`DATABASE_URL` 等精确项），显式 proxy 变量仍会注入
-- 回归测试覆盖 API/WS/executor（含 grep/glob/process/read_image、mkdir/move/delete 与根目录拒绝、Docker/自定义终端后端命令构造、快照 diff/按数量裁剪/回滚后删除新增文件）/工具（含 todo、goal、send_file、view_image、HTML title、cronjob、文件修改工具分发、并发执行、execute_code 工具桥/allowlist/策略与编辑路径、vision/image/video 多模态、FAL/xAI 媒体轮询）/审批（含 ask_user 多问题与 fail-closed、恢复批次并发、命令 denylist、破坏性文件工具、smart 模式放行/升级/拒绝、插件工具不可被 smart 放行、凭证访问拦截、ask_user 不被智能审批接管与 hardline 不可绕过）/OpenAI 兼容入口（模型列表、非流式、SSE、幂等重放、错误信封、客户端工具直连与流式 tool_calls、tool_choice none/未知函数、embeddings float/base64 与未配置 key）/会话心跳（CRUD 与校验、空闲才触发、遗漏 tick 合并、暂停、@ 引用展开、无人值守审批 fail-closed、删除会话清理）/调度暂停/SSRF 与域名黑名单/文件/文档解析/设置/sync/jobs（含并发、no_agent、@ 引用展开、遗漏补跑与 webhook payload）/技能 curator 与 references 路径校验/记忆语义去重与写入扫描/外部记忆 provider 筛查、瞬时失败重试与 update/delete 镜像/上下文文件注入告警/@ 引用解析与 HTML 清理/provider fallback 模型与可用性及多 key 轮换/Gemini、Bedrock、Azure provider 协议（含 Gemini 400 密钥轮换与工具结果图片）/推理内容解析与持久化/压缩（含工具结果微压缩、摘要消息化与辅助路由去重）/Anthropic prompt cache TTL 与 beta 头合并/OpenRouter provider routing（含按模型覆盖）/子代理（含后台模式、批量委派与 output_schema 校验）/JSON Schema 子集/MCP（含 OAuth token 刷新与轮换、tool_search/tool_describe/tool_call 渐进发现与审批、拒绝借桥调用核心工具）/webhook/快照/限流/FTS（含 CJK trigram）/session_search/prompt 快照稳定（记忆、技能索引、goals note）/Anthropic 与 Responses 流协议/进程 stdin 与 wait/浏览器扩展动作与凭证库（含 scheme/port 绑定）/OAuth 订阅（刷新、refresh token 轮换、401 重试、Bearer 与账号 JWT）/生命周期钩子（block/modify/timeout/pre_command/pre_verify/transform/webhook 签名/插件加载与工具）/子代理 worktree 隔离/预算/多用户-Bot 隔离/管理员用户管理（建号、改角色、停用、删除与越权拒绝）/备份（创建、列表、校验）/通知偏好静默/OpenAPI 一致性（分组声明、401、$ref 可解析）
-
-部署：
-
-```bash
-cd ..
-mkdir -p data-rs/{db,files,workspace,snapshots,memory,skills,plugins,logs,backups}
-docker compose up -d --build
-```
-
-部署用根目录的 `docker-compose.yml`。
-
+- **命令执行环境**：本地命令、后台进程和 stdio MCP 默认使用 Bubblewrap，子进程仅保留基本环境和显式传入的变量。外部终端后端负责自身的隔离策略。
 ## 本地运行
 
-```bash
-cd backend-rs
-DATA_DIR=./data TURN_INLINE=1 ADDR=127.0.0.1:8080 cargo run --bin api
-```
+在仓库根目录按[本地开发步骤](../docs/reference.md#本地开发不用-docker)启动 API、执行器和可选的浏览器侧车。API 与执行器需要相同的 `EXECUTOR_TOKEN`，执行器与浏览器使用另一组 `BROWSER_TOKEN`。前端启动方式见 [Web 开发说明](../admin/README.md#本地开发)。
 
-另开终端生成配对码：
+在 `backend-rs/` 下运行测试。部分用例会在本机回环地址启动临时服务。
 
 ```bash
-DATA_DIR=./data cargo run --bin admin -- user create Alice alice@example.com
-DATA_DIR=./data cargo run --bin admin -- pair --user <USER_ID>
+cargo fmt --all -- --check
+cargo test --locked --all-targets
 ```
 
-执行器：
-
-```bash
-WORKSPACE_DIR=./data/workspace FILES_DIR=./data/files SNAPSHOTS_DIR=./data/snapshots \
-EXECUTOR_TOKEN=dev ADDR=127.0.0.1:8090 cargo run --bin executor
-```
-
-测试：
-
-```bash
-cargo test
-```
+[集成测试](tests/)覆盖登录、权限、任务、工具、外部服务、数据库升级与运维 CLI。跨端交互、故障恢复和执行环境隔离的检查见 [CI 工作流](../.github/workflows/ci.yml)。
 
 ## 目录
 
@@ -106,101 +82,26 @@ tests/                集成测试（含 features.rs 新功能覆盖）
 
 ## 代码结构约定
 
-### 目标分层
+### 请求与持久化
 
-依赖方向自上而下，不允许反向：
+| 模块 | 修改时从哪里入手 |
+| --- | --- |
+| [routes](src/routes/) | 在 [mod.rs](src/routes/mod.rs) 查路径和 HTTP 方法，进入对应处理器核对设备身份、管理员权限、参数与响应。 |
+| [services](src/services/) | 调度、记忆、MCP、用户与配置合并等业务逻辑。账号和 Bot 设置由 [settings](src/services/settings/) 解析。 |
+| [db](src/db/) | 连接、迁移、行结构和各模块查询。回合与审批状态见 [status.rs](src/db/status.rs)。 |
+| [executor](src/executor/) | 文件、命令、浏览器代理、快照和开发工作区的执行边界。 |
 
-| 层 | 职责 | 硬性约定 |
-| --- | --- | --- |
-| `routes/` | HTTP/WS：鉴权（`Device` / `Admin` 作为 extractor）、参数校验、错误映射 | 不写**领域 SQL**；不直接拼状态字符串 |
-| `services/` | 领域逻辑：调度、子代理、MCP、记忆、设置合并 | 不拼 HTTP 语义（`StatusCode`、`ApiError`） |
-| `db/` | 唯一允许出现领域 SQL 的地方 | 行结构体只在 `db::models` 定义；状态只在 `db::status` 定义 |
+更新数据库前阅读 [SQL 分层与迁移](../docs/refactor-batch-3.md)。修改响应后按[接口类型与 OpenAPI 同步](../docs/refactor-batch-6.md)更新生成文件。
 
-`db/` 内部：
+### 回合与工具
 
-```
-db/mod.rs       连接、迁移、`now_iso`，以及"哪些 SQL 可以留在 db/ 之外"的例外清单
-db/models.rs    turns / messages / events 三域的 `FromRow` 行结构体（含内部窄投影）
-db/status.rs    TurnStatus / ApprovalStatus（库内仍是 TEXT，Rust 侧只认枚举）
-db/turns.rs     turns 表读写：状态机、并发上限、启动恢复
-db/messages.rs  messages 表读写：草稿三件套、分页、落库消息（final_* 系列）
-db/events.rs    events 表读写：写入、重放、增量游标
-```
+1. [runtime.rs](src/agent/runtime.rs) 负责创建运行时、提交回合、处理过期审批和启动恢复。当前使用进程内队列，部署限制见[单实例说明](../docs/reference.md#single-instance)。
+2. [turn/plan.rs](src/agent/turn/plan.rs) 合并设置、选择模型并检查预算。[turn/core.rs](src/agent/turn/core.rs) 驱动主循环，[turn/stream.rs](src/agent/turn/stream.rs) 处理流式响应、重试和模型回退。
+3. [工具声明表](src/agent/tools/spec.rs)关联参数定义、可见条件和执行桥权限。工具调用经过[审批](src/agent/turn/approval.rs)和[执行](src/agent/turn/execute.rs)，结果由[持久化模块](src/agent/turn/persist.rs)和[生命周期模块](src/agent/turn/lifecycle.rs)记录。
 
-`db/` 只允许依赖 `config` 与 `events::Event`（事件是广播 payload 的既有类型，
-下沉会牵动 WS 层）。
+### 修改时要核对的约定
 
-`agent/` 内部（第三批之后）：
-
-```
-runtime.rs      AgentRuntime 结构体与构造、start_turn、expire_approvals、恢复与查询
-                （534 行；turn 的实现细节都在 turn/ 下）
-turn/core.rs    run_turn / resume_turn / run_loop / 事件发射 / 文本补全 / 快照 machinery
-turn/lifecycle.rs  消息与用量、压缩与历史、单次调用与挂起、Smart 审批、纯 helper
-turn/plan.rs    TurnPlan::prepare：设置合并、provider/model/profile、预算、首轮判定
-turn/stream.rs  stream_provider_call：provider 回退与重试、流式 delta、transform 钩子
-turn/approval.rs resolve_calls：白名单、deny 短路、钩子覆盖、Smart 裁决、挂起
-turn/execute.rs execute_calls：并发执行（上限 4）+ 按调用顺序落库
-turn/finish.rs  finish_without_tools：pre-verify 打回或收尾（StepEnd::{Continue,Done}）
-tools/mod.rs    ToolContext / ToolRegistry / execute_in_context 分发 / SSRF 守卫
-tools/spec.rs   工具声明表：schema / 暴露条件 / execute_code 桥白名单的唯一来源
-tools/schema/*.json  每个工具一个 schema 文件（include_str! 引入）
-tools/{fs,shell,web,browser,media,images,video,video_generate,agent,goal,
-       skills,jobs_tools,subagent,mcp,manage}.rs   按领域的实现
-```
-
-`turn/` 的每个阶段用枚举表达出口（`StepEnd` / `ExecEnd` / `Resolved`），而不是布尔：
-"回到循环"和"结束本轮"是两种控制流，`bool` 读不出方向。
-
-### 现状与欠账（截至第二批改造结束）
-
-上表是目标，不是既成事实。当前实际状态：
-
-- `agent/` 的两条已在第三批解决：`runtime.rs` 只剩 9 个 `pub(crate)`（结构体、构造、
-  `start_turn`、`expire_approvals`、恢复与查询 helper），turn 的实现细节全部收回
-  `turn/`；辅助模型解析合并到 `model_route::resolve_aux_model`，`bot.settings_json`
-  的解析全仓只剩 `services::settings` 一处。
-- `routes/` 直连 `crate::db::` 读取行结构体与调用查询函数是**允许的**（79 处）；
-  但 `routes/` 里仍有 **143 处 `sqlx::query`**（approvals / files / auth / mcp /
-  hooks / jobs / search 等域），turns / messages / events 三域已清零。
-- `db/models.rs` 目前只收了三个域的行结构体，其余域仍有 30 处 `derive(FromRow)`
-  散落在 `routes/` 与 `auth.rs`。
-- `services/pairing.rs` 仍以 `ApiError` 作为返回错误类型（历史遗留，待与
-  `StatusCode` 解耦）。
-- 留在 `db/` 之外、**刻意保留**的 SQL：`scheduler::retention`（按表名的保留期
-  规则）、`users::purge_user`（删用户级联清单）、approvals 域的
-  `turn_id IN (SELECT … FROM turns)` 子查询、`message_attachments` 读写、FTS join
-  （`search.rs` / `tools.rs`）、`bin/admin.rs` 的导出 join、会话列表的
-  last-message 子查询。完整清单与理由见 `src/db/mod.rs` 顶部注释。
-
-### 几条踩过的坑
-
-- **状态与列名是跨语言的契约**。状态改名要同时改 `idx_turns_one_active`（部分唯一
-  索引）与 `0045_normalize_status.sql`；`db::turns::COLUMNS` 加列要跟着迁移改，
-  否则读取会以 `ColumnNotFound` 失败。两者都有测试守着（`db/status.rs`、
-  `db/turns.rs`）。
-- **时间戳由调用方传入**：`NewTurn.created_at`、`NewMessage.created_at`、
-  `begin_draft(.., created_at)`、`turns::cancel(.., at)` 都是参数而不是内部取
-  `now_iso()`。同一个时间戳往往还要写进 `conversations.updated_at`、事件 payload
-  与 `subagent_runs`，库内时间必须与它们一致。唯一例外是
-  `insert_queued_from_conversation`（自包含的 `INSERT ... SELECT`，调用方不重用
-  这个时间，函数内注释已说明）。
-- **写入函数泛型到 `sqlx::Executor`**，所以既能接 `&SqlitePool`，也能接事务里的
-  `&mut *tx`——分层不需要牺牲事务边界。
-- **`SELECT *` 一律改成显式列**（三域已落地），并配一条 `columns_match_schema`
-  测试。
-- **`draft_content IS NULL` 是"落库消息"的判定**。所有喂给模型的查询都必须带它，
-  否则会把半截流式回答读回去。
-
-## 关于早期的 Python 原型
-
-这个项目最初是 Python 实现（`backend/` + `executor/`），后来用 Rust 重写。Python 版冻结了
-一段时间后，在 2026-11 按 backlog #15 删除——它不在 CI 里、依赖全是无上界的 `>=`，
-作为“行为参考”并不可靠。
-
-需要查历史行为时用 git：
-
-```bash
-git log --diff-filter=D -- backend/ | head    # 找到删除它的提交
-git show <commit>^:backend/app/agent/loop.py  # 看删除前的文件
-```
+- 回合状态与活动回合唯一索引要一致。修改状态时新增迁移，并运行 [status.rs](src/db/status.rs) 的测试。
+- 关联消息、会话、事件和子代理记录若需要共享同一时间点，由调用方传入同一个时间戳。需要原子提交的操作共用事务。
+- 读取已提交的模型历史时排除流式草稿。消息查询见 [messages.rs](src/db/messages.rs)，接口回放见 [WebSocket 测试](tests/ws.rs)。
+- 修改工具参数和展示条件后，运行 [schema_snapshot](tests/schema_snapshot.rs)、[tools](tests/tools.rs) 与 [mcp](tests/mcp.rs) 测试。

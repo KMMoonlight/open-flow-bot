@@ -1,17 +1,5 @@
-//! A deliberately small JSON Schema validator for structured subagent output.
-//!
-//! Only a subset is supported. Schemas that use any other validation keyword
-//! are rejected up front instead of being silently ignored, so a successful
-//! validation never gives a false sense of conformance.
-//!
-//! Supported: boolean schemas, `type` (string or array of type names),
-//! `enum`, `required`, `properties`, `additionalProperties` (boolean), and
-//! `items`. Annotations such as `description`, `title`, `default`, `examples`,
-//! `$schema` and `$id` are ignored.
-
 use serde_json::Value;
 
-/// Check that a schema only uses supported keywords and has the right shapes.
 pub fn check_schema(schema: &Value) -> Result<(), String> {
     check_schema_at(schema, "$")
 }
@@ -63,7 +51,7 @@ fn check_schema_at(schema: &Value, path: &str) -> Result<(), String> {
                     return Err(format!("`enum` at {path} must be an array"));
                 };
                 if values.is_empty() {
-                    return Err(format!("`enum` at {path} must not be empty"));
+                    return Err(format!("provide at least one value for `enum` at {path}"));
                 }
             }
             if let Some(additional) = map.get("additionalProperties") {
@@ -84,7 +72,7 @@ fn check_type(kind: &Value, path: &str) -> Result<(), String> {
         Value::String(name) => check_type_name(name, path),
         Value::Array(names) => {
             if names.is_empty() {
-                return Err(format!("`type` at {path} must not be empty"));
+                return Err(format!("provide at least one value for `type` at {path}"));
             }
             for name in names {
                 let Some(name) = name.as_str() else {
@@ -111,7 +99,6 @@ fn check_type_name(name: &str, path: &str) -> Result<(), String> {
     }
 }
 
-/// Validate `value` against a schema that passed [`check_schema`].
 pub fn validate(schema: &Value, value: &Value) -> Result<(), String> {
     validate_at(schema, value, "$")
 }
@@ -208,8 +195,6 @@ fn describe_type(kind: &Value) -> String {
     }
 }
 
-/// Pull a JSON value out of a model answer that may include prose or a
-/// Markdown code fence. Returns the first complete JSON object/array.
 pub fn extract_json(text: &str) -> Result<Value, String> {
     let trimmed = text.trim();
     if let Ok(value) = serde_json::from_str(trimmed) {
@@ -222,7 +207,6 @@ pub fn extract_json(text: &str) -> Result<Value, String> {
             return Ok(value);
         }
     }
-    // Scan for a balanced object/array, ignoring braces inside strings.
     let bytes = trimmed.as_bytes();
     let start = trimmed
         .char_indices()

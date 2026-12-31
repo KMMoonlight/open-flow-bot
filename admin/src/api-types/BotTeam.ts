@@ -1,0 +1,1 @@
+export type BotTeam = { id: string, name: string, coordinator_id: string, allow_files: boolean, auto_approve_executors: boolean, revision: number, created_at: string, updated_at: string, my_role: string, my_status: string, owner_name: string, people_count: number, pending_approvals: number, };

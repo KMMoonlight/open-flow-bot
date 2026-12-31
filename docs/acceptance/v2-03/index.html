@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>WencyBot · UX06–18 操作实录</title>
+  <style>
+    :root{--paper:#f5f6fa;--text:#1c2234;--sub:#515970;--line:#dce1ef;--card:white;--accent:#3544bf}
+    @media(prefers-color-scheme:dark){:root{--paper:#181b25;--text:#eef1ff;--sub:#b5bed5;--line:#414764;--card:#232a3d;--accent:#bbc2ff}}
+    *{box-sizing:border-box}
+    body{margin:0;background:var(--paper);color:var(--text);font:16px/1.65 system-ui,"PingFang SC",sans-serif;overflow-wrap:anywhere}
+    main{width:min(calc(100% - clamp(32px,8vw,112px)),1240px);margin:auto}
+    a{color:var(--accent);text-underline-offset:4px}
+    a:focus-visible{outline:3px solid var(--accent);outline-offset:4px}
+    header{padding:clamp(30px,6vw,75px) 0 16px}
+    header>span{letter-spacing:.08em;font-size:13px;color:var(--accent);font-weight:650}
+    h1{font-size:clamp(27px,4vw,46px);letter-spacing:-.035em;margin:12px 0 0;line-height:1.28}
+    p{margin:12px 0 21px;color:var(--sub);max-width:48em}
+    nav{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,306px),1fr));column-gap:24px;margin:26px 0 2px}
+    nav a{display:flex;gap:14px;align-items:baseline;text-decoration:none;padding:9px 0;color:var(--text);font-size:15px}
+    nav a:hover{color:var(--accent);text-decoration:underline}
+    nav span,.heading>span{flex:none;color:var(--accent);font:600 13px ui-monospace,monospace;letter-spacing:.025em}
+    section{border-top:1px solid var(--line);padding:36px 0 46px;scroll-margin-top:12px}
+    .heading{display:flex;align-items:baseline;gap:6px 14px;flex-wrap:wrap}
+    h2{margin:0;font-size:clamp(21px,3vw,26px);line-height:1.38}
+    .heading>a{margin-left:auto;font-size:13px;white-space:nowrap}
+    .grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:18px;align-items:start}
+    figure{margin:0;background:var(--card);border:1px solid var(--line);border-radius:13px;min-width:0}
+    figure.desk{grid-column:span 2}
+    figure a{display:block;border-radius:12px 12px 0 0;overflow:hidden;cursor:zoom-in}
+    img{width:100%;display:block;height:auto}
+    figcaption{padding:13px 14px 15px;display:flex;justify-content:space-between;gap:5px 14px;flex-wrap:wrap;align-items:baseline;font-size:14px}
+    figcaption span{font-size:12px;color:var(--sub);white-space:nowrap}
+    footer{border-top:1px solid var(--line);padding:25px 0 45px;color:var(--sub);font-size:14px}footer a{white-space:nowrap}
+    @media(min-width:921px){
+      .units-5{grid-template-columns:repeat(5,minmax(0,1fr))}
+      .units-6{grid-template-columns:repeat(6,minmax(0,1fr))}
+      .units-3 .desk,.units-7 .desk:nth-child(n+3){grid-column:span 3}
+    }
+    @media(max-width:920px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+    @media(max-width:520px){.grid{display:flex;flex-direction:column}figure{width:100%}.phone{max-width:375px;margin:auto}.heading>a{margin-left:0}h2{text-wrap:balance}nav a{min-height:44px}section{padding:24px 0 30px}}
+  </style>
+</head>
+<body id="top">
+  <main>
+    <header>
+      <span>WENCYBOT · 第二轮升级 · UX06–18</span>
+      <h1>在原对话里把工作做完</h1>
+      <p>13 项体验，47 张截图。选一项查看操作步骤，点击截图打开原图。桌面和触屏画面来自本地 Chromium，使用测试账号、示例资料和模拟模型。</p>
+      <nav aria-label="操作目录">
+      <a href="#ux06"><span>UX06</span>离开后直接回到那条回复</a>
+      <a href="#ux07"><span>UX07</span>第一次就能开始</a>
+      <a href="#ux08"><span>UX08</span>一次带上多份资料</a>
+      <a href="#ux09"><span>UX09</span>记得一句话就能找回</a>
+      <a href="#ux10"><span>UX10</span>知道下一条交给谁</a>
+      <a href="#ux11"><span>UX11</span>从资料到投递回执</a>
+      <a href="#ux12"><span>UX12</span>沿用做法，换一批材料</a>
+      <a href="#ux13"><span>UX13</span>在输入框里安排协作</a>
+      <a href="#ux14"><span>UX14</span>只把选定的版本交给同事</a>
+      <a href="#ux15"><span>UX15</span>回到同一个编程现场</a>
+      <a href="#ux16"><span>UX16</span>为这个项目保留站点登录</a>
+      <a href="#ux17"><span>UX17</span>从手机分享，在电脑接续</a>
+      <a href="#ux18"><span>UX18</span>轮流接手同一份工作</a>
+      </nav>
+    </header>
+    <section id="ux06">
+      <div class="heading"><span>UX06</span><h2>离开后直接回到那条回复</h2><a href="#top">返回目录 ↑</a></div>
+      <p>在另一段对话里写草稿，完成的工作只在侧栏显示未读。点开手机提醒就能查看对应回复。</p>
+      <div class="grid units-5">
+        <figure class="desk"><a href="ux06-away.png" aria-label="查看原图，切换工作后，输入焦点留在当前草稿"><img src="ux06-away.png" width="1280" height="900" loading="lazy" alt="切换工作后，输入焦点留在当前草稿"></a><figcaption>切换工作后，输入焦点留在当前草稿<span>1280 × 900</span></figcaption></figure>
+        <figure class="phone"><a href="ux06-summary.png" aria-label="查看原图，合并后的提醒按对话和原要求区分，设置按需展开"><img src="ux06-summary.png" width="375" height="750" loading="lazy" alt="合并后的提醒按对话和原要求区分，设置按需展开"></a><figcaption>合并后的提醒按对话和原要求区分，设置按需展开<span>375 × 750</span></figcaption></figure>
+        <figure class="phone"><a href="ux06-history.png" aria-label="查看原图，查看旧回复，再返回最新对话"><img src="ux06-history.png" width="375" height="750" loading="lazy" alt="查看旧回复，再返回最新对话"></a><figcaption>查看旧回复，再返回最新对话<span>375 × 750</span></figcaption></figure>
+        <figure class="phone"><a href="ux06-resolved.png" aria-label="查看原图，两端处理的是同一个问题"><img src="ux06-resolved.png" width="375" height="750" loading="lazy" alt="两端处理的是同一个问题"></a><figcaption>两端处理的是同一个问题<span>375 × 750</span></figcaption></figure>
+      </div>
+    </section>
+    <section id="ux07">
+      <div class="heading"><span>UX07</span><h2>第一次就能开始</h2><a href="#top">返回目录 ↑</a></div>
+      <p>默认助手可以直接输入。回访时继续上次对话，也可以从已有文件开始。</p>
+      <div class="grid units-6">
+        <figure class="phone"><a href="ux07-new.png" aria-label="查看原图，首次打开时的输入框"><img src="ux07-new.png" width="320" height="620" loading="lazy" alt="首次打开时的输入框"></a><figcaption>首次打开时的输入框<span>320 × 620</span></figcaption></figure>
+        <figure class="phone"><a href="ux07-return.png" aria-label="查看原图，回到上次对话"><img src="ux07-return.png" width="320" height="620" loading="lazy" alt="回到上次对话"></a><figcaption>回到上次对话<span>320 × 620</span></figcaption></figure>
+        <figure class="desk"><a href="ux07-material.png" aria-label="查看原图，从获准使用的工作区文件开始"><img src="ux07-material.png" width="1280" height="900" loading="lazy" alt="从获准使用的工作区文件开始"></a><figcaption>从获准使用的工作区文件开始<span>1280 × 900</span></figcaption></figure>
+        <figure class="desk"><a href="ux07-admin.png" aria-label="查看原图，部署者查看模型、工作区和开放范围"><img src="ux07-admin.png" width="1280" height="900" loading="lazy" alt="部署者查看模型、工作区和开放范围"></a><figcaption>部署者查看模型、工作区和开放范围<span>1280 × 900</span></figcaption></figure>
+      </div>
+    </section>
+    <section id="ux08">
+      <div class="heading"><span>UX08</span><h2>一次带上多份资料</h2><a href="#top">返回目录 ↑</a></div>
+      <p>按添加顺序保留文字和文件。遇到单项失败，可以单独重选，也可以先发已就绪的资料。</p>
+      <div class="grid units-6">
+        <figure class="desk"><a href="ux08-partial.png" aria-label="查看原图，原草稿里的成功项与重选入口"><img src="ux08-partial.png" width="1280" height="900" loading="lazy" alt="原草稿里的成功项与重选入口"></a><figcaption>原草稿里的成功项与重选入口<span>1280 × 900</span></figcaption></figure>
+        <figure class="phone"><a href="ux08-choices.png" aria-label="查看原图，从输入框选文件、拍照或说话"><img src="ux08-choices.png" width="320" height="690" loading="lazy" alt="从输入框选文件、拍照或说话"></a><figcaption>从输入框选文件、拍照或说话<span>320 × 690</span></figcaption></figure>
+        <figure class="phone"><a href="ux08-touch.png" aria-label="查看原图，粘贴、拍照与文字放在同一条消息里"><img src="ux08-touch.png" width="320" height="395" loading="lazy" alt="粘贴、拍照与文字放在同一条消息里"></a><figcaption>粘贴、拍照与文字放在同一条消息里<span>320 × 395</span></figcaption></figure>
+        <figure class="phone"><a href="ux08-menu.png" aria-label="查看原图，跨设备复制草稿时保留发送键"><img src="ux08-menu.png" width="320" height="395" loading="lazy" alt="跨设备复制草稿时保留发送键"></a><figcaption>跨设备复制草稿时保留发送键<span>320 × 395</span></figcaption></figure>
+        <figure class="phone"><a href="ux08-stop.png" aria-label="查看原图，任务进行中选择资料时仍可停止"><img src="ux08-stop.png" width="320" height="395" loading="lazy" alt="任务进行中选择资料时仍可停止"></a><figcaption>任务进行中选择资料时仍可停止<span>320 × 395</span></figcaption></figure>
+      </div>
+    </section>
+    <section id="ux09">
+      <div class="heading"><span>UX09</span><h2>记得一句话就能找回</h2><a href="#top">返回目录 ↑</a></div>
+      <p>用内容或文件名定位原处，固定常用版本。搜索和文件页共用当前账号的访问范围。</p>
+      <div class="grid units-5">
+        <figure class="desk"><a href="ux09-sidebar.png" aria-label="查看原图，在侧栏搜索正文"><img src="ux09-sidebar.png" width="1280" height="900" loading="lazy" alt="在侧栏搜索正文"></a><figcaption>在侧栏搜索正文<span>1280 × 900</span></figcaption></figure>
+        <figure class="desk"><a href="ux09-search.png" aria-label="查看原图，按来源和时间定位内容"><img src="ux09-search.png" width="1280" height="900" loading="lazy" alt="按来源和时间定位内容"></a><figcaption>按来源和时间定位内容<span>1280 × 900</span></figcaption></figure>
+        <figure class="phone"><a href="ux09-saved.png" aria-label="查看原图，手机上打开已固定的那一版"><img src="ux09-saved.png" width="320" height="620" loading="lazy" alt="手机上打开已固定的那一版"></a><figcaption>手机上打开已固定的那一版<span>320 × 620</span></figcaption></figure>
+      </div>
+    </section>
+    <section id="ux10">
+      <div class="heading"><span>UX10</span><h2>知道下一条交给谁</h2><a href="#top">返回目录 ↑</a></div>
+      <p>选择单条或对话模型，查看默认值改动会影响的待发内容。条件改变时保留原文。</p>
+      <div class="grid units-7">
+        <figure class="desk"><a href="ux10-select.png" aria-label="查看原图，指定模型和推理设置"><img src="ux10-select.png" width="1280" height="900" loading="lazy" alt="指定模型和推理设置"></a><figcaption>指定模型和推理设置<span>1280 × 900</span></figcaption></figure>
+        <figure class="desk"><a href="ux10-impact.png" aria-label="查看原图，预览设置调整涉及的消息"><img src="ux10-impact.png" width="1280" height="900" loading="lazy" alt="预览设置调整涉及的消息"></a><figcaption>预览设置调整涉及的消息<span>1280 × 900</span></figcaption></figure>
+        <figure class="phone"><a href="ux10-recover.png" aria-label="查看原图，更换模型后继续原来的工作"><img src="ux10-recover.png" width="360" height="720" loading="lazy" alt="更换模型后继续原来的工作"></a><figcaption>更换模型后继续原来的工作<span>360 × 720</span></figcaption></figure>
+        <figure class="desk"><a href="ux10-redirect.png" aria-label="查看原图，将待发文字补充给正在执行的任务"><img src="ux10-redirect.png" width="1280" height="900" loading="lazy" alt="将待发文字补充给正在执行的任务"></a><figcaption>将待发文字补充给正在执行的任务<span>1280 × 900</span></figcaption></figure>
+      </div>
+    </section>
+    <section id="ux11">
+      <div class="heading"><span>UX11</span><h2>从资料到投递回执</h2><a href="#top">返回目录 ↑</a></div>
+      <p>用本地独立的 Apache WebDAV 服务读回文档并核对内容。截图中使用临时测试目录。</p>
+      <div class="grid units-7">
+        <figure class="desk"><a href="ux11-source.png" aria-label="查看原图，选择连接并把文档带入草稿"><img src="ux11-source.png" width="1280" height="900" loading="lazy" alt="选择连接并把文档带入草稿"></a><figcaption>选择连接并把文档带入草稿<span>1280 × 900</span></figcaption></figure>
+        <figure class="desk"><a href="ux11-preview.png" aria-label="查看原图，确认目标目录、正文、版本和附件"><img src="ux11-preview.png" width="1280" height="900" loading="lazy" alt="确认目标目录、正文、版本和附件"></a><figcaption>确认目标目录、正文、版本和附件<span>1280 × 900</span></figcaption></figure>
+        <figure class="desk"><a href="ux11-sent.png" aria-label="查看原图，核对实际写入的文件和回执"><img src="ux11-sent.png" width="1280" height="900" loading="lazy" alt="核对实际写入的文件和回执"></a><figcaption>核对实际写入的文件和回执<span>1280 × 900</span></figcaption></figure>
+        <figure class="phone"><a href="ux11-retry.png" aria-label="查看原图，保留接收位置与原文，手机上继续处理"><img src="ux11-retry.png" width="320" height="670" loading="lazy" alt="保留接收位置与原文，手机上继续处理"></a><figcaption>保留接收位置与原文，手机上继续处理<span>320 × 670</span></figcaption></figure>
+      </div>
+    </section>
+    <section id="ux12">
+      <div class="heading"><span>UX12</span><h2>沿用做法，换一批材料</h2><a href="#top">返回目录 ↑</a></div>
+      <p>偏好、方法和计划分别保存。日程先预览，下次执行由用户启用。</p>
+      <div class="grid units-6">
+        <figure class="phone"><a href="ux12-actions.png" aria-label="查看原图，原回复按账号权限显示操作"><img src="ux12-actions.png" width="320" height="640" loading="lazy" alt="原回复按账号权限显示操作"></a><figcaption>原回复按账号权限显示操作<span>320 × 640</span></figcaption></figure>
+        <figure class="desk"><a href="ux12-recipe.png" aria-label="查看原图，编辑这次提炼出的步骤"><img src="ux12-recipe.png" width="1280" height="900" loading="lazy" alt="编辑这次提炼出的步骤"></a><figcaption>编辑这次提炼出的步骤<span>1280 × 900</span></figcaption></figure>
+        <figure class="desk"><a href="ux12-plan.png" aria-label="查看原图，查看时区和下次执行时间"><img src="ux12-plan.png" width="1280" height="900" loading="lazy" alt="查看时区和下次执行时间"></a><figcaption>查看时区和下次执行时间<span>1280 × 900</span></figcaption></figure>
+        <figure class="phone"><a href="ux12-event.png" aria-label="查看原图，在原对话里调整或暂停计划"><img src="ux12-event.png" width="320" height="620" loading="lazy" alt="在原对话里调整或暂停计划"></a><figcaption>在原对话里调整或暂停计划<span>320 × 620</span></figcaption></figure>
+      </div>
+    </section>
+    <section id="ux13">
+      <div class="heading"><span>UX13</span><h2>在输入框里安排协作</h2><a href="#top">返回目录 ↑</a></div>
+      <p>明确点名助手后编辑分工，局部修改可以保留其他成员的成果。协调助手负责汇总。</p>
+      <div class="grid units-7">
+        <figure class="desk"><a href="ux13-plan.png" aria-label="查看原图，指定成员、目标和依赖"><img src="ux13-plan.png" width="1280" height="900" loading="lazy" alt="指定成员、目标和依赖"></a><figcaption>指定成员、目标和依赖<span>1280 × 900</span></figcaption></figure>
+        <figure class="desk"><a href="ux13-change.png" aria-label="查看原图，预览哪些步骤需要重做"><img src="ux13-change.png" width="1280" height="900" loading="lazy" alt="预览哪些步骤需要重做"></a><figcaption>预览哪些步骤需要重做<span>1280 × 900</span></figcaption></figure>
+        <figure class="desk"><a href="ux13-result.png" aria-label="查看原图，汇总回到原对话"><img src="ux13-result.png" width="1280" height="900" loading="lazy" alt="汇总回到原对话"></a><figcaption>汇总回到原对话<span>1280 × 900</span></figcaption></figure>
+        <figure class="phone"><a href="ux13-mobile.png" aria-label="查看原图，在小屏上核对正式执行范围"><img src="ux13-mobile.png" width="320" height="680" loading="lazy" alt="在小屏上核对正式执行范围"></a><figcaption>在小屏上核对正式执行范围<span>320 × 680</span></figcaption></figure>
+      </div>
+    </section>
+    <section id="ux14">
+      <div class="heading"><span>UX14</span><h2>只把选定的版本交给同事</h2><a href="#top">返回目录 ↑</a></div>
+      <p>发起人先看对方会收到什么，接收人可以逐行反馈或按自己的权限接手。</p>
+      <div class="grid units-5">
+        <figure class="desk"><a href="ux14-preview.png" aria-label="查看原图，选择项目成员和可见材料"><img src="ux14-preview.png" width="1280" height="900" loading="lazy" alt="选择项目成员和可见材料"></a><figcaption>选择项目成员和可见材料<span>1280 × 900</span></figcaption></figure>
+        <figure class="phone"><a href="ux14-review.png" aria-label="查看原图，反馈对应一个版本的具体行"><img src="ux14-review.png" width="320" height="660" loading="lazy" alt="反馈对应一个版本的具体行"></a><figcaption>反馈对应一个版本的具体行<span>320 × 660</span></figcaption></figure>
+        <figure class="desk"><a href="ux14-editions.png" aria-label="查看原图，查看修改前后的版本和意见"><img src="ux14-editions.png" width="1280" height="900" loading="lazy" alt="查看修改前后的版本和意见"></a><figcaption>查看修改前后的版本和意见<span>1280 × 900</span></figcaption></figure>
+      </div>
+    </section>
+    <section id="ux15">
+      <div class="heading"><span>UX15</span><h2>回到同一个编程现场</h2><a href="#top">返回目录 ↑</a></div>
+      <p>在 Wency 启动并继续本机 Codex CLI 会话。服务端响应来自本地测试端点。</p>
+      <div class="grid units-7">
+        <figure class="desk"><a href="ux15-resume.png" aria-label="查看原图，继续已有会话，查看分支和计费来源"><img src="ux15-resume.png" width="1280" height="900" loading="lazy" alt="继续已有会话，查看分支和计费来源"></a><figcaption>继续已有会话，查看分支和计费来源<span>1280 × 900</span></figcaption></figure>
+        <figure class="desk"><a href="ux15-draft.png" aria-label="查看原图，核对只读会话提出的修改"><img src="ux15-draft.png" width="1280" height="900" loading="lazy" alt="核对只读会话提出的修改"></a><figcaption>核对只读会话提出的修改<span>1280 × 900</span></figcaption></figure>
+        <figure class="desk"><a href="ux15-diff.png" aria-label="查看原图，应用后查看实际工作树差异"><img src="ux15-diff.png" width="1280" height="900" loading="lazy" alt="应用后查看实际工作树差异"></a><figcaption>应用后查看实际工作树差异<span>1280 × 900</span></figcaption></figure>
+        <figure class="phone"><a href="ux15-phone.png" aria-label="查看原图，手机上查看对应的命令记录和回复"><img src="ux15-phone.png" width="320" height="610" loading="lazy" alt="手机上查看对应的命令记录和回复"></a><figcaption>手机上查看对应的命令记录和回复<span>320 × 610</span></figcaption></figure>
+      </div>
+    </section>
+    <section id="ux16">
+      <div class="heading"><span>UX16</span><h2>为这个项目保留站点登录</h2><a href="#top">返回目录 ↑</a></div>
+      <p>本人登录后选择账号标签、项目、助手和有效期。另一段对话可选择使用或重新登录。</p>
+      <div class="grid units-5">
+        <figure class="desk"><a href="ux16-consent.png" aria-label="查看原图，交还时指定可用范围"><img src="ux16-consent.png" width="1280" height="900" loading="lazy" alt="交还时指定可用范围"></a><figcaption>交还时指定可用范围<span>1280 × 900</span></figcaption></figure>
+        <figure class="phone"><a href="ux16-mobile.png" aria-label="查看原图，新对话中选择已有登录"><img src="ux16-mobile.png" width="320" height="680" loading="lazy" alt="新对话中选择已有登录"></a><figcaption>新对话中选择已有登录<span>320 × 680</span></figcaption></figure>
+        <figure class="desk"><a href="ux16-manage.png" aria-label="查看原图，查看范围、续期或撤销"><img src="ux16-manage.png" width="1280" height="900" loading="lazy" alt="查看范围、续期或撤销"></a><figcaption>查看范围、续期或撤销<span>1280 × 900</span></figcaption></figure>
+      </div>
+    </section>
+    <section id="ux17">
+      <div class="heading"><span>UX17</span><h2>从手机分享，在电脑接续</h2><a href="#top">返回目录 ↑</a></div>
+      <p>先选择目标和内容，再把草稿副本交给同账号的另一台设备。发送由用户决定。</p>
+      <div class="grid units-4">
+        <figure class="phone"><a href="ux17-share.png" aria-label="查看原图，接收文字、网址和文件"><img src="ux17-share.png" width="320" height="650" loading="lazy" alt="接收文字、网址和文件"></a><figcaption>接收文字、网址和文件<span>320 × 650</span></figcaption></figure>
+        <figure class="desk"><a href="ux17-receive.png" aria-label="查看原图，在电脑继续编辑"><img src="ux17-receive.png" width="1280" height="900" loading="lazy" alt="在电脑继续编辑"></a><figcaption>在电脑继续编辑<span>1280 × 900</span></figcaption></figure>
+        <figure class="phone"><a href="ux17-result.png" aria-label="查看原图，在手机看到同一条结果，本机原稿仍保留"><img src="ux17-result.png" width="320" height="650" loading="lazy" alt="在手机看到同一条结果，本机原稿仍保留"></a><figcaption>在手机看到同一条结果，本机原稿仍保留<span>320 × 650</span></figcaption></figure>
+      </div>
+    </section>
+    <section id="ux18">
+      <div class="heading"><span>UX18</span><h2>轮流接手同一份工作</h2><a href="#top">返回目录 ↑</a></div>
+      <p>同一时间由一位成员的一台设备操作。调用助手前可以看到本次输入与费用归属。</p>
+      <div class="grid units-3">
+        <figure class="phone"><a href="ux18-operator.png" aria-label="查看原图，接手后查看资料范围和当前账号"><img src="ux18-operator.png" width="320" height="660" loading="lazy" alt="接手后查看资料范围和当前账号"></a><figcaption>接手后查看资料范围和当前账号<span>320 × 660</span></figcaption></figure>
+        <figure class="desk"><a href="ux18-history.png" aria-label="查看原图，复核操作者、动作和使用记录"><img src="ux18-history.png" width="1280" height="900" loading="lazy" alt="复核操作者、动作和使用记录"></a><figcaption>复核操作者、动作和使用记录<span>1280 × 900</span></figcaption></figure>
+      </div>
+    </section>
+    <footer>2026-12-30　·　<a href="../../product-upgrade-v2-03-07-acceptance.md">复验说明</a>　·　<a href="checks.txt">验收输出</a>　·　<a href="../../product-upgrade-v2.md">产品升级手册</a>　·　<a href="#top">返回目录 ↑</a></footer>
+  </main>
+</body>
+</html>

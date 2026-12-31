@@ -28,7 +28,6 @@ fn default_limit() -> i64 {
     500
 }
 
-/// 增量同步里的会话（只含客户端需要的字段）。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct SyncConversation {
     pub id: String,
@@ -39,7 +38,6 @@ pub struct SyncConversation {
     pub archived_at: Option<String>,
 }
 
-/// 增量同步里的轮次（`usage` 与 turn 详情一致）。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct SyncTurn {
     pub id: String,
@@ -53,7 +51,6 @@ pub struct SyncTurn {
     pub usage: crate::routes::turns::TurnUsage,
 }
 
-/// 一次增量同步的全部内容。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct SyncPayload {
     pub server_version: String,
@@ -66,7 +63,6 @@ pub struct SyncPayload {
     pub approvals: Vec<crate::routes::approvals::ApprovalResponse>,
     pub notifications: Vec<crate::services::notifications::NotificationResponse>,
     pub unread_notifications: i64,
-    /// 用户设置（形状见 `UserSettingsView`）。
     #[ts(type = "import('./UserSettingsView').UserSettingsView")]
     pub settings: Value,
 }

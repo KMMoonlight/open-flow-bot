@@ -13,14 +13,13 @@ import {
   storeToken,
   storedToken,
   TOKEN_STORAGE_KEY,
-  type ApiError,
 } from "@/api";
-import type { Me, PairResult, SetupStatus } from "@/types";
+import type { Me, PairResult } from "@/types";
+import { clearPrivateDrafts } from "./workspace/drafts";
 
 interface AuthContextValue {
   token: string | null;
   me: Me | null;
-  setup: SetupStatus | null;
   loading: boolean;
   loginWithToken: (token: string) => Promise<void>;
   pairWithCode: (code: string, deviceName: string) => Promise<void>;
@@ -34,71 +33,64 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 
 const UNAUTHORIZED_EVENT = "wency:unauthorized";
 
+function storedSession() {
+  const token = storedToken();
+  return { token, me: null as Me | null, loading: Boolean(token) };
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [token, setToken] = useState<string | null>(() => storedToken());
-  const [me, setMe] = useState<Me | null>(null);
-  const [setup, setSetup] = useState<SetupStatus | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [{ token, me, loading }, setSession] = useState(storedSession);
 
+  const identity=me?.user.id;
+  useEffect(()=>{
+    if(!("serviceWorker" in navigator)||loading||token&&!identity)return;
+    let alive=true;
+    void navigator.serviceWorker.ready.then(reg=>{
+      if(alive)reg.active?.postMessage({share:"identity",user:identity??null});
+    }).catch(()=>{});
+    return ()=>{alive=false;};
+  },[identity,loading,token]);
   const clear = useCallback(() => {
+    clearPrivateDrafts();
     storeToken(null);
-    setToken(null);
-    setMe(null);
+    setSession({ token: null, me: null, loading: false });
   }, []);
 
   useEffect(() => {
-    request<SetupStatus>("/v1/setup/status")
-      .then(setSetup)
-      .catch(() => setSetup(null));
-  }, []);
-
-  useEffect(() => {
-    const onUnauthorized = () => clear();
     const onStorage = (event: StorageEvent) => {
       if (event.key !== TOKEN_STORAGE_KEY && event.key !== null) return;
-      setMe(null);
-      setToken(storedToken());
+      clearPrivateDrafts(false);
+      const next = storedSession();
+      setSession((current) => current.token === next.token ? current : next);
     };
-    window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
+    window.addEventListener(UNAUTHORIZED_EVENT, clear);
     window.addEventListener("storage", onStorage);
     return () => {
-      window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
+      window.removeEventListener(UNAUTHORIZED_EVENT, clear);
       window.removeEventListener("storage", onStorage);
     };
   }, [clear]);
 
   useEffect(() => {
-    let cancelled = false;
-    if (!token) {
-      setMe(null);
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    api
-      .get<Me>("/v1/me", token)
-      .then((value) => {
-        if (!cancelled) setMe(value);
-      })
-      .catch((error: ApiError) => {
-        if (cancelled) return;
-        if (error.status === 401) clear();
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
+    if (!token || !loading) return;
+    const controller = new AbortController();
+    const finish = (profile: Me | null) => {
+      if (controller.signal.aborted) return;
+      setSession((current) => current.token === token
+        ? { token, me: profile, loading: false } : current);
     };
-  }, [token, clear]);
+    request<Me>("/v1/me", { token, signal: controller.signal })
+      .then(finish, () => finish(null));
+    return () => controller.abort();
+  }, [token, loading]);
 
   const loginWithToken = useCallback(async (nextToken: string) => {
     const trimmed = nextToken.trim();
     if (!trimmed) throw new Error("请输入设备 token");
     const profile = await api.get<Me>("/v1/me", trimmed);
+    if (storedToken() && storedToken() !== trimmed) clearPrivateDrafts();
     storeToken(trimmed);
-    setToken(trimmed);
-    setMe(profile);
+    setSession({ token: trimmed, me: profile, loading: false });
   }, []);
 
   const pairWithCode = useCallback(
@@ -111,12 +103,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           platform: "web",
         },
       });
-      storeToken(result.token);
-      setToken(result.token);
-      const profile = await api.get<Me>("/v1/me", result.token);
-      setMe(profile);
+      await loginWithToken(result.token);
     },
-    [],
+    [loginWithToken],
   );
 
   const loginWithPassword = useCallback(
@@ -129,12 +118,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           device_name: "Web Console",
         },
       });
-      storeToken(result.token);
-      setToken(result.token);
-      const profile = await api.get<Me>("/v1/me", result.token);
-      setMe(profile);
+      await loginWithToken(result.token);
     },
-    [],
+    [loginWithToken],
   );
 
   const setPassword = useCallback(
@@ -144,27 +130,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         { method: "POST", body: { password } },
       );
       await loginWithPassword(result.username, password);
-      setSetup((current) => current ? { ...current, needs_password: false } : current);
     },
     [loginWithPassword],
   );
 
   const refresh = useCallback(async () => {
     if (!token) return;
-    try {
-      const profile = await api.get<Me>("/v1/me", token);
-      setMe(profile);
-    } catch (error) {
-      if ((error as ApiError).status === 401) clear();
-      throw error;
-    }
-  }, [token, clear]);
+    const profile = await api.get<Me>("/v1/me", token);
+    setSession((current) => current.token === token ? { ...current, me: profile } : current);
+  }, [token]);
 
   const value = useMemo(
     () => ({
       token,
       me,
-      setup,
       loading,
       loginWithToken,
       pairWithCode,
@@ -176,7 +155,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [
       token,
       me,
-      setup,
       loading,
       loginWithToken,
       pairWithCode,
@@ -194,10 +172,4 @@ export function useAuth(): AuthContextValue {
   const context = useContext(AuthContext);
   if (!context) throw new Error("useAuth must be used inside AuthProvider");
   return context;
-}
-
-export function useToken(): string {
-  const { token } = useAuth();
-  if (!token) throw new Error("No authentication token");
-  return token;
 }

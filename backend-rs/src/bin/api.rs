@@ -17,8 +17,6 @@ async fn main() -> anyhow::Result<()> {
     let mut config = Config::from_env()?;
     config.ensure_dirs()?;
 
-    // Console-managed overrides are applied before the runtime is built so a
-    // restart is enough to activate every setting, without editing .env.
     let pool = personal_agent_backend::db::connect(&config).await?;
     let secrets = SecretStore::new(
         pool.clone(),
@@ -32,6 +30,14 @@ async fn main() -> anyhow::Result<()> {
         config = Config::build_with(config.data_dir.clone(), &overrides)?;
     }
     let state = build_state(config).await?;
+    state.memories.start_sync();
+    tokio::spawn(routes::workbench::watch(state.clone()));
+    tokio::spawn(
+        personal_agent_backend::services::users::retry_execution_sync(
+            state.db.clone(),
+            state.executor.clone(),
+        ),
+    );
     if state.config.scheduler_enabled {
         state.scheduler.start().await;
     }
@@ -45,13 +51,16 @@ async fn main() -> anyhow::Result<()> {
         .unwrap_or_else(|_| "0.0.0.0:8080".into())
         .parse()?;
     let listener = tokio::net::TcpListener::bind(addr).await?;
+    let dispatcher = tokio::spawn(
+        personal_agent_backend::services::conversation_queue::dispatcher::run(state.clone()),
+    );
     tracing::info!("api listening on {addr}");
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
         .await?;
 
-    // In-flight turns are process-local tasks. Mark them interrupted so clients
-    // do not see a permanently "running" turn after a clean shutdown.
+    dispatcher.abort();
+    let _ = dispatcher.await;
     if let Err(error) = personal_agent_backend::agent::runtime::recover_turns(&state.db).await {
         tracing::warn!(%error, "failed to mark unfinished turns after shutdown");
     }

@@ -13,7 +13,89 @@ pub struct CommandResult {
     pub stdout: String,
     pub stderr: String,
     pub timed_out: bool,
+    pub limit: Option<String>,
     pub truncated: bool,
+}
+
+const SYSTEM_PATHS: &[&str] = &[
+    "/bin",
+    "/sbin",
+    "/lib",
+    "/lib64",
+    "/etc/ld.so.cache",
+    "/etc/ssl/certs",
+    "/etc/hosts",
+    "/etc/resolv.conf",
+    "/etc/nsswitch.conf",
+    "/etc/passwd",
+    "/etc/group",
+    "/etc/localtime",
+    "/etc/alternatives",
+];
+
+pub(super) fn validate_data_roots(roots: [&std::path::Path; 3]) -> anyhow::Result<()> {
+    for (index, root) in roots.iter().enumerate() {
+        anyhow::ensure!(
+            !roots[..index]
+                .iter()
+                .any(|other| root.starts_with(other) || other.starts_with(root)),
+            "executor data directories must be distinct and non-overlapping: {}",
+            root.display()
+        );
+        for system in std::iter::once("/usr").chain(SYSTEM_PATHS.iter().copied()) {
+            let mount = std::path::Path::new(system);
+            let source = mount.canonicalize().unwrap_or_else(|_| mount.to_owned());
+            anyhow::ensure!(
+                !root.starts_with(&source) && !source.starts_with(root),
+                "executor data directory {} overlaps shared sandbox mount {system}",
+                root.display()
+            );
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn sandbox_base(mode: SandboxMode) -> Vec<String> {
+    let mut args = vec![
+        "--die-with-parent",
+        "--new-session",
+        "--unshare-all",
+        "--clearenv",
+        "--ro-bind",
+        "/usr",
+        "/usr",
+        "--dir",
+        "/etc",
+        "--tmpfs",
+        "/tmp",
+        if mode == SandboxMode::BwrapEmptyProc {
+            "--dir"
+        } else {
+            "--proc"
+        },
+        "/proc",
+        "--dev",
+        "/dev",
+    ];
+    for &path in SYSTEM_PATHS {
+        args.extend(["--ro-bind-try", path, path]);
+    }
+    args.into_iter().map(String::from).collect()
+}
+
+pub(super) fn local_child_env(process: &mut Command) {
+    process
+        .env_clear()
+        .env(
+            "PATH",
+            std::env::var_os("PATH").unwrap_or_else(|| "/usr/local/bin:/usr/bin:/bin".into()),
+        )
+        .env(
+            "LANG",
+            std::env::var_os("LANG").unwrap_or_else(|| "C.UTF-8".into()),
+        )
+        .env("HOME", "/tmp")
+        .env("TMPDIR", "/tmp");
 }
 
 pub fn sandbox_args(
@@ -23,8 +105,19 @@ pub fn sandbox_args(
     cwd: &std::path::Path,
     env: &[(String, String)],
 ) -> Option<Vec<String>> {
-    if config.sandbox_mode != SandboxMode::Bwrap {
+    if config.sandbox_mode == SandboxMode::None {
         return None;
+    }
+    if config.sandbox_mode == SandboxMode::Seatbelt {
+        let mut args = super::seatbelt::args(config, scope, config.sandbox_network);
+        args.extend([
+            "/bin/bash".into(),
+            "--noprofile".into(),
+            "--norc".into(),
+            "-c".into(),
+            command.into(),
+        ]);
+        return Some(args);
     }
     let workspace = config.workspace_for(scope);
     let files = config.files_for(scope);
@@ -32,41 +125,27 @@ pub fn sandbox_args(
         .strip_prefix(&workspace)
         .unwrap_or(std::path::Path::new(""));
     let sandbox_cwd = format!("/workspace/{}", relative.to_string_lossy());
-    let mut args = vec![
-        "--die-with-parent".to_string(),
-        "--new-session".to_string(),
-        "--unshare-all".to_string(),
-        "--clearenv".to_string(),
-        "--ro-bind".to_string(),
-        "/".to_string(),
-        "/".to_string(),
+    let mut args = sandbox_base(config.sandbox_mode);
+    args.extend([
         "--bind".to_string(),
         workspace.to_string_lossy().to_string(),
         "/workspace".to_string(),
         "--bind".to_string(),
         files.to_string_lossy().to_string(),
         "/files".to_string(),
-        "--tmpfs".to_string(),
-        "/tmp".to_string(),
-        "--tmpfs".to_string(),
-        "/snapshots".to_string(),
-        "--proc".to_string(),
-        "/proc".to_string(),
-        "--dev".to_string(),
-        "/dev".to_string(),
         "--setenv".to_string(),
         "HOME".to_string(),
         "/tmp".to_string(),
         "--setenv".to_string(),
         "PATH".to_string(),
-        std::env::var("PATH").unwrap_or_else(|_| "/usr/local/bin:/usr/bin:/bin".into()),
+        "/usr/local/bin:/usr/bin:/bin".to_string(),
         "--setenv".to_string(),
         "TMPDIR".to_string(),
         "/tmp".to_string(),
         "--setenv".to_string(),
         "LANG".to_string(),
         std::env::var("LANG").unwrap_or_else(|_| "C.UTF-8".into()),
-    ];
+    ]);
     if config.sandbox_network {
         args.push("--share-net".to_string());
     }
@@ -137,9 +216,6 @@ fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
-/// OpenSSH joins every argv element after the destination with spaces and the
-/// remote login shell parses the result. Pass exactly one already-quoted
-/// command so `bash -lc` receives the intended argument list.
 fn ssh_remote_command(
     command: &str,
     workdir: Option<&str>,
@@ -187,8 +263,6 @@ fn custom_template(
         .replace("{workspace}", &shell_quote(&workspace.to_string_lossy()))
 }
 
-/// Build the external process used by a non-local terminal backend. Returns
-/// `None` for the local backend, which keeps the existing bwrap path.
 fn backend_command(
     backend: &TerminalBackend,
     config: &ExecutorConfig,
@@ -382,11 +456,13 @@ pub async fn run_command_with_env(
         process
     };
     process
-        .current_dir(if sandbox.is_some() {
-            std::path::Path::new("/")
-        } else {
-            cwd
-        })
+        .current_dir(
+            if sandbox.is_some() && config.sandbox_mode != SandboxMode::Seatbelt {
+                std::path::Path::new("/")
+            } else {
+                cwd
+            },
+        )
         .stdin(if stdin.is_some() {
             Stdio::piped()
         } else {
@@ -395,10 +471,15 @@ pub async fn run_command_with_env(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    if sandbox.is_none() {
-        // The unsandboxed fallback would otherwise inherit the executor's
-        // process environment, including EXECUTOR_TOKEN / BROWSER_TOKEN.
+    if matches!(backend, TerminalBackend::Local) {
+        local_child_env(&mut process);
+        if config.sandbox_mode == SandboxMode::Seatbelt {
+            super::seatbelt::env(&mut process, config, scope, env);
+        }
+    } else {
         strip_sensitive_env(&mut process);
+    }
+    if sandbox.is_none() {
         for (key, value) in env {
             process.env(key, value);
         }
@@ -415,17 +496,9 @@ pub async fn run_command_with_env(
             }
         }
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        process.as_std_mut().process_group(0);
-    }
-
-    let mut child = process.spawn()?;
+    let (mut child, lease) = super::limits::spawn(config, scope, &mut process).await?;
     if let Some(input) = stdin {
         if let Some(mut pipe) = child.stdin.take() {
-            // A hook script that exits without reading stdin will close the
-            // pipe; a failed write is not an execution failure.
             let _ = pipe.write_all(input.as_bytes()).await;
             let _ = pipe.shutdown().await;
         }
@@ -453,9 +526,6 @@ pub async fn run_command_with_env(
             let _ = child.start_kill();
             let _ = child.wait().await;
             if let Some(name) = &container_name {
-                // Killing the docker CLI does not stop the container it
-                // launched; remove it explicitly so a timed-out command cannot
-                // keep running with network access.
                 let _ = timeout(
                     Duration::from_secs(10),
                     Command::new("docker").args(["rm", "-f", name]).output(),
@@ -466,6 +536,9 @@ pub async fn run_command_with_env(
         }
     };
 
+    let limit = lease.reason();
+    let timed_out = timed_out || limit.as_deref() == Some("time_limit");
+    drop(lease);
     let (stdout, stdout_truncated) = stdout_task.await?;
     let (stderr, stderr_truncated) = stderr_task.await?;
     Ok(CommandResult {
@@ -473,13 +546,11 @@ pub async fn run_command_with_env(
         stdout: String::from_utf8_lossy(&stdout).into_owned(),
         stderr: String::from_utf8_lossy(&stderr).into_owned(),
         timed_out,
+        limit,
         truncated: stdout_truncated || stderr_truncated,
     })
 }
 
-/// Environment names that commonly carry credentials. Matching is
-/// case-insensitive and intentionally broad: leaking a token to a model-run
-/// command is worse than removing a harmless variable.
 fn sensitive_env_key(key: &str) -> bool {
     let upper = key.to_ascii_uppercase();
     const EXACT: [&str; 9] = [
@@ -523,7 +594,10 @@ fn strip_sensitive_env(process: &mut Command) {
     }
 }
 
-async fn read_capped<R: AsyncRead + Unpin>(reader: Option<R>, cap: usize) -> (Vec<u8>, bool) {
+pub(super) async fn read_capped<R: AsyncRead + Unpin>(
+    reader: Option<R>,
+    cap: usize,
+) -> (Vec<u8>, bool) {
     let Some(mut reader) = reader else {
         return (vec![], false);
     };

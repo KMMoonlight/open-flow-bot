@@ -23,6 +23,7 @@ pub struct Scheduler {
     db: SqlitePool,
     runtime: Arc<AgentRuntime>,
     config: Arc<Config>,
+    weekly_tick: Arc<tokio::sync::Semaphore>,
 }
 
 impl Scheduler {
@@ -31,6 +32,7 @@ impl Scheduler {
             db,
             runtime,
             config,
+            weekly_tick: Arc::new(tokio::sync::Semaphore::new(1)),
         })
     }
 
@@ -71,9 +73,6 @@ impl Scheduler {
         });
     }
 
-    /// One scheduled backup: database copy plus the data directories, then
-    /// retention pruning. Kept separate from `start` so the API can trigger it
-    /// on demand and tests can call it directly.
     pub async fn backup_once(&self) -> anyhow::Result<()> {
         let root = crate::services::backup::root_dir(&self.config);
         let summary = crate::services::backup::create(&root, &self.db, &self.config).await?;
@@ -88,11 +87,10 @@ impl Scheduler {
         Ok(())
     }
 
-    /// Delete data older than the configured retention windows. Runs in the
-    /// background so long-lived deployments do not accumulate events, job
-    /// ledgers and notifications forever.
     pub async fn retention(&self) -> anyhow::Result<()> {
         let now = Utc::now();
+        crate::db::handoff::expire(&self.db).await?;
+        crate::db::transfers::expire(&self.db).await?;
         let mut total = 0u64;
         let rules = [
             (
@@ -221,8 +219,6 @@ impl Scheduler {
                 .collect()
         };
         let due: Vec<JobRow> = crate::db::jobs::due(&self.db, &now_iso()).await?;
-        // A paused scheduler leaves due jobs untouched; they run (or catch up)
-        // after resume. In-flight runs are never interrupted.
         let due: Vec<JobRow> = if global_paused {
             vec![]
         } else {
@@ -230,8 +226,6 @@ impl Scheduler {
                 .filter(|job| !paused_users.contains(&job.user_id))
                 .collect()
         };
-        // Jobs are independent. Run a bounded number in parallel instead of
-        // letting one long job block every other due job behind a global lock.
         let results: Vec<anyhow::Result<Vec<serde_json::Value>>> = futures_util::stream::iter(
             due.into_iter()
                 .map(|job| async move { self.run_due(&job).await }),
@@ -245,6 +239,17 @@ impl Scheduler {
         }
         if !global_paused {
             runs.extend(self.run_due_heartbeats(&paused_users).await?);
+            if self.config.capabilities.contains_key("weekly_drafts") {
+                if let Ok(permit) = self.weekly_tick.clone().try_acquire_owned() {
+                    let (db, config) = (self.db.clone(), self.config.clone());
+                    tokio::spawn(async move {
+                        let _permit = permit;
+                        if let Err(e) = super::reports::tick(&db, &config, &paused_users).await {
+                            tracing::warn!(code = e.code(), "weekly scheduler tick failed");
+                        }
+                    });
+                }
+            }
         }
         Ok(runs)
     }
@@ -274,26 +279,20 @@ impl Scheduler {
         Ok(runs)
     }
 
-    /// Fire one due heartbeat as a turn in its conversation.
-    ///
-    /// A heartbeat never interrupts an active turn: it stays due and is
-    /// retried on later ticks, so a busy session receives one catch-up turn
-    /// instead of one turn per missed interval. Once fired, the next run is
-    /// scheduled from the current time, which also coalesces missed ticks
-    /// accumulated while the scheduler was down.
     async fn run_heartbeat(
         &self,
         heartbeat: &HeartbeatRow,
     ) -> anyhow::Result<Option<serde_json::Value>> {
+        if !crate::db::account_limits::active(&self.db, &heartbeat.user_id).await? {
+            return Ok(None);
+        }
         let conversation =
             crate::db::conversations::owner(&self.db, &heartbeat.conversation_id).await?;
         let Some((user_id, bot_id)) = conversation else {
-            // The conversation was removed outside the normal delete path.
             heartbeats::delete(&self.db, &heartbeat.conversation_id).await?;
             return Ok(None);
         };
         if user_id != heartbeat.user_id {
-            // Ownership changed; never run a stored prompt for a new owner.
             heartbeats::delete(&self.db, &heartbeat.conversation_id).await?;
             return Ok(None);
         }
@@ -304,8 +303,6 @@ impl Scheduler {
             return Ok(None);
         }
 
-        // Expand @ references before taking the creation lock: fetching a URL
-        // can take seconds and must not block other turn creation.
         let expanded_prompt = crate::services::context_refs::expand(
             &heartbeat.prompt,
             &heartbeat.user_id,
@@ -315,14 +312,10 @@ impl Scheduler {
         .await;
 
         let create_guard = TURN_CREATE_LOCK.lock().await;
-        // Re-read under the creation lock: another scheduler instance (or a
-        // pause/resume request) may have changed the row while we waited.
         let Some(fresh) = heartbeats::get(&self.db, &heartbeat.conversation_id).await? else {
             return Ok(None);
         };
         if fresh.prompt != heartbeat.prompt {
-            // The prompt changed while references were fetched. Skip this
-            // tick; the next one expands the new prompt.
             return Ok(None);
         }
         if fresh.enabled == 0 || fresh.next_run_at > now_iso() {
@@ -362,9 +355,6 @@ impl Scheduler {
         .map(|_| ());
         if let Err(error) = inserted {
             if error.to_string().contains("UNIQUE constraint failed") {
-                // This schedule slot was already consumed (for example by a
-                // previous process before it restarted). Move on instead of
-                // retrying the slot forever.
                 heartbeats::mark_fired(&self.db, &fresh.conversation_id, fresh.interval_seconds)
                     .await?;
                 return Ok(None);
@@ -386,8 +376,6 @@ impl Scheduler {
         if let Err(error) =
             heartbeats::mark_fired(&self.db, &fresh.conversation_id, fresh.interval_seconds).await
         {
-            // Leave no orphaned queued turn; the heartbeat stays due and will
-            // be retried on the next tick.
             let _ = crate::db::messages::delete_for_turn(&self.db, &turn_id).await;
             let _ = crate::db::turns::delete_queued(&self.db, &turn_id).await;
             return Err(error.into());
@@ -427,13 +415,6 @@ impl Scheduler {
         })))
     }
 
-    /// Execute one due job, replaying a bounded number of missed occurrences.
-    ///
-    /// `catch_up_max == 0` keeps the original behavior: run once and schedule
-    /// the next occurrence from the current time. With a positive budget the
-    /// job runs once per missed slot (sequentially, stopping on the first
-    /// failure) and then skips whatever remains so the scheduler does not
-    /// keep replaying stale slots.
     async fn run_due(&self, job: &JobRow) -> anyhow::Result<Vec<serde_json::Value>> {
         let budget = job.catch_up_max.clamp(0, 20);
         if budget == 0 {
@@ -484,8 +465,6 @@ impl Scheduler {
             }
         }
 
-        // The budget may still leave the job behind the clock. Move it to the
-        // first future occurrence so the next tick does not replay the rest.
         let Some(fresh) = jobs::get_job(&self.db, &job.id).await? else {
             return Ok(runs);
         };
@@ -501,6 +480,7 @@ impl Scheduler {
             let next = next_run(&parsed, &job.timezone, Utc::now())?
                 .map(|value| value.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
             crate::db::jobs::set_next_run(&self.db, &job.id, next.as_deref(), &now_iso()).await?;
+            record_skipped(&self.db, &fresh, Utc::now(), false).await?;
         }
         Ok(runs)
     }
@@ -541,9 +521,6 @@ impl Scheduler {
         self.run_job_with_payload(job_id, trigger, None).await
     }
 
-    /// Run a job with an optional trigger payload (for example a webhook
-    /// body). Agent jobs receive it as an explicitly untrusted prompt
-    /// section; `no_agent` commands receive it through `WEBHOOK_PAYLOAD`.
     pub async fn run_job_with_payload(
         &self,
         job_id: &str,
@@ -553,8 +530,6 @@ impl Scheduler {
         self.run_job_from(job_id, trigger, None, payload).await
     }
 
-    /// Run a job, optionally advancing the schedule from a specific missed
-    /// slot instead of the current time (used by catch-up).
     async fn run_job_from(
         &self,
         job_id: &str,
@@ -564,13 +539,15 @@ impl Scheduler {
     ) -> anyhow::Result<Option<serde_json::Value>> {
         let job: Option<JobRow> = crate::db::jobs::find(&self.db, job_id).await?;
         let Some(job) = job else { return Ok(None) };
+        if !crate::db::account_limits::active(&self.db, &job.user_id).await? {
+            return Ok(None);
+        }
         if trigger == "schedule" && job.enabled == 0 {
             return Ok(None);
         }
 
         let run_id = uuid::Uuid::new_v4().simple().to_string();
         let started = now_iso();
-        // 返回 false 表示另一个 scheduler/API 已经在跑这个任务——正常去重，不是错误。
         if !crate::db::job_runs::insert_running(
             &self.db,
             &run_id,
@@ -619,7 +596,12 @@ impl Scheduler {
             crate::db::jobs::schedule_retry(&self.db, &job.id, &next, &now_iso()).await?;
         } else {
             crate::db::jobs::reset_retries(&self.db, &job.id).await?;
-            self.advance(&job, &final_status, advance_from).await?;
+            let finished = Utc::now();
+            self.advance(&job, &final_status, advance_from.or(Some(finished)))
+                .await?;
+            if trigger == "schedule" && advance_from.is_none() && job.retry_count == 0 {
+                record_skipped(&self.db, &job, finished, true).await?;
+            }
         }
 
         let run = crate::db::job_runs::get_view(&self.db, &run_id).await?;
@@ -643,14 +625,16 @@ impl Scheduler {
         started: &str,
         payload: Option<&serde_json::Value>,
     ) -> anyhow::Result<(String, String, Option<String>)> {
+        anyhow::ensure!(
+            crate::db::account_limits::active(&self.db, &job.user_id).await?,
+            "账号任务已暂停。"
+        );
         if let Some(base_command) = job
             .command
             .as_deref()
             .map(str::trim)
             .filter(|value| !value.is_empty())
         {
-            // no_agent mode: the command runs directly, so there is no turn
-            // to approve. Still enforce the non-bypassable hardline policy.
             if let Some(reason) = crate::agent::policy::hardline_violation(
                 "shell",
                 &serde_json::json!({"command": base_command}),
@@ -669,8 +653,6 @@ impl Scheduler {
                 anyhow::bail!("blocked by command denylist: {reason}");
             }
             let command = match payload {
-                // Expose webhook input to scripts through the environment
-                // rather than splicing untrusted bytes into shell syntax.
                 Some(payload) => format!(
                     "WEBHOOK_PAYLOAD={} {}",
                     shell_quote(&payload.to_string().chars().take(64_000).collect::<String>()),
@@ -840,6 +822,7 @@ impl Scheduler {
             &self.db,
             &job.id,
             status,
+            job.next_run_at.as_deref(),
             next_run_at.as_deref(),
             enabled,
             &now_iso(),
@@ -849,13 +832,69 @@ impl Scheduler {
     }
 }
 
-/// Quote a value as a single shell word. Single quotes suppress every
-/// expansion; embedded quotes are closed, escaped and reopened.
+async fn record_skipped(
+    db: &SqlitePool,
+    job: &JobRow,
+    end: DateTime<Utc>,
+    first_ran: bool,
+) -> anyhow::Result<()> {
+    if job.command.is_some() || job.conversation_id.is_none() || job.kind == "once" {
+        return Ok(());
+    }
+    let Some(start) = job
+        .next_run_at
+        .as_deref()
+        .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+    else {
+        return Ok(());
+    };
+    let parsed = parse_schedule(&job.schedule, &job.timezone)?;
+    let mut first = start.with_timezone(&Utc);
+    if first_ran {
+        let Some(next) = next_run(&parsed, &job.timezone, first)? else {
+            return Ok(());
+        };
+        first = next;
+    }
+    if first > end {
+        return Ok(());
+    }
+    let mut missed = 1;
+    let mut through = first;
+    if let Some(seconds) = parsed.interval_seconds {
+        missed += (end - first).num_seconds() / seconds;
+        through += Duration::seconds((missed - 1) * seconds);
+    } else {
+        while let Some(next) = next_run(&parsed, &job.timezone, through)? {
+            if next > end {
+                break;
+            }
+            if missed >= 512 {
+                missed = -1;
+                through = end;
+                break;
+            }
+            missed += 1;
+            through = next;
+        }
+    }
+    crate::db::jobs::record_gap(
+        db,
+        crate::db::jobs::JobGap {
+            job_id: job.id.clone(),
+            first_at: first.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+            through_at: through.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+            missed,
+        },
+    )
+    .await?;
+    Ok(())
+}
+
 fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
-/// 工具侧的调度器能力实现：只暴露"立即跑一次"这一件事。
 impl crate::agent::tools::SchedulerHandle for Scheduler {
     fn run_job_now<'a>(
         &'a self,

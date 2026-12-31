@@ -43,12 +43,14 @@ pub async fn action(config: &ExecutorConfig, body: Value) -> Result<Value, Strin
                 .collect()
         })
         .unwrap_or_default();
-    let cwd = match body.get("cwd").and_then(Value::as_str) {
-        Some(path) if !path.trim().is_empty() => {
-            resolve_path(config, scope, path, false, true).map_err(|error| error.to_string())?
-        }
-        _ => config.workspace_for(scope),
-    };
+    let cwd = resolve_path(
+        config,
+        scope,
+        body.get("cwd").and_then(Value::as_str).unwrap_or("."),
+        false,
+        true,
+    )
+    .map_err(|error| error.to_string())?;
     if !cwd.is_dir() {
         return Err("mcp cwd is not a directory".into());
     }
@@ -70,7 +72,7 @@ pub async fn action(config: &ExecutorConfig, body: Value) -> Result<Value, Strin
         })
         .unwrap_or_default();
 
-    let mut process = if config.sandbox_mode == SandboxMode::Bwrap {
+    let mut process = if config.sandbox_mode != SandboxMode::None {
         let command_line = std::iter::once(command)
             .chain(args.iter().map(String::as_str))
             .map(shell_quote)
@@ -79,24 +81,17 @@ pub async fn action(config: &ExecutorConfig, body: Value) -> Result<Value, Strin
         let sandbox = sandbox_args(config, scope, &command_line, &cwd, &env_pairs)
             .ok_or("bubblewrap sandbox is unavailable")?;
         let mut process = Command::new(&config.bwrap_bin);
+        super::runner::local_child_env(&mut process);
         process.args(sandbox);
+        if config.sandbox_mode == SandboxMode::Seatbelt {
+            process.current_dir(&cwd);
+            super::seatbelt::env(&mut process, config, scope, &env_pairs);
+        }
         process
     } else {
         let mut process = Command::new(command);
-        process
-            .args(&args)
-            .current_dir(&cwd)
-            .env_clear()
-            .env(
-                "PATH",
-                std::env::var("PATH").unwrap_or_else(|_| "/usr/local/bin:/usr/bin:/bin".into()),
-            )
-            .env("HOME", "/tmp")
-            .env("TMPDIR", "/tmp")
-            .env(
-                "LANG",
-                std::env::var("LANG").unwrap_or_else(|_| "C.UTF-8".into()),
-            );
+        super::runner::local_child_env(&mut process);
+        process.args(&args).current_dir(&cwd);
         for (key, value) in &env_pairs {
             process.env(key, value);
         }
@@ -107,8 +102,8 @@ pub async fn action(config: &ExecutorConfig, body: Value) -> Result<Value, Strin
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    let mut child = process
-        .spawn()
+    let (mut child, _lease) = super::limits::spawn(config, scope, &mut process)
+        .await
         .map_err(|error| format!("spawn failed: {error}"))?;
     let mut stdin = child.stdin.take().ok_or("mcp stdin unavailable")?;
     let stdout = child.stdout.take().ok_or("mcp stdout unavailable")?;

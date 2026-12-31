@@ -29,8 +29,6 @@ pub struct PluginInfo {
     pub tools: usize,
 }
 
-/// A tool contributed by a plugin manifest. Shell tools receive the call as a
-/// JSON envelope on stdin; webhook tools receive it as a signed POST body.
 #[derive(Debug, Clone)]
 pub struct PluginTool {
     pub plugin: String,
@@ -122,7 +120,6 @@ fn valid_name(value: &str) -> bool {
             .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.'))
 }
 
-/// Provider tool names are restricted to letters, digits, `_` and `-`.
 fn valid_tool_name(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 64
@@ -329,8 +326,6 @@ async fn compile_manifest(
     Ok((info, hooks_out, tools_out))
 }
 
-/// Load plugin manifests from `config.plugins_dir()`. Invalid plugins are
-/// skipped with a warning so one broken file cannot stop the server.
 pub async fn load(config: &Config) -> usize {
     let directory = config.plugins_dir();
     let mut hooks_out = Vec::new();
@@ -402,8 +397,6 @@ pub fn infos() -> Vec<PluginInfo> {
     registry.plugins.clone()
 }
 
-/// Function schemas for every enabled plugin tool, ready to append to the
-/// provider tool list.
 pub fn tool_schemas() -> Vec<Value> {
     let registry = registry().read().unwrap_or_else(|error| error.into_inner());
     registry
@@ -422,10 +415,6 @@ pub fn tool_schemas() -> Vec<Value> {
         .collect()
 }
 
-/// Execute a plugin tool. Shell tools run inside the caller's workspace scope
-/// with the call envelope on stdin; webhook tools receive a signed POST body.
-/// Both are re-validated at call time so a plugin file cannot widen policy
-/// after startup.
 pub async fn execute_tool(
     name: &str,
     arguments: &Value,
@@ -487,8 +476,6 @@ pub async fn execute_tool(
         }
         "webhook" => {
             let url = tool.url.as_deref().unwrap_or_default();
-            // Re-check DNS and the SSRF guard at call time as well as load
-            // time; a hostname can be re-pointed after startup.
             hooks::check_webhook_url(config, url).await?;
             let timestamp = chrono::Utc::now().timestamp();
             let body = json!({
@@ -547,8 +534,6 @@ fn truncate_text(value: &str, limit: usize) -> String {
     value.chars().take(limit).collect()
 }
 
-/// Enabled plugin hooks matching an event. Called from `hooks::matching_hooks`
-/// after database hooks so plugins behave like system-wide lifecycle hooks.
 pub(super) fn hooks_for(event: &str) -> Vec<HookRow> {
     let registry = registry().read().unwrap_or_else(|error| error.into_inner());
     registry
@@ -647,7 +632,6 @@ mod tests {
         assert!(matched[0].user_id.is_empty());
         assert!(hooks_for("pre_llm_call").is_empty());
 
-        // Reset the process-global registry so no other test sees this plugin.
         let empty = tempfile::TempDir::new().unwrap();
         config.plugins_dir = empty.path().to_path_buf();
         assert_eq!(load(&config).await, 0);
@@ -655,8 +639,6 @@ mod tests {
         assert!(tool_schemas().is_empty());
     }
 
-    /// `reference.md` 写着"每插件最多 16 个钩子、32 个工具"。超了要**报错拒绝**，
-    /// 不是静默截断——静默截断会让操作者以为钩子生效了，实际没跑。
     #[tokio::test]
     async fn rejects_plugins_over_the_documented_quotas() {
         let dir = tempfile::TempDir::new().unwrap();

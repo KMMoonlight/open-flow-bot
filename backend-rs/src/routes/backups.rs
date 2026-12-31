@@ -9,8 +9,6 @@ use crate::services::audit;
 use crate::services::backup;
 use crate::state::AppState;
 
-/// List the scheduled/manual backups kept on disk.
-/// 备份总览。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct BackupOverview {
     pub root: String,
@@ -20,13 +18,10 @@ pub struct BackupOverview {
     pub backups: Vec<backup::BackupEntry>,
 }
 
-/// 校验一个备份的结果。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct BackupVerify {
     pub name: String,
-    /// `ok` / `skipped` / `missing` / 具体问题。
     pub integrity: String,
-    /// 跳过或缺失时的说明。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
 }
@@ -42,7 +37,6 @@ pub async fn list(State(state): State<AppState>, _admin: Admin) -> ApiResult<Jso
     }))
 }
 
-/// Run a backup right now instead of waiting for the next scheduled slot.
 pub async fn create(
     State(state): State<AppState>,
     admin: Admin,
@@ -62,10 +56,6 @@ pub async fn create(
     Ok(Json(summary.to_json()))
 }
 
-/// Check the database inside a directory-style backup.
-///
-/// Encrypted archives (`.zip`/`.wba`) cannot be verified without the key, so
-/// they report `skipped` instead of a false "ok".
 pub async fn verify(
     State(state): State<AppState>,
     _admin: Admin,

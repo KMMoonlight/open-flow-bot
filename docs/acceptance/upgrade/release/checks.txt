@@ -1,0 +1,155 @@
+Local acceptance · macOS arm64 · Rust 1.100.1 · Node.js 25.6.0
+Selected checks and assertions. Local paths, process IDs and repeated lines omitted.
+
+[backend-rs]
+[pass] cargo fmt --all -- --check
+[pass] cargo test --locked --all-targets --no-fail-fast · 37 test targets · 540 passed · 0 failed · 0 ignored
+[pass] RUSTFLAGS="-D warnings" cargo clippy --locked --all-targets
+[pass] RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
+
+[admin]
+[pass] npm run typecheck
+[pass] npm run lint · Checked 10043 source strings and API labels.
+[pass] npm test · 43 tests in 7 files
+[pass] npm run build
+
+[eval]
+[pass] node --test eval/metrics.test.mjs · 3 passed
+[pass] node eval/replay.mjs · 5/5 (see ../eval/scenarios.json)
+[pass] node eval/run.mjs --stability 2 · 2/2
+[pass] node eval/run.mjs --stability 100 · 100/100
+
+[admin · development server and production assets]
+[pass] npm run test:web · 29 pages × 320/390/768/1440 px · 116/116
+[pass] WEB_TEST_PREVIEW=1 npm run test:web · 29 pages × 320/390/768/1440 px · 116/116
+[pass] npm run test:queue
+[pass] npm run test:progress
+[pass] npm run test:review
+[pass] npm run test:branch-teams
+[pass] npm run test:boards
+[pass] npm run test:reports
+[pass] npm run test:skills
+[pass] npm run test:memory
+[pass] npm run test:mobile
+[pass] npm run test:projects
+[pass] npm run test:handoff
+[pass] npm run test:isolation
+[pass] npm run test:workbench
+
+[pass] WEB_TEST_OCR=1 npm run test:files
+PASS F01 CSV 5 rows, quoted data, Excel totals, stale cached formula, literal formula, Markdown, scoped download and stale SHA
+PASS F02 real DOCX/PPTX/PDF pages, overflow, blank page and scanned document OCR status
+PASS F02 OCR two scanned pages, text verified, same source bytes, confidence 89 / 89.4
+PASS F03 HTML allowlist, linked content, damaged, oversized and cross-owner markers for all seven formats
+PASS F04 per-format and global rollback retains original download
+PASS F05 mobile pagination, pinned download, isolated native HTML interaction with no external requests or session access, overflow
+
+[pass] WEB_TEST_INSPECT=1 npm run test:review -- --web-only --delivery-only
+PASS U03: two devices, five-row preview, diff, original file, exact download, human acceptance, preserved chat draft
+PASS F06: B2 scoped cell selection populates editable revision
+PASS U04: execution list, failure over model claim, explicit selection and feedback, two-way links
+PASS U05: live version check, purged snapshot removes preview and disables unsupported actions, flag off restores chat
+
+[admin · stress runs · each repeated group is identified below]
+
+[pass] npm run test:queue -- --baseline
+PASS S0: desktop + mobile stop only, 409 busy, 202 same request same turn, owner isolation
+
+[pass] WEB_TEST_PREVIEW=1 npm run test:queue -- --rounds 20
+PASS Q01/Q02/Q06/Q08: FIFO, concurrent POSTs, cross-endpoint retries, CAS, API restarts × 20
+PASS Q03: reordered, withdrawn and edited inputs
+PASS Q04: no dispatch while waiting for approval
+PASS Q05: paused after failed
+PASS Q05: paused after cancelled
+PASS Q07: private files, removed attachment blocks, replacement attached
+PASS Q09: another conversation releases capacity
+PASS Q03/Q09: slow reference preparation permits edits and other turns, stale content discarded
+PASS rollout: single test user, independent dispatch switch, disabled approval, withdrawal, direct send and checkpoint recovery
+PASS Q01/Q06: browser race, conflict, offline sync, page closure × 20
+PASS Q10: keyboard reorder, accessible sequence, edit dialog focus and Escape
+PASS Q01 boundary: T1 completed in flight, one deferred POST, no direct fallback
+PASS Q05: late withdraw links to the claimed turn, which remains visible and stoppable
+PASS Q05: failure while manually paused invalidates an already open confirmation
+PASS Q03: manual pause, mobile reorder, withdraw, edit, reload and explicit resume
+PASS capacity: draft retained at 20 items, clear leaves running job intact, retry accepted
+PASS Q02/Q05/Q10: independent mobile conversations, IME, newline, file, ambiguous receipt, typing, cancel/resume × 20
+PASS Q02: a withdrawal during lost acknowledgement stays withdrawn until a fresh submission
+PASS Q07: edit and replace a missing attachment on mobile
+PASS Q04: reload retains the approval and the separate queue
+
+[pass] WEB_TEST_PREVIEW=1 npm run test:progress -- --rounds 20
+PASS I01/I02: parallel tools, idempotent receipts, ordered second request, last response race × 20
+PASS I03: waiting approval refuses injection and original approval remains unchanged
+PASS I04: SIGKILL after acknowledgement, checkpoint resumes once without repeating tools or instructions
+PASS I05: SIGKILL before response, unconfirmed input never silently replayed
+PASS I06: oversize input remains retrievable without displacing prior tools or starting another turn
+PASS I07: explicit context rejection and uncertain gateway response produce distinct receipts
+PASS I08: approval restart, step 3 injection or feature shutdown, message deletion and original receipt retry
+PASS I09: conversation receipts page across turns with no gaps or duplicates
+PASS R01: active, question, terminal, attachment, usage, approvals, private fields and late tool event
+PASS R02: keyset pagination across 105 turns and 210 messages, expired events marked incomplete
+PASS R03: scheduler job appears alongside interactive turns without its prompt or private output
+PASS R04: per-user access, feature rollback, read-only receipts and original chat retained
+PASS UI01: keyboard, lost POST response, two screens, original draft and file, receipts, manual queue confirmation once
+PASS UI03: account default, restart, mobile, one-message override, direct draft stays bound across automatic handoff
+PASS UI02: list/chat, offline reconnect, approval focus, in-flight detail, all filters and final state agree
+PASS UI04: existing Jobs page, mixed execution list, incomplete old task and exact original conversation beyond 200 messages
+PASS UI05: disabled entries hidden, original messages and residual receipts readable
+PASS UI06: direct-only rollout, IME, newline, length, no modal and return to standard send
+
+[pass] WEB_TEST_PREVIEW=1 npm run test:review -- --rounds 20
+PASS P01/P02: real file write, pause, isolated side costs, restart, one resume and queue handoff × 20
+PASS P03: pause before dispatch, model price check, tool-free side answer and explicit A4 handoff
+PASS P04: pending command, interrupted side receipt, gated rollout and cancel after disabling pause
+PASS P05: side during approval leaves the real prompt and main context intact
+PASS P06: step and daily budgets block resume, side budget checked before model, changed permissions apply to next tool
+PASS P07: cancellation during resumed inference blocks the next write and preserves the first exactly once
+PASS P08: side context includes only returned built-in tool names at the chosen message cutoff, with no arguments or raw results
+PASS U01: two screens, waiting, pause, side view, focus, original draft, one explicit instruction, narrow layout
+PASS U02: /side, standalone /btw, IME, newline, length, no auto-send or dialog, resume after controls disabled
+PASS D01: 3 + 3 CSV rows, 1 duplicate, 5 real merged rows, exact downloads, two unchanged originals, versioned test exit 0
+PASS D02: tenant boundaries, opaque IDs, selection validation, stale workspace and frozen bytes
+PASS D03: one linked revision across competing requests and restart, chosen immutable file and feedback only
+PASS D04: 6 rows despite model success, command exit 1 prevails, no raw console output in review
+PASS D05: stale after test, non-test exit 0, concurrent shared changes, deleted-file diff and restricted content
+PASS E1.5 approved delivery → reviewed draft, no source files, paths or cross-user access
+PASS D06: accepting twice records one decision, starts no operation and leaves the review filter
+PASS D07: oversize and missing coverage, removed snapshots retain evidence, original attachment works with review off
+PASS D08: service stopped during initial capture, original cursor recoverable, missing baseline explicitly shown
+PASS D09: original review baseline survives pause, side and restart, capacity protects concurrent revisions
+PASS D10: empty suite is distinguished from a passing test, original exit code preserved
+PASS D11: accepting a result preserves verification and leaves an outstanding approval untouched
+PASS D12: competing feedback creates one new task and copies only the selected frozen bytes to a private attachment
+PASS U03: two devices, five-row preview, diff, original file, exact download, human acceptance, preserved chat draft
+PASS U04: execution list, failure over model claim, explicit selection and feedback, two-way links
+PASS U05: live version check, purged snapshot removes preview and disables unsupported actions, flag off restores chat
+
+[pass] WEB_TEST_PREVIEW=1 npm run test:branch-teams -- --rounds 20
+C1.1–5 stable IDs, coordinator, structured fanout, quotas, owner and explicit quotes × 20
+C1.13 role revocation, 32-task owner limit, archive and re-enable, material type
+C1.6–11 revoke while queued, role changes, file policies, budgets, tool isolation, restart × 20
+B3.1–3 prefix, draft attachments, retries, owner and original preserved × 20
+B3.12 literal headers retained, actual reference stripped, draft survives source deletion
+B3.11 lost executor receipt preserved the backup, retry never applied twice
+B3.4–9 version drift twice, protection, active owner, receipt, restore and undo × 20
+B3.10 + C1.12 read-only rollback and staged access
+B3 UI task review links to the selected prompt and both snapshots
+B3 UI inline preview, reload, explicit send and original
+B3 UI original and draft show the same authored text without server paths
+B3 UI target download, stale confirm, mobile recovery and backup link
+B3 UI read-only rollback with retained download
+C1 UI IME, keyboard navigation and selection by unique ID after two renames
+C1 UI creation, explicit mentions, reference, attachment, mobile send, member edit
+C1 UI 59 unique messages preserved across pagination and new replies
+C1 UI read-only rollback, 1280/375/320 layouts
+
+[release candidate checks]
+Repeat checks. These are included in the results above where the suites overlap.
+[pass] npm run test:web · dev and preview · 116/116 each, authenticated role checks and logout
+[pass] npm run test:handoff -- --web-only · development server
+[pass] WEB_TEST_PREVIEW=1 npm run test:handoff · H01–H03 including fit, original size, scroll and masked fields
+[pass] Device and migration follow-up suites · reports, mobile, workbench, skills, projects, isolation
+[pass] Rust contract checks · doc_numbers, config_specs, openapi_schema, api_types · 10/10
+[pass] node eval/run.mjs · 30/30 × 3, no tool errors · see ../eval/comparison.json
+[pass] git diff --check, shell syntax, CI YAML parse, local documentation links
+Linux container checks · see linux.txt

@@ -4,8 +4,6 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-/// Maximum characters kept in the extracted-text sidecar. Large documents
-/// remain readable through paginated `read_file` calls on the sidecar.
 pub const MAX_TEXT_CHARS: usize = 200_000;
 
 static SCRIPT_STYLE: LazyLock<Regex> = LazyLock::new(|| {
@@ -22,8 +20,6 @@ pub fn text_path_for(path: &str) -> String {
     format!("{path}.txt")
 }
 
-/// Extract plain text from common document formats. Returns `None` for
-/// unsupported or binary-only formats and when parsing fails.
 pub fn extract(name: &str, mime: &str, data: &[u8]) -> Option<Extracted> {
     let extension = Path::new(name)
         .extension()
@@ -90,8 +86,6 @@ pub fn extract(name: &str, mime: &str, data: &[u8]) -> Option<Extracted> {
     })
 }
 
-/// Explain why `extract` returned `None`, so callers can tell a scanned PDF
-/// apart from an unsupported format. `None` means "nothing to report".
 pub fn note(name: &str, mime: &str, size: usize) -> Option<&'static str> {
     let extension = Path::new(name)
         .extension()
@@ -168,7 +162,6 @@ fn is_text(extension: &str, mime: &str) -> bool {
 }
 
 fn decode_text(data: &[u8]) -> String {
-    // Honour UTF-16 byte-order marks; everything else is treated as UTF-8.
     if data.starts_with(&[0xFF, 0xFE]) {
         let units: Vec<u16> = data[2..]
             .chunks_exact(2)
@@ -184,7 +177,6 @@ fn decode_text(data: &[u8]) -> String {
         return String::from_utf16_lossy(&units);
     }
     let text = String::from_utf8_lossy(data);
-    // Reject obvious binary payloads mislabeled as text.
     if text.chars().take(8_000).any(|value| value == '\0') {
         return String::new();
     }
@@ -203,7 +195,6 @@ fn read_zip_entries(data: &[u8], predicate: impl Fn(&str) -> bool) -> Option<Vec
     let mut archive = zip::ZipArchive::new(cursor).ok()?;
     let names: Vec<String> = archive.file_names().map(str::to_string).collect();
     let mut entries = vec![];
-    // Cap total decompressed bytes so a zip bomb cannot exhaust memory.
     let mut budget = 20 * 1024 * 1024;
     for name in names {
         if !predicate(&name) || budget == 0 {

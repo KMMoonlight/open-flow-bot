@@ -1,18 +1,8 @@
-//! `conversations` 表的读写。
-//!
-//! 所有查询都带 `user_id` 条件：会话属于用户，任何按 id 取数据的路径都必须同时
-//! 限定 `user_id`，否则跨用户读会变成一个 id 猜测问题。这里把这个条件固定进函数，
-//! 让调用方没有"只按 id 查"的机会。
-//!
-//! 删除是**级联清理**，顺序见 [`delete_cascade`]——外键没有 ON DELETE CASCADE
-//! （SQLite 默认关闭外键），所以这里显式清干净，避免留下指向空会话的孤儿行。
-
 use sqlx::{SqliteConnection, SqlitePool};
 
 use super::models::{ConversationListRow, ConversationRow};
 use crate::db::now_iso;
 
-/// `SELECT *` 的显式替代，顺序与 [`ConversationRow`] 一致。
 pub const COLUMNS: &str = "id, user_id, bot_id, title, created_at, updated_at, archived_at";
 
 pub async fn find(
@@ -77,7 +67,6 @@ pub async fn create(
     .await
 }
 
-/// 事务内建会话（分支复制要在同一个事务里建）。
 pub async fn create_in(
     conn: &mut SqliteConnection,
     conversation_id: &str,
@@ -121,14 +110,6 @@ pub async fn set_title_and_archive(
     Ok(())
 }
 
-/// 删除会话，并清掉所有指向它的行。
-///
-/// 清理顺序：消息附件 → 事件 → 任务的 `conversation_id` → webhook 的
-/// `conversation_id` → 心跳 → 会话本身。中间两项是**置空**（任务与 webhook 还在，
-/// 只是不再属于这个会话）。
-///
-/// 收 `&mut SqliteConnection` 而不是 `&SqlitePool`：调用方在事务里跑这串删除，
-/// 中途失败要整体回滚，否则会留下"会话没了、附件还在"的半截状态。
 pub async fn delete_cascade(
     conn: &mut SqliteConnection,
     conversation_id: &str,
@@ -161,7 +142,6 @@ pub async fn delete_cascade(
     Ok(deleted.rows_affected() > 0)
 }
 
-/// 记一次"会话被触碰"的时间戳（新消息、标题变更等）。
 pub async fn touch(pool: &SqlitePool, conversation_id: &str) -> Result<(), sqlx::Error> {
     sqlx::query("UPDATE conversations SET updated_at = ? WHERE id = ?")
         .bind(now_iso())
@@ -171,7 +151,6 @@ pub async fn touch(pool: &SqlitePool, conversation_id: &str) -> Result<(), sqlx:
     Ok(())
 }
 
-/// 会话列表：可过滤归档与 bot。四种组合各一条固定查询（动态拼接的绑定顺序极易错位）。
 pub async fn list(
     pool: &SqlitePool,
     user_id: &str,
@@ -183,7 +162,15 @@ pub async fn list(
     const BASE: &str = "SELECT c.id, c.title, c.bot_id, c.created_at, c.updated_at, \
          (SELECT m.content FROM messages m \
           WHERE m.conversation_id = c.id AND m.role IN ('user', 'assistant') \
-          ORDER BY m.seq DESC LIMIT 1) AS last_message \
+          ORDER BY m.seq DESC LIMIT 1) AS last_message, \
+         CASE WHEN NOT EXISTS (SELECT 1 FROM turns WHERE conversation_id=c.id LIMIT 1 OFFSET 1) \
+           THEN (SELECT p.conversation_id FROM turns t \
+                 JOIN turn_reviews r ON r.revision_id=t.id AND r.decision='changes_requested' \
+                 JOIN turns p ON p.id=r.turn_id AND p.user_id=c.user_id AND p.bot_id=c.bot_id \
+                 JOIN conversations src ON src.id=p.conversation_id AND src.user_id=c.user_id \
+                 WHERE t.conversation_id=c.id AND t.user_id=c.user_id AND src.archived_at IS NULL \
+                   AND EXISTS (SELECT 1 FROM messages m WHERE m.turn_id=p.id AND m.role='assistant') \
+                 LIMIT 1) END AS revision_of \
          FROM conversations c WHERE c.user_id = ?";
     let archived = " AND c.archived_at IS NULL";
     let by_bot = " AND c.bot_id = ?";
@@ -226,7 +213,6 @@ pub async fn list(
     }
 }
 
-/// 分支复制要的源会话信息：`(title, bot_id)`。
 pub async fn branch_source(
     pool: &SqlitePool,
     conversation_id: &str,
@@ -239,29 +225,18 @@ pub async fn branch_source(
         .await
 }
 
-/// 只判断会话存在（不限定用户）——WS 重连、事件回放等内部路径用。
-pub async fn exists_any(pool: &SqlitePool, conversation_id: &str) -> Result<bool, sqlx::Error> {
-    let row: Option<(String,)> = sqlx::query_as("SELECT id FROM conversations WHERE id = ?")
-        .bind(conversation_id)
-        .fetch_optional(pool)
-        .await?;
-    Ok(row.is_some())
-}
-
-/// 建 turn 时要的会话上下文：`(title, user_id, bot_id)`。
-pub async fn create_context(
-    pool: &SqlitePool,
+pub async fn touch_input(
+    conn: &mut SqliteConnection,
     conversation_id: &str,
-    user_id: &str,
-) -> Result<Option<(String, String, String)>, sqlx::Error> {
-    sqlx::query_as("SELECT title, user_id, bot_id FROM conversations WHERE id = ? AND user_id = ?")
-        .bind(conversation_id)
-        .bind(user_id)
-        .fetch_optional(pool)
-        .await
+    title: &str,
+    updated_at: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE conversations SET title = CASE WHEN title IN ('', 'New conversation', 'New Conversation')
+        THEN ? ELSE title END, updated_at = ? WHERE id = ?")
+        .bind(title).bind(updated_at).bind(conversation_id).execute(conn).await?;
+    Ok(())
 }
 
-/// 首次发言时自动命名会话。
 pub async fn set_title(
     pool: &SqlitePool,
     conversation_id: &str,
@@ -277,7 +252,6 @@ pub async fn set_title(
     Ok(())
 }
 
-/// 同步用：最近 100 个未归档会话（`updated_at` 倒序）。
 pub async fn recent_unarchived(
     pool: &SqlitePool,
     user_id: &str,
@@ -293,7 +267,6 @@ pub async fn recent_unarchived(
     .await
 }
 
-/// 同步用：按 id 批量取会话（分块避免超出参数上限）。
 pub async fn by_ids(
     pool: &SqlitePool,
     ids: &[String],
@@ -315,7 +288,6 @@ pub async fn by_ids(
     Ok(rows)
 }
 
-/// 会话归属：`(user_id, bot_id)`——OpenAI 兼容层按会话继承归属时用。
 pub async fn owner(
     pool: &SqlitePool,
     conversation_id: &str,
@@ -326,7 +298,6 @@ pub async fn owner(
         .await
 }
 
-/// 建 turn 时要的上下文，且会话必须未归档。
 pub async fn bot_id_unarchived(
     pool: &SqlitePool,
     conversation_id: &str,
@@ -341,7 +312,6 @@ pub async fn bot_id_unarchived(
     .await
 }
 
-/// `INSERT OR IGNORE` 版建会话：已存在就沿用（OpenAI 兼容层按客户端给的 id 建）。
 pub async fn create_ignore(
     pool: &SqlitePool,
     conversation_id: &str,
@@ -386,7 +356,6 @@ mod tests {
             .unwrap();
 
         assert!(find(&pool, "c-1", "u-1").await.unwrap().is_some());
-        // 别人的 id 查不到——这是"按 id 取数据"必须带 user_id 的原因。
         assert!(find(&pool, "c-1", "u-2").await.unwrap().is_none());
         assert!(exists(&pool, "c-1", "u-1").await.unwrap());
         assert!(!exists(&pool, "c-1", "u-2").await.unwrap());

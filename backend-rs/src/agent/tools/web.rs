@@ -14,8 +14,6 @@ impl ToolRegistry {
         allow_video: bool,
     ) -> Result<(String, Vec<u8>), String> {
         let parsed = reqwest::Url::parse(url).map_err(|error| format!("invalid URL: {error}"))?;
-        // Follow redirects manually so every hop passes the SSRF/blocklist
-        // check and is pinned to the addresses that were validated.
         let mut current_url = parsed;
         let mut response = None;
         for _ in 0..=5 {
@@ -65,9 +63,6 @@ impl ToolRegistry {
             .unwrap_or_default()
             .trim()
             .to_string();
-        // Stream the body and abort as soon as the cap is crossed. A missing
-        // or forged content-length must not let a model-supplied URL exhaust
-        // memory.
         let mut data = Vec::new();
         while let Some(chunk) = response
             .chunk()

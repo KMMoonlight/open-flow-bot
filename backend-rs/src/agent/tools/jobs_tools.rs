@@ -214,8 +214,6 @@ impl ToolRegistry {
                     }),
                 )
                 .await;
-                // Run inline (rather than tokio::spawn) so the tool future
-                // stays non-Send like the rest of the recursive turn loop.
                 let run = scheduler
                     .run_job_now(&job.id, "manual")
                     .await

@@ -1,16 +1,23 @@
 import { NavLink, Outlet } from "react-router-dom";
-import { Cable, KeyRound, type LucideIcon } from "lucide-react";
-import { cn } from "@/components/ui";
+import { Cable, FileText, Globe2, KeyRound, type LucideIcon } from "lucide-react";
+import { PageHeader } from "@/components/ui";
+import { useAuth } from "@/auth";
 import { useDocumentTitle } from "@/hooks";
 
 export function WorkspaceConnections() {
-  useDocumentTitle("服务连接");
+  useDocumentTitle("服务与凭证");
   const tabs: Array<[string, string, LucideIcon]> = [["/connections", "已连接服务", Cable], ["/connections/credentials", "我的凭证", KeyRound]];
-  return <div>
-    <div className="mb-6"><h1 className="text-2xl font-semibold tracking-tight">连接你的服务</h1><p className="mt-2 max-w-xl text-sm leading-6 text-ink-muted">把常用服务接到 Bot，让它能替你查资料、处理文件和完成工作。凭证仅保存在你的账号中。</p></div>
-    <nav aria-label="服务连接" className="mb-5 flex gap-2 border-b border-hairline pb-3">
-      {tabs.map(([to, label, Icon]) => <NavLink key={to} to={to} end className={({ isActive }) => cn("btn min-h-10 gap-2 rounded-lg px-3 text-xs", isActive ? "bg-primary-wash text-primary" : "text-ink-muted hover:bg-canvas-deep")}>
-        <Icon size={14} />{label}
+  const { me } = useAuth();
+  const reports=me?.capabilities?.some(k => ["github_reports","weekly_drafts","report_history"].includes(k));
+  const docs=me?.capabilities?.some(k => ["webdav_documents","document_history"].includes(k));
+  if (reports||docs) tabs.push(["/connections/reports",docs?(reports?"文档与周报":"文档"):"周报",FileText]);
+  if (me?.capabilities?.some(k => ["browser_handoff","browser_history"].includes(k)))
+    tabs.push(["/connections/browser","浏览器登录",Globe2]);
+  return <div className="animate-fade-up">
+    <PageHeader title="服务与凭证" />
+    <nav aria-label="服务连接" className="ui-tabs-underline mb-5">
+      {tabs.map(([to, label, Icon]) => <NavLink key={to} to={to} end>
+        <Icon size={16} strokeWidth={1.5} />{label}
       </NavLink>)}
     </nav>
     <Outlet />

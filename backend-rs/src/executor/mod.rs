@@ -1,11 +1,14 @@
 pub mod browser;
 pub mod guard;
+mod limits;
 pub mod mcp_stdio;
 pub mod processes;
 pub mod routes;
 pub mod runner;
 pub mod search;
+mod seatbelt;
 pub mod snapshots;
+pub mod workbench;
 pub mod worktrees;
 
 use std::path::PathBuf;
@@ -16,14 +19,71 @@ pub enum SandboxMode {
     None,
     Auto,
     Bwrap,
+    BwrapEmptyProc,
+    Seatbelt,
 }
 
 impl SandboxMode {
-    fn parse(value: &str) -> Self {
-        match value.trim().to_ascii_lowercase().as_str() {
+    fn parse(value: &str) -> anyhow::Result<Self> {
+        Ok(match value.trim().to_ascii_lowercase().as_str() {
             "bwrap" | "bubblewrap" => Self::Bwrap,
+            "seatbelt" => Self::Seatbelt,
             "none" | "off" | "0" => Self::None,
-            _ => Self::Auto,
+            "auto" => Self::Auto,
+            _ => anyhow::bail!("invalid SANDBOX_MODE: expected bwrap, seatbelt, auto or none"),
+        })
+    }
+
+    fn resolve(self, bin: &str) -> anyhow::Result<Self> {
+        if self == Self::None {
+            tracing::warn!("local command sandbox explicitly disabled");
+            return Ok(self);
+        }
+        if self == Self::Seatbelt {
+            seatbelt::probe()?;
+            return Ok(self);
+        }
+        let probe = |mode| {
+            let check = if mode == Self::BwrapEmptyProc {
+                "test -d /proc && test ! -e /proc/self && test ! -e /proc/1"
+            } else {
+                "test -r /proc/self/status"
+            };
+            std::process::Command::new(bin)
+                .env_clear()
+                .args(runner::sandbox_base(mode))
+                .args(["--", "/bin/bash", "-c", check])
+                .output()
+        };
+        let first = probe(Self::Bwrap)
+            .map_err(|error| anyhow::anyhow!("Failed to start Bubblewrap ({bin}): {error}"))?;
+        if first.status.success() {
+            return Ok(Self::Bwrap);
+        }
+        let empty = probe(Self::BwrapEmptyProc)?;
+        anyhow::ensure!(
+            empty.status.success(),
+            "bubblewrap probe failed ({bin}). Check BWRAP_BIN and Linux user namespaces. Isolated procfs: {}. Empty /proc: {}",
+            String::from_utf8_lossy(&first.stderr).trim(),
+            String::from_utf8_lossy(&empty.stderr).trim(),
+        );
+        tracing::info!("bubblewrap started with an empty /proc directory");
+        Ok(Self::BwrapEmptyProc)
+    }
+
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Bwrap | Self::BwrapEmptyProc | Self::Auto => "bwrap",
+            Self::Seatbelt => "seatbelt",
+            Self::None => "none",
+        }
+    }
+
+    pub(super) fn procfs(self) -> Option<&'static str> {
+        match self {
+            Self::Bwrap => Some("isolated"),
+            Self::BwrapEmptyProc => Some("empty"),
+            _ => None,
         }
     }
 }
@@ -38,15 +98,9 @@ pub struct ExecutorConfig {
     pub browser_timeout_seconds: u64,
     pub snapshots_enabled: bool,
     pub snapshots_dir: PathBuf,
-    /// Retain at most this many checkpoints per scope; 0 disables the cap.
     pub snapshots_max_count: usize,
-    /// Soft cap for the shadow store, in megabytes; 0 disables the cap.
     pub snapshots_max_total_mb: u64,
-    /// Skip individual files larger than this, in megabytes; 0 tracks all.
     pub snapshots_max_file_mb: u64,
-    /// Snapshot before every shell/process start instead of only commands
-    /// that look destructive. Defaults to true so unnoticed writes are still
-    /// recoverable.
     pub snapshots_shell_always: bool,
     pub egress_proxy_url: Option<String>,
     pub sandbox_mode: SandboxMode,
@@ -59,8 +113,6 @@ impl ExecutorConfig {
         self.workspace_dir.join(safe_scope(scope))
     }
 
-    /// Uploads belong to the user, not to a subagent worktree, so only the
-    /// first scope component is used here.
     pub fn files_for(&self, scope: &str) -> PathBuf {
         self.files_dir.join(scope_root(scope))
     }
@@ -80,22 +132,24 @@ impl ExecutorConfig {
         std::fs::create_dir_all(&files_dir)?;
         std::fs::create_dir_all(&snapshots_dir)?;
         let bwrap_bin = std::env::var("BWRAP_BIN").unwrap_or_else(|_| "bwrap".into());
-        let requested_sandbox =
-            SandboxMode::parse(&std::env::var("SANDBOX_MODE").unwrap_or_else(|_| "auto".into()));
-        let sandbox_mode = match requested_sandbox {
-            SandboxMode::Auto => {
-                if bwrap_works(&bwrap_bin) {
-                    SandboxMode::Bwrap
-                } else {
-                    tracing::warn!("bubblewrap not available; executor sandbox disabled");
-                    SandboxMode::None
-                }
-            }
-            mode => mode,
+        let sandbox_mode =
+            SandboxMode::parse(&std::env::var("SANDBOX_MODE").unwrap_or_else(|_| "bwrap".into()))?
+                .resolve(&bwrap_bin)?;
+        let workspace_dir = workspace_dir.canonicalize()?;
+        let files_dir = files_dir.canonicalize()?;
+        let snapshots_dir = snapshots_dir.canonicalize()?;
+        let bwrap_bin = if sandbox_mode == SandboxMode::Seatbelt {
+            seatbelt::BIN.into()
+        } else {
+            bwrap_bin
         };
+        limits::Policy::validate()?;
+        if sandbox_mode != SandboxMode::None {
+            runner::validate_data_roots([&workspace_dir, &files_dir, &snapshots_dir])?;
+        }
         Ok(Self {
-            workspace_dir: std::fs::canonicalize(&workspace_dir).unwrap_or(workspace_dir),
-            files_dir: std::fs::canonicalize(&files_dir).unwrap_or(files_dir),
+            workspace_dir,
+            files_dir,
             token: std::env::var("EXECUTOR_TOKEN").unwrap_or_else(|_| "dev-executor-token".into()),
             max_output_bytes: std::env::var("MAX_OUTPUT_BYTES")
                 .ok()
@@ -110,7 +164,7 @@ impl ExecutorConfig {
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(90),
             snapshots_enabled: env_bool_default("SNAPSHOTS_ENABLED", true),
-            snapshots_dir: std::fs::canonicalize(&snapshots_dir).unwrap_or(snapshots_dir),
+            snapshots_dir,
             snapshots_max_count: std::env::var("SNAPSHOTS_MAX_COUNT")
                 .ok()
                 .and_then(|value| value.parse().ok())
@@ -131,7 +185,10 @@ impl ExecutorConfig {
                 .ok()
                 .filter(|value| !value.trim().is_empty()),
             sandbox_mode,
-            sandbox_network: env_bool_default("SANDBOX_NETWORK", true),
+            sandbox_network: env_bool_default(
+                "SANDBOX_NETWORK",
+                sandbox_mode != SandboxMode::Seatbelt,
+            ),
             bwrap_bin,
         })
     }
@@ -153,11 +210,6 @@ fn env_bool_default(key: &str, default: bool) -> bool {
     }
 }
 
-/// A scope is a `/`-separated relative path below the executor roots. The
-/// first component is the user; a subagent worktree appends
-/// `.worktrees/<name>`, so its workspace and snapshots resolve inside that
-/// worktree while uploads stay at the user level. Each component is reduced to
-/// a safe character set, `.`/`..` are dropped, and nesting is capped.
 fn scope_components(value: &str) -> Vec<String> {
     let mut components = Vec::new();
     for part in value.split('/') {
@@ -189,10 +241,58 @@ fn scope_root(value: &str) -> String {
     scope_components(value).remove(0)
 }
 
-fn bwrap_works(bin: &str) -> bool {
-    std::process::Command::new(bin)
-        .args(["--unshare-all", "--ro-bind", "/", "/", "--", "true"])
-        .output()
-        .map(|output| output.status.success())
-        .unwrap_or(false)
+#[cfg(test)]
+mod tests {
+    use super::SandboxMode;
+
+    #[test]
+    fn sandbox_rejects_overlapping_and_shared_data_roots() {
+        use super::runner::validate_data_roots;
+        use std::path::Path;
+        let files = Path::new("/files");
+        let snapshots = Path::new("/snapshots");
+        for path in ["/usr/share/private", "/files/subfolder", "/snapshots", "/"] {
+            assert!(validate_data_roots([Path::new(path), files, snapshots]).is_err());
+        }
+        validate_data_roots([Path::new("/workspace"), files, snapshots]).unwrap();
+    }
+
+    #[test]
+    fn restricted_proc_keeps_every_other_bubblewrap_boundary() {
+        let mut full = super::runner::sandbox_base(SandboxMode::Bwrap);
+        let empty = super::runner::sandbox_base(SandboxMode::BwrapEmptyProc);
+        let procfs = full
+            .windows(2)
+            .position(|w| w == ["--proc", "/proc"])
+            .unwrap();
+        full[procfs] = "--dir".into();
+        assert_eq!(full, empty);
+        assert_eq!(empty.iter().filter(|v| *v == "/proc").count(), 1);
+        for flag in [
+            "--unshare-all",
+            "--clearenv",
+            "--new-session",
+            "--die-with-parent",
+        ] {
+            assert!(empty.iter().any(|v| v == flag));
+        }
+        assert_eq!(SandboxMode::BwrapEmptyProc.label(), "bwrap");
+        assert_eq!(SandboxMode::BwrapEmptyProc.procfs(), Some("empty"));
+    }
+
+    #[test]
+    fn sandbox_never_falls_back_to_host_execution() {
+        let missing = "/nonexistent/wency-bwrap";
+        for mode in ["auto", "bwrap"] {
+            assert!(SandboxMode::parse(mode).unwrap().resolve(missing).is_err());
+        }
+        assert!(SandboxMode::parse("bwrrap").is_err());
+        assert_eq!(
+            SandboxMode::parse("none")
+                .unwrap()
+                .resolve(missing)
+                .unwrap(),
+            SandboxMode::None
+        );
+    }
 }

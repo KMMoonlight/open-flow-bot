@@ -12,7 +12,10 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use tower::ServiceExt;
 
+use personal_agent_backend::agent::providers::{MockProvider, Provider};
+use personal_agent_backend::agent::types::{Message, ProviderEvent};
 use personal_agent_backend::config::Config;
+use personal_agent_backend::db::{status::TurnStatus, turns};
 use personal_agent_backend::routes;
 use personal_agent_backend::services::pairing::create_pairing_code;
 use personal_agent_backend::state::{AppState, build_state};
@@ -42,8 +45,6 @@ async fn mock_executor() -> SocketAddr {
     addr
 }
 
-/// Executor that only answers once two requests are in flight. Serialized
-/// tool execution therefore times out instead of silently passing.
 async fn concurrent_executor() -> SocketAddr {
     async fn exec(
         State(barrier): State<Arc<tokio::sync::Barrier>>,
@@ -370,7 +371,6 @@ async fn dangerous_command_waits_for_approval() {
 async fn approval_switch_controls_prompts() {
     let (_dir, state, token) = setup().await;
 
-    // Disable the approval module: dangerous commands run without a prompt.
     let settings = update_settings(&state, &token, json!({"approval_enabled": false})).await;
     assert_eq!(settings["approval_enabled"], false);
     let conversation_id = create_conversation(&state, &token).await;
@@ -385,7 +385,6 @@ async fn approval_switch_controls_prompts() {
     assert_eq!(turn["status"], "completed");
     assert!(pending(&state, &token).await.is_empty());
 
-    // Re-enable it: the next dangerous command waits again.
     let settings = update_settings(&state, &token, json!({"approval_enabled": true})).await;
     assert_eq!(settings["approval_enabled"], true);
     let turn = send_turn(
@@ -527,7 +526,6 @@ async fn ask_user_waits_for_answer_and_resumes() {
     assert_eq!(approvals[0]["action"]["question"], "Which city?");
     let approval_id = approvals[0]["id"].as_str().unwrap();
 
-    // An approval decision without an answer is rejected.
     let missing = decide(&state, &token, approval_id, "allow_once").await;
     assert!(
         missing["detail"]
@@ -599,15 +597,10 @@ async fn ask_user_answers_multiple_questions() {
     assert_eq!(action["allow_skip"], false);
     let approval_id = approvals[0]["id"].as_str().unwrap();
 
-    // skip is refused when the model disabled it.
     let refused = decide(&state, &token, approval_id, "skip").await;
-    assert!(
-        refused["detail"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("does not allow skipping"),
-        "{refused}"
-    );
+    assert_eq!(refused["code"], "bad_request");
+    assert_eq!(refused["detail"], "请填写回答后提交");
+    assert_eq!(pending(&state, &token).await[0]["id"], approval_id);
 
     let approval = decide_with_answer(
         &state,
@@ -841,4 +834,102 @@ async fn smart_approval_never_answers_ask_user() {
     let approvals = pending(&state, &token).await;
     assert_eq!(approvals.len(), 1);
     assert_eq!(approvals[0]["tool"], "ask_user");
+}
+
+struct MeteredMock;
+
+#[async_trait::async_trait]
+impl Provider for MeteredMock {
+    async fn stream(
+        &self,
+        messages: Vec<Message>,
+        tools: Vec<Value>,
+        model: &str,
+        tx: tokio::sync::mpsc::Sender<ProviderEvent>,
+    ) -> anyhow::Result<()> {
+        tx.send(ProviderEvent::Usage {
+            input_tokens: 500,
+            output_tokens: 100,
+        })
+        .await?;
+        MockProvider.stream(messages, tools, model, tx).await
+    }
+}
+
+#[tokio::test]
+async fn resumed_turn_counts_usage_across_clarification() {
+    let (_dir, state, token) = setup().await;
+    state
+        .runtime
+        .providers
+        .register("mock", Arc::new(MeteredMock), Some("mock-1".into()));
+    let settings = update_settings(
+        &state,
+        &token,
+        json!({
+            "max_turn_tokens": 1000,
+            "input_cost_per_million": 2,
+            "output_cost_per_million": 10
+        }),
+    )
+    .await;
+    assert_eq!(settings["max_turn_tokens"], 1000);
+    let cid = create_conversation(&state, &token).await;
+    let turn = send_turn(
+        &state,
+        &token,
+        &cid,
+        "/ask Which city? | Tokyo | Paris",
+        "usage-across-clarification",
+    )
+    .await;
+    assert_eq!(turn["status"], "waiting_approval");
+    let turn_id = turn["id"].as_str().unwrap();
+    let before = turns::get(&state.db, turn_id).await.unwrap().unwrap();
+    assert_eq!(before.total_tokens, 600);
+    assert!((before.cost_usd - 0.002).abs() < 1e-10);
+
+    update_settings(
+        &state,
+        &token,
+        json!({"input_cost_per_million": 4, "output_cost_per_million": 20}),
+    )
+    .await;
+    let approvals = pending(&state, &token).await;
+    let approval = decide_with_answer(
+        &state,
+        &token,
+        approvals[0]["id"].as_str().unwrap(),
+        "allow_once",
+        "Tokyo",
+    )
+    .await;
+    assert_eq!(approval["status"], "allowed");
+    let after = turns::get(&state.db, turn_id).await.unwrap().unwrap();
+    assert_eq!((after.input_tokens, after.output_tokens), (1000, 200));
+    assert_eq!(after.total_tokens, 1200);
+    assert!((after.cost_usd - 0.006).abs() < 1e-10);
+    assert_eq!(after.status, TurnStatus::Failed);
+    assert_eq!(after.error.as_deref(), Some("turn token budget exceeded"));
+}
+
+#[tokio::test]
+async fn resumed_turn_does_not_reset_step_limit_on_skip() {
+    let (_dir, state, token) = setup().await;
+    update_settings(&state, &token, json!({"max_steps": 1})).await;
+    let cid = create_conversation(&state, &token).await;
+    let turn = send_turn(&state, &token, &cid, "/ask Continue?", "step-limit").await;
+    assert_eq!(turn["status"], "waiting_approval");
+    let approvals = pending(&state, &token).await;
+    let skipped = decide(&state, &token, approvals[0]["id"].as_str().unwrap(), "skip").await;
+    assert_eq!(skipped["status"], "skipped");
+    let after = turns::get(&state.db, turn["id"].as_str().unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(after.status, TurnStatus::Failed);
+    assert_eq!(
+        after.error.as_deref(),
+        Some("maximum number of steps reached")
+    );
 }

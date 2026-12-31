@@ -1,9 +1,3 @@
-//! `SELECT *` 换成显式列之后，列常量与真实 schema 的一致性必须有人守。
-//!
-//! 漏写一列的后果是**运行期**错误（`no column found for name: updated_at`），
-//! 编译期完全看不出来。这个测试把每个 `*_COLUMNS` 常量与 `PRAGMA table_info` 对齐：
-//! 常量必须恰好覆盖表的所有列，不多不少。
-
 use std::collections::BTreeSet;
 
 use personal_agent_backend::config::Config;
@@ -69,13 +63,6 @@ async fn every_column_constant_matches_the_schema() {
     }
 }
 
-/// `bin/admin.rs::export_user()` 的导出查询用的是**显式列名子集**（故意只导出该导的，
-/// 比如不导 `password_hash`、`token_hash`、密文）。所以它不能复用 `*_COLUMNS` 常量——
-/// 但它同样会被表结构变更悄悄打断：列改名后导出会**少一个字段而不报错**。
-///
-/// 这里从源码里把每条 `SELECT ... FROM <table>` 的列名抽出来，逐个对 `PRAGMA
-/// table_info` 核验。只处理"整条语句是一个普通列清单"的形状；带函数、`*` 或子查询的
-/// 查询跳过（它们不是这次要守的东西）。
 #[tokio::test]
 async fn cli_export_columns_exist_in_the_schema() {
     let dir = tempfile::TempDir::new().unwrap();
@@ -93,8 +80,6 @@ async fn cli_export_columns_exist_in_the_schema() {
         let Some((select, rest)) = sql.split_once(" FROM ") else {
             continue;
         };
-        // 只处理纯列清单：带函数、`*` 或 `{}` 插值（那是 `*_COLUMNS` 常量，已被
-        // 上面那个测试守着了）都跳过。
         if select.contains('(') || select.contains('*') || select.contains('{') {
             continue;
         }

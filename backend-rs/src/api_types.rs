@@ -1,23 +1,18 @@
-//! 把响应结构体的 TypeScript 定义导出成文本，供测试与生成脚本使用。
-//!
-//! 只有测试用；运行期不参与任何逻辑。
-//!
-//! **一份清单两处用**：下面的宏同时生成 `api_type_source()` 与 `API_TYPES`，所以
-//! 「能导出哪些类型」和「测试要检查哪些文件」不会各自维护、各自漂移。
-
 macro_rules! api_types {
     ($($name:literal => $ty:ty),* $(,)?) => {
-        /// 已登记可导出的接口类型名。
         pub const API_TYPES: &[&str] = &[$($name),*];
 
-        /// 返回某个类型的 TypeScript 源码。
         pub fn api_type_source(name: &str) -> Result<String, String> {
             let config = config();
-            match name {
+            let source = match name {
                 $(
                     $name => <$ty>::export_to_string(&config).map_err(|error| error.to_string()),
                 )*
                 other => Err(format!("未知的接口类型: {other}")),
+            }?;
+            match source.split_once('\n') {
+                Some((header, body)) if header.starts_with("//") => Ok(body.trim_start().to_owned()),
+                _ => Ok(source),
             }
         }
     };
@@ -25,113 +20,235 @@ macro_rules! api_types {
 
 use ts_rs::TS;
 
-/// 导出配置。
-///
-/// **`i64` 映射成 `number` 而不是默认的 `bigint`**：JSON 里没有 bigint，`serde_json`
-/// 把 i64 写成普通数字，JS 解析出来就是 `number`。生成 `bigint` 会让前端以为要按
-/// BigInt 处理，而线上根本收不到这种类型——这是生成配置与传输格式不一致，不是精度问题
-/// （本项目的 i64 都是计数、时长、序数，远未触及 2^53）。
 fn config() -> ts_rs::Config {
     ts_rs::Config::default().with_large_int("number")
 }
 
 api_types! {
-    // bots
+    "ModelEffect" => crate::db::model_choices::ModelEffect,
+    "ModelEffects" => crate::db::model_choices::ModelEffects,
+    "TransferNote" => crate::db::transfers::TransferNote,
+    "TransferRequest" => crate::db::transfers::TransferRequest,
+    "DraftReference" => crate::db::transfers::DraftReference,
+    "TransferredDraft" => crate::db::transfers::TransferredDraft,
+    "Transfers" => crate::db::transfers::Transfers,
+    "BrowserPlace" => crate::db::browser_places::BrowserPlace,
+    "BrowserPlaces" => crate::db::browser_places::BrowserPlaces,
+    "PlaceChange" => crate::db::browser_places::PlaceChange,
+    "CodeEdit" => crate::db::workbench::CodeEdit,
+    "CodeThread" => crate::db::workbench::CodeThread,
+    "SharedWorkspace" => crate::db::projects::session::SharedWorkspace,
+    "WorkspaceEvent" => crate::db::projects::session::WorkspaceEvent,
+    "ProjectSession" => crate::db::projects::session::ProjectSession,
+    "SessionEdit" => crate::db::projects::session::SessionEdit,
+    "ExchangeNotice" => crate::db::projects::exchanges::ExchangeNotice,
+    "ShareSelection" => crate::db::projects::exchanges::ShareSelection,
+    "SharePreview" => crate::db::projects::exchanges::SharePreview,
+    "ProjectEdition" => crate::db::projects::exchanges::ProjectEdition,
+    "ProjectFeedback" => crate::db::projects::exchanges::ProjectFeedback,
+    "Exchange" => crate::db::projects::exchanges::Exchange,
+    "ExchangeChange" => crate::db::projects::exchanges::ExchangeChange,
+    "ConversationRoutines" => crate::routes::routines::ConversationRoutines,
+    "RoutinePreview" => crate::routes::routines::RoutinePreview,
+    "JobGap" => crate::db::jobs::JobGap,
+    "EventPlan" => crate::db::jobs::EventPlan,
+    "NewProject" => crate::db::projects::NewProject,
+    "ProjectSummary" => crate::db::projects::ProjectSummary,
+    "ProjectMember" => crate::db::projects::ProjectMember,
+    "ProjectItem" => crate::db::projects::ProjectItem,
+    "ProjectTarget" => crate::db::projects::ProjectTarget,
+    "ProjectRoom" => crate::db::projects::ProjectRoom,
+    "ProjectSelection" => crate::db::projects::ProjectSelection,
+    "ProjectPreview" => crate::db::projects::ProjectPreview,
+    "ProjectChoice" => crate::db::projects::ProjectChoice,
+    "ProjectAction" => crate::db::projects::ProjectAction,
+    "ProjectRevision" => crate::db::projects::ProjectRevision,
+    "DevPanel" => crate::routes::workbench::DevPanel,
+    "DevAction" => crate::routes::workbench::DevAction,
+    "DevResult" => crate::routes::workbench::DevResult,
+    "DevSession" => crate::db::workbench::DevSession,
+    "DevTree" => crate::db::workbench::DevTree,
+    "DevSnapshot" => crate::executor::workbench::DevSnapshot,
+    "DevFile" => crate::executor::workbench::DevFile,
+    "DevChange" => crate::executor::workbench::DevChange,
+    "ExecutionPolicy" => crate::routes::users::ExecutionPolicy,
+    "ExecutionUsage" => crate::routes::users::ExecutionUsage,
+    "UserResources" => crate::routes::users::UserResources,
+    "WebSubscription" => crate::db::web_push::WebSubscription,
+    "WebPushChange" => crate::services::web_push::WebPushChange,
+    "WebPushView" => crate::services::web_push::WebPushView,
+    "MemoryOrigin" => crate::db::memory_control::MemoryOrigin,
+    "MemoryUsage" => crate::db::memory_control::MemoryUsage,
+    "MemoryGrant" => crate::db::memory_control::MemoryGrant,
+    "MemoryDestination" => crate::db::memory_control::MemoryDestination,
+    "MemoryCenter" => crate::services::memory_control::MemoryCenter,
+    "ManagedMemory" => crate::services::memory_control::ManagedMemory,
+    "MemoryEdit" => crate::services::memory_control::MemoryEdit,
+    "MemoryReceipt" => crate::services::memory_control::MemoryReceipt,
+    "SkillManifest" => crate::db::library::SkillManifest,
+    "SkillRelease" => crate::db::library::SkillRelease,
+    "SkillRun" => crate::db::library::SkillRun,
+    "SkillInstallation" => crate::db::library::SkillInstallation,
+    "SkillLibrary" => crate::services::library::SkillLibrary,
+    "SkillDraft" => crate::services::library::SkillDraft,
+    "SkillChange" => crate::services::library::SkillChange,
+    "SkillInputs" => crate::services::library::SkillInputs,
+    "SkillOutput" => crate::services::library::SkillOutput,
+    "BrowserLogin" => crate::db::handoff::BrowserLogin,
+    "BrowserView" => crate::services::handoff::BrowserView,
+    "BrowserOperation" => crate::services::handoff::BrowserOperation,
+    "CheckFile" => crate::services::inspection::CheckFile,
+    "CheckTable" => crate::services::inspection::CheckTable,
+    "CheckPage" => crate::services::inspection::CheckPage,
+    "CheckOutput" => crate::services::inspection::CheckOutput,
+    "DocumentCheck" => crate::services::inspection::DocumentCheck,
+    "ReportCenter" => crate::db::reports::ReportCenter,
+    "ReportPlan" => crate::db::reports::ReportPlan,
+    "DocumentText" => crate::services::reports::documents::DocumentText,
+    "DocumentSource" => crate::db::reports::DocumentSource,
+    "DocumentFile" => crate::db::reports::DocumentFile,
+    "ReportLink" => crate::db::reports::ReportLink,
+    "ReportSchedule" => crate::db::reports::ReportSchedule,
+    "ReportDraft" => crate::db::reports::ReportDraft,
+    "PullSource" => crate::db::reports::PullSource,
+    "PlanChange" => crate::services::reports::PlanChange,
+    "LinkChange" => crate::services::reports::LinkChange,
+    "DraftChange" => crate::services::reports::DraftChange,
+    "SchedulePreview" => crate::services::reports::SchedulePreview,
+    "BoardSpec" => crate::db::boards::BoardSpec,
+    "BoardSource" => crate::db::boards::BoardSource,
+    "BoardRun" => crate::db::boards::BoardRun,
+    "BoardTask" => crate::db::boards::BoardTask,
+    "TaskBoard" => crate::db::boards::TaskBoard,
+    "BoardNote" => crate::db::boards::BoardNote,
+    "BoardDecision" => crate::db::boards::BoardDecision,
+    "NewBoard" => crate::services::boards::NewBoard,
+    "BoardChange" => crate::services::boards::BoardChange,
+    "TeamBoards" => crate::routes::boards::TeamBoards,
+    "BotTeam" => crate::db::teams::BotTeam,
+    "TeamPerson" => crate::db::teams::TeamPerson,
+    "TeamMember" => crate::db::teams::TeamMember,
+    "TeamFile" => crate::db::teams::TeamFile,
+    "TeamQuote" => crate::db::teams::TeamQuote,
+    "TeamMessage" => crate::db::teams::TeamMessage,
+    "TeamAssignment" => crate::db::teams::TeamAssignment,
+    "TeamPage" => crate::db::teams::TeamPage,
+    "TeamDispatch" => crate::db::teams::TeamDispatch,
+    "BranchPreview" => crate::services::branches::BranchPreview,
+    "BranchFile" => crate::services::branches::BranchFile,
+    "BranchDraft" => crate::services::branches::BranchDraft,
+    "RecoveryPlan" => crate::executor::snapshots::recovery::RecoveryPlan,
+    "RecoveryFile" => crate::executor::snapshots::recovery::RecoveryFile,
+    "RecoveryHistory" => crate::services::recovery::RecoveryHistory,
+    "RecoveryReceipt" => crate::db::recovery::RecoveryReceipt,
+    "TaskReview" => crate::services::review::TaskReview,
+    "ReviewFile" => crate::services::review::ReviewFile,
+    "ChatOutput" => crate::services::review::ChatOutput,
+    "ChatRevision" => crate::routes::conversations::ChatRevision,
+    "ReviewLink" => crate::services::review::ReviewLink,
+    "ReviewText" => crate::services::review::ReviewText,
+    "ReviewCheck" => crate::db::models::ReviewCheck,
+    "SidePage" => crate::services::side::SidePage,
+    "SideAnswer" => crate::db::models::SideAnswer,
+    "ExecutionSummary" => crate::services::executions::ExecutionSummary,
+    "DecisionPage" => crate::services::executions::DecisionPage,
+    "DecisionItem" => crate::db::executions::DecisionItem,
+    "ApprovalReceipt" => crate::db::approvals::ApprovalReceipt,
+    "ExecutionDetail" => crate::services::executions::ExecutionDetail,
+    "ExecutionStep" => crate::services::executions::ExecutionStep,
+    "ExecutionFile" => crate::services::executions::ExecutionFile,
+    "ExecutionParticipant" => crate::services::executions::ExecutionParticipant,
+    "ExecutionApproval" => crate::services::executions::ExecutionApproval,
+    "ExecutionPage" => crate::services::executions::ExecutionPage,
+    "TurnInstruction" => crate::db::models::TurnInstruction,
+    "InstructionPage" => crate::routes::instructions::InstructionPage,
+    "QueueAttachment" => crate::services::conversation_queue::QueueAttachment,
+    "QueueItem" => crate::services::conversation_queue::QueueItem,
+    "QueueReceipt" => crate::services::conversation_queue::QueueReceipt,
+    "QueueResponse" => crate::services::conversation_queue::QueueResponse,
+    "DraftStatus" => crate::services::conversation_queue::DraftStatus,
     "BotResponse" => crate::routes::bots::BotResponse,
-    // conversations
     "ConversationResponse" => crate::routes::conversations::ConversationResponse,
     "ConversationListItem" => crate::routes::conversations::ConversationListItem,
     "ConversationCreated" => crate::routes::conversations::ConversationCreated,
     "RegenerateResponse" => crate::routes::conversations::RegenerateResponse,
-    // turns
     "TurnResponse" => crate::routes::turns::TurnResponse,
     "TurnUsage" => crate::routes::turns::TurnUsage,
-    // goals / subagents
     "GoalResponse" => crate::routes::goals::GoalResponse,
     "SubagentRunResponse" => crate::routes::subagents::SubagentRunResponse,
-    // hooks / mcp / webhooks
     "HookResponse" => crate::routes::hooks::HookResponse,
     "McpServerResponse" => crate::routes::mcp::McpServerResponse,
     "WebhookResponse" => crate::routes::webhooks::WebhookResponse,
-    // notifications
+    "ActivityItem" => crate::db::activity::ActivityItem,
+    "ActivityFeed" => crate::routes::notifications::ActivityFeed,
+    "UsageLine" => crate::db::model_choices::UsageLine,
+    "ModelChoice" => crate::services::model_choices::ModelChoice,
+    "ModelMenu" => crate::services::model_choices::ModelMenu,
+    "LookupHit" => crate::db::lookup::LookupHit,
+    "LookupPage" => crate::db::lookup::LookupPage,
+    "SavedStatus" => crate::db::lookup::SavedStatus,
+    "StartView" => crate::routes::start::StartView,
     "NotificationResponse" => crate::services::notifications::NotificationResponse,
     "NotificationList" => crate::routes::notifications::NotificationList,
     "UnreadCount" => crate::routes::notifications::UnreadCount,
     "ReadAllResult" => crate::routes::notifications::ReadAllResult,
-    // users
     "UserResponse" => crate::routes::users::UserResponse,
     "UserList" => crate::routes::users::UserList,
     "UserCreated" => crate::routes::users::UserCreated,
     "UserUpdated" => crate::routes::users::UserUpdated,
     "UserChanges" => crate::routes::users::UserChanges,
-    // mcp 工具
     "McpToolView" => crate::routes::mcp::McpToolView,
     "McpToolList" => crate::routes::mcp::McpToolList,
-    // 子代理结果
     "SubagentResultView" => crate::services::subagents::SubagentResultView,
     "SubagentCancelView" => crate::services::subagents::SubagentCancelView,
     "SubagentBatchEntry" => crate::routes::subagents::SubagentBatchEntry,
     "SubagentBatchFailed" => crate::routes::subagents::SubagentBatchFailed,
     "SubagentBatch" => crate::routes::subagents::SubagentBatch,
     "SubagentCreateResponse" => crate::routes::subagents::SubagentCreateResponse,
-    // 消息与增量同步
     "MessageAttachment" => crate::routes::conversations::MessageAttachment,
     "MessageResponse" => crate::routes::conversations::MessageResponse,
     "MessagesPage" => crate::routes::conversations::MessagesPage,
     "SyncConversation" => crate::routes::sync::SyncConversation,
     "SyncTurn" => crate::routes::sync::SyncTurn,
     "SyncPayload" => crate::routes::sync::SyncPayload,
-    // 其余零散
     "BrowserCredentialDeleted" => crate::routes::browser_credentials::BrowserCredentialDeleted,
     "WebhookTriggered" => crate::routes::webhooks::WebhookTriggered,
-    // search
     "SearchHit" => crate::routes::search::SearchHit,
     "SearchResults" => crate::routes::search::SearchResults,
     "IndexResult" => crate::routes::search::IndexResult,
-    // browser credentials
     "BrowserCredentialView" => crate::services::browser_credentials::BrowserCredentialView,
     "BrowserCredentialList" => crate::routes::browser_credentials::BrowserCredentialList,
-    // metrics / audit / push
     "MetricsSummary" => crate::routes::metrics::MetricsSummary,
     "HealthStatus" => crate::routes::metrics::HealthStatus,
     "AuditEntry" => crate::routes::audit::AuditEntry,
     "AuditLog" => crate::routes::audit::AuditLog,
     "PushRegistered" => crate::routes::push::PushRegistered,
-    // plugins / 用户删除 / 会话分支
     "PluginInfo" => crate::services::plugins::PluginInfo,
     "PluginList" => crate::routes::plugins::PluginList,
     "PurgeSummary" => crate::services::users::PurgeSummary,
     "UserDeleted" => crate::routes::users::UserDeleted,
     "ConversationBranched" => crate::routes::conversations::ConversationBranched,
-    // model profiles 删除 / 压缩
     "ProfileDeleted" => crate::routes::model_profiles::ProfileDeleted,
     "SummaryResponse" => crate::services::compression::SummaryResponse,
     "CompressResult" => crate::routes::compress::CompressResult,
-    // settings
     "UserSettingsView" => crate::services::settings::types::UserSettingsView,
     "NotificationPrefsView" => crate::services::notification_prefs::NotificationPrefsView,
-    // backups
     "BackupEntry" => crate::services::backup::BackupEntry,
     "BackupCreated" => crate::services::backup::BackupCreated,
     "BackupOverview" => crate::routes::backups::BackupOverview,
     "BackupVerify" => crate::routes::backups::BackupVerify,
-    // skills
     "SkillSummary" => crate::routes::skills::SkillSummary,
     "SkillDetail" => crate::routes::skills::SkillDetail,
     "SkillReport" => crate::routes::skills::SkillReport,
     "CuratorReport" => crate::routes::skills::CuratorReport,
-    // bots 设置
     "BotSettingsResponse" => crate::routes::bots::BotSettingsResponse,
-    // providers
     "ConnectionResponse" => crate::services::provider_connections::ConnectionResponse,
     "ProviderKind" => crate::services::provider_connections::ProviderKind,
     "ProviderConnectionList" => crate::routes::providers::ProviderConnectionList,
     "ProviderConnectionResult" => crate::routes::providers::ProviderConnectionResult,
     "ProviderDeleted" => crate::routes::providers::ProviderDeleted,
-    // jobs 运行记录
     "JobRunResponse" => crate::services::jobs::JobRunResponse,
     "JobTriggered" => crate::routes::jobs::JobTriggered,
-    // config
     "ConfigDescription" => crate::config_center::ConfigDescription,
     "ConfigSection" => crate::config_center::ConfigSection,
     "ConfigGroup" => crate::config_center::ConfigGroup,
@@ -140,11 +257,9 @@ api_types! {
     "ConfigFieldSource" => crate::config_center::ConfigFieldSource,
     "ConfigOption" => crate::config_center::ConfigOption,
     "Restarting" => crate::routes::config::Restarting,
-    // hooks 剩余
     "Deleted" => crate::routes::hooks::Deleted,
     "HookDeliveryResponse" => crate::routes::hooks::HookDeliveryResponse,
     "HookTestResult" => crate::routes::hooks::HookTestResult,
-    // auth
     "SetupStatus" => crate::routes::auth::SetupStatus,
     "AuthResult" => crate::routes::auth::AuthResult,
     "OkResponse" => crate::routes::auth::OkResponse,
@@ -154,7 +269,6 @@ api_types! {
     "DeviceResponse" => crate::routes::auth::DeviceResponse,
     "RotateTokenResult" => crate::routes::auth::RotateTokenResult,
     "PairingCode" => crate::routes::auth::PairingCode,
-    // secrets / model profiles
     "SecretResponse" => crate::services::secrets::SecretResponse,
     "SecretWritten" => crate::services::secrets::SecretWritten,
     "SecretList" => crate::routes::secrets::SecretList,
@@ -165,14 +279,11 @@ api_types! {
     "ProfileResponse" => crate::services::model_profiles::ProfileResponse,
     "ProfileList" => crate::routes::model_profiles::ProfileList,
     "ProfileUpsertResult" => crate::routes::model_profiles::ProfileUpsertResult,
-    // approvals / files
     "ApprovalResponse" => crate::routes::approvals::ApprovalResponse,
     "FileResponse" => crate::routes::files::FileResponse,
     "FileTextResponse" => crate::routes::files::FileTextResponse,
-    // jobs / heartbeats
     "JobResponse" => crate::services::jobs::JobResponse,
     "HeartbeatResponse" => crate::services::heartbeats::HeartbeatResponse,
-    // memories
     "MemoryResponse" => crate::services::memories::MemoryResponse,
     "MemoryHit" => crate::services::memories::MemoryHit,
     "MemoryList" => crate::routes::memories::MemoryList,

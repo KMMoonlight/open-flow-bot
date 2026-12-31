@@ -9,6 +9,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { useAuth } from "@/auth";
+import { useDevMode } from "@/devMode";
 import { api, errorMessage, formatDate, formatRelative } from "@/api";
 import { useAsync, useDocumentTitle } from "@/hooks";
 import {
@@ -27,6 +28,7 @@ import type { Device } from "@/types";
 
 export function DevicesPage() {
   const { token: authToken, me, loginWithToken, logout } = useAuth();
+  const { devMode } = useDevMode();
   const token = authToken!;
   const toast = useToast();
   const [rotateTarget, setRotateTarget] = useState<Device | null>(null);
@@ -109,7 +111,7 @@ export function DevicesPage() {
       setCodeCopied(true);
       window.setTimeout(() => setCodeCopied(false), 1600);
     } catch {
-      toast.push("复制失败，请手动选择文本", "error");
+      toast.push("可选中文本手动复制", "error");
     }
   }
 
@@ -120,7 +122,7 @@ export function DevicesPage() {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1600);
     } catch {
-      toast.push("复制失败，请手动选择文本", "error");
+      toast.push("可选中文本手动复制", "error");
     }
   }
 
@@ -152,10 +154,10 @@ export function DevicesPage() {
           {devices.loading ? (
             <LoadingRows rows={4} columns={4} />
           ) : !devices.data?.length ? (
-            <EmptyState icon={KeyRound} title="还没有配对设备" />
+            <EmptyState icon={KeyRound} title="连接第一台设备" />
           ) : (
             <div className="overflow-x-auto">
-              <table className="table-shell">
+              <table className="table-shell mobile-cards">
                 <thead>
                   <tr>
                     <th>设备</th>
@@ -171,64 +173,68 @@ export function DevicesPage() {
                     const current = device.id === me?.device_id;
                     return (
                       <tr key={device.id}>
-                        <td>
-                          <div className="flex items-center gap-2.5">
-                            <span className="flex h-6 w-6 items-center justify-center rounded bg-canvas">
-                              <Laptop size={12} className="text-ink-muted" />
+                        <td data-label="设备">
+                          <div className="flex items-center gap-2">
+                            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-canvas">
+                              <Laptop size={16} strokeWidth={1.5} className="text-ink-muted" />
                             </span>
                             <div>
-                              <div className="flex items-center gap-1.5 font-semibold text-ink">
+                              <div className="flex items-center gap-2 font-semibold text-ink" title={device.id}>
                                 {device.name}
                                 {current ? (
                                   <Badge tone="blue">当前设备</Badge>
                                 ) : null}
                               </div>
-                              <div className="text-[11px] text-ink-faint">
-                                {device.id}
-                              </div>
+                              {devMode && (
+                                <div className="font-mono text-[12px] text-ink-faint">
+                                  {device.id}
+                                </div>
+                              )}
                             </div>
                           </div>
                         </td>
-                        <td className="hidden md:table-cell">
+                        <td data-label="平台" className="hidden md:table-cell">
                           <Badge tone="neutral">{device.platform}</Badge>
                         </td>
-                        <td className="hidden whitespace-nowrap text-[12px] text-ink-muted lg:table-cell">
+                        <td data-label="最近活跃" className="hidden whitespace-nowrap text-[12px] text-ink-muted lg:table-cell">
                           {device.last_seen_at
                             ? formatRelative(device.last_seen_at)
                             : "从未"}
                         </td>
-                        <td>
+                        <td data-label="状态">
                           {device.revoked_at ? (
                             <Badge tone="red">已撤销</Badge>
                           ) : device.has_push ? (
-                            <Badge tone="green">Webhook 已注册</Badge>
+                            <Badge tone="green">已开启推送</Badge>
                           ) : (
                             <Badge tone="neutral">活跃</Badge>
                           )}
                         </td>
-                        <td className="hidden whitespace-nowrap text-[12px] text-ink-faint lg:table-cell">
+                        <td data-label="创建时间" className="hidden whitespace-nowrap text-[12px] text-ink-faint lg:table-cell">
                           {formatDate(device.created_at)}
                         </td>
-                        <td>
+                        <td data-label="操作">
                           <div className="flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => setRotateTarget(device)}
-                              disabled={Boolean(device.revoked_at)}
-                              className="btn btn-ghost h-7 gap-1 px-1.5 text-[11px] disabled:opacity-40"
-                              title="轮换 token"
-                            >
-                              <KeyRound size={13} />
-                              轮换
-                            </button>
+                            {devMode && (
+                              <button
+                                type="button"
+                                onClick={() => setRotateTarget(device)}
+                                disabled={Boolean(device.revoked_at)}
+                                className="btn btn-ghost h-8 gap-2 px-2 text-[13px] disabled:opacity-40"
+                                title="轮换 token"
+                              >
+                                <KeyRound size={16} strokeWidth={1.5} />
+                                轮换
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => setRevokeTarget(device)}
                               disabled={Boolean(device.revoked_at)}
-                              className="btn btn-ghost h-7 gap-1 px-1.5 text-[11px] text-[#b42318] disabled:opacity-40"
-                              title="撤销设备"
+                              className="btn btn-ghost h-8 gap-2 px-2 text-[13px] text-danger disabled:opacity-40"
+                              title="移除该设备登录"
                             >
-                              <ShieldOff size={13} />
+                              <ShieldOff size={16} strokeWidth={1.5} />
                               撤销
                             </button>
                           </div>
@@ -252,7 +258,7 @@ export function DevicesPage() {
           <>
             设备{" "}
             <strong className="font-semibold text-ink">{rotateTarget?.name}</strong>{" "}
-            的旧 token 会立即失效，新 token 只显示一次。
+            将立即启用新 token 并撤销旧 token。新 token 会在本次操作中显示一次。
           </>
         }
         confirmLabel="轮换"
@@ -268,7 +274,7 @@ export function DevicesPage() {
           <>
             {revokeTarget?.id === me?.device_id
               ? "这是当前设备；撤销后你会立即退出控制台。"
-              : `设备 ${revokeTarget?.name ?? ""} 将失去所有 API 访问权限。`}
+              : `设备 ${revokeTarget?.name ?? ""} 的 API 访问权限将被撤销。`}
           </>
         }
         confirmLabel="撤销"
@@ -300,7 +306,7 @@ export function DevicesPage() {
           <code className="text-[26px] font-semibold tracking-[0.3em] text-ink">
             {pairCode}
           </code>
-          <div className="mt-1 text-[11px] text-ink-faint">10 分钟内有效，仅可使用一次</div>
+          <div className="mt-1 text-[12px] text-ink-faint">10 分钟内有效，仅可使用一次</div>
         </div>
         <Button
           variant="utility"

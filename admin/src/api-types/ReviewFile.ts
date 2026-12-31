@@ -1,0 +1,1 @@
+export type ReviewFile = { key: string, path: string, kind: string, reason: string | null, size: number | null, old_size: number | null, can_diff: boolean, can_preview: boolean, can_download: boolean, can_select: boolean, };

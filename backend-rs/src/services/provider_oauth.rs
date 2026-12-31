@@ -12,9 +12,6 @@ use crate::config::Config;
 use crate::db::now_iso;
 use crate::services::secrets::SecretStore;
 
-/// OAuth tokens are server-wide infrastructure credentials, not per-user
-/// secrets. Store them under a reserved scope so they never show up in a
-/// user's vault listing.
 pub const SERVER_SCOPE: &str = "server";
 const PROVIDER_NAME_MAX: usize = 64;
 const HEADER_LIMIT: usize = 20;
@@ -92,11 +89,8 @@ pub struct ProfileInput {
     pub extra_headers: Vec<(String, String)>,
     pub account_header: Option<String>,
     pub account_id: Option<String>,
-    /// Empty/None preserves the stored access token on update.
     pub access_token: Option<String>,
-    /// `None` preserves the stored refresh token, `Some("")` clears it.
     pub refresh_token: Option<String>,
-    /// `None` preserves the stored expiry unless a new access token was given.
     pub expires_at: Option<String>,
     pub enabled: Option<bool>,
 }
@@ -140,8 +134,6 @@ pub struct Preset {
     pub account_header: Option<&'static str>,
 }
 
-/// Built-in subscription presets. Client ids are the public OAuth clients
-/// shipped by the first-party CLI tools.
 pub fn preset(name: &str) -> Option<Preset> {
     match name.trim().to_ascii_lowercase().as_str() {
         "anthropic" | "claude" | "claude-max" => Some(Preset {
@@ -242,9 +234,7 @@ pub fn validate_headers(headers: &[(String, String)]) -> Result<(), String> {
             return Err(format!("invalid header name: {name:?}"));
         }
         if reserved_header(name) {
-            return Err(format!(
-                "header {name} is managed by the provider and cannot be overridden"
-            ));
+            return Err(format!("header {name} is managed by the provider"));
         }
         if value.len() > 4096 || value.contains('\r') || value.contains('\n') {
             return Err(format!("invalid value for header {name}"));
@@ -260,10 +250,10 @@ async fn validate_url(config: &Config, raw: &str, label: &str) -> Result<String,
     }
     let url = reqwest::Url::parse(raw).map_err(|_| format!("{label} is not a valid URL"))?;
     if url.fragment().is_some() {
-        return Err(format!("{label} must not contain a fragment"));
+        return Err(format!("请填写 {label} 中 # 之前的地址"));
     }
     if url.username() != "" || url.password().is_some() {
-        return Err(format!("{label} must not contain credentials"));
+        return Err(format!("请将站点地址填入 {label}，认证信息填入凭证字段"));
     }
     crate::agent::tools::ensure_public_url(&url, config.allow_private_urls, &config.web_blocklist)
         .await
@@ -288,7 +278,7 @@ async fn validate_input(config: &Config, input: &ProfileInput) -> Result<Profile
     validate_headers(&input.extra_headers)?;
     if let Some(header) = &input.account_header {
         if header.trim().is_empty() {
-            return Err("account header must not be empty".into());
+            return Err("请填写账号请求头名称".into());
         }
         if reserved_header(header) {
             return Err(format!("header {header} is managed by the provider"));
@@ -354,8 +344,6 @@ pub async fn upsert_profile(
         None => existing.as_ref().and_then(|row| row.refresh_secret.clone()),
     };
 
-    // A new access token without a stated expiry replaces the old expiry:
-    // keeping it could immediately force a refresh with an unrelated token.
     let expires_at = if new_access.is_some() {
         input.expires_at.clone()
     } else {
@@ -423,8 +411,6 @@ pub async fn delete_profile(
 
 fn token_is_fresh(expires_at: Option<&str>) -> bool {
     let Some(expires_at) = expires_at else {
-        // No expiry information: treat the token as usable and rely on the
-        // provider's 401 response to trigger a refresh.
         return true;
     };
     let Ok(parsed) = DateTime::parse_from_rfc3339(expires_at) else {
@@ -515,10 +501,10 @@ async fn request_token(
     } else {
         builder.form(&fields)
     };
-    let response = builder.send().await.map_err(|error| {
-        // reqwest's Display does not include request headers or bodies.
-        format!("token endpoint request failed: {error}")
-    })?;
+    let response = builder
+        .send()
+        .await
+        .map_err(|error| format!("token endpoint request failed: {error}"))?;
     let status = response.status();
     let body = response.text().await.unwrap_or_default();
     let value: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
@@ -553,8 +539,6 @@ async fn persist_refreshed_token(
         .clone()
         .unwrap_or_else(|| refresh_secret_name(&profile.provider));
     if let Some(refresh) = string_field(token, "refresh_token") {
-        // Providers rotate refresh tokens: persist the new value immediately or
-        // the next refresh will be rejected.
         secrets.put(SERVER_SCOPE, &refresh_name, &refresh).await?;
     }
     let expires_at = expiry_from_response(token);
@@ -607,8 +591,6 @@ async fn refresh_access_token(
     persist_refreshed_token(db, secrets, profile, &token).await
 }
 
-/// Return a usable access token, refreshing it first when it is expired or
-/// when `force` is set after the provider rejected the current token.
 pub async fn ensure_token(
     db: &SqlitePool,
     secrets: &SecretStore,
@@ -634,7 +616,6 @@ pub async fn ensure_token(
     refresh_access_token(db, secrets, &profile).await
 }
 
-/// Force a refresh; used by `admin oauth refresh`.
 pub async fn refresh_profile(
     db: &SqlitePool,
     secrets: &SecretStore,
@@ -656,8 +637,6 @@ fn jwt_payload(token: &str) -> Option<Value> {
     serde_json::from_slice(&bytes).ok()
 }
 
-/// Exchange an authorization code for tokens during `admin oauth login`.
-/// The returned JSON is the raw token endpoint response.
 pub async fn exchange_authorization_code(
     preset: &Preset,
     code: &str,
@@ -705,8 +684,6 @@ pub async fn exchange_authorization_code(
     .await
 }
 
-/// Expiry embedded in a JWT access token, used when importing credentials
-/// that do not record an explicit lifetime.
 pub fn expiry_from_token(token: &str) -> Option<String> {
     let value = jwt_payload(token)?;
     let exp = value.get("exp").and_then(Value::as_i64)?;
@@ -714,8 +691,6 @@ pub fn expiry_from_token(token: &str) -> Option<String> {
         .map(|time| time.to_rfc3339_opts(SecondsFormat::Secs, true))
 }
 
-/// Decode the ChatGPT account id embedded in an id/access token. The Codex
-/// backend requires it in `chatgpt-account-id`.
 pub fn account_id_from_token(token: &str) -> Option<String> {
     let value = jwt_payload(token)?;
     let object = value.as_object()?;
@@ -734,8 +709,6 @@ pub fn account_id_from_token(token: &str) -> Option<String> {
         })
 }
 
-/// Register every enabled profile with the provider router. Invalid profiles
-/// are skipped with a warning so one broken row cannot prevent startup.
 pub async fn register_providers(
     router: &ProviderRouter,
     db: &SqlitePool,

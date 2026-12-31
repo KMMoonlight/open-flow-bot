@@ -3,13 +3,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use reqwest::{RequestBuilder, Response, StatusCode};
 
-/// A pool of API keys for one provider.
-///
-/// Each request starts at a rotating offset so load is spread across the
-/// configured keys, then walks the rest of the pool when the provider rejects
-/// the current credential. Keys stay in the pool after a rejection: a 429 is
-/// usually temporary, and dropping a key for the lifetime of the process would
-/// waste capacity.
 #[derive(Clone, Debug, Default)]
 pub struct ApiKeyRing {
     keys: Arc<Vec<String>>,
@@ -39,8 +32,6 @@ impl ApiKeyRing {
         self.keys.len()
     }
 
-    /// Keys in the order they should be tried by one request. Concurrent
-    /// requests start on different keys, which keeps a busy pool balanced.
     pub fn order(&self) -> Vec<String> {
         let len = self.keys.len();
         if len == 0 {
@@ -53,19 +44,33 @@ impl ApiKeyRing {
     }
 }
 
-/// Credential failures where another key in the pool may succeed. A 401/402/
-/// 403 means this key is invalid or out of quota; 429 means it is rate limited.
-/// Transport errors and 5xx responses are endpoint-wide and not retried here.
 pub fn should_rotate_key(status: StatusCode) -> bool {
     matches!(status.as_u16(), 401 | 402 | 403 | 429)
 }
 
-/// Send a request authorized with the first healthy key in the pool.
-///
-/// `build` is called once per attempt with the candidate key, so the same
-/// payload can be sent with a different `Authorization` / `x-api-key` header.
-/// Rotating only happens before a stream is consumed, which keeps the retry
-/// safe: no partial output has reached the caller yet.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub(crate) struct ContextRejected(String);
+
+fn context_rejected(status: StatusCode, body: &str) -> bool {
+    if !matches!(status.as_u16(), 400 | 413 | 422) {
+        return false;
+    }
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(body) else {
+        return false;
+    };
+    let error = value.get("error").unwrap_or(&value);
+    let message = error["message"]
+        .as_str()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    error["code"] == "context_length_exceeded"
+        || error["type"] == "context_length_exceeded"
+        || message.contains("prompt is too long")
+        || message.contains("maximum context length")
+        || message.contains("exceeds the context window")
+}
+
 pub async fn send_with_keys<F>(
     keys: &ApiKeyRing,
     endpoint: &str,
@@ -95,6 +100,9 @@ where
             last_error = Some(detail);
             continue;
         }
+        if context_rejected(status, &body) {
+            return Err(ContextRejected(detail).into());
+        }
         anyhow::bail!(detail);
     }
     anyhow::bail!(last_error.unwrap_or_else(|| format!("no API key configured for {endpoint}")))
@@ -121,6 +129,22 @@ mod tests {
         for status in [400, 404, 408, 500, 503, 529] {
             assert!(!should_rotate_key(StatusCode::from_u16(status).unwrap()));
         }
+    }
+
+    #[test]
+    fn context_rejection_requires_a_matching_client_error() {
+        let body = r#"{"error":{"code":"context_length_exceeded"}}"#;
+        assert!(context_rejected(StatusCode::BAD_REQUEST, body));
+        assert!(context_rejected(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            r#"{"error":{"message":"Prompt is too long: 128100 tokens"}}"#
+        ));
+        assert!(!context_rejected(StatusCode::BAD_GATEWAY, body));
+        assert!(!context_rejected(StatusCode::BAD_REQUEST, "fixture error"));
+        assert!(!context_rejected(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            r#"{"error":{"message":"unknown tool"}}"#
+        ));
     }
 
     #[test]

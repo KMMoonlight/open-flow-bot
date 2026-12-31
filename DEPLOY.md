@@ -1,6 +1,6 @@
 # 部署到服务器
 
-目标：一台 Linux 服务器，Docker Compose 起 `caddy + api + executor + browser`，Web 控制台通过 HTTPS 访问。
+在一台 Linux 服务器上用 [Docker Compose](docker-compose.yml) 运行 Caddy、Web 前端、API、执行器、浏览器和 SearXNG。Caddy 提供 HTTPS 入口，用户访问 `/`，管理员访问 `/admin/`。
 
 ## 0. 最低要求
 
@@ -25,13 +25,18 @@ docker compose version
 
 ```bash
 rsync -av \
+  --exclude '.env' \
+  --exclude '.git' \
+  --exclude 'node_modules' \
+  --exclude 'admin/dist' \
+  --exclude 'admin/test-results' \
   --exclude 'backend-rs/target' \
   --exclude 'data-rs' \
   --exclude 'data' \
   ./ user@server:~/personal-agent/
 ```
 
-或者 `git clone` 你自己的仓库。服务器上不要带 `backend-rs/target`、`data-rs/` 或本地的 Python `.venv`。
+也可以在服务器上克隆自己的仓库。服务器的 `.env` 和 `data-rs/` 单独维护，升级时保留原有配置和数据。
 
 ## 2. 配置 `.env`
 
@@ -40,12 +45,13 @@ cd ~/personal-agent
 cp .env.example .env
 ```
 
-编辑：
+首次安装时编辑服务器上的 `.env`。分别运行三次 `openssl rand -hex 32`，为执行器、浏览器和搜索服务设置独立随机值。
 
 ```ini
 DOMAIN=agent.example.com
 EXECUTOR_TOKEN=<openssl rand -hex 32>
-BROWSER_TOKEN=<再生成一个 openssl rand -hex 32>
+BROWSER_TOKEN=<第二个独立随机值>
+SEARXNG_SECRET=<第三个独立随机值>
 AGENT_UID=<id -u>
 AGENT_GID=<id -g>
 
@@ -87,8 +93,7 @@ EXECUTE_CODE_BRIDGE_HOST=api
 
 PUBLIC_BASE_URL=https://agent.example.com
 
-# 32-byte base64 key for the encrypted secret vault.
-SECRETS_KEY=<openssl rand -base64 32>
+SECRETS_KEY=
 
 # 可按需调整
 RATE_LIMIT_ENABLED=1
@@ -117,6 +122,31 @@ MAX_CONCURRENT_TURNS_PER_USER=4
 MAX_CONCURRENT_JOBS=2
 USER_STORAGE_QUOTA_BYTES=0
 
+# 待发队列默认关闭。开放试用前先填入测试用户 ID。
+CONVERSATION_QUEUE_ENABLED=0
+CONVERSATION_QUEUE_DISPATCH=1
+CONVERSATION_QUEUE_USER_IDS=
+
+# 直接执行与执行记录独立试用。启用时，空名单表示全部用户。
+TURN_INSTRUCTIONS_ENABLED=0
+TURN_INSTRUCTIONS_USER_IDS=
+EXECUTION_RECORDS_ENABLED=0
+EXECUTION_RECORDS_USER_IDS=
+
+# 暂停、侧问和交付审阅。交付审阅同时使用执行记录开关。
+TURN_PAUSE_ENABLED=0
+TURN_PAUSE_USER_IDS=
+SIDE_QUESTIONS_ENABLED=0
+SIDE_QUESTIONS_USER_IDS=
+TASK_REVIEW_ENABLED=0
+TASK_REVIEW_USER_IDS=
+BRANCH_REDO_ENABLED=0
+BRANCH_REDO_USER_IDS=
+SNAPSHOT_RESTORE_ENABLED=0
+SNAPSHOT_RESTORE_USER_IDS=
+BOT_TEAMS_ENABLED=0
+BOT_TEAMS_USER_IDS=
+
 # 后台保留清理（天）；0 表示关闭对应规则
 EVENT_RETENTION_DAYS=90
 JOB_RUN_RETENTION_DAYS=90
@@ -127,6 +157,10 @@ SNAPSHOT_RETENTION_DAYS=0
 ```
 
 `DOMAIN` 也可以先填 `:80` 做纯 HTTP 内网测试。
+
+`SECRETS_KEY` 留空时，服务首次启动会生成并复用 `data-rs/secrets.key`。如果需要自行管理密钥，首次启动前可用 `openssl rand -base64 32` 生成。升级已有实例时保留原密钥，并在备份数据库时单独保存对应密钥。
+
+**聊天预设**　[配置模板](.env.example)使用 `WENCY_CHAT_PRESET=individual`。排队、直接执行、执行记录、暂停、侧问和交付审阅默认分别关闭。设为 `standard` 时，这六项中未显式设置的开关默认开启。上例中的 `*_ENABLED=0` 会优先于预设生效。开放前核对各项的 `*_USER_IDS`，启用时空名单覆盖全部账号。交付审阅还需要该账号能查看执行记录。
 
 ## 3. 数据目录
 
@@ -238,10 +272,9 @@ Anthropic 用 `anthropic`，并设置 `ANTHROPIC_API_KEY` / `ANTHROPIC_MODEL`。
 
 ### OAuth 订阅 provider（Claude Max / ChatGPT Codex）
 
-订阅账号可以用 OAuth 而不是 API key。token 存在加密凭证库中（必须先设置 `SECRETS_KEY`），默认 provider 名为 `anthropic_oauth` / `openai_codex`：
+订阅账号可以通过 OAuth 登录，令牌保存在[加密凭证库](docs/reference.md#凭证库)。CLI 与 API 需要使用同一数据目录和凭证库密钥。默认 provider 名为 `anthropic_oauth` 和 `openai_codex`。
 
 ```bash
-# 在服务器/容器内执行，确保和 api 使用同一个 DATA_DIR 与 SECRETS_KEY
 docker compose exec api admin oauth login anthropic
 # 打开输出的 URL 授权，然后把回调 code（或完整回调 URL）粘贴回来
 # 也支持导入本机 CLI 凭证（文件需在容器内可见）：
@@ -265,6 +298,12 @@ curl -sS -X PUT https://agent.example.com/v1/settings \
 ```
 
 access token 到期前 2 分钟自动刷新；provider 返回 401/403 时会强制刷新并重试一次。refresh token 轮换后会立即写回凭证库。`admin oauth set` 可配置任意 OAuth 端点（`--api-mode chat|responses|anthropic`、`--token-style form|json`、`--header 'Name: value'`、`--account-header chatgpt-account-id` 等），也支持用 `WENCY_OAUTH_ACCESS_TOKEN` / `WENCY_OAUTH_REFRESH_TOKEN` 环境变量避免把 token 写进 shell history。
+
+### 本地命令沙箱
+
+默认 `SANDBOX_MODE=bwrap`，旧值 `auto` 也要求 Bubblewrap 可用。启动时用实际沙箱参数运行一次 Bash，探测失败或模式未知时执行器退出。升级前在目标 Linux 宿主机运行 `bash scripts/verify-sandbox.sh`。脚本构建执行器镜像，在临时容器检查两个用户的目录和环境、网络隔离、内核限额、工作树并发、停用与恢复、存储超限和超时清理。验收使用合成数据，不挂载业务目录。
+
+若启动失败，检查 `docker compose logs executor`、用户命名空间和宿主机容器策略。执行器的 `GET /health` 返回 `local_sandbox`、`sandbox_proc` 和 `sandbox_network`。Bubblewrap 优先在独立 PID 命名空间内挂载 procfs，`sandbox_proc=isolated`。当容器限制新挂载时，执行器用空的 `/proc` 目录复验同一组命名空间，成功后为 `empty`。这个环境适合常规 Git、Python 和文件任务，依赖 `/proc/self/exe`、进程枚举或 `/dev/fd` 的程序需另验。两次探测都失败时服务停止启动。默认允许网络，`SANDBOX_NETWORK=0` 会同时影响依赖网络的工具。只有可信单用户开发环境可考虑显式设置 `SANDBOX_MODE=none`，这会取消本地命令的文件系统隔离。
 
 ### 外部终端后端
 
@@ -319,26 +358,191 @@ cloudflared tunnel --url http://localhost:80
 
 ## 9. 更新
 
+选择空闲时段，确认没有正在运行的回合。升级前先[备份](#10-备份)，在隔离副本上验证全部待执行迁移。通过 rsync 上传代码的部署沿用[上传步骤](#1-上传代码)，Git 部署先在服务器上的仓库中执行 `git pull`。
+
 ```bash
 cd ~/personal-agent
-git pull            # 或重新 rsync
 docker compose up -d --build
 docker compose ps
 ```
 
-数据库 schema 由 `backend-rs/migrations` 管理；改表必须新增迁移脚本，不能靠自动建表。
+API 启动时按顺序应用[数据库迁移](backend-rs/migrations/)。下文按功能列出的版本号用于定位相关变更。应用兼容[清理注释前的迁移校验值](docs/refactor-batch-3.md#修改数据库结构)，遇到其他校验差异时先核对部署版本与迁移文件。
 
 ### 只跑一个 `api` 实例
 
-**这是有意选择，不是遗漏**：存储是 SQLite（单写者），多副本的写入照样串行；而每用户的
-并发回合上限（`MAX_CONCURRENT_TURNS_PER_USER`）是靠**进程内**锁实现的——两个 `api` 容器
-同时跑，这个上限会被突破成「上限 × 容器数」。
+每个数据库只运行一个 API 实例。SQLite 同一时刻只允许一个写入者，用户并发回合上限也依赖进程内锁。详见[单实例部署](docs/reference.md#single-instance)。
 
-另外，重启会把 `queued`/`running` 的回合标成 `interrupted`，**不会自动续跑**，用户需要重发。
-所以升级时尽量挑空闲时段，`docker compose up -d` 之后确认没有正在跑的回合。
+重启会把 `queued` 和 `running` 的回合标成 `interrupted`。有有效检查点的最新交互回合可以在聊天页点击「继续执行」。系统保留已完成的工具结果和用量，删除未完成草稿并重新请求模型，可能再次计费。操作结果不确定时没有恢复入口，请先核对文件、审计和外部系统的状态。
 
-要横向扩展得先换状态层（或做读写分离），不是加个队列能解决的——详见
-[docs/reference.md](docs/reference.md) 的「单实例部署」一节。
+<a id="conversation-queue"></a>
+
+### 试用消息队列
+
+只在单个 API 实例启用。升级前先备份并保留原配置。新版本启动时自动运行 `0046_conversation_queue.sql`，即使功能关闭也会升级表结构。第一次部署需要同时更新 API 和 Web。
+
+1. 用 `docker compose exec api admin user list` 确认测试账号的用户 ID。将 ID 写进 `.env` 的 `CONVERSATION_QUEUE_USER_IDS`。多个 ID 用英文逗号分隔。**开启后留空会对全部用户开放。**
+2. 首次试用先设置 `CONVERSATION_QUEUE_ENABLED=1`、`CONVERSATION_QUEUE_DISPATCH=0`。在空闲时运行 `docker compose up -d --no-deps --force-recreate api`。每次改这三个环境变量都要重新创建 API 容器。
+3. 用测试账号排一条无外部副作用的任务，确认页面提示自动派发已关闭，刷新后仍可编辑和撤回。另一个账号不应看到排队入口。核对并清空测试数据后再把 `CONVERSATION_QUEUE_DISPATCH` 设为 `1`，重新创建容器。
+4. 让一个任务运行中排入两条消息，关闭页面并确认顺序。再验证停止当前任务会暂停剩余项。通过后再按[试用任务](docs/product-upgrade.md#control)收集反馈。
+
+**停用**　先将 `CONVERSATION_QUEUE_DISPATCH=0` 并重新创建容器，确认 GET 队列返回 `dispatch_enabled=false`。再将 `CONVERSATION_QUEUE_ENABLED=0` 并重新创建。已有项可查看、撤回，审批和有效检查点仍按原流程处理。只移除某个用户 ID 时应确保名单中仍有其他 ID，停掉最后一个账号请直接关闭总开关。
+
+**重新开启前**　未暂停的待发消息会在开关恢复后自动参与调度。核对所有前序回合、已写入的文件和外部操作回执，必要时先撤回。恢复备份也应先关闭派发，避免旧备份中的任务被再次执行。优先用开关回退，勿让缺少 0046 迁移的旧二进制直接接管已升级的数据库。
+
+<a id="task-progress"></a>
+
+### 试用直接执行与执行记录
+
+入口默认关闭。按上一节先在单个 API 实例完成队列试用，备份数据库与文件，选择空闲时段更新 API 与 Web。启动时会自动执行 [0047 回合补充](backend-rs/migrations/0047_turn_instructions.sql) 和 [0048 查询索引](backend-rs/migrations/0048_execution_indexes.sql)。大库可先在备份副本上测量建索引的时间。
+
+1. 运行 `docker compose exec api admin user list`，复制测试账号的用户 ID。将下面三处 `TEST_USER_ID` 换为该 ID，写入部署目录的 `.env`。各名单独立，多个 ID 用英文逗号分隔。**开关开启且名单留空时，全部账号都可用。**
+2. 首次从源码更新可运行 `docker compose up -d --build api admin`。仅调整试用开关和名单时运行 `docker compose up -d --no-deps --force-recreate api`。等待健康检查通过后刷新网页。用户偏好在网页保存，之后更改偏好即时生效。
+3. 以试用账号确认 `GET /v1/me` 的 `conversation_queue_enabled`、`turn_instructions_enabled` 和 `execution_records_enabled` 均为 `true`。对照账号应为 `false`。进入「偏好设置」，确认初始值为「排队」。选择「补充本轮」并点击「保存偏好」，再用同一账号从另一台设备打开一段正在执行的对话。
+4. 对照[试用清单](docs/progress-acceptance.md#trial)验证补充记录、单次排队、提问与审批、原会话定位和费用显示。只开放 B1 时，单独设置 `EXECUTION_RECORDS_ENABLED` 和它的用户名单即可。
+
+```dotenv
+CONVERSATION_QUEUE_ENABLED=1
+CONVERSATION_QUEUE_DISPATCH=1
+CONVERSATION_QUEUE_USER_IDS=TEST_USER_ID
+TURN_INSTRUCTIONS_ENABLED=1
+TURN_INSTRUCTIONS_USER_IDS=TEST_USER_ID
+EXECUTION_RECORDS_ENABLED=1
+EXECUTION_RECORDS_USER_IDS=TEST_USER_ID
+```
+
+两种发送方式对同一账号开放时显示偏好选项。单独开启队列时保留原「排到后面」入口。单独开启直接执行时，任务中的纯文本通过原输入框加入当前任务。自动派发关闭时，排队消息仍可保存，恢复派发后按顺序处理。
+
+**第二轮第二批**　沿用 0065 及之前的数据库迁移和原账号名单。先更新 API 与执行器，再更新 Web 资源。反向代理应放行同源、带设备认证的 `POST /v1/drafts/resolve`，供客户端读取原回执和可用附件。未发内容保存在用户浏览器的本地存储，按账号和设备分开，退出账号时清除。共享设备交接时使用「退出」。
+
+切换版本前可用试用账号在两个对话各留一份草稿，刷新后检查光标和附件。再让同一账号的两台设备在原回复中查看同一次修改的进度和新旧两版文件。原有「排队」「直接执行」「暂停」「侧问」「审阅」按各自开关回退。保留能核对原回执的 API 和客户端，先核对上次提交再发送。详细步骤和覆盖范围见[第二批复验](docs/product-upgrade-v2-02-acceptance.md#trial)。
+
+**停用与恢复**　先等运行中的工具完成，保存仍在编辑的草稿。将 `TURN_INSTRUCTIONS_ENABLED=0` 或 `EXECUTION_RECORDS_ENABLED=0` 后重新创建 API 容器。停用直接执行后，已加入的消息仍在原对话，历史回执仍可查，原待加入内容转为保留。恢复开关后也由用户决定是否再次发送。停用执行记录后，原会话和定时任务继续可读。若同时停用队列，沿用[队列停用顺序](#conversation-queue)。保留支持这三个迁移的程序版本，通过开关回退功能。
+
+<a id="turn-review"></a>
+
+### 试用暂停、侧问与交付审阅
+
+第二轮第一批沿用下列账号开关。同步更新 API 和 Web 客户端，服务启动应用 [0064 签收与待办](backend-rs/migrations/0064_explicit_signoff.sql)和 [0065 对话文件来源](backend-rs/migrations/0065_chat_outputs.sql)。历史回合和已作出的决定保持原值。原有文件继续在附件或交付详情查看，新记录可在消息下直接下载对应版本。执行记录里的「待我处理」按当前用户和设备上的有效决定计数。「待验收」收录明确要求本人签收的版本，以及已启用任务板的最终交付。
+
+先用普通消息和 `/review 请写一句邀请语` 各走一次[试用路径](docs/product-upgrade-v2-acceptance.md#trial)。暂停个人签收入口可关闭 `TASK_REVIEW_ENABLED`，同步更新账号名单后重新创建 API 容器。已完成的签收记录保留。此前排队、在停用期间完成的请求保留原文及附件引用，重新启用后可继续处理。停用期间的工作区快照按实际采集情况展示。回退时保留兼容 0064、0065 迁移的程序和数据，按开关调整试用范围。
+
+同一账号先完成[发送偏好和执行记录试用](#task-progress)。新增的三个入口默认关闭，各自使用独立名单。B2 要求该账号同时开通执行记录。侧问摘要使用本地数据，发送问题会调用该 Bot 的模型，价格来自输入与输出单价。侧问的「加入当前任务」沿用回合补充开关。
+
+1. 在空闲时段[备份](#10-备份)数据库、用户文件和影子快照。先在副本验证迁移 [0049 暂停](backend-rs/migrations/0049_turn_pause.sql)、[0050 侧问](backend-rs/migrations/0050_side_questions.sql)和 [0051 审阅](backend-rs/migrations/0051_task_review.sql)。升级 API、执行器与 Web 到配套版本。在执行器上确认 Git 可用和快照目录可写。
+2. 用 `docker compose exec api admin user list` 取得测试账号 ID，替换下列每一处 `TEST_USER_ID` 后写入 `.env`。名单接受英文逗号分隔的 ID，开启时空名单表示全体账号。前两组开关与上节共用，在已有配置处修改即可。
+
+```dotenv
+TURN_INSTRUCTIONS_ENABLED=1
+TURN_INSTRUCTIONS_USER_IDS=TEST_USER_ID
+EXECUTION_RECORDS_ENABLED=1
+EXECUTION_RECORDS_USER_IDS=TEST_USER_ID
+TURN_PAUSE_ENABLED=1
+TURN_PAUSE_USER_IDS=TEST_USER_ID
+SIDE_QUESTIONS_ENABLED=1
+SIDE_QUESTIONS_USER_IDS=TEST_USER_ID
+TASK_REVIEW_ENABLED=1
+TASK_REVIEW_USER_IDS=TEST_USER_ID
+SNAPSHOTS_ENABLED=1
+```
+
+3. 从源码部署时执行 `docker compose up -d --build executor api admin`。仅更新试用名单或入口开关时执行 `docker compose up -d --no-deps --force-recreate api`。更改快照配置时同步重建执行器。健康检查通过后，刷新页面，核对测试账号 `GET /v1/me` 的 `turn_pause_enabled`、`side_questions_enabled` 和 `task_review_enabled` 为 `true`，对照账号均为 `false`。
+4. 按[单账号试用清单](docs/review-acceptance.md#trial)复演暂停、继续、侧问、审阅和要求修改。暂停会保留会话和一个用户并发名额。测量任务启动、测试前后与结束时的快照耗时及磁盘占用。保留范围沿用 `SNAPSHOTS_MAX_COUNT`、`SNAPSHOTS_MAX_TOTAL_MB`、`SNAPSHOTS_MAX_FILE_MB` 和 `SNAPSHOT_RETENTION_DAYS`。
+
+**停用顺序**　记录正在运行、暂停、审批中和已创建的修改任务。等待在途工具与模型请求结束。把相应的 `*_ENABLED` 恢复为 `0` 后重新创建 API 容器。已暂停项在原对话中保留「继续任务」和「停止」。停用侧问会关闭查询和提问入口，已明确加入的补充仍由原任务处理。关闭审阅后，原附件和关联对话仍可访问。已开始的关联任务可在该对话中单独停止。保留支持 0049–0051 的版本，旧程序识别的活跃状态与快照能力有差异。
+
+<a id="branch-team"></a>
+
+### 试用分支重做、完整恢复和 Bot 群聊
+
+三项写入口默认关闭，可分别指定测试账号。开启时空名单表示全体账号。分支与群聊可单独使用。从交付审阅进入分支和任务前后快照时，同一账号还需要上节的执行记录与交付审阅权限。
+
+1. 选择空闲时段，按[备份步骤](#10-备份)保存数据库、文件、工作区与影子仓库。在副本核对 [0052 分支与恢复](backend-rs/migrations/0052_branch_recovery.sql)、[0053 群聊](backend-rs/migrations/0053_bot_teams.sql)。API、执行器和 Web 使用配套版本。旧的直接恢复请求已停用，自建客户端改用[预览、保存保护副本、确认](docs/reference.md#workspace-recovery)。
+2. 用 `docker compose exec api admin user list` 取得测试账号 ID。将下面每处 `TEST_USER_ID` 替换为该 ID，在 `.env` 更新需要的开关。完整恢复需要执行器可运行 Git、读写快照目录，并同时保留目标和保护副本。按工作区大小核对 `SNAPSHOTS_MAX_COUNT`、`SNAPSHOTS_MAX_TOTAL_MB`、`SNAPSHOTS_MAX_FILE_MB`、`SNAPSHOT_RETENTION_DAYS` 及可用磁盘空间。
+
+```dotenv
+BRANCH_REDO_ENABLED=1
+BRANCH_REDO_USER_IDS=TEST_USER_ID
+SNAPSHOTS_ENABLED=1
+SNAPSHOT_RESTORE_ENABLED=1
+SNAPSHOT_RESTORE_USER_IDS=TEST_USER_ID
+BOT_TEAMS_ENABLED=1
+BOT_TEAMS_USER_IDS=TEST_USER_ID
+```
+
+3. 源码部署执行 `docker compose up -d --build executor api admin`。仅更新 API 的入口或名单时执行 `docker compose up -d --no-deps --force-recreate api`。改变快照配置时同步重建执行器。健康检查通过后，刷新两端，核对 `GET /v1/me` 的 `branch_redo_enabled`、`snapshot_restore_enabled`、`bot_teams_enabled` 仅对名单中账号生效。
+4. 在独立测试工作区新建一份完整快照。先试分支草稿，再试恢复、保护副本回退和过期确认。旧快照或仅记录部分文件的快照保留核对与下载。为同一账号准备两个配置好模型的 Bot，指定协调者后按[试用清单](docs/branch-team-acceptance.md#trial)核对各自回复、权限和用量。群内每个接收者单独调用模型，文件阅读按用户、Bot、群、成员和本条选择逐层核对。
+
+**停用与复核**　等正在恢复的工作区收到结果，核对保护副本、在途模型调用和待处理指派。将相应的 `*_ENABLED` 设回 `0` 后重建 API。保留执行器的 `SNAPSHOTS_ENABLED=1`，继续提供差异和下载。已建分支作为普通对话保留，保存的草稿仍可编辑。群聊保留历史，`has_bot_teams` 使已有群聊的账号仍能从侧栏查看。重启中断的恢复与指派由用户核对后重新发起。使用支持 0052–0053 的配套版本进行回退。
+
+<a id="upgrade-trials"></a>
+### 试用任务板、日常工作和多人协作
+
+先完成[单实例检查](#只跑一个-api-实例)、[备份](#10-备份)与隔离副本恢复，核对 [0054–0063 迁移](backend-rs/migrations/)。数据库、工作区、快照、加密密钥及执行器配置按同一版本保存。API、执行器、浏览器侧车和两个 Web 入口使用同一份代码。0063 会把升级前已确认、等待领取的周报恢复为草稿，保留正文、来源和接收群，登录后重新确认。已领取和待核对的记录保留投递键。已有 C1 数据的迁移验证见[专项用例](backend-rs/tests/project_upgrade.rs)。
+
+**按账号试用。** 新能力默认关闭。表内每个大写前缀都对应 `_ENABLED` 和 `_USER_IDS`。服务端启动时读取，名单是用英文逗号分隔的账号 ID。启用后空名单表示所有账号。先从 `docker compose exec api admin user list` 取测试账号 ID。以下例子只给两个账号开放项目，由负责人发邀请，对方接受后才可参与。
+
+```dotenv
+PROJECT_SHARING_ENABLED=1
+PROJECT_SHARING_USER_IDS=OWNER_ID,MEMBER_ID
+```
+
+| 编号 | 新开关前缀 | 开放顺序与依赖 |
+| --- | --- | --- |
+| C2、C3 | `TEAM_BOARDS`、`BOARD_PARALLEL`、`BOARD_REWORK` | 先开 `BOT_TEAMS`。先单成员串行，验证交付版本和审批后再分别打开并行与自动返工。并行受账号上限约束，自动返工还需勾选具体任务。 |
+| D2 | `BROWSER_HANDOFF` | 开启 `BROWSER_ENABLED`、`TURN_PAUSE`，允许 Bot 使用浏览器。使用匹配版本的侧车和执行器，浏览器容器的 `BROWSER_HANDOFF_IDLE_SECONDS` 默认 20 秒，范围 5–60 秒。交还后由用户确认继续。 |
+| D3、D4 | `GITHUB_REPORTS`、`WEEKLY_DRAFTS`、`REPORT_DELIVERY` | 先配置选定仓库的 Pull requests 只读权限和同一 Bot 的模拟群。前两项用于周报和试跑。定时草稿还需 `SCHEDULER_ENABLED=1`。最后一项只开本地模拟收件箱，用户仍需逐版确认。 |
+| D5 | `FILE_REVIEW` | 启用文件检查前安装下述依赖。原件来自我的文件、已授权的任务板，或同时开通 `EXECUTION_RECORDS`、`TASK_REVIEW` 的交付记录。 |
+| D6 | `WORKBENCH`、`WORKBENCH_WRITE`、`DEV_PREVIEW`、`DEV_TERMINAL`、`DEV_CLI` | 先开查看，再选择静态预览和写入。测试、终端和编程 CLI 需要写入与 shell 权限，终端和 CLI 各有独立开关。每次提交和合并都由用户核对版本。 |
+| E1 | `SKILL_VERSIONS` | 在技能页选模板、目标 Bot 和权限，试跑后锁定版本。接受过的交付物可作为草稿来源。 |
+| E2 | `MEMORY_CONTROL` | 在记忆页逐条核对来源、期限与共享对象。`AUTO_MEMORY`、外部提供方和已有定时任务仍各自配置。群内共享依赖 `BOT_TEAMS`。 |
+| E3 | `WEB_PUSH`、`VOICE_INPUT`、`VOICE_PLAYBACK`、`CAMERA_CAPTURE` | HTTPS 下由用户在自己的浏览器授权。设置 `WEB_PUSH_SUBJECT=mailto:ops@example.com` 或使用本站 HTTPS `PUBLIC_BASE_URL`。推送订阅与设备 Webhook 分开。语音识别和相机支持按终端实际能力验证。 |
+| E5 | `PROJECT_SHARING` | 先按下节配置 E4。一个负责人和一个受邀账号开始验证。发送项目结果时，负责人另开 `WEEKLY_DRAFTS` 和 `REPORT_DELIVERY`，并连接同一 Bot 下的模拟群。 |
+
+**文件检查。** 在 `.env` 设 `INSTALL_FILE_REVIEW=true`，构建 API 镜像以安装 Python、LibreOffice、Poppler、PDFMiner、Pillow、字体、libseccomp 和 Tesseract。`FILE_REVIEW_PYTHON` 默认 `python3`。先启用 `FILE_REVIEW_FORMATS=csv,xlsx,md`，再按需增加 `docx,pptx,pdf,html,htm`。`FILE_REVIEW_OCR=1` 让扫描页使用本机中英文识别。每次最多 12 MB、24 页，API 同时处理两项。转换器清空继承环境，使用一次性目录和独立配置，限制网络和子进程时长。预览带来的 CPU 和内存用量计入 API 容器，容量评估时包含 `/tmp`。原件和预览按摘要绑定。部署前按[样本说明](admin/README.md#upgrade-qa)准备 Python 依赖，从项目根目录运行 `bash scripts/verify-file-review.sh`，核对只读容器中的七种格式、下载内容和 OCR。
+
+**开发工作台。** API 的 `DEV_SESSION_SECONDS` 默认 600，限制为 5–3600。执行器用 `DEV_WORKSPACE_LOCATION`、`DEV_WORKSPACE_ACCOUNT` 显示实际运行位置与账号。测试预设来自 `DEV_TEST_COMMAND`、`DEV_TEST_LABEL`。编程 CLI 另行安装到执行器可访问的环境，填写 `DEV_CLI_COMMAND`、`DEV_CLI_LABEL`、`DEV_CLI_COST`。命令由管理员维护，配额和凭证在该执行环境单独配置。macOS 单机 `seatbelt` 可用 `DEV_CLI_BINARY` 额外授权 `/Applications` 内一个程序。预览从受控临时端口读取选定 HTML，页面以隔离框架展示。在 Linux 上运行 [`bash scripts/verify-workbench.sh`](scripts/verify-workbench.sh) 复验独立 API 和执行器。脚本构建默认镜像，使用临时容器、合成 Git 仓库和回环模拟模型，检查工作树对话、测试、命令行、静态预览与确认合并。执行器与真实远程主机的网络、收费与登录策略由部署方另外验证。
+
+<a id="ux06-18"></a>
+### 第二轮 03–07 批 · 按使用范围开放
+
+这些改动适用于[个人与可信小团队](#trusted-limits)。先在隔离副本试用。备份数据库、原件、工作区、快照和对应密钥，保留原有用户名单、浏览器配置、工作树及 CLI 账号目录。用同一版本更新 API、执行器、浏览器侧车和两个 Web 入口。运行一次 API 会依次应用 [0066–0076](backend-rs/migrations/) 的增量迁移。已有 0065 实例的复验见[数据库兼容测试](backend-rs/tests/upgrade_v2.rs)。
+
+**先开日常对话。** 选择 [基础预设](.env.example) 或保留原有单项设置。`WENCY_CHAT_PRESET=standard` 作为排队、直接执行、记录、暂停、侧问和审阅六项的默认值，逐项显式值优先。新装采用 `individual`。普通回复沿用原对话，只有明确约定的交付才请求验收。首页、已有资料选择、多附件、搜索与固定、原处模型选择、站内未读按可用权限呈现。外送、协作执行、跨设备草稿副本和长期登录均单独授权。
+
+下表沿用上文的开关前缀规则。以 `DRAFT_TRANSFER` 为例，`DRAFT_TRANSFER_ENABLED=1` 搭配 `DRAFT_TRANSFER_USER_IDS=TEST_USER_ID` 只开放给指定用户。启用后空名单覆盖全部账号。各前置能力也要包含同一试用用户。
+
+| 我想试用 | 需要的配置和账号 | 确认开放成功 |
+| --- | --- | --- |
+| 有人离开后才提示普通结果 | `WEB_PUSH`、HTTPS、`WEB_PUSH_SUBJECT` 或 HTTPS `PUBLIC_BASE_URL`，逐台设备订阅 | 在另一对话编辑时，原对话出现未读。离开后用已订阅设备验收通知直达和合并。切后台、失焦时释放前台标记，异常掉线时标记最多保留 32 秒 |
+| 文档读入和外送 | `WEBDAV_DOCUMENTS`、`WENCY_WEBDAV_ROOT`。向外写入另开 `REPORT_DELIVERY` | 从输入框读取一份文件。用结果菜单确认写入，核对目标文件、接收目录与回执 |
+| 偏好、技能、日程 | 个人偏好沿用记忆权限与 `MEMORY_CONTROL`，个人技能沿用原权限。`SCHEDULER_ENABLED=1` 运行定时计划。事件计划由签名 Webhook 触发 | 先预览，保存为已暂停。在原会话启用一个测试计划，确认下一次运行并暂停。重复事件携带相同的 `id` 和匹配的 `event` |
+| 在会话内分工 | `BOT_TEAMS`、`TEAM_BOARDS`，并行另开 `BOARD_PARALLEL`。为同一账号配置多个可用助手。受限文件任务沿用工作区权限和审批 | 从首页点名分工或输入 `/team`，核对成员与依赖，确认一次。主对话里看到一份汇总 |
+| 交接给同事、共用正文 | 项目双方开 `PROJECT_SHARING`。轮流操作另为双方开 `PROJECT_SESSIONS`。邀请同事为执行者，接收后可接手。观察者按只读范围查看 | 从一条回复交出指定版本。再在项目中轮流接手共享工作区，核对账号、项目额度和操作记录 |
+| 让项目复用本人站点登录 | `BROWSER_ENABLED=1`、`BROWSER_PROVIDER=local`、`TURN_PAUSE`、`BROWSER_HANDOFF`、`BROWSER_PLACES` 和 `PROJECT_SHARING`，允许助手使用浏览器。项目负责人也需开启项目共享 | 本人接管登录，按项目、站点和助手指定时限。新对话手动选择该登录。撤销后再核对其他打开的对话 |
+| 从手机分享或在电脑接续 | HTTPS 下更新 PWA 和 Service Worker。`/share` 提供网页入口。主动跨设备复制另开 `DRAFT_TRANSFER` | 同账号两台设备，一端选择「传到我的设备」，另一端在「接续与分享」领取。核对目的对话、原草稿和最终发送内容 |
+| 继续编程代理会话 | `WORKBENCH`、`WORKBENCH_WRITE`、`DEV_CLI` 和 `DEV_CODEX`，以及下方执行器配置 | 在桌面工作台用 Codex 连续提问，核对分支、目录、CLI 回执和费用说明。切换工作树后分别查看对应记录 |
+
+**WebDAV。** 由管理员设置固定 HTTPS 目录，例如 `WENCY_WEBDAV_ROOT=https://dav.example.org/team/`。使用独立目录和最小范围的应用密码，账号与密码由用户在连接页填写。根地址由协议、站点和路径构成。服务需支持 Basic 认证、目录 `PROPFIND`、`GET` 及创建时带 `If-None-Match: *` 的 `PUT`。生产使用有效 TLS 证书。按目录的实际成员核对可见范围，先取一个短文本，再向测试目录投递一份带附件的草稿，从服务端独立下载核对。调试构建仅对回环地址 `127.0.0.1` 另支持 HTTP，以便运行独立的本地 Apache 验收。原来使用模拟群的流程保持模拟标识。
+
+**Codex CLI。** 在执行器安装受信任的可执行文件，`DEV_CLI_BINARY` 和 `DEV_CODEX_ROOT` 填执行器可见的绝对路径。存储根目录与工作区、上传和快照目录彼此独立。为每个试用账号单独准备 `<DEV_CODEX_ROOT>/<用户 ID>/config.toml`、该账号的认证与可写会话目录，限制给执行器服务账号。用 `DEV_CLI_COST` 说明实际付费方。macOS Seatbelt 选择 `/Applications` 内的程序。有沙箱时该适配器需要 `SANDBOX_NETWORK=1`，先按执行器网络边界评估影响。容器镜像需另行安装 CLI 和挂载独立持久目录，Compose 只转发环境变量。Linux 容器路径另做实机验收。
+
+助手与账号均需允许 `shell`、`read_file`，并符合命令策略。CLI 以只读模式运行。若要试用改动建议，另设执行器 `DEV_CODEX_WRITE=1`，在独立工作树选择可写文本文件，并授予 `write_file`。用户核对建议再由工作台按原版本写入，Git 提交单独确认。`DEV_CLI_COMMAND` 的原有预设命令入口保持独立。
+
+**上线与回退。** 在部署目录先执行 `docker compose config --quiet`，再用 `docker compose up -d --build api executor browser admin` 同步服务。更新网页、检查 `GET /v1/me` 的实际能力和各入口，按[逐项试用](docs/product-upgrade-v2-03-07-acceptance.md#trial)复验，并记录[真机和目标环境结果](docs/product-upgrade-v2-03-07-acceptance.md#field)。切回前先暂停相关计划和派发，核对外部文件和待确认回执，释放共用工作区，结束受管进程，撤销临时登录和草稿副本。按试用名单收回范围，或把相应开关设回 `0` 后重建对应服务。预设恢复为 `individual` 时恢复原来的显式值。站点已接收的文件、已发送消息和本机草稿分别保留。保留兼容 0076 的 API 读取历史与回执，使用旧镜像时先在备份副本核对数据库版本与完整恢复。
+
+<a id="trusted-limits"></a>
+### 可信团队的资源和隔离验收
+
+适用范围为个人或可信小团队，单 API、单执行器。服务分别校验用户、设备、Bot、项目授权与工作区归属。Linux 容器使用 `SANDBOX_MODE=bwrap`，验证用户命名空间后按需收紧 `SANDBOX_NETWORK=0`。macOS 本机可显式使用 `seatbelt`。每次扩大范围前在目标机器运行 `bash scripts/verify-sandbox.sh`，用两套账号复演[隔离与恢复](docs/upgrade-acceptance.md#e4)。跨主机和不互信租户需额外评审主机、网络、凭证、容器与存储隔离。
+
+| 位置 | 配置 | 计量及处理 |
+| --- | --- | --- |
+| API | `USER_STORAGE_QUOTA_BYTES` | 账号上传配额。按账号处理并发写入与重复内容。 |
+| 执行器 | `EXEC_USER_JOBS=32`、`EXEC_WALL_SECONDS=3600` | 同一账号各工作树共享进程名额。达到上限后可查看与停止现有进程。运行时限为秒。 |
+| 执行器 | `EXEC_CPU_SECONDS`、`EXEC_MEMORY_MB`、`EXEC_USER_STORAGE_BYTES` | 默认 0 表示关闭该限额。设置后结合系统资源限制、工作区写入核查与运行监控执行。超限终止受管进程，已产生的文件由管理员核对和清理。容器总额仍需独立设置。 |
+| API | `USER_MODEL_DAILY_MICRO_USD`、`MODEL_INPUT_MICRO_USD_PER_KTOK`、`MODEL_OUTPUT_MICRO_USD_PER_KTOK`、`MODEL_BUDGET_MAX_OUTPUT` | 前三项分别是账号 UTC 日限额、每千输入和输出 token 的价格，单位为百万分之一美元。日限额默认 0。启用前设正单价和输出上限，默认上限 4096。预留成功才发请求，取得用量后结算，未确认的尝试保留预留。外部服务及 CLI 费用在提供方核对。 |
+
+**部署和回退。** 先运行 `docker compose config --quiet` 核对配置。准备好备份和维护窗口，使用 `docker compose up -d --build api executor browser admin` 同步版本。重新登录测试账号，用 `GET /v1/me` 的 `capabilities` 核对实际开关，按[验收记录](docs/upgrade-acceptance.md)验证一次成功和一次撤权。用 `GET /v1/users/{user_id}/resources` 复核资源。停用时先暂停计划、撤销外发授权和接管，结束终端与预览，再关闭相应开关并重建受影响的服务。保留版本、回执、原件与历史。已受管的记忆维持过滤，项目限负责人查阅。对授权已变或结果未知的外发逐条核对。旧镜像的数据库兼容性须用副本验证。
 
 ## 10. 备份
 
@@ -351,27 +555,28 @@ docker compose start api executor
 也可以使用 CLI：
 
 ```bash
-docker compose exec api admin backup /data/backups/latest
+docker compose exec api admin backup /data/backups
 ```
 
-恢复需要先停 api，并显式确认：
+恢复时先保留当前数据、停止所有写入，并确认使用 `backup written to` 打印的完整目录或加密文件路径。下例的 `BACKUP_PATH` 需要设为容器内的实际备份路径。恢复会覆盖现有文件，恢复前请核对备份之后的变更。
 
 ```bash
-docker compose stop api
-docker compose run --rm -e ADMIN_RESTORE_CONFIRM=1 api admin restore /data/backups/latest
-docker compose start api
+docker compose stop api executor
+docker compose run --rm --no-deps -e ADMIN_RESTORE_CONFIRM=1 api admin restore "${BACKUP_PATH:?请设置实际备份路径}"
+docker compose up -d executor api
 ```
 
-把备份拷到另一台机器。不要在运行中直接 `cp` 正在写的 SQLite 库。
+命令会先验证备份，在不打开目标连接池的情况下复制数据库，再检查恢复出的数据库。另存备份时保留文件挂载路径与解密密钥。不要在运行中直接 `cp` 正在写的 SQLite 库。
 
-用户数据导出与删除：
+**用户数据导出**　先用 `docker compose exec api admin user list` 核对账号，将目标账号的 ID 赋给 `USER_ID`。
 
 ```bash
-docker compose exec api admin user export <user_id> /data/backups/user-export
-ADMIN_DELETE_CONFIRM=1 docker compose exec api admin user delete <user_id>
+docker compose exec api admin user export "${USER_ID:?请先设置用户 ID}" /data/backups/user-export
 ```
 
-导出包含用户、Bot、会话、消息、记忆、goals、jobs、webhook、MCP/凭证名称、设备和审计，不包含凭证值。删除会同时清理数据库记录、用户目录、Bot 记忆和快照，不可恢复；删除前先停掉该用户的活跃 turn。
+**永久删除用户**　删除操作与导出分开执行。复核账号、备份和导出内容后，按[管理命令](docs/reference.md#管理命令)操作。使用 Compose 时，确认变量需要通过 `docker compose exec -e ADMIN_DELETE_CONFIRM=1` 传入容器内的 CLI 进程。
+
+导出包含用户、Bot、会话、消息、待发输入、侧问与审阅、分支草稿、恢复记录、群聊与指派、记忆、goals、jobs、webhook、MCP、设备和审计。凭证仅导出名称。`account_activity` 补充技能版本与调用、记忆来源和共享范围、工作树和执行状态、浏览器登录到期时间、推送时段与每日模型预算。`memory_metadata` 和原 `memories` 逐行对应。工作台只导出会话元数据，命令输出、浏览器凭证和推送端点留在各自的存储中。删除会永久清理数据库记录、用户目录、Bot 记忆和快照。操作前先核对进行中的任务、群指派和文件恢复，等它们结束后再删除。
 
 ## 11. 排错
 
@@ -441,9 +646,9 @@ ADMIN_DELETE_CONFIRM=1 docker compose exec api admin user delete <user_id>
 
 - 公网只开 80/443；不要映射 8080/8090/8091，也不要给 `admin` 加端口映射。
 - 用户端与管理端共用后端账号体系。管理端页面和管理 API 都要求管理员角色；持有设备 token 仍拥有该用户的权限。公网部署可在 Caddy 或上游增加 VPN、Tailscale、Basic Auth 或 IP allowlist。
-- `EXECUTOR_TOKEN` 和 `BROWSER_TOKEN` 必须换成两个不同的随机值。
+- `EXECUTOR_TOKEN`、`BROWSER_TOKEN` 和 `SEARXNG_SECRET` 分别使用独立随机值。
 - 定期查看 `GET /v1/audit`，确认没有异常配对、设备撤销和工具执行。
-- `SECRETS_KEY` 只放在服务器环境里，不要交给客户端；轮换密钥前需要先重新写入所有凭证。
+- 凭证库密钥只保存在服务端。轮换时按[凭证库说明](docs/reference.md#凭证库)逐个核对账号和服务端凭证。
 - 工作区快照在 `data-rs/snapshots`，恢复前先确认目标快照；恢复会删除快照中不存在的未跟踪文件。
 - 不要把 `APPROVAL_MODE` 设成 `off`，也不要把 `APPROVAL_ENABLED` 关掉。
 - 会话心跳（`/v1/conversations/{id}/heartbeat`）会按周期自动发起 turn；它与 job/webhook 一样属于无人值守，需要审批的调用会直接 fail-closed。不需要时用 `pause` 或 `DELETE` 清除。
@@ -451,5 +656,5 @@ ADMIN_DELETE_CONFIRM=1 docker compose exec api admin user delete <user_id>
 - browser 容器不要挂载宿主机目录；它不需要任何持久卷。
 - 服务器磁盘加密；备份加密。
 - 定期 `docker compose exec api admin devices` 检查设备，撤销不用的。
-- 当前是多用户 + 多 Bot，但 executor 仍是逻辑隔离；只适合信任的用户，不受信任用户需要 per-user 沙箱。
+- 本地命令默认挂载当前用户的工作区和文件库。执行器服务、系统内核和默认网络仍然共享。对外开放给不受信任的用户前需要独立容器或虚拟机等更强的隔离。
 - Bot 不是安全边界；跨用户隔离依赖服务端 user_id/bot_id 过滤。

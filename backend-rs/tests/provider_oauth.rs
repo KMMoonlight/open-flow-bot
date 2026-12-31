@@ -253,12 +253,10 @@ async fn expired_token_is_refreshed_rotated_and_reused() {
         "rotated refresh tokens must be persisted"
     );
 
-    // A fresh token is reused without another token request.
     let events = stream_events(provider.clone(), "test-model").await;
     assert_eq!(text_of(&events), "hello");
     assert_eq!(tokens.requests.lock().unwrap().len(), 1);
 
-    // Once expired again, the rotated refresh token is used.
     sqlx::query("UPDATE provider_oauth SET expires_at = ? WHERE provider = ?")
         .bind(past())
         .bind("acme_oauth")
@@ -418,7 +416,6 @@ async fn anthropic_oauth_uses_bearer_auth_and_beta_header() {
         .unwrap_or_default();
     let betas: Vec<&str> = betas.split(',').collect();
     assert!(betas.contains(&"oauth-2025-04-20"));
-    // The default 1h cache tier adds the extended TTL beta to the same header.
     assert!(betas.contains(&"extended-cache-ttl-2025-04-11"));
     assert_eq!(
         requests[0].get(":path").map(String::as_str),

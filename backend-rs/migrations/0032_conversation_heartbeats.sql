@@ -1,6 +1,3 @@
--- Per-conversation heartbeat: a recurring prompt that only fires while the
--- conversation is idle. Kept in its own table so pausing or clearing it does
--- not touch other conversation state.
 CREATE TABLE IF NOT EXISTS conversation_heartbeats (
     conversation_id TEXT PRIMARY KEY,
     user_id TEXT NOT NULL,

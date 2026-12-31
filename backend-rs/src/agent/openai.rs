@@ -16,13 +16,8 @@ pub struct OpenAIProvider {
     timeout: std::time::Duration,
     stream_usage: bool,
     extra_headers: Vec<(String, String)>,
-    /// When set, the key is sent in this header instead of `Authorization`.
-    /// Azure OpenAI uses `api-key`.
     api_key_header: Option<String>,
-    /// Query string appended to the chat-completions URL (Azure api-version).
     query_string: Option<String>,
-    /// OpenRouter provider preferences. Only sent when the endpoint is
-    /// OpenRouter's API.
     provider_routing: Option<Value>,
 }
 
@@ -59,8 +54,6 @@ impl OpenAIProvider {
         self
     }
 
-    /// Official OpenAI reasoning models reject `max_tokens`; compatible
-    /// gateways and older chat models use the classic field.
     fn output_limit_field(&self, model: &str) -> &'static str {
         let host = reqwest::Url::parse(&self.base_url)
             .ok()
@@ -90,8 +83,6 @@ impl OpenAIProvider {
         };
         let overrides = map.remove("models");
         if let Some(Value::Object(models)) = overrides {
-            // Hermes tolerates dots/hyphens and an optional openrouter/
-            // prefix; compare the normalized model id.
             let normalize = |name: &str| {
                 name.rsplit('/')
                     .next()
@@ -115,16 +106,12 @@ impl OpenAIProvider {
         Some(Value::Object(map))
     }
 
-    /// Send the key in a provider-specific header and append a query string.
-    /// Used for Azure's deployment-scoped Chat Completions endpoint.
     pub fn with_azure_style(mut self, header: &str, query: String) -> Self {
         self.api_key_header = Some(header.to_string());
         self.query_string = Some(query);
         self
     }
 
-    /// Add static request headers, used by OAuth providers that need account
-    /// or protocol headers in addition to the bearer token.
     pub fn with_headers(mut self, headers: Vec<(String, String)>) -> Self {
         self.extra_headers = headers;
         self
@@ -146,8 +133,6 @@ impl OpenAIProvider {
         json!({"role": "user", "content": parts})
     }
 
-    /// OpenAI tool messages cannot carry images, so images attached to tool
-    /// results follow the contiguous tool block as a synthetic user message.
     fn messages_value(messages: &[Message]) -> Vec<Value> {
         let mut output = vec![];
         let mut pending_images = vec![];
@@ -220,9 +205,6 @@ impl OpenAIProvider {
             "messages": Self::messages_value(messages),
             "stream": true,
         });
-        // Official OpenAI rejects an empty `tools` array with
-        // `invalid_request_error` / `empty_array`. Omit the tool fields for
-        // auxiliary calls (memory extraction, compression, smart approval).
         if !tools.is_empty() {
             payload["tools"] = json!(tools);
             payload["tool_choice"] = json!("auto");
@@ -325,8 +307,6 @@ impl OpenAIProvider {
                         return Ok(());
                     }
                 }
-                // OpenAI-compatible reasoning models stream their trace on
-                // `reasoning_content` (or `reasoning`) alongside the answer.
                 if let Some(text) = delta
                     .get("reasoning_content")
                     .or_else(|| delta.get("reasoning"))

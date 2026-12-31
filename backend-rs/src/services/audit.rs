@@ -31,8 +31,8 @@ pub async fn record(
     .await
 }
 
-pub async fn record_scoped(
-    db: &SqlitePool,
+pub async fn record_scoped<'e>(
+    db: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
     device_id: Option<&str>,
     user_id: Option<&str>,
     bot_id: Option<&str>,

@@ -12,13 +12,11 @@ use crate::db::now_iso;
 use crate::events::EventBus;
 use crate::services::otel::OtelExporter;
 
-use super::providers::{Provider, ProviderRouter};
+use super::providers::ProviderRouter;
 use super::tools::ToolRegistry;
 use super::turn::lifecycle::MemorySnapshot;
 use super::types::ToolCall;
 
-/// Executor scope for lifecycle hooks: the user root, or the subagent's
-/// worktree when the turn runs in one.
 pub(crate) fn turn_scope(turn: &TurnRow) -> String {
     match turn
         .workspace_subdir
@@ -32,7 +30,6 @@ pub(crate) fn turn_scope(turn: &TurnRow) -> String {
     }
 }
 
-/// 把进程重启后无法恢复的 turn 标成 interrupted，并取消它们挂着的审批。
 pub async fn recover_turns(db: &SqlitePool) -> Result<u64> {
     let now = now_iso();
     crate::db::turns::cancel_pending_approvals_for_live_turns(db).await?;
@@ -46,32 +43,13 @@ pub async fn recover_turns(db: &SqlitePool) -> Result<u64> {
     Ok(recovered)
 }
 
-/// Serializes "check active turns, then insert" across API, webhook and
-/// scheduler paths so the per-user concurrency limit cannot be raced.
 pub static TURN_CREATE_LOCK: LazyLock<tokio::sync::Mutex<()>> =
     LazyLock::new(|| tokio::sync::Mutex::new(()));
 
-/// 回合的**执行排队**这一层。
-///
-/// 现在只有一个实现 [`InProcessQueue`]——就是"在当前进程里 spawn 一个任务"，与改造前
-/// 的行为逐字节相同。抽这一层的用途只有一个：**将来要换成跨进程队列时，不用改
-/// `run_turn` 和那五个调用点**。
-///
-/// 它现在**不解决**任何已知问题：
-///
-/// - `max_concurrent_turns_per_user` 仍然由 [`TURN_CREATE_LOCK`]（进程内锁）保证，
-///   多 API 实例时依旧会被突破；
-/// - 重启依旧把 `queued`/`running` 标成 `interrupted`，不能续跑。
-///
-/// 这两件事需要的是**回合级幂等 + 跨进程认领**，不是加个队列能顺带解决的——
-/// 取舍见 `docs/decision-pending-two.md` 的 #11。
 pub trait TurnQueue: Send + Sync {
     fn enqueue(&self, runtime: &Arc<AgentRuntime>, turn_id: String);
 }
 
-/// 进程内队列：`tokio::spawn` 后立即返回，不追踪进度、不重试。
-///
-/// 这正是改造前 `start_turn` 的行为，抽出来只是为了留出替换点。
 pub struct InProcessQueue;
 
 impl TurnQueue for InProcessQueue {
@@ -85,8 +63,6 @@ impl TurnQueue for InProcessQueue {
     }
 }
 
-/// Keep the system prompt bounded even if the memory store has accumulated
-/// thousands of entries. Relevance ranking decides which entries survive.
 pub(crate) const MAX_MEMORY_INJECTION_CHARS: usize = 8_000;
 
 pub async fn active_user_turn_count(db: &SqlitePool, user_id: &str) -> Result<i64> {
@@ -106,11 +82,7 @@ pub struct AgentRuntime {
     pub registry: Arc<ToolRegistry>,
     pub(crate) memory_snapshots: tokio::sync::Mutex<HashMap<String, MemorySnapshot>>,
     pub(crate) skill_snapshots: tokio::sync::Mutex<HashMap<String, MemorySnapshot>>,
-    /// Last active-goal digest announced to each conversation. Goals live
-    /// outside the cached system prefix and are delivered as a one-time note
-    /// on the current turn's user message whenever the active set changes.
     pub(crate) goal_notes: tokio::sync::Mutex<HashMap<String, (Instant, String)>>,
-    /// 回合的执行队列。默认是进程内实现，见 [`TurnQueue`]。
     queue: Arc<dyn TurnQueue>,
 }
 
@@ -134,8 +106,6 @@ impl AgentRuntime {
         )
     }
 
-    /// 同上，但可以换掉执行队列。生产代码用 [`Self::new`]；将来接跨进程队列时
-    /// 从这里注入，测试也可以记录"排了哪些回合"而不真的跑。
     pub fn with_queue(
         db: SqlitePool,
         config: Arc<Config>,
@@ -159,8 +129,6 @@ impl AgentRuntime {
         })
     }
 
-    /// 把回合排进执行队列并立即返回。行为与改造前相同（进程内 spawn）；
-    /// 唯一的区别是**排队的动作**走了 [`TurnQueue`]，将来换实现不用动调用点。
     pub fn start_turn(self: &Arc<Self>, turn_id: String) {
         self.queue.enqueue(self, turn_id);
     }
@@ -193,12 +161,6 @@ pub(crate) fn is_unattended_origin(origin: &str) -> bool {
     matches!(origin, "job" | "webhook" | "heartbeat" | "openai_api")
 }
 
-pub fn boxed_provider() -> Arc<dyn Provider> {
-    Arc::new(super::providers::MockProvider)
-}
-
-/// Paths touched by a tool call, used to decide whether `pre_verify` should
-/// run before the turn completes.
 pub(crate) fn edited_paths(call: &ToolCall) -> Vec<String> {
     let path = |key: &str| {
         call.arguments
@@ -244,10 +206,6 @@ pub(crate) fn edited_paths(call: &ToolCall) -> Vec<String> {
     }
 }
 
-/// OpenAI-compatible providers stream reasoning one token at a time. Merge
-/// consecutive delta blocks so a turn stores one readable reasoning block
-/// instead of hundreds of fragments. Complete blocks from other providers are
-/// kept as-is.
 pub(crate) fn push_reasoning_block(reasoning: &mut Vec<Value>, value: Value) {
     let is_delta = value.get("delta").and_then(Value::as_bool).unwrap_or(false);
     if !is_delta {
@@ -276,9 +234,6 @@ pub(crate) fn push_reasoning_block(reasoning: &mut Vec<Value>, value: Value) {
     reasoning.push(json!({"type": "reasoning", "text": text}));
 }
 
-/// Paths a tool reports as edited in its result. `execute_code` discovers the
-/// files its script wrote through the nested tool bridge, so those edits can
-/// trigger `pre_verify` even though they are not top-level arguments.
 pub(crate) fn result_edited_paths(result: &str) -> Vec<String> {
     let Ok(value) = serde_json::from_str::<Value>(result) else {
         return vec![];
@@ -298,12 +253,7 @@ pub(crate) fn result_edited_paths(result: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// 工具侧的宿主能力实现。
-///
-/// `tools/` 只依赖 `ToolHost` 这个接口，不再 `use` 本类型；方向是单向的
-/// （runtime → tools），`Arc<AgentRuntime>` 可以直接强制成 `Arc<dyn ToolHost>`。
 impl crate::agent::tools::ToolHost for AgentRuntime {
-    // 子代理执行走 services 层的既有实现，这里只做转发。
     fn providers(&self) -> Arc<ProviderRouter> {
         self.providers.clone()
     }
@@ -594,11 +544,6 @@ mod tests {
         assert_eq!(parse_smart_verdict(""), SmartVerdict::Ask);
     }
 
-    /// `TurnQueue` 这个接口要真的能用：注入一个"只记录、不执行"的队列，
-    /// `start_turn` 必须走它、且不该真的去跑回合。
-    ///
-    /// 这条测的是**替换点存在且接对了**，不是并发正确性——后者要跨进程认领，
-    /// 见 `docs/decision-pending-two.md` 的 #11。
     #[tokio::test]
     async fn start_turn_goes_through_the_injected_queue() {
         use std::sync::Mutex as StdMutex;
@@ -641,7 +586,6 @@ mod tests {
         );
 
         runtime.start_turn("turn-abc".into());
-        // `start_turn` 是同步的：记录应立刻可见，不需要等任何 spawn。
         assert_eq!(queue.seen.lock().unwrap().as_slice(), ["turn-abc"]);
     }
 }

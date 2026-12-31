@@ -1,4 +1,5 @@
 import { useMemo, useState, type FormEvent } from "react";
+import { HubTabs } from "@/workspace/HubTabs";
 import {
   Archive,
   Eye,
@@ -8,6 +9,7 @@ import {
   Puzzle,
   Trash2,
 } from "lucide-react";
+import { Link } from "react-router-dom";
 import { useAuth } from "@/auth";
 import { api, errorMessage, formatDate, formatRelative } from "@/api";
 import { useAsync, useDocumentTitle } from "@/hooks";
@@ -43,7 +45,9 @@ const emptyForm: SkillForm = {
 };
 
 export function SkillsPage() {
-  const token = useAuth().token!;
+  const auth=useAuth();
+  const token = auth.token!;
+  const library=document.documentElement.dataset.app==="workspace" && auth.me?.capabilities?.some(k=>k==="skill_versions"||k==="skill_history");
   const toast = useToast();
   const [editingName, setEditingName] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -95,7 +99,7 @@ export function SkillsPage() {
     event.preventDefault();
     setFormError(null);
     if (!form.name.trim() || !form.content.trim()) {
-      setFormError("名称和内容不能为空");
+      setFormError("请填写名称和内容");
       return;
     }
     setBusy(true);
@@ -154,12 +158,13 @@ export function SkillsPage() {
 
   return (
     <div className="animate-fade-up">
+      <HubTabs group="library" />
       <PageHeader
         title="技能"
         actions={
-          <Button variant="primary" icon={Plus} onClick={openCreate}>
+          <div className="up-row">{library && <Link className="up-link" to="/skills/library">技能库</Link>}<Button variant="primary" icon={Plus} onClick={openCreate}>
             新建技能
-          </Button>
+          </Button></div>
         }
       />
 
@@ -173,7 +178,7 @@ export function SkillsPage() {
         <Card>
           <EmptyState
             icon={Puzzle}
-            title="还没有技能"
+            title="添加第一个技能"
             action={
               <Button variant="primary" icon={Plus} onClick={openCreate}>
                 新建技能
@@ -184,7 +189,7 @@ export function SkillsPage() {
       ) : (
         <Card className="overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="table-shell">
+            <table className="table-shell mobile-cards">
               <thead>
                 <tr>
                   <th>技能</th>
@@ -199,25 +204,25 @@ export function SkillsPage() {
                   const suggested = stats?.suggested_action;
                   return (
                     <tr key={skill.name}>
-                      <td>
-                        <div className="flex flex-wrap items-center gap-1.5">
+                      <td data-label="技能">
+                        <div className="flex flex-wrap items-center gap-2">
                           <span className="font-medium text-ink">{skill.name}</span>
                           {skill.pinned ? (
-                            <Pin size={11} className="text-ink-faint" />
+                            <Pin size={16} strokeWidth={1.5} className="text-ink-faint" />
                           ) : null}
                           {suggested === "review" ? (
-                            <Badge tone="orange">review</Badge>
+                            <Badge tone="orange">待核对</Badge>
                           ) : suggested === "archive" ? (
-                            <Badge tone="red">archive</Badge>
+                            <Badge tone="red">建议归档</Badge>
                           ) : null}
                         </div>
                         {skill.description ? (
-                          <div className="line-clamp-1 text-[11px] text-ink-faint">
+                          <div className="line-clamp-1 text-[12px] text-ink-faint">
                             {skill.description}
                           </div>
                         ) : null}
                       </td>
-                      <td className="hidden whitespace-nowrap text-[11px] text-ink-muted md:table-cell">
+                      <td data-label="使用" className="hidden whitespace-nowrap text-[12px] text-ink-muted md:table-cell">
                         {stats ? (
                           <>
                             {stats.use_count} 次
@@ -232,11 +237,11 @@ export function SkillsPage() {
                           "—"
                         )}
                       </td>
-                      <td className="hidden whitespace-nowrap text-[11px] text-ink-faint lg:table-cell">
+                      <td data-label="更新时间" className="hidden whitespace-nowrap text-[12px] text-ink-faint lg:table-cell">
                         {formatDate(skill.updated_at)}
                       </td>
-                      <td>
-                        <div className="flex items-center justify-end gap-0.5">
+                      <td data-label="操作">
+                        <div className="flex items-center justify-end gap-1">
                           <button
                             type="button"
                             onClick={async () => {
@@ -250,34 +255,34 @@ export function SkillsPage() {
                                 toast.push(errorMessage(caught), "error");
                               }
                             }}
-                            className="btn btn-ghost h-7 gap-1 px-1.5 text-[11px]"
+                            className="btn btn-ghost h-8 gap-2 px-2 text-[13px]"
                           >
-                            <Eye size={12} />
+                            <Eye size={16} strokeWidth={1.5} />
                             查看
                           </button>
                           <button
                             type="button"
                             onClick={() => loadForEdit(skill.name)}
-                            className="btn btn-ghost h-7 w-7 p-0"
+                            className="btn btn-ghost h-8 w-8 p-0"
                             title="编辑"
                           >
-                            <Pencil size={12} />
+                            <Pencil size={16} strokeWidth={1.5} />
                           </button>
                           <button
                             type="button"
                             onClick={() => archive(skill)}
-                            className="btn btn-ghost h-7 w-7 p-0"
+                            className="btn btn-ghost h-8 w-8 p-0"
                             title="归档"
                           >
-                            <Archive size={12} />
+                            <Archive size={16} strokeWidth={1.5} />
                           </button>
                           <button
                             type="button"
                             onClick={() => setDeleteTarget(skill)}
-                            className="btn btn-ghost h-7 w-7 p-0 text-ink-faint"
+                            className="btn btn-ghost h-8 w-8 p-0 text-ink-faint"
                             title="删除"
                           >
-                            <Trash2 size={12} />
+                            <Trash2 size={16} strokeWidth={1.5} />
                           </button>
                         </div>
                       </td>
@@ -374,9 +379,9 @@ export function SkillsPage() {
         }
       >
         <div className="mb-2 flex flex-wrap items-center gap-2">
-          {viewing?.pinned ? <Badge tone="blue">pinned</Badge> : null}
+          {viewing?.pinned ? <Badge tone="blue">已固定</Badge> : null}
           {viewing?.updated_at ? (
-            <span className="text-[11px] text-ink-faint">
+            <span className="text-[12px] text-ink-faint">
               更新于 {formatDate(viewing.updated_at)}
             </span>
           ) : null}

@@ -1,0 +1,99 @@
+{
+  "mode": "local-integration",
+  "attempted": 5,
+  "passed": 5,
+  "results": [
+    {
+      "id": "A1",
+      "pass": true,
+      "code": 0,
+      "assertions": [
+        "PASS Q01/Q02/Q06/Q08: FIFO, concurrent POSTs, cross-endpoint retries, CAS, API restarts × 1",
+        "PASS Q03: reordered, withdrawn and edited inputs",
+        "PASS Q04: no dispatch while waiting for approval",
+        "PASS Q05: paused after failed",
+        "PASS Q05: paused after cancelled",
+        "PASS Q07: private files, removed attachment blocks, replacement attached",
+        "PASS Q09: another conversation releases capacity",
+        "PASS Q03/Q09: slow reference preparation permits edits and other turns, stale content discarded",
+        "PASS rollout: single test user, independent dispatch switch, disabled approval, withdrawal, direct send and checkpoint recovery"
+      ],
+      "reproduce": "cd admin && node scripts/check-queue.mjs --api-only",
+      "triage": null
+    },
+    {
+      "id": "A4",
+      "pass": true,
+      "code": 0,
+      "assertions": [
+        "PASS I01/I02: parallel tools, idempotent receipts, ordered second request, last response race × 1",
+        "PASS I03: waiting approval refuses injection and original approval remains unchanged",
+        "PASS I04: SIGKILL after acknowledgement, checkpoint resumes once without repeating tools or instructions",
+        "PASS I05: SIGKILL before response, unconfirmed input never silently replayed",
+        "PASS I06: oversize input remains retrievable without displacing prior tools or starting another turn",
+        "PASS I07: explicit context rejection and uncertain gateway response produce distinct receipts",
+        "PASS I08: approval restart, step 3 injection or feature shutdown, message deletion and original receipt retry",
+        "PASS I09: conversation receipts page across turns with no gaps or duplicates",
+        "PASS R01: active, question, terminal, attachment, usage, approvals, private fields and late tool event",
+        "PASS R02: keyset pagination across 105 turns and 210 messages, expired events marked incomplete",
+        "PASS R03: scheduler job appears alongside interactive turns without its prompt or private output",
+        "PASS R04: per-user access, feature rollback, read-only receipts and original chat retained"
+      ],
+      "reproduce": "cd admin && node scripts/check-progress.mjs --api-only",
+      "triage": null
+    },
+    {
+      "id": "B2",
+      "pass": true,
+      "code": 0,
+      "assertions": [
+        "PASS D01: 3 + 3 CSV rows, 1 duplicate, 5 real merged rows, exact downloads, two unchanged originals, versioned test exit 0",
+        "PASS D02: tenant boundaries, opaque IDs, selection validation, stale workspace and frozen bytes",
+        "PASS D03: one linked revision across competing requests and restart, chosen immutable file and feedback only",
+        "PASS D04: 6 rows despite model success, command exit 1 prevails, no raw console output in review",
+        "PASS D05: stale after test, non-test exit 0, concurrent shared changes, deleted-file diff and restricted content",
+        "PASS E1.5 approved delivery → reviewed draft, no source files, paths or cross-user access",
+        "PASS D06: accepting twice records one decision, starts no operation and leaves the review filter",
+        "PASS D07: oversize and missing coverage, removed snapshots retain evidence, original attachment works with review off",
+        "PASS D08: service stopped during initial capture, original cursor recoverable, missing baseline explicitly shown",
+        "PASS D09: original review baseline survives pause, side and restart, capacity protects concurrent revisions",
+        "PASS D10: empty suite is distinguished from a passing test, original exit code preserved",
+        "PASS D11: accepting a result preserves verification and leaves an outstanding approval untouched",
+        "PASS D12: competing feedback creates one new task and copies only the selected frozen bytes to a private attachment"
+      ],
+      "reproduce": "cd admin && node scripts/check-review.mjs --api-only --delivery-only",
+      "triage": null
+    },
+    {
+      "id": "C3",
+      "pass": true,
+      "code": 0,
+      "assertions": [
+        "PASS E1.6 approved board → private skill with five-row gate, original names removed",
+        "PASS C2.1 C3.1 dependency cycle, file conflict, approval race, 6 to 5, exact versions, owner and opt-in note 1",
+        "PASS C2.2 independent parallel reads, cancellation, budget release and read-only reviewer 1",
+        "PASS C3.2 second failure stops, unrelated work preserved, final acceptance held 1",
+        "PASS C2.3 C3.3 startup interruption, serial mode, manual correction, read-only rollback"
+      ],
+      "reproduce": "cd admin && node scripts/check-boards.mjs --api-only",
+      "triage": null
+    },
+    {
+      "id": "D4",
+      "pass": true,
+      "code": 0,
+      "assertions": [
+        "PASS D3 credentials, repository and bot scope, redirect, rate limit, separate trial, account protection 1",
+        "PASS W01 local left-closed window, pagination, three unique merged PRs and links 1",
+        "PASS W02 restart retains notification and draft, zero unconfirmed deliveries 1",
+        "PASS W03 target edit invalidates approval, claimed body locked, selected recipient once 1",
+        "PASS W04 double confirmation, lost receipt, restart, explicit reconciliation and one delivery 1",
+        "PASS W05 next period one new PR, catch-up plan, partial fetch failure, disconnect and manual resume 1",
+        "PASS W07 original draft retained, stale credentials and prior approval rejected on device rotation and revocation, zero attempts",
+        "PASS W06 zero-change policy, revoke between pages, receipt negative, same-key retry, local inbox and independent rollback"
+      ],
+      "reproduce": "cd admin && node scripts/check-reports.mjs --api-only",
+      "triage": null
+    }
+  ]
+}

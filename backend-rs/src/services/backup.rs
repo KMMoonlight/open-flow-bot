@@ -1,20 +1,3 @@
-//! Backup, verification, retention and restore.
-//!
-//! A backup is the SQLite database (`VACUUM INTO`, so the copy is consistent
-//! while the server keeps running) plus the user data directories: files,
-//! workspaces, memory, skills, snapshots and plugins. Every copy is opened
-//! read-only afterwards and checked with `PRAGMA integrity_check`; a copy that
-//! fails the check is deleted instead of being kept as a false safety net.
-//!
-//! When `BACKUP_ENCRYPTION_KEY` is set the finished directory is packed into a
-//! zip archive and encrypted chunk-by-chunk with AES-256-GCM, so the archive
-//! is a single `.wba` file that can be shipped off the host. Without a key the
-//! backup stays a plain directory (same layout as `admin backup` used before).
-//!
-//! The same code path serves the scheduler (nightly copies), `admin backup`
-//! and `admin restore`; nothing about a backup should depend on which of them
-//! triggered it.
-
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -30,7 +13,6 @@ use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 
 use crate::config::Config;
 
-/// Data directories copied into every backup, in addition to the database.
 const DATA_DIRS: [&str; 4] = ["files", "workspace", "memory", "skills"];
 const PLUGINS_DIR: &str = "plugins";
 const MAGIC: &[u8; 8] = b"WBAK0001";
@@ -42,33 +24,26 @@ pub struct BackupSummary {
     pub path: PathBuf,
     pub encrypted: bool,
     pub bytes: u64,
-    /// `ok`, or the first problem reported by `PRAGMA integrity_check`.
     pub integrity: String,
     pub removed: Vec<PathBuf>,
 }
 
-/// 备份目录里的一条记录。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct BackupEntry {
     pub name: String,
     pub path: String,
     pub encrypted: bool,
     pub bytes: u64,
-    /// 来自备份清单；老备份可能没有。
     pub created_at: Option<String>,
-    /// 来自备份清单；老备份可能没有。
     pub integrity: Option<String>,
 }
 
-/// 刚生成的备份。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct BackupCreated {
     pub path: String,
     pub encrypted: bool,
     pub bytes: u64,
-    /// `ok`，或 `PRAGMA integrity_check` 报出的第一个问题。
     pub integrity: String,
-    /// 因超出保留份数而被删掉的旧备份。
     pub pruned: Vec<String>,
 }
 
@@ -88,7 +63,6 @@ impl BackupSummary {
     }
 }
 
-/// Root directory for scheduled backups: `BACKUP_DIR`, else `<data>/backups`.
 pub fn root_dir(config: &Config) -> PathBuf {
     match config.backup_dir.as_deref() {
         Some(dir) if !dir.trim().is_empty() => PathBuf::from(dir),
@@ -96,12 +70,10 @@ pub fn root_dir(config: &Config) -> PathBuf {
     }
 }
 
-/// Snapshot storage lives outside the data directory in the compose setup.
 pub fn snapshots_dir() -> PathBuf {
     PathBuf::from(std::env::var("SNAPSHOTS_DIR").unwrap_or_else(|_| "/snapshots".into()))
 }
 
-/// Restrict an identifier to `[A-Za-z0-9_-]` before using it as a path segment.
 pub fn safe_scope(value: &str) -> String {
     let cleaned: String = value
         .chars()
@@ -115,7 +87,7 @@ pub fn safe_scope(value: &str) -> String {
 }
 
 pub fn copy_dir(source: &Path, target: &Path) -> std::io::Result<()> {
-    if !source.exists() {
+    if !source.exists() || source.is_symlink() {
         return Ok(());
     }
     std::fs::create_dir_all(target)?;
@@ -123,20 +95,16 @@ pub fn copy_dir(source: &Path, target: &Path) -> std::io::Result<()> {
         let entry = entry?;
         let from = entry.path();
         let to = target.join(entry.file_name());
-        if from.is_dir() {
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
             copy_dir(&from, &to)?;
-        } else if from.is_file() {
+        } else if kind.is_file() {
             std::fs::copy(&from, &to)?;
         }
     }
     Ok(())
 }
 
-/// Parse the configured key into a 32-byte AES key.
-///
-/// Accepted shapes: 32 raw bytes, base64 of 32 bytes, hex of 32 bytes. Any
-/// other non-empty secret is hashed with SHA-256, so a passphrase works too and
-/// never silently produces a weak key of the wrong length.
 pub fn parse_key(raw: &str) -> Option<[u8; 32]> {
     let raw = raw.trim();
     if raw.is_empty() {
@@ -186,8 +154,6 @@ pub fn key_for(config: &Config) -> Option<[u8; 32]> {
     config.backup_encryption_key.as_deref().and_then(parse_key)
 }
 
-/// Create one backup under `root`. Returns the summary of the new copy after
-/// verification and retention pruning.
 pub async fn create(
     root: &Path,
     pool: &SqlitePool,
@@ -201,7 +167,6 @@ pub async fn create(
     }
     std::fs::create_dir_all(&dir)?;
 
-    // VACUUM INTO gives a consistent snapshot while the server keeps writing.
     let target_db = dir.join("agent.db");
     let escaped = target_db.to_string_lossy().replace('\'', "''");
     sqlx::query(&format!("VACUUM INTO '{}'", escaped))
@@ -209,7 +174,12 @@ pub async fn create(
         .await?;
 
     for name in DATA_DIRS {
-        copy_dir(&config.data_dir.join(name), &dir.join(name))?;
+        let source = if name == "files" {
+            config.files_dir()
+        } else {
+            config.data_dir.join(name)
+        };
+        copy_dir(&source, &dir.join(name))?;
     }
     let plugins = config.data_dir.join(PLUGINS_DIR);
     if plugins.exists() {
@@ -268,8 +238,6 @@ pub async fn create(
     })
 }
 
-/// Delete the oldest backups in `root`, keeping `keep` copies. `keep_path` is
-/// never removed, so a freshly written copy survives its own retention pass.
 pub fn prune(root: &Path, keep: usize, keep_path: Option<&Path>) -> anyhow::Result<Vec<PathBuf>> {
     let keep = keep.max(1);
     let mut entries: Vec<PathBuf> = match std::fs::read_dir(root) {
@@ -302,7 +270,6 @@ pub fn prune(root: &Path, keep: usize, keep_path: Option<&Path>) -> anyhow::Resu
     Ok(removed)
 }
 
-/// List existing backups, newest first.
 pub fn list(root: &Path) -> Vec<BackupEntry> {
     let mut entries: Vec<(String, PathBuf)> = match std::fs::read_dir(root) {
         Ok(read) => read
@@ -364,7 +331,6 @@ pub fn dir_size(path: &Path) -> u64 {
         .sum()
 }
 
-/// `PRAGMA integrity_check` on a database file; `ok` when it passes.
 pub async fn verify_dir(db_path: &Path) -> String {
     if !db_path.exists() {
         return "missing agent.db".into();
@@ -379,7 +345,7 @@ pub async fn verify_dir(db_path: &Path) -> String {
         .await
     {
         Ok(pool) => pool,
-        Err(error) => return format!("cannot open backup: {error}"),
+        Err(error) => return format!("打开备份失败，详情为 {error}"),
     };
     let result: Result<String, sqlx::Error> = sqlx::query_scalar("PRAGMA integrity_check")
         .fetch_one(&pool)
@@ -392,11 +358,6 @@ pub async fn verify_dir(db_path: &Path) -> String {
     }
 }
 
-/// Copy a verified backup over the live data directory.
-///
-/// The caller must make sure no process is writing: in practice the server
-/// needs to be stopped, which is why `admin restore` requires
-/// `ADMIN_RESTORE_CONFIRM=1` rather than exposing this over HTTP.
 pub async fn restore_into(
     source: &Path,
     config: &Config,
@@ -414,13 +375,29 @@ pub async fn restore_into(
 
     let db_dir = config.data_dir.join("db");
     std::fs::create_dir_all(&db_dir)?;
-    std::fs::copy(&source_db, db_dir.join("agent.db"))?;
-    let _ = std::fs::remove_file(db_dir.join("agent.db-wal"));
-    let _ = std::fs::remove_file(db_dir.join("agent.db-shm"));
+    let target_db = db_dir.join("agent.db");
+    std::fs::copy(&source_db, &target_db)?;
+    for sidecar in ["agent.db-wal", "agent.db-shm"] {
+        if let Err(error) = std::fs::remove_file(db_dir.join(sidecar)) {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                return Err(error.into());
+            }
+        }
+    }
+    let restored = verify_dir(&target_db).await;
+    if restored != "ok" {
+        anyhow::bail!("restored database integrity check failed: {restored}");
+    }
 
     for name in DATA_DIRS {
-        copy_dir(&materialized.join(name), &config.data_dir.join(name))?;
+        let dest = if name == "files" {
+            config.files_dir()
+        } else {
+            config.data_dir.join(name)
+        };
+        copy_dir(&materialized.join(name), &dest)?;
     }
+    crate::db::account_limits::rebase_files(&target_db, config).await?;
     if materialized.join(PLUGINS_DIR).exists() {
         copy_dir(
             &materialized.join(PLUGINS_DIR),
@@ -434,8 +411,6 @@ pub async fn restore_into(
     Ok(materialized)
 }
 
-/// Turn any accepted backup shape into a readable directory: a directory is
-/// used as-is, a `.zip` is extracted, a `.wba` archive is decrypted first.
 fn materialize(source: &Path, key: Option<[u8; 32]>) -> anyhow::Result<PathBuf> {
     if source.is_dir() {
         return Ok(source.to_path_buf());
@@ -517,9 +492,6 @@ fn unzip_dir(archive: &Path, out: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Encrypt `source` into `target`: `MAGIC | nonce prefix (8) | chunk*`.
-/// Each chunk is `u32 len | AES-256-GCM ciphertext`, with the chunk counter
-/// mixed into the nonce so truncation or reordering breaks decryption.
 pub fn encrypt_file(source: &Path, target: &Path, key: &[u8; 32]) -> anyhow::Result<()> {
     let cipher =
         Aes256Gcm::new_from_slice(key).map_err(|error| anyhow::anyhow!(error.to_string()))?;
@@ -606,8 +578,6 @@ fn read_full(file: &mut std::fs::File, buffer: &mut [u8]) -> std::io::Result<usi
     Ok(filled)
 }
 
-/// Resolve a backup by name or path inside `root`, so the CLI and the HTTP API
-/// agree on what `backup-2026….wba` refers to.
 pub fn resolve(root: &Path, name: &str) -> PathBuf {
     let candidate = PathBuf::from(name);
     if candidate.is_absolute() {

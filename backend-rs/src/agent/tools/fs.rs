@@ -193,6 +193,15 @@ impl ToolRegistry {
             return Err("file is larger than 50MB".into());
         }
         let digest = format!("{:x}", Sha256::digest(&data));
+        let _admission = crate::services::file_admission::reserve(
+            &self.context.db,
+            &context.user_id,
+            self.context.config.user_storage_quota_bytes,
+            &digest,
+            data.len(),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
         let existing =
             crate::db::files::find_id_by_digest(&self.context.db, &context.user_id, &digest)
                 .await
@@ -200,17 +209,6 @@ impl ToolRegistry {
         let file_id = if let Some(id) = existing {
             id
         } else {
-            let quota = self.context.config.user_storage_quota_bytes;
-            if quota > 0 {
-                let used = crate::db::files::used_bytes(&self.context.db, &context.user_id)
-                    .await
-                    .map_err(|error| error.to_string())?;
-                if used + data.len() as i64 > quota {
-                    return Err(format!(
-                        "user storage quota exceeded ({used}/{quota} bytes)"
-                    ));
-                }
-            }
             let files_dir = self.context.config.files_dir_for_user(&context.user_id);
             tokio::fs::create_dir_all(&files_dir)
                 .await
@@ -276,6 +274,15 @@ impl ToolRegistry {
         data: &[u8],
     ) -> Result<Value, String> {
         let digest = format!("{:x}", Sha256::digest(data));
+        let _admission = crate::services::file_admission::reserve(
+            &self.context.db,
+            &context.user_id,
+            self.context.config.user_storage_quota_bytes,
+            &digest,
+            data.len(),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
         let dir = self.context.config.files_dir_for_user(&context.user_id);
         tokio::fs::create_dir_all(&dir)
             .await

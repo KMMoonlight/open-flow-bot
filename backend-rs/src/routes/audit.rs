@@ -19,20 +19,17 @@ fn default_limit() -> i64 {
     100
 }
 
-/// 一条审计记录。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct AuditEntry {
     pub id: i64,
     pub device_id: Option<String>,
     pub action: String,
     pub target: Option<String>,
-    /// 附带的上下文，形状随 action 变化。
     #[ts(type = "unknown")]
     pub detail: Value,
     pub created_at: String,
 }
 
-/// 审计列表。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct AuditLog {
     pub entries: Vec<AuditEntry>,

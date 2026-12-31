@@ -1,13 +1,5 @@
-//! 控制台与 Prometheus 端点用的聚合计数。
-//!
-//! 这些查询本身没有业务规则，只有一件事需要固定：**该数哪张表的哪些行**。
-//! 例如"活跃设备"必须是 `revoked_at IS NULL`、"启用任务"必须是 `enabled = 1`、
-//! "活跃用户"必须排除 `disabled_at IS NOT NULL`。散落在两个处理器里各写一遍时，
-//! 加一张表或改一次口径就要记得改两处，所以收在这里。
-
 use sqlx::SqlitePool;
 
-/// 单个用户的计数（`/v1/metrics`）。
 #[derive(Debug, Default)]
 pub struct UserCounts {
     pub devices_active: i64,
@@ -23,7 +15,6 @@ pub struct UserCounts {
     pub total_cost_usd: f64,
 }
 
-/// 全站计数（Prometheus）。
 #[derive(Debug, Default)]
 pub struct GlobalCounts {
     pub users: i64,
@@ -50,13 +41,11 @@ pub async fn user_counts(pool: &SqlitePool, user_id: &str) -> Result<UserCounts,
             .bind(user_id)
             .fetch_one(pool)
             .await?;
-    // 审批没有 user_id 列，归属跟着它所属的 turn 走。
-    let approvals_pending: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM approvals WHERE status = 'pending' AND turn_id IN (SELECT id FROM turns WHERE user_id = ?)",
-    )
-    .bind(user_id)
-    .fetch_one(pool)
-    .await?;
+    let approvals_pending: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM actionable_approvals WHERE user_id = ?")
+            .bind(user_id)
+            .fetch_one(pool)
+            .await?;
     let jobs_enabled: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM jobs WHERE enabled = 1 AND user_id = ?")
             .bind(user_id)
@@ -105,10 +94,9 @@ pub async fn global_counts(pool: &SqlitePool) -> Result<GlobalCounts, sqlx::Erro
     let conversations: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM conversations")
         .fetch_one(pool)
         .await?;
-    let approvals_pending: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM approvals WHERE status = 'pending'")
-            .fetch_one(pool)
-            .await?;
+    let approvals_pending: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM actionable_approvals")
+        .fetch_one(pool)
+        .await?;
     let jobs_enabled: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM jobs WHERE enabled = 1")
         .fetch_one(pool)
         .await?;
@@ -134,7 +122,6 @@ pub async fn global_counts(pool: &SqlitePool) -> Result<GlobalCounts, sqlx::Erro
     })
 }
 
-/// 数据库连通性探针。
 pub async fn ping(pool: &SqlitePool) -> bool {
     sqlx::query_scalar::<_, i64>("SELECT 1")
         .fetch_one(pool)
@@ -154,7 +141,6 @@ mod tests {
         let config = Config::build(dir.path().to_path_buf()).unwrap();
         let pool = db::connect(&config).await.unwrap();
 
-        // 空库自带一个种子用户（迁移里建的），所以按增量断言。
         let before = global_counts(&pool).await.unwrap().users;
         sqlx::query(
             "INSERT INTO users(id, name, role, created_at) VALUES('u-1', 'one', 'user', '2024-01-01T00:00:00Z')",
@@ -174,7 +160,6 @@ mod tests {
         assert_eq!(mine.conversations, 0);
 
         let global = global_counts(&pool).await.unwrap();
-        // 新增一个活跃用户 + 一个被禁用用户 → 活跃数只 +1。
         assert_eq!(global.users, before + 1);
         assert!(ping(&pool).await);
     }

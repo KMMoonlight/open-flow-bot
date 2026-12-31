@@ -19,6 +19,8 @@ pub fn app(state: ExecutorState) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/exec", post(exec))
+        .route("/resources", post(resources))
+        .route("/workbench", post(workbench))
         .route("/execute-code", post(execute_code))
         .route("/read", post(read_file))
         .route("/resolve", post(resolve_handler))
@@ -43,7 +45,8 @@ pub fn app(state: ExecutorState) -> Router {
         .route("/process/wait", post(process_wait))
         .route("/process/write", post(process_write))
         .route("/snapshots", get(snapshot_list).post(snapshot_create))
-        .route("/snapshots/{snapshot_id}/restore", post(snapshot_restore))
+        .route("/snapshots/review", post(snapshot_review))
+        .route("/snapshots/recovery", post(snapshot_recovery))
         .route("/snapshots/{snapshot_id}/diff", get(snapshot_diff))
         .route("/snapshots/prune", post(snapshot_prune))
         .route("/snapshots/purge", post(snapshot_purge))
@@ -53,6 +56,30 @@ pub fn app(state: ExecutorState) -> Router {
         .with_state(state)
 }
 
+#[derive(Deserialize)]
+struct ResourceRequest {
+    scope: String,
+    action: String,
+}
+async fn workbench(
+    State(state): State<ExecutorState>,
+    headers: HeaderMap,
+    Json(body): Json<super::workbench::Operation>,
+) -> ApiResult<Json<Value>> {
+    check_token(&headers, &state)?;
+    super::workbench::apply(&state, body).await.map(Json)
+}
+
+async fn resources(
+    State(state): State<ExecutorState>,
+    headers: HeaderMap,
+    Json(body): Json<ResourceRequest>,
+) -> ApiResult<Json<Value>> {
+    check_token(&headers, &state)?;
+    super::limits::control(&state.config, &body.scope, &body.action)
+        .await
+        .map(Json)
+}
 async fn health(State(state): State<ExecutorState>) -> Json<Value> {
     let browser = super::browser::health(&state.config).await;
     let status = if browser == Some(false) {
@@ -60,7 +87,12 @@ async fn health(State(state): State<ExecutorState>) -> Json<Value> {
     } else {
         "ok"
     };
-    Json(json!({"status": status, "service": "executor", "browser": browser}))
+    Json(
+        json!({"status": status, "service": "executor", "browser": browser,
+        "local_sandbox": state.config.sandbox_mode.label(),
+        "sandbox_proc": state.config.sandbox_mode.procfs(),
+        "sandbox_network": state.config.sandbox_network}),
+    )
 }
 
 fn check_token(headers: &HeaderMap, state: &ExecutorState) -> Result<(), ApiError> {
@@ -68,7 +100,6 @@ fn check_token(headers: &HeaderMap, state: &ExecutorState) -> Result<(), ApiErro
         .get("x-executor-token")
         .and_then(|value| value.to_str().ok())
         .unwrap_or_default();
-    // 常量时间比较：共享令牌的逐字节比较会泄漏前缀长度。
     if !crate::services::crypto::constant_time_eq(supplied, &state.config.token) {
         return Err(ApiError::Unauthorized("invalid executor token".into()));
     }
@@ -94,13 +125,8 @@ struct ExecRequest {
     cwd: Option<String>,
     #[serde(default = "default_timeout")]
     timeout: u64,
-    /// Optional stdin for hook scripts. Bounded so a hook cannot feed the
-    /// executor an unbounded payload.
     #[serde(default)]
     stdin: Option<String>,
-    /// Take an automatic snapshot before risky commands. Lifecycle hooks opt
-    /// out so a hook that runs on every tool call does not create a snapshot
-    /// each time.
     #[serde(default = "default_true")]
     snapshot: bool,
 }
@@ -115,6 +141,7 @@ async fn exec(
     Json(body): Json<ExecRequest>,
 ) -> ApiResult<Json<Value>> {
     check_token(&headers, &state)?;
+    let _writer = snapshots::recovery::writer(&state.config, &body.scope)?;
     if body.command.trim().is_empty() {
         return Err(ApiError::BadRequest("command is required".into()));
     }
@@ -164,6 +191,7 @@ async fn exec(
         "stdout": result.stdout,
         "stderr": result.stderr,
         "timed_out": result.timed_out,
+        "limit":result.limit,
         "truncated": result.truncated,
     })))
 }
@@ -189,6 +217,7 @@ async fn execute_code(
     Json(body): Json<ExecuteCodeRequest>,
 ) -> ApiResult<Json<Value>> {
     check_token(&headers, &state)?;
+    let _writer = snapshots::recovery::writer(&state.config, &body.scope)?;
     if body.code.trim().is_empty() {
         return Err(ApiError::BadRequest("code is required".into()));
     }
@@ -223,8 +252,6 @@ async fn execute_code(
     }
     let timeout_secs = body.timeout.clamp(1, 300);
     let env: Vec<(String, String)> = body.env.into_iter().collect();
-    // The script can write files without going through /write, so checkpoint
-    // before every execution.
     snapshots::auto_snapshot(&state.config, &body.scope, "before execute_code")
         .await
         .map_err(ApiError::internal)?;
@@ -244,6 +271,7 @@ async fn execute_code(
         "stdout": result.stdout,
         "stderr": result.stderr,
         "timed_out": result.timed_out,
+        "limit":result.limit,
         "truncated": result.truncated,
     })))
 }
@@ -385,6 +413,7 @@ async fn write_file(
     Json(body): Json<WriteRequest>,
 ) -> ApiResult<Json<Value>> {
     check_token(&headers, &state)?;
+    let _writer = snapshots::recovery::writer(&state.config, &body.scope)?;
     let path =
         resolve_path(&state.config, &body.scope, &body.path, true, false).map_err(map_guard)?;
     if path.is_dir() {
@@ -395,6 +424,8 @@ async fn write_file(
             .await
             .map_err(|error| ApiError::BadRequest(error.to_string()))?;
     }
+    let _quota =
+        super::limits::reserve_write(&state.config, &body.scope, &path, body.content.len()).await?;
     snapshots::auto_snapshot(&state.config, &body.scope, "before write_file")
         .await
         .map_err(ApiError::internal)?;
@@ -420,6 +451,7 @@ async fn write_base64(
     Json(body): Json<WriteBase64Request>,
 ) -> ApiResult<Json<Value>> {
     check_token(&headers, &state)?;
+    let _writer = snapshots::recovery::writer(&state.config, &body.scope)?;
     let path =
         resolve_path(&state.config, &body.scope, &body.path, true, false).map_err(map_guard)?;
     if path.is_dir() {
@@ -438,6 +470,8 @@ async fn write_base64(
             .await
             .map_err(|error| ApiError::BadRequest(error.to_string()))?;
     }
+    let _quota =
+        super::limits::reserve_write(&state.config, &body.scope, &path, data.len()).await?;
     snapshots::auto_snapshot(&state.config, &body.scope, "before binary write")
         .await
         .map_err(ApiError::internal)?;
@@ -462,6 +496,7 @@ async fn patch_file(
     Json(body): Json<PatchRequest>,
 ) -> ApiResult<Json<Value>> {
     check_token(&headers, &state)?;
+    let _writer = snapshots::recovery::writer(&state.config, &body.scope)?;
     if body.old.is_empty() {
         return Err(ApiError::BadRequest("old must not be empty".into()));
     }
@@ -479,6 +514,13 @@ async fn patch_file(
             "expected exactly one match, found {matches}"
         )));
     }
+    let _quota = super::limits::reserve_write(
+        &state.config,
+        &body.scope,
+        &path,
+        text.len() - body.old.len() + body.new.len(),
+    )
+    .await?;
     snapshots::auto_snapshot(&state.config, &body.scope, "before patch")
         .await
         .map_err(ApiError::internal)?;
@@ -509,6 +551,7 @@ async fn delete_path(
     Json(body): Json<DeleteRequest>,
 ) -> ApiResult<Json<Value>> {
     check_token(&headers, &state)?;
+    let _writer = snapshots::recovery::writer(&state.config, &body.scope)?;
     let path =
         resolve_path(&state.config, &body.scope, &body.path, true, true).map_err(map_guard)?;
     if is_scope_root(&state.config, &body.scope, &path) {
@@ -550,6 +593,7 @@ async fn move_path(
     Json(body): Json<MoveRequest>,
 ) -> ApiResult<Json<Value>> {
     check_token(&headers, &state)?;
+    let _writer = snapshots::recovery::writer(&state.config, &body.scope)?;
     let from =
         resolve_path(&state.config, &body.scope, &body.from, true, true).map_err(map_guard)?;
     if is_scope_root(&state.config, &body.scope, &from) {
@@ -598,6 +642,7 @@ async fn make_dir(
     Json(body): Json<MkdirRequest>,
 ) -> ApiResult<Json<Value>> {
     check_token(&headers, &state)?;
+    let _writer = snapshots::recovery::writer(&state.config, &body.scope)?;
     let path =
         resolve_path(&state.config, &body.scope, &body.path, true, false).map_err(map_guard)?;
     snapshots::auto_snapshot(&state.config, &body.scope, "before mkdir")
@@ -645,6 +690,18 @@ struct SnapshotCreateRequest {
 struct SnapshotScopeQuery {
     #[serde(default = "default_scope")]
     scope: String,
+}
+
+async fn snapshot_review(
+    State(state): State<ExecutorState>,
+    headers: HeaderMap,
+    Json(request): Json<snapshots::review::Request>,
+) -> ApiResult<Json<Value>> {
+    check_token(&headers, &state)?;
+    snapshots::review::run(&state.config, request)
+        .await
+        .map(Json)
+        .map_err(|_| ApiError::BadRequest("请刷新快照状态后重试".into()))
 }
 
 async fn snapshot_list(
@@ -715,6 +772,7 @@ async fn worktree(
     Json(body): Json<WorktreeRequest>,
 ) -> ApiResult<Json<Value>> {
     check_token(&headers, &state)?;
+    let _writer = snapshots::recovery::writer(&state.config, &body.scope)?;
     let map = |error: anyhow::Error| ApiError::BadRequest(error.to_string());
     match body.action.as_str() {
         "create" => {
@@ -770,17 +828,20 @@ async fn snapshot_purge(
     Ok(Json(json!({"scope": body.scope, "removed": removed})))
 }
 
-async fn snapshot_restore(
+async fn snapshot_recovery(
     State(state): State<ExecutorState>,
     headers: HeaderMap,
-    Path(snapshot_id): Path<String>,
-    Query(query): Query<SnapshotScopeQuery>,
+    Json(body): Json<snapshots::recovery::Operation>,
 ) -> ApiResult<Json<Value>> {
     check_token(&headers, &state)?;
-    let snapshot = snapshots::restore(&state.config, &query.scope, &snapshot_id)
+    tokio::spawn(async move { snapshots::recovery::run(&state, body).await })
         .await
-        .map_err(ApiError::internal)?;
-    Ok(Json(json!({"restored": true, "snapshot": snapshot})))
+        .map_err(ApiError::internal)?
+        .map(Json)
+        .map_err(|e| {
+            tracing::warn!(%e,"workspace recovery stopped");
+            ApiError::Conflict("工作区记录已更新，请刷新预览".into())
+        })
 }
 
 async fn snapshot_diff(
@@ -807,8 +868,7 @@ async fn mcp_action(
         .and_then(Value::as_str)
         .unwrap_or("default")
         .to_string();
-    // MCP tool calls can run arbitrary stdio processes with workspace access;
-    // discovery requests cannot mutate the workspace.
+    let _writer = snapshots::recovery::writer(&state.config, &scope)?;
     if body.get("action").and_then(Value::as_str) == Some("call") {
         snapshots::auto_snapshot(&state.config, &scope, "before MCP tool call")
             .await
@@ -977,6 +1037,9 @@ async fn export_file(
         .await
         .map_err(ApiError::internal)?;
     let destination = exports.join(format!("{}-{name}", uuid::Uuid::new_v4().simple()));
+    let _quota =
+        super::limits::reserve_write(&state.config, &body.scope, &destination, size as usize)
+            .await?;
     tokio::fs::copy(&source, &destination)
         .await
         .map_err(ApiError::internal)?;
@@ -1003,6 +1066,7 @@ async fn process_start(
     Json(body): Json<ProcessStartRequest>,
 ) -> ApiResult<Json<Value>> {
     check_token(&headers, &state)?;
+    let _writer = snapshots::recovery::writer(&state.config, &body.scope)?;
     if body.command.trim().is_empty() {
         return Err(ApiError::BadRequest("command is required".into()));
     }

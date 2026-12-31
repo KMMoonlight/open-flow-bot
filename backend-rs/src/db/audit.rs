@@ -1,9 +1,3 @@
-//! `audit_log` 的读路径。
-//!
-//! 列表支持「按 action 过滤」与「从某个 id 之后拉增量」两种可选条件。这里写成四条
-//! 固定查询而不是拼 SQL：拼串时 `.bind()` 的顺序必须与 `push_str` 的条件顺序严格一致，
-//! 错位不会报错——只会把 `since_id` 当成 `action` 绑进去。
-
 use sqlx::SqlitePool;
 
 use super::models::AuditRow;
@@ -88,7 +82,6 @@ mod tests {
                 .len(),
             1
         );
-        // 增量：id 大于第一行
         let first = list(&pool, "u-1", None, Some(0), 1).await.unwrap()[0]
             .id
             .to_string();
@@ -99,7 +92,6 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
-        // 别的用户看不到
         assert_eq!(list(&pool, "u-2", None, None, 50).await.unwrap().len(), 1);
     }
 }

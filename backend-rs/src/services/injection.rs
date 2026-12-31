@@ -1,6 +1,3 @@
-//! Cheap pattern scan for text that will be injected into a prompt and could
-//! act as a persistent instruction channel (memories, project context files).
-
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -19,8 +16,6 @@ static PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     .collect()
 });
 
-/// True when the text contains imperative instructions aimed at the model,
-/// system-message spoofing, or a data-exfiltration request.
 pub fn looks_suspicious(text: &str) -> bool {
     PATTERNS.iter().any(|pattern| pattern.is_match(text))
 }

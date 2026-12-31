@@ -25,6 +25,7 @@ pub struct BotCreate {
     #[serde(default)]
     pub system_prompt: String,
     pub model: Option<String>,
+    pub model_provider: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -34,6 +35,7 @@ pub struct BotUpdate {
     pub avatar: Option<String>,
     pub system_prompt: Option<String>,
     pub model: Option<String>,
+    pub model_provider: Option<String>,
 }
 
 fn parse_settings(row: &users::BotRow) -> Value {
@@ -43,10 +45,6 @@ fn parse_settings(row: &users::BotRow) -> Value {
         .unwrap_or_else(|| json!({}))
 }
 
-/// 机器人对外的形状。
-///
-/// 这是**对外契约**：字段名、可选性、类型都会生成到 `admin/src/api-types/` 供前端编译期
-/// 校验。改这里必须重新生成（`cargo test export_api_types`），否则前端拿到的是旧类型。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct BotResponse {
     pub id: String,
@@ -59,7 +57,6 @@ pub struct BotResponse {
     pub created_at: String,
     pub updated_at: String,
     pub archived_at: Option<String>,
-    /// bot 级配置（开放结构，键的语义由 `services::settings` 解释）。
     #[ts(type = "Record<string, unknown>")]
     pub settings: serde_json::Value,
 }
@@ -99,6 +96,19 @@ pub async fn list(
     Ok(Json(rows.iter().map(serialize).collect::<Vec<_>>()))
 }
 
+fn validate_route(s: &AppState, provider: Option<&str>, model: Option<&str>) -> ApiResult<()> {
+    if let Some(provider) = provider {
+        if model.is_none()
+            || (!provider.is_empty()
+                && (!s.runtime.providers.is_available(provider)
+                    || model.is_none_or(|m| m.trim().is_empty())))
+        {
+            return Err(ApiError::BadRequest("请选择可用的模型服务与模型。".into()));
+        }
+    }
+    Ok(())
+}
+
 pub async fn create(
     State(state): State<AppState>,
     device: Device,
@@ -116,6 +126,11 @@ pub async fn create(
             return Err(ApiError::BadRequest("invalid model".into()));
         }
     }
+    validate_route(
+        &state,
+        body.model_provider.as_deref(),
+        body.model.as_deref(),
+    )?;
     let row = users::create_bot(
         &state.db,
         &device.user_id,
@@ -124,6 +139,7 @@ pub async fn create(
         body.avatar.as_deref(),
         &body.system_prompt,
         body.model.as_deref(),
+        body.model_provider.as_deref(),
     )
     .await?;
     let _ = audit::record(
@@ -180,6 +196,11 @@ pub async fn update(
     if body.model.as_deref().is_some_and(|value| value.len() > 200) {
         return Err(ApiError::BadRequest("invalid model".into()));
     }
+    validate_route(
+        &state,
+        body.model_provider.as_deref(),
+        body.model.as_deref(),
+    )?;
     let row = users::update_bot(
         &state.db,
         &bot_id,
@@ -189,6 +210,7 @@ pub async fn update(
             avatar: body.avatar.as_deref().map(Some),
             system_prompt: body.system_prompt.as_deref(),
             model: body.model.as_deref().map(Some),
+            provider: body.model_provider.as_deref(),
         },
     )
     .await?
@@ -274,7 +296,6 @@ fn validate_bot_settings(
                 }
             }
             "approval_mode" => {
-                // 允许的取值由枚举给出，别在这里再手写一份。
                 let mode = value.as_str().unwrap_or_default();
                 if !ApprovalMode::ALL
                     .iter()
@@ -352,12 +373,9 @@ fn validate_bot_settings(
     Ok(())
 }
 
-/// bot 的逐项设置覆盖。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct BotSettingsResponse {
     pub bot_id: String,
-    /// 键集合由 `settings` 白名单校验，值为同名设置项——这里给 `Record<string, unknown>`
-    /// 而不是 `unknown`，是因为"是个键值映射"这件事本身是确定的。
     #[ts(type = "Record<string, unknown>")]
     pub settings: Value,
 }
@@ -449,7 +467,7 @@ pub async fn archive(
     }
     if bots.len() <= 1 {
         return Err(ApiError::BadRequest(
-            "cannot archive the last bot; create another one first".into(),
+            "创建另一个 Bot 后即可归档这个 Bot".into(),
         ));
     }
     if !users::archive_bot(&state.db, &bot_id).await? {

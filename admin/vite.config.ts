@@ -3,8 +3,6 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { fileURLToPath, URL } from "node:url";
 
-// Both apps have their own HTML entry and client router. API traffic stays
-// same-origin; the admin fallback must never serve the user application's HTML.
 function adminEntry(): Plugin {
   const middleware = (req: { url?: string; headers: { accept?: string } }, _res: unknown, next: () => void) => {
     const pathname = req.url?.split("?")[0] ?? "";

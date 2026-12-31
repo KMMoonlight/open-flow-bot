@@ -27,13 +27,11 @@ fn validate_name(name: &str) -> Result<(), ApiError> {
     Ok(())
 }
 
-/// 密钥列表。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct SecretList {
     pub entries: Vec<crate::services::secrets::SecretResponse>,
 }
 
-/// 轮换密钥的结果。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct RotateResult {
     pub rotated: u64,

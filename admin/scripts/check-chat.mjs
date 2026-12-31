@@ -2,11 +2,24 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
+export async function applyPreviewPolicy(context) {
+  if (!process.env.WEB_TEST_PREVIEW) return;
+  await context.grantPermissions(['local-network-access']);
+  const nginx = await readFile(new URL('../nginx.conf', import.meta.url), 'utf8');
+  const policy = nginx.match(/add_header Content-Security-Policy "([^"]+)"/)?.[1];
+  assert.ok(policy, 'Production CSP must be configured');
+  await context.route('**/*', async (route) => {
+    if (route.request().resourceType() !== 'document') return route.continue();
+    const response = await route.fetch();
+    await route.fulfill({ response, headers: { ...response.headers(), 'content-security-policy': policy } });
+  });
+}
+
 export async function checkChat({ context, base, api, output, errors }) {
   const page = await context.newPage();
   page.on('pageerror', (error) => errors.push(error.message));
   await page.goto(base);
-  await page.getByRole('heading', { name: '有什么可以帮你？' }).waitFor();
+  await page.getByRole('heading', { name: '开始一项工作' }).waitFor();
   const conversation = await api(page, 'POST', `${base}/v1/conversations`, { title: '消息与交互回归' });
   const route = `${base}/conversations/${conversation.id}`;
   const turns = `**/v1/conversations/${conversation.id}/turns`;
@@ -36,38 +49,62 @@ export async function checkChat({ context, base, api, output, errors }) {
   });
   await box().fill('/echo retry-success');
   await send().click();
-  await page.getByText('模拟发送失败', { exact: true }).waitFor();
-  assert.equal(await box().inputValue(), '/echo retry-success');
+  const retry = page.getByRole('button',{name:'重试上条'});
+  await retry.waitFor();
+  assert.match(await page.locator('.ws-unsent').innerText(), /\/echo retry-success/);
   await page.unroute(turns);
   const retryRequest = page.waitForRequest((request) => request.url().endsWith(`/conversations/${conversation.id}/turns`) && request.method() === 'POST');
-  await send().click();
+  await retry.click();
   assert.equal((await retryRequest).postDataJSON().client_msg_id, attempts[0]);
   await page.getByLabel('对话消息').getByText('retry-success', { exact: true }).waitFor();
   console.log('PASS: loading blocks early send; failed send preserves draft and retries idempotently');
 
-  // The inline mock holds POST open while the real WebSocket emits deltas.
   await box().fill(`/echo ${'stream-chunk '.repeat(800)}`);
   await send().click();
   await page.waitForFunction(() => [...document.querySelectorAll('.ws-message[aria-busy="true"] .transcript-md')].some((element) => element.textContent.includes('stream-chunk')));
-  assert.ok(await box().getAttribute('readonly') !== null, 'An in-flight send must preserve the submitted draft');
+  await box().fill('下一条草稿');
+  assert.equal(await box().inputValue(),'下一条草稿');
+  assert.equal(await page.getByRole('button', { name: '排到后面' }).count(), 0, 'The feature is disabled in the legacy chat suite');
   await page.getByRole('button', { name: '停止', exact: true }).click();
-  await page.getByText('已停止生成，你可以继续发送消息。', { exact: true }).waitFor();
+  await page.getByText('已停止生成', { exact: true }).waitFor();
   await page.getByRole('button', { name: '停止', exact: true }).waitFor({ state: 'hidden' });
   await page.reload();
-  await page.getByText('已停止生成，你可以继续发送消息。', { exact: true }).waitFor();
+  assert.equal(await box().inputValue(),'下一条草稿');
+  await box().fill('');
+  await page.getByText('已停止生成', { exact: true }).waitFor();
   const saved = await api(page, 'GET', `${base}/v1/conversations/${conversation.id}/messages`);
   const turnId = saved.messages.at(-1).turn_id;
   const turn = await api(page, 'GET', `${base}/v1/turns/${turnId}`);
   assert.equal(turn.status, 'cancelled');
-  for (const [status, text] of [['failed', '模拟模型失败'], ['interrupted', '回复已中断，你可以继续发送消息。']]) {
+  for (const [status, text] of [['failed', '模拟模型失败'], ['interrupted', '回复已中断']]) {
     await page.route(`**/v1/turns/${turnId}`, (request) => request.fulfill({ json: { ...turn, status, error: status === 'failed' ? text : null } }));
     await page.reload();
     await page.getByText(text, { exact: true }).waitFor();
     assert.equal(await page.getByRole('button', { name: '停止', exact: true }).count(), 0);
     await page.unroute(`**/v1/turns/${turnId}`);
   }
+  const resume = page.getByRole('button', { name: '继续执行', exact: true });
+  assert.equal(await resume.count(), 0);
+  let resumed = false;
+  await page.route(`**/v1/turns/${turnId}`, (route) => route.fulfill({
+    json: resumed ? turn : { ...turn, status: 'interrupted', can_resume: true },
+  }));
+  await page.route(`**/v1/turns/${turnId}/resume`, (route) => {
+    assert.equal(route.request().method(), 'POST');
+    resumed = true;
+    return route.fulfill({ json: turn });
+  });
   await page.reload();
-  await page.getByText('已停止生成，你可以继续发送消息。', { exact: true }).waitFor();
+  await resume.waitFor();
+  await box().fill('保留未发送的输入');
+  await resume.click();
+  await resume.waitFor({ state: 'hidden' });
+  assert.ok(resumed);
+  assert.equal(await box().inputValue(), '保留未发送的输入');
+  await page.unroute(`**/v1/turns/${turnId}/resume`);
+  await page.unroute(`**/v1/turns/${turnId}`);
+  await page.reload();
+  await page.getByText('已停止生成', { exact: true }).waitFor();
   console.log('PASS: real streaming deltas, stop, reload recovery, failure and interruption states');
 
   const markdown = '# 消息标题\n\n**重点** 与 [链接](https://example.com)\n\n```js\nconst answer = 42;\n```\n\n| 项目 | 结果 |\n| --- | --- |\n| 测试 | 通过 |';
@@ -100,7 +137,7 @@ export async function checkChat({ context, base, api, output, errors }) {
   await action.getByRole('radio', { name: '测试环境', exact: true }).check();
   await action.getByRole('button', { name: '提交回答', exact: true }).click();
   await action.waitFor({ state: 'hidden' });
-  await page.waitForFunction(() => !document.querySelector('.ws-working'));
+  await page.getByRole('button',{name:'停止',exact:true}).waitFor({state:'hidden'});
   const questions = { questions: [{ question: '选择渠道', options: ['Web', '邮件'], multi_select: true }, { question: '补充说明' }], allow_skip: false };
   await box().fill(`/ask-multi ${JSON.stringify(questions)}`);
   await send().click();
@@ -110,7 +147,7 @@ export async function checkChat({ context, base, api, output, errors }) {
   assert.equal(await action.getByRole('button', { name: '跳过', exact: true }).count(), 0);
   await action.getByRole('button', { name: '提交回答', exact: true }).click();
   await action.waitFor({ state: 'hidden' });
-  await page.waitForFunction(() => !document.querySelector('.ws-working'));
+  await page.getByRole('button',{name:'停止',exact:true}).waitFor({state:'hidden'});
   const approvals = await api(page, 'GET', `${base}/v1/approvals?status=all`);
   assert.ok(approvals.some((item) => item.answer?.startsWith('{') && JSON.stringify(JSON.parse(item.answer).answers) === JSON.stringify([['Web', '邮件'], '周五发布'])));
   await box().fill('/shell rm -rf /tmp/wency-never-execute');
@@ -118,7 +155,7 @@ export async function checkChat({ context, base, api, output, errors }) {
   const confirmation = page.getByRole('region', { name: '需要你确认' });
   await confirmation.getByRole('button', { name: '拒绝', exact: true }).click();
   await confirmation.waitFor({ state: 'hidden' });
-  await page.waitForFunction(() => !document.querySelector('.ws-working'));
+  await page.getByRole('button',{name:'停止',exact:true}).waitFor({state:'hidden'});
   assert.equal(await page.getByText('正在调用', { exact: true }).count(), 0);
   console.log('PASS: Markdown, code, tables, reasoning, clipboard, questions and denied tool approval');
 
@@ -187,8 +224,8 @@ export async function checkChat({ context, base, api, output, errors }) {
   await page.reload();
   await page.waitForFunction(() => window.__chatTestSockets?.some((socket) => socket.url.includes('/v1/stream') && socket.readyState === WebSocket.OPEN));
   await page.evaluate(() => window.__chatTestSockets.filter((socket) => socket.url.includes('/v1/stream') && socket.readyState === WebSocket.OPEN).forEach((socket) => socket.close()));
-  await page.getByText('实时连接已断开，正在重连。消息会继续自动同步。', { exact: true }).waitFor();
-  await page.getByText('实时连接已断开，正在重连。消息会继续自动同步。', { exact: true }).waitFor({ state: 'hidden' });
+  await page.getByText('正在恢复实时连接，消息持续同步中。', { exact: true }).waitFor();
+  await page.getByText('正在恢复实时连接，消息持续同步中。', { exact: true }).waitFor({ state: 'hidden' });
   await reply('/echo reconnected-once', 'reconnected-once');
   assert.equal(await transcript.getByText('reconnected-once', { exact: true }).count(), 1);
   await page.screenshot({ path: path.join(output, 'chat-rich-messages.png'), animations: 'disabled' });
@@ -229,8 +266,9 @@ export async function checkChat({ context, base, api, output, errors }) {
   assert.ok(await page.locator('.ws-chat-scroll').evaluate((element) => element.scrollHeight - element.scrollTop - element.clientHeight < 80));
   await page.screenshot({ path: path.join(output, 'chat-history.png'), animations: 'disabled' });
   console.log('PASS: history pagination survives the 200-message window and preserves reading position');
-  await page.locator('summary[aria-label="对话选项"]').click();
+  const options = page.locator('summary[aria-label="对话选项"]');
   for (const format of ['Markdown', 'JSON']) {
+    await options.click();
     const exported = page.waitForEvent('download');
     await page.getByRole('button', { name: `导出 ${format}`, exact: true }).click();
     const download = await exported;
@@ -238,9 +276,12 @@ export async function checkChat({ context, base, api, output, errors }) {
     assert.ok(body.includes('history-answer-0') && body.includes('history-latest'), 'Exports must contain all history, including unloaded messages');
     if (format === 'JSON') assert.equal(JSON.parse(body).conversation.id, history.id);
   }
+  await options.click();
   await page.getByRole('button', { name: '删除对话', exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: '取消', exact: true }).click();
   assert.equal(new URL(page.url()).pathname, `/conversations/${history.id}`);
+  assert.ok(await options.evaluate(el => document.activeElement === el));
+  await options.click();
   await page.getByRole('button', { name: '删除对话', exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: '删除', exact: true }).click();
   await page.waitForURL(`${base}/conversations`);
@@ -250,22 +291,23 @@ export async function checkChat({ context, base, api, output, errors }) {
   console.log('PASS: full Markdown/JSON export and confirmed deletion; cancelling deletion preserves history');
 
   await page.goto(base);
-  await page.getByRole('heading', { name: '有什么可以帮你？' }).waitFor();
-  let homeRequestId;
+  await page.getByRole('heading', { name: '开始一项工作' }).waitFor();
+  const homeRequests = [];
   await page.route('**/v1/conversations/*/turns', async (request) => {
-    homeRequestId = request.request().postDataJSON().client_msg_id;
-    await request.fetch(); // The backend commits, but the acknowledgement is lost.
+    homeRequests.push(request.request().postDataJSON().client_msg_id);
+    await request.fetch();
     await request.fulfill({ status: 503, json: { detail: '模拟回执丢失' } });
   });
   await page.getByRole('textbox', { name: '任务内容' }).fill('/echo home-ack-once');
   await page.getByRole('button', { name: '开始对话', exact: true }).click();
-  await page.getByText('模拟回执丢失', { exact: true }).waitFor();
-  await page.unroute('**/v1/conversations/*/turns');
-  assert.equal(await box().inputValue(), '/echo home-ack-once');
-  const homeRetry = page.waitForRequest((request) => request.url().endsWith('/turns') && request.method() === 'POST');
-  await send().click();
-  assert.equal((await homeRetry).postDataJSON().client_msg_id, homeRequestId);
+  await transcript.getByText('home-ack-once', { exact: true }).waitFor();
+  await page.waitForFunction(() => !Object.keys(localStorage).some(key =>
+    key.startsWith("wency.draft.v2:") && JSON.parse(localStorage.getItem(key))?.pending?.text === "/echo home-ack-once"));
   await page.waitForFunction(() => document.querySelector('textarea[aria-label="消息内容"]')?.value === '');
+  assert.equal(homeRequests.length, 1);
+  assert.ok(homeRequests[0]);
+  await page.unroute('**/v1/conversations/*/turns');
+  assert.equal(await page.getByRole("button",{name:"重试上条"}).count(),0);
   assert.equal(await transcript.getByText('home-ack-once', { exact: true }).count(), 1);
   console.log('PASS: a lost acknowledgement from the home page does not duplicate the submitted message');
   await page.close();

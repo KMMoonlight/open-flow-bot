@@ -1,6 +1,8 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { Ban, Bot, RefreshCw, ScrollText } from "lucide-react";
 import { useAuth } from "@/auth";
+import { useDevMode } from "@/devMode";
 import { api, errorMessage, formatDate, formatRelative } from "@/api";
 import { useAsync, useDocumentTitle } from "@/hooks";
 import {
@@ -34,11 +36,23 @@ function statusTone(status: string) {
   }
 }
 
+const STATUS_LABELS: Record<string, string> = {
+  ok: "已完成",
+  completed: "已完成",
+  done: "已完成",
+  running: "运行中",
+  queued: "排队中",
+  failed: "执行失败",
+  error: "执行失败",
+  cancelled: "已取消",
+};
+
 export function SubagentsPage() {
   const { token: authToken } = useAuth();
+  const { devMode } = useDevMode();
   const token = authToken!;
   const toast = useToast();
-  useDocumentTitle("子代理");
+  useDocumentTitle("后台协作");
 
   const runs = useAsync(
     () => api.get<SubagentRun[]>("/v1/subagents", token),
@@ -61,7 +75,7 @@ export function SubagentsPage() {
   return (
     <div className="animate-fade-up">
       <PageHeader
-        title="子代理"
+        title="后台协作"
         actions={
           <Button
             variant="utility"
@@ -83,12 +97,12 @@ export function SubagentsPage() {
           ) : !rows.length ? (
             <EmptyState
               icon={Bot}
-              title="还没有子代理运行"
-              description="主助手在需要并行处理时会把任务分给子代理，每次运行都会记在这里。"
+              title="暂无后台协作记录"
+              description="主助手在需要并行处理时会拆分后台任务，每次运行都会记在这里。"
             />
           ) : (
             <div className="overflow-x-auto">
-              <table className="table-shell">
+              <table className="table-shell mobile-cards">
                 <thead>
                   <tr>
                     <th>任务</th>
@@ -101,45 +115,48 @@ export function SubagentsPage() {
                 <tbody>
                   {rows.map((run) => (
                     <tr key={run.id}>
-                      <td>
+                      <td data-label="任务">
                         <div className="max-w-[380px] truncate font-medium text-ink">
                           {run.goal}
                         </div>
-                        <div className="font-mono text-[11px] text-ink-faint">
-                          {run.child_conversation_id}
-                        </div>
+                        <Link
+                          to={`/conversations/${run.child_conversation_id}`}
+                          className="app-link text-[12px]"
+                        >
+                          {devMode ? run.child_conversation_id : "查看协作对话"}
+                        </Link>
                       </td>
-                      <td>
-                        <Badge tone={statusTone(run.status)}>{run.status}</Badge>
+                      <td data-label="状态">
+                        <Badge tone={statusTone(run.status)}>{STATUS_LABELS[run.status] ?? run.status}</Badge>
                         {run.error ? (
-                          <div className="mt-0.5 max-w-[260px] truncate text-[11px] text-[#b42318]">
+                          <div className="mt-1 max-w-[260px] truncate text-[12px] text-danger">
                             {run.error}
                           </div>
                         ) : null}
                       </td>
-                      <td className="hidden text-[12px] text-ink-muted md:table-cell">
+                      <td data-label="层级" className="hidden text-[12px] text-ink-muted md:table-cell">
                         {run.depth}
                       </td>
-                      <td className="hidden whitespace-nowrap text-[12px] text-ink-faint lg:table-cell">
+                      <td data-label="开始时间" className="hidden whitespace-nowrap text-[12px] text-ink-faint lg:table-cell">
                         {formatRelative(run.created_at)}
                       </td>
-                      <td>
+                      <td data-label="操作">
                         <div className="flex items-center gap-1">
                           <button
                             type="button"
                             onClick={() => setDetail(run)}
-                            className="btn btn-ghost h-7 gap-1 px-1.5 text-[11px]"
+                            className="btn btn-ghost h-8 gap-2 px-2 text-[13px]"
                           >
-                            <ScrollText size={13} />
+                            <ScrollText size={16} strokeWidth={1.5} />
                             详情
                           </button>
                           {run.status === "running" ? (
                             <button
                               type="button"
                               onClick={() => cancel(run)}
-                              className="btn btn-ghost h-7 gap-1 px-1.5 text-[11px] text-[#b42318]"
+                              className="btn btn-ghost h-8 gap-2 px-2 text-[13px] text-danger"
                             >
-                              <Ban size={13} />
+                              <Ban size={16} strokeWidth={1.5} />
                               取消
                             </button>
                           ) : null}
@@ -157,7 +174,7 @@ export function SubagentsPage() {
       <Modal
         open={Boolean(detail)}
         onClose={() => setDetail(null)}
-        title="子代理运行详情"
+        title="后台协作详情"
         width="max-w-3xl"
         footer={
           <Button variant="primary" onClick={() => setDetail(null)}>
@@ -169,43 +186,43 @@ export function SubagentsPage() {
           <div className="space-y-3 text-[13px]">
             <div className="grid gap-2 sm:grid-cols-2">
               <div>
-                <div className="label mb-0.5">状态</div>
-                <Badge tone={statusTone(detail.status)}>{detail.status}</Badge>
+                <div className="label mb-1">状态</div>
+                <Badge tone={statusTone(detail.status)}>{STATUS_LABELS[detail.status] ?? detail.status}</Badge>
               </div>
               <div>
-                <div className="label mb-0.5">层级</div>
+                <div className="label mb-1">层级</div>
                 <div className="text-ink">{detail.depth}</div>
               </div>
               <div>
-                <div className="label mb-0.5">父会话</div>
+                <div className="label mb-1">父会话</div>
                 <div className="font-mono text-[12px] text-ink-muted">
                   {detail.parent_conversation_id}
                 </div>
               </div>
               <div>
-                <div className="label mb-0.5">子会话</div>
+                <div className="label mb-1">子会话</div>
                 <div className="font-mono text-[12px] text-ink-muted">
                   {detail.child_conversation_id}
                 </div>
               </div>
               <div>
-                <div className="label mb-0.5">开始</div>
+                <div className="label mb-1">开始</div>
                 <div className="text-ink-muted">{formatDate(detail.created_at)}</div>
               </div>
               <div>
-                <div className="label mb-0.5">结束</div>
+                <div className="label mb-1">结束</div>
                 <div className="text-ink-muted">
                   {detail.finished_at ? formatDate(detail.finished_at) : "—"}
                 </div>
               </div>
             </div>
             <div>
-              <div className="label mb-0.5">任务</div>
+              <div className="label mb-1">任务</div>
               <div className="whitespace-pre-wrap text-ink">{detail.goal}</div>
             </div>
             {detail.result ? (
               <div>
-                <div className="label mb-0.5">结果</div>
+                <div className="label mb-1">结果</div>
                 <pre className="max-h-[40vh] overflow-auto whitespace-pre-wrap rounded-lg bg-canvas p-2 font-mono text-[12px] text-ink-muted">
                   {detail.result_json
                     ? JSON.stringify(detail.result_json, null, 2)
@@ -215,8 +232,8 @@ export function SubagentsPage() {
             ) : null}
             {detail.error ? (
               <div>
-                <div className="label mb-0.5">错误</div>
-                <div className="text-[#b42318]">{detail.error}</div>
+                <div className="label mb-1">错误</div>
+                <div className="text-danger">{detail.error}</div>
               </div>
             ) : null}
           </div>

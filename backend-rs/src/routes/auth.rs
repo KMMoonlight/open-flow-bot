@@ -20,7 +20,6 @@ pub struct PairRequest {
     pub platform: String,
 }
 
-/// 首次启动引导状态。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct SetupStatus {
     pub needs_setup: bool,
@@ -30,32 +29,40 @@ pub struct SetupStatus {
     pub devices: i64,
 }
 
-/// 登录 / 配对成功后的凭据。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct AuthResult {
     pub device_id: String,
     pub user_id: String,
-    /// bearer token 明文，**只在这里回一次**（库里只存哈希）。
     pub token: String,
     pub server_version: String,
 }
 
-/// 通用"做成了"回执。带可选附件的用具体结构体，不要往这里加字段。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct OkResponse {
     pub ok: bool,
 }
 
-/// 首启设置密码的结果（附带用户名，界面用来提示"用哪个账号登录"）。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct PasswordSetResult {
     pub ok: bool,
     pub username: String,
 }
 
-/// 当前设备与所属用户。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct MeResponse {
+    pub capabilities: Vec<String>,
+    pub busy_send_mode: String,
+    pub conversation_queue_enabled: bool,
+    pub turn_instructions_enabled: bool,
+    pub has_turn_instructions: bool,
+    pub execution_records_enabled: bool,
+    pub turn_pause_enabled: bool,
+    pub side_questions_enabled: bool,
+    pub task_review_enabled: bool,
+    pub branch_redo_enabled: bool,
+    pub snapshot_restore_enabled: bool,
+    pub bot_teams_enabled: bool,
+    pub has_bot_teams: bool,
     pub device_id: String,
     pub user: MeUser,
     pub name: String,
@@ -72,7 +79,6 @@ pub struct MeUser {
     pub role: String,
 }
 
-/// 设备列表项。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct DeviceResponse {
     pub id: String,
@@ -81,18 +87,15 @@ pub struct DeviceResponse {
     pub created_at: String,
     pub last_seen_at: Option<String>,
     pub revoked_at: Option<String>,
-    /// 是否注册了推送令牌（不暴露令牌本身）。
     pub has_push: bool,
 }
 
-/// 轮换设备令牌的结果。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct RotateTokenResult {
     pub device_id: String,
     pub token: String,
 }
 
-/// 配对码。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct PairingCode {
     pub code: String,
@@ -305,7 +308,61 @@ pub async fn me(State(state): State<AppState>, device: Device) -> ApiResult<Json
     let Some((user_id, user_name, email, role)) = user else {
         return Err(ApiError::Unauthorized("user is disabled or missing".into()));
     };
+    let mode = crate::db::settings::value(&state.db, &user_id, "busy_send_mode").await?;
+    let mut capabilities = state.config.capabilities_for(&user_id);
+    if crate::db::projects::history(&state.db, &user_id).await? {
+        capabilities.push("project_history".into());
+    }
+    if crate::db::workbench::history(&state.db, &user_id).await? {
+        capabilities.push("workbench_history".into());
+    }
+    if crate::db::web_push::active(&state.db, &user_id)
+        .await?
+        .iter()
+        .any(|row| row.device_id == device.id)
+    {
+        capabilities.push("push_history".into());
+    }
+    if crate::db::memory_control::managed(&state.db, &user_id).await? {
+        capabilities.push("memory_history".into());
+    }
+    if crate::db::library::has(&state.db, &user_id).await? {
+        capabilities.push("skill_history".into());
+    }
+    if !state.secrets.enabled() {
+        capabilities.retain(|k| k != "draft_transfer" && k != "browser_places");
+    }
+    if crate::db::transfers::history(&state.db, &user_id).await? {
+        capabilities.push("transfer_history".into());
+    }
+    if crate::db::handoff::history(&state.db, &user_id).await? {
+        capabilities.push("browser_history".into());
+    }
+    let (reports, documents) = crate::db::reports::history(&state.db, &user_id).await?;
+    if reports {
+        capabilities.push("report_history".into());
+    }
+    if documents {
+        capabilities.push("document_history".into());
+    }
     Ok(Json(MeResponse {
+        capabilities,
+        busy_send_mode: crate::services::settings::types::busy_send_mode(mode.as_deref())
+            .to_owned(),
+        conversation_queue_enabled: crate::services::conversation_queue::enabled_for(
+            &state.config,
+            &user_id,
+        ),
+        turn_instructions_enabled: state.config.instructions_for(&user_id),
+        has_turn_instructions: crate::db::instructions::has_any(&state.db, &user_id).await?,
+        execution_records_enabled: state.config.executions_for(&user_id),
+        turn_pause_enabled: state.config.pause_for(&user_id),
+        side_questions_enabled: state.config.side_questions_for(&user_id),
+        task_review_enabled: state.config.review_for(&user_id),
+        branch_redo_enabled: state.config.redo_for(&user_id),
+        snapshot_restore_enabled: state.config.restore_for(&user_id),
+        bot_teams_enabled: state.config.teams_for(&user_id),
+        has_bot_teams: crate::db::teams::has_history(&state.db, &user_id).await?,
         device_id: device.id,
         user: MeUser {
             id: user_id,

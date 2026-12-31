@@ -374,7 +374,6 @@ async fn deny_commands_blocks_matching_shell_calls() {
     assert!(content.contains("denylist"), "{content}");
     assert!(content.contains("*echo secret*"), "{content}");
 
-    // Deny-listed dangerous commands are refused without an approval prompt.
     let response = app
         .oneshot(request(
             "POST",
@@ -512,9 +511,6 @@ async fn files_upload_download_and_range() {
     assert_eq!(&bytes[..], b"hello");
 }
 
-/// Images reach the vision path only as uploaded files, so a body larger than
-/// Axum's 2MB multipart default must succeed — otherwise every screenshot above
-/// 2MB is unusable even though `MAX_FILE_BYTES` promises 50MB.
 #[tokio::test]
 async fn files_upload_accepts_bodies_over_the_multipart_default() {
     let (_dir, state) = test_state().await;
@@ -684,8 +680,6 @@ async fn pairing_is_rate_limited_by_ip() {
     let dir = TempDir::new().unwrap();
     let mut config = Config::build(dir.path().to_path_buf()).unwrap();
     config.turn_inline = true;
-    // `RATE_LIMIT_ENABLED=0` in a developer's .env must not silently disable
-    // the behaviour under test.
     config.rate_limit_enabled = true;
     config.pair_rate_limit = 2;
     config.pair_rate_window_seconds = 60;
@@ -906,6 +900,20 @@ async fn openapi_notifications_and_prometheus_are_available() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
+    let spec = body_json(response).await;
+    for (path, name, kind) in [
+        ("/v1/files", "q", "string"),
+        ("/v1/files", "id", "string"),
+        ("/v1/lookup", "pinned_only", "boolean"),
+    ] {
+        let params = spec["paths"][path]["get"]["parameters"].as_array().unwrap();
+        assert!(params.iter().any(|param| {
+            param["in"] == "query"
+                && param["name"] == name
+                && param["required"] == false
+                && param["schema"]["type"] == kind
+        }));
+    }
 
     let response = app
         .clone()
@@ -1557,8 +1565,6 @@ async fn admin_user_management_covers_create_patch_and_delete() {
     let bob_id = created["user"]["id"].as_str().unwrap().to_string();
     assert_eq!(created["user"]["role"], "user");
 
-    // The calling admin keeps their own role; otherwise the console could lock
-    // itself out of every admin-only route.
     let response = app
         .clone()
         .oneshot(request(
@@ -1584,7 +1590,6 @@ async fn admin_user_management_covers_create_patch_and_delete() {
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(body_json(response).await["user"]["role"], "admin");
 
-    // Disabling revokes the device tokens of that user right away.
     let code = create_pairing_code_for_user(&state.db, &bob_id, 10)
         .await
         .unwrap();
@@ -1667,8 +1672,6 @@ async fn non_admin_devices_cannot_manage_users() {
     let admin = pair(&state).await;
     let app = routes::app(state.clone());
 
-    // Pairing codes attach to the existing "default" user, so a second member
-    // has to be created by the admin and then paired explicitly.
     let created = body_json(
         app.clone()
             .oneshot(request(
@@ -1851,9 +1854,6 @@ async fn muted_notification_types_skip_the_inbox() {
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
 
-/// 多轮工具调用：mock provider 第一轮发 shell 调用，第二轮看到工具结果后给出最终
-/// 文本。这条路径此前只有 approvals 的间接覆盖（那里 suspend/resume 会插入审批），
-/// 没有"连续两轮自动完成"的直接用例。
 #[tokio::test]
 async fn multi_round_tool_call_completes_the_turn() {
     let (_dir, state) = test_state().await;
@@ -1890,7 +1890,6 @@ async fn multi_round_tool_call_completes_the_turn() {
     let turn = body_json(response).await;
     assert_eq!(turn["status"], "completed", "{turn}");
 
-    // 历史应当完整：user → assistant(带 tool_calls) → tool 结果 → assistant(最终文本)。
     let messages =
         personal_agent_backend::db::messages::final_messages(&state.db, &conversation_id)
             .await
@@ -1915,13 +1914,11 @@ async fn multi_round_tool_call_completes_the_turn() {
     );
 }
 
-/// 工具执行期间取消：turn 停在 cancelled，不会留下 running / waiting_approval 的残留。
 #[tokio::test]
 async fn cancel_during_tool_execution_stops_the_turn() {
     use std::sync::Arc;
     use std::time::Duration;
 
-    // 慢执行器：每次 /exec 睡 1 秒，给取消留出窗口。
     async fn slow_exec(axum::Json(_body): axum::Json<Value>) -> axum::Json<Value> {
         tokio::time::sleep(Duration::from_secs(1)).await;
         axum::Json(serde_json::json!({
@@ -2008,9 +2005,484 @@ async fn cancel_during_tool_execution_stops_the_turn() {
         .unwrap();
     let turn = body_json(response).await;
     assert_eq!(turn["status"], "cancelled", "{turn}");
-    // 取消后不能再有处于活动状态的 turn。
     let active = personal_agent_backend::db::turns::active_id(&state.db, &conversation_id)
         .await
         .unwrap();
     assert!(active.is_none(), "取消后仍存在活动 turn: {active:?}");
+}
+
+#[tokio::test]
+async fn resume_after_restart_keeps_completed_tool_and_claims_once() {
+    use personal_agent_backend::agent::providers::{MockProvider, Provider};
+    use personal_agent_backend::agent::types::{Message, ProviderEvent};
+    use personal_agent_backend::db::{messages, todos, turns};
+    use std::sync::Arc;
+    use tokio::sync::{Notify, mpsc};
+
+    struct PauseAfterTool(Arc<Notify>);
+    #[async_trait::async_trait]
+    impl Provider for PauseAfterTool {
+        async fn stream(
+            &self,
+            messages: Vec<Message>,
+            tools: Vec<Value>,
+            model: &str,
+            tx: mpsc::Sender<ProviderEvent>,
+        ) -> anyhow::Result<()> {
+            if messages.last().is_some_and(|m| m.role == "tool") {
+                self.0.notify_one();
+                tx.closed().await;
+                return Ok(());
+            }
+            MockProvider.stream(messages, tools, model, tx).await
+        }
+    }
+
+    let (_dir, state) = test_state().await;
+    let token = pair(&state).await;
+    let ready = Arc::new(Notify::new());
+    state.runtime.providers.register(
+        "mock",
+        Arc::new(PauseAfterTool(ready.clone())),
+        Some("mock-1".into()),
+    );
+    let app = routes::app(state.clone());
+    let conv = body_json(
+        app.clone()
+            .oneshot(request(
+                "POST",
+                "/v1/conversations",
+                Some(&token),
+                Some(serde_json::json!({})),
+            ))
+            .await
+            .unwrap(),
+    )
+    .await;
+    let cid = conv["id"].as_str().unwrap();
+    let handler = tokio::spawn(app.oneshot(request(
+        "POST",
+        &format!("/v1/conversations/{cid}/turns"),
+        Some(&token),
+        Some(serde_json::json!({
+            "text": r#"/direct-call todo {"action":"add","content":"persist exactly once"}"#,
+            "client_msg_id": "restart"
+        })),
+    )));
+    tokio::time::timeout(std::time::Duration::from_secs(10), ready.notified())
+        .await
+        .unwrap();
+    handler.abort();
+    let _ = handler.await;
+    let id = turns::active_id(&state.db, cid).await.unwrap().unwrap();
+    let before = turns::get(&state.db, &id).await.unwrap().unwrap();
+    assert!(before.total_tokens > 0);
+    state.db.close().await;
+    let state = build_state((*state.config).clone()).await.unwrap();
+    let app = routes::app(state.clone());
+    let path = format!("/v1/turns/{id}");
+    let interrupted = body_json(
+        app.clone()
+            .oneshot(request("GET", &path, Some(&token), None))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(interrupted["status"], "interrupted");
+    assert_eq!(interrupted["can_resume"], true);
+    let resume = || {
+        app.clone().oneshot(request(
+            "POST",
+            &format!("{path}/resume"),
+            Some(&token),
+            None,
+        ))
+    };
+    let (a, b) = tokio::join!(resume(), resume());
+    let mut statuses = [a.unwrap().status(), b.unwrap().status()];
+    statuses.sort();
+    assert_eq!(statuses, [StatusCode::OK, StatusCode::CONFLICT]);
+    let after = turns::get(&state.db, &id).await.unwrap().unwrap();
+    assert_eq!(after.status.as_str(), "completed");
+    assert_eq!(after.started_at, before.started_at);
+    assert!(after.total_tokens > before.total_tokens);
+    assert!(after.pending_calls_json.is_none());
+    assert_eq!(todos::count_open(&state.db, cid).await.unwrap(), 1);
+    let rows = messages::page_before(&state.db, cid, i64::MAX, 10)
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 4);
+    assert!(rows.iter().all(|m| m.draft_content.is_none()));
+}
+
+#[tokio::test]
+async fn resume_rejects_unsafe_or_superseded_turns() {
+    let (_dir, state) = test_state().await;
+    let token = pair(&state).await;
+    let app = routes::app(state.clone());
+    let conv = body_json(
+        app.clone()
+            .oneshot(request(
+                "POST",
+                "/v1/conversations",
+                Some(&token),
+                Some(serde_json::json!({})),
+            ))
+            .await
+            .unwrap(),
+    )
+    .await;
+    let cid = conv["id"].as_str().unwrap();
+    sqlx::query("INSERT INTO turns(id, conversation_id, user_id, bot_id, status, origin, created_at)
+        SELECT 'resume-test', id, user_id, bot_id, 'running', 'interactive', 'now' FROM conversations WHERE id = ?")
+        .bind(cid).execute(&state.db).await.unwrap();
+    sqlx::query("INSERT INTO messages(id,conversation_id,turn_id,role,content,created_at) VALUES('msg',?,'resume-test','user','hello','now')")
+        .bind(cid).execute(&state.db).await.unwrap();
+    let resume = || {
+        app.clone().oneshot(request(
+            "POST",
+            "/v1/turns/resume-test/resume",
+            Some(&token),
+            None,
+        ))
+    };
+    use personal_agent_backend::db::turns;
+    assert!(
+        turns::save_checkpoint(&state.db, "resume-test", "{}")
+            .await
+            .unwrap()
+    );
+    assert!(
+        turns::consume_checkpoint(&state.db, "resume-test")
+            .await
+            .unwrap()
+    );
+    turns::recover_interrupted(&state.db).await.unwrap();
+    assert_eq!(resume().await.unwrap().status(), StatusCode::CONFLICT);
+
+    sqlx::query("UPDATE turns SET status='running' WHERE id='resume-test'")
+        .execute(&state.db)
+        .await
+        .unwrap();
+    assert!(
+        turns::save_checkpoint(&state.db, "resume-test", "{}")
+            .await
+            .unwrap()
+    );
+    turns::recover_interrupted(&state.db).await.unwrap();
+    sqlx::query(
+        "INSERT INTO turns(id,conversation_id,user_id,bot_id,status,created_at)
+        SELECT 'newer',id,user_id,bot_id,'completed','now' FROM conversations WHERE id=?",
+    )
+    .bind(cid)
+    .execute(&state.db)
+    .await
+    .unwrap();
+    let old = app
+        .clone()
+        .oneshot(request("GET", "/v1/turns/resume-test", Some(&token), None))
+        .await
+        .unwrap();
+    assert_eq!(body_json(old).await["can_resume"], false);
+    assert_eq!(resume().await.unwrap().status(), StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn pending_inputs_are_versioned_durable_and_idempotent() {
+    use serde_json::json;
+    let dir = TempDir::new().unwrap();
+    let mut config = Config::build(dir.path().to_owned()).unwrap();
+    config.conversation_queue_enabled = true;
+    config.conversation_queue_user_ids.clear();
+    config.conversation_queue_dispatch = false;
+    let state = build_state(config.clone()).await.unwrap();
+    let token = pair(&state).await;
+    let app = routes::app(state.clone());
+    let create = app
+        .clone()
+        .oneshot(request(
+            "POST",
+            "/v1/conversations",
+            Some(&token),
+            Some(json!({})),
+        ))
+        .await
+        .unwrap();
+    let id = body_json(create).await["id"].as_str().unwrap().to_owned();
+    let path = format!("/v1/conversations/{id}/queue");
+    let send = |key: &str| {
+        request(
+            "POST",
+            &path,
+            Some(&token),
+            Some(json!({"client_msg_id": key, "text":key})),
+        )
+    };
+    let (r1, r2) = tokio::join!(
+        app.clone().oneshot(send("first")),
+        app.clone().oneshot(send("first"))
+    );
+    let first = body_json(r1.unwrap()).await;
+    assert_eq!(first["revision"], 1, "{first}");
+    assert_eq!(first, body_json(r2.unwrap()).await);
+    let changed = request(
+        "POST",
+        &path,
+        Some(&token),
+        Some(json!({"client_msg_id":"first","text":"changed"})),
+    );
+    assert_eq!(
+        app.clone().oneshot(changed).await.unwrap().status(),
+        StatusCode::CONFLICT
+    );
+    let second = body_json(app.clone().oneshot(send("second")).await.unwrap()).await;
+    let a = first["receipt"]["id"].as_str().unwrap();
+    let b = second["receipt"]["id"].as_str().unwrap();
+    assert_ne!(a, b);
+    let sort = |ids: Value| {
+        request(
+            "POST",
+            &format!("{path}/reorder"),
+            Some(&token),
+            Some(json!({"revision":2, "ids":ids})),
+        )
+    };
+    for ids in [json!([a]), json!([a, a]), json!([a, "foreign"])] {
+        assert_eq!(
+            app.clone().oneshot(sort(ids)).await.unwrap().status(),
+            StatusCode::BAD_REQUEST
+        );
+    }
+    let (r1, r2) = tokio::join!(
+        app.clone().oneshot(sort(json!([b, a]))),
+        app.clone().oneshot(sort(json!([b, a])))
+    );
+    let mut status = [r1.unwrap().status(), r2.unwrap().status()];
+    status.sort();
+    assert_eq!(status, [StatusCode::OK, StatusCode::CONFLICT]);
+    let edit = request(
+        "PATCH",
+        &format!("{path}/{b}"),
+        Some(&token),
+        Some(json!({"revision":3,"text":"edited","attachments":[]})),
+    );
+    let result = body_json(app.clone().oneshot(edit).await.unwrap()).await;
+    assert_eq!(result["items"][0]["text"], "edited");
+    assert_eq!(
+        body_json(app.clone().oneshot(send("second")).await.unwrap()).await,
+        json!({
+            "receipt":second["receipt"],"revision":4,"enabled":true,"dispatch_enabled":false,"pause_reason":null,
+            "blocked_item_id":null,"predecessor_id":null,"items":result["items"]
+        })
+    );
+    let remove = || {
+        request(
+            "DELETE",
+            &format!("{path}/{a}?revision=4"),
+            Some(&token),
+            None,
+        )
+    };
+    for _ in 0..2 {
+        let state = body_json(app.clone().oneshot(remove()).await.unwrap()).await;
+        assert_eq!(state["revision"], 5);
+        assert_eq!(state["items"].as_array().unwrap().len(), 1);
+    }
+    let repeated = body_json(app.clone().oneshot(send("first")).await.unwrap()).await;
+    assert_eq!(repeated["receipt"]["withdrawn"], true);
+    let erased: bool = sqlx::query_scalar(
+        "SELECT text IS NULL AND attachments IS NULL FROM queue_items WHERE id=?",
+    )
+    .bind(a)
+    .fetch_one(&state.db)
+    .await
+    .unwrap();
+    assert!(erased);
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM turns")
+        .fetch_one(&state.db)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+    state.db.close().await;
+    config.conversation_queue_enabled = false;
+    let state = build_state(config).await.unwrap();
+    let app = routes::app(state.clone());
+    let restored = body_json(
+        app.clone()
+            .oneshot(request("GET", &path, Some(&token), None))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(restored["enabled"], false);
+    assert_eq!(restored["items"][0]["text"], "edited");
+    assert_eq!(
+        app.clone()
+            .oneshot(send("disabled"))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    let remove = request(
+        "DELETE",
+        &format!("{path}/{b}?revision=5"),
+        Some(&token),
+        None,
+    );
+    assert_eq!(
+        app.clone().oneshot(remove).await.unwrap().status(),
+        StatusCode::OK
+    );
+    let delete = request(
+        "DELETE",
+        &format!("/v1/conversations/{id}"),
+        Some(&token),
+        None,
+    );
+    assert!(app.oneshot(delete).await.unwrap().status().is_success());
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM queue_items")
+        .fetch_one(&state.db)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+}
+
+#[tokio::test]
+async fn pause_retains_slot_checks_permissions_budget_and_message_frontier_on_resume() {
+    use personal_agent_backend::db::{self, turns};
+    let dir = TempDir::new().unwrap();
+    let mut cfg = Config::build(dir.path().to_owned()).unwrap();
+    cfg.model_provider = "mock".into();
+    cfg.turn_inline = true;
+    cfg.turn_pause_enabled = true;
+    cfg.turn_pause_user_ids = vec!["default".into()];
+    cfg.max_concurrent_turns_per_user = 1;
+    let state = build_state(cfg.clone()).await.unwrap();
+    let token = pair(&state).await;
+    let app = routes::app(state.clone());
+    db::conversations::create(
+        &state.db,
+        "pause-here",
+        "default",
+        "default",
+        "test",
+        &db::now_iso(),
+    )
+    .await
+    .unwrap();
+    sqlx::raw_sql("INSERT INTO turns(id,conversation_id,status,origin,created_at,total_tokens,input_tokens)
+        VALUES('pt','pause-here','running','interactive','now',50,50);
+        INSERT INTO messages(id,conversation_id,turn_id,role,content,created_at) VALUES('pm','pause-here','pt','user','hello','now');")
+        .execute(&state.db).await.unwrap();
+    let post = |action: &str| {
+        app.clone().oneshot(request(
+            "POST",
+            &format!("/v1/turns/pt/{action}"),
+            Some(&token),
+            None,
+        ))
+    };
+    let (a, b) = tokio::join!(post("pause"), post("pause"));
+    for r in [a, b] {
+        assert_eq!(body_json(r.unwrap()).await["pause_requested"], true);
+    }
+    let requests: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM events WHERE turn_id='pt' AND type='turn.pause_requested'",
+    )
+    .fetch_one(&state.db)
+    .await
+    .unwrap();
+    assert_eq!(requests, 1);
+    assert!(turns::save_checkpoint(&state.db, "pt", "{}").await.unwrap());
+    assert!(!turns::consume_checkpoint(&state.db, "pt").await.unwrap());
+    sqlx::query("UPDATE turns SET status='paused' WHERE id='pt'")
+        .execute(&state.db)
+        .await
+        .unwrap();
+    assert_eq!(
+        turns::count_active_for_user(&state.db, "default")
+            .await
+            .unwrap(),
+        1
+    );
+    assert!(sqlx::query("INSERT INTO turns (id,conversation_id,status,created_at) VALUES ('pt2','pause-here','queued','now')")
+        .execute(&state.db).await.is_err());
+    assert_eq!(turns::recover_interrupted(&state.db).await.unwrap(), 0);
+    let check = || {
+        app.clone()
+            .oneshot(request("GET", "/v1/turns/pt", Some(&token), None))
+    };
+    let paused = body_json(check().await.unwrap()).await;
+    assert_eq!(paused["status"], "paused");
+    assert_eq!(paused["can_resume"], true);
+    assert_eq!(paused["pause_requested"], false);
+    sqlx::query("UPDATE conversations SET archived_at='t' WHERE id='pause-here'")
+        .execute(&state.db)
+        .await
+        .unwrap();
+    assert_eq!(post("resume").await.unwrap().status(), StatusCode::CONFLICT);
+    sqlx::query("UPDATE conversations SET archived_at=NULL WHERE id='pause-here'")
+        .execute(&state.db)
+        .await
+        .unwrap();
+    db::settings::set(&state.db, "default", "max_turn_tokens", "20")
+        .await
+        .unwrap();
+    assert_eq!(post("resume").await.unwrap().status(), StatusCode::CONFLICT);
+    db::settings::set(&state.db, "default", "max_turn_tokens", "200000")
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO messages(id,conversation_id,turn_id,role,content,created_at) VALUES('late','pause-here','pt','user','changed','now')")
+        .execute(&state.db).await.unwrap();
+    assert_eq!(body_json(check().await.unwrap()).await["can_resume"], false);
+    assert_eq!(post("resume").await.unwrap().status(), StatusCode::CONFLICT);
+    sqlx::query("DELETE FROM messages WHERE id='late'")
+        .execute(&state.db)
+        .await
+        .unwrap();
+    cfg.turn_pause_enabled = false;
+    let restarted = build_state(cfg).await.unwrap();
+    let app = routes::app(restarted.clone());
+    let resume = || {
+        app.clone()
+            .oneshot(request("POST", "/v1/turns/pt/resume", Some(&token), None))
+    };
+    let (a, b) = tokio::join!(resume(), resume());
+    let mut result = [a.unwrap().status(), b.unwrap().status()];
+    result.sort();
+    assert_eq!(result, [StatusCode::OK, StatusCode::CONFLICT]);
+    let resumed = turns::get(&restarted.db, "pt").await.unwrap().unwrap();
+    assert_eq!(resumed.status.as_str(), "completed");
+    assert!(resumed.input_tokens > 50);
+}
+
+#[tokio::test]
+async fn cancelling_paused_task_supersedes_resume_even_with_rollout_off() {
+    let (_dir, state) = test_state().await;
+    let token = pair(&state).await;
+    let app = routes::app(state.clone());
+    sqlx::raw_sql("INSERT INTO conversations(id,title,created_at,updated_at) VALUES ('locked','test','t','t');
+      INSERT INTO turns(id,conversation_id,status,origin,created_at,pending_calls_json)
+      VALUES('aborted','locked','paused','interactive','t','{\"next_step_v1\":{},\"after_seq\":1}');")
+      .execute(&state.db).await.unwrap();
+    let post = |action: &str| {
+        app.clone().oneshot(request(
+            "POST",
+            &format!("/v1/turns/aborted/{action}"),
+            Some(&token),
+            None,
+        ))
+    };
+    assert_eq!(
+        body_json(post("cancel").await.unwrap()).await["status"],
+        "cancelled"
+    );
+    assert_eq!(post("resume").await.unwrap().status(), StatusCode::CONFLICT);
+    assert_eq!(
+        personal_agent_backend::db::turns::count_active_for_user(&state.db, "default")
+            .await
+            .unwrap(),
+        0
+    );
 }

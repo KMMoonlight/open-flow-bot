@@ -1,10 +1,3 @@
-//! 一个 step 的落库与记账。
-//!
-//! 三件事必须一起做，顺序也不能换：把流式草稿转成正式消息（或用 `drop_message`
-//! 丢掉空草稿）、写用量、查本轮的 token 预算。预算判断放在落库之后，是为了让
-//! "花超了"的那一轮消息仍然留在历史里——用户能看到模型说了什么，而不是只有一条
-//! 失败终态。
-
 use anyhow::Result;
 use serde_json::Value;
 
@@ -12,15 +5,11 @@ use crate::agent::runtime::AgentRuntime;
 use crate::agent::types::ToolCall;
 use crate::db::models::TurnRow;
 
-/// 落库完成后是否还能继续这一轮。
 pub(crate) enum StepFlow {
-    /// 继续执行工具调用或进入下一轮。
     Continue,
-    /// 本轮 token 预算已超，失败已落库，`run_loop` 应当结束。
     Done,
 }
 
-/// 落库阶段的输入。
 pub(crate) struct PersistInputs<'a> {
     pub message_id: &'a str,
     pub message_seq: i64,
@@ -41,15 +30,19 @@ impl AgentRuntime {
         step: PersistInputs<'_>,
     ) -> Result<StepFlow> {
         if !step.text.is_empty() || !step.calls.is_empty() {
-            self.finish_assistant_message(
-                turn,
-                step.message_seq,
-                step.message_id,
-                step.text,
-                step.calls.to_vec(),
-                step.reasoning,
-            )
-            .await?;
+            if !self
+                .finish_assistant_message(
+                    turn,
+                    step.message_seq,
+                    step.message_id,
+                    step.text,
+                    step.calls.to_vec(),
+                    step.reasoning,
+                )
+                .await?
+            {
+                return Ok(StepFlow::Done);
+            }
         } else {
             self.drop_message(turn, step.message_seq).await?;
         }
@@ -78,7 +71,6 @@ mod tests {
     use crate::state::build_state;
     use tempfile::TempDir;
 
-    /// 最小可跑环境：mock provider + 一条会话 + 一个 queued turn。
     async fn setup() -> (TempDir, crate::state::AppState, TurnRow) {
         let dir = TempDir::new().unwrap();
         let mut config = crate::config::Config::build(dir.path().to_path_buf()).unwrap();
@@ -116,7 +108,59 @@ mod tests {
         (dir, state, turn)
     }
 
-    /// 正常路径：草稿转正式消息、写用量，返回 `Continue` 让循环继续。
+    #[tokio::test]
+    async fn stop_keeps_only_the_visible_prefix_and_discards_late_replies() {
+        let (_dir, state, turn) = setup().await;
+        let seq = state
+            .runtime
+            .begin_assistant_draft(&turn, "before-stop")
+            .await
+            .unwrap();
+        state
+            .runtime
+            .update_draft(seq, "已整理第一份")
+            .await
+            .unwrap();
+        assert_eq!(
+            crate::db::turns::cancel(&state.db, &turn.id, &crate::db::now_iso(), true)
+                .await
+                .unwrap(),
+            1
+        );
+        state.runtime.update_draft(seq, "迟到的补充").await.unwrap();
+        let flow = state
+            .runtime
+            .persist_step(
+                &turn,
+                PersistInputs {
+                    message_id: "before-stop",
+                    message_seq: seq,
+                    text: "全部完成",
+                    calls: &[],
+                    reasoning: &[],
+                    input_tokens_total: 10,
+                    output_tokens_total: 5,
+                    input_price: 1.0,
+                    output_price: 2.0,
+                    max_turn_tokens: 0,
+                },
+            )
+            .await
+            .unwrap();
+        assert!(matches!(flow, StepFlow::Done));
+        let messages = crate::db::messages::page_after(&state.db, "conv-1", 0, 10)
+            .await
+            .unwrap();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].draft_content.as_deref(), Some("已整理第一份"));
+        assert!(
+            crate::db::messages::final_messages(&state.db, "conv-1")
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+
     #[tokio::test]
     async fn persists_the_message_and_continues() {
         let (_dir, state, turn) = setup().await;
@@ -163,7 +207,6 @@ mod tests {
         assert_eq!(stored.output_tokens, 5);
     }
 
-    /// 空回答（无文本也无调用）：草稿要被丢掉，不能留一条空 assistant 消息。
     #[tokio::test]
     async fn drops_an_empty_draft() {
         let (_dir, state, turn) = setup().await;
@@ -198,8 +241,6 @@ mod tests {
         assert!(messages.is_empty(), "空草稿应当被删掉: {messages:?}");
     }
 
-    /// 本轮 token 预算超了：消息仍然落库（用户要看到模型说了什么），但返回
-    /// `Done` 并写失败终态。
     #[tokio::test]
     async fn stops_when_the_turn_budget_is_spent() {
         let (_dir, state, turn) = setup().await;
@@ -234,14 +275,12 @@ mod tests {
             .unwrap();
         assert_eq!(stored.status, TurnStatus::Failed);
         assert_eq!(stored.error.as_deref(), Some("turn token budget exceeded"));
-        // 超预算的那条消息仍在历史里。
         let messages = crate::db::messages::final_messages(&state.db, "conv-1")
             .await
             .unwrap();
         assert!(messages.iter().any(|message| message.content == "spent"));
     }
 
-    /// 用量是累加的：两次 persist 之后 turn 上的 token 应当是总和。
     #[tokio::test]
     async fn usage_accumulates_across_steps() {
         let (_dir, state, turn) = setup().await;
@@ -276,7 +315,6 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        // 第二次写入的是"累计值"而非增量，所以取最后一次的值。
         assert_eq!(stored.input_tokens, 20);
         assert_eq!(stored.output_tokens, 10);
     }

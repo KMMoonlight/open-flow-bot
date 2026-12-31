@@ -1,26 +1,11 @@
-//! `events` 表的全部读写。
-//!
-//! `events` 是同步协议的水位来源：`id` 单调递增，客户端用 `since_seq` 拉增量。
-//! 因此这里的所有查询都按 `id` 排序，且不提供跨用户读取的口子。
-//!
-//! 这一层只做 SQL 与行映射，不碰 JSON 序列化：`payload_json` 由调用方传入，
-//! 这样错误类型保持在 `sqlx::Error` 一个维度上。
-
 use sqlx::SqlitePool;
 
 use super::models::EventCursor;
 use crate::events::Event;
 
-/// 重放用的列清单。
-///
-/// [`replay`] 按**位置**把结果映射进 tuple，所以这里的顺序必须与
-/// [`replay`] 里的 tuple 类型逐项对应——换序不会报错，但会让广播出去的
-/// 事件字段错位。
 const EVENT_COLUMNS: &str =
     "id, user_id, bot_id, type, conversation_id, turn_id, message_seq, payload_json, created_at";
 
-/// 一条待写入的事件。`payload_json` 由调用方序列化，避免在持久化层引入
-/// 第二个错误类型。
 pub struct NewEvent<'a> {
     pub user_id: &'a str,
     pub bot_id: &'a str,
@@ -31,11 +16,6 @@ pub struct NewEvent<'a> {
     pub payload_json: &'a str,
 }
 
-/// 事件所属的用户与 Bot。
-///
-/// 事件表存了冗余的 `user_id` / `bot_id` 以支持按用户过滤，两个 id 只能从会话
-/// 或 turn 反查。`conversation_id` 优先：它比 `turn_id` 更具体，且未命中时直接
-/// 回退到 `default`，不再尝试 `turn_id`（保持与历史行为一致）。
 pub async fn owner_for(
     db: &SqlitePool,
     conversation_id: Option<&str>,
@@ -59,12 +39,10 @@ pub async fn owner_for(
     Ok(found.unwrap_or_else(|| ("default".into(), "default".into())))
 }
 
-/// 写入一条事件，返回 `(seq, created_at)`。
-///
-/// 两个返回值都来自本次写入：`seq` 是 `last_insert_rowid()`，`created_at` 是
-/// 写入时取的时间戳，调用方据此组装 [`Event`]，保证返回给客户端的时间与库里
-/// 存的完全一致。
-pub async fn insert(db: &SqlitePool, new: NewEvent<'_>) -> Result<(i64, String), sqlx::Error> {
+pub async fn insert<'e>(
+    db: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    new: NewEvent<'_>,
+) -> Result<(i64, String), sqlx::Error> {
     let ts = crate::db::now_iso();
     let result = sqlx::query(
         "INSERT INTO events(user_id, bot_id, type, conversation_id, turn_id, message_seq, payload_json, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
@@ -82,7 +60,6 @@ pub async fn insert(db: &SqlitePool, new: NewEvent<'_>) -> Result<(i64, String),
     Ok((result.last_insert_rowid(), ts))
 }
 
-/// 用户当前的最大事件序号。WebSocket 握手用它告诉客户端服务端水位。
 pub async fn max_seq(db: &SqlitePool, user_id: &str) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar("SELECT COALESCE(MAX(id), 0) FROM events WHERE user_id = ?")
         .bind(user_id)
@@ -90,7 +67,6 @@ pub async fn max_seq(db: &SqlitePool, user_id: &str) -> Result<i64, sqlx::Error>
         .await
 }
 
-/// 水位之后还有多少条事件。握手用它判断重放是否被截断。
 pub async fn count_after(
     db: &SqlitePool,
     user_id: &str,
@@ -103,10 +79,6 @@ pub async fn count_after(
         .await
 }
 
-/// 重放水位之后的事件，按 `id` 升序，最多 `limit` 条。
-///
-/// `payload_json` 解析失败时降级为 `null`：一条坏事件不应该打断整个连接，
-/// 客户端仍能靠 `seq` 推进水位。
 pub async fn replay(
     db: &SqlitePool,
     user_id: &str,
@@ -125,7 +97,6 @@ pub async fn replay(
         String,
     );
     let rows: Vec<Row> = sqlx::query_as(&format!(
-        // 拼接的只有上面的编译期常量，没有外部输入。
         "SELECT {EVENT_COLUMNS} FROM events WHERE id > ? AND user_id = ? ORDER BY id ASC LIMIT ?"
     ))
     .bind(since_seq)
@@ -161,7 +132,6 @@ pub async fn replay(
         .collect())
 }
 
-/// 增量同步用的游标投影：只取三类引用，不读 `payload_json`。
 pub(crate) async fn cursors(
     db: &SqlitePool,
     user_id: &str,
@@ -178,9 +148,6 @@ pub(crate) async fn cursors(
     .await
 }
 
-/// 删除某个会话的全部事件。
-///
-/// 接受任意 executor，因为删除会话时它必须复用调用方的事务（`&mut *tx`）。
 pub async fn delete_for_conversation<'e, E>(
     executor: E,
     conversation_id: &str,
@@ -216,7 +183,6 @@ mod tests {
         pool
     }
 
-    /// 写一条事件并返回 `(seq, ts)`，payload 由调用方给 JSON 文本。
     async fn write(
         db: &SqlitePool,
         user_id: &str,
@@ -257,7 +223,6 @@ mod tests {
         .await;
         let (second_seq, _) =
             write(&db, "user-1", "bot-1", "turn.completed", None, None, "{}").await;
-        // 另一个用户的事件必须被过滤掉，否则会串号广播。
         write(&db, "user-2", "bot-9", "turn.started", None, None, "{}").await;
 
         assert!(second_seq > first_seq);
@@ -267,7 +232,6 @@ mod tests {
         let replayed = replay(&db, "user-1", 0, 10).await.unwrap();
         assert_eq!(replayed.len(), 2);
 
-        // 逐字段断言：replay 按列位置构造 Event，列序错位不会有编译错误。
         let first = &replayed[0];
         assert_eq!(first.seq, first_seq);
         assert_eq!(first.user_id, "user-1");
@@ -281,7 +245,6 @@ mod tests {
         assert_eq!(replayed[1].seq, second_seq);
         assert_eq!(replayed[1].event, "turn.completed");
 
-        // limit 生效；游标从水位继续。
         assert_eq!(replay(&db, "user-1", 0, 1).await.unwrap().len(), 1);
         let page = replay(&db, "user-1", first_seq, 10).await.unwrap();
         assert_eq!(page.len(), 1);
@@ -299,7 +262,6 @@ mod tests {
     #[tokio::test]
     async fn owner_prefers_conversation_and_never_falls_back_to_turn() {
         let db = pool().await;
-        // 故意让 turn 的归属与 conversation 不同，才能分辨优先级。
         sqlx::query(
             "INSERT INTO turns(id, conversation_id, user_id, bot_id, status, origin, created_at) VALUES('turn-1', 'conv-1', 'user-2', 'bot-2', 'queued', 'interactive', 'now')",
         )
@@ -317,7 +279,6 @@ mod tests {
             owner_for(&db, None, Some("turn-1")).await.unwrap(),
             ("user-2".to_string(), "bot-2".to_string())
         );
-        // conversation 未命中时不回落到 turn，直接 default。
         assert_eq!(
             owner_for(&db, Some("missing"), Some("turn-1"))
                 .await
@@ -363,8 +324,6 @@ mod tests {
         write(&db, "user-1", "bot-1", "a", Some("conv-1"), None, "{}").await;
         write(&db, "user-1", "bot-1", "b", Some("conv-2"), None, "{}").await;
 
-        // 与调用方一致：删除发生在调用方的事务里，提交后才生效。这里不读中间
-        // 状态——池只有一条连接（内存库要求），事务未提交时读会等锁。
         let mut tx = db.begin().await.unwrap();
         let removed = delete_for_conversation(&mut *tx, "conv-1").await.unwrap();
         tx.commit().await.unwrap();

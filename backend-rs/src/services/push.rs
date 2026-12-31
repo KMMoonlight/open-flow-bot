@@ -31,9 +31,6 @@ pub async fn notify_event(
     notify(config, db, user_id, event_type, "event", payload).await;
 }
 
-/// Same as [`notify_event`], but honours the user's notification preferences
-/// (mute list, quiet hours, daily cap). Approvals call `notify_approval`
-/// directly because they expire and must not be silenced.
 pub async fn notify_event_if_allowed(
     config: &Config,
     db: &SqlitePool,
@@ -55,6 +52,21 @@ async fn notify(
     payload_key: &str,
     payload: Value,
 ) {
+    if config.permits("web_push", user_id) {
+        let (c, pool, u, event) = (
+            config.clone(),
+            db.clone(),
+            user_id.to_string(),
+            event_type.to_string(),
+        );
+        let notice = payload
+            .get("notification_id")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        tokio::spawn(async move {
+            let _ = super::web_push::deliver(&c, &pool, &u, &event, notice.as_deref()).await;
+        });
+    }
     let targets: Vec<PushTarget> = sqlx::query_as(
         "SELECT id AS device_id, push_token FROM devices WHERE user_id = ? AND revoked_at IS NULL AND lower(push_provider) = 'webhook' AND push_token IS NOT NULL AND push_token != ''",
     )
@@ -65,6 +77,9 @@ async fn notify(
 
     let client = reqwest::Client::new();
     for target in &targets {
+        if !crate::db::account_limits::connected(db, user_id, &target.device_id).await {
+            continue;
+        }
         let body = json!({
             "type": event_type,
             "server": config.public_base_url,
@@ -78,10 +93,16 @@ async fn notify(
             .send()
             .await
         {
-            tracing::warn!(%error, device_id = %target.device_id, "device push webhook failed");
+            tracing::warn!(timeout=error.is_timeout(), device_id = %target.device_id, "device push webhook failed");
         }
     }
 
+    if !crate::db::account_limits::active(db, user_id)
+        .await
+        .unwrap_or(false)
+    {
+        return;
+    }
     let Some(url) = &config.push_webhook_url else {
         return;
     };
@@ -98,6 +119,6 @@ async fn notify(
         .send()
         .await
     {
-        tracing::warn!(%error, "push webhook failed");
+        tracing::warn!(timeout = error.is_timeout(), "push webhook failed");
     }
 }

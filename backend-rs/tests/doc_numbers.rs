@@ -1,15 +1,3 @@
-//! 文档里的数字 vs 代码里的实测。
-//!
-//! 这些数字（各层还剩几处 SQL、`Json<Value>` 还剩几处、生成了几个类型文件）以前是用
-//! `grep` 数一眼写进文档的，于是反复出现同一类错误：
-//!
-//! - `grep -c "sqlx::query"` **会把注释里提到的 `sqlx::query_as` 也算进去**；
-//! - 只扫 `routes/ services/ agent/ bin/`，**漏掉顶层 `src/*.rs`**；
-//! - 表格几行加起来不等于声称的合计。
-//!
-//! 这个测试把"文档声明"与"实测"钉在一起：改代码不更新文档会红，改文档写错数也会红。
-//! 数的时候跳过 `//` 行注释与块注释——这是上面那条错误的直接来源。
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -22,7 +10,6 @@ fn read(relative: &str) -> String {
         .unwrap_or_else(|error| panic!("读不到 {relative}: {error}"))
 }
 
-/// 统计一个文件里真正的 `sqlx::query*` 调用，**跳过注释**。
 fn count_calls(path: &Path) -> usize {
     let text = std::fs::read_to_string(path).unwrap_or_default();
     let mut total = 0;
@@ -71,9 +58,6 @@ fn count_dir(relative: &str) -> usize {
     total
 }
 
-/// 从 markdown 表格里取"某个首列标签对应行的**最后一个**以数字开头的格子"。
-///
-/// 取最后一个而不是第一个：这些表格是"开工 → 现在"两列，第一个数字是开工前的。
 fn table_number(doc: &str, row_prefix: &str) -> usize {
     let row = doc
         .lines()
@@ -112,7 +96,6 @@ fn sql_layer_counts_in_batch_3_doc_match_the_code() {
         );
     }
 
-    // 顶层模块必须已经收编干净（曾经整块漏在统计外）。
     assert_eq!(
         count_calls(&root().join("src/auth.rs")),
         0,
@@ -126,9 +109,7 @@ fn sql_layer_counts_in_batch_3_doc_match_the_code() {
 }
 
 #[test]
-fn unttyped_route_responses_match_the_documented_five() {
-    // 本批范围只到 `src/routes/`。执行器的 `src/executor/routes.rs` 另有一批，
-    // 响应来自子进程/浏览器侧车，不在 #21 范围内（文档已声明）。
+fn untyped_route_responses_match_the_documented_four() {
     let mut total = 0;
     let mut stack = vec![root().join("src/routes")];
     while let Some(path) = stack.pop() {
@@ -151,8 +132,8 @@ fn unttyped_route_responses_match_the_documented_five() {
         }
     }
     assert_eq!(
-        total, 5,
-        "`src/routes/` 的 `ApiResult<Json<Value>>` 应为 5（snapshots 4 + mcp/call 1），实测 {total}"
+        total, 4,
+        "`src/routes/` 的 `ApiResult<Json<Value>>` 应为 4（snapshots 3 + mcp/call 1），实测 {total}"
     );
 }
 

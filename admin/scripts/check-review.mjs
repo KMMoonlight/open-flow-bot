@@ -1,0 +1,1259 @@
+import assert from 'node:assert/strict';
+import { randomUUID,createHash } from 'node:crypto';
+import { mkdir, readFile, writeFile, unlink, rename } from 'node:fs/promises';
+import { join } from 'node:path';
+import { parseArgs } from 'node:util';
+import { fixture, until } from './queue-fixture.mjs';
+
+const {values: options} = parseArgs({options: {
+  'api-only':{type:'boolean'}, 'web-only':{type:'boolean'}, 'pause-only':{type:'boolean'},
+  'delivery-only':{type:'boolean'}, 'conversation-only':{type:'boolean'}, rounds:{type:'string',default:'1'},
+}});
+const rounds = Number(options.rounds);
+assert.ok(Number.isSafeInteger(rounds) && rounds>0);
+assert.ok(!(options['api-only'] && options['web-only']));
+assert.ok(!(options['pause-only'] && options['delivery-only']));
+const send = text => ({text, client_msg_id:randomUUID()});
+const call = (name,args)=>({name,arguments:JSON.stringify(args)});
+const write = (path,content)=>call('write_file',{path,content});
+const shell = command=>call('shell',{command});
+const pass = {text:'已完成核对，结果符合要求。'};
+const sideText = '本次已保存工作进度，可以继续整理摘要。';
+
+function model() {
+  let plan=[], toolGate, sideGate;
+  const gates=new Set(), tools=[], main=[], side=[];
+  return {
+    tools,main,side, realExecutor:true, review:false, commands:new Set(['printf "ready"', 'python3 -B merge.py', 'python3 -B -m unittest']),
+    gate() {
+      const wait=Promise.withResolvers();
+      gates.add(wait);
+      return {release:wait.resolve, wait:()=>until(()=>wait.entered,'test boundary',18000),
+        async stop() {wait.entered=true; await wait.promise;}};
+    },
+    releaseAll(){for (const g of gates) g.resolve();},
+    next(responses,gate){assert.equal(plan.length,0,'all planned calls must finish'); plan=[...responses];toolGate=gate;},
+    holdSide(gate){sideGate=gate;},
+    async afterTool(url,body,status) {
+      tools.push({url,body,status});
+      if (toolGate?.url===url) {const active=toolGate; toolGate=null;await active.gate.stop();}
+    },
+    async onRequest(messages,res,payload) {
+      const isSide=messages[0].content.includes('Answer a side question');
+      let next;
+      if (isSide) {
+        assert.equal(payload.tools?.length ?? 0,0);
+        side.push(messages);
+        if (sideGate) {const gate=sideGate;sideGate=null;await gate.stop();}
+        next=messages.at(-1).content==='尝试工具' ? {calls:[write('side.txt','bad')]} : {text:sideText};
+      } else {
+        main.push(messages);
+        next=plan.shift();
+        assert.ok(next, 'unexpected main request '+main.length);
+      }
+      if(next.gate) await next.gate.stop();
+      if(res.destroyed)return true;
+      if(next.failure) {
+        res.writeHead(400,{'content-type':'application/json'});
+        res.end(JSON.stringify({error:{type:'invalid_request_error',message:'revision unavailable'}}));
+        return true;
+      }
+      const delta=next.calls ? {tool_calls:next.calls.map((fn,index)=>({id:randomUUID(),index,type:'function',function:fn}))}
+        : {content:next.text};
+      const choices=[{index:0,delta,finish_reason:next.calls?'tool_calls':'stop'}];
+      const usage={prompt_tokens:100,completion_tokens:20,total_tokens:120};
+      res.writeHead(200,{'content-type':'text/event-stream'});
+      res.end('data: '+JSON.stringify({choices,usage})+'\n\ndata: [DONE]\n\n');
+      return true;
+    },
+  };
+}
+
+async function setup(env) {
+  const {request,dev,alice,root}=env;
+  const workspace=join(root,'workspaces',alice.user_id);
+  await mkdir(workspace,{recursive:true});
+  const configure=extra=>request('/bots/'+dev.id+'/settings',{
+    allowed_tools:['read_file','write_file','ask_user','shell','send_file'], model_provider:'openai',
+    model:'queue-fixture',approval_mode:'off',approval_enabled:false,max_steps:12,
+    input_cost_per_million:1,output_cost_per_million:2,...extra,
+  },{method:'PUT'});
+  await configure({});
+  async function start(text,attachments=[]) {
+    const path=await env.conversation(text);
+    const turn=await request(path+'/turns',{...send(text),attachments});
+    const base='/turns/'+turn.id;
+    const status=state=>until(async()=>{
+      const t=await request(base);
+      if (['completed','failed','cancelled','interrupted'].includes(t.status)) assert.equal(t.status,state,t.error??'terminal state');
+      return t.status===state && t;
+    },state+' task',25000);
+    return {path,base,turn,status};
+  }
+  return {workspace,start,configure};
+}
+const ask=(info,question)=>({question,through_seq:info.through_seq,quote:info.quote,client_msg_id:randomUUID()});
+async function pauseApi(env,engine,helpers) {
+  const {request,restart,bob,alice}=env;
+  const {workspace,start,configure}=helpers;
+  for(let n=0;n<rounds;n++){
+    const gate=engine.gate(), resumed=engine.gate();
+    const main=engine.main.length, writes=()=>engine.tools.filter(r=>r.url==='/write').length;
+    const before=writes();
+    engine.next([{calls:[write('notes.txt','saved '+n)]},{...pass,gate:resumed},pass],{url:'/write',gate});
+    const {base,path,turn,status}=await start('整理测试笔记 '+n);
+    await gate.wait();
+    assert.equal(await readFile(join(workspace,'notes.txt'),'utf8'),'saved '+n);
+    await request(base+'/pause',{}, {token:bob.token,status:404});
+    await request(base+'/side',null, {token:bob.token,status:404});
+    await request(path+'/queue',send('下一项工作 '+n));
+    const pausing=await Promise.all([request(base+'/pause',{}), request(base+'/pause',{})]);
+    assert.ok(pausing.every(t=>t.pause_requested && t.status==='running'));
+    assert.equal((await request(base+'/execution')).summary.action,'pausing');
+    assert.equal(engine.main.length,main+1);
+    gate.release();
+    const paused=await status('paused');
+    assert.ok(paused.can_resume && !paused.pause_requested);
+    assert.equal(paused.usage.total_tokens,120);
+    assert.equal((await request(base+'/execution')).summary.action,'paused');
+    assert.ok(!(await request('/executions?filter=attention')).items.some(t=>t.id===turn.id));
+    assert.ok((await request('/executions')).items.some(t=>t.id===turn.id&&t.status==='paused'));
+    assert.ok(!(await request('/executions/decisions')).items.some(t=>t.id===turn.id));
+    assert.equal((await request(path+'/queue')).items.length,1);
+    await request(path+'/turns',send('并发任务'),{status:409});
+    const other=await env.conversation();
+    await request(other+'/turns',send('其他会话'),{status:429});
+    const info=await request(base+'/side');
+    assert.equal(info.tool_results,1);
+    assert.equal(info.input_price,1);
+    assert.equal(info.output_price,2);
+    const old=await request('/metrics'), question=ask(info,'现在进度如何？ '+n);
+    const beforeSide=engine.side.length;
+    const [a,b]=await Promise.all([request(base+'/side',question),request(base+'/side',question)]);
+    assert.equal(a.id,b.id);
+    const find=async()=> (await request(base+'/side')).items.find(r=>r.id===a.id && r.status!=='running');
+    const answer=await until(find,'side answer');
+    assert.equal(answer.answer,sideText);
+    assert.equal(answer.through_seq,info.through_seq);
+    assert.equal(answer.cost_usd,0.00014);
+    assert.equal(answer.estimated,false);
+    assert.equal(engine.side.length,beforeSide+1);
+    assert.equal((await request('/metrics')).total_tokens-old.total_tokens,120);
+    assert.deepEqual((await request(base)).usage,paused.usage);
+    await request(base+'/side',{...question,question:'其他问题'},{status:409});
+    await request(base+'/side',ask(info,'你是谁'),{token:bob.token,status:404});
+    assert.deepEqual((await request(base+'/instructions')).items,[]);
+    await restart();
+    assert.equal((await request(base)).status,'paused');
+    assert.equal((await find()).answer,sideText);
+    assert.equal((await request(path+'/queue')).items.length,1);
+    assert.equal(engine.main.length,main+1);
+    const resume=()=>request(base+'/resume',{}, {status:undefined});
+    const attempts=await Promise.allSettled([resume(),resume()]);
+    assert.equal(attempts.filter(x=>x.status==='fulfilled').length,1);
+    assert.match(attempts.find(x=>x.status==='rejected').reason.message,/HTTP 409/);
+    await resumed.wait();
+    assert.equal(engine.main.length,main+2);
+    const history=engine.main.at(-1);
+    assert.equal(history.filter(m=>m.role==='tool').length,1);
+    assert.ok(!JSON.stringify(history).includes(sideText) && !JSON.stringify(history).includes(question.question));
+    resumed.release();
+    const done=await status('completed');
+    assert.equal(done.usage.total_tokens,240);
+    assert.equal(done.started_at,paused.started_at);
+    await until(async()=>engine.main.length===main+3 && (await request(path+'/queue')).items.length===0,'automatic handoff');
+    await until(async()=> (await request('/executions?filter=active')).items.length===0,'next task done');
+    assert.equal(writes(),before+1);
+  }
+  console.log('PASS P01/P02: real file write, pause, isolated side costs, restart, one resume and queue handoff × '+rounds);
+  {
+    const gate=engine.gate(),before=engine.tools.length;
+    engine.next([{calls:[write('unstarted.txt','pending')],gate},pass]);
+    const {base,status}=await start('在规划阶段暂停');
+    await gate.wait();
+    await request(base+'/pause',{});
+    gate.release();
+    await status('paused');
+    assert.ok(!engine.tools.slice(before).some(t=>t.url==='/write'));
+    const snapshot=await request(base+'/side');
+    await configure({input_cost_per_million:3});
+    await request(base+'/side',ask(snapshot,'价格核对'),{status:409});
+    await configure({});
+    const bad=await request(base+'/side',ask(snapshot,'尝试工具'));
+    await until(async()=> (await request(base+'/side')).items.find(a=>a.id===bad.id && a.status==='failed'),'tool-free answer');
+    assert.ok(!engine.tools.slice(before).some(t=>t.url==='/write'));
+    await request(base+'/instructions',{client_msg_id:'confirmed-side-'+bad.id,text:'确认后加入的要求'});
+    await request(base+'/resume',{});
+    await status('completed');
+    assert.equal(engine.main.at(-1).filter(m=>m.content==='确认后加入的要求').length,1);
+    console.log('PASS P03: pause before dispatch, model price check, tool-free side answer and explicit A4 handoff');
+  }
+  {
+    const gate=engine.gate();
+    engine.next([{calls:[shell('printf "ready"')]}],{url:'/exec',gate});
+    const {base,status}=await start('暂停运行中的命令');
+    await gate.wait();
+    await request(base+'/pause',{});
+    assert.equal((await request(base)).status,'running');
+    gate.release();
+    await status('paused');
+    const info=await request(base+'/side');
+    const side=engine.gate();engine.holdSide(side);
+    const question=ask(info,'暂存问题');
+    await request(base+'/side',question);
+    await side.wait();
+    await request(base+'/side',ask(info,'同时提问'),{status:409});
+    await restart(true,{pause:false,side:false,executions:false});
+    side.release();
+    assert.equal((await request(base)).status,'paused');
+    await request(base+'/side',null,{status:403});
+    assert.equal((await request(base+'/cancel',{})).status,'cancelled');
+    await request(base+'/resume',{},{status:409});
+    await restart(true,{userIds:[alice.user_id]});
+    const data=await request(base+'/side');
+    assert.equal(data.items.at(-1).status,'interrupted');
+    assert.equal((await request(base+'/side',question)).status,'interrupted');
+    assert.equal((await request('/me',null,bob)).turn_pause_enabled,false);
+    await request(base+'/pause',{},{token:bob.token,status:403});
+    console.log('PASS P04: pending command, interrupted side receipt, gated rollout and cancel after disabling pause');
+  }
+  {
+    const askCall=call('ask_user',{question:'选择清单名称'});
+    engine.next([{calls:[askCall]},pass]);
+    const {base,status,turn}=await start('等待确认的任务');
+    await status('waiting_approval');
+    const pending=async()=> (await request('/approvals?status=pending')).find(p=>p.turn_id===turn.id);
+    const approval=await pending();
+    await request(base+'/pause',{},{status:409});
+    const q=ask(await request(base+'/side'),'确认内容是什么？');
+    const item=await request(base+'/side',q);
+    await until(async()=> (await request(base+'/side')).items.find(a=>a.id===item.id && a.status==='completed'),'side during approval');
+    assert.equal((await pending()).id,approval.id);
+    assert.equal((await request(base)).status,'waiting_approval');
+    await request('/approvals/'+approval.id+'/decision',{decision:'allow_once',answer:'本周清单'});
+    await status('completed');
+    assert.ok(!JSON.stringify(engine.main.at(-1)).includes(q.question));
+    console.log('PASS P05: side during approval leaves the real prompt and main context intact');
+  }
+  {
+    const gate=engine.gate();
+    const before=engine.tools.length;
+    engine.next([{calls:[write('previous.txt','committed')]},{calls:[write('protected.txt','unexpected')]},pass],{url:'/write',gate});
+    const {base,status}=await start('继续前检查当前权限和预算');
+    await gate.wait();
+    await request(base+'/pause',{});
+    gate.release();
+    await status('paused');
+    const info=await request(base+'/side');
+    await configure({max_steps:1});
+    await request(base+'/resume',{},{status:409});
+    await configure({daily_token_budget:1});
+    const sideBefore=engine.side.length;
+    await request(base+'/side',ask(info,'预算核对'),{status:409});
+    assert.equal(engine.side.length,sideBefore);
+    await request(base+'/resume',{},{status:409});
+    await configure({allowed_tools:['read_file'],daily_token_budget:0});
+    await request(base+'/resume',{});
+    await status('completed');
+    assert.deepEqual(engine.tools.slice(before).filter(t=>t.url==='/write').map(t=>t.body.path),['previous.txt']);
+    await configure({});
+    console.log('PASS P06: step and daily budgets block resume, side budget checked before model, changed permissions apply to next tool');
+  }
+  {
+    const hold=engine.gate(), planning=engine.gate();
+    const before=engine.tools.length;
+    engine.next([{calls:[write('already.txt','kept')]},{calls:[write('after-cancel.txt','pending')],gate:planning}],{url:'/write',gate:hold});
+    const {base,status}=await start('继续时取消任务');
+    await hold.wait();
+    await request(base+'/pause',{});
+    hold.release();
+    await status('paused');
+    await request(base+'/resume',{});
+    await planning.wait();
+    await request(base+'/cancel',{});
+    planning.release();
+    await status('cancelled');
+    await request(base+'/resume',{},{status:409});
+    assert.equal(await readFile(join(workspace,'already.txt'),'utf8'),'kept');
+    await assert.rejects(readFile(join(workspace,'after-cancel.txt')),{code:'ENOENT'});
+    assert.deepEqual(engine.tools.slice(before).filter(t=>t.url==='/write').map(t=>t.body.path),['already.txt']);
+    console.log('PASS P07: cancellation during resumed inference blocks the next write and preserves the first exactly once');
+  }
+  {
+    const hold=engine.gate(), settled=engine.gate();
+    engine.next([{calls:[write('internal-note.txt','private-result-731')]},{...pass,gate:settled}],{url:'/write',gate:hold});
+    const {base,status}=await start('核对侧问的进度位置');
+    const url=base+'/side';
+    await hold.wait();
+    const earlier=await request(url);
+    assert.equal(earlier.tool_results,0);
+    hold.release();
+    await settled.wait();
+    const later=await request(url);
+    assert.equal(later.tool_results,1);
+    assert.ok(later.through_seq>earlier.through_seq);
+    for(const [info,tools] of [[earlier,[]],[later,['write_file']]]){
+      const item=await request(url,ask(info,'哪些步骤已返回结果？'));
+      await until(async()=> (await request(url)).items.find(a=>a.id===item.id && a.status==='completed'),'side cutoff');
+      const sent=engine.side.at(-1);
+      assert.deepEqual(JSON.parse(sent[1].content).recent_returned_tools,tools);
+      assert.doesNotMatch(JSON.stringify(sent),/internal-note|private-result-731|raw_arguments|tool_call_id/);
+    }
+    settled.release();
+    await status('completed');
+    console.log('PASS P08: side context includes only returned built-in tool names at the chosen message cutoff, with no arguments or raw results');
+  }
+}
+
+async function run() {
+  const engine=model();
+  if(process.env.WEB_TEST_INSPECT){
+    engine.features=['file_review'];
+    engine.apiEnv=()=>({FILE_REVIEW_PYTHON:process.env.FILE_REVIEW_PYTHON||'python3'});
+  }
+  engine.features=[...(engine.features??[]),'skill_versions'];
+  engine.review=!!options['delivery-only'] || !!options['conversation-only'];
+  await fixture(async env=>{
+    const helpers=await setup(env);
+    if (options['conversation-only']) return conversationUi(env,engine,helpers);
+    if (!options['web-only'] && !options['delivery-only']) await pauseApi(env,engine,helpers);
+    if (!options['api-only'] && !options['delivery-only']) await pauseUi(env,engine,helpers);
+    if (!options['pause-only']) {
+      if (!engine.review) {engine.review=true;await env.restart();}
+      if (!options['web-only']) await deliveryApi(env,engine,helpers);
+      if (!options['api-only']) await conversationUi(env,engine,helpers);
+      if (!options['api-only']) await deliveryUi(env,engine,helpers);
+    }
+  },true,engine);
+}
+
+const button=(page,name)=>page.getByRole('button',{name,exact:true});
+const field=(page,name='消息内容')=>page.getByRole('textbox',{name,exact:true});
+const visible=(page,label)=>page.getByText(label,{exact:true}).first().waitFor();
+async function capture(env,page,name) {
+  await page.evaluate(async()=>{
+    await document.fonts.ready;
+    await Promise.allSettled(document.getAnimations().filter(a=>a.effect?.getComputedTiming().endTime<1000).map(a=>a.finished));
+  });
+  await page.screenshot({path:join(env.output,'review-'+name+'.png'),animations:'disabled'});
+  const issues=await page.evaluate(()=>{
+    const elements=[...document.querySelectorAll('html,.ws-exec-card,.ws-side,.ws-composer,.ws-turn-controls,.ws-review,.ws-changes,.ws-checks,.ws-output,.ws-progress-row,.ws-output-actions,.ws-version-actions,.ws-edit-target')];
+    const bad=elements.filter(e=>e.scrollWidth>e.clientWidth+1 || e.getBoundingClientRect().right>innerWidth+1)
+      .map(e=>[e.className||e.tagName,e.scrollWidth,e.clientWidth,e.getBoundingClientRect().right]);
+    const viewport=document.documentElement.clientWidth;
+    if(bad.length) bad.push([...document.querySelectorAll("body,body *")].filter(e=>e.getBoundingClientRect().right>viewport+1 ||
+      (e.scrollWidth>e.clientWidth+1 && e.scrollWidth+e.getBoundingClientRect().left>viewport))
+      .slice(0,15).map(e=>[e.tagName,String(e.className).slice(0,55),e.scrollWidth,e.clientWidth,e.getBoundingClientRect().left,
+        e.getBoundingClientRect().right,getComputedStyle(e).overflowX,scrollX]));
+    if(innerWidth<=680)for(const node of document.querySelectorAll('.ws-side button,.ws-turn-controls button,.ws-review button,.ws-review a')){
+      const box=node.getBoundingClientRect();
+      if (box.width && box.height<44) bad.push([node.textContent,box.height]);
+    }
+    return bad;
+  });
+  assert.deepEqual(issues,[],name+' layout '+JSON.stringify(issues));
+}
+async function pauseUi(env,engine,{start,workspace}){
+  const {page,request,restart}=env;
+  const gate=engine.gate(), next=engine.gate();
+  const before=engine.side.length;
+  engine.next([{calls:[write('summary.txt','最新进展')]},{...pass,gate:next}],{url:'/write',gate});
+  const {path,base,status}=await start('整理本周进展，生成一份摘要');
+  await gate.wait();
+  const pc=await page(path), phone=await page(path,true);
+  await field(pc).fill('请补上本周计划');
+  await button(pc,'暂停当前任务').click();
+  await visible(phone,'正在收尾，等待当前操作结束');
+  assert.equal(await button(phone,'继续任务').count(),0);
+  await capture(env,phone,'pausing-mobile');
+  gate.release();
+  await status('paused');
+  await button(phone,'继续任务').waitFor();
+  await visible(pc,'已暂停，进度已保存');
+  await capture(env,pc,'paused-desktop');
+  await button(pc,'侧问').click();
+  await field(pc,'侧问内容').waitFor();
+  assert.equal(engine.side.length,before);
+  await field(pc,'侧问内容').fill('现在完成了哪些步骤？');
+  assert.equal(await button(pc,'发送侧问').isEnabled(),true,await pc.locator('.ws-side').innerText());
+  await field(pc,'侧问内容').press('Enter');
+  try { await visible(pc,sideText); }
+  catch(error){console.error('side view',await pc.locator('.ws-side').innerText(),await request(base+'/side'));throw error;}
+  await capture(env,pc,'side-desktop');
+  assert.equal(await field(pc).inputValue(),'请补上本周计划');
+  assert.equal((await request(base+'/instructions')).items.length,0);
+  await field(pc,'侧问内容').press('Escape');
+  await until(()=>button(pc,'侧问').evaluate(el=>document.activeElement===el),'restored side focus');
+  await phone.reload();
+  await button(phone,'侧问').click();
+  await visible(phone,sideText);
+  await capture(env,phone,'side-mobile');
+  await phone.setViewportSize({width:320,height:620});
+  await capture(env,phone,'side-narrow');
+  await button(phone,'加入当前任务').click();
+  await button(phone,'待加入').waitFor();
+  assert.equal((await request(base+'/instructions')).items.length,1);
+  await button(phone,'关闭侧问').click();
+  await button(phone,'侧问').click();
+  assert.equal(await button(phone,'待加入').isDisabled(),true);
+  await button(phone,'关闭侧问').click();
+  await capture(env,phone,'paused-narrow');
+  await button(phone,'继续任务').click();
+  await next.wait();
+  assert.equal(engine.main.at(-1).filter(m=>m.content===sideText).length,1);
+  next.release();
+  await status('completed');
+  await visible(pc,'本轮已完成');
+  assert.equal(await field(pc).inputValue(),'请补上本周计划');
+  await pc.close();await phone.close();
+  console.log('PASS U01: two screens, waiting, pause, side view, focus, original draft, one explicit instruction, narrow layout');
+
+  const wait=engine.gate();
+  engine.next([{calls:[write('notes.txt','简要记录')]},pass],{url:'/write',gate:wait});
+  const second=await start('核对记录的内容');
+  await wait.wait();
+  const tab=await page(second.path);
+  await button(tab,'暂停当前任务').click();
+  await visible(tab,'正在收尾，等待当前操作结束');
+  wait.release();
+  await second.status('paused');
+  await field(tab).fill('/side 进度如何？');
+  await button(tab,'打开侧问').waitFor();
+  assert.equal(await button(tab,'排到后面').count(),0);
+  await field(tab).press('Enter');
+  await field(tab,'侧问内容').waitFor();
+  assert.equal(await field(tab,'侧问内容').inputValue(),'进度如何？');
+  await field(tab,'侧问内容').dispatchEvent('keydown',{key:'Enter',code:'Enter',isComposing:true});
+  await field(tab,'侧问内容').press('End');
+  await field(tab,'侧问内容').press('Shift+Enter');
+  assert.equal(await field(tab,'侧问内容').inputValue(),'进度如何？\n');
+  await field(tab,'侧问内容').fill('字'.repeat(2001));
+  assert.ok(await button(tab,'发送侧问').isDisabled());
+  assert.equal(engine.side.length,before+1);
+  assert.equal((await request(second.path+'/queue')).items.length,0);
+  await button(tab,'关闭侧问').click();
+  await restart(false,{instructions:false,executions:false,pause:false,side:true});
+  await tab.reload();
+  await button(tab,'侧问').waitFor();
+  await field(tab).fill('/btw 目前的进展');
+  await button(tab,'打开侧问').click();
+  await field(tab,'侧问内容').waitFor();
+  assert.equal(await field(tab,'侧问内容').inputValue(),'目前的进展');
+  assert.equal(engine.side.length,before+1);
+  assert.equal(await tab.getByRole('dialog').count(),0);
+  await button(tab,'关闭侧问').click();
+  await restart(true,{pause:false,side:false,executions:false});
+  await tab.reload();
+  await button(tab,'继续任务').waitFor();
+  assert.equal(await button(tab,'侧问').count(),0);
+  await button(tab,'继续任务').click();
+  await second.status('completed');
+  await tab.close();
+  await restart();
+  console.log('PASS U02: /side, standalone /btw, IME, newline, length, no auto-send or dialog, resume after controls disabled');
+
+  const replyGate=engine.gate();
+  const writes=()=>engine.tools.filter(t=>t.url==='/write').length;
+  const initial=writes();
+  engine.next([{calls:[write('阶段进展.txt','进度已保存')]},{text:'中断前的回复',gate:replyGate},{text:'继续完成整理。'}]);
+  const saved=await start('完成第一步，再整理结论');
+  await replyGate.wait();
+  const returning=await page(saved.path,true);
+  await field(returning).fill('再核对一次时间');
+  await restart();
+  replyGate.release();
+  assert.ok((await saved.status('interrupted')).can_resume);
+  await returning.reload();
+  await button(returning,'继续执行').waitFor();
+  const progress=returning.getByRole('region',{name:'本次进度'});
+  await visible(progress,'已完成 · 写入文件');
+  await progress.getByText(/重新生成本次回复，按实际用量计费/).waitFor();
+  assert.equal(await button(returning,'编辑原消息').count(),0);
+  assert.equal(await field(returning).inputValue(),'再核对一次时间');
+  await capture(env,returning,'ux03-resume-mobile');
+  const resumed=returning.waitForResponse(r=>r.request().method()==='POST' && r.url().endsWith(saved.base+'/resume'));
+  await button(returning,'继续执行').click();
+  assert.ok((await resumed).ok());
+  await saved.status('completed');
+  await visible(returning.getByLabel('对话消息'),'继续完成整理。');
+  assert.equal(await field(returning).inputValue(),'再核对一次时间');
+  assert.equal(writes()-initial,1);
+  assert.equal(await readFile(join(workspace,'阶段进展.txt'),'utf8'),'进度已保存');
+  await returning.close();
+  console.log('PASS UX03.1 safe interruption shows completed action, cost and resume, one real write after restart, next draft untouched');
+
+  const receipt=engine.gate();
+  engine.next([{calls:[write('核对记录.txt','已有结果')]}],{url:'/write',gate:receipt});
+  const unknown=await start('保存待核对的记录');
+  await receipt.wait();
+  assert.equal(await readFile(join(workspace,'核对记录.txt'),'utf8'),'已有结果');
+  await restart();
+  receipt.release();
+  await unknown.status('interrupted');
+  const inspect=await page(unknown.path,true,true,undefined,{width:320,height:650});
+  await inspect.getByText(/核对记录.txt · 操作回执待核对/).waitFor();
+  assert.equal(await button(inspect,'继续执行').count(),0);
+  assert.equal(await button(inspect,'编辑原消息').count(),0);
+  await button(inspect,'核对操作').click();
+  await inspect.locator('details[data-operations][open]').waitFor();
+  await inspect.locator('details[data-write="pending"][open] pre').filter({hasText:'核对记录.txt'}).waitFor();
+  await capture(env,inspect,'ux03-inspect-narrow');
+  assert.equal(writes()-initial,2);
+  await inspect.close();
+  console.log('PASS UX03.2 missing write acknowledgement after restart opens actual operation with no automatic replay or retry shortcut');
+}
+
+
+const originals=['id,name\n1,A\n2,B\n3,C\n','id,name\n3,C\n4,D\n5,E\n'];
+const correct=originals[0]+'4,D\n5,E\n';
+const wrong=originals[0]+'3,C\n4,D\n5,E\n';
+const python=String.raw`import csv
+with open("first.csv") as f, open("second.csv") as g:
+    joined = [*csv.DictReader(f), *csv.DictReader(g)]
+with open("report.csv", "w", newline="") as result:
+    out = csv.DictWriter(result, ["id","name"], lineterminator="\n")
+    out.writeheader()
+    out.writerows({r["id"]: r for r in joined}.values())
+`;
+const testScript=String.raw`import csv, unittest
+class Report(unittest.TestCase):
+    def test_unique_rows_and_sources(self):
+        with open("report.csv") as f:
+            rows = list(csv.reader(f))
+        self.assertEqual(len(rows) - 1, 5, "untrusted-output-sentinel")
+        self.assertEqual(rows, [["id", "name"], ["1","A"],["2","B"],["3","C"],["4","D"],["5","E"]])
+        with open("first.csv") as f, open("second.csv") as g:
+            self.assertEqual(f.read(),"id,name\n1,A\n2,B\n3,C\n")
+            self.assertEqual(g.read(),"id,name\n3,C\n4,D\n5,E\n")
+`;
+async function report(engine,{workspace,start}, {bad=false,attachment=false,extra=[],gate}={}) {
+  for(const [name,content] of Object.entries({
+    'first.csv':originals[0],'second.csv':originals[1],'test_report.py':testScript,'merge.py':python,
+  })) await writeFile(join(workspace,name),content);
+  await unlink(join(workspace,'report.csv')).catch(e=>{ if(e.code!=='ENOENT')throw e; });
+  const read=path=>call('read_file',{path});
+  const plan=[
+    {calls:[read('first.csv'),read('second.csv')]},
+    {calls:[bad?write('report.csv',wrong):shell('python3 -B merge.py')]},
+    {calls:[shell('python3 -B -m unittest')]},
+    ...extra,
+  ];
+  if(attachment) plan.push({calls:[call('send_file',{path:'report.csv'})]});
+  engine.next([...plan,pass],gate);
+  const task=await start('合并两份客户清单，按编号去重并验证原件');
+  return {...task,url:task.base+'/review'};
+}
+const changed=(data,name='report.csv')=>data.files.find(f=>f.path===name && f.kind!=='attachment');
+async function deliveryApi(env,engine,helpers){
+  const {request,restart,alice,bob,root}=env;
+  const {workspace,start}=helpers;
+  assert.equal((await request('/me')).task_review_enabled,true);
+  const result=await report(engine,helpers,{attachment:true});
+  const {url,turn}=result;
+  await result.status('completed');
+  const complete=await request(url);
+  assert.equal(complete.verification,'passed',JSON.stringify(complete));
+  const [check]=complete.checks;
+  assert.equal(complete.checks.length,1);
+  assert.equal(check.version,complete.version);
+  assert.equal(check.command,'python3 -B -m unittest');
+  assert.equal(check.exit_code,0);
+  assert.match(check.summary,/1 项测试/);
+  assert.ok(check.started_at && check.ended_at && complete.started_at && complete.finished_at);
+  assert.ok(complete.baseline && complete.end && complete.baseline!==complete.end);
+  assert.ok(complete.can_decide && complete.current && complete.shared && !complete.partial);
+  for (const [i,file] of ['first.csv','second.csv'].entries()){
+    assert.equal(changed(complete,file).kind,'unchanged');
+    assert.equal(await readFile(join(workspace,file),'utf8'),originals[i]);
+  }
+  const output=changed(complete);
+  assert.equal(output.kind,'added');
+  assert.ok(output.can_download && output.can_preview && output.can_diff);
+  const file=url+'/files/'+output.key;
+  const original=complete.files.find(f=>f.kind==='attachment');
+  assert.ok(original?.can_download && original.can_select,JSON.stringify(complete.files));
+  const attachment='/files/'+original.key.slice(5);
+  assert.equal(await request(attachment),correct);
+  assert.equal((await request(file)).text,correct);
+  assert.match((await request(file+'?diff=true')).text,/\+5,E/);
+  assert.equal(await request(file+'/download'),correct);
+  assert.equal((await request(result.base+'/execution')).summary.verification,'passed');
+  console.log('PASS D01: 3 + 3 CSV rows, 1 duplicate, 5 real merged rows, exact downloads, two unchanged originals, versioned test exit 0');
+
+  for (const path of [url,file,file+'?diff=true',file+'/download']) await request(path,null,{token:bob.token,status:404});
+  const revision={client_msg_id:randomUUID(),feedback:'请按编号倒序排列',file_keys:[output.key]};
+  await request(url+'/accept',{}, {token:bob.token,status:404});
+  await request(url+'/revise',revision,{token:bob.token,status:404});
+  await request(url+'/revise',{...revision,file_keys:['file-'+randomUUID()]},{status:404});
+  await request(url+'/revise',{...revision,file_keys:[]},{status:400});
+  await request(url+'/revise',{...revision,file_keys:[output.key,output.key]},{status:400});
+  await request(url+'/revise',{...revision,path:'second.csv'},{status:422});
+  await request(url+'/files/first.csv',null,{status:404});
+  await writeFile(join(workspace,'report.csv'),'later content\n');
+  assert.equal((await request(url)).verification,'stale');
+  assert.equal(await request(file+'/download'),correct);
+  console.log('PASS D02: tenant boundaries, opaque IDs, selection validation, stale workspace and frozen bytes');
+
+  const before=engine.main.length;
+  engine.next([pass]);
+  const revise=()=>request(url+'/revise',revision,{status:202});
+  const [a,b]=await Promise.all([revise(),revise()]);
+  assert.deepEqual(a,b);
+  assert.notEqual(a.conversation_id,turn.conversation_id);
+  assert.notEqual(a.turn_id,turn.id);
+  const follow='/turns/'+a.turn_id;
+  await until(async()=> (await request(follow)).status==='completed','revision started once');
+  assert.equal(engine.main.length,before+1);
+  const inherited=engine.main.at(-1).filter(r=>r.role==='user');
+  assert.equal(inherited.length,1);
+  assert.ok(inherited[0].content.includes(revision.feedback) && inherited[0].content.includes(correct));
+  assert.doesNotMatch(inherited[0].content,/first\.csv|second\.csv|later content/);
+  const msgs=(await request('/conversations/'+a.conversation_id+'/messages')).messages;
+  const input=msgs.find(m=>m.role==='user');
+  assert.equal(input.attachments.length,1);
+  assert.equal(await request('/files/'+input.attachments[0].id),correct);
+  const parent=await request(url);
+  assert.equal(parent.decision,'changes_requested');
+  assert.deepEqual(parent.revision,a);
+  const versions=await request("/lookup?kind=result");
+  assert.ok(versions.items.some(hit=>hit.turn===turn.id&&hit.latest_turn===a.turn_id&&hit.latest_chat===a.conversation_id));
+  console.log("PASS UX09.5 search points from the original handoff to its actual completed revision");
+  assert.equal((await request(follow+'/review')).parent.turn_id,turn.id);
+  assert.ok(!(await request('/executions?filter=review')).items.some(t=>t.id===turn.id));
+  await request(url+'/accept',{}, {status:409});
+  await request(url+'/revise',{...revision,feedback:'其他要求'},{status:409});
+  await restart();
+  assert.deepEqual(await revise(),a);
+  assert.equal(engine.main.length,before+1);
+  console.log('PASS D03: one linked revision across competing requests and restart, chosen immutable file and feedback only');
+
+  const bad=await report(engine,helpers,{bad:true});
+  await bad.status('completed');
+  const failed=await request(bad.url);
+  assert.equal(failed.verification,'failed');
+  assert.equal(failed.checks[0].exit_code,1);
+  assert.ok(!JSON.stringify(failed).includes('untrusted-output-sentinel'));
+  assert.ok((await request(bad.path+'/messages')).messages.some(m=>m.content===pass.text));
+  assert.equal((await request(bad.base+'/execution')).summary.verification,'failed');
+  const badPath=bad.url+'/files/'+changed(failed).key;
+  assert.equal(await request(badPath+'/download'),wrong);
+  console.log('PASS D04: 6 rows despite model success, command exit 1 prevails, no raw console output in review');
+
+  const stale=await report(engine,helpers,{extra:[{calls:[write('report.csv',wrong)]}]});
+  await stale.status('completed');
+  assert.equal((await request(stale.url)).verification,'stale');
+  const gate=engine.gate();
+  await writeFile(join(workspace,'old.txt'),'earlier version');
+  engine.next([{calls:[write('notes.md','本周说明')]},{calls:[shell('printf "ready"')]},pass],{url:'/write',gate});
+  const plain=await start('保存操作说明');
+  await gate.wait();
+  await request(plain.base+'/review',null,{status:409});
+  await unlink(join(workspace,'old.txt'));
+  await writeFile(join(workspace,'second.csv'),'external change\n');
+  await writeFile(join(workspace,'.env.local'),'SYNTHETIC=private\n');
+  gate.release();
+  await plain.status('completed');
+  const review=plain.base+'/review';
+  const data=await request(review);
+  assert.equal(data.verification,'not_run');
+  const removed=changed(data,'old.txt');
+  assert.ok(removed.kind==='deleted' && !removed.can_download && removed.can_diff);
+  assert.match((await request(review+'/files/'+removed.key+'?diff=true')).text,/-earlier version/);
+  assert.equal(changed(data,'second.csv').kind,'modified');
+  const privateFile=changed(data,'.env.local');
+  assert.ok(privateFile.reason==='private' && !privateFile.can_download && !privateFile.can_diff);
+  await request(review+'/files/'+privateFile.key+'/download',null,{status:409});
+  console.log('PASS D05: stale after test, non-test exit 0, concurrent shared changes, deleted-file diff and restricted content');
+
+  const priorMain=engine.main.length;
+  const accept=()=>request(review+'/accept',{});
+  const fromTask={kind:'project',save:false,turn_id:plain.turn.id,bot_id:env.dev.id};
+  await request('/skill-library',fromTask,{status:409});
+  const decisions=await Promise.all([accept(),accept()]);
+  const savedSkill=await request('/skill-library',fromTask);
+  assert.match(savedSkill.versions[0].manifest.origin,/已验收任务/);
+  assert.doesNotMatch(JSON.stringify(savedSkill),/\.env|large\.bin|https?:|\/tmp\//);
+  assert.ok(!JSON.stringify(savedSkill).includes(plain.turn.id));
+  await request('/skill-library',fromTask,{...bob,status:404});
+  console.log('PASS E1.5 approved delivery → reviewed draft, no source files, paths or cross-user access');
+  assert.ok(decisions.every(d=>d.decision==='accepted' && !d.can_decide));
+  assert.equal(engine.main.length,priorMain);
+  assert.equal((await request(plain.base+'/execution')).summary.review_status,'accepted');
+  await request(review+'/revise',revision,{status:409});
+  assert.ok(!(await request('/executions?filter=review')).items.some(t=>t.id===plain.turn.id));
+  console.log('PASS D06: accepting twice records one decision, starts no operation and leaves the review filter');
+
+  const huge=join(workspace,'large.bin');
+  await writeFile(huge,Buffer.alloc(1024*1024+4));
+  const partial=await report(engine,helpers);
+  await partial.status('completed');
+  const missing=await request(partial.url);
+  assert.ok(missing.partial && missing.verification==='missing');
+  assert.ok(missing.baseline && missing.end && missing.end_available,JSON.stringify(missing));
+  assert.equal(changed(missing,'large.bin')?.reason,'oversize',JSON.stringify(missing.files));
+  assert.equal(await request(partial.url+'/files/'+changed(missing).key+'/download'),correct);
+  assert.equal(changed(missing,'large.bin').can_download,false);
+  await unlink(huge);
+  await rename(join(root,'snapshots',alice.user_id),join(root,'retired'));
+  const retired=await request(bad.url);
+  assert.equal(retired.verification,'failed');
+  assert.deepEqual(retired.checks,failed.checks);
+  assert.ok(retired.partial && !retired.end_available && !retired.can_decide);
+  const gone=changed(retired);
+  assert.ok(!gone.can_diff && !gone.can_download && !gone.can_select && !gone.can_preview);
+  for(const suffix of ['','?diff=true','/download']) await request(badPath+suffix,null,{status:409});
+  await request(bad.url+'/accept',{},{status:409});
+  await request(bad.url+'/revise',revision,{status:409});
+  assert.equal(await request(url+'/files/'+original.key+'/download'),correct);
+  await restart(true,{review:false});
+  assert.equal((await request('/me')).task_review_enabled,false);
+  await request(url,null,{status:403});
+  await request(url+'/accept',{},{status:403});
+  assert.equal(await request(attachment),correct);
+  await restart(true,{userIds:[alice.user_id]});
+  assert.equal((await request('/me',null,bob)).task_review_enabled,false);
+  await request(url,null,{token:bob.token,status:403});
+  await restart();
+  console.log('PASS D07: oversize and missing coverage, removed snapshots retain evidence, original attachment works with review off');
+  const startup=engine.gate();
+  const calls=engine.main.length;
+  engine.next([{calls:[write('recovered.txt','after restart')]},pass],{url:'/snapshots/review',gate:startup});
+  const recovery=await start('采集基准时重启服务');
+  await startup.wait();
+  assert.equal(engine.main.length,calls);
+  await restart();
+  startup.release();
+  const interrupted=await recovery.status('interrupted');
+  assert.ok(interrupted.can_resume);
+  await request(recovery.base+'/resume',{});
+  await recovery.status('completed');
+  const incomplete=await request(recovery.base+'/review');
+  assert.ok(incomplete.partial && !incomplete.baseline && incomplete.end_available);
+  const recovered=changed(incomplete,'recovered.txt');
+  assert.ok(recovered.reason==='baseline' && !recovered.can_diff && recovered.can_download);
+  assert.equal(engine.main.length,calls+2);
+  console.log('PASS D08: service stopped during initial capture, original cursor recoverable, missing baseline explicitly shown');
+
+  const pause=engine.gate();
+  engine.next([{calls:[write('checkpoint.txt','original write')]},pass],{url:'/write',gate:pause});
+  const parked=await start('暂停后核对交付范围');
+  await pause.wait();
+  await request(parked.base+'/pause',{});
+  pause.release();
+  await parked.status('paused');
+  await request(recovery.base+'/review/revise',{...revision,file_keys:[recovered.key]},{status:429});
+  assert.equal((await request(recovery.base+'/review')).decision,null);
+  const side=await request(parked.base+'/side',ask(await request(parked.base+'/side'),'核对目前进度'));
+  await until(async()=> (await request(parked.base+'/side')).items.find(a=>a.id===side.id && a.status==='completed'),'side before review');
+  await writeFile(join(workspace,'parallel-change.txt'),'other editor');
+  await restart();
+  await request(parked.base+'/resume',{});
+  await parked.status('completed');
+  const resumed=await request(parked.base+'/review');
+  assert.equal(changed(resumed,'checkpoint.txt').kind,'added');
+  assert.equal(changed(resumed,'parallel-change.txt').kind,'added');
+  assert.equal(engine.tools.filter(t=>t.url==='/write' && t.body.path==='checkpoint.txt').length,1);
+  assert.ok(!JSON.stringify(engine.main.at(-1)).includes(sideText));
+  console.log('PASS D09: original review baseline survives pause, side and restart, capacity protects concurrent revisions');
+  await writeFile(join(workspace,'test_report.py'),'');
+  engine.next([{calls:[shell('python3 -B -m unittest')]},pass]);
+  const zero=await start('检查空测试集');
+  await zero.status('completed');
+  const record=await request(zero.base+'/review');
+  assert.equal(record.verification,'not_run');
+  assert.ok([0,5].includes(record.checks[0].exit_code));
+  assert.match(record.checks[0].summary,/0 项测试/);
+  console.log('PASS D10: empty suite is distinguished from a passing test, original exit code preserved');
+  {
+    engine.next([{calls:[call('ask_user',{question:'选择发送对象'})]},pass]);
+    const waiting=await start('等待选择发送对象');
+    await waiting.status('waiting_approval');
+    const pending=async()=> (await request('/approvals?status=pending')).find(p=>p.turn_id===waiting.turn.id);
+    const approval=await pending(), calls=engine.main.length;
+    const accepted=await request(zero.base+'/review/accept',{});
+    assert.equal(accepted.decision,'accepted');
+    assert.equal(accepted.verification,'not_run');
+    assert.equal((await pending()).id,approval.id);
+    assert.equal((await request(waiting.base)).status,'waiting_approval');
+    assert.equal(engine.main.length,calls);
+    await request('/approvals/'+approval.id+'/decision',{decision:'allow_once',answer:'本地测试组'});
+    await waiting.status('completed');
+    console.log('PASS D11: accepting a result preserves verification and leaves an outstanding approval untouched');
+  }
+  {
+    const text='独立的快照内容\n';
+    engine.next([{calls:[write('brief.txt',text)]},pass]);
+    const fresh=await start('生成摘要文件');
+    await fresh.status('completed');
+    const freshUrl=fresh.base+'/review';
+    const file=changed(await request(freshUrl),'brief.txt');
+    assert.ok(file.can_select && file.kind==='added');
+    await writeFile(join(workspace,'brief.txt'),'later edits');
+    const calls=engine.main.length;
+    const proposals=['请用三点概括','请加一行标题'].map(feedback=>({feedback,client_msg_id:randomUUID(),file_keys:[file.key]}));
+    engine.next([pass]);
+    const attempts=await Promise.allSettled(proposals.map(body=>request(freshUrl+'/revise',body)));
+    assert.equal(attempts.filter(r=>r.status==='fulfilled').length,1);
+    assert.match(attempts.find(r=>r.status==='rejected').reason.message,/HTTP 409/);
+    const index=attempts.findIndex(r=>r.status==='fulfilled');
+    const winner=attempts[index].value;
+    await until(async()=> (await request('/turns/'+winner.turn_id)).status==='completed','revision after concurrent feedback');
+    assert.equal(engine.main.length,calls+1);
+    const conversation='/conversations/'+winner.conversation_id;
+    const user=(await request(conversation+'/messages')).messages.find(m=>m.role==='user');
+    assert.ok(user.content.includes(proposals[index].feedback) && !user.content.includes(proposals[1-index].feedback));
+    assert.equal(user.attachments.length,1);
+    const download='/files/'+user.attachments[0].id;
+    assert.equal(await request(download),text);
+    await request(download,null,{token:bob.token,status:404});
+    assert.equal(await readFile(join(workspace,'brief.txt'),'utf8'),'later edits');
+    console.log('PASS D12: competing feedback creates one new task and copies only the selected frozen bytes to a private attachment');
+  }
+}
+
+const openReview=async page=>{
+  await page.getByRole('link',{name:/^(文件详情|查看交付)$/}).first().click();
+  await page.getByRole('article',{name:'交付审阅'}).waitFor();
+};
+const changeRow=(page,name)=>page.locator('.ws-change').filter({hasText:name}).getByRole('button');
+async function deliveryUi(env,engine,helpers) {
+  const {request,page,root,alice,restart}=env;
+  const good=await report(engine,helpers);
+  await good.status('completed');
+  const pc=await page(good.path),phone=await page(good.path,true);
+  await field(pc).fill('留在原对话的草稿');
+  await button(pc,'查看文件变化').click();
+  await visible(pc.locator('.ws-folder-changes'),'共享工作区 · 期间变化');
+  await visible(pc.locator('.ws-folder-changes'),'5 条数据');
+  assert.equal(await pc.locator('.ws-folder-changes .ws-primary-output').count(),0);
+  assert.equal(await pc.locator('.ws-folder-changes .ws-output').count(),1);
+  await button(pc,'B2 A').click();
+  await visible(pc,'已选 · B2');
+  await pc.locator(".ws-output-checks summary").click();
+  const proof=await request(good.url);
+  assert.equal(proof.checks.length,1);
+  await visible(pc.locator(".ws-output-checks"),proof.checks[0].version.slice(0,12));
+  await capture(env,pc,'ux04-workspace');
+  await button(pc,'收起文件变化').click();
+  assert.equal(await field(pc).inputValue(),'留在原对话的草稿');
+  console.log('PASS UX04.5 shared directory changes available at origin with real check version, input originals excluded');
+  await openReview(pc);
+  await visible(pc,'验证通过');
+  await visible(pc,'5 条数据');
+  assert.equal(await pc.locator('.ws-review tbody tr').count(),5);
+  assert.equal(await pc.getByText('原件未改',{exact:true}).count(),2);
+  await capture(env,pc,'passed-desktop');
+  const save=pc.waitForEvent('download');
+  await button(pc,'下载').click();
+  const download=await save;
+  assert.equal(download.suggestedFilename(),'report.csv');
+  assert.equal(await readFile(await download.path(),'utf8'),correct);
+  await button(pc,'查看差异').click();
+  await visible(pc,'+5,E');
+  await capture(env,pc,'diff-desktop');
+  await changeRow(pc,'first.csv').click();
+  await visible(pc,'3 条数据');
+  assert.ok(await button(pc,'查看差异').isDisabled());
+  await openReview(phone);
+  await visible(phone,'5 条数据');
+  await capture(env,phone,'passed-mobile');
+  await button(phone,'期间变化 1 · 原件未改 2').click();
+  await changeRow(phone,'first.csv').click();
+  await visible(phone,'3 条数据');
+  await changeRow(phone,'report.csv').click();
+  await visible(phone,'5 条数据');
+  await button(phone,'期间变化 1 · 原件未改 2').click();
+  await phone.setViewportSize({width:320,height:620});
+  await capture(env,phone,'passed-narrow');
+  await button(phone,'确认结果').click();
+  await visible(phone,'已确认');
+  await visible(pc,'已确认');
+  assert.equal((await request(good.url)).decision,'accepted');
+  await pc.getByRole('link',{name:'返回对话'}).click();
+  assert.equal(await field(pc).inputValue(),'留在原对话的草稿');
+  await pc.close();await phone.close();
+  console.log('PASS U03: two devices, five-row preview, diff, original file, exact download, human acceptance, preserved chat draft');
+
+  const bad=await report(engine,helpers,{bad:true});
+  await bad.status('completed');
+  const edit=await page(bad.path);
+  await edit.goto(new URL('/executions?filter=ended',edit.url()).href);
+  await openReview(edit);
+  await visible(edit,'验证失败');
+  await visible(edit,'退出码 1');
+  await visible(edit,'6 条数据');
+  await capture(env,edit,'failed-desktop');
+  const revise=await page(bad.path,true);
+  await openReview(revise);
+  await visible(revise,'6 条数据');
+  await button(revise,'要求修改').click();
+  await field(revise,'修改要求').fill('请按编号去重并重新验证');
+  assert.ok(await button(revise,'发送修改要求').isDisabled());
+  if(process.env.WEB_TEST_INSPECT){
+    await button(revise,'检查文件').click();
+    await button(revise,'CSV 第 3 行，第 2 列').click();
+    await button(revise,'针对所选内容修改').click();
+    assert.match(await field(revise,'修改要求').inputValue(),/report\.csv.*第 3 行，第 2 列/);
+    assert.ok(await revise.getByRole('checkbox',{name:'选择文件 report.csv'}).isChecked());
+    await field(revise,'修改要求').fill('请按编号去重并重新验证');
+    await button(revise,'收起检查').click();
+    console.log('PASS F06: B2 scoped cell selection populates editable revision');
+  } else await revise.getByRole('checkbox',{name:'选择文件 report.csv'}).check();
+  await field(revise,'修改要求').scrollIntoViewIfNeeded();
+  await capture(env,revise,'revision-mobile');
+  await revise.setViewportSize({width:320,height:620});
+  await button(revise,'发送修改要求').scrollIntoViewIfNeeded();
+  await capture(env,revise,'revision-narrow');
+  engine.next([pass]);
+  await button(revise,'发送修改要求').click();
+  await revise.getByRole('link',{name:'查看修改任务'}).waitFor();
+  await visible(edit,'已要求修改');
+  await revise.getByRole('link',{name:'查看修改任务'}).click();
+  await openReview(revise);
+  await revise.getByRole('link',{name:'原交付'}).click();
+  await visible(revise,'验证失败');
+  await edit.close();await revise.close();
+  console.log('PASS U04: execution list, failure over model claim, explicit selection and feedback, two-way links');
+
+  const retained=await report(engine,helpers);
+  await retained.status('completed');
+  const retired=await page(retained.path,true);
+  await openReview(retired);
+  await visible(retired,'5 条数据');
+  await writeFile(join(helpers.workspace,'report.csv'),'updated');
+  await button(retired,'刷新交付记录').click();
+  await visible(retired,'验证已过期');
+  await visible(retired,'5 条数据');
+  await capture(env,retired,'stale-mobile');
+  await rename(join(root,'snapshots',alice.user_id),join(root,'retired-web'));
+  await button(retired,'刷新交付记录').click();
+  await visible(retired,'快照记录缺失');
+  await visible(retired,'退出码 0');
+  for (const action of ['预览','查看差异','下载','确认结果','要求修改']) assert.ok(await button(retired,action).isDisabled(),action);
+  assert.equal(await retired.locator('table').count(),0);
+  await capture(env,retired,'retired-mobile');
+  await restart(true,{review:false});
+  await retired.reload();
+  await field(retired).waitFor();
+  assert.equal(await retired.locator('.ws-review').count(),0);
+  assert.equal(await retired.getByRole('link',{name:/^(文件详情|查看交付)$/}).count(),0);
+  await retired.close();
+  console.log('PASS U05: live version check, purged snapshot removes preview and disables unsupported actions, flag off restores chat');
+}
+await run();
+
+async function conversationUi(env,engine,helpers) {
+  const {request,page,bob}=env;
+  const {start,workspace}=helpers;
+  const code="export function price(total: number) {\n  return total;\n}\n";
+  const sheet="地区,金额\n苏州,38\n无锡,92\n";
+  const revised=sheet.replace("38","38.00"), final=revised.replace("92","92.00");
+  engine.next([{calls:[write('price.ts',code),write('地区报价.csv',sheet)]},{text:"地区报价.csv 和计价示例已更新。"}]);
+  const origin=await start("按城市列出报价，并更新计价示例");
+  await origin.status("completed");
+  const original=await request(origin.base+'/review');
+  const row=async ()=> (await request(origin.path+'/messages')).messages.find(m=>m.turn_id===origin.turn.id && m.delivery);
+  const pc=await page(origin.path), mobile=await page(origin.path,true,true,undefined,{width:320,height:690});
+  const atOrigin=tab=>tab.locator('[data-reply-turn="'+origin.turn.id+'"]');
+  const card=(tab,name)=>tab.locator(".ws-output").filter({has:button(tab,name)});
+  const fileAction=(tab,name,action)=>button(card(tab,name).locator('.ws-output-actions'),action);
+  const bytes=async (tab,name)=>{
+    const downloading=tab.waitForEvent('download');
+    await button(tab,name).click();
+    return readFile(await (await downloading).path(),'utf8');
+  };
+  await visible(card(pc,'地区报价.csv'),'主要结果');
+  await visible(pc,"新增 1 个文件");
+  await fileAction(pc,'price.ts','查看差异').click();
+  await pc.getByRole('button',{name:'选择第 2 行',exact:true}).click();
+  await visible(pc,'已选 · 第 2 行');
+  await button(pc,"针对所选内容修改").click();
+  await pc.locator(".ws-edit-target").getByText("第 1 版 · 第 2 行",{exact:true}).waitFor();
+  await capture(env,pc,'ux04-code');
+  await button(pc,"移除修改对象").click();
+  await fileAction(pc,'price.ts','收起差异').click();
+  await fileAction(mobile,'地区报价.csv','预览').click();
+  await button(mobile,'B2 38').click();
+  await button(mobile,"针对所选内容修改").click();
+  await field(mobile).fill('把苏州的金额改成两位小数');
+  await button(mobile,"B2 38").scrollIntoViewIfNeeded();
+  await capture(env,mobile,'ux04-cell-narrow');
+  await mobile.reload();
+  await mobile.locator('.ws-edit-target').getByText('第 1 版 · B2',{exact:true}).waitFor();
+  assert.equal(await field(mobile).inputValue(),'把苏州的金额改成两位小数');
+  const gate=engine.gate();
+  engine.next([{calls:[write('地区报价.csv',revised)],gate},{text:"苏州的金额已更新。"}]);
+  const submitted=[];
+  await mobile.route('**/v1'+origin.base+'/review/revise',async r=>{
+    submitted.push(r.request().postDataJSON());
+    const response=await r.fetch();
+    assert.equal(response.status(),202);
+    await r.fulfill({status:503,json:{detail:'lost response'}});
+  });
+  await button(mobile,"发送修改要求").click();
+  await gate.wait();
+  await visible(atOrigin(pc),'正在修改');
+  assert.equal(new URL(mobile.url()).pathname,origin.path);
+  assert.equal(await bytes(pc,'地区报价.csv'),sheet);
+  assert.equal(submitted.length,1);
+  assert.deepEqual(submitted[0].file_keys,[changed(original,"地区报价.csv").key]);
+  assert.ok(submitted[0].feedback.includes(original.version.slice(0,12)));
+  assert.match(submitted[0].feedback,/B2\n把苏州的金额/);
+  const revision=(await row()).revisions.at(-1);
+  const req={conversation_id:origin.turn.conversation_id,client_msg_id:submitted[0].client_msg_id,revision_for:origin.turn.id};
+  assert.equal((await request('/drafts/resolve',req)).state,'revision');
+  await request('/drafts/resolve',req,{token:bob.token,status:404});
+  const incoming=(await request('/conversations/'+revision.conversation_id+'/messages')).messages[0];
+  assert.equal(incoming.attachments.length,1);
+  assert.equal(await request('/files/'+incoming.attachments[0].id),sheet);
+  assert.ok(!JSON.stringify(revision).includes("Attached files:"));
+  assert.ok(!JSON.stringify(revision).includes("price.ts"));
+  await capture(env,pc,'ux04-in-flight');
+  gate.release();
+  await visible(atOrigin(pc),'苏州的金额已更新。');
+  await visible(atOrigin(mobile),'苏州的金额已更新。');
+  await visible(atOrigin(mobile),'修改要求 · 地区报价.csv · B2');
+  assert.ok(!(await atOrigin(mobile).locator('.ws-feedback-text').innerText()).includes(original.version.slice(0,12)));
+  assert.equal(await bytes(pc,'地区报价.csv'),revised);
+  await button(pc,'上一版').click();
+  assert.equal(await bytes(pc,'地区报价.csv'),sheet);
+  await button(pc,'返回最新版').click();
+  assert.equal(submitted.length,1);
+  assert.equal(await button(mobile,'重试上条').count(),0);
+  assert.equal(await field(mobile).inputValue(),'');
+  await capture(env,mobile,'ux04-ready-narrow');
+  console.log('PASS UX04.1 multi-file priority, code line, CSV cell, scoped version, one revision after lost ack, update at origin and pinned downloads');
+
+  await field(pc).fill('无锡的金额也改为两位小数');
+  await button(pc,'修改 地区报价.csv').click();
+  await button(pc,'移除修改对象').waitFor();
+  await pc.locator('.ws-edit-target').getByText('第 2 版',{exact:true}).waitFor();
+  assert.equal(await field(pc).inputValue(),'无锡的金额也改为两位小数');
+  engine.next([{calls:[write('地区报价.csv',final)]},{text:'两地的报价均已更新。'}]);
+  await field(pc).press('Enter');
+  await visible(atOrigin(pc),'两地的报价均已更新。');
+  await pc.reload();
+  await visible(atOrigin(pc),'两地的报价均已更新。');
+  const choices=atOrigin(pc).getByLabel('结果版本');
+  const list=await env.page('/conversations',false,false);
+  await list.locator('a[href="'+origin.path+'"]').waitFor();
+  assert.equal(await list.locator('a[href="/conversations/'+revision.conversation_id+'"]').count(),0);
+  await list.close();
+  assert.equal(await choices.locator('option').count(),3);
+  assert.equal(await bytes(pc,'地区报价.csv'),final);
+  await button(pc,'上一版').click();
+  assert.equal(await bytes(pc,'地区报价.csv'),revised);
+  await button(pc,'返回最新版').click();
+  engine.next([{failure:true}]);
+  await button(pc,'修改 地区报价.csv').click();
+  await button(pc,'移除修改对象').waitFor();
+  await field(pc).fill('增加一列税额');
+  await field(pc).press('Enter');
+  await visible(atOrigin(pc),'修改失败，已保留第 3 版');
+  await writeFile(join(workspace,'地区报价.csv'),'later version');
+  assert.equal(await bytes(pc,'地区报价.csv'),final);
+  assert.equal(await choices.locator('option').count(),3);
+  assert.equal((await row()).revisions.at(-1).status,'failed');
+  await capture(env,pc,'ux04-previous');
+  await button(pc,'上一版').click();
+  assert.equal(await choices.inputValue(),revision.turn_id);
+  const prior=await request('/turns/'+revision.turn_id+'/review');
+  assert.equal(prior.can_decide,false);
+  await field(pc).fill('基于这版做一份副本');
+  const copying=pc.waitForResponse(r=>r.request().method()==='POST' && r.url().endsWith('/v1/files'));
+  await button(pc,'修改 地区报价.csv').click();
+  const copy=await (await copying).json();
+  await button(pc,'移除 地区报价.csv 第 2 版副本').waitFor();
+  assert.equal(await request('/files/'+copy.id),revised);
+  assert.equal(await field(pc).inputValue(),'基于这版做一份副本');
+  await visible(pc,'第 2 版副本');
+  await pc.reload();
+  await button(pc,'移除 地区报价.csv 第 2 版副本').waitFor();
+  await visible(pc,'第 2 版副本');
+  assert.equal(await field(pc).inputValue(),'基于这版做一份副本');
+  assert.equal((await row()).revisions.length,3);
+  assert.equal(await bytes(pc,'地区报价.csv'),final);
+  const chain=(await row()).revisions.map(r=>r.conversation_id);
+  const all=await request('/conversations?limit=100');
+  const list2=await env.page('/conversations',false,false);
+  for(const [i,child] of chain.entries()){
+    assert.equal(all.find(c=>c.id===child)?.revision_of,i ? chain[i-1] : origin.turn.conversation_id);
+    assert.equal(await list2.locator('a[href="/conversations/'+child+'"]').count(),0);
+  }
+  await list2.close();
+  await capture(env,pc,'ux04-protected-copy');
+  engine.next([{text:'已生成独立副本。'}]);
+  const sendCopy=pc.waitForResponse(r=>r.request().method()==='POST' && r.url().endsWith(origin.path+'/turns'));
+  await field(pc).press('Enter');
+  const sentCopy=await sendCopy;
+  const payload=sentCopy.request().postDataJSON();
+  assert.equal(payload.text,'附件 1 · 第 2 版副本\n基于这版做一份副本');
+  assert.deepEqual(payload.attachments,[copy.id]);
+  await visible(pc.getByLabel('对话消息'),'已生成独立副本。');
+  const copyTurn=await sentCopy.json();
+  await until(async()=> (await request('/turns/'+copyTurn.id)).status==='completed','copy released its execution slot');
+  engine.next([{text:'继续整理独立任务。'}]);
+  const follow=await request('/conversations/'+revision.conversation_id+'/turns',send('接着做其他工作'));
+  await until(async()=> (await request('/turns/'+follow.id)).status==='completed','independent follow-up');
+  await pc.reload();
+  const list3=await env.page('/conversations',false,false);
+  await list3.locator('a[href="/conversations/'+revision.conversation_id+'"]').waitFor();
+  await list3.locator('a[href="'+origin.path+'"]').waitFor();
+  await list3.close();
+  await visible(atOrigin(pc),'两地的报价均已更新。');
+  await pc.close();await mobile.close();
+  console.log('PASS UX04.2 three versions, failed fourth keeps last usable version, selected earlier bytes and independent composer draft survive reload');
+  console.log('PASS UX04.7 recent list groups isolated revisions by the original, complete history preserved and a separate follow-up remains reachable');
+
+  engine.next([{calls:[write('原始报价.csv',sheet)]},{text:'首份报价见附件。'}]);
+  const earlier=await start('保存历史报价');
+  await earlier.status('completed');
+  const {DatabaseSync}=await import('node:sqlite');
+  const db=new DatabaseSync(join(env.root,'data/db/agent.db'));
+  try {
+    db.exec('PRAGMA busy_timeout=5000; BEGIN IMMEDIATE');
+    const make=db.prepare(`INSERT INTO turns(id,user_id,bot_id,conversation_id,status,origin,created_at,started_at,finished_at)
+      SELECT ?,user_id,bot_id,id,'completed','interactive',?,?,? FROM conversations WHERE id=?`);
+    const add=db.prepare('INSERT INTO messages(id,conversation_id,turn_id,role,content,created_at) VALUES(?,?,?,?,?,?)');
+    const cid=earlier.turn.conversation_id, now=new Date().toISOString();
+    for (let i=0;i<102;i++) {
+      const turnId=randomUUID();
+      make.run(turnId,now,now,now,cid);
+      add.run(randomUUID(),cid,turnId,'user','后续话题 '+i,now);
+      add.run(randomUUID(),cid,turnId,'assistant','后续回复 '+i,now);
+    }
+    db.exec('COMMIT');
+  } finally {db.close();}
+  const reader=await page(earlier.path);
+  await visible(reader.getByLabel('对话消息'),'后续回复 101');
+  const history=reader.locator('.ws-chat-scroll');
+  await history.evaluate(el=>{el.scrollTop=0;});
+  assert.equal(await button(reader,'原始报价.csv').count(),0);
+  await button(reader,'加载更早的消息').click();
+  const old=reader.locator('[data-reply-turn="'+earlier.turn.id+'"]');
+  await visible(old,'首份报价见附件。');
+  await history.evaluate(async el=>{
+    el.scrollTop=0;
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+  });
+  const positions=[];
+  const observe=async stage=>positions.push(await old.evaluate((row,stage)=>{
+    const container=row.closest('.ws-chat-scroll');
+    const bounds=container.getBoundingClientRect(), rect=row.getBoundingClientRect();
+    return {stage,top:container.scrollTop,y:rect.top-bounds.top,h:rect.height,viewport:container.clientHeight};
+  },stage));
+  await observe('reading');
+  const hit=await button(old,'修改 原始报价.csv').boundingBox();
+  assert.ok(hit);
+  await reader.mouse.click(hit.x+hit.width/2,hit.y+hit.height/2);
+  await observe('clicked');
+  await button(reader,'移除修改对象').waitFor();
+  await observe('editing');
+  const waitHistory=engine.gate();
+  engine.next([{calls:[write('原始报价.csv',revised)],gate:waitHistory},{text:'早先的报价已更新。'}]);
+  await field(reader).fill('把金额改成两位小数');
+  await field(reader).press('Enter');
+  await waitHistory.wait();
+  await visible(old,'正在修改');
+  await observe('running');
+  await field(reader).fill('准备稍后再发一条');
+  waitHistory.release();
+  await visible(old,'早先的报价已更新。');
+  await observe('revised');
+  assert.equal(await field(reader).inputValue(),'准备稍后再发一条');
+  await capture(env,reader,'ux04-history');
+  assert.ok(positions.every(p=>Math.abs(p.top-positions[0].top)<50 && p.y>=0 && p.y+p.h<=p.viewport),JSON.stringify(positions));
+  assert.equal(await bytes(reader,'原始报价.csv'),revised);
+  await reader.close();
+  console.log('PASS UX04.8 revision progress, new bytes, draft and reading position preserved beyond the latest 200 messages');
+
+  const hold=engine.gate();
+  engine.next([{calls:[write('阶段记录.txt','先完成的部分')]},{...pass,gate:hold}]);
+  const stopped=await start("整理第一部分，再继续分析");
+  await hold.wait();
+  const tab=await page(stopped.path,true);
+  await field(tab).fill('继续核实数据');
+  await button(tab,'排到后面').click();
+  await button(tab,'展开待发列表').waitFor();
+  await button(tab,'停止').click();
+  await stopped.status('cancelled');
+  hold.release();
+  await visible(tab,'上一项已停止，队列已暂停');
+  await visible(tab,'已保存的部分结果');
+  assert.equal(await bytes(tab,'阶段记录.txt'),'先完成的部分');
+  const retained=await request(stopped.base+'/review');
+  assert.ok(retained.partial && !retained.can_decide && !retained.pending);
+  assert.equal(await button(tab,'执行详情').count(),1);
+  await button(tab,'核对操作').click();
+  await tab.locator('.ws-tool-history[open] .ws-tool-result').first().waitFor();
+  await tab.reload();
+  assert.equal(await bytes(tab,'阶段记录.txt'),'先完成的部分');
+  assert.equal(await tab.getByLabel('对话消息').getByText(pass.text,{exact:true}).count(),0);
+  const messages=(await request(stopped.path+'/messages')).messages;
+  assert.ok(messages.every(m=>m.content!==pass.text && m.draft_content!==pass.text));
+  await capture(env,tab,'ux03-stopped-mobile');
+  await tab.close();
+  console.log('PASS UX03.3 stopped task retains confirmed file, queue stays paused and sign-off is absent');
+  const attached=await report(engine,helpers,{attachment:true});
+  await attached.status('completed');
+  const reply=await page(attached.path,true);
+  await fileAction(reply,'report.csv','预览').click();
+  assert.equal(await button(reply,"report.csv").count(),1);
+  await button(reply,"B2 A").click();
+  await button(reply,'针对所选内容修改').click();
+  const delivered=(await request(attached.path+'/messages')).messages.flatMap(m=>m.attachments??[]).find(f=>f.name==='report.csv');
+  assert.ok(delivered);
+  const selectedAttachment=reply.locator(".ws-edit-target").getByText("第 1 版 · B2",{exact:true});
+  await selectedAttachment.waitFor();
+  assert.equal(await selectedAttachment.getAttribute("title"),"版本标识 "+delivered.sha256);
+  assert.equal(await bytes(reply,'report.csv'),await request('/files/'+delivered.id));
+  await reply.close();
+  console.log('PASS UX04.6 assistant attachment preview and exact hash feedback in the original conversation, single download entry');
+  if (process.env.WEB_TEST_INSPECT) {
+    const doc=examplePdf();
+    engine.next([{calls:[write("季度简报.pdf",doc)]},{text:"季度简报已整理好。"}]);
+    const report=await start("制作季度简报");
+    await report.status("completed");
+    const phone=await page(report.path,true);
+    await fileAction(phone,"季度简报.pdf","预览").click();
+    await button(phone,"标记第 1 页右上").click({timeout:15000});
+    await visible(phone,"已选 · 第 1 页右上");
+    const digest=createHash("sha256").update(doc).digest("hex");
+    assert.equal(await phone.getByText("PDF 预览",{exact:true}).getAttribute("title"),"SHA-256 "+digest);
+    await capture(env,phone,"ux04-document");
+    await button(phone,"针对所选内容修改").click();
+    await phone.locator(".ws-edit-target").getByText("第 1 版 · 第 1 页右上",{exact:true}).waitFor();
+    await field(phone).fill("把标题改为下一季度");
+    engine.next([{text:"已按要求调整标题。"}]);
+    const sending=phone.waitForRequest(r=>r.url().endsWith("/review/revise"));
+    await button(phone,"发送修改要求").click();
+    const feedback=(await sending).postDataJSON();
+    assert.equal(feedback.feedback,"季度简报.pdf · 版本 "+digest.slice(0,12)+" · 第 1 页右上\n把标题改为下一季度");
+    assert.equal(feedback.file_keys.length,1);
+    await visible(phone.locator('[data-reply-turn="'+report.turn.id+'"]'),"已按要求调整标题。");
+    await button(phone,"上一版").click();
+    assert.equal(await bytes(phone,"季度简报.pdf"),doc);
+    await phone.close();
+    console.log('PASS UX04.3 rendered PDF, marked upper-right region, scoped feedback includes page and exact document hash');
+  }
+}
+
+function examplePdf(){
+  const commands="BT /F1 21 Tf 158 209 Td (2026 Q1) Tj ET\n";
+  const items=[
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 270 248] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    "<< /Length "+commands.length+" >>\nstream\n"+commands+"endstream",
+  ];
+  let result="%PDF-1.4\n";
+  const offsets=items.map((item,i)=>{
+    const pos=result.length;
+    result+=(i+1)+" 0 obj\n"+item+"\nendobj\n";
+    return String(pos).padStart(10,"0")+" 00000 n \n";
+  });
+  const pos=result.length;
+  return result+"xref\n0 6\n0000000000 65535 f \n"+offsets.join("")+
+    "trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n"+pos+"\n%%EOF\n";
+}

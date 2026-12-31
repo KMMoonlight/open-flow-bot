@@ -1,11 +1,5 @@
-//! 语义索引相关：待索引消息、嵌入写入、剩余数量。
-//!
-//! 只索引**已落库**的最终消息（`draft_content IS NULL` 且 `content <> ''`）：草稿是
-//! 流式中间态，内容还会变，索引它只会让向量与最终文本对不上。
-
 use sqlx::SqlitePool;
 
-/// 待索引的一条消息：`(seq, content, bot_id, conversation_id, user_id)`。
 pub type UnindexedMessage = (i64, String, String, String, String);
 
 pub async fn unindexed(
@@ -94,7 +88,6 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
-        // 一条落库、一条草稿
         sqlx::query(
             "INSERT INTO messages(seq, id, conversation_id, role, content, created_at) \
              VALUES(1, 'm-1', 'c-1', 'user', 'final text', '2024-01-01T00:00:00Z')",
@@ -110,7 +103,6 @@ mod tests {
         .await
         .is_err()
         {
-            // 该 schema 版本没有 draft_content 列则跳过这条断言
             return;
         }
 

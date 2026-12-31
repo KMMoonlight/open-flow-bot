@@ -665,6 +665,46 @@ async fn browser_action_requires_configuration() {
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
 
+async fn recovery_op(app: &axum::Router, body: Value) -> axum::response::Response {
+    app.clone()
+        .oneshot(request("/snapshots/recovery", Some("test-token"), body))
+        .await
+        .unwrap()
+}
+async fn protected_restore(app: &axum::Router, id: &str) {
+    use serde_json::json;
+    let old = app
+        .clone()
+        .oneshot(request(
+            &format!("/snapshots/{id}/restore"),
+            Some("test-token"),
+            json!({}),
+        ))
+        .await
+        .unwrap();
+    assert!(!old.status().is_success());
+    let data = json(
+        recovery_op(
+            app,
+            json!({"scope":"default","action":"preview","target":id}),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(data["can_prepare"], true, "{data}");
+    let saved = json(
+        recovery_op(
+            app,
+            json!({"scope":"default","action":"protect","version":data["version"],"target":id}),
+        )
+        .await,
+    )
+    .await;
+    assert!(saved["backup"].is_string(), "{saved}");
+    let done=json(recovery_op(app,json!({"scope":"default","action":"apply","backup":saved["backup"],"version":saved["version"],"target":id})).await).await;
+    assert_eq!(done["restored"], true, "{done}");
+}
+
 #[tokio::test]
 async fn workspace_snapshot_and_restore() {
     let (_workspace, _files, _snapshots, state) = state();
@@ -710,16 +750,7 @@ async fn workspace_snapshot_and_restore() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
 
-    let response = app
-        .clone()
-        .oneshot(request(
-            &format!("/snapshots/{snapshot_id}/restore"),
-            Some("test-token"),
-            serde_json::json!({}),
-        ))
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
+    protected_restore(&app, &snapshot_id).await;
 
     let response = app
         .oneshot(request(
@@ -748,8 +779,21 @@ async fn snapshot_restore_removes_files_created_after_the_snapshot() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
-    // The first snapshot of an empty workspace has no changes and is not
-    // committed, so write twice before taking the reference point.
+    let first = json(
+        app.clone()
+            .oneshot(get("/snapshots", Some("test-token")))
+            .await
+            .unwrap(),
+    )
+    .await;
+    let empty_id = first["snapshots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|snapshot| snapshot["label"] == "before write_file")
+        .expect("verified empty baseline")["id"]
+        .as_str()
+        .unwrap();
     let response = app
         .clone()
         .oneshot(request(
@@ -772,7 +816,7 @@ async fn snapshot_restore_removes_files_created_after_the_snapshot() {
         .unwrap()
         .iter()
         .find(|snapshot| snapshot["label"] == "before write_file")
-        .expect("snapshot before the first write")["id"]
+        .expect("snapshot before the second write")["id"]
         .as_str()
         .unwrap()
         .to_string();
@@ -788,16 +832,7 @@ async fn snapshot_restore_removes_files_created_after_the_snapshot() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
 
-    let response = app
-        .clone()
-        .oneshot(request(
-            &format!("/snapshots/{snapshot_id}/restore"),
-            Some("test-token"),
-            serde_json::json!({}),
-        ))
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
+    protected_restore(&app, &snapshot_id).await;
 
     let response = app
         .clone()
@@ -826,6 +861,7 @@ async fn snapshot_restore_removes_files_created_after_the_snapshot() {
     assert_eq!(value["content"], "one");
 
     let response = app
+        .clone()
         .oneshot(request(
             "/read",
             Some("test-token"),
@@ -834,6 +870,18 @@ async fn snapshot_restore_removes_files_created_after_the_snapshot() {
         .await
         .unwrap();
     assert_ne!(response.status(), StatusCode::OK);
+    protected_restore(&app, empty_id).await;
+    let listed = json(
+        app.oneshot(request(
+            "/list",
+            Some("test-token"),
+            serde_json::json!({"path": "."}),
+        ))
+        .await
+        .unwrap(),
+    )
+    .await;
+    assert_eq!(listed["entries"], serde_json::json!([]));
 }
 
 #[tokio::test]
@@ -1064,6 +1112,9 @@ fn bubblewrap_args_scope_workspace_and_network() {
     )
     .unwrap();
     assert!(args.contains(&"--clearenv".to_string()));
+    assert!(!args.windows(3).any(|w| w == ["--ro-bind", "/", "/"]));
+    assert!(args.windows(3).any(|w| w == ["--ro-bind", "/usr", "/usr"]));
+    assert_eq!(args.iter().filter(|v| *v == "--bind").count(), 2);
     assert!(args.contains(&"--unshare-all".to_string()));
     assert!(!args.contains(&"--share-net".to_string()));
     assert!(args.iter().any(|value| value.ends_with("/alice")));
@@ -1349,9 +1400,481 @@ fn worktree_scope_isolates_workspace_but_shares_uploads() {
         config.snapshots_for(scope),
         config.snapshots_dir.join("alice/.worktrees/subagent-abc")
     );
-    // Traversal components are dropped rather than escaping the root.
     assert_eq!(
         config.workspace_for("alice/../../etc"),
         config.workspace_dir.join("alice/etc")
     );
+}
+
+#[tokio::test]
+async fn review_reads_only_retained_literal_paths_even_after_worktree_cleanup() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use serde_json::json;
+    let (_workspace, _files, _snapshots, state) = state_with_snapshot_limit(None, 2);
+    let scope = "review-owner/.worktrees/report";
+    let dir = state.config.workspace_for(scope);
+    std::fs::create_dir_all(&dir).unwrap();
+    let app = routes::app(state);
+    let run = |body: Value| {
+        app.clone()
+            .oneshot(request("/snapshots/review", Some("test-token"), body))
+    };
+    let initial = json!({"action":"capture","phase":"start","base":null,"scope":scope,"paths":[]});
+    assert_eq!(
+        app.clone()
+            .oneshot(request("/snapshots/review", None, initial.clone()))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let base = json(run(initial.clone()).await.unwrap()).await["version"].clone();
+    let literal = "report[1].csv";
+    std::fs::write(dir.join(literal), "original\n").unwrap();
+    std::fs::write(dir.join("report1.csv"), "other\n").unwrap();
+    std::fs::write(dir.join("data.bin"), [0, 1, 2]).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(literal, dir.join("alias")).unwrap();
+    let finish = json(
+        run(json!({"action":"capture","scope":scope,"phase":"end","base":base,"paths":[literal]}))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(finish["compared"], true, "{finish}");
+    assert_eq!(finish["changes"][0]["path"], literal);
+    #[cfg(unix)]
+    assert!(
+        finish["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["path"] == "alias" && v["reason"] == "special")
+    );
+    let end = &finish["version"]["commit"];
+    let file = |path: &str, diff: bool| json!({"action":"file","scope":scope,"base":base["commit"],"end":end,"path":path,"diff":diff});
+    let status = json!({"action":"status","scope":scope,"base":base["commit"],"end":end});
+    assert_eq!(
+        json(run(status.clone()).await.unwrap()).await["current"],
+        true
+    );
+    let diff = json(run(file(literal, true)).await.unwrap()).await;
+    assert!(diff["diff"].as_str().unwrap().contains("+original"));
+    assert!(!diff["diff"].as_str().unwrap().contains("other"));
+    assert_eq!(
+        json(run(file("data.bin", true)).await.unwrap()).await["binary"],
+        true
+    );
+    for path in [
+        "alias",
+        "../report1.csv",
+        "/workspace/report1.csv",
+        ".git/config",
+        ".worktrees/a/file",
+        "report*.csv",
+    ] {
+        assert_eq!(
+            run(file(path, false)).await.unwrap().status(),
+            StatusCode::BAD_REQUEST,
+            "{path}"
+        );
+    }
+    std::fs::write(dir.join(literal), "new text\n").unwrap();
+    assert_eq!(
+        json(run(status.clone()).await.unwrap()).await["current"],
+        false
+    );
+    assert_eq!(run(initial).await.unwrap().status(), StatusCode::OK);
+    assert_eq!(
+        json(run(status.clone()).await.unwrap()).await["base"],
+        false
+    );
+    assert_eq!(
+        run(file(literal, true)).await.unwrap().status(),
+        StatusCode::BAD_REQUEST
+    );
+    std::fs::rename(&dir, dir.with_file_name("done")).unwrap();
+    let retired = json(run(status).await.unwrap()).await;
+    assert_eq!(retired["end"], true, "{retired}");
+    assert_eq!(retired["current"], Value::Null);
+    let blob = json(run(file(literal, false)).await.unwrap()).await;
+    assert_eq!(blob["bytes"], STANDARD.encode("original\n"));
+    assert!(!dir.exists());
+}
+
+#[tokio::test]
+async fn review_excludes_oversize_files_after_growth_without_excluding_glob_neighbours() {
+    use serde_json::json;
+    let (_dir, _files, _snapshots, mut state) = state();
+    let config = Arc::get_mut(&mut state.config).unwrap();
+    config.snapshots_max_file_mb = 1;
+    let dir = config.workspace_for("default");
+    std::fs::create_dir_all(&dir).unwrap();
+    let name = "large[1].txt";
+    std::fs::write(dir.join(name), "small").unwrap();
+    std::fs::write(dir.join(".gitignore"), "!explicit.bin\n").unwrap();
+    let app = routes::app(state);
+    let run = |phase: &str, base: Value| {
+        app.clone().oneshot(request(
+            "/snapshots/review",
+            Some("test-token"),
+            json!({"scope":"default","phase":phase,"action":"capture","paths":[],"base":base}),
+        ))
+    };
+    let first = json(run("start", Value::Null).await.unwrap()).await["version"].clone();
+    assert!(first["commit"].is_string());
+    for path in [name, "fresh.bin", "explicit.bin"] {
+        std::fs::File::create(dir.join(path))
+            .unwrap()
+            .set_len(1_048_577)
+            .unwrap();
+    }
+    let resized = json(run("check", Value::Null).await.unwrap()).await;
+    assert_eq!(resized["version"]["tree"], first["tree"], "{resized}");
+    std::fs::write(dir.join("large1.txt"), "new nearby file").unwrap();
+    let end = json(run("end", first).await.unwrap()).await;
+    let rows = end["changes"].as_array().unwrap();
+    for path in [name, "fresh.bin", "explicit.bin"] {
+        assert_eq!(end["version"]["coverage"]["omitted"][path], 1_048_577);
+        assert!(
+            rows.iter()
+                .any(|r| r["path"] == path && r["reason"] == "oversize")
+        );
+    }
+    assert!(
+        rows.iter()
+            .any(|r| r["path"] == "large1.txt" && r["kind"] == "added")
+    );
+}
+
+#[tokio::test]
+async fn restore_checks_live_bytes_and_untracked_files_twice_and_preserves_ignored_content() {
+    use serde_json::json;
+    let (_w, _f, _s, state) = state();
+    let root = state.config.workspace_for("default");
+    std::fs::create_dir_all(&root).unwrap();
+    let write = |name: &str, data: &str| std::fs::write(root.join(name), data).unwrap();
+    write(".gitignore", "*.cache\n");
+    write("test[1].txt", "v1");
+    write("gone.txt", "bring me back");
+    write("unchanged", "ok");
+    let app = routes::app(state);
+    let target = json(
+        app.clone()
+            .oneshot(request(
+                "/snapshots",
+                Some("test-token"),
+                json!({"label":"chosen"}),
+            ))
+            .await
+            .unwrap(),
+    )
+    .await["snapshot"]["id"]
+        .clone();
+    write("test[1].txt", "v2");
+    std::fs::remove_file(root.join("gone.txt")).unwrap();
+    write("keep.cache", "untouched");
+    write("test1.txt", "new");
+    let preview = || {
+        recovery_op(
+            &app,
+            json!({"scope":"default","action":"preview","target":target}),
+        )
+    };
+    let old = json(preview().await).await;
+    assert_eq!(old["changes"], 3, "{old}");
+    assert_eq!(old["ignored"], 1);
+    let files = old["files"].as_array().unwrap();
+    for (name, action, untracked) in [
+        ("test[1].txt", "overwrite", false),
+        ("gone.txt", "restore", false),
+        ("test1.txt", "remove", true),
+    ] {
+        assert!(
+            files
+                .iter()
+                .any(|f| f["path"] == name && f["action"] == action && f["untracked"] == untracked),
+            "{old}"
+        );
+    }
+    let prepare = |p: &Value| {
+        recovery_op(
+            &app,
+            json!({"scope":"default","action":"protect","target":target,"version":p["version"]}),
+        )
+    };
+    write("later", "after preview");
+    assert_eq!(prepare(&old).await.status(), StatusCode::CONFLICT);
+    let next = json(preview().await).await;
+    let saved = json(prepare(&next).await).await;
+    let apply = || {
+        recovery_op(
+            &app,
+            json!({"scope":"default","action":"apply","target":target,"backup":saved["backup"],"version":saved["version"]}),
+        )
+    };
+    write("test[1].txt", "v3");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(
+            root.join("test[1].txt"),
+            std::fs::Permissions::from_mode(0o600),
+        )
+        .unwrap();
+    }
+    assert_eq!(apply().await.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        std::fs::read_to_string(root.join("test[1].txt")).unwrap(),
+        "v3"
+    );
+    assert!(root.join("later").is_file());
+    assert!(!root.join("gone.txt").is_file());
+    protected_restore(&app, target.as_str().unwrap()).await;
+    for (name, data) in [
+        ("test[1].txt", "v1"),
+        ("gone.txt", "bring me back"),
+        ("keep.cache", "untouched"),
+        ("unchanged", "ok"),
+    ] {
+        assert_eq!(std::fs::read_to_string(root.join(name)).unwrap(), data);
+    }
+    assert!(!root.join("test1.txt").exists() && !root.join("later").exists());
+    #[cfg(unix)]
+    for name in ["test[1].txt", "gone.txt"] {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            root.join(name).metadata().unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    protected_restore(&app, saved["backup"].as_str().unwrap()).await;
+    assert_eq!(
+        std::fs::read_to_string(root.join("test[1].txt")).unwrap(),
+        "v2"
+    );
+    assert!(root.join("later").is_file());
+}
+
+#[tokio::test]
+async fn recovery_waits_for_a_background_writer() {
+    use serde_json::json;
+    let (_w, _f, _s, state) = state();
+    let root = state.config.workspace_for("default");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("note.txt"), "before").unwrap();
+    let app = routes::app(state);
+    let run = |url: &str, body| app.clone().oneshot(request(url, Some("test-token"), body));
+    let target =
+        json(run("/snapshots", json!({"label":"before"})).await.unwrap()).await["snapshot"]["id"]
+            .clone();
+    let process = json(
+        run("/process/start", json!({"command":"sleep 20"}))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(process["status"], "running");
+    std::fs::write(root.join("note.txt"), "after").unwrap();
+    let preview = json!({"scope":"default","action":"preview","target":target});
+    let data = json(recovery_op(&app, preview.clone()).await).await;
+    let result = recovery_op(
+        &app,
+        json!({"scope":"default","action":"protect","target":target,"version":data["version"]}),
+    )
+    .await;
+    let killed = json(
+        run("/process/kill", json!({"id":process["id"]}))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(killed["status"], "killed");
+    assert_eq!(data["blocked"], "busy", "{data}");
+    assert_eq!(data["can_prepare"], false);
+    assert_eq!(result.status(), StatusCode::CONFLICT);
+    let fresh = json(recovery_op(&app, preview).await).await;
+    assert_eq!(fresh["can_prepare"], true, "{fresh}");
+    assert_eq!(
+        std::fs::read_to_string(root.join("note.txt")).unwrap(),
+        "after"
+    );
+}
+
+#[tokio::test]
+async fn recovery_requires_known_coverage_valid_scope_and_full_protection() {
+    use serde_json::json;
+    let (_w, _f, _s, mut state) = state();
+    let cfg = Arc::get_mut(&mut state.config).unwrap();
+    cfg.snapshots_max_file_mb = 1;
+    let root = cfg.workspace_for("default");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("note.txt"), "original").unwrap();
+    let app = routes::app(state);
+    let create = || {
+        app.clone().oneshot(request(
+            "/snapshots",
+            Some("test-token"),
+            json!({"label":"test"}),
+        ))
+    };
+    let ok = json(create().await.unwrap()).await["snapshot"]["id"].clone();
+    std::fs::File::create(root.join("large.bin"))
+        .unwrap()
+        .set_len(1_048_599)
+        .unwrap();
+    let partial = json(create().await.unwrap()).await["snapshot"]["id"].clone();
+    std::fs::remove_file(root.join("large.bin")).unwrap();
+    std::fs::write(root.join("note.txt"), "modified").unwrap();
+    let preview = json!({"scope":"default","action":"preview","target":partial});
+    let data = json(recovery_op(&app, preview.clone()).await).await;
+    assert_eq!(data["blocked"], "coverage", "{data}");
+    assert_eq!(data["can_prepare"], false);
+    let download = json(
+        recovery_op(
+            &app,
+            json!({"scope":"default","action":"download","target":partial,"index":0}),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(download["name"], "note.txt");
+    for scope in ["../other", "default/.worktrees/child", "other"] {
+        assert_eq!(
+            recovery_op(&app, json!({"scope":scope,"action":"preview","target":ok}))
+                .await
+                .status(),
+            StatusCode::CONFLICT
+        );
+    }
+    let no_access = app
+        .clone()
+        .oneshot(request("/snapshots/recovery", None, preview))
+        .await
+        .unwrap();
+    assert_eq!(no_access.status(), StatusCode::UNAUTHORIZED);
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(root.join("note.txt"), root.join("alias")).unwrap();
+        let unsafe_plan = json(
+            recovery_op(
+                &app,
+                json!({"scope":"default","action":"preview","target":ok}),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(unsafe_plan["can_prepare"], false, "{unsafe_plan}");
+    }
+    assert_eq!(
+        std::fs::read_to_string(root.join("note.txt")).unwrap(),
+        "modified"
+    );
+}
+
+#[tokio::test]
+async fn recovery_preserves_oldest_target_if_backup_would_evict_it() {
+    use serde_json::json;
+    let (_w, _f, _s, state) = state_with_snapshot_limit(None, 2);
+    let root = state.config.workspace_for("default");
+    std::fs::create_dir_all(&root).unwrap();
+    let app = routes::app(state);
+    let mut snapshots = Vec::new();
+    for value in ["one", "two"] {
+        std::fs::write(root.join("test"), value).unwrap();
+        let row = json(
+            app.clone()
+                .oneshot(request(
+                    "/snapshots",
+                    Some("test-token"),
+                    json!({"label":value}),
+                ))
+                .await
+                .unwrap(),
+        )
+        .await;
+        snapshots.push(row["snapshot"]["id"].clone());
+    }
+    let target = &snapshots[0];
+    let preview = json(
+        recovery_op(
+            &app,
+            json!({"scope":"default","action":"preview","target":target}),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(preview["blocked"], "capacity", "{preview}");
+    let invalid = recovery_op(
+        &app,
+        json!({"scope":"default","action":"protect","target":target,"version":preview["version"]}),
+    )
+    .await;
+    assert_eq!(invalid.status(), StatusCode::CONFLICT);
+    let file = json(
+        recovery_op(
+            &app,
+            json!({"scope":"default","action":"download","target":target,"index":0}),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(file["content"], "b25l");
+    assert_eq!(std::fs::read_to_string(root.join("test")).unwrap(), "two");
+}
+
+#[tokio::test]
+async fn recovery_withholds_sensitive_files_in_downloads_and_diffs() {
+    use serde_json::json;
+    let (_w, _f, _s, state) = state();
+    let root = state.config.workspace_for("default");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join(".env.local"), "USER_KEY=private-value").unwrap();
+    std::fs::write(root.join("a[1].txt"), "before").unwrap();
+    let app = routes::app(state);
+    let row = json(
+        app.clone()
+            .oneshot(request(
+                "/snapshots",
+                Some("test-token"),
+                json!({"label":"test"}),
+            ))
+            .await
+            .unwrap(),
+    )
+    .await;
+    let target = row["snapshot"]["id"].as_str().unwrap();
+    std::fs::write(root.join(".env.local"), "USER_KEY=new-private-value").unwrap();
+    std::fs::write(root.join("a[1].txt"), "after").unwrap();
+    let preview = json(
+        recovery_op(
+            &app,
+            json!({"scope":"default","action":"preview","target":target}),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(preview["blocked"], "protected");
+    assert!(preview["files"][0]["download_index"].is_null());
+    assert_eq!(
+        recovery_op(
+            &app,
+            json!({"scope":"default","action":"download","target":target,"index":0})
+        )
+        .await
+        .status(),
+        StatusCode::CONFLICT
+    );
+    let diff = json(
+        app.oneshot(get(
+            &format!("/snapshots/{target}/diff"),
+            Some("test-token"),
+        ))
+        .await
+        .unwrap(),
+    )
+    .await;
+    assert!(diff["diff"].as_str().unwrap().contains("+after"));
+    assert!(!diff.to_string().contains("private-value"));
+    assert_eq!(diff["truncated"], true);
 }

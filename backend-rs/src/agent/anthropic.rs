@@ -12,9 +12,6 @@ use super::types::{Message, ProviderEvent, ToolCall};
 
 const ANTHROPIC_VERSION: &str = "2023-06-01";
 
-/// Anthropic Messages API provider. The agent's internal history is stored in
-/// an OpenAI-like shape, so this module converts messages and tools on the way
-/// out and normalizes Anthropic SSE events on the way back in.
 pub struct AnthropicProvider {
     api_keys: ApiKeyRing,
     base_url: String,
@@ -54,8 +51,6 @@ impl AnthropicProvider {
         }
     }
 
-    /// Cache breakpoint TTL (`5m` or `1h`). The 1-hour tier also adds the
-    /// extended-cache-ttl beta header at request time.
     pub fn with_cache_ttl(mut self, ttl: &str) -> Self {
         self.cache_ttl = match ttl.trim().to_ascii_lowercase().as_str() {
             "5m" => Some("5m".into()),
@@ -65,8 +60,6 @@ impl AnthropicProvider {
         self
     }
 
-    /// OAuth subscription tokens use `Authorization: Bearer` instead of the
-    /// `x-api-key` header used by standard API keys.
     pub fn with_bearer_auth(mut self) -> Self {
         self.bearer_auth = true;
         self
@@ -77,9 +70,6 @@ impl AnthropicProvider {
         self
     }
 
-    /// Beta features requested for this provider, including caller-supplied
-    /// `anthropic-beta` headers. The 1-hour cache tier is only valid with the
-    /// extended-cache-ttl beta.
     fn request_betas(&self) -> Vec<String> {
         let mut betas = Vec::new();
         if self.cache_ttl.as_deref() == Some("1h") {
@@ -93,8 +83,6 @@ impl AnthropicProvider {
         betas
     }
 
-    /// Enable Anthropic extended thinking. The budget must leave room for the
-    /// answer inside `max_tokens`, so the output cap is raised when needed.
     pub fn with_thinking_budget(mut self, budget_tokens: u32) -> Self {
         if budget_tokens == 0 {
             return self;
@@ -107,9 +95,6 @@ impl AnthropicProvider {
         self
     }
 
-    /// Split the system prompt out and convert internal messages to Anthropic
-    /// content blocks. Tool results become user messages containing a
-    /// `tool_result` block.
     fn convert_messages(messages: &[Message]) -> (String, Vec<Value>) {
         let mut system = String::new();
         let mut converted = vec![];
@@ -123,11 +108,6 @@ impl AnthropicProvider {
                 }
                 "assistant" => {
                     let mut blocks = vec![];
-                    // Thinking blocks must be replayed before text/tool_use
-                    // while a tool loop is still in progress, and only
-                    // Anthropic-shaped signed blocks may be sent back (a
-                    // provider fallback can leave another provider's reasoning
-                    // in the history).
                     let awaiting_tools = messages
                         .get(index + 1)
                         .is_some_and(|next| next.role == "tool");
@@ -263,9 +243,6 @@ impl AnthropicProvider {
         }
     }
 
-    /// Resolve the request's output cap and thinking budget. When the model
-    /// profile sets an output limit, thinking is clamped so the request never
-    /// exceeds that limit and still leaves room for the answer.
     fn request_limits(&self, options: &RequestOptions) -> (u32, Option<u32>) {
         let mut thinking_budget = self.thinking_budget_for(options);
         let max_tokens = match options.max_output_tokens {
@@ -409,13 +386,11 @@ impl AnthropicProvider {
                                     thinking.entry(index).or_default();
                                 }
                                 "redacted_thinking" => {
-                                    if tx
-                                        .send(ProviderEvent::Reasoning(block.clone()))
-                                        .await
-                                        .is_err()
-                                    {
+                                    let Ok(()) =
+                                        tx.send(ProviderEvent::Reasoning(block.clone())).await
+                                    else {
                                         return Ok(());
-                                    }
+                                    };
                                 }
                                 _ => {}
                             }
@@ -541,9 +516,6 @@ impl Provider for AnthropicProvider {
     }
 }
 
-/// Only signed Anthropic thinking blocks may be replayed to Anthropic. A
-/// provider fallback can leave another provider's reasoning blocks in the
-/// same history.
 fn replayable_reasoning(block: &Value) -> bool {
     match block.get("type").and_then(Value::as_str) {
         Some("thinking") => block
@@ -565,8 +537,6 @@ fn cache_control(ttl: Option<&str>) -> Value {
     }
 }
 
-/// Put an Anthropic cache breakpoint on the final content block so the entire
-/// conversation prefix is cached, not just system and tools.
 fn mark_cached(message: &mut Value, ttl: Option<&str>) {
     let cached = cache_control(ttl);
     match message.get_mut("content") {
@@ -781,7 +751,6 @@ mod tests {
         assert_eq!(provider.cache_ttl.as_deref(), Some("1h"));
         let provider = provider.with_cache_ttl(" 5m ");
         assert_eq!(provider.cache_ttl.as_deref(), Some("5m"));
-        // Unknown tiers fall back to the API default (no ttl field).
         let provider = provider.with_cache_ttl("24h");
         assert_eq!(provider.cache_ttl, None);
     }

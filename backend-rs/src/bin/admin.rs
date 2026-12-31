@@ -25,6 +25,20 @@ async fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().collect();
     let config = Config::from_env()?;
     config.ensure_dirs()?;
+    if args.get(1).map(String::as_str) == Some("restore") {
+        let Some(source) = args.get(2) else {
+            eprintln!("usage: admin restore <backup-dir|backup.zip|backup.wba>");
+            std::process::exit(2);
+        };
+        if std::env::var("ADMIN_RESTORE_CONFIRM").as_deref() != Ok("1") {
+            eprintln!("refusing to restore without ADMIN_RESTORE_CONFIRM=1; stop api first");
+            std::process::exit(2);
+        }
+        let materialized =
+            backup::restore_into(Path::new(source), &config, backup::key_for(&config)).await?;
+        println!("restore complete from {}", materialized.display());
+        return Ok(());
+    }
     let pool = db::connect(&config).await?;
     let secrets = SecretStore::new(
         pool.clone(),
@@ -123,9 +137,20 @@ async fn main() -> anyhow::Result<()> {
                     eprintln!("usage: admin user disable <user_id>");
                     std::process::exit(2);
                 };
-                if users::disable_user(&pool, user_id).await? {
-                    let revoked = users::revoke_devices(&pool, user_id).await?;
-                    println!("disabled ({revoked} device token(s) revoked)");
+                if let Some((revoked, cancelled)) =
+                    db::account_limits::suspend(&pool, user_id).await?
+                {
+                    let stopped = users::sync_execution(
+                        &pool,
+                        &personal_agent_backend::agent::executor_client::ExecutorClient::new(
+                            &config,
+                        ),
+                        user_id,
+                    )
+                    .await;
+                    println!(
+                        "disabled ({revoked} device tokens revoked, {cancelled} turns cancelled, stopped process groups: {stopped:?})"
+                    );
                 } else {
                     println!("user not found or already disabled");
                 }
@@ -136,6 +161,14 @@ async fn main() -> anyhow::Result<()> {
                     std::process::exit(2);
                 };
                 if users::enable_user(&pool, user_id).await? {
+                    let _ = users::sync_execution(
+                        &pool,
+                        &personal_agent_backend::agent::executor_client::ExecutorClient::new(
+                            &config,
+                        ),
+                        user_id,
+                    )
+                    .await;
                     println!("enabled");
                 } else {
                     println!("user not found or already active");
@@ -220,19 +253,6 @@ async fn main() -> anyhow::Result<()> {
                 println!("pruned {}", path.display());
             }
         }
-        Some("restore") => {
-            let Some(source) = args.get(2) else {
-                eprintln!("usage: admin restore <backup-dir|backup.zip|backup.wba>");
-                std::process::exit(2);
-            };
-            if std::env::var("ADMIN_RESTORE_CONFIRM").as_deref() != Ok("1") {
-                eprintln!("refusing to restore without ADMIN_RESTORE_CONFIRM=1; stop api first");
-                std::process::exit(2);
-            }
-            let materialized =
-                backup::restore_into(Path::new(source), &config, backup::key_for(&config)).await?;
-            println!("restore complete from {}", materialized.display());
-        }
         Some("audit") => match args.get(2).map(String::as_str) {
             Some("prune") => {
                 let Some(days) = args.get(3).and_then(|value| value.parse::<i64>().ok()) else {
@@ -312,8 +332,6 @@ async fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// 导出用的行类型。都是"某张表的一列清单"，没有复用价值，但写成别名能让
-/// `sqlx::query_as` 的调用点读得下去（否则一行里塞 8 个元组分量）。
 type BotExportRow = (
     String,
     String,
@@ -375,12 +393,7 @@ async fn export_user(pool: &sqlx::SqlitePool, user_id: &str, target: &Path) -> a
     .bind(user_id)
     .fetch_all(pool)
     .await?;
-    let memories: Vec<(String, String, String, String, String)> = sqlx::query_as(
-        "SELECT bot_id, content, source, created_at, updated_at FROM memories WHERE user_id = ? ORDER BY created_at",
-    )
-    .bind(user_id)
-    .fetch_all(pool)
-    .await?;
+    let account = db::account_export::for_user(pool, user_id).await?;
     let heartbeats: Vec<(String, String, i64, i64, String, Option<String>)> = sqlx::query_as(
         "SELECT conversation_id, prompt, interval_seconds, enabled, next_run_at, last_run_at FROM conversation_heartbeats WHERE user_id = ? ORDER BY created_at",
     )
@@ -448,7 +461,19 @@ async fn export_user(pool: &sqlx::SqlitePool, user_id: &str, target: &Path) -> a
         })).collect::<Vec<_>>(),
         "conversations": conversations,
         "messages": messages,
-        "memories": memories,
+        "pending_inputs": db::queue::for_export(pool, user_id).await?,
+        "turn_instructions": db::instructions::for_export(pool, user_id).await?,
+        "side_questions": db::side::for_export(pool, user_id).await?,
+        "weekly_reports": db::reports::center(pool,user_id).await?,
+        "project_contributions": db::projects::for_export(pool,user_id).await?,
+        "bot_teams": db::teams::export(pool,user_id).await?,
+        "team_boards": db::boards::list(&mut *pool.acquire().await?,user_id,None).await?,
+        "board_notes": db::boards::notes(&mut *pool.acquire().await?,user_id,None).await?,
+        "conversation_forks": db::branches::export(pool,user_id).await?,
+        "workspace_recoveries": db::recovery::history(pool,user_id,-1).await?,
+        "task_reviews": db::reviews::for_export(pool,user_id).await?,
+        "memories": account.memories,
+        "account_activity": account.activity,
         "heartbeats": heartbeats,
         "goals": goals,
         "jobs": jobs,

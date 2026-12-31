@@ -1,15 +1,8 @@
-//! `bots` 表的读写。
-//!
-//! 业务规则（比如"每个用户至少有一个 bot"）仍留在 `services::users`；这里只放语句本身。
-//! `BotRow` 定义在 `services::users`（与 `UserRow` 同处），这里引用而不是搬动它——
-//! 搬它要动几十个调用点，收益为零。
-
 use sqlx::SqlitePool;
 
 use crate::db::now_iso;
 use crate::services::users::BotRow;
 
-/// 覆盖 bot 的 `settings_json`（控制台的设置页）。
 pub async fn set_settings_json(
     pool: &SqlitePool,
     bot_id: &str,
@@ -29,9 +22,10 @@ pub async fn set_settings_json(
     Ok(result.rows_affected() == 1)
 }
 
-// ---- bot 读写（原 `services::users`，按分层约定搬到此处）----
-
-pub async fn get_bot(db: &SqlitePool, id: &str) -> Result<Option<BotRow>, sqlx::Error> {
+pub async fn get_bot<'e>(
+    db: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    id: &str,
+) -> Result<Option<BotRow>, sqlx::Error> {
     sqlx::query_as(&format!(
         "SELECT {} FROM bots WHERE id = ?",
         crate::db::models::BOT_COLUMNS
@@ -107,6 +101,7 @@ pub async fn ensure_default_bot(db: &SqlitePool, user_id: &str) -> Result<String
     Ok(id)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn create_bot(
     db: &SqlitePool,
     user_id: &str,
@@ -115,11 +110,12 @@ pub async fn create_bot(
     avatar: Option<&str>,
     system_prompt: &str,
     model: Option<&str>,
+    provider: Option<&str>,
 ) -> Result<BotRow, sqlx::Error> {
     let id = uuid::Uuid::new_v4().simple().to_string();
     let created = now_iso();
     sqlx::query(
-        "INSERT INTO bots(id, user_id, name, description, avatar, system_prompt, model, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO bots(id, user_id, name, description, avatar, system_prompt, model, settings_json, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
     .bind(user_id)
@@ -128,6 +124,7 @@ pub async fn create_bot(
     .bind(avatar.map(str::trim).filter(|value| !value.is_empty()))
     .bind(system_prompt.trim())
     .bind(model.map(str::trim).filter(|value| !value.is_empty()))
+    .bind(provider.filter(|p|!p.is_empty()).map_or_else(||"{}".to_string(),|p|serde_json::json!({"model_provider":p}).to_string()))
     .bind(&created)
     .bind(&created)
     .execute(db)
@@ -141,6 +138,7 @@ pub struct BotChanges<'a> {
     pub avatar: Option<Option<&'a str>>,
     pub system_prompt: Option<&'a str>,
     pub model: Option<Option<&'a str>>,
+    pub provider: Option<&'a str>,
 }
 
 pub async fn update_bot(
@@ -163,13 +161,20 @@ pub async fn update_bot(
         None => row.model.as_deref(),
     };
     sqlx::query(
-        "UPDATE bots SET name = ?, description = ?, avatar = ?, system_prompt = ?, model = ?, updated_at = ? WHERE id = ?",
+        "UPDATE bots SET name = ?, description = ?, avatar = ?, system_prompt = ?, model = ?,
+         settings_json = CASE WHEN ? IS NULL THEN settings_json
+              WHEN ?='' THEN json_remove(settings_json,'$.model','$.model_provider')
+              ELSE json_set(json_remove(settings_json,'$.model'),'$.model_provider',?) END,
+         updated_at = ? WHERE id = ?",
     )
     .bind(name.trim())
     .bind(description.trim())
     .bind(avatar.map(str::trim).filter(|value| !value.is_empty()))
     .bind(system_prompt.trim())
     .bind(model.map(str::trim).filter(|value| !value.is_empty()))
+    .bind(changes.provider)
+    .bind(changes.provider)
+    .bind(changes.provider)
     .bind(now_iso())
     .bind(bot_id)
     .execute(db)
@@ -200,7 +205,6 @@ pub async fn unarchive_bot(db: &SqlitePool, bot_id: &str) -> Result<bool, sqlx::
     Ok(result.rows_affected() == 1)
 }
 
-/// 某用户所有 bot 的 id（删除用户时逐个清理工作树用）。
 pub async fn ids_for_user(pool: &SqlitePool, user_id: &str) -> Result<Vec<String>, sqlx::Error> {
     let rows: Vec<(String,)> = sqlx::query_as("SELECT id FROM bots WHERE user_id = ?")
         .bind(user_id)
@@ -238,7 +242,6 @@ mod tests {
         .await
         .unwrap();
 
-        // 别人的 bot 改不动
         assert!(
             !set_settings_json(&pool, "b-1", "u-2", "{}", "2024-02-01T00:00:00Z")
                 .await

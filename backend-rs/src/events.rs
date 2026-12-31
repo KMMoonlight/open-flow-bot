@@ -94,10 +94,6 @@ impl Default for EventBus {
     }
 }
 
-/// 写入一条事件。
-///
-/// SQL 在 [`crate::db::events`]；这里只把调用方的参数整理成 `NewEvent`，签名保持
-/// 不变，让 `routes/*` 的既有调用点无需改动。
 pub async fn record_event(
     db: &SqlitePool,
     event: &str,
@@ -131,5 +127,39 @@ pub async fn record_event(
         message_seq,
         payload,
         ts,
+    })
+}
+
+pub(crate) async fn stage_event(
+    db: &mut sqlx::SqliteConnection,
+    scope: &crate::db::models::QueueContext,
+    kind: &str,
+    turn_id: Option<&str>,
+    message_seq: Option<i64>,
+    payload: Value,
+) -> Result<Event, sqlx::Error> {
+    let (seq, ts) = crate::db::events::insert(
+        db,
+        crate::db::events::NewEvent {
+            user_id: &scope.user_id,
+            bot_id: &scope.bot_id,
+            kind,
+            conversation_id: Some(&scope.conversation_id),
+            turn_id,
+            message_seq,
+            payload_json: &payload.to_string(),
+        },
+    )
+    .await?;
+    Ok(Event {
+        seq,
+        ts,
+        event: kind.into(),
+        user_id: scope.user_id.clone(),
+        bot_id: scope.bot_id.clone(),
+        conversation_id: Some(scope.conversation_id.clone()),
+        turn_id: turn_id.map(String::from),
+        message_seq,
+        payload,
     })
 }

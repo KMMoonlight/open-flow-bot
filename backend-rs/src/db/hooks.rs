@@ -1,12 +1,3 @@
-//! `lifecycle_hooks` 与 `hook_deliveries` 的读写。
-//!
-//! 钩子是**用户级配置**：列表、详情、更新、删除一律带 `user_id`；只有一个例外是
-//! 运行期的 [`list_enabled`]——它按 `(user_id, bot_id)` 取该 bot 可用的钩子，bot 为
-//! 空的钩子对所有 bot 生效，所以条件是 `bot_id IS NULL OR bot_id = ?`。
-//!
-//! 删除钩子必须同时清掉它的投递记录（没有外键级联），否则 `hook_deliveries` 会留下
-//! 指向不存在钩子的行。
-
 use sqlx::SqlitePool;
 
 use super::models::{HookDeliveryRow, HookRow};
@@ -28,7 +19,6 @@ pub async fn list_for_user(pool: &SqlitePool, user_id: &str) -> Result<Vec<HookR
     .await
 }
 
-/// 运行期用：某个 bot 在某个用户下启用的钩子。
 pub async fn list_enabled(
     pool: &SqlitePool,
     user_id: &str,
@@ -121,7 +111,6 @@ pub async fn update(
     Ok(result.rows_affected() == 1)
 }
 
-/// 删除钩子，连同它的投递记录。
 pub async fn delete(pool: &SqlitePool, hook_id: &str, user_id: &str) -> Result<bool, sqlx::Error> {
     sqlx::query("DELETE FROM hook_deliveries WHERE hook_id = ?")
         .bind(hook_id)
@@ -185,7 +174,6 @@ pub async fn record_delivery(
     Ok(())
 }
 
-/// 最近一次投递的 `(status, response_code, error, duration_ms)`。
 pub async fn last_delivery(
     pool: &SqlitePool,
     hook_id: &str,
@@ -198,9 +186,6 @@ pub async fn last_delivery(
     .await
 }
 
-/// 可能匹配某个事件的钩子候选（启用中、bot 范围覆盖）。
-///
-/// **事件模式匹配留在服务层**：`event_patterns` 是钩子语义，db 层只负责把候选捞出来。
 pub async fn candidates(
     pool: &SqlitePool,
     user_id: &str,
@@ -216,7 +201,6 @@ pub async fn candidates(
     .await
 }
 
-/// 某钩子最近一条投递的概要（webhook 钩子同步返回用）。
 pub async fn latest_delivery(
     pool: &SqlitePool,
     hook_id: &str,
@@ -268,16 +252,13 @@ mod tests {
 
         let all = list_for_user(&pool, "u-1").await.unwrap();
         assert_eq!(all.len(), 3);
-        // 别人的列不出来
         assert!(list_for_user(&pool, "u-2").await.unwrap().is_empty());
-        // 运行期：b-1 用「自己的 + 全局的」
         let for_b1: Vec<String> = list_enabled(&pool, "u-1", "b-1")
             .await
             .unwrap()
             .into_iter()
             .map(|row| row.id)
             .collect();
-        // 排序按 created_at（都相同）再按 id，所以是字母序。
         assert_eq!(for_b1, vec!["h-b1", "h-global"]);
     }
 
@@ -316,7 +297,6 @@ mod tests {
         assert_eq!(deliveries(&pool, "h-1", "u-1", 50).await.unwrap().len(), 1);
         assert_eq!(last_delivery(&pool, "h-1").await.unwrap().unwrap().0, "ok");
 
-        // 别人的 id 删不动
         assert!(!delete(&pool, "h-1", "u-2").await.unwrap());
         assert!(delete(&pool, "h-1", "u-1").await.unwrap());
         assert!(

@@ -6,7 +6,6 @@ use crate::db::now_iso;
 use crate::error::ApiResult;
 use crate::state::AppState;
 
-/// 控制台总览用的计数快照。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct MetricsSummary {
     pub server_time: String,
@@ -25,10 +24,8 @@ pub struct MetricsSummary {
     pub audit_events: i64,
 }
 
-/// 存活探测。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct HealthStatus {
-    /// `ok` 或 `degraded`（数据库连不上）。
     pub status: String,
     pub time: String,
     pub version: String,

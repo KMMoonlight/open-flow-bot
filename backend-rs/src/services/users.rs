@@ -5,15 +5,13 @@ use crate::agent::executor_client::ExecutorClient;
 use crate::config::Config;
 use crate::services::backup::{safe_scope, snapshots_dir};
 
-// SQL 已搬进 `db::users`，这些 re-export 让 `services::users::get_user(...)` 等调用点
-// 不必逐个改——路由层读起来仍是"服务层的用户操作"。
 pub use crate::db::bots::{
     BotChanges, archive_bot, bot_for_user, create_bot, default_bot, ensure_default_bot, get_bot,
     list_bots, unarchive_bot, update_bot,
 };
 pub use crate::db::users::{
-    active_admin_count, create_user, create_user_with_password, disable_user, enable_user,
-    get_user, list_users, revoke_devices, set_role,
+    active_admin_count, create_user, create_user_with_password, enable_user, get_user, list_users,
+    set_role,
 };
 
 #[derive(Clone, Debug, FromRow, Serialize)]
@@ -42,9 +40,6 @@ pub struct BotRow {
     pub settings_json: String,
 }
 
-// 用户表的读写见 `crate::db::users`；这里保留 `UserRow` 供服务层与路由层共用。
-
-/// Everything removed when a user is deleted, for the audit trail and the CLI.
 #[derive(Clone, Debug, Serialize, ts_rs::TS)]
 pub struct PurgeSummary {
     pub user_id: String,
@@ -53,11 +48,6 @@ pub struct PurgeSummary {
     pub snapshots_purged: bool,
 }
 
-/// Delete a user and every row that belongs to them.
-///
-/// Destructive and irreversible: callers must have already asked for explicit
-/// confirmation (`ADMIN_DELETE_CONFIRM=1` on the CLI, `?confirm=delete` over
-/// HTTP). The transaction deletes children before parents so foreign keys hold.
 pub async fn purge_user(
     db: &SqlitePool,
     config: &Config,
@@ -104,6 +94,7 @@ pub async fn purge_user(
             .await?;
     }
     tx.commit().await?;
+    sync_execution(db, &ExecutorClient::new(config), user_id).await;
 
     let _ = std::fs::remove_dir_all(config.files_dir_for_user(user_id));
     let _ = std::fs::remove_dir_all(config.workspace_dir_for_user(user_id));
@@ -111,9 +102,6 @@ pub async fn purge_user(
     for bot_id in &bot_ids {
         let _ = std::fs::remove_dir_all(config.data_dir.join("memory").join(safe_scope(bot_id)));
     }
-    // Snapshots normally live next to the executor (a container path that the
-    // backend cannot reach); ask it to purge, and only fall back to the local
-    // directory when it declines.
     let snapshots_purged = match ExecutorClient::new(config).snapshot_purge(user_id).await {
         Ok(value) => value
             .get("removed")
@@ -133,4 +121,54 @@ pub async fn purge_user(
         bots: bot_ids.len(),
         snapshots_purged,
     })
+}
+
+pub async fn sync_execution(db: &SqlitePool, executor: &ExecutorClient, user: &str) -> Option<u64> {
+    static ORDER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _ordered = ORDER.lock().await;
+    for _ in 0..3 {
+        let Some((suspend, revision)) = crate::db::account_limits::pending_for(db, user)
+            .await
+            .ok()?
+        else {
+            return Some(0);
+        };
+        let action = if suspend { "suspend" } else { "resume" };
+        let result = executor.resources(user, action).await.ok()?;
+        let active = result["active"].as_u64()?;
+        if result["suspended"].as_bool() != Some(suspend) || (suspend && active > 0) {
+            return None;
+        }
+        let count = result["signalled"].as_u64()?;
+        if crate::db::account_limits::done(db, user, &revision)
+            .await
+            .ok()?
+        {
+            let _ = super::audit::record(
+                db,
+                None,
+                "user.execution_synced",
+                Some(user),
+                serde_json::json!({"suspended":suspend,"signalled":count,"active":active}),
+            )
+            .await;
+            return Some(count);
+        }
+    }
+    None
+}
+pub async fn retry_execution_sync(db: SqlitePool, executor: ExecutorClient) {
+    let mut tick = tokio::time::interval(std::time::Duration::from_secs(15));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        tick.tick().await;
+        let Ok(users) = crate::db::account_limits::pending(&db).await else {
+            continue;
+        };
+        for user in users {
+            if sync_execution(&db, &executor, &user).await.is_none() {
+                break;
+            }
+        }
+    }
 }

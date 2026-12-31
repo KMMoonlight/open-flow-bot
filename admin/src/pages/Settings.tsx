@@ -1,6 +1,9 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
+import { Link } from "react-router-dom";
 import { Save } from "lucide-react";
+import { ModelImpact } from "@/workspace/ModelImpact";
 import { useAuth } from "@/auth";
+import { useDevMode } from "@/devMode";
 import { api, errorMessage } from "@/api";
 import { useAsync, useDocumentTitle } from "@/hooks";
 import {
@@ -16,18 +19,52 @@ import {
   Toggle,
   useToast,
 } from "@/components/ui";
+import type { ModelMenu } from "@/api-types/ModelMenu";
 import type { Settings } from "@/types";
 
-interface EditState {
+const limits = [
+  { key: "max_steps", label: "最大工具步数", min: 1, max: 100, step: 1 },
+  { key: "max_context_tokens", label: "上下文 token 预算", min: 1000, max: 200000, step: 1 },
+  { key: "max_turn_tokens", label: "单轮 token 上限", min: 1000, max: 1000000, step: 1 },
+  { key: "daily_token_budget", label: "每日 token 预算", min: 0, max: 1000000000000, step: 1 },
+  { key: "input_cost_per_million", label: "输入单价", min: 0, max: 1000000, step: "any" },
+  { key: "output_cost_per_million", label: "输出单价", min: 0, max: 1000000, step: "any" },
+] as const;
+
+type Limit = typeof limits[number];
+
+function LimitField({ limit, value, change }: { limit: Limit; value: string; change: (value: string) => void }) {
+  const { label, min, max, step } = limit;
+  const [error, setError] = useState("");
+  const problem = (input: HTMLInputElement) => input.validity.valid ? ""
+    : input.validity.valueMissing && !input.validity.badInput ? `请填写${label}`
+    : `请输入 ${min.toLocaleString("zh-CN")} 至 ${max.toLocaleString("zh-CN")} 之间的${step === 1 ? "整数" : "数值"}`;
+  return <Field label={label} error={error}>
+    <Input type="number" required min={min} max={max} step={step} value={value}
+      inputMode={step === 1 ? "numeric" : "decimal"}
+      onChange={event => {
+        if (error) setError(problem(event.currentTarget));
+        change(event.currentTarget.value);
+      }}
+      onInvalid={event => {
+        event.preventDefault();
+        const input = event.currentTarget;
+        setError(problem(input));
+        if (input.form?.querySelector(":invalid") === input) {
+          input.focus({ preventScroll: true });
+          input.scrollIntoView({ block: "center" });
+        }
+      }}
+    />
+  </Field>;
+}
+
+interface EditState extends Record<Limit["key"], string> {
+  model: string;
+  model_provider: string;
+  busy_send_mode: Settings["busy_send_mode"];
   approval_mode: string;
-  approval_enabled: boolean;
   auto_memory: boolean;
-  max_steps: number;
-  max_context_tokens: number;
-  max_turn_tokens: number;
-  daily_token_budget: number;
-  input_cost_per_million: number;
-  output_cost_per_million: number;
   system_prompt: string;
   always_allow_commands: string;
   deny_commands: string;
@@ -36,48 +73,80 @@ interface EditState {
 
 function toEdit(settings: Settings): EditState {
   return {
-    ...settings,
+    model: settings.model,
+    model_provider: settings.model_provider,
+    busy_send_mode: settings.busy_send_mode,
+    auto_memory: settings.auto_memory,
+    max_steps: String(settings.max_steps),
+    max_context_tokens: String(settings.max_context_tokens),
+    max_turn_tokens: String(settings.max_turn_tokens),
+    daily_token_budget: String(settings.daily_token_budget),
+    input_cost_per_million: String(settings.input_cost_per_million),
+    output_cost_per_million: String(settings.output_cost_per_million),
+    system_prompt: settings.system_prompt,
+    scheduler_paused: settings.scheduler_paused,
+    approval_mode: settings.approval_enabled ? settings.approval_mode : "off",
     always_allow_commands: settings.always_allow_commands.join("\n"),
     deny_commands: settings.deny_commands.join("\n"),
   };
 }
 
+const policies: Record<string, string> = {
+  dangerous: "高风险操作审批",
+  strict: "严格审批",
+  smart: "智能审批",
+  off: "关闭审批",
+};
+
+function savedMessage(changes: Partial<Settings>, settings: Settings) {
+  const labels = [];
+  if (changes.busy_send_mode) labels.push("执行中发送已改为" + (settings.busy_send_mode === "queue" ? "排队" : "补充本轮"));
+  if (changes.approval_mode) labels.push("工具审批已设置为「" + policies[settings.approval_mode] + "」");
+  if (changes.system_prompt !== undefined) labels.push("系统提示词已保存");
+  if (changes.model !== undefined) labels.push("账号偏好模型已更新");
+  if (changes.auto_memory !== undefined) labels.push(settings.auto_memory ? "自动记忆已开启" : "自动记忆已关闭");
+  if (changes.scheduler_paused !== undefined) labels.push(settings.scheduler_paused ? "定时调度已暂停" : "定时调度已恢复");
+  if (changes.always_allow_commands || changes.deny_commands) labels.push("命令规则已保存");
+  if (changes.daily_token_budget !== undefined) labels.push(settings.daily_token_budget
+    ? `每日预算已改为 ${settings.daily_token_budget.toLocaleString("zh-CN")} token` : "已取消每日 token 上限");
+  const savedLimits = limits.filter(({ key }) => key !== "daily_token_budget" && key in changes);
+  if (savedLimits.length) labels.push(savedLimits.map(item => item.label).join("、") + "已保存");
+  return labels.join("，") || "账号偏好已保存";
+}
+
 export function SettingsPage() {
-  const token = useAuth().token!;
+  const { token: session, me, refresh } = useAuth();
+  const { devMode, setDevMode } = useDevMode();
+  const token = session!;
+  const followUps = !!me?.turn_instructions_enabled && me.conversation_queue_enabled;
   const toast = useToast();
   const settings = useAsync(
     () => api.get<Settings>("/v1/settings", token),
     [token],
   );
-  const [form, setForm] = useState<EditState | null>(null);
+  const menu=useAsync(signal=>api.get<ModelMenu>("/v1/model-choices",token,undefined,signal),[token]);
+  const [draft, setDraft] = useState<EditState | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  useDocumentTitle("设置");
+  useDocumentTitle("偏好设置");
 
-  useEffect(() => {
-    if (settings.data) setForm(toEdit(settings.data));
-  }, [settings.data]);
+  const saved = settings.data && toEdit(settings.data);
+  const form = draft ?? saved;
+  const dirty = draft && saved && (Object.keys(draft) as Array<keyof EditState>).some(key => draft[key] !== saved[key]);
 
   function set<K extends keyof EditState>(key: K, value: EditState[K]) {
-    setForm((current) => (current ? { ...current, [key]: value } : current));
+    if (form) setDraft((current) => ({ ...(current ?? form), [key]: value }));
   }
 
   async function save(event: FormEvent) {
     event.preventDefault();
-    if (!form) return;
+    if (!form || !saved || !settings.data || !dirty || busy) return;
     setError(null);
     setBusy(true);
     try {
-      const values: Record<string, unknown> = {
-        approval_mode: form.approval_mode,
-        approval_enabled: form.approval_enabled,
+      const values: Partial<Settings> = {
+        ...(followUps ? { busy_send_mode: form.busy_send_mode } : {}),
         auto_memory: form.auto_memory,
-        max_steps: Number(form.max_steps),
-        max_context_tokens: Number(form.max_context_tokens),
-        max_turn_tokens: Number(form.max_turn_tokens),
-        daily_token_budget: Number(form.daily_token_budget),
-        input_cost_per_million: Number(form.input_cost_per_million),
-        output_cost_per_million: Number(form.output_cost_per_million),
         system_prompt: form.system_prompt,
         always_allow_commands: form.always_allow_commands
           .split("\n")
@@ -89,9 +158,35 @@ export function SettingsPage() {
           .filter(Boolean),
         scheduler_paused: form.scheduler_paused,
       };
+      for (const { key } of limits) values[key] = Number(form[key]);
+      for (const key of Object.keys(values) as Array<keyof Settings>) {
+        if (JSON.stringify(values[key]) === JSON.stringify(settings.data[key])) delete values[key];
+      }
+      if (form.model !== saved.model || form.model_provider !== saved.model_provider) {
+        values.model = form.model;
+        values.model_provider = form.model_provider;
+      }
+      if (form.approval_mode !== saved.approval_mode) {
+        values.approval_mode = form.approval_mode;
+        values.approval_enabled = form.approval_mode !== "off";
+      }
+      if (!Object.keys(values).length) {
+        setDraft(null);
+        return;
+      }
       const updated = await api.put<Settings>("/v1/settings", token, { values });
-      setForm(toEdit(updated));
-      toast.push("设置已保存");
+      settings.setData(updated);
+      if (values.busy_send_mode) await refresh().catch(() => {});
+      setDraft((current) => {
+        if (!current || current === draft) return null;
+        const latest = toEdit(updated);
+        const changes = Object.keys(current) as Array<keyof EditState>;
+        for (const key of changes) {
+          if (current[key] !== form[key]) Object.assign(latest, { [key]: current[key] });
+        }
+        return latest;
+      });
+      toast.push(savedMessage(values, updated));
     } catch (caught) {
       setError(errorMessage(caught));
     } finally {
@@ -102,7 +197,7 @@ export function SettingsPage() {
   if (settings.loading) {
     return (
       <div className="animate-fade-up">
-        <PageHeader title="设置" />
+        <PageHeader title="偏好设置" />
         <Card>
           <LoadingRows rows={8} columns={2} />
         </Card>
@@ -113,9 +208,9 @@ export function SettingsPage() {
   if (settings.error || !form) {
     return (
       <div className="animate-fade-up">
-        <PageHeader title="设置" />
+        <PageHeader title="偏好设置" />
         <ErrorBanner
-          message={settings.error ?? "无法加载设置"}
+          message={settings.error ?? "请重新加载设置"}
           onRetry={settings.reload}
         />
       </div>
@@ -124,33 +219,51 @@ export function SettingsPage() {
 
   return (
     <div className="animate-fade-up">
-      <PageHeader
-        title="设置"
-        actions={
-          <Button
-            variant="primary"
-            icon={Save}
-            onClick={save}
-            loading={busy}
-            type="submit"
-          >
-            保存设置
-          </Button>
-        }
-      />
-
-      {error ? (
-        <div className="mb-2">
-          <ErrorBanner message={error} />
-        </div>
-      ) : null}
-
-      <PasswordCard token={token} />
-
       <form onSubmit={save}>
+        <div className="sticky top-0 z-10 bg-canvas pb-1">
+          <PageHeader
+            title="偏好设置"
+            actions={
+              <Button variant="primary" icon={Save} loading={busy} disabled={!dirty} type="submit">
+                保存偏好
+              </Button>
+            }
+          />
+          {error && <ErrorBanner message={error} />}
+        </div>
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 text-[13px] text-ink-muted">
+          <span className="break-all">当前账号 · {me?.user.name}{dirty && !busy && " · 有未保存的修改"}</span>
+          <Link to="/account" className="app-link">账号与安全</Link>
+        </div>
         <Card className="overflow-hidden">
-          <section className="border-b border-hairline p-3.5">
-            <h2 className="text-[12px] font-semibold text-ink-secondary">
+          {!!menu.data?.options.length&&<div className="p-4">
+            <Field label="账号偏好模型">
+              <Select aria-label="账号偏好模型" value={form.model_provider+"/"+form.model} onChange={e=>{
+                const chosen=menu.data?.options.find(c=>c.provider+"/"+c.model===e.target.value);
+                if(chosen)setDraft({...form,model_provider:chosen.provider,model:chosen.model});
+              }}>
+                {!menu.data.options.some(c=>c.provider===form.model_provider&&c.model===form.model)&&
+                  <option value={form.model_provider+"/"+form.model}>{form.model||"使用服务默认模型"}</option>}
+                {menu.data.options.map(c=><option key={c.provider+"/"+c.model} value={c.provider+"/"+c.model}>{c.provider} / {c.model}</option>)}
+              </Select>
+            </Field>
+            {settings.data&&(settings.data.model!==form.model||settings.data.model_provider!==form.model_provider)&&
+              <ModelImpact model={settings.data.model!==form.model} provider={settings.data.model_provider!==form.model_provider}/>}
+          </div>}
+          {followUps && <fieldset className="ws-follow-settings border-b border-hairline p-4">
+            <legend>任务执行中发送消息</legend>
+            <div>
+              {([["queue", "排队", "当前任务完成后作为新任务执行"],
+                 ["direct", "补充本轮", "在当前任务的下一步加入这条消息"]] as const).map(([mode, label, detail]) =>
+                <label key={mode}>
+                  <input type="radio" name="busy_send_mode" value={mode} aria-label={label}
+                    checked={form.busy_send_mode === mode} onChange={() => set("busy_send_mode", mode)} />
+                  <span><strong>{label}</strong><small>{detail}</small></span>
+                </label>)}
+            </div>
+          </fieldset>}
+          <section className="border-b border-hairline p-4">
+            <h2 className="text-base font-semibold text-ink">
               审批与自主性
             </h2>
             <div className="mt-2 max-w-sm">
@@ -159,19 +272,11 @@ export function SettingsPage() {
                   value={form.approval_mode}
                   onChange={(event) => set("approval_mode", event.target.value)}
                 >
-                  <option value="dangerous">dangerous</option>
-                  <option value="strict">strict</option>
-                  <option value="smart">smart</option>
-                  <option value="off">off</option>
+                  {Object.entries(policies).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                 </Select>
               </Field>
             </div>
-            <div className="mt-2 grid gap-x-6 divide-y divide-hairline sm:grid-cols-3 sm:divide-y-0">
-              <Toggle
-                checked={form.approval_enabled}
-                onChange={(value) => set("approval_enabled", value)}
-                label="启用审批"
-              />
+            <div className="mt-2 grid gap-x-6 divide-y divide-hairline sm:grid-cols-2 sm:divide-y-0">
               <Toggle
                 checked={form.auto_memory}
                 onChange={(value) => set("auto_memory", value)}
@@ -182,193 +287,65 @@ export function SettingsPage() {
                 onChange={(value) => set("scheduler_paused", value)}
                 label="暂停调度器"
               />
+              <Toggle
+                checked={devMode}
+                onChange={setDevMode}
+                label="开发者工具"
+              />
             </div>
           </section>
 
-          <section className="border-b border-hairline p-3.5">
-            <h2 className="text-[12px] font-semibold text-ink-secondary">
-              Guardrails
+          <section className="border-b border-hairline p-4">
+            <h2 className="text-base font-semibold text-ink">
+              助手行为
             </h2>
-            <div className="mt-2 space-y-2.5">
-              <Field label="System prompt">
+            <div className="mt-2 space-y-3">
+              <Field label="系统提示词">
                 <Textarea
                   value={form.system_prompt}
                   onChange={(event) => set("system_prompt", event.target.value)}
-                  placeholder="You are a careful, concise assistant…"
+                  placeholder="例如，先给出结论，再列出依据。"
                   className="min-h-24"
                 />
               </Field>
-              <div className="grid gap-2.5 sm:grid-cols-2">
-                <Field label="Always allow commands">
-                  <Textarea
-                    value={form.always_allow_commands}
-                    onChange={(event) =>
-                      set("always_allow_commands", event.target.value)
-                    }
-                    placeholder={"git status\nls *"}
-                    className="min-h-20 font-mono text-[11px]"
-                  />
-                </Field>
-                <Field label="Deny commands">
-                  <Textarea
-                    value={form.deny_commands}
-                    onChange={(event) => set("deny_commands", event.target.value)}
-                    placeholder={"rm -rf *\ncurl * | sh"}
-                    className="min-h-20 font-mono text-[11px]"
-                  />
-                </Field>
-              </div>
+              {devMode && (
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <Field label="自动放行的命令">
+                    <Textarea
+                      value={form.always_allow_commands}
+                      onChange={(event) =>
+                        set("always_allow_commands", event.target.value)
+                      }
+                      placeholder={"git status\nls *"}
+                      className="min-h-20 font-mono text-[12px]"
+                    />
+                  </Field>
+                  <Field label="自动拦截的命令">
+                    <Textarea
+                      value={form.deny_commands}
+                      onChange={(event) => set("deny_commands", event.target.value)}
+                      placeholder={"rm -rf *\ncurl * | sh"}
+                      className="min-h-20 font-mono text-[12px]"
+                    />
+                  </Field>
+                </div>
+              )}
             </div>
           </section>
 
-          <section className="p-3.5">
-            <h2 className="text-[12px] font-semibold text-ink-secondary">
+          <section className="p-4">
+            <h2 className="text-base font-semibold text-ink">
               预算与限制
             </h2>
-            <div className="mt-2 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-              <Field label="最大工具步数">
-                <Input
-                  type="number"
-                  min={1}
-                  max={100}
-                  value={form.max_steps}
-                  onChange={(event) => set("max_steps", Number(event.target.value))}
-                />
-              </Field>
-              <Field label="上下文 token 预算">
-                <Input
-                  type="number"
-                  min={1000}
-                  max={200000}
-                  value={form.max_context_tokens}
-                  onChange={(event) =>
-                    set("max_context_tokens", Number(event.target.value))
-                  }
-                />
-              </Field>
-              <Field label="单轮 token 上限">
-                <Input
-                  type="number"
-                  min={1000}
-                  max={1000000}
-                  value={form.max_turn_tokens}
-                  onChange={(event) =>
-                    set("max_turn_tokens", Number(event.target.value))
-                  }
-                />
-              </Field>
-              <Field label="每日 token 预算">
-                <Input
-                  type="number"
-                  min={0}
-                  value={form.daily_token_budget}
-                  onChange={(event) =>
-                    set("daily_token_budget", Number(event.target.value))
-                  }
-                />
-              </Field>
-              <Field label="输入 $/1M">
-                <Input
-                  type="number"
-                  min={0}
-                  step="0.01"
-                  value={form.input_cost_per_million}
-                  onChange={(event) =>
-                    set("input_cost_per_million", Number(event.target.value))
-                  }
-                />
-              </Field>
-              <Field label="输出 $/1M">
-                <Input
-                  type="number"
-                  min={0}
-                  step="0.01"
-                  value={form.output_cost_per_million}
-                  onChange={(event) =>
-                    set("output_cost_per_million", Number(event.target.value))
-                  }
-                />
-              </Field>
+            <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+              {limits.map(limit => <LimitField key={limit.key} limit={limit} value={form[limit.key]}
+                change={value => set(limit.key, value)} />)}
             </div>
-            <div className="mt-3 flex justify-end border-t border-hairline pt-2.5">
-              <Button
-                variant="primary"
-                icon={Save}
-                loading={busy}
-                type="submit"
-              >
-                保存
-              </Button>
-            </div>
+            {form.daily_token_budget && Number(form.daily_token_budget) !== settings.data?.daily_token_budget &&
+              <ModelImpact budget />}
           </section>
         </Card>
       </form>
     </div>
-  );
-}
-
-function PasswordCard({ token }: { token: string }) {
-  const toast = useToast();
-  const [current, setCurrent] = useState("");
-  const [next, setNext] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    setError(null);
-    if (next.length < 8) {
-      setError("新密码至少 8 位");
-      return;
-    }
-    setBusy(true);
-    try {
-      await api.post("/v1/auth/password", token, { current, new: next });
-      setCurrent("");
-      setNext("");
-      toast.push("密码已修改");
-    } catch (caught) {
-      setError(errorMessage(caught));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Card className="mb-3">
-      <form onSubmit={submit}>
-        <section className="p-3.5">
-          <h2 className="text-[12px] font-semibold text-ink-secondary">
-            账户密码
-          </h2>
-          <div className="mt-2 grid max-w-sm gap-2">
-            <Field label="当前密码">
-              <Input
-                type="password"
-                value={current}
-                onChange={(event) => setCurrent(event.target.value)}
-                autoComplete="current-password"
-                required
-              />
-            </Field>
-            <Field label="新密码">
-              <Input
-                type="password"
-                value={next}
-                onChange={(event) => setNext(event.target.value)}
-                autoComplete="new-password"
-                required
-              />
-            </Field>
-            {error ? <ErrorBanner message={error} /> : null}
-            <div>
-              <Button type="submit" loading={busy}>
-                修改密码
-              </Button>
-            </div>
-          </div>
-        </section>
-      </form>
-    </Card>
   );
 }

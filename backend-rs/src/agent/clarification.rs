@@ -1,11 +1,3 @@
-//! Normalization for the `ask_user` clarification tool.
-//!
-//! The tool accepts either a single legacy `question` (plus `options`) or a
-//! `questions` array with up to five entries. Each entry may offer options and
-//! allow several selections. Keeping this in one place means the runtime,
-//! approval API and tests agree on the shape that is stored in
-//! `approvals.action_json`.
-
 use serde_json::{Value, json};
 
 use crate::db::status::ApprovalStatus;
@@ -19,7 +11,6 @@ pub const MAX_TIMEOUT_SECONDS: u64 = 1_800;
 
 #[derive(Clone, Debug)]
 pub struct Clarification {
-    /// Normalized questions: `{question, options, multi_select}`.
     pub questions: Vec<Value>,
     pub allow_skip: bool,
     pub timeout_seconds: u64,
@@ -97,7 +88,6 @@ fn normalize_question(question: &Value) -> Result<Value, String> {
     }))
 }
 
-/// Validate and canonicalize an `ask_user` tool call.
 pub fn normalize(arguments: &Value) -> Result<Clarification, String> {
     let allow_skip = arguments
         .get("allow_skip")
@@ -144,11 +134,6 @@ pub fn normalize(arguments: &Value) -> Result<Clarification, String> {
     })
 }
 
-/// Build the tool result returned to the model from a resolved approval.
-///
-/// Plain string answers keep the historical `{"answer": "..."}` shape. JSON
-/// objects and arrays are returned under `answers`, which is what clients use
-/// when they answer several questions at once.
 pub fn answer_result(answer: Option<&str>, status: ApprovalStatus) -> Value {
     if matches!(
         status,
@@ -165,8 +150,6 @@ pub fn answer_result(answer: Option<&str>, status: ApprovalStatus) -> Value {
     }
     let answer = answer.unwrap_or_default().trim();
     match serde_json::from_str::<Value>(answer) {
-        // Clients may send either the raw answers array/object or an
-        // `{"answers": ...}` envelope. Do not wrap the envelope twice.
         Ok(Value::Object(map)) if map.contains_key("answers") => Value::Object(map),
         Ok(value @ (Value::Object(_) | Value::Array(_))) => json!({"answers": value}),
         _ => json!({"answer": answer}),
@@ -189,10 +172,6 @@ fn check_answer_entries(entries: &[Value], clarification: &Clarification) -> Res
     Ok(())
 }
 
-/// Validate a client-supplied answer against the stored question shape.
-/// Answers may be a plain string (single question) or JSON for multi-question
-/// responses. The check is intentionally structural rather than semantic:
-/// clients can still use free-form text for any question.
 pub fn check_answer(arguments: &Value, answer: &str) -> Result<(), String> {
     if answer.chars().count() > 20_000 {
         return Err("answer is too long".into());
@@ -205,15 +184,11 @@ pub fn check_answer(arguments: &Value, answer: &str) -> Result<(), String> {
         return Err("answer is required".into());
     }
     let Ok(value) = serde_json::from_str::<Value>(answer) else {
-        // A free-form string is a valid answer to the first question; the
-        // remaining questions are considered skipped.
         return Ok(());
     };
     if let Some(entries) = value.get("answers").and_then(Value::as_array) {
         return check_answer_entries(entries, &clarification);
     }
-    // A bare array is accepted as shorthand for `{"answers": [...]}`, so it
-    // must satisfy the same entry-count and multi-select constraints.
     if let Some(entries) = value.as_array() {
         return check_answer_entries(entries, &clarification);
     }
@@ -296,7 +271,6 @@ mod tests {
         assert!(check_answer(&arguments, r#"{"answers":["a"]}"#).is_err());
         assert!(check_answer(&arguments, r#"{"answers":[["a"],"because"]}"#).is_ok());
         assert!(check_answer(&arguments, r#"{"answers":[["a"],"because","extra"]}"#).is_err());
-        // A bare array gets the same validation as the envelope form.
         assert!(check_answer(&arguments, r#"[["a"],"because"]"#).is_ok());
         assert!(check_answer(&arguments, r#"["a","because"]"#).is_err());
         assert!(check_answer(&arguments, r#"[["a"],"because","extra"]"#).is_err());

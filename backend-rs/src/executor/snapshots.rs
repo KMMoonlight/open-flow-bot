@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Output;
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
@@ -10,6 +10,8 @@ use tokio::process::Command;
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 
 use super::ExecutorConfig;
+pub(crate) mod recovery;
+pub(crate) mod review;
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Snapshot {
@@ -42,8 +44,6 @@ pub fn is_risky_shell(command: &str) -> bool {
     RISKY_SHELL.iter().any(|pattern| pattern.is_match(command))
 }
 
-/// Serialize git operations per scope. Concurrent writes in one workspace
-/// would otherwise race on `index.lock` and fail the mutation.
 pub async fn lock(scope: &str) -> OwnedMutexGuard<()> {
     let lock = {
         let map = SNAPSHOT_LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
@@ -61,11 +61,14 @@ fn info_exclude(config: &ExecutorConfig, scope: &str) -> PathBuf {
     repo_dir(config, scope).join("info").join("exclude")
 }
 
-/// Build the shadow repo's exclude file. `.worktrees` nests other checkouts
-/// and must never be captured by the parent scope; files above the configured
-/// per-file limit are skipped so one large artifact cannot fill the store.
-async fn write_exclude(config: &ExecutorConfig, scope: &str, workspace: &Path) -> Result<()> {
+async fn write_exclude(
+    config: &ExecutorConfig,
+    scope: &str,
+    workspace: &Path,
+) -> Result<(review::Coverage, HashSet<Vec<u8>>)> {
     let mut patterns = String::from(".worktrees/\n");
+    let mut excluded = HashSet::new();
+    let mut coverage = review::Coverage::default();
     if config.snapshots_max_file_mb > 0 {
         let limit = config.snapshots_max_file_mb.saturating_mul(1024 * 1024);
         let mut stack = vec![workspace.to_path_buf()];
@@ -73,10 +76,17 @@ async fn write_exclude(config: &ExecutorConfig, scope: &str, workspace: &Path) -
         while let Some(directory) = stack.pop() {
             let mut entries = match tokio::fs::read_dir(&directory).await {
                 Ok(entries) => entries,
-                Err(_) => continue,
+                Err(_) => {
+                    coverage.partial = true;
+                    continue;
+                }
             };
-            while let Ok(Some(entry)) = entries.next_entry().await {
+            while let Some(entry) = entries.next_entry().await.unwrap_or_else(|_| {
+                coverage.partial = true;
+                None
+            }) {
                 if seen >= 50_000 {
+                    coverage.partial = true;
                     break;
                 }
                 seen += 1;
@@ -85,6 +95,7 @@ async fn write_exclude(config: &ExecutorConfig, scope: &str, workspace: &Path) -
                     continue;
                 }
                 let Ok(file_type) = entry.file_type().await else {
+                    coverage.partial = true;
                     continue;
                 };
                 if file_type.is_dir() {
@@ -95,6 +106,7 @@ async fn write_exclude(config: &ExecutorConfig, scope: &str, workspace: &Path) -
                     continue;
                 }
                 let Ok(metadata) = entry.metadata().await else {
+                    coverage.partial = true;
                     continue;
                 };
                 if metadata.len() <= limit {
@@ -104,19 +116,23 @@ async fn write_exclude(config: &ExecutorConfig, scope: &str, workspace: &Path) -
                 let Ok(relative) = entry_path.strip_prefix(workspace) else {
                     continue;
                 };
-                let relative = relative.to_string_lossy().replace('\\', "/");
+                excluded.insert(relative.as_os_str().as_encoded_bytes().to_vec());
+                let relative = relative.to_string_lossy();
+                coverage.omit(&relative, metadata.len());
                 if relative.contains('\n') || relative.is_empty() {
                     continue;
                 }
-                // A leading `!` or `#` would change the meaning of an exclude
-                // pattern; escape it.
-                if relative.starts_with('!') || relative.starts_with('#') {
-                    patterns.push('\\');
+                patterns.push('/');
+                for ch in relative.chars() {
+                    if matches!(ch, '\\' | '[' | ']' | '*' | '?' | ' ') {
+                        patterns.push('\\');
+                    }
+                    patterns.push(ch);
                 }
-                patterns.push_str(&relative);
                 patterns.push('\n');
             }
             if seen >= 50_000 {
+                coverage.partial = true;
                 break;
             }
         }
@@ -126,19 +142,41 @@ async fn write_exclude(config: &ExecutorConfig, scope: &str, workspace: &Path) -
         tokio::fs::create_dir_all(parent).await?;
     }
     tokio::fs::write(path, patterns).await?;
-    Ok(())
+    Ok((coverage, excluded))
 }
 
 fn repo_dir(config: &ExecutorConfig, scope: &str) -> PathBuf {
     config.snapshots_for(scope).join("repo.git")
 }
 
+fn snapshot_command() -> Command {
+    let mut command = Command::new("git");
+    super::runner::local_child_env(&mut command);
+    command.args([
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "core.fsmonitor=false",
+    ]);
+    command
+}
+
 async fn git(config: &ExecutorConfig, scope: &str, args: &[&str]) -> Result<Output> {
-    let output = Command::new("git")
-        .arg("--git-dir")
-        .arg(repo_dir(config, scope))
-        .arg("--work-tree")
-        .arg(config.workspace_for(scope))
+    git_command(config, scope, args, true).await
+}
+
+async fn git_command(
+    config: &ExecutorConfig,
+    scope: &str,
+    args: &[&str],
+    workspace: bool,
+) -> Result<Output> {
+    let mut command = snapshot_command();
+    command.arg("--git-dir").arg(repo_dir(config, scope));
+    if workspace {
+        command.arg("--work-tree").arg(config.workspace_for(scope));
+    }
+    let output = command
         .args(args)
         .env("GIT_AUTHOR_NAME", "personal-agent")
         .env("GIT_AUTHOR_EMAIL", "personal-agent@localhost")
@@ -158,13 +196,15 @@ async fn git(config: &ExecutorConfig, scope: &str, args: &[&str]) -> Result<Outp
 }
 
 async fn ensure_repo(config: &ExecutorConfig, scope: &str) -> Result<()> {
+    super::guard::scoped_root(&config.workspace_dir, scope)?;
+    super::guard::scoped_root(&config.snapshots_dir, scope)?;
     let repo = repo_dir(config, scope);
     if repo.join("HEAD").exists() {
         return Ok(());
     }
     tokio::fs::create_dir_all(config.snapshots_for(scope)).await?;
     tokio::fs::create_dir_all(config.workspace_for(scope)).await?;
-    let output = Command::new("git")
+    let output = snapshot_command()
         .arg("init")
         .arg("--bare")
         .arg(&repo)
@@ -177,7 +217,6 @@ async fn ensure_repo(config: &ExecutorConfig, scope: &str) -> Result<()> {
             String::from_utf8_lossy(&output.stderr).trim()
         );
     }
-    // Create a baseline commit so "no changes" is a well-defined state.
     git(config, scope, &["commit", "--allow-empty", "-m", "initial"]).await?;
     Ok(())
 }
@@ -192,7 +231,7 @@ pub async fn create(
         return Ok(None);
     }
     let _guard = lock(scope).await;
-    create_inner(config, scope, label, allow_empty).await
+    Ok(create_inner(config, scope, label, allow_empty).await?.0)
 }
 
 async fn create_inner(
@@ -200,12 +239,41 @@ async fn create_inner(
     scope: &str,
     label: &str,
     allow_empty: bool,
-) -> Result<Option<Snapshot>> {
+) -> Result<(Option<Snapshot>, review::Coverage)> {
     ensure_repo(config, scope).await?;
-    write_exclude(config, scope, &config.workspace_for(scope)).await?;
-    git(config, scope, &["add", "-A"]).await?;
+    let (coverage, excluded) = write_exclude(config, scope, &config.workspace_for(scope)).await?;
+    let mut pathspec = Vec::new();
+    if !excluded.is_empty() {
+        let visible = git(
+            config,
+            scope,
+            &[
+                "ls-files",
+                "--cached",
+                "--others",
+                "--exclude-standard",
+                "-z",
+            ],
+        )
+        .await?;
+        for path in visible.stdout.split(|b| *b == 0) {
+            if excluded.contains(path) {
+                pathspec.extend_from_slice(b":(top,literal,exclude)");
+                pathspec.extend_from_slice(path);
+                pathspec.push(0);
+            }
+        }
+    }
+    if pathspec.is_empty() {
+        git(config, scope, &["add", "-A"]).await?;
+    } else {
+        let paths = tempfile::NamedTempFile::new_in(repo_dir(config, scope))?.into_temp_path();
+        tokio::fs::write(&paths, pathspec).await?;
+        let spec = format!("--pathspec-from-file={}", paths.display());
+        git(config, scope, &["add", "-A", &spec, "--pathspec-file-nul"]).await?;
+    }
 
-    let diff = Command::new("git")
+    let diff = snapshot_command()
         .arg("--git-dir")
         .arg(repo_dir(config, scope))
         .arg("--work-tree")
@@ -219,34 +287,52 @@ async fn create_inner(
         Some(1) => true,
         _ => bail!("git diff failed"),
     };
+    let partial = coverage.partial || !coverage.omitted.is_empty();
+    let tag = if partial {
+        "Wency-Coverage: partial"
+    } else {
+        "Wency-Coverage: full"
+    };
     if !has_changes && !allow_empty {
-        return Ok(None);
+        let previous = git(config, scope, &["log", "-1", "--format=%b"])
+            .await?
+            .stdout;
+        let previous = String::from_utf8_lossy(&previous);
+        if previous.trim_end().lines().last() == Some(tag) {
+            return Ok((None, coverage));
+        }
     }
-
     let label = if label.trim().is_empty() {
         "snapshot"
     } else {
         label.trim()
     };
-    if allow_empty {
-        git(
-            config,
-            scope,
-            &["commit", "--allow-empty", "--no-gpg-sign", "-m", label],
-        )
-        .await?;
-    } else {
-        git(config, scope, &["commit", "--no-gpg-sign", "-m", label]).await?;
-    }
+    git(
+        config,
+        scope,
+        &[
+            "commit",
+            "--allow-empty",
+            "--no-gpg-sign",
+            "-m",
+            label,
+            "-m",
+            tag,
+        ],
+    )
+    .await?;
     enforce_limits(config, scope).await?;
     let id = String::from_utf8_lossy(&git(config, scope, &["rev-parse", "HEAD"]).await?.stdout)
         .trim()
         .to_string();
-    Ok(Some(Snapshot {
-        id,
-        label: label.to_string(),
-        created_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-    }))
+    Ok((
+        Some(Snapshot {
+            id,
+            label: label.to_string(),
+            created_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        }),
+        coverage,
+    ))
 }
 
 async fn commit_count(config: &ExecutorConfig, scope: &str) -> Result<usize> {
@@ -257,7 +343,6 @@ async fn commit_count(config: &ExecutorConfig, scope: &str) -> Result<usize> {
         .unwrap_or(0))
 }
 
-/// Approximate on-disk size of the shadow store, including packed objects.
 async fn store_bytes(config: &ExecutorConfig, scope: &str) -> Result<u64> {
     let output = git(config, scope, &["count-objects", "-v"]).await?;
     let mut kib = 0u64;
@@ -272,17 +357,12 @@ async fn store_bytes(config: &ExecutorConfig, scope: &str) -> Result<u64> {
     Ok(kib.saturating_mul(1024))
 }
 
-/// Keep the newest `SNAPSHOTS_MAX_COUNT` checkpoints and enforce the store
-/// size cap by making old commits shallow (the same mechanism as prune).
-/// Retained commit ids stay stable.
 async fn enforce_limits(config: &ExecutorConfig, scope: &str) -> Result<()> {
     if !config.snapshots_enabled {
         return Ok(());
     }
     let count = commit_count(config, scope).await?;
     if config.snapshots_max_count > 0 && count > config.snapshots_max_count {
-        // Count-based pruning must not rely on timestamps: several snapshots
-        // taken within the same second would otherwise all survive.
         prune_keep_inner(config, scope, config.snapshots_max_count).await?;
     }
     let cap = config.snapshots_max_total_mb.saturating_mul(1024 * 1024);
@@ -343,56 +423,6 @@ async fn list_inner(config: &ExecutorConfig, scope: &str, limit: usize) -> Resul
     Ok(snapshots)
 }
 
-pub async fn restore(config: &ExecutorConfig, scope: &str, id: &str) -> Result<Snapshot> {
-    if !config.snapshots_enabled {
-        bail!("snapshots are disabled");
-    }
-    let id = id.trim();
-    if id.len() < 7 || id.len() > 64 || !id.chars().all(|value| value.is_ascii_hexdigit()) {
-        bail!("invalid snapshot id");
-    }
-    let _guard = lock(scope).await;
-    ensure_repo(config, scope).await?;
-    let verify = format!("{id}^{{commit}}");
-    let resolved = String::from_utf8_lossy(
-        &git(config, scope, &["rev-parse", "--verify", verify.as_str()])
-            .await?
-            .stdout,
-    )
-    .trim()
-    .to_string();
-    let label = String::from_utf8_lossy(
-        &git(config, scope, &["show", "-s", "--format=%s", &resolved])
-            .await?
-            .stdout,
-    )
-    .trim()
-    .to_string();
-    let created_at = String::from_utf8_lossy(
-        &git(config, scope, &["show", "-s", "--format=%cI", &resolved])
-            .await?
-            .stdout,
-    )
-    .trim()
-    .to_string();
-
-    // Make the restore itself undoable. This also captures any uncommitted
-    // work that the rollback is about to discard.
-    create_inner(config, scope, "before rollback", false).await?;
-    // `read-tree --reset -u` moves the index and worktree to the snapshot;
-    // unlike `checkout -- .`, it removes files that were added after it.
-    git(config, scope, &["read-tree", "--reset", "-u", &resolved]).await?;
-    // Remove files that did not exist in the snapshot, but keep ignored files.
-    git(config, scope, &["clean", "-fd"]).await?;
-    Ok(Snapshot {
-        id: resolved,
-        label,
-        created_at,
-    })
-}
-
-/// Compare a snapshot to the current working tree. Used by the client-facing
-/// diff endpoint so a rollback is not blind.
 pub async fn diff(config: &ExecutorConfig, scope: &str, id: &str) -> Result<serde_json::Value> {
     if !config.snapshots_enabled {
         bail!("snapshots are disabled");
@@ -411,6 +441,10 @@ pub async fn diff(config: &ExecutorConfig, scope: &str, id: &str) -> Result<serd
     )
     .trim()
     .to_string();
+    anyhow::ensure!(
+        review::retained(config, scope, Some(&resolved)).await,
+        "snapshot unavailable"
+    );
     let stat = String::from_utf8_lossy(
         &git(
             config,
@@ -428,16 +462,55 @@ pub async fn diff(config: &ExecutorConfig, scope: &str, id: &str) -> Result<serd
         .stdout,
     )
     .to_string();
-    let raw = git(
+    let names = git(
         config,
         scope,
-        &["diff", "--no-color", "--no-ext-diff", &resolved, "--"],
+        &[
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-renames",
+            "--name-only",
+            "-z",
+            &resolved,
+            "--",
+        ],
     )
-    .await?;
-    let mut diff = String::from_utf8_lossy(&raw.stdout).to_string();
-    let truncated = diff.chars().count() > 200_000;
-    if truncated {
-        diff = diff.chars().take(200_000).collect();
+    .await?
+    .stdout;
+    let mut truncated = false;
+    let mut allowed = Vec::new();
+    for raw in names.split(|&b| b == 0).filter(|v| !v.is_empty()) {
+        match std::str::from_utf8(raw) {
+            Ok(name) if review::valid_path(name) && !crate::services::review::restricted(name) => {
+                allowed.push(name)
+            }
+            _ => truncated = true,
+        }
+    }
+    let mut diff = String::new();
+    let mut remaining = 200_000;
+    for chunk in allowed.chunks(48) {
+        let mut args = vec![
+            "--literal-pathspecs",
+            "diff",
+            "--no-renames",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            &resolved,
+            "--",
+        ];
+        args.extend_from_slice(chunk);
+        let raw = git(config, scope, &args).await?.stdout;
+        let text = crate::services::redact::redact(&String::from_utf8_lossy(&raw));
+        let mut chars = text.chars();
+        diff.extend(chars.by_ref().take(remaining));
+        if chars.next().is_some() {
+            truncated = true;
+            break;
+        }
+        remaining = remaining.saturating_sub(text.chars().count());
     }
     let untracked = String::from_utf8_lossy(
         &git(
@@ -461,9 +534,6 @@ pub async fn diff(config: &ExecutorConfig, scope: &str, id: &str) -> Result<serd
     }))
 }
 
-/// Drop snapshots older than `before` (RFC3339). Git can only forget older
-/// commits safely by marking the oldest retained commit as shallow, then
-/// pruning unreachable objects. Retained snapshot ids stay stable.
 pub async fn prune(
     config: &ExecutorConfig,
     scope: &str,
@@ -473,6 +543,9 @@ pub async fn prune(
         return Ok(serde_json::json!({"scope": scope, "pruned": 0, "remaining": 0}));
     }
     let _guard = lock(scope).await;
+    if config.snapshots_for(scope).exists() {
+        super::guard::scoped_root(&config.snapshots_dir, scope)?;
+    }
     prune_inner(config, scope, before).await
 }
 
@@ -514,9 +587,6 @@ async fn prune_inner(
     prune_from(config, scope, &commits, keep_from).await
 }
 
-/// Keep only the newest `keep` snapshots. Counting commits rather than
-/// timestamps is essential: tools often create several snapshots within the
-/// same second.
 async fn prune_keep_inner(
     config: &ExecutorConfig,
     scope: &str,
@@ -595,6 +665,7 @@ pub async fn purge(config: &ExecutorConfig, scope: &str) -> Result<bool> {
     if !dir.exists() {
         return Ok(false);
     }
+    let dir = super::guard::scoped_root(&config.snapshots_dir, scope)?;
     tokio::fs::remove_dir_all(&dir)
         .await
         .map_err(|error| anyhow::anyhow!("remove snapshots: {error}"))?;

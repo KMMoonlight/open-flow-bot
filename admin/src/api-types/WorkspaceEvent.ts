@@ -1,0 +1,1 @@
+export type WorkspaceEvent = { id: string, member: string, name: string, action: string, state: string, bot_name: string | null, prompt: string, output: string, tokens: number, estimated: boolean, cost_usd: number | null, created_at: string, };

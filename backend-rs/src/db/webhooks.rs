@@ -1,20 +1,7 @@
-//! `webhooks` 及其两张附属表（`webhook_nonces`、`webhook_deliveries`）的读写。
-//!
-//! 三件事在这里固定下来：
-//!
-//! 1. **管理类查询带 `user_id`**。webhook 的 id 在 URL 里可见，只按 id 改会让一个
-//!    用户动到别人的入站端点。
-//! 2. **`find_by_secret` 是唯一不带 `user_id` 的查询**——入站请求只带 secret，正是
-//!    靠 secret 定位 owner。它同时要求 `enabled = 1`：停用的端点不接受投递。
-//! 3. **nonce 用 `INSERT OR IGNORE` 占坑**。重放检测的正确性完全依赖"插入冲突 =
-//!    这个 nonce 用过"，所以占用与判断必须是同一条语句（返回 `rows_affected == 1`
-//!    表示占坑成功）。
-
 use sqlx::SqlitePool;
 
 use super::models::WebhookRow;
 
-/// 一次投递记录。
 pub type DeliveryRow = (
     String,
     String,
@@ -52,7 +39,6 @@ pub async fn find_for_user(
     .await
 }
 
-/// 入站投递入口：只按 secret 查，且必须是启用的。
 pub async fn find_by_secret(
     pool: &SqlitePool,
     secret: &str,
@@ -79,11 +65,12 @@ pub async fn create(
     job_id: Option<&str>,
     enabled: bool,
     signature_required: bool,
+    event_name: Option<&str>,
     created_at: &str,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO webhooks(id, user_id, bot_id, name, secret, prompt_template, conversation_id, job_id, enabled, signature_required, created_at) \
-         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO webhooks(id, user_id, bot_id, name, secret, prompt_template, conversation_id, job_id, enabled, signature_required, event_name, created_at) \
+         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(id)
     .bind(user_id)
@@ -95,6 +82,7 @@ pub async fn create(
     .bind(job_id)
     .bind(if enabled { 1 } else { 0 })
     .bind(if signature_required { 1 } else { 0 })
+    .bind(event_name)
     .bind(created_at)
     .execute(pool)
     .await?;
@@ -111,9 +99,10 @@ pub async fn update(
     job_id: Option<&str>,
     enabled: bool,
     signature_required: bool,
+    event_name: Option<&str>,
 ) -> Result<bool, sqlx::Error> {
     let result = sqlx::query(
-        "UPDATE webhooks SET name = ?, prompt_template = ?, job_id = ?, enabled = ?, signature_required = ? \
+        "UPDATE webhooks SET name = ?, prompt_template = ?, job_id = ?, enabled = ?, signature_required = ?, event_name = ? \
          WHERE id = ? AND user_id = ?",
     )
     .bind(name)
@@ -121,6 +110,7 @@ pub async fn update(
     .bind(job_id)
     .bind(if enabled { 1 } else { 0 })
     .bind(if signature_required { 1 } else { 0 })
+    .bind(event_name)
     .bind(webhook_id)
     .bind(user_id)
     .execute(pool)
@@ -128,7 +118,6 @@ pub async fn update(
     Ok(result.rows_affected() == 1)
 }
 
-/// 删除 webhook，连同它的 nonce 与投递历史。
 pub async fn delete(
     pool: &SqlitePool,
     webhook_id: &str,
@@ -206,7 +195,6 @@ pub async fn record_delivery(
     Ok(())
 }
 
-/// 占用一个 nonce。返回 `true` 表示这个 nonce 是新的（首次出现）。
 pub async fn claim_nonce(
     pool: &SqlitePool,
     nonce: &str,
@@ -232,7 +220,6 @@ pub async fn delete_nonces(pool: &SqlitePool, webhook_id: &str) -> Result<(), sq
     Ok(())
 }
 
-/// 清理过期 nonce（保留窗口由调用方决定）。
 pub async fn prune_nonces(pool: &SqlitePool, cutoff: &str) -> Result<(), sqlx::Error> {
     sqlx::query("DELETE FROM webhook_nonces WHERE created_at < ?")
         .bind(cutoff)
@@ -275,6 +262,7 @@ mod tests {
             None,
             enabled,
             false,
+            None,
             "2024-01-01T00:00:00Z",
         )
         .await
@@ -288,15 +276,13 @@ mod tests {
 
         assert!(find_for_user(&pool, "w-1", "u-1").await.unwrap().is_some());
         assert!(find_for_user(&pool, "w-1", "u-2").await.unwrap().is_none());
-        // 别人的 id 改不动
         assert!(
-            !update(&pool, "w-1", "u-2", "x", "", None, false, false)
+            !update(&pool, "w-1", "u-2", "x", "", None, false, false, None)
                 .await
                 .unwrap()
         );
         assert!(!set_secret(&pool, "w-1", "u-2", "s").await.unwrap());
 
-        // 入站投递只带 secret——这是唯一按 secret 定位 owner 的入口
         assert_eq!(
             find_by_secret(&pool, "secret-1")
                 .await
@@ -323,13 +309,11 @@ mod tests {
                 .await
                 .unwrap()
         );
-        // 第二次占用失败 = 重放。判断与占用是同一条 INSERT OR IGNORE。
         assert!(
             !claim_nonce(&pool, "n-1", "w-3", "2024-01-01T00:00:01Z")
                 .await
                 .unwrap()
         );
-        // 删掉 webhook 时 nonce 一起清掉。
         assert!(delete(&pool, "w-3", "u-1").await.unwrap());
         let left: i64 =
             sqlx::query_scalar("SELECT COUNT(*) FROM webhook_nonces WHERE webhook_id = 'w-3'")

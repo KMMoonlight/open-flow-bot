@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { Cpu, RefreshCw, Save, Settings2, Trash2 } from "lucide-react";
 import { useAuth } from "@/auth";
@@ -92,8 +92,7 @@ export function ModelsPage() {
     () => api.get<ModelProfilesResponse>("/v1/model-profiles", token),
     [token],
   );
-  const [provider, setProvider] = useState("");
-  const [model, setModel] = useState("");
+  const [draft, setDraft] = useState<{ provider: string; model: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<ModelRow | null>(null);
@@ -182,30 +181,6 @@ export function ModelsPage() {
       );
   }, [groups, profiles.data, profileMap]);
 
-  // 只在**服务端的值真的变了**时把表单拉过去。
-  //
-  // 原来是 `[settings.data]` 一变就同步：后台刷新一次（哪怕是同样的值）就会把用户正在
-  // 选但还没保存的 provider/model 冲掉。用 ref 记住上次同步过的服务端值，值没变就不动表单。
-  //
-  // 保留"服务端是 wency 就留空"的规则——空表单表示"还没配过自定义 provider"，
-  // 不是缺陷。
-  const syncedRef = useRef("");
-  useEffect(() => {
-    const current = settings.data;
-    if (!current) return;
-    const key = `${current.model_provider}|${current.model ?? ""}`;
-    if (syncedRef.current === key) return;
-    syncedRef.current = key;
-    if (
-      current.model_provider !== "wency" &&
-      Boolean(current.model) &&
-      !isMock(current.model_provider, current.model)
-    ) {
-      setProvider(current.model_provider);
-      setModel(current.model);
-    }
-  }, [settings.data]);
-
   const currentProvider = settings.data?.model_provider ?? "";
   const currentModel = settings.data?.model ?? "";
   const currentConfigured =
@@ -213,14 +188,15 @@ export function ModelsPage() {
     Boolean(currentModel) &&
     currentProvider !== "wency" &&
     !isMock(currentProvider, currentModel);
+  const provider = draft?.provider ?? (currentConfigured ? currentProvider : "");
+  const model = draft?.model ?? (currentConfigured ? currentModel : "");
   const selected = groups.find((group) => group.name === provider);
   const availableCount = rows.filter((row) => row.available).length;
   const configuredCount = rows.filter((row) => row.profile).length;
 
   function chooseProvider(name: string) {
-    setProvider(name);
     const group = groups.find((item) => item.name === name);
-    setModel(group?.models[0] ?? "");
+    setDraft({ provider: name, model: group?.models[0] ?? "" });
   }
 
   async function apply(nextProvider = provider, nextModel = model) {
@@ -241,8 +217,7 @@ export function ModelsPage() {
         model: trimmed,
       };
       const updated = await api.put<Settings>("/v1/settings", token, { values });
-      setProvider(updated.model_provider);
-      setModel(updated.model);
+      setDraft((current) => current === draft ? null : current);
       settings.setData(updated);
       models.reload();
       toast.push("默认模型已更新");
@@ -361,15 +336,15 @@ export function ModelsPage() {
       />
 
       <div className="mb-2 flex flex-wrap items-center gap-2">
-        <span className="text-[11px] text-ink-faint">当前默认</span>
+        <span className="text-[12px] text-ink-faint">当前默认</span>
         {currentConfigured ? (
           <Badge tone="blue">
             {currentProvider} / {currentModel}
           </Badge>
         ) : (
-          <Badge tone="neutral">未配置</Badge>
+          <Badge tone="neutral">待配置</Badge>
         )}
-        <span className="ml-auto text-[11px] text-ink-faint">
+        <span className="ml-auto text-[12px] text-ink-faint">
           {groups.length} 个 Provider · {availableCount} 个模型
           {configuredCount ? ` · ${configuredCount} 个已配置` : ""}
         </span>
@@ -402,7 +377,7 @@ export function ModelsPage() {
         <Card>
           <EmptyState
             icon={Cpu}
-            title="尚未配置模型 Provider"
+            title="添加模型服务"
             action={
               <Link to="/config" className="btn btn-primary">
                 配置 Provider
@@ -414,7 +389,7 @@ export function ModelsPage() {
         <div className="space-y-3">
           <Card className="overflow-hidden">
             <CardHeader title="默认模型" />
-            <div className="grid gap-2.5 p-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_auto] sm:items-end">
+            <div className="grid gap-2 p-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_auto] sm:items-end">
               <Field label="Provider">
                 <Select
                   value={provider}
@@ -431,7 +406,7 @@ export function ModelsPage() {
               <Field label="模型">
                 <Input
                   value={model}
-                  onChange={(event) => setModel(event.target.value)}
+                  onChange={(event) => setDraft({ provider, model: event.target.value })}
                   placeholder="模型 ID"
                   list="model-options"
                   disabled={!provider}
@@ -457,17 +432,17 @@ export function ModelsPage() {
           <Card className="overflow-hidden">
             <CardHeader title="模型配置" />
             <div className="overflow-x-auto">
-              <table className="table-shell min-w-[930px]">
+              <table className="table-shell">
                 <thead>
                   <tr>
                     <th>Provider</th>
                     <th>模型</th>
-                    <th className="w-[110px]">上下文</th>
-                    <th className="w-[100px]">最大输出</th>
-                    <th className="w-[90px]">思考</th>
-                    <th className="w-[90px]">图片</th>
-                    <th className="w-[90px]">状态</th>
-                    <th className="w-[170px] text-right">操作</th>
+                    <th className="w-[96px]">上下文</th>
+                    <th className="hidden w-[96px] xl:table-cell">最大输出</th>
+                    <th className="hidden w-[76px] xl:table-cell">思考</th>
+                    <th className="w-[76px]">图片</th>
+                    <th className="w-[76px]">状态</th>
+                    <th className="w-[156px] text-right">操作</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -489,14 +464,14 @@ export function ModelsPage() {
                             <span className="text-ink-faint">沿用设置</span>
                           )}
                         </td>
-                        <td>
+                        <td className="hidden xl:table-cell">
                           {row.profile?.max_output_tokens ? (
                             formatOutput(row.profile.max_output_tokens)
                           ) : (
                             <span className="text-ink-faint">默认</span>
                           )}
                         </td>
-                        <td>
+                        <td className="hidden xl:table-cell">
                           {row.profile?.reasoning_effort ? (
                             REASONING_LABELS[row.profile.reasoning_effort] ??
                             row.profile.reasoning_effort
@@ -516,13 +491,14 @@ export function ModelsPage() {
                         <td>
                           {active ? <Badge tone="green">当前</Badge> : null}
                           {!row.available ? (
-                            <Badge tone="orange">不可用</Badge>
+                            <Badge tone="orange">待连接</Badge>
                           ) : null}
                         </td>
                         <td>
                           <div className="flex justify-end gap-1">
                             <Button
                               variant="ghost"
+                              size="sm"
                               icon={Settings2}
                               onClick={() => editProfile(row)}
                             >
@@ -531,6 +507,7 @@ export function ModelsPage() {
                             {row.available ? (
                               <Button
                                 variant="ghost"
+                                size="sm"
                                 onClick={() => apply(row.provider, row.model)}
                                 disabled={active || busy}
                               >
@@ -544,8 +521,8 @@ export function ModelsPage() {
                   })}
                   {!rows.length ? (
                     <tr>
-                      <td colSpan={8} className="text-center text-[11px] text-ink-faint">
-                        没有可用模型
+                      <td colSpan={8} className="text-center text-[12px] text-ink-faint">
+                        连接模型服务后即可选择模型
                       </td>
                     </tr>
                   ) : null}
@@ -571,7 +548,7 @@ export function ModelsPage() {
                 icon={Trash2}
                 onClick={clearProfile}
                 disabled={profileBusy}
-                className="mr-auto text-[#b42318]"
+                className="mr-auto text-danger"
               >
                 清除
               </Button>
@@ -601,8 +578,8 @@ export function ModelsPage() {
               <span className="text-ink-faint">·</span>
               <span className="truncate">{editing.provider}</span>
             </div>
-            <div className="grid gap-2.5">
-              <div className="grid gap-2.5 sm:grid-cols-2">
+            <div className="grid gap-2">
+              <div className="grid gap-2 sm:grid-cols-2">
                 <Field label="上下文长度">
                   <Input
                     type="number"

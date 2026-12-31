@@ -1,0 +1,6 @@
+PASS E4.1 local seatbelt, scoped command roots and cleared executor credentials, isolated network
+PASS E4.2 cross-worktree job limit, second user remains available, process-group termination, size, CPU, memory and wall caps
+PASS E4.3 account-scoped REST, search, downloads, WebSocket replay/live, access to resources and revocation
+PASS E4.4 atomic concurrent uploads, deduplication, model output cap, usage settlement, over-budget refusal before dispatch and unaffected file reads
+PASS E4.5 atomic suspension, device and approval cancellation, zero remaining jobs, disabled scheduler after restart, aggregate-only audit
+PASS E4.6 verified snapshot, clean offline restore, re-rooted attachment bytes and ownership, workspace files, symlink skipped, integrity check

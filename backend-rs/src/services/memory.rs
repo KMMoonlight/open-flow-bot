@@ -63,6 +63,20 @@ impl MemoryStore {
         Ok(content.to_string())
     }
 
+    pub fn remove_exact(&self, content: &str) -> Result<(), String> {
+        let _guard = self.lock.lock().map_err(|_| "memory lock poisoned")?;
+        let items = self.entries();
+        let kept: Vec<_> = items
+            .iter()
+            .filter(|s| s.as_str() != content)
+            .cloned()
+            .collect();
+        if kept.len() != items.len() {
+            std::fs::write(self.path.as_ref(), kept.join(SEPARATOR)).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
     pub fn remove(&self, substring: &str) -> Result<usize, String> {
         let substring = substring.trim();
         if substring.is_empty() {

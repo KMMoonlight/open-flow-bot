@@ -74,12 +74,6 @@ impl FromRequestParts<AppState> for Device {
     }
 }
 
-/// A paired device whose user is an instance administrator.
-///
-/// Configuration overrides, provider credentials and other process-wide
-/// settings are not tenant data. Keeping them behind this extractor prevents
-/// any ordinary user token from rewriting the provider route or exfiltrating
-/// an operator's stored API key by changing its base URL.
 pub struct Admin(pub Device);
 
 pub async fn user_is_admin(state: &AppState, user_id: &str) -> Result<bool, ApiError> {

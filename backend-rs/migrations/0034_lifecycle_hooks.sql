@@ -1,6 +1,3 @@
--- User-configured lifecycle hooks: shell scripts and signed outbound
--- webhooks. Shell hook commands run through the executor; webhook secrets are
--- stored in the encrypted vault under `hook:<id>`.
 CREATE TABLE IF NOT EXISTS lifecycle_hooks (
     id TEXT PRIMARY KEY,
     user_id TEXT NOT NULL,

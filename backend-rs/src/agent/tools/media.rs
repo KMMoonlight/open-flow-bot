@@ -133,7 +133,6 @@ impl ToolRegistry {
         }
     }
 
-    /// Load an image from file_id, workspace path or public URL.
     async fn vision_image(
         &self,
         arguments: &Value,

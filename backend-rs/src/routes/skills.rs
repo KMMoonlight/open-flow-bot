@@ -18,7 +18,6 @@ pub struct SkillUpsert {
     #[serde(default)]
     pub description: String,
     pub content: String,
-    /// Omit to preserve the existing value on update.
     pub pinned: Option<bool>,
 }
 
@@ -37,7 +36,6 @@ pub async fn list(State(state): State<AppState>, device: Device) -> Json<Vec<Ski
     Json(skills)
 }
 
-/// 技能列表项（不含正文）。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct SkillSummary {
     pub name: String,
@@ -46,19 +44,16 @@ pub struct SkillSummary {
     pub pinned: bool,
 }
 
-/// 技能详情。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct SkillDetail {
     pub name: String,
     pub description: String,
     pub content: String,
-    /// 技能文件在用户目录下的相对路径。
     pub path: String,
     pub updated_at: String,
     pub pinned: bool,
 }
 
-/// 技能仓库里的一条（带使用统计与清理建议）。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct SkillReport {
     pub name: String,
@@ -70,11 +65,9 @@ pub struct SkillReport {
     pub use_count: i64,
     pub last_used_at: Option<String>,
     pub stale: bool,
-    /// `keep` / `review` / `archive`。
     pub suggested_action: String,
 }
 
-/// 技能整理报告。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct CuratorReport {
     pub skills: Vec<SkillReport>,
@@ -177,8 +170,6 @@ pub async fn curator(
                 .cloned()
                 .unwrap_or((0, String::new()));
             let last_used = epoch_from_iso(&last_used_at);
-            // A skill that was loaded yesterday is active even if the file
-            // itself has not been edited for months.
             let last_activity = updated.max(last_used);
             let age_days = if last_activity > 0 {
                 (now - last_activity).max(0) / 86_400
@@ -231,9 +222,7 @@ pub async fn archive(
         .get(&name)
         .ok_or_else(|| ApiError::NotFound("skill not found".into()))?;
     if skill.pinned {
-        return Err(ApiError::Conflict(
-            "pinned skills cannot be archived".into(),
-        ));
+        return Err(ApiError::Conflict("取消固定后即可归档此技能".into()));
     }
     let references = job_skill_references(&state, &device.user_id).await?;
     if references.get(&skill.name).copied().unwrap_or(0) > 0 {

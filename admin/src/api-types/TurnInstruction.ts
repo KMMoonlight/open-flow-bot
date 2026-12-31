@@ -1,0 +1,1 @@
+export type TurnInstruction = { seq: number, id: string, turn_id: string, turn_status: string, text: string, status: string, reason: string | null, target_step: number | null, message_seq: number | null, created_at: string, applied_at: string | null, forward_status: string | null, };

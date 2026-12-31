@@ -1,7 +1,3 @@
-//! `conversation_heartbeats` 表的读写。
-//!
-//! 间隔夹取与"下次运行时间"的计算在 `services::heartbeats`；这里调用它们，不重复实现。
-
 use sqlx::SqlitePool;
 
 use crate::db::now_iso;
@@ -22,7 +18,7 @@ pub async fn get(
 
 pub async fn due(db: &SqlitePool, now: &str) -> Result<Vec<HeartbeatRow>, sqlx::Error> {
     sqlx::query_as(
-        &format!("SELECT {} FROM conversation_heartbeats WHERE enabled = 1 AND next_run_at <= ? ORDER BY next_run_at ASC LIMIT ?", crate::db::models::HEARTBEAT_COLUMNS),
+        &format!("SELECT {} FROM conversation_heartbeats WHERE user_id IN (SELECT id FROM users WHERE disabled_at IS NULL) AND enabled = 1 AND next_run_at <= ? ORDER BY next_run_at ASC LIMIT ?", crate::db::models::HEARTBEAT_COLUMNS),
     )
     .bind(now)
     .bind(DUE_LIMIT)
@@ -30,8 +26,6 @@ pub async fn due(db: &SqlitePool, now: &str) -> Result<Vec<HeartbeatRow>, sqlx::
     .await
 }
 
-/// Create or replace a heartbeat. Setting it always restarts the interval
-/// from now, so an edit cannot immediately fire a stale missed tick.
 pub async fn upsert(
     db: &SqlitePool,
     conversation_id: &str,
@@ -70,8 +64,6 @@ pub async fn upsert(
         .ok_or(sqlx::Error::RowNotFound)
 }
 
-/// Pause keeps the last schedule for observability; resume restarts it from
-/// now so a long pause does not produce a burst of missed ticks.
 pub async fn set_enabled(
     db: &SqlitePool,
     conversation_id: &str,
@@ -111,9 +103,6 @@ pub async fn delete(db: &SqlitePool, conversation_id: &str) -> Result<bool, sqlx
     Ok(result.rows_affected() > 0)
 }
 
-/// Record that a heartbeat fired and schedule the next occurrence from now.
-/// Missed intervals intentionally do not replay: a scheduler that was down for
-/// an hour produces one turn, not every tick that was skipped.
 pub async fn mark_fired(
     db: &SqlitePool,
     conversation_id: &str,

@@ -42,7 +42,6 @@ pub struct GoalUpdate {
     pub status: Option<String>,
 }
 
-/// 目标的对外形状。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct GoalResponse {
     pub id: String,

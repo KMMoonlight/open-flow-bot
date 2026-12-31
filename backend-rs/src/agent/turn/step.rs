@@ -1,7 +1,3 @@
-//! 每一步开跑前的准备：取消检查、上下文压缩、历史组装。
-//!
-//! 返回 `None` 表示这一轮已经被取消（取消状态已落库），调用方直接结束。
-
 use anyhow::Result;
 
 use crate::agent::runtime::AgentRuntime;
@@ -10,7 +6,6 @@ use crate::db::models::TurnRow;
 use crate::services::settings::UserSettings;
 use crate::services::{hooks, tokens};
 
-/// 组装历史所需的输入。
 pub(crate) struct StepContextInputs<'a> {
     pub settings: &'a UserSettings,
     pub model: &'a str,
@@ -21,11 +16,10 @@ pub(crate) struct StepContextInputs<'a> {
     pub hook_context: &'a str,
 }
 
-/// 一次 provider 调用前准备好的消息与估算值。
 pub(crate) struct StepMessages {
     pub messages: Vec<Message>,
+    pub used_memories: Vec<(String, i64)>,
     pub estimated_input_tokens: i64,
-    /// 配了 `transform_llm_output` 钩子时要缓冲整个回答，不能边收边发。
     pub transform_hooks: bool,
 }
 
@@ -45,7 +39,7 @@ impl AgentRuntime {
             inputs.max_context_tokens,
         )
         .await?;
-        let messages: Vec<Message> = self
+        let (mut messages, used_memories) = self
             .history(
                 turn,
                 inputs.settings.raw_map(),
@@ -56,6 +50,13 @@ impl AgentRuntime {
                 inputs.hook_context,
             )
             .await?;
+        if self.config.permits("browser_handoff", &turn.user_id) {
+            if let Some((site, count)) =
+                crate::db::handoff::summary(&self.db, &turn.user_id, &turn.id).await?
+            {
+                messages.insert(0,Message::system(format!("The user returned control of the browser on {site} ({count} visible links and buttons). Refresh the browser snapshot before the next page interaction.")));
+            }
+        }
         let estimated_input_tokens = tokens::estimate_messages(&messages);
         let transform_hooks = hooks::has_hooks(
             &self.db,
@@ -66,6 +67,7 @@ impl AgentRuntime {
         .await;
         Ok(Some(StepMessages {
             messages,
+            used_memories,
             estimated_input_tokens,
             transform_hooks,
         }))
@@ -143,7 +145,6 @@ mod tests {
         }
     }
 
-    /// 正常路径：历史里能看到用户那条消息，估算值大于 0，未配钩子时不缓冲流。
     #[tokio::test]
     async fn builds_history_for_the_next_round() {
         let (_dir, state, turn) = setup().await;
@@ -162,7 +163,6 @@ mod tests {
         assert!(!step.transform_hooks, "没配钩子时不应当缓冲流式输出");
     }
 
-    /// 取消请求已经落库时，准备阶段直接返回 `None`，不再调 provider。
     #[tokio::test]
     async fn returns_none_when_the_turn_is_cancelled() {
         let (_dir, state, turn) = setup().await;

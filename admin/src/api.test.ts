@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   ApiError,
@@ -8,6 +8,8 @@ import {
   formatNumber,
   formatUsd,
   request,
+  storedToken,
+  storeToken,
 } from "@/api";
 
 type FetchArgs = Parameters<typeof fetch>;
@@ -27,12 +29,45 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
+beforeEach(() => {
+  const entries = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => entries.get(key) ?? null,
+    setItem: (key: string, value: string) => entries.set(key, value),
+    removeItem: (key: string) => entries.delete(key),
+  });
+});
+
 afterEach(() => {
+  storeToken(null);
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
 
 describe("request", () => {
+  it("adds the deployment path prefix exactly once", async () => {
+    vi.stubEnv("VITE_API_BASE", "https://example.invalid/agent/");
+    vi.resetModules();
+    const configured = await import("@/api");
+    const spy = mockFetch(json({}));
+    await configured.request("/v1/search", { query: { q: "a b" } });
+    expect(spy.mock.calls[0][0]).toBe("https://example.invalid/agent/v1/search?q=a+b");
+    expect(configured.streamUrl()).toBe("wss://example.invalid/agent/v1/stream");
+  });
+
+  it("can use and clear a session even when persistent storage is unavailable", () => {
+    vi.stubGlobal("localStorage", {
+      getItem() { throw Error("unavailable"); },
+      setItem() { throw Error("unavailable"); },
+      removeItem() { throw Error("unavailable"); },
+    });
+    storeToken("temp");
+    expect(storedToken()).toBe("temp");
+    storeToken(null);
+    expect(storedToken()).toBeNull();
+  });
+
   it("returns undefined for 204", async () => {
     mockFetch(new Response(null, { status: 204 }));
     await expect(request("/v1/x")).resolves.toBeUndefined();
@@ -73,8 +108,22 @@ describe("request", () => {
     const listener = vi.fn();
     window.addEventListener("wency:unauthorized", listener);
     mockFetch(json({ detail: "token expired" }, 401));
-    await expect(request("/v1/me")).rejects.toBeInstanceOf(ApiError);
+    storeToken("active");
+    await expect(request("/v1/me", { token: "active" })).rejects.toBeInstanceOf(ApiError);
     expect(listener).toHaveBeenCalledTimes(1);
+    window.removeEventListener("wency:unauthorized", listener);
+  });
+
+  it("ignores a late 401 from a previous session and anonymous login failures", async () => {
+    const listener = vi.fn();
+    window.addEventListener("wency:unauthorized", listener);
+    storeToken("old");
+    mockFetch(async () => json({ detail: "not authorized" }, 401));
+    const previous = request("/v1/me", { token: "old" });
+    storeToken("current");
+    await expect(previous).rejects.toBeInstanceOf(ApiError);
+    await expect(request("/v1/auth/login", { method: "POST" })).rejects.toBeInstanceOf(ApiError);
+    expect(listener).not.toHaveBeenCalled();
     window.removeEventListener("wency:unauthorized", listener);
   });
 
@@ -104,12 +153,10 @@ describe("formatters", () => {
     expect(formatBytes(0)).toBe("0 B");
     expect(formatBytes(1536)).toBe("1.5 KB");
     expect(formatBytes(null)).toBe("—");
-    // 现状：只到分钟粒度，59 秒显示 "0m"（有意为之——turn 时长按分钟看）。
     expect(formatDuration(59)).toBe("0m");
     expect(formatDuration(90)).toBe("1m");
     expect(formatDuration(3700)).toBe("1h 1m");
     expect(formatDuration(0)).toBe("—");
-    // compact 记法：小于一万原样输出，够大才缩写（依赖运行环境的 ICU，取稳定点断言）。
     expect(formatNumber(42)).toBe("42");
     expect(formatNumber(1_500_000)).toBe("150万");
     expect(formatNumber(null)).toBe("—");

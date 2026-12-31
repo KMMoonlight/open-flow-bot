@@ -1,0 +1,21 @@
+PASS D3 credentials, repository and bot scope, redirect, rate limit, separate trial, account protection 1
+PASS W01 local left-closed window, pagination, three unique merged PRs and links 1
+PASS W02 restart retains notification and draft, zero unconfirmed deliveries 1
+PASS W03 target edit invalidates approval, claimed body locked, selected recipient once 1
+PASS W04 double confirmation, lost receipt, restart, explicit reconciliation and one delivery 1
+PASS W05 next period one new PR, catch-up plan, partial fetch failure, disconnect and manual resume 1
+PASS D3 credentials, repository and bot scope, redirect, rate limit, separate trial, account protection 2
+PASS W01 local left-closed window, pagination, three unique merged PRs and links 2
+PASS W02 restart retains notification and draft, zero unconfirmed deliveries 2
+PASS W03 target edit invalidates approval, claimed body locked, selected recipient once 2
+PASS W04 double confirmation, lost receipt, restart, explicit reconciliation and one delivery 2
+PASS W05 next period one new PR, catch-up plan, partial fetch failure, disconnect and manual resume 2
+PASS D3 credentials, repository and bot scope, redirect, rate limit, separate trial, account protection 3
+PASS W01 local left-closed window, pagination, three unique merged PRs and links 3
+PASS W02 restart retains notification and draft, zero unconfirmed deliveries 3
+PASS W03 target edit invalidates approval, claimed body locked, selected recipient once 3
+PASS W04 double confirmation, lost receipt, restart, explicit reconciliation and one delivery 3
+PASS W05 next period one new PR, catch-up plan, partial fetch failure, disconnect and manual resume 3
+PASS W07 original draft retained, stale credentials and prior approval rejected on device rotation and revocation, zero attempts
+PASS W06 zero-change policy, revoke between pages, receipt negative, same-key retry, local inbox and independent rollback
+PASS reports UI connections, editable schedule interval, notification deep link, mobile edit and receipt

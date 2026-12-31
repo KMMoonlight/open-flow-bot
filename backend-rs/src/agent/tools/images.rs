@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use super::*;
 use super::{ToolCallContext, ToolRegistry};
 use crate::agent::keys::{ApiKeyRing, should_rotate_key};
-use crate::agent::providers::ProviderRouter;
+use crate::agent::providers::Provider;
 use crate::agent::types::{ImageInput, Message, ProviderEvent};
 
 impl ToolRegistry {
@@ -155,8 +155,6 @@ impl ToolRegistry {
         }))
     }
 
-    /// fal.ai image generation and editing. The sync `fal.run` endpoint is
-    /// used instead of the queue API so the tool can return within one call.
     async fn image_generate_fal(
         &self,
         prompt: &str,
@@ -265,8 +263,11 @@ impl ToolRegistry {
                 continue;
             }
             match Self::analyze_image_with(
-                &providers,
-                &provider_name,
+                crate::services::model_budget::for_user(
+                    &self.context.db,
+                    &context.user_id,
+                    providers.get(&provider_name),
+                ),
                 &model,
                 image.clone(),
                 prompt,
@@ -284,13 +285,11 @@ impl ToolRegistry {
     }
 
     async fn analyze_image_with(
-        providers: &ProviderRouter,
-        provider_name: &str,
+        provider: std::sync::Arc<dyn Provider>,
         model: &str,
         image: ImageInput,
         prompt: &str,
     ) -> Result<String, String> {
-        let provider = providers.get(provider_name);
         let message = Message {
             images: vec![image],
             ..Message::user(prompt)

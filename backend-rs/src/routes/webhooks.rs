@@ -17,17 +17,11 @@ use crate::state::AppState;
 
 pub use crate::db::models::WebhookRow;
 
-/// 触发 webhook 的受理回执。
-///
-/// 两条路径共用这个形状：任务型（`job_id` + `run`）与会话型（`turn_id`）。没走到的
-/// 字段直接不出现（`skip_serializing_if`），所以前端应该按"有没有这个键"判断走了哪条路。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct WebhookTriggered {
-    /// 目前恒为 `accepted`；拒绝走 4xx，不进这个形状。
     pub status: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub job_id: Option<String>,
-    /// 调度器的原始运行记录，形状由 `scheduler::run_job` 决定。
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(type = "unknown")]
     pub run: Option<Value>,
@@ -37,7 +31,6 @@ pub struct WebhookTriggered {
     pub conversation_id: Option<String>,
 }
 
-/// 一次投递记录。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct WebhookDeliveryResponse {
     pub id: String,
@@ -48,7 +41,6 @@ pub struct WebhookDeliveryResponse {
     pub created_at: String,
 }
 
-/// 投递历史（带分页回显）。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct WebhookDeliveries {
     pub deliveries: Vec<WebhookDeliveryResponse>,
@@ -56,7 +48,6 @@ pub struct WebhookDeliveries {
     pub offset: i64,
 }
 
-/// 轮换 secret 的结果：新 secret 只在这里回一次。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct WebhookSecretRotated {
     pub id: String,
@@ -66,6 +57,7 @@ pub struct WebhookSecretRotated {
 
 #[derive(Deserialize)]
 pub struct WebhookCreate {
+    pub event_name: Option<String>,
     pub bot_id: Option<String>,
     pub name: String,
     #[serde(default)]
@@ -80,9 +72,9 @@ pub struct WebhookCreate {
 
 #[derive(Deserialize)]
 pub struct WebhookUpdate {
+    pub event_name: Option<String>,
     pub name: Option<String>,
     pub prompt_template: Option<String>,
-    /// Empty string clears the job binding.
     pub job_id: Option<String>,
     pub enabled: Option<bool>,
     pub signature_required: Option<bool>,
@@ -98,11 +90,9 @@ fn default_true() -> bool {
     true
 }
 
-/// Webhook 的对外形状。
-///
-/// `secret` 会回给控制台——它是入站 URL 的一部分，用户需要复制出去配置第三方。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct WebhookResponse {
+    pub event_name: Option<String>,
     pub id: String,
     pub user_id: String,
     pub bot_id: String,
@@ -124,6 +114,7 @@ impl From<&WebhookRow> for WebhookResponse {
             bot_id: row.bot_id.clone(),
             name: row.name.clone(),
             secret: row.secret.clone(),
+            event_name: row.event_name.clone(),
             prompt_template: row.prompt_template.clone(),
             conversation_id: row.conversation_id.clone(),
             job_id: row.job_id.clone(),
@@ -193,6 +184,12 @@ pub async fn create(
     };
     let id = uuid::Uuid::new_v4().simple().to_string();
     let secret = uuid::Uuid::new_v4().simple().to_string();
+    validate_event(
+        body.event_name.as_deref(),
+        body.conversation_id.as_deref(),
+        job_id,
+        body.signature_required,
+    )?;
     crate::db::webhooks::create(
         &state.db,
         &id,
@@ -205,6 +202,7 @@ pub async fn create(
         job_id,
         body.enabled,
         body.signature_required,
+        body.event_name.as_deref(),
         &now_iso(),
     )
     .await?;
@@ -265,6 +263,13 @@ pub async fn update(
             return Err(ApiError::NotFound("job not found".into()));
         }
     }
+    let event_name = body.event_name.or(row.event_name);
+    validate_event(
+        event_name.as_deref(),
+        row.conversation_id.as_deref(),
+        job_id.as_deref(),
+        signature_required,
+    )?;
     crate::db::webhooks::update(
         &state.db,
         &webhook_id,
@@ -274,6 +279,7 @@ pub async fn update(
         job_id.as_deref(),
         enabled,
         signature_required,
+        event_name.as_deref(),
     )
     .await?;
     let row = fetch(&state, &webhook_id, &device.user_id).await?;
@@ -316,7 +322,6 @@ pub async fn rotate_secret(
     let row = fetch(&state, &webhook_id, &device.user_id).await?;
     let secret = uuid::Uuid::new_v4().simple().to_string();
     crate::db::webhooks::set_secret(&state.db, &webhook_id, &device.user_id, &secret).await?;
-    // 旧 secret 签发的 nonce 不再有意义（删 webhook 时也会清）。
     let _ = crate::db::webhooks::delete_nonces(&state.db, &webhook_id).await;
     let _ = audit::record(
         &state.db,
@@ -498,8 +503,6 @@ pub async fn trigger(
         .replace("{{text}}", &text)
         .replace("{{payload}}", &payload.to_string());
 
-    // 用 `as_deref()` 借用而不是把字段移出 `row`：下面还要 `&row` 记投递日志，
-    // 一旦部分移动就用不了了。
     let conversation_id = match row.conversation_id.as_deref() {
         Some(id) => id.to_string(),
         None => {
@@ -519,6 +522,46 @@ pub async fn trigger(
     let turn_id = uuid::Uuid::new_v4().simple().to_string();
     let created = now_iso();
     let create_guard = crate::agent::runtime::TURN_CREATE_LOCK.lock().await;
+    let mut client_msg_id = format!("hook:{turn_id}");
+    if let Some(expected) = row.event_name.as_deref() {
+        use sha2::{Digest, Sha256};
+        if payload.get("event").and_then(Value::as_str) != Some(expected) {
+            return Ok(Json(WebhookTriggered {
+                status: "ignored".into(),
+                job_id: None,
+                run: None,
+                conversation_id: None,
+                turn_id: None,
+            }));
+        }
+        let delivery = payload
+            .get("id")
+            .and_then(Value::as_str)
+            .or_else(|| {
+                headers
+                    .get("x-github-delivery")
+                    .and_then(|v| v.to_str().ok())
+            })
+            .or_else(|| headers.get("idempotency-key").and_then(|v| v.to_str().ok()))
+            .filter(|s| !s.trim().is_empty() && s.len() <= 256)
+            .ok_or_else(|| ApiError::BadRequest("请提供事件编号 id".into()))?;
+        client_msg_id = format!(
+            "hook:{:x}",
+            Sha256::digest(format!("{}|{}|{}", row.id, expected, delivery))
+        );
+        if let Some(existing) =
+            crate::db::turns::find_by_client_msg_id(&state.db, &conversation_id, &client_msg_id)
+                .await?
+        {
+            return Ok(Json(WebhookTriggered {
+                status: "accepted".into(),
+                job_id: None,
+                run: None,
+                conversation_id: Some(conversation_id),
+                turn_id: Some(existing.id),
+            }));
+        }
+    }
     if let Some(active) = crate::agent::runtime::active_turn_id(&state.db, &conversation_id).await?
     {
         return Err(refuse(
@@ -548,7 +591,27 @@ pub async fn trigger(
         )
         .await);
     }
-    let client_msg_id = format!("hook:{turn_id}");
+    if row.event_name.is_some() {
+        let fresh = crate::db::webhooks::find_by_secret(&state.db, &secret)
+            .await?
+            .ok_or_else(|| ApiError::NotFound("请选择启用的事件计划".into()))?;
+        if fresh.id != row.id
+            || fresh.event_name != row.event_name
+            || fresh.prompt_template != row.prompt_template
+            || !crate::db::account_limits::active(&state.db, &row.user_id).await?
+            || crate::db::conversations::bot_id_unarchived(
+                &state.db,
+                &conversation_id,
+                &row.user_id,
+            )
+            .await?
+            .as_ref()
+                != Some(&row.bot_id)
+            || crate::services::settings::scheduler_paused(&state.db, &row.user_id).await?
+        {
+            return Err(ApiError::Conflict("请核对当前计划和接收位置".into()));
+        }
+    }
     crate::db::turns::insert_queued(
         &state.db,
         crate::db::turns::NewTurn {
@@ -636,10 +699,6 @@ fn hex_decode(value: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
-/// 校验 webhook 的签名头、时间窗与 nonce 重放；`signature_required` 为假时直接放行。
-///
-/// 抽出来的理由：这一段原本嵌在 `trigger` 里、占掉近 90 行缩进四层的代码，而它
-/// 本身是一条独立的安全链（头解析 → 时间窗 → nonce 占用 → 清理过期 nonce）。
 async fn verify_request(
     state: &AppState,
     row: &WebhookRow,
@@ -725,14 +784,6 @@ async fn verify_request(
     Ok(())
 }
 
-/// 记一次被拒绝的投递，并返回要抛给调用方的错误。
-///
-/// 这两个动作必须成对：只写日志不返回错误，调用方会以为成功；只返回错误不写日志，
-/// 排查时看不到这次调用发生过。抽出来之前这里有 12 处一模一样的两步操作，新增一个
-/// 拒绝分支时很容易只写一半。
-///
-/// `note` 是写进 `webhook_deliveries.error` 的文案，`error` 是返回给调用方的错误——
-/// 两者措辞可以不同（日志要简短、响应要对用户有用），所以分开传。
 async fn refuse(
     state: &AppState,
     row: &WebhookRow,
@@ -790,4 +841,27 @@ async fn fetch_optional(
     user_id: &str,
 ) -> ApiResult<Option<WebhookRow>> {
     Ok(crate::db::webhooks::find_for_user(&state.db, id, user_id).await?)
+}
+
+fn validate_event(
+    name: Option<&str>,
+    conversation: Option<&str>,
+    job: Option<&str>,
+    signed: bool,
+) -> ApiResult<()> {
+    if let Some(name) = name {
+        if conversation.is_none()
+            || job.is_some()
+            || !signed
+            || name.trim() != name
+            || name.is_empty()
+            || name.len() > 100
+            || name.chars().any(|c| c.is_control() || c.is_whitespace())
+        {
+            return Err(ApiError::BadRequest(
+                "请为签名事件填写名称和接收对话".into(),
+            ));
+        }
+    }
+    Ok(())
 }

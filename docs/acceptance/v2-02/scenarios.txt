@@ -1,0 +1,61 @@
+WencyBot · 第二轮第二批 · 2026-12-30
+摘自本地生产构建联调日志。15 条产品验收标准对应多条脚本记录，编号为复验定位用。
+桌面与触屏均使用 Chromium。模型响应由本地脚本控制，实际调用本机 API、执行器和文件解析组件。
+
+UX02 · 输入和发送
+[queue] PASS UX02.1 switch chat and new-chat Bot, caret, offline editing, missing attachment and logout
+[queue] PASS UX02.2 confirmed miss, manual retry after reload, lost acknowledgement, one turn
+[queue] PASS UX02.3 deleted attachment after a confirmed miss, replace in place, original order, other file and text retained on reload without replay
+[decisions] PASS UX02.4 caret and draft survive file details and return to chat
+[progress] PASS UX02.5 final-step supplement offered inline, explicit send once without queue, missing acknowledgement resolved and independent draft retained
+
+UX03 · 等待、恢复和停止
+[review] PASS UX03.1 safe interruption shows completed action, cost and resume, one real write after restart, next draft untouched
+[review] PASS UX03.2 missing write acknowledgement after restart opens actual operation with no automatic replay or retry shortcut
+[review] PASS UX03.3 stopped task retains confirmed file, queue stays paused and sign-off is absent
+
+UX04 · 原对话里的结果、修改和验证
+[review] PASS UX04.1 multi-file priority, code line, CSV cell, scoped version, one revision after lost ack, update at origin and pinned downloads
+[review] PASS UX04.2 three versions, failed fourth keeps last usable version, selected earlier bytes and independent composer draft survive reload
+[review] PASS UX04.3 rendered PDF, marked upper-right region, scoped feedback includes page and exact document hash
+[boards] PASS UX04.4 automatic row count, out-of-order first version rejected at record 4, both versions pinned and human sign-off separate
+[review] PASS UX04.5 shared directory changes available at origin with real check version, input originals excluded
+[review] PASS UX04.6 assistant attachment preview and exact hash feedback in the original conversation, single download entry
+[review] PASS UX04.7 recent list groups isolated revisions by the original, complete history preserved and a separate follow-up remains reachable
+[review] PASS UX04.8 revision progress, new bytes, draft and reading position preserved beyond the latest 200 messages
+
+相关回归场景
+
+npm run test:web
+PASS: Bot search, live Bot list, details and keyboard send with a real attachment
+PASS: real streaming deltas, stop, reload recovery, failure and interruption states
+PASS: authenticated image preview, audio/video controls, document preview and download
+PASS: sync failure recovers without losing drafts; WebSocket reconnects without duplicate replies
+PASS: rich messages and inline questions fit small touch screens
+PASS: history pagination survives the 200-message window and preserves reading position
+PASS: a lost acknowledgement from the home page does not duplicate the submitted message
+PASS: logout synchronizes between the user and admin applications
+
+npm run test:progress
+PASS I03: waiting approval refuses injection and original approval remains unchanged
+PASS I04: SIGKILL after acknowledgement, checkpoint resumes once without repeating tools or instructions
+PASS I05: SIGKILL before response, unconfirmed input never silently replayed
+PASS UI01: keyboard, lost POST response, two screens, original draft and file, receipts, manual queue confirmation once
+PASS UI03: account default, restart, mobile, one-message override, direct draft stays bound across automatic handoff
+PASS UI02: list/chat, offline reconnect, approval focus, in-flight detail, all filters and final state agree
+PASS UI04: existing Jobs page, mixed execution list, incomplete old task and exact original conversation beyond 200 messages
+PASS UI05: disabled entries hidden, original messages and residual receipts readable
+PASS UI06: direct-only rollout, IME, newline, length, no modal, expired draft only sent as a new message on explicit choice
+
+npm run test:review
+PASS U01: two screens, waiting, pause, side view, focus, original draft, one explicit instruction, narrow layout
+PASS U02: /side, standalone /btw, IME, newline, length, no auto-send or dialog, resume after controls disabled
+PASS U03: two devices, five-row preview, diff, original file, exact download, human acceptance, preserved chat draft
+PASS F06: B2 scoped cell selection populates editable revision
+PASS U04: execution list, failure over model claim, explicit selection and feedback, two-way links
+PASS U05: live version check, purged snapshot removes preview and disables unsupported actions, flag off restores chat
+
+三轮重复验证
+PASS Q01/Q02/Q06/Q08: FIFO, concurrent POSTs, cross-endpoint retries, CAS, API restarts × 3
+PASS I01/I02: parallel tools, idempotent receipts, ordered second request, last response race × 3
+PASS P01/P02: real file write, pause, isolated side costs, restart, one resume and queue handoff × 3

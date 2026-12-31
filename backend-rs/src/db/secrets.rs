@@ -1,13 +1,7 @@
-//! `secrets` 表的读写。
-//!
-//! **只存密文**：加密、解密、密钥轮换的密码学部分在 `services::secrets`。这里进来的
-//! 已经是 base64 编码的 nonce 与密文，出去也是——db 层看不到明文，也不该看到。
-
 use sqlx::SqlitePool;
 
 use crate::services::secrets::SecretRow;
 
-/// 要写入的一行密文。
 pub struct SecretWrite<'a> {
     pub id: &'a str,
     pub user_id: &'a str,
@@ -18,8 +12,10 @@ pub struct SecretWrite<'a> {
     pub now: &'a str,
 }
 
-/// 写入一条（或覆盖同名条目的密文）。
-pub async fn upsert(pool: &SqlitePool, write: SecretWrite<'_>) -> Result<(), sqlx::Error> {
+pub async fn upsert<'e>(
+    pool: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    write: SecretWrite<'_>,
+) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO secrets(id, user_id, name, value_nonce, value_ciphertext, key_id, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(user_id, name) DO UPDATE SET value_nonce = excluded.value_nonce, value_ciphertext = excluded.value_ciphertext, key_id = excluded.key_id, updated_at = excluded.updated_at",
     )
@@ -61,7 +57,6 @@ pub async fn list(pool: &SqlitePool, user_id: &str) -> Result<Vec<SecretRow>, sq
     .await
 }
 
-/// 只改密文与 key_id（名字、创建时间不动）。
 pub async fn rewrite(
     pool: &SqlitePool,
     id: &str,

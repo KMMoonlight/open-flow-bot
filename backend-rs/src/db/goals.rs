@@ -1,11 +1,3 @@
-//! `goals` 表的读写。
-//!
-//! 目标属于用户，按 id 取/改/删一律带 `user_id`。
-//!
-//! 列表支持「bot + status」两种可选过滤。这里刻意不拼 SQL 字符串，而是把四种组合
-//! 写成四条固定查询：动态拼接的 SQL 在绑定参数顺序上极易出错，而参数顺序错了不会
-//! 报错，只会静默查出错误的数据。
-
 use sqlx::SqlitePool;
 
 use super::models::GoalRow;
@@ -138,7 +130,6 @@ pub async fn delete(pool: &SqlitePool, goal_id: &str, user_id: &str) -> Result<b
     Ok(result.rows_affected() == 1)
 }
 
-/// 这个会话里还没结束的目标数（模型侧上限 20）。
 pub async fn count_open(pool: &SqlitePool, conversation_id: &str) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT COUNT(*) FROM goals WHERE conversation_id = ? AND status IN ('active', 'paused')",
@@ -148,7 +139,6 @@ pub async fn count_open(pool: &SqlitePool, conversation_id: &str) -> Result<i64,
     .await
 }
 
-/// 会话内目标（含已结束），按创建时间升序。
 pub async fn list_for_conversation(
     pool: &SqlitePool,
     conversation_id: &str,
@@ -163,7 +153,6 @@ pub async fn list_for_conversation(
     .await
 }
 
-/// 会话内单条目标的目标与状态（模型改目标前先读旧值）。
 pub async fn objective_and_status(
     pool: &SqlitePool,
     id: &str,
@@ -180,7 +169,6 @@ pub async fn objective_and_status(
     .await
 }
 
-/// 会话内改目标。
 pub async fn update_for_conversation(
     pool: &SqlitePool,
     id: &str,
@@ -204,7 +192,6 @@ pub async fn update_for_conversation(
     Ok(())
 }
 
-/// 会话内删目标。返回是否真的删掉。
 pub async fn delete_for_conversation(
     pool: &SqlitePool,
     id: &str,
@@ -285,14 +272,12 @@ mod tests {
                 .len(),
             1
         );
-        // 组合不匹配时为空，而不是因为参数顺序错位查出别的行。
         assert!(
             list(&pool, "u-1", Some("b-1"), Some("paused"), 50)
                 .await
                 .unwrap()
                 .is_empty()
         );
-        // 别的用户什么都看不到
         assert!(list(&pool, "u-2", None, None, 50).await.unwrap().is_empty());
     }
 

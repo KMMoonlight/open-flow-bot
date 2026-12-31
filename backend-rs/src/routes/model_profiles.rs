@@ -39,20 +39,17 @@ async fn list_profiles(state: &AppState) -> Result<Vec<model_profiles::ProfileRe
         .map_err(ApiError::internal)
 }
 
-/// 模型配置档列表。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct ProfileList {
     pub profiles: Vec<model_profiles::ProfileResponse>,
 }
 
-/// 删除后的返回：被删的 `provider/model` + 剩余全量列表。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct ProfileDeleted {
     pub deleted: String,
     pub profiles: Vec<model_profiles::ProfileResponse>,
 }
 
-/// 更新后的返回：改动的这一条 + 最新全量列表。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct ProfileUpsertResult {
     pub profile: model_profiles::ProfileResponse,

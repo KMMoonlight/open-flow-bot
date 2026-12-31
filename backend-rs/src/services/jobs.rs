@@ -25,8 +25,6 @@ pub struct JobRow {
     pub kind: String,
     pub timezone: String,
     pub prompt: String,
-    /// When set, the scheduler executes this shell command directly instead of
-    /// starting an agent turn (`no_agent` cron mode).
     pub command: Option<String>,
     pub conversation_id: Option<String>,
     pub skills_json: String,
@@ -34,8 +32,6 @@ pub struct JobRow {
     pub max_retries: i64,
     pub retry_backoff_seconds: i64,
     pub retry_count: i64,
-    /// Maximum missed occurrences to run when the scheduler comes back.
-    /// 0 disables catch-up (the job runs once and skips to the next future slot).
     pub catch_up_max: i64,
     pub next_run_at: Option<String>,
     pub last_run_at: Option<String>,
@@ -44,7 +40,6 @@ pub struct JobRow {
     pub updated_at: String,
 }
 
-/// 定时任务的对外形状。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct JobResponse {
     pub id: String,
@@ -55,7 +50,6 @@ pub struct JobResponse {
     pub kind: String,
     pub timezone: String,
     pub prompt: String,
-    /// 命令行任务（与 `prompt` 二选一）。
     pub command: Option<String>,
     pub conversation_id: Option<String>,
     pub skills: Vec<String>,
@@ -99,23 +93,16 @@ impl From<&JobRow> for JobResponse {
     }
 }
 
-/// 给模型工具用（它们返回 `Value`）。控制台走 [`JobResponse`] 的强类型路径。
 pub fn serialize_job(row: &JobRow) -> Value {
     serde_json::to_value(JobResponse::from(row)).unwrap_or(Value::Null)
 }
 
-/// 新建任务的全部输入。
-///
-/// 14 个参数里有 5 个是 `&str` / `Option<&str>`，按位置传的时候很容易把 `schedule`
-/// 和 `timezone` 写反——编译器不会拦，运行时才知道错。结构体让每个值都自带名字。
 pub struct JobInput<'a> {
     pub user_id: &'a str,
     pub bot_id: &'a str,
     pub name: &'a str,
-    /// cron 表达式、`30m` 这类时长，或 `once`。
     pub schedule: &'a str,
     pub prompt: &'a str,
-    /// 与 `prompt` 二选一：要么让模型跑，要么直接跑一条命令。
     pub command: Option<&'a str>,
     pub timezone: &'a str,
     pub conversation_id: Option<&'a str>,
@@ -155,10 +142,7 @@ pub async fn create_job(db: &SqlitePool, input: JobInput<'_>) -> Result<JobRow, 
         return Err(ScheduleError::Invalid("command must be 1-20000 characters".into()).into());
     }
     if command.is_some() && !skills.is_empty() {
-        return Err(ScheduleError::Invalid(
-            "skills cannot be attached to a no_agent command".into(),
-        )
-        .into());
+        return Err(ScheduleError::Invalid("切换到 Agent 模式即可使用技能".into()).into());
     }
     let parsed = parse_schedule(schedule, timezone)?;
     let next = next_run(&parsed, timezone, Utc::now())?;
@@ -213,8 +197,6 @@ pub struct JobChanges {
     pub name: Option<String>,
     pub schedule: Option<String>,
     pub prompt: Option<String>,
-    /// `Some(None)` clears the command and turns the job back into an agent
-    /// job; `Some(Some(command))` switches it to `no_agent` mode.
     pub command: Option<Option<String>>,
     pub timezone: Option<String>,
     pub conversation_id: Option<Option<String>>,
@@ -279,10 +261,7 @@ pub async fn update_job(
         return Err(ScheduleError::Invalid("command must be 1-20000 characters".into()).into());
     }
     if command.is_some() && !skills.is_empty() {
-        return Err(ScheduleError::Invalid(
-            "skills cannot be attached to a no_agent command".into(),
-        )
-        .into());
+        return Err(ScheduleError::Invalid("切换到 Agent 模式即可使用技能".into()).into());
     }
     let parsed = parse_schedule(&schedule, &timezone)?;
     let next_at: Option<DateTime<Utc>> = if enabled {
@@ -328,7 +307,6 @@ pub async fn update_job(
     get_job(db, id).await
 }
 
-/// 一次任务运行记录（对外形状）。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct JobRunResponse {
     pub id: String,

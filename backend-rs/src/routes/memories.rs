@@ -60,14 +60,12 @@ async fn resolve_bot(state: &AppState, device: &Device, bot_id: Option<&str>) ->
     }
 }
 
-/// 记忆列表。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct MemoryList {
     pub bot_id: String,
     pub entries: Vec<crate::services::memories::MemoryResponse>,
 }
 
-/// 记忆检索结果。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct MemorySearch {
     pub query: String,
@@ -133,7 +131,7 @@ pub async fn add(
         Some(&device.id),
         "memory.added",
         Some(&bot_id),
-        json!({"content": body.content.chars().take(200).collect::<String>()}),
+        json!({"characters":body.content.chars().count()}),
     )
     .await;
     Ok((axum::http::StatusCode::CREATED, Json(value)))
@@ -157,7 +155,7 @@ pub async fn update(
         Some(&device.id),
         "memory.updated",
         Some(&memory_id),
-        json!({"bot_id": bot_id, "content": body.content.chars().take(200).collect::<String>()}),
+        json!({"bot_id":bot_id,"characters":body.content.chars().count()}),
     )
     .await;
     Ok(Json(value))

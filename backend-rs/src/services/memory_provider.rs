@@ -12,9 +12,7 @@ const MAX_RESULTS: usize = 50;
 const MAX_ERROR_BODY_CHARS: usize = 500;
 
 enum RequestError {
-    /// Network failures, timeouts, 429 and 5xx responses are worth retrying.
     Retryable(String),
-    /// Configuration, authentication and validation failures are not.
     Permanent(String),
 }
 
@@ -32,14 +30,6 @@ impl std::fmt::Display for RequestError {
     }
 }
 
-/// Client for an external long-term memory service.
-///
-/// The built-in SQLite `memories` table remains the source of truth. When
-/// `MEMORY_PROVIDER=http` (or `rest`/`external`), new memories are also
-/// written to the service and search results from it are merged into recall.
-/// The base URL is operator configuration, so unlike model-supplied URLs it
-/// is not subject to the SSRF guard. Anything the service returns is treated
-/// as untrusted: credentials and instruction-injection patterns are dropped.
 #[derive(Clone)]
 pub struct MemoryProvider {
     config: Arc<Config>,
@@ -123,8 +113,6 @@ impl MemoryProvider {
         })
     }
 
-    /// Write with a small bounded retry so a transient outage does not lose
-    /// the mirror of an already-committed local memory.
     async fn write(&self, path: &str, body: Value) -> Result<(), String> {
         let mut last = String::new();
         for attempt in 0..3u64 {
@@ -140,8 +128,6 @@ impl MemoryProvider {
         Err(last)
     }
 
-    /// Search external memories. Entries that look like credentials or prompt
-    /// injection are discarded rather than injected into the system prompt.
     pub async fn search(
         &self,
         user_id: &str,
@@ -205,9 +191,6 @@ impl MemoryProvider {
         Ok(results)
     }
 
-    /// Write a memory through to the external service. The local store has
-    /// already accepted it, so callers treat failures as best-effort. `id` is
-    /// the local memory id and stays stable across updates and deletes.
     pub async fn add(
         &self,
         user_id: &str,
@@ -234,8 +217,6 @@ impl MemoryProvider {
         .await
     }
 
-    /// Mirror an update to the external service. Services that only implement
-    /// `/memories` can upsert by `id`.
     pub async fn update(
         &self,
         user_id: &str,

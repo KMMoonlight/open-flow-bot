@@ -1,11 +1,5 @@
-//! `jobs` 表的零散写操作。
-//!
-//! 任务的增删改主要在 `services::jobs`（带调度重算等业务规则）；这里只放控制台
-//! 需要的两种"直接改一行"。两者都带 `user_id`。
-
 use sqlx::SqlitePool;
 
-/// 改了绑定会话之后，把任务归属的 bot 跟着换。
 pub async fn set_bot_id(
     pool: &SqlitePool,
     job_id: &str,
@@ -21,27 +15,18 @@ pub async fn set_bot_id(
     Ok(())
 }
 
-/// 该用户启用的任务数（指标用）。
-pub async fn count_enabled(pool: &SqlitePool, user_id: &str) -> Result<i64, sqlx::Error> {
-    sqlx::query_scalar("SELECT COUNT(*) FROM jobs WHERE enabled = 1 AND user_id = ?")
-        .bind(user_id)
-        .fetch_one(pool)
-        .await
-}
-/// 已到期、需要执行的任务。
 pub async fn due(
     pool: &SqlitePool,
     now: &str,
 ) -> Result<Vec<crate::services::jobs::JobRow>, sqlx::Error> {
     sqlx::query_as(&format!(
-        "SELECT {} FROM jobs WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ? ORDER BY next_run_at ASC",
+        "SELECT {} FROM jobs WHERE user_id IN (SELECT id FROM users WHERE disabled_at IS NULL) AND enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ? ORDER BY next_run_at ASC",
         crate::db::models::JOB_COLUMNS
     ))
     .bind(now)
     .fetch_all(pool)
     .await
 }
-/// 读一个任务。
 pub async fn find(
     pool: &SqlitePool,
     id: &str,
@@ -55,20 +40,21 @@ pub async fn find(
     .await
 }
 
-/// 把下次运行时间推到 `next`（`None` 表示跑完了，顺手禁用并标记 completed）。
 pub async fn set_next_run(
     pool: &SqlitePool,
     id: &str,
     next: Option<&str>,
     updated_at: &str,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query("UPDATE jobs SET next_run_at = ?, enabled = ?, updated_at = ? WHERE id = ?")
-        .bind(next)
-        .bind(if next.is_some() { 1 } else { 0 })
-        .bind(updated_at)
-        .bind(id)
-        .execute(pool)
-        .await?;
+    sqlx::query(
+        "UPDATE jobs SET next_run_at = ?, enabled = ?, updated_at = ? WHERE id = ? AND enabled = 1",
+    )
+    .bind(next)
+    .bind(if next.is_some() { 1 } else { 0 })
+    .bind(updated_at)
+    .bind(id)
+    .execute(pool)
+    .await?;
     if next.is_none() {
         sqlx::query("UPDATE jobs SET last_status = 'completed' WHERE id = ?")
             .bind(id)
@@ -77,7 +63,6 @@ pub async fn set_next_run(
     }
     Ok(())
 }
-/// 某个用户的任务（新→旧）。
 pub async fn list_for_user(
     pool: &SqlitePool,
     user_id: &str,
@@ -99,7 +84,6 @@ pub async fn delete(pool: &SqlitePool, id: &str) -> Result<bool, sqlx::Error> {
     Ok(result.rows_affected() == 1)
 }
 
-/// 新建任务时要写进去的字段。
 pub struct JobInsert<'a> {
     pub id: &'a str,
     pub user_id: &'a str,
@@ -111,7 +95,6 @@ pub struct JobInsert<'a> {
     pub prompt: &'a str,
     pub command: Option<&'a str>,
     pub conversation_id: Option<&'a str>,
-    /// 已序列化的 `skills_json`。
     pub skills_json: &'a str,
     pub enabled: bool,
     pub max_retries: i64,
@@ -147,7 +130,6 @@ pub async fn insert(pool: &SqlitePool, job: JobInsert<'_>) -> Result<(), sqlx::E
     .await?;
     Ok(())
 }
-/// 一次任务的运行历史。
 pub async fn runs(
     pool: &SqlitePool,
     job_id: &str,
@@ -187,7 +169,6 @@ pub async fn runs(
         })
         .collect())
 }
-/// 标记任务开始运行。
 pub async fn mark_running(
     pool: &SqlitePool,
     id: &str,
@@ -204,20 +185,24 @@ pub async fn mark_running(
     Ok(())
 }
 
-/// 记下本轮状态并推进下次运行时间（`advance` 用）。
 pub async fn advance(
     pool: &SqlitePool,
     id: &str,
     status: &str,
+    original: Option<&str>,
     next_run_at: Option<&str>,
     enabled: bool,
     updated_at: &str,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "UPDATE jobs SET last_status = ?, next_run_at = ?, enabled = ?, updated_at = ? WHERE id = ?",
+        "UPDATE jobs SET last_status = CASE WHEN last_status='cancelled' THEN last_status ELSE ? END,
+        next_run_at = CASE WHEN enabled=1 AND next_run_at IS ? THEN ? ELSE next_run_at END,
+        enabled = CASE WHEN enabled=1 AND next_run_at IS ? THEN ? ELSE enabled END, updated_at = ? WHERE id = ?",
     )
     .bind(status)
+    .bind(original)
     .bind(next_run_at)
+    .bind(original)
     .bind(if enabled { 1 } else { 0 })
     .bind(updated_at)
     .bind(id)
@@ -226,7 +211,6 @@ pub async fn advance(
     Ok(())
 }
 
-/// 进入重试等待：计数 +1、状态 retrying、下次时间推后。
 pub async fn schedule_retry(
     pool: &SqlitePool,
     id: &str,
@@ -244,7 +228,6 @@ pub async fn schedule_retry(
     Ok(())
 }
 
-/// 取消后清空重试计数并禁用。
 pub async fn mark_cancelled(
     pool: &SqlitePool,
     id: &str,
@@ -260,11 +243,91 @@ pub async fn mark_cancelled(
     Ok(())
 }
 
-/// 成功后清零重试计数。
 pub async fn reset_retries(pool: &SqlitePool, id: &str) -> Result<(), sqlx::Error> {
     sqlx::query("UPDATE jobs SET retry_count = 0 WHERE id = ?")
         .bind(id)
         .execute(pool)
         .await?;
     Ok(())
+}
+
+#[derive(Debug, serde::Serialize, ts_rs::TS, sqlx::FromRow)]
+pub struct JobGap {
+    pub job_id: String,
+    pub first_at: String,
+    pub through_at: String,
+    pub missed: i64,
+}
+
+pub async fn gaps(
+    db: &SqlitePool,
+    user: &str,
+    conversation: &str,
+) -> Result<Vec<JobGap>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT g.* FROM job_gaps g JOIN jobs j ON g.job_id=j.id
+      WHERE j.user_id=? AND j.conversation_id=? AND j.command IS NULL",
+    )
+    .bind(user)
+    .bind(conversation)
+    .fetch_all(db)
+    .await
+}
+
+pub async fn acknowledge(
+    db: &SqlitePool,
+    user: &str,
+    id: &str,
+    through: &str,
+) -> Result<bool, sqlx::Error> {
+    Ok(sqlx::query(
+        "DELETE FROM job_gaps WHERE job_id=? AND through_at=?
+      AND job_id IN (SELECT id FROM jobs WHERE user_id=?)",
+    )
+    .bind(id)
+    .bind(through)
+    .bind(user)
+    .execute(db)
+    .await?
+    .rows_affected()
+        == 1)
+}
+
+pub async fn record_gap(db: &SqlitePool, gap: JobGap) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO job_gaps(job_id,first_at,through_at,missed)
+      SELECT id,?,?,? FROM jobs WHERE id=? AND command IS NULL AND conversation_id IS NOT NULL
+      ON CONFLICT(job_id) DO UPDATE SET through_at=excluded.through_at,
+      missed=CASE WHEN missed=-1 OR excluded.missed=-1 THEN -1 ELSE missed+excluded.missed END
+      WHERE excluded.first_at > through_at",
+    )
+    .bind(gap.first_at)
+    .bind(gap.through_at)
+    .bind(gap.missed)
+    .bind(gap.job_id)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+#[derive(serde::Serialize, ts_rs::TS, sqlx::FromRow)]
+pub struct EventPlan {
+    pub id: String,
+    pub name: String,
+    pub event_name: String,
+    pub prompt_template: String,
+    pub enabled: bool,
+    pub last_status: Option<String>,
+}
+
+pub async fn event_plans(
+    db: &SqlitePool,
+    user: &str,
+    conversation: &str,
+) -> Result<Vec<EventPlan>, sqlx::Error> {
+    sqlx::query_as("SELECT h.id,h.name,h.event_name,h.prompt_template,h.enabled,
+      (SELECT COALESCE(t.status,d.status) FROM webhook_deliveries d LEFT JOIN turns t ON t.id=d.turn_id
+       WHERE d.webhook_id=h.id ORDER BY d.created_at DESC,d.rowid DESC LIMIT 1) AS last_status
+      FROM webhooks h WHERE h.user_id=? AND h.conversation_id=? AND h.event_name IS NOT NULL
+      ORDER BY h.created_at DESC").bind(user).bind(conversation).fetch_all(db).await
 }

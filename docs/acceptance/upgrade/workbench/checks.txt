@@ -1,0 +1,7 @@
+PASS D6.1 isolated executor, Git status and task scope, file filtering, cross-account and tool policy checks
+PASS D6.6 desktop file tree, keyboard save, diff, check, confirmation, preview script isolation, terminal and mobile read-only
+PASS D6.2 concurrent edits yield one winner, stale save and symlink blocked, same filename in two branches, chat references use the correct tree
+PASS D6.3 test output success and failure, terminal pipe/ownership/cancel, confirmed selective commit, reviewed fast-forward and preserved divergence
+PASS D6 CLI offline version check codex-cli 0.180.0-alpha.5.1
+PASS D6.4 external CLI and synthetic stdin adapter, separate logs, single private HTML port, no generic proxy, device revocation
+PASS D6.5 expiry, restart with terminal and preview disabled, server cleanup, read-only historical diff and audit

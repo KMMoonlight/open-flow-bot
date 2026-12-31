@@ -1,0 +1,11 @@
+PASS E5.1 explicit invitation, decline and re-invite, observer download, no execution, sharing, membership management or approval, no admin override
+PASS E5.2 preview digest, private attachments and credentials excluded, one explicit reference, concurrent edits yield 200/409, author and approver preserved
+PASS E5.3 independent approval, recipient version, confirming device, local receipt exactly once, disconnect invalidates grant
+PASS E5.4 removal during execution, queued instructions, pending grants, stale watchers and downloads revoked, late output dropped, downgrade and device revoke
+PASS E5.5 audit by principal without text, restart interrupted, owner-only history after rollback, no personal memories
+PASS E5.1 explicit invitation, decline and re-invite, observer download, no execution, sharing, membership management or approval, no admin override
+PASS E5.2 preview digest, private attachments and credentials excluded, one explicit reference, concurrent edits yield 200/409, author and approver preserved
+PASS E5.3 independent approval, recipient version, confirming device, local receipt exactly once, disconnect invalidates grant
+PASS E5.4 removal during execution, queued instructions, pending grants, stale watchers and downloads revoked, late output dropped, downgrade and device revoke
+PASS E5.5 audit by principal without text, restart interrupted, owner-only history after rollback, no personal memories
+PASS E5.6 desktop + 375px invitation, observer download, chat preview, referenced task, live edits and receipt, file sharing, old page cleared on removal

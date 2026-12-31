@@ -85,11 +85,6 @@ pub async fn consume_pairing_code(
         &created,
     )
     .await?;
-    // 用 `audit::record` 而不是手写 INSERT：它会按 `user_id` 从设备反查（我们刚插入的
-    // 这条设备，值相同）、走 `redact::redact` 脱敏 detail。**已核对这三处差异**：
-    // `bot_id` 两边都是 NULL；`detail_json` 的 payload 是 `{platform, user_id}`，
-    // 不匹配任何脱敏模式（bearer / sk- / AKIA / gh* / 私钥）也无环境密钥值，
-    // 输出逐字相同；`created_at` 差在毫秒级。
     let _ = crate::services::audit::record(
         db,
         Some(&device_id),

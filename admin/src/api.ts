@@ -1,24 +1,30 @@
 export interface ApiErrorBody {
   code?: string;
   detail?: string;
+  turn_id?: string;
   error?: { message?: string; type?: string };
 }
 
 export class ApiError extends Error {
   status: number;
   code: string;
+  turnId?: string;
 
-  constructor(status: number, code: string, message: string) {
+  constructor(status: number, code: string, message: string, turnId?: string) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
+    this.turnId = turnId;
   }
 }
 
 export const TOKEN_STORAGE_KEY = "wency.console.token";
 
+let memoryToken: string | null | undefined;
+
 export function storedToken(): string | null {
+  if (memoryToken !== undefined) return memoryToken;
   try {
     return window.localStorage.getItem(TOKEN_STORAGE_KEY);
   } catch {
@@ -30,8 +36,9 @@ export function storeToken(token: string | null) {
   try {
     if (token) window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
     else window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+    memoryToken = undefined;
   } catch {
-    // Storage can be unavailable in private windows; the session still works.
+    memoryToken = token;
   }
 }
 
@@ -43,9 +50,16 @@ export function streamUrl(): string {
   return url.href;
 }
 
+function checkSession(response: Response, token?: string | null) {
+  if (response.status === 401 && token && token === storedToken()) {
+    window.dispatchEvent(new Event("wency:unauthorized"));
+  }
+}
+
 export async function fileBlob(path: string, token: string, signal?: AbortSignal): Promise<Blob> {
   const response = await fetch(`${API_BASE}${path}`, { headers: { authorization: `Bearer ${token}` }, signal });
-  if (!response.ok) throw new ApiError(response.status, "download_failed", "文件读取失败");
+  checkSession(response, token);
+  if (!response.ok) throw new ApiError(response.status, "download_failed", "请重新打开文件");
   return response.blob();
 }
 
@@ -54,6 +68,7 @@ interface RequestOptions {
   body?: unknown;
   token?: string | null;
   signal?: AbortSignal;
+  keepalive?: boolean;
   query?: Record<string, string | number | boolean | null | undefined>;
 }
 
@@ -61,17 +76,14 @@ function buildPath(
   path: string,
   query?: RequestOptions["query"],
 ): string {
-  const url = new URL(
-    `${API_BASE}${path}`,
-    API_BASE ? "http://console.local" : window.location.origin,
-  );
+  const url = new URL(path, window.location.origin);
   if (query) {
     for (const [key, value] of Object.entries(query)) {
       if (value === undefined || value === null || value === "") continue;
       url.searchParams.set(key, String(value));
     }
   }
-  return API_BASE ? `${url.pathname}${url.search}` : `${url.pathname}${url.search}`;
+  return `${url.pathname}${url.search}`;
 }
 
 export async function request<T>(
@@ -87,6 +99,7 @@ export async function request<T>(
     headers,
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
     signal: options.signal,
+    keepalive: options.keepalive,
   });
 
   if (response.status === 204) return undefined as T;
@@ -102,9 +115,7 @@ export async function request<T>(
   }
 
   if (!response.ok) {
-    if (response.status === 401) {
-      window.dispatchEvent(new Event("wency:unauthorized"));
-    }
+    checkSession(response, options.token);
     const body = (payload ?? {}) as ApiErrorBody;
     const code = body.code ?? body.error?.type ?? "http_error";
     const detail =
@@ -116,6 +127,7 @@ export async function request<T>(
       response.status,
       code,
       detail || `Request failed with status ${response.status}`,
+      body.turn_id,
     );
   }
 
@@ -131,7 +143,9 @@ export async function downloadFile(
     headers: { authorization: `Bearer ${token}` },
   });
   if (!response.ok) {
-    throw new ApiError(response.status, "download_failed", "Download failed");
+    checkSession(response, token);
+    throw new ApiError(response.status, "download_failed", response.status === 404 || response.status === 410
+      ? "请重新打开文件详情，选择可用版本" : "请重新下载文件");
   }
   const blob = await response.blob();
   const url = URL.createObjectURL(blob);
@@ -145,11 +159,11 @@ export async function downloadFile(
 }
 
 export const api = {
-  get<T>(path: string, token: string, query?: RequestOptions["query"]) {
-    return request<T>(path, { token, query });
+  get<T>(path: string, token: string, query?: RequestOptions["query"], signal?: AbortSignal) {
+    return request<T>(path, { token, query, signal });
   },
-  post<T>(path: string, token: string, body?: unknown) {
-    return request<T>(path, { method: "POST", token, body });
+  post<T>(path: string, token: string, body?: unknown, signal?: AbortSignal) {
+    return request<T>(path, { method: "POST", token, body, signal });
   },
   put<T>(path: string, token: string, body?: unknown) {
     return request<T>(path, { method: "PUT", token, body });
@@ -184,9 +198,7 @@ export async function uploadFile<T>(
     }
   }
   if (!response.ok) {
-    if (response.status === 401) {
-      window.dispatchEvent(new Event("wency:unauthorized"));
-    }
+    checkSession(response, token);
     const body = (payload ?? {}) as ApiErrorBody;
     const code = body.code ?? body.error?.type ?? "http_error";
     const detail =

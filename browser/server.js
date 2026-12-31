@@ -30,9 +30,6 @@ const MAX_CDP_RESULT_CHARS = Math.max(
   Number(process.env.BROWSER_MAX_CDP_RESULT_CHARS || 200_000),
 );
 
-// Browser backend. `local` launches bundled Chromium, `cdp` attaches to an
-// existing Chromium/Chrome over the DevTools protocol, and `browserbase` opens
-// a hosted session through Browserbase before attaching over CDP.
 const BROWSER_PROVIDER = (process.env.BROWSER_PROVIDER || 'local').trim().toLowerCase();
 const BROWSER_CDP_URL = (process.env.BROWSER_CDP_URL || '').trim();
 const BROWSERBASE_API_KEY = (process.env.BROWSERBASE_API_KEY || '').trim();
@@ -47,11 +44,6 @@ const BROWSERBASE_TIMEOUT_MS = Math.max(
   Number(process.env.BROWSERBASE_TIMEOUT_MS || 30_000),
 );
 
-// Raw CDP is powerful enough to bypass the navigation guard (Fetch,
-// Page.navigate) or read credentials (cookies, storage), so only inspection
-// and interaction domains are exposed. Runtime.evaluate is already available
-// through the dedicated `exec` action and is governed by the same page origin
-// and network guard.
 const CDP_METHODS = new Set([
   'Runtime.evaluate',
   'Runtime.getProperties',
@@ -93,13 +85,14 @@ const notFound = (message) => new HttpError(404, message);
 let browser = null;
 let remoteSessionId = null;
 const sessions = new Map();
+const handoff = require('./handoff');
 const dnsCache = new Map();
 const DNS_CACHE_MS = 60_000;
 
 let egressProxy = null;
 let egressProxyPort = 0;
 
-async function resolvePublic(hostname, port) {
+async function resolvePublic(hostname) {
   const host = String(hostname || '')
     .replace(/^\[|\]$/g, '')
     .toLowerCase()
@@ -153,8 +146,6 @@ function connectAny(records, port) {
       socket.once('connect', () => {
         socket.removeListener('error', fail);
         socket.setTimeout(0);
-        // Keep an error listener installed until the caller attaches its own;
-        // an unhandled 'error' event would terminate the sidecar.
         socket.on('error', () => {});
         resolve(socket);
       });
@@ -185,9 +176,9 @@ async function handleConnect(req, clientSocket, head) {
   try {
     const { host, port } = parseAuthority(req.url, 443);
     if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new Error('invalid port');
-    const records = await resolvePublic(host, port);
+    const records = await resolvePublic(host);
     target = await connectAny(records, port);
-  } catch (error) {
+  } catch {
     clientSocket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
     return;
   }
@@ -212,7 +203,7 @@ async function handlePlainProxy(req, res) {
   let records;
   try {
     const port = Number(parsed.port || 80);
-    records = await resolvePublic(parsed.hostname, port);
+    records = await resolvePublic(parsed.hostname);
     const headers = { ...req.headers, host: parsed.host };
     delete headers['proxy-connection'];
     delete headers['proxy-authorization'];
@@ -223,7 +214,6 @@ async function handlePlainProxy(req, res) {
         method: req.method,
         path: `${parsed.pathname}${parsed.search}`,
         headers,
-        // Resolve once here and force the socket onto a checked address.
         lookup: (hostname, options, callback) => {
           if (options && options.all) {
             callback(
@@ -264,7 +254,7 @@ async function handleUpgrade(req, socket, head) {
       throw new Error('unsupported scheme');
     }
     const port = Number(parsed.port || 80);
-    const records = await resolvePublic(parsed.hostname, port);
+    const records = await resolvePublic(parsed.hostname);
     target = await connectAny(records, port);
   } catch {
     socket.destroy();
@@ -325,9 +315,6 @@ async function launchLocal() {
       '--disable-default-apps',
       '--disable-sync',
       '--no-first-run',
-      // Route every request through the validating proxy above. Chromium then
-      // connects to the exact address that was checked, so a second DNS answer
-      // cannot redirect the browser to a private address.
       `--proxy-server=http://127.0.0.1:${proxyPort}`,
       '--proxy-bypass-list=<-loopback>',
       '--disable-quic',
@@ -386,9 +373,6 @@ async function connectBrowserbase() {
 async function getBrowser() {
   if (browser && browser.isConnected()) return browser;
   remoteSessionId = null;
-  // Only the local browser runs inside this container and can be pinned to
-  // the validating egress proxy. cdp/browserbase sessions run on infrastructure
-  // outside this process; their egress policy belongs to that provider.
   if (BROWSER_PROVIDER === 'browserbase') {
     browser = await connectBrowserbase();
   } else if (BROWSER_PROVIDER === 'cdp') {
@@ -411,27 +395,27 @@ function isPrivateV4(address) {
   }
   const [a, b] = parts;
   if (a === 0 || a === 10 || a === 127) return true;
-  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
-  if (a === 169 && b === 254) return true; // link-local / cloud metadata
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  if (a === 169 && b === 254) return true;
   if (a === 172 && b >= 16 && b <= 31) return true;
   if (a === 192 && b === 168) return true;
   if (a === 192 && (b === 0 || b === 88)) return true;
   if (a === 198 && (b === 18 || b === 19 || b === 51)) return true;
   if (a === 203 && b === 0) return true;
-  if (a >= 224) return true; // multicast and reserved
+  if (a >= 224) return true;
   return false;
 }
 
 function isPrivateV6(address) {
   const value = address.toLowerCase();
   if (value === '::' || value === '::1') return true;
-  if (/^f[cd][0-9a-f]{2}:/.test(value)) return true; // fc00::/7 unique local
-  if (/^fe[89ab][0-9a-f]:/.test(value)) return true; // fe80::/10 link local
-  if (/^ff[0-9a-f]{2}:/.test(value)) return true; // multicast
-  if (value.startsWith('2001:db8:')) return true; // documentation
-  if (value.startsWith('::ffff:')) return true; // IPv4-mapped, reject conservatively
-  if (value.startsWith('64:ff9b:')) return true; // NAT64
-  if (value.startsWith('2002:')) return true; // 6to4
+  if (/^f[cd][0-9a-f]{2}:/.test(value)) return true;
+  if (/^fe[89ab][0-9a-f]:/.test(value)) return true;
+  if (/^ff[0-9a-f]{2}:/.test(value)) return true;
+  if (value.startsWith('2001:db8:')) return true;
+  if (value.startsWith('::ffff:')) return true;
+  if (value.startsWith('64:ff9b:')) return true;
+  if (value.startsWith('2002:')) return true;
   return false;
 }
 
@@ -491,7 +475,7 @@ async function assertPublicUrl(raw) {
   return parsed;
 }
 
-async function guardRoute(route) {
+async function guardRoute(route, session) {
   const raw = route.request().url();
   try {
     const parsed = new URL(raw);
@@ -501,6 +485,7 @@ async function guardRoute(route) {
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
       return route.abort();
     }
+    if (session.place && (parsed.origin!==session.place.site || Date.now()>=session.place.until)) return route.abort();
     await assertPublicUrl(raw);
     return route.continue();
   } catch {
@@ -508,11 +493,9 @@ async function guardRoute(route) {
   }
 }
 
-// Keep a bounded per-session console buffer so the model can diagnose page
-// errors without opening a separate DevTools connection. Entries are capped in
-// both count and size to keep API responses and memory predictable.
 function attachDiagnostics(session, page) {
   const record = (type, text) => {
+    if (session.private) return;
     if (session.consoleLogs.length >= 1000) session.consoleLogs.shift();
     session.consoleLogs.push({
       type,
@@ -525,24 +508,19 @@ function attachDiagnostics(session, page) {
     try {
       record(message.type(), message.text());
     } catch {
-      // A logging handler must never break navigation.
     }
   });
   page.on('pageerror', (error) => {
     try {
       record('pageerror', error && error.message ? error.message : error);
     } catch {
-      // Ignore.
     }
   });
 }
 
-// Dialogs block the page until they are handled. The default policy dismisses
-// them immediately so a stray alert cannot wedge the session. A one-shot
-// handler can be armed with the `dialog` action to accept (optionally with
-// prompt text) the next dialog a click or navigation triggers.
 function attachDialogHandler(session, page) {
   page.on('dialog', (dialog) => {
+    if (session.private) { dialog.dismiss().catch(() => {}); return; }
     try {
       if (session.dialogs.length >= 100) session.dialogs.shift();
       session.dialogs.push({
@@ -579,12 +557,13 @@ async function createSession(id) {
     let oldestId = null;
     let oldestAt = Infinity;
     for (const [key, session] of sessions) {
-      if (session.lastUsed < oldestAt) {
+      if (!session.hold && session.lastUsed < oldestAt) {
         oldestAt = session.lastUsed;
         oldestId = key;
       }
     }
     if (oldestId) await closeSession(oldestId);
+    else throw badRequest('all browser sessions are in use');
   }
 
   const activeBrowser = await getBrowser();
@@ -592,12 +571,13 @@ async function createSession(id) {
     viewport: VIEWPORT,
     acceptDownloads: true,
     ignoreHTTPSErrors: false,
+    serviceWorkers: 'block',
   };
   if (process.env.BROWSER_USER_AGENT) {
     options.userAgent = process.env.BROWSER_USER_AGENT;
   }
   const context = await activeBrowser.newContext(options);
-  await context.route('**/*', guardRoute);
+  await context.route('**/*', route => guardRoute(route, session));
   const session = {
     id,
     context,
@@ -609,6 +589,10 @@ async function createSession(id) {
     dialogs: [],
     dialogOnce: null,
   };
+  if (context.routeWebSocket) await context.routeWebSocket('**/*', ws => {
+    if (session.place && (new URL(ws.url()).origin.replace(/^wss:/,'https:')!==session.place.site || Date.now()>=session.place.until)) return ws.close();
+    ws.connectToServer();
+  });
   const page = await newPage(session);
   session.pages.push(page);
   sessions.set(id, session);
@@ -666,7 +650,6 @@ async function snapshot(page, format) {
     .locator('body')
     .innerText({ timeout: ACTION_TIMEOUT_MS })
     .catch(() => '');
-  // Give the model stable selectors for the controls it can actually use.
   const interactive = await page
     .evaluate(() => {
       const selectorFor = (element) => {
@@ -706,9 +689,6 @@ async function snapshot(page, format) {
         if (items.length >= 80) break;
         const rect = element.getBoundingClientRect();
         if (rect.width === 0 || rect.height === 0) continue;
-        // Never expose live input values (passwords, tokens, typed text). Only
-        // button captions are safe and useful; everything else uses a static
-        // label so vault_fill results cannot echo secrets back to the model.
         const tag = element.tagName.toLowerCase();
         const type = (element.getAttribute('type') || '').toLowerCase();
         const safeValue =
@@ -1171,6 +1151,22 @@ async function handleAction(body) {
   const sessionId = requireString(body.session, 'session');
   if (sessionId.length > 200) throw badRequest('session is too long');
 
+  const current = sessions.get(sessionId);
+  if (current?.owner && current.owner !== body.owner) throw notFound('browser session unavailable');
+  if (action === 'user_handoff') {
+    if (!current || BROWSER_PROVIDER !== 'local') return { role:'missing' };
+    if (body.operation === 'clear') {
+      if (body.if_place && current.place?.id!==body.if_place) return { role:'missing' };
+      if (current.owner !== body.owner || (body.task && body.task!==current.task)) return { role:'missing' };
+      await closeSession(sessionId);
+      return { role:'closed' };
+    }
+    return enqueue(current, async () => {
+      try { return await handoff.control(current, activePage(current), body); }
+      catch { return { role:'unavailable' }; }
+    });
+  }
+  if (current?.hold && current.task===body.task) throw badRequest('browser is paused');
   if (action === 'close') {
     return { closed: await closeSession(sessionId) };
   }
@@ -1203,15 +1199,42 @@ async function handleAction(body) {
 
   let session;
   if (action === 'open') {
-    // Validate before creating a browser context so blocked URLs never launch Chromium.
     await assertPublicUrl(requireString(body.url, 'url'));
+    if (current && ((current.private && current.task!==body.task) || current.place?.id!==body.environment?.id)) await closeSession(sessionId);
     session = sessions.get(sessionId) || (await createSession(sessionId));
   } else {
     session = sessions.get(sessionId);
     if (!session) throw notFound('no open browser session; call open first');
   }
 
-  return enqueue(session, () => runAction(session, action, body));
+  return enqueue(session, async () => {
+    if (session.hold || (session.private && session.task!==body.task)) throw badRequest('browser is paused');
+    if (session.owner && session.owner!==body.owner) throw notFound('browser session unavailable');
+    session.owner=body.owner; session.task=body.task;
+    if (session.place && session.place.id!==body.environment?.id) throw badRequest('browser authorization changed');
+    if (body.environment) {
+      const {id,site,until}=body.environment;
+      const expiry=Date.parse(until);
+      if (BROWSER_PROVIDER!=='local'||!id||!site?.startsWith('https://')||!(expiry>Date.now())||
+          (!session.place && (action!=='open'||!body.saved?.cookies?.length||body.saved.site!==site))||
+          (body.url && new URL(body.url).origin!==site)) throw badRequest('check the selected site and login');
+      session.place={id, site, until:expiry};
+    }
+    if (action==='open' && body.saved && !session.private && body.saved.site===new URL(body.url).origin && Array.isArray(body.saved.cookies)) {
+      const url=new URL(body.url);
+      const cookies=body.saved.cookies.filter(c=>url.protocol==='https:'&&c.secure&&c.httpOnly&&c.domain===url.hostname);
+      if (cookies.length) {
+        session.private=true;
+        await session.context.addCookies(cookies).catch(()=>{throw badRequest('login has expired');});
+      }
+    }
+    if (session.private && ['exec','cdp','console','dialog'].includes(action)) throw badRequest('use browser navigation after handoff');
+    if (session.returnSite && session.returnSite!==handoff.site(activePage(session))) throw badRequest('browser site changed');
+    session.returnSite=null;
+    const result=await runAction(session, action, body);
+    if (session.place && (session.place.until<=Date.now() || (session.pages.length && handoff.site(activePage(session))!==session.place.site))) throw badRequest('check the selected site and login');
+    return result;
+  });
 }
 
 function readJson(req, limit) {
@@ -1279,7 +1302,7 @@ const server = http.createServer(async (req, res) => {
     return send(res, 200, result);
   } catch (error) {
     const status = Number(error.status) || 500;
-    if (status >= 500) console.error(error);
+    if (status >= 500) console.error('browser action failed', status);
     return send(res, status, { error: error.message || String(error) });
   }
 });
@@ -1328,6 +1351,6 @@ async function shutdown() {
 process.on('SIGTERM', shutdown);
 process.on('SIGINT', shutdown);
 
-server.listen(PORT, '0.0.0.0', () => {
+server.listen(PORT, process.env.BROWSER_BIND || '0.0.0.0', () => {
   console.log(`browser sidecar listening on :${PORT}`);
 });

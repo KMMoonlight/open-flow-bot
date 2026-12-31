@@ -9,7 +9,7 @@ import {
   useRef,
   useState,
   type ButtonHTMLAttributes,
-  type InputHTMLAttributes,
+  type ComponentPropsWithRef,
   type ReactNode,
   type SelectHTMLAttributes,
   type TextareaHTMLAttributes,
@@ -53,23 +53,24 @@ export function Button({
       className={cn(
         "btn",
         `btn-${variant}`,
-        size === "sm" && "text-[13px] px-3 py-1.5",
+        size === "sm" && "btn-sm text-action px-3 py-1",
         className,
       )}
+      aria-busy={loading || undefined}
       disabled={disabled || loading}
       {...props}
     >
       {loading ? (
-        <Loader2 size={15} className="animate-spin" />
+        <Loader2 size={16} strokeWidth={1.5} className="animate-spin" />
       ) : Icon ? (
-        <Icon size={15} strokeWidth={1.8} />
+        <Icon size={16} strokeWidth={1.5} />
       ) : null}
       {children}
     </button>
   );
 }
 
-export function IconButton({
+function IconButton({
   icon: Icon,
   label,
   className,
@@ -89,7 +90,7 @@ export function IconButton({
       )}
       {...props}
     >
-      <Icon size={16} strokeWidth={1.8} />
+      <Icon size={16} strokeWidth={1.5} />
     </button>
   );
 }
@@ -122,12 +123,12 @@ export function CardHeader({
   return (
     <div
       className={cn(
-        "flex min-h-9 flex-wrap items-center justify-between gap-2 border-b border-hairline px-3.5 py-2",
+        "flex min-h-12 flex-wrap items-center justify-between gap-2 border-b border-hairline px-5 py-3",
         className,
       )}
     >
       <h2 className="title min-w-0 text-ink">{title}</h2>
-      {action ? <div className="flex max-w-full flex-wrap items-center gap-1.5">{action}</div> : null}
+      {action ? <div className="flex max-w-full flex-wrap items-center gap-2">{action}</div> : null}
     </div>
   );
 }
@@ -162,15 +163,21 @@ interface FieldProps {
 
 export function Field({ label, error, children, className }: FieldProps) {
   const labelId = useId();
-  const control = isValidElement<{ "aria-labelledby"?: string }>(children)
-    ? cloneElement(children, { "aria-labelledby": children.props["aria-labelledby"] ?? labelId })
+  const control = isValidElement<{ "aria-labelledby"?: string; "aria-describedby"?: string; "aria-invalid"?: boolean }>(children)
+    ? cloneElement(children, {
+        "aria-labelledby": children.props["aria-labelledby"] ?? labelId,
+        ...(error ? {
+          "aria-invalid": true,
+          "aria-describedby": [children.props["aria-describedby"], labelId + "-error"].filter(Boolean).join(" "),
+        } : {}),
+      })
     : children;
   return (
     <label className={cn("block", className)}>
       <span id={labelId} className="label">{label}</span>
       {control}
       {error ? (
-        <span className="mt-1 block text-[11px] text-[#b42318]">{error}</span>
+        <span id={labelId + "-error"} role="alert" className="mt-1 block text-meta text-danger">{error}</span>
       ) : null}
     </label>
   );
@@ -179,7 +186,7 @@ export function Field({ label, error, children, className }: FieldProps) {
 export function Input({
   className,
   ...props
-}: InputHTMLAttributes<HTMLInputElement>) {
+}: ComponentPropsWithRef<"input">) {
   return <input className={cn("input", className)} {...props} />;
 }
 
@@ -226,7 +233,7 @@ export function Toggle({
     <div
       className={cn(
         "flex items-center gap-4",
-        label ? "justify-between py-1.5" : "justify-start",
+        label ? "justify-between" : "justify-start",
         className,
       )}
     >
@@ -240,21 +247,12 @@ export function Toggle({
         aria-label={ariaLabel ?? label}
         disabled={disabled}
         onClick={() => onChange(!checked)}
-        className={cn(
-          "relative mt-0.5 h-6 w-10 shrink-0 rounded-full border transition-colors",
-          checked
-            ? "border-primary bg-primary"
-            : "border-hairline-strong bg-canvas-deep",
-          disabled && "opacity-50",
-        )}
+        className="inline-grid size-11 shrink-0 place-items-center rounded-lg disabled:opacity-50"
       >
-        <span
-          className={cn(
-            "absolute top-0.5 h-4.5 w-4.5 rounded-full bg-white shadow-sm transition-transform",
-            checked ? "left-[calc(100%-1.25rem)]" : "left-0.5",
-          )}
-          style={{ height: 18, width: 18, top: 2, left: checked ? 19 : 2 }}
-        />
+        <span className={cn("flex h-6 w-10 items-center rounded-full border p-0.5 transition-colors",
+          checked ? "justify-end border-primary bg-primary" : "border-hairline-strong bg-canvas-deep")}>
+          <span className="size-[18px] rounded-full bg-white shadow-sm" />
+        </span>
       </button>
     </div>
   );
@@ -271,11 +269,11 @@ export function PageHeader({
 }) {
   const Heading = level === 1 ? "h1" : "h2";
   return (
-    <div className="mb-3 flex min-h-8 flex-wrap items-center justify-between gap-2">
-      <Heading className="text-[18px] font-semibold leading-7 tracking-[-0.35px] text-ink">
+    <div className="mb-6 flex min-h-10 flex-wrap items-center justify-between gap-3">
+      <Heading className={cn("min-w-0 break-words font-semibold leading-7 text-ink", level === 1 ? "text-[22px]" : "text-section")}>
         {title}
       </Heading>
-      {actions ? <div className="flex max-w-full flex-wrap items-center gap-1.5">{actions}</div> : null}
+      {actions ? <div className="flex max-w-full flex-wrap items-center gap-2">{actions}</div> : null}
     </div>
   );
 }
@@ -293,15 +291,15 @@ export function StatTile({
   icon?: LucideIcon;
 }) {
   return (
-    <Card className="p-3">
-      <div className="flex items-center gap-1.5 text-[11px] font-medium text-ink-muted">
-        {Icon ? <Icon size={12} strokeWidth={1.8} /> : null}
+    <Card className="p-4">
+      <div className="flex items-center gap-2 text-[12px] font-medium text-ink-muted">
+        {Icon ? <Icon size={16} strokeWidth={1.5} /> : null}
         {label}
       </div>
-      <div className="mt-1 min-w-0 break-words text-[20px] font-semibold leading-tight tracking-[-0.4px] text-ink [overflow-wrap:anywhere]">
+      <div className="mt-2 min-w-0 break-words text-[24px] font-semibold leading-tight text-ink tabular-nums [overflow-wrap:anywhere]">
         {value}
       </div>
-      {detail ? <div className="mt-0.5 break-words text-[10px] text-ink-faint">{detail}</div> : null}
+      {detail ? <div className="mt-1 break-words text-[12px] text-ink-faint">{detail}</div> : null}
     </Card>
   );
 }
@@ -309,7 +307,7 @@ export function StatTile({
 export function Spinner({ className }: { className?: string }) {
   return (
     <Loader2
-      size={18}
+      size={18} strokeWidth={1.5}
       className={cn("animate-spin text-ink-faint", className)}
     />
   );
@@ -317,13 +315,13 @@ export function Spinner({ className }: { className?: string }) {
 
 export function LoadingRows({ rows = 5, columns = 4 }: { rows?: number; columns?: number }) {
   return (
-    <div className="divide-y divide-hairline">
+    <div className="divide-y divide-hairline" role="status" aria-label="正在加载" aria-busy="true">
       {Array.from({ length: rows }).map((_, row) => (
-        <div key={row} className="flex items-center gap-4 px-3.5 py-2.5">
+        <div key={row} className="flex items-center gap-4 px-4 py-3">
           {Array.from({ length: columns }).map((_, column) => (
             <div
               key={column}
-              className="skeleton h-3.5"
+              className="skeleton h-4"
               style={{
                 width: column === 0 ? "28%" : column === columns - 1 ? "14%" : "20%",
               }}
@@ -347,17 +345,17 @@ export function EmptyState({
   action?: ReactNode;
 }) {
   return (
-    <div className="flex flex-col items-center justify-center px-4 py-8 text-center">
+    <div className="flex flex-col items-center justify-center px-6 py-10 text-center">
       {Icon ? (
-        <span className="mb-2 flex h-8 w-8 items-center justify-center rounded-full bg-canvas">
-          <Icon size={16} strokeWidth={1.5} className="text-ink-faint" />
+        <span className="mb-3 flex h-10 w-10 items-center justify-center rounded-lg border border-hairline bg-canvas">
+          <Icon size={16} strokeWidth={1.5} className="text-ink-muted" />
         </span>
       ) : null}
-      <div className="text-[13px] font-semibold text-ink">{title}</div>
+      <div className="text-body font-semibold text-ink">{title}</div>
       {description ? (
-        <p className="mt-0.5 max-w-sm text-[11px] text-ink-faint">{description}</p>
+        <p className="mt-1 max-w-sm text-action leading-relaxed text-ink-muted">{description}</p>
       ) : null}
-      {action ? <div className="mt-3">{action}</div> : null}
+      {action ? <div className="mt-4">{action}</div> : null}
     </div>
   );
 }
@@ -370,16 +368,16 @@ export function ErrorBanner({
   onRetry?: () => void;
 }) {
   return (
-    <div className="flex items-start gap-2 rounded-md border border-[#f0c7c2] bg-[#fff7f5] px-3 py-2">
-      <AlertCircle size={14} className="mt-0.5 shrink-0 text-[#b42318]" />
-      <div className="min-w-0 flex-1 break-words text-[12px] text-[#9b3a2f]">
+    <div role="alert" className="flex items-start gap-2 rounded-lg border border-danger-border bg-danger-wash px-3 py-3">
+      <AlertCircle size={16} strokeWidth={1.5} className="mt-1 shrink-0 text-danger" />
+      <div className="min-w-0 flex-1 break-words text-action text-danger">
         {message}
       </div>
       {onRetry ? (
         <button
           type="button"
           onClick={onRetry}
-          className="shrink-0 text-[13px] font-medium text-[#b42318] underline-offset-2 hover:underline"
+          className="error-retry shrink-0 text-action font-medium text-danger underline-offset-2 hover:underline"
         >
           重试
         </button>
@@ -412,7 +410,7 @@ export function Modal({
   return createPortal(
     <div className="dialog-overlay fixed inset-0 z-50 flex items-end justify-center p-2 sm:items-center sm:p-4">
       <div
-        className="animate-fade-in absolute inset-0 bg-[#1f1e1c]/30 backdrop-blur-[2px]"
+        className="animate-fade-in absolute inset-0 bg-scrim backdrop-blur-[2px]"
         onClick={onClose}
         aria-hidden="true"
       />
@@ -422,19 +420,19 @@ export function Modal({
         aria-modal="true"
         aria-labelledby={titleId}
         className={cn(
-          "dialog-panel animate-fade-up relative flex w-full min-w-0 flex-col rounded-lg border border-hairline bg-surface shadow-[0_16px_48px_rgba(0,0,0,0.14)]",
+          "dialog-panel animate-fade-up relative flex w-full min-w-0 flex-col overflow-hidden rounded-xl border border-hairline bg-surface shadow-elevated",
           width,
         )}
       >
-        <div className="flex items-center justify-between gap-4 border-b border-hairline px-4 py-2.5">
-          <h2 id={titleId} className="text-[14px] font-semibold text-ink">
+        <div className="flex items-center justify-between gap-4 border-b border-hairline px-5 py-3">
+          <h2 id={titleId} className="min-w-0 break-words text-section font-semibold text-ink">
             {title}
           </h2>
           <IconButton icon={X} label="关闭" onClick={onClose} />
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3.5">{children}</div>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4">{children}</div>
         {footer ? (
-          <div className="flex flex-wrap items-center justify-end gap-1.5 border-t border-hairline bg-[#fbfaf9] px-4 py-2.5">
+          <div className="flex flex-wrap items-center justify-end gap-2 border-t border-hairline bg-canvas px-5 py-3">
             {footer}
           </div>
         ) : null}
@@ -466,7 +464,7 @@ export function ConfirmDialog({
   return (
     <Modal
       open={open}
-      onClose={onClose}
+      onClose={() => { if (!loading) onClose(); }}
       title={title}
       width="max-w-md"
       footer={
@@ -488,24 +486,6 @@ export function ConfirmDialog({
     </Modal>
   );
 }
-
-export function ErrorState({
-  message,
-  onRetry,
-}: {
-  message: string;
-  onRetry?: () => void;
-}) {
-  return (
-    <Card>
-      <div className="p-3">
-        <ErrorBanner message={message} onRetry={onRetry} />
-      </div>
-    </Card>
-  );
-}
-
-// Toasts -----------------------------------------------------------------
 
 type ToastTone = "success" | "error" | "info";
 
@@ -538,26 +518,27 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={value}>
       {children}
-      <div className="pointer-events-none fixed bottom-4 right-4 z-[60] flex w-[min(360px,calc(100vw-2rem))] flex-col gap-2">
+      <div className="toast-stack pointer-events-none fixed bottom-4 right-4 z-[60] flex w-[min(360px,calc(100vw-2rem))] flex-col gap-2">
         {items.map((item) => (
           <div
             key={item.id}
-            className="animate-fade-up pointer-events-auto flex items-start gap-2.5 rounded-lg border border-hairline bg-surface px-3.5 py-3 shadow-elevated"
+            role={item.tone === "error" ? "alert" : "status"}
+            className="animate-fade-up flex items-start gap-3 rounded-lg border border-hairline bg-surface px-4 py-3 shadow-elevated"
           >
             <span
               className={cn(
-                "mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full",
-                item.tone === "success" && "bg-[#e9f7ec] text-[#14752a]",
-                item.tone === "error" && "bg-[#fff0ee] text-[#b42318]",
+                "mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md",
+                item.tone === "success" && "bg-positive-wash text-positive",
+                item.tone === "error" && "bg-danger-wash text-danger",
                 item.tone === "info" && "bg-primary-wash text-primary",
               )}
             >
               {item.tone === "success" ? (
-                <Check size={12} strokeWidth={3} />
+                <Check size={14} strokeWidth={1.75} />
               ) : item.tone === "error" ? (
-                <AlertCircle size={13} />
+                <AlertCircle size={14} strokeWidth={1.75} />
               ) : (
-                <Info size={13} />
+                <Info size={14} strokeWidth={1.75} />
               )}
             </span>
             <span className="min-w-0 flex-1 break-words text-[13px] text-ink-secondary">
@@ -565,7 +546,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             </span>
             <button
               type="button"
-              className="text-ink-faint hover:text-ink"
+              className="pointer-events-auto -m-2 grid size-11 shrink-0 place-items-center text-ink-muted hover:text-ink"
               onClick={() =>
                 setItems((current) =>
                   current.filter((entry) => entry.id !== item.id),
@@ -573,7 +554,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               }
               aria-label="关闭"
             >
-              <X size={13} />
+              <X size={16} strokeWidth={1.5} />
             </button>
           </div>
         ))}
@@ -587,3 +568,6 @@ export function useToast(): ToastContextValue {
   if (!context) throw new Error("useToast must be used inside ToastProvider");
   return context;
 }
+
+export { StatusDot, Kbd, Tabs, CodeBlock, ResizableDock } from "./primitives";
+export type { DotState, TabOption } from "./primitives";

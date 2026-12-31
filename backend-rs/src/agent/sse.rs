@@ -1,9 +1,3 @@
-/// Incremental SSE line buffer.
-///
-/// Network chunks are not aligned to UTF-8 code points. Decoding each chunk
-/// independently turns a multi-byte character split across two chunks into
-/// U+FFFD. This buffer keeps raw bytes until a complete newline-terminated line
-/// is available, then decodes the complete line.
 #[derive(Default)]
 pub(crate) struct SseBuffer {
     bytes: Vec<u8>,

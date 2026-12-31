@@ -1,0 +1,35 @@
+.ws-branch { min-width: 0; max-width: 100%; font-size: 12px; }
+.ws-branch-open, .ws-branch-preview footer, .ws-branch-preview li, .ws-branch-origin, .ws-branch-links {
+  display: flex; align-items: center; gap: 8px;
+}
+.ws-branch-links { flex-wrap: wrap; font-size: 12px; gap: 0 16px; margin-bottom: 8px; }
+.ws-branch-open { min-height: 36px; color: var(--color-primary-active); border-radius: 7px; }
+.ws-branch-open:hover { background: var(--ws-hover); }
+.ws-branch[data-compact=true] .ws-branch-open {
+  min-height: 26px; width: 30px; margin-left: auto; justify-content: center; color: var(--color-ink-muted);
+}
+@media (hover:hover) and (pointer:fine) {
+  .ws-message:not(:hover):not(:focus-within) .ws-branch-open { opacity: 0; }
+}
+.ws-branch-preview {
+  scroll-margin-block: 16px;
+  margin-top: 8px; width: min(380px, 100%); background: var(--color-surface);
+  display: grid; gap: 8px; padding: 12px; border-radius: 14px; border: 1px solid var(--ws-border);
+  color: var(--color-ink-secondary); overflow-wrap: anywhere; line-height: 1.65;
+}
+.ws-message-content:has(.ws-branch-preview) { width: min(380px, 100%); }
+.ws-message-content:has(.ws-branch-preview) .ws-message-bubble { width: fit-content; margin-left: auto; max-width: 100%; }
+.ws-branch-preview strong { color: var(--color-ink); font-size: 14px; }
+.ws-branch-preview ul, .ws-branch-prompt { max-height: 130px; overflow: auto; }
+.ws-branch-prompt { background: var(--ws-hover); white-space: pre-wrap; padding: 8px 12px; border-radius: 8px; }
+.ws-branch-preview li { min-height: 25px; }
+.ws-branch-preview li small { margin-left: auto; white-space: nowrap; font-size: var(--text-meta); }
+.ws-branch-preview li svg { flex-shrink: 0; }
+.ws-branch-preview footer { justify-content: end; flex-wrap: wrap; }
+.ws-branch-origin { justify-content: center; flex-wrap: wrap; color: var(--color-ink-muted); font-size: 12px; margin: 6px auto; }
+.ws-branch-origin a { color: var(--color-primary-active); }
+@media (max-width: 639px) {
+  .ws-branch[data-compact=true] .ws-branch-open { min-height: 44px; width: 44px; }
+  .ws-branch-preview footer button, .ws-branch-links button, .ws-branch-links a { min-height: 44px; }
+  .ws-message-content:has(.ws-branch-preview) { max-width: 100%; }
+}

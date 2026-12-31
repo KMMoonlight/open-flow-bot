@@ -1,5 +1,3 @@
--- The old seed configured every fresh install with mock/mock-1. Treat that
--- pair as unset so a model is only used after the user chooses one.
 UPDATE settings
 SET value = ''
 WHERE (

@@ -1,0 +1,1 @@
+export type SkillManifest = { kind: string, title: string, name: string, description: string, input: string, example: string, check: string, tools: Array<string>, save: boolean, target: number | null, origin: string, content: string, digest: string, created_at: string, };

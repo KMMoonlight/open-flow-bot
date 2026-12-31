@@ -1,13 +1,3 @@
-//! Per-user notification preferences.
-//!
-//! Everything here is stored in `user_settings`, so a user can mute a whole
-//! class of notifications, move pushes into quiet hours, or cap how many
-//! pushes a day may produce without touching server-wide configuration.
-//!
-//! Muting drops the notification before it is recorded, quiet hours and the
-//! daily cap only suppress the push — the inbox entry stays, so nothing is
-//! lost and the console still shows what happened.
-
 use chrono::{DateTime, TimeZone, Utc};
 use chrono_tz::Tz;
 use serde_json::{Value, json};
@@ -22,7 +12,6 @@ pub struct Prefs {
     pub quiet_start: Option<(u32, u32)>,
     pub quiet_end: Option<(u32, u32)>,
     pub timezone: Tz,
-    /// 0 means "no cap".
     pub daily_limit: i64,
 }
 
@@ -39,13 +28,10 @@ impl Default for Prefs {
     }
 }
 
-/// 通知偏好的对外形状。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct NotificationPrefsView {
     pub push_enabled: bool,
-    /// 被静音的通知类型。
     pub muted_types: Vec<String>,
-    /// `HH:MM`，未设置时为 null。
     pub quiet_hours_start: Option<String>,
     pub quiet_hours_end: Option<String>,
     pub timezone: String,
@@ -53,14 +39,12 @@ pub struct NotificationPrefsView {
 }
 
 impl Prefs {
-    /// `*` mutes everything; otherwise the type must match exactly.
     pub fn is_muted(&self, kind: &str) -> bool {
         self.muted
             .iter()
             .any(|entry| entry == "*" || entry.eq_ignore_ascii_case(kind))
     }
 
-    /// Is `now` inside the quiet window? Windows may wrap past midnight.
     pub fn in_quiet_hours(&self, now: DateTime<Utc>) -> bool {
         let (Some((start_h, start_m)), Some((end_h, end_m))) = (self.quiet_start, self.quiet_end)
         else {
@@ -138,7 +122,6 @@ pub fn from_settings(raw: &std::collections::HashMap<String, String>) -> Prefs {
     prefs
 }
 
-/// Accept a JSON array or a comma separated list.
 fn parse_list(value: &str) -> Vec<String> {
     let value = value.trim();
     if value.is_empty() {
@@ -165,10 +148,6 @@ fn parse_clock(value: &str) -> Option<(u32, u32)> {
     (hour < 24 && minute < 60).then_some((hour, minute))
 }
 
-/// Would a push for `kind` be delivered right now?
-///
-/// Approvals are deliberately not routed through here: an approval is
-/// time-critical and expires, so quiet hours must not hide it.
 pub async fn push_allowed(db: &SqlitePool, user_id: &str, kind: &str) -> bool {
     let Ok(prefs) = load(db, user_id).await else {
         return true;
@@ -190,8 +169,6 @@ pub async fn push_allowed(db: &SqlitePool, user_id: &str, kind: &str) -> bool {
     count <= prefs.daily_limit
 }
 
-/// Start of the user's local day as an ISO-8601 UTC timestamp, matching the
-/// format `now_iso()` writes.
 fn day_start(tz: Tz, now: DateTime<Utc>) -> String {
     let local = now.with_timezone(&tz);
     let midnight = local

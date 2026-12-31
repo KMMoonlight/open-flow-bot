@@ -23,7 +23,6 @@ fn default_chars() -> usize {
     12_000
 }
 
-/// 压缩结果。`summary` 为 null 表示没有需要压缩的内容。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct CompressResult {
     pub compressed: bool,

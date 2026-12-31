@@ -1,17 +1,5 @@
-//! 文档里的数字 vs 代码里的常量。
-//!
-//! `docs/reference.md` 写了不少具体阈值（上下文引用上限、embedding 输入上限、插件配额…）。
-//! 这些数字**改代码时不会有人想起来改文档**，而读文档的人也不会怀疑。这个模块把能机械
-//! 核对的部分钉住：文档说多少，常量就必须是多少。
-//!
-//! 只放 `#[cfg(test)]`，运行期不参与编译。
-
 #[cfg(test)]
 mod tests {
-    /// 从 `docs/reference.md` 里取"数字 + 紧跟的单位/描述"，核对等于期望值。
-    ///
-    /// 写法刻意朴素（字符串定位 + 往回取数字），因为这里要守的是**文档文本本身**；
-    /// 用正则反而容易在文档改措辞时给出误导性的失败信息。
     fn doc() -> &'static str {
         include_str!("../../docs/reference.md")
     }
@@ -41,7 +29,6 @@ mod tests {
 
     #[test]
     fn context_reference_limits_match_the_docs() {
-        // "最多 10 个（单条 20k 字符、总计 60k）"
         assert_doc_says(
             " 个，单条 20k 字符、总计 60k",
             crate::services::context_refs::MAX_REFS,
@@ -58,7 +45,6 @@ mod tests {
 
     #[test]
     fn plugin_quotas_match_the_docs() {
-        // "每插件最多 16 个钩子、32 个工具，最多加载 32 个插件，全局插件工具最多 128 个"
         assert_eq!(crate::services::plugins::MAX_HOOKS_PER_PLUGIN, 16);
         assert_eq!(crate::services::plugins::MAX_TOOLS_PER_PLUGIN, 32);
         assert_eq!(crate::services::plugins::MAX_PLUGINS, 32);
@@ -69,14 +55,23 @@ mod tests {
 
     #[test]
     fn replay_window_matches_the_docs() {
-        // "内存重放超过 200 条"
         assert_eq!(crate::routes::ws::REPLAY_LIMIT, 200);
-        assert_doc_says(" 条，客户端应先调用", 200);
+        assert_doc_says(
+            " 条，客户端应先调用",
+            crate::routes::ws::REPLAY_LIMIT as usize,
+        );
+    }
+
+    #[test]
+    fn queue_limits_match_the_docs() {
+        use crate::services::conversation_queue::{MAX_CHARS, MAX_FILES, MAX_ITEMS};
+        assert_doc_says(" 条待发消息，每条", MAX_ITEMS);
+        assert_doc_says(" 个 Unicode 字符且不能全为空白", MAX_CHARS);
+        assert_doc_says(" 个不同的本人文件 ID", MAX_FILES);
     }
 
     #[test]
     fn subagent_defaults_match_the_docs() {
-        // "tasks 批量并发委派（最多 10 个）"
         let config = crate::config::Config::build(std::env::temp_dir()).expect("config builds");
         assert_eq!(config.max_subagent_runs_per_turn, 10);
         assert_doc_says(" 个）", 10);

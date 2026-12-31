@@ -179,7 +179,6 @@ async fn notifications_deliver_webhooks_without_forwarding_native_tokens() {
     config.push_webhook_url = Some(url.clone());
     let payload = json!({"deep_link": "/approvals"});
 
-    // Legacy tokens must not be forwarded even before the cleanup migration runs.
     sqlx::query("UPDATE devices SET push_token = ?, push_provider = 'fcm'")
         .bind(&url)
         .execute(&state.db)
@@ -391,7 +390,6 @@ async fn paused_scheduler_rejects_webhook_job_runs_but_allows_manual_runs() {
         "expected a rejected delivery: {deliveries}"
     );
 
-    // Manual runs are explicit user actions and stay available while paused.
     let (status, run) = call(
         &state,
         Some(&token),

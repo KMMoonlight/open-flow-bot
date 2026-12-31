@@ -24,7 +24,6 @@ pub struct JobCreate {
     pub schedule: String,
     #[serde(default)]
     pub prompt: String,
-    /// Run this shell command directly instead of starting an agent turn.
     pub command: Option<String>,
     #[serde(default = "default_timezone")]
     pub timezone: String,
@@ -37,7 +36,6 @@ pub struct JobCreate {
     pub max_retries: i64,
     #[serde(default = "default_backoff")]
     pub retry_backoff_seconds: i64,
-    /// Run up to this many missed occurrences after downtime (0 disables).
     #[serde(default)]
     pub catch_up_max: i64,
 }
@@ -59,7 +57,6 @@ pub struct JobUpdate {
     pub name: Option<String>,
     pub schedule: Option<String>,
     pub prompt: Option<String>,
-    /// Empty string clears the command and restores agent mode.
     pub command: Option<String>,
     pub timezone: Option<String>,
     pub conversation_id: Option<String>,
@@ -70,7 +67,6 @@ pub struct JobUpdate {
     pub catch_up_max: Option<i64>,
 }
 
-/// 一次任务运行记录。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct JobRunResponse {
     pub id: String,
@@ -84,12 +80,9 @@ pub struct JobRunResponse {
     pub error: Option<String>,
 }
 
-/// 手动触发任务的回执。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct JobTriggered {
     pub status: String,
-    /// 同步执行（`TURN_INLINE`）时是调度器返回的原始运行记录；异步触发时为 null。
-    /// 形状由 `scheduler::run_job` 决定，所以这里保持 unknown，不当成契约。
     #[ts(type = "unknown")]
     pub run: Option<Value>,
 }

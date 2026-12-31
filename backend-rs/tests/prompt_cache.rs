@@ -188,10 +188,8 @@ async fn memory_prompt_snapshot_is_frozen_per_conversation() {
     .await;
     assert!(status.is_success());
 
-    // The conversation keeps its frozen snapshot.
     assert_eq!(ask_system(&state, &token, &first, "frozen-2").await, "no");
 
-    // A new conversation renders memory from scratch and sees the new entry.
     let second = conversation(&state, &token).await;
     assert_eq!(ask_system(&state, &token, &second, "frozen-3").await, "yes");
 }
@@ -263,7 +261,6 @@ async fn goal_changes_use_a_one_time_note_without_touching_the_system_prefix() {
     assert_eq!(status, StatusCode::CREATED);
     assert_eq!(goal["status"], "active");
 
-    // The changed goal is announced on the current turn's user message...
     assert_eq!(
         ask(
             &state,
@@ -275,13 +272,11 @@ async fn goal_changes_use_a_one_time_note_without_touching_the_system_prefix() {
         .await,
         "yes"
     );
-    // ...while the cached system prefix keeps the exact same bytes.
     assert_eq!(
         ask(&state, &token, &conversation, "goal-4", "/system-hash").await,
         hash_before
     );
 
-    // The note is one-time: an unchanged goal set is not announced again.
     assert_eq!(
         ask(
             &state,
@@ -343,7 +338,6 @@ async fn compressed_summary_is_history_context_not_system_prompt() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(result["compressed"], true);
 
-    // The summary replaces compressed messages as a conversation message...
     assert_eq!(
         ask(
             &state,
@@ -355,7 +349,6 @@ async fn compressed_summary_is_history_context_not_system_prompt() {
         .await,
         "yes"
     );
-    // ...and never leaks into the cached system prefix.
     assert_eq!(
         ask(
             &state,

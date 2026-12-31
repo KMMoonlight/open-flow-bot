@@ -60,9 +60,6 @@ impl ToolRegistry {
             cleanup.push(name.clone());
             name
         };
-        // Canonicalize through the executor guard before handing the path to
-        // ffmpeg. Shell quoting alone does not stop `../`, symlinks to another
-        // tenant, or an `http://` input that ffmpeg would treat as a URL.
         let video_path = match self
             .context
             .executor
@@ -211,8 +208,6 @@ impl ToolRegistry {
         }))
     }
 
-    /// Remove temporary media paths even when a later ffmpeg/vision step
-    /// fails, so a rejected download cannot accumulate in the workspace.
     async fn cleanup_media(&self, scope: &str, paths: &[String]) {
         if paths.is_empty() {
             return;

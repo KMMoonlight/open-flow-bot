@@ -12,10 +12,6 @@ pub struct OtelExporter {
     client: reqwest::Client,
 }
 
-/// 一条要上报的 span。
-///
-/// 8 个字段里 4 个是 id/名字（都是 `&str`），按位置传容易把 `trace_id` 和 `span_id`
-/// 写反——那会生成一条谁都对不上的链路。
 pub struct SpanRecord<'a> {
     pub trace_id: &'a str,
     pub span_id: &'a str,

@@ -1,0 +1,111 @@
+A5 / B2 · 2026-12-29 · local scripted acceptance
+Rust API and executor, loopback model, temporary Git and SQLite data, Chromium.
+P01/P02 share one end-to-end flow. Each full run checks 8 pause/side, 12 delivery, and 5 browser scenarios.
+
+Before implementation
+BASELINE active turn pause, side and completed task review all returned 404
+
+$ npm run test:review
+PASS P01/P02: real file write, pause, isolated side costs, restart, one resume and queue handoff × 1
+PASS P03: pause before dispatch, model price check, tool-free side answer and explicit A4 handoff
+PASS P04: pending command, interrupted side receipt, gated rollout and cancel after disabling pause
+PASS P05: side during approval leaves the real prompt and main context intact
+PASS P06: step and daily budgets block resume, side budget checked before model, changed permissions apply to next tool
+PASS P07: cancellation during resumed inference blocks the next write and preserves the first exactly once
+PASS P08: side context includes only returned built-in tool names at the chosen message cutoff, with no arguments or raw results
+PASS U01: two screens, waiting, pause, side view, focus, original draft, one explicit instruction, narrow layout
+PASS U02: /side, standalone /btw, IME, newline, length, no auto-send or dialog, resume after controls disabled
+PASS D01: 3 + 3 CSV rows, 1 duplicate, 5 real merged rows, exact downloads, two unchanged originals, versioned test exit 0
+PASS D02: tenant boundaries, opaque IDs, selection validation, stale workspace and frozen bytes
+PASS D03: one linked revision across competing requests and restart, chosen immutable file and feedback only
+PASS D04: 6 rows despite model success, command exit 1 prevails, no raw console output in review
+PASS D05: stale after test, non-test exit 0, concurrent shared changes, deleted-file diff and restricted content
+PASS D06: accepting twice records one decision, starts no operation and leaves the review filter
+PASS D07: oversize and missing coverage, removed snapshots retain evidence, original attachment works with review off
+PASS D08: service stopped during initial capture, original cursor recoverable, missing baseline explicitly shown
+PASS D09: original review baseline survives pause, side and restart, capacity protects concurrent revisions
+PASS D10: empty suite is distinguished from a passing test, original exit code preserved
+PASS D11: accepting a result preserves verification and leaves an outstanding approval untouched
+PASS D12: competing feedback creates one new task and copies only the selected frozen bytes to a private attachment
+PASS U03: two devices, five-row preview, diff, original file, exact download, human acceptance, preserved chat draft
+PASS U04: execution list, failure over model claim, explicit selection and feedback, two-way links
+PASS U05: live version check, purged snapshot removes preview and disables unsupported actions, flag off restores chat
+
+$ WEB_TEST_PREVIEW=1 npm run test:review -- --rounds 20
+PASS P01/P02: real file write, pause, isolated side costs, restart, one resume and queue handoff × 20
+PASS P03: pause before dispatch, model price check, tool-free side answer and explicit A4 handoff
+PASS P04: pending command, interrupted side receipt, gated rollout and cancel after disabling pause
+PASS P05: side during approval leaves the real prompt and main context intact
+PASS P06: step and daily budgets block resume, side budget checked before model, changed permissions apply to next tool
+PASS P07: cancellation during resumed inference blocks the next write and preserves the first exactly once
+PASS P08: side context includes only returned built-in tool names at the chosen message cutoff, with no arguments or raw results
+PASS U01: two screens, waiting, pause, side view, focus, original draft, one explicit instruction, narrow layout
+PASS U02: /side, standalone /btw, IME, newline, length, no auto-send or dialog, resume after controls disabled
+PASS D01: 3 + 3 CSV rows, 1 duplicate, 5 real merged rows, exact downloads, two unchanged originals, versioned test exit 0
+PASS D02: tenant boundaries, opaque IDs, selection validation, stale workspace and frozen bytes
+PASS D03: one linked revision across competing requests and restart, chosen immutable file and feedback only
+PASS D04: 6 rows despite model success, command exit 1 prevails, no raw console output in review
+PASS D05: stale after test, non-test exit 0, concurrent shared changes, deleted-file diff and restricted content
+PASS D06: accepting twice records one decision, starts no operation and leaves the review filter
+PASS D07: oversize and missing coverage, removed snapshots retain evidence, original attachment works with review off
+PASS D08: service stopped during initial capture, original cursor recoverable, missing baseline explicitly shown
+PASS D09: original review baseline survives pause, side and restart, capacity protects concurrent revisions
+PASS D10: empty suite is distinguished from a passing test, original exit code preserved
+PASS D11: accepting a result preserves verification and leaves an outstanding approval untouched
+PASS D12: competing feedback creates one new task and copies only the selected frozen bytes to a private attachment
+PASS U03: two devices, five-row preview, diff, original file, exact download, human acceptance, preserved chat draft
+PASS U04: execution list, failure over model claim, explicit selection and feedback, two-way links
+PASS U05: live version check, purged snapshot removes preview and disables unsupported actions, flag off restores chat
+
+$ npm run test:queue -- --baseline
+PASS S0: desktop + mobile stop only, 409 busy, 202 same request same turn, owner isolation
+
+$ WEB_TEST_PREVIEW=1 npm run test:queue -- --rounds 20
+PASS Q01/Q02/Q06/Q08: FIFO, concurrent POSTs, cross-endpoint retries, CAS, API restarts × 20
+PASS Q03: reordered, withdrawn and edited inputs
+PASS Q04: no dispatch while waiting for approval
+PASS Q05: paused after failed
+PASS Q05: paused after cancelled
+PASS Q07: private files, removed attachment blocks, replacement attached
+PASS Q09: another conversation releases capacity
+PASS Q03/Q09: slow reference preparation permits edits and other turns, stale content discarded
+PASS rollout: single test user, independent dispatch switch, disabled approval, withdrawal, direct send and checkpoint recovery
+PASS Q01/Q06: browser race, conflict, offline sync, page closure × 20
+PASS Q10: keyboard reorder, accessible sequence, edit dialog focus and Escape
+PASS Q01 boundary: T1 completed in flight, one deferred POST, no direct fallback
+PASS Q05: late withdraw links to the claimed turn, which remains visible and stoppable
+PASS Q05: failure while manually paused invalidates an already open confirmation
+PASS Q03: manual pause, mobile reorder, withdraw, edit, reload and explicit resume
+PASS capacity: draft retained at 20 items, clear leaves running job intact, retry accepted
+PASS Q02/Q05/Q10: independent mobile conversations, IME, newline, file, ambiguous receipt, typing, cancel/resume × 20
+PASS Q02: a withdrawal during lost acknowledgement stays withdrawn until a fresh submission
+PASS Q07: edit and replace a missing attachment on mobile
+PASS Q04: reload retains the approval and the separate queue
+
+$ npm run test:progress -- --web-only
+PASS UI01: keyboard, lost POST response, two screens, original draft and file, receipts, manual queue confirmation once
+PASS UI03: account default, restart, mobile, one-message override, direct draft stays bound across automatic handoff
+PASS UI02: list/chat, offline reconnect, approval focus, in-flight detail, all filters and final state agree
+PASS UI04: existing Jobs page, mixed execution list, incomplete old task and exact original conversation beyond 200 messages
+PASS UI05: disabled entries hidden, original messages and residual receipts readable
+PASS UI06: direct-only rollout, IME, newline, length, no modal and return to standard send
+
+$ WEB_TEST_PREVIEW=1 npm run test:progress -- --rounds 20
+PASS I01/I02: parallel tools, idempotent receipts, ordered second request, last response race × 20
+PASS I03: waiting approval refuses injection and original approval remains unchanged
+PASS I04: SIGKILL after acknowledgement, checkpoint resumes once without repeating tools or instructions
+PASS I05: SIGKILL before response, unconfirmed input never silently replayed
+PASS I06: oversize input remains retrievable without displacing prior tools or starting another turn
+PASS I07: explicit context rejection and uncertain gateway response produce distinct receipts
+PASS I08: approval restart, step 3 injection or feature shutdown, message deletion and original receipt retry
+PASS I09: conversation receipts page across turns with no gaps or duplicates
+PASS R01: active, question, terminal, attachment, usage, approvals, private fields and late tool event
+PASS R02: keyset pagination across 105 turns and 210 messages, expired events marked incomplete
+PASS R03: scheduler job appears alongside interactive turns without its prompt or private output
+PASS R04: per-user access, feature rollback, read-only receipts and original chat retained
+PASS UI01: keyboard, lost POST response, two screens, original draft and file, receipts, manual queue confirmation once
+PASS UI03: account default, restart, mobile, one-message override, direct draft stays bound across automatic handoff
+PASS UI02: list/chat, offline reconnect, approval focus, in-flight detail, all filters and final state agree
+PASS UI04: existing Jobs page, mixed execution list, incomplete old task and exact original conversation beyond 200 messages
+PASS UI05: disabled entries hidden, original messages and residual receipts readable
+PASS UI06: direct-only rollout, IME, newline, length, no modal and return to standard send

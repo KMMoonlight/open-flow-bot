@@ -188,6 +188,21 @@ impl ToolRegistry {
                     .get("content")
                     .and_then(Value::as_str)
                     .unwrap_or_default();
+                if memories
+                    .controlled(&context.user_id)
+                    .await
+                    .map_err(|e| e.to_string())?
+                {
+                    return memories
+                        .propose_patch(
+                            &context.user_id,
+                            &context.bot_id,
+                            substring,
+                            content,
+                            &context.conversation_id,
+                        )
+                        .await;
+                }
                 match memories
                     .patch(&context.user_id, &context.bot_id, substring, content)
                     .await?

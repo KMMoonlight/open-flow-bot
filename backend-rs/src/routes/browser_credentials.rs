@@ -33,13 +33,11 @@ fn vault(state: &AppState) -> Result<(), ApiError> {
     Ok(())
 }
 
-/// 浏览器凭据列表。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct BrowserCredentialList {
     pub credentials: Vec<browser_credentials::BrowserCredentialView>,
 }
 
-/// 删除回执（删不到会直接 404，所以成功时恒为 true）。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct BrowserCredentialDeleted {
     pub deleted: bool,

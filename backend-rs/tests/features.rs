@@ -140,13 +140,15 @@ fn openapi_documents_new_endpoints() {
     }
 }
 
-/// 纯动作型写接口：路径/查询参数就够，没有 JSON 请求体；新增写接口时必须显式选择要不要文档化 body。
-const BODY_LESS_ACTIONS: [&str; 19] = [
+const BODY_LESS_ACTIONS: [&str; 22] = [
+    "/v1/drafts/transfers/{id}",
+    "/v1/turns/{turn_id}/review/accept",
     "/v1/conversations/{conversation_id}/heartbeat/pause",
     "/v1/conversations/{conversation_id}/heartbeat/resume",
     "/v1/conversations/{conversation_id}/messages/{seq}/regenerate",
     "/v1/turns/{turn_id}/cancel",
-    "/v1/snapshots/{snapshot_id}/restore",
+    "/v1/turns/{turn_id}/pause",
+    "/v1/turns/{turn_id}/resume",
     "/v1/notifications/read-all",
     "/v1/notifications/{notification_id}/read",
     "/v1/notifications/{notification_id}/unread",
@@ -168,7 +170,6 @@ fn openapi_is_consistent_for_the_docs_page() {
     let spec: Value =
         serde_json::from_str(include_str!("../openapi.json")).expect("valid OpenAPI JSON");
 
-    // 每个分组都要在顶层 tags 里声明中文名与说明，否则控制台的「API 文档」页只能显示英文 slug。
     let tags = spec["tags"].as_array().expect("top-level tags");
     let declared: Vec<&str> = tags
         .iter()
@@ -201,13 +202,9 @@ fn openapi_is_consistent_for_the_docs_page() {
                 "{method} {path} uses undeclared tag {}",
                 op_tags[0]
             );
-            // public 接口必须显式写 security: []，否则工具会把顶层的 bearerAuth 继承下来。
             let security = op["security"].as_array().expect("explicit security");
             let responses = op["responses"].as_object().expect("responses");
             if security.is_empty() {
-                // 例外：登录接口 401 表示"账号或密码错"，不是"缺 token"。
-                // 这是唯一一个既公开又该回 401 的路径——放行必须写明理由，否则这个守卫
-                // 会慢慢被"反正加个例外"侵蚀掉。
                 let credential_rejection = path == "/v1/auth/login";
                 assert!(
                     credential_rejection || !responses.contains_key("401"),
@@ -219,7 +216,6 @@ fn openapi_is_consistent_for_the_docs_page() {
                     "{method} {path} is authenticated but has no 401 response"
                 );
             }
-            // 参数表第三列直接显示说明，缺描述时页面上就只剩一个「—」。
             for param in op
                 .get("parameters")
                 .and_then(Value::as_array)
@@ -232,7 +228,6 @@ fn openapi_is_consistent_for_the_docs_page() {
                     "{method} {path} parameter {name} has no description"
                 );
             }
-            // 写接口的请求体要能渲染成示例：必须是 object schema，required 都真实存在。
             match op.get("requestBody") {
                 Some(body) => {
                     let content = body["content"].as_object().expect("requestBody content");
@@ -241,7 +236,6 @@ fn openapi_is_consistent_for_the_docs_page() {
                         .or_else(|| content.values().next())
                         .and_then(|entry| entry["schema"].as_object())
                         .expect("requestBody schema");
-                    // 允许直接 $ref 到 components.schemas，文档页会跟着展开。
                     let schema = match schema.get("$ref").and_then(Value::as_str) {
                         Some(reference) => schemas
                             .get(reference.rsplit('/').next().unwrap())
@@ -254,10 +248,8 @@ fn openapi_is_consistent_for_the_docs_page() {
                         Some("object"),
                         "{method} {path} requestBody should be an object schema"
                     );
-                    // allOf / oneOf 拼出来的 schema 允许没有顶层 properties，文档页会合并后展开。
                     let properties = schema.get("properties").and_then(Value::as_object);
                     if properties.is_none() {
-                        // 自由结构（settings 之类）只需要声明 additionalProperties。
                         assert!(
                             schema.contains_key("allOf")
                                 || schema.contains_key("oneOf")
@@ -298,7 +290,6 @@ fn openapi_is_consistent_for_the_docs_page() {
         "expected a populated spec, got {operations}"
     );
 
-    // 文档页会顺着 $ref 生成示例值，引用必须都能解析。
     fn walk(value: &Value, schemas: &serde_json::Map<String, Value>, owner: &str) {
         match value {
             Value::Object(map) => {
@@ -783,14 +774,6 @@ async fn browser_credentials_are_encrypted_and_listed_without_passwords() {
     assert_eq!(deleted["deleted"], true);
 }
 
-/// OpenAPI 覆盖性守卫：`src/routes/mod.rs` 里注册的每条路径都要在 `openapi.json` 里出现。
-///
-/// 原来的 `openapi_documents_new_endpoints` 只检查一张**手写的 18 条清单**——新增路由时
-/// 忘了写文档，那条测试照样绿。这里改成从源码里抽路径，**新加路由不写文档就会红**。
-///
-/// 已知限制（也是本文件存在的原因）：`openapi.json` 的 200 响应**没有 schema**，
-/// 目前只有路径、摘要与认证要求。响应形状的权威契约是生成的
-/// `admin/src/api-types/*.ts`（见 `tests/api_types.rs`），两边一起才是完整描述。
 #[test]
 fn openapi_documents_every_route() {
     let spec: Value =
@@ -804,7 +787,6 @@ fn openapi_documents_every_route() {
         let Some(path) = chunk.split('"').next() else {
             continue;
         };
-        // 两个 openapi 端点是文档自身的发布口，不需要自我描述。
         if path.ends_with("openapi.json") {
             continue;
         }

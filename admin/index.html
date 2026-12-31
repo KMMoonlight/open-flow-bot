@@ -1,13 +1,18 @@
 <!doctype html>
-<html lang="zh-CN" data-app="workspace">
+<html lang="zh-Hans" data-app="workspace">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
-    <meta name="theme-color" content="#f6f5f4" />
+    <meta name="theme-color" content="#f7f6f3" />
+    <script>
+      (function(){try{var t=localStorage.getItem("wency.theme");var d=t==="dark"||(t!=="light"&&matchMedia("(prefers-color-scheme:dark)").matches);document.documentElement.dataset.theme=d?"dark":"light";var m=document.querySelector('meta[name="theme-color"]');if(m&&d)m.content="#131315";}catch(e){}})();
+    </script>
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/icon-180.png" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <meta
       name="description"
-      content="Wency：和你的 Bot 一起完成任务"
+      content="Wency：和你的助手一起完成任务"
     />
     <title>Wency 工作空间</title>
   </head>

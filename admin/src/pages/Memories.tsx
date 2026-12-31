@@ -1,13 +1,15 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useBotNames } from "@/workspace/useBotNames";
+import { HubTabs } from "@/workspace/HubTabs";
+import { useState, type FormEvent } from "react";
 import {
   Brain,
   Pencil,
   Plus,
   Search,
-  Sparkles,
   Trash2,
   X,
 } from "lucide-react";
+import { MemoryCenterPage } from "@/workspace/MemoryCenter";
 import { useAuth } from "@/auth";
 import { api, errorMessage, formatDate } from "@/api";
 import { useAsync, useDebounced, useDocumentTitle } from "@/hooks";
@@ -35,7 +37,18 @@ import type {
   MemorySearchResponse,
 } from "@/types";
 
+const SOURCE_LABELS: Record<string, string> = {
+  auto: "自动",
+  manual: "手动",
+  external: "外部",
+};
+
 export function MemoriesPage() {
+  const {me}=useAuth();
+  if (me?.capabilities?.some(c=>["memory_control","memory_history"].includes(c)))return <MemoryCenterPage/>;
+  return <LocalMemories/>;
+}
+function LocalMemories() {
   const token = useAuth().token!;
   const toast = useToast();
   const [botId, setBotId] = useState("");
@@ -49,24 +62,25 @@ export function MemoriesPage() {
   const [formError, setFormError] = useState<string | null>(null);
   useDocumentTitle("记忆");
 
-  const bots = useAsync(() => api.get<Bot[]>("/v1/bots", token), [token]);
+  const bots = useAsync((signal) => api.get<Bot[]>("/v1/bots", token, undefined, signal), [token], "bots");
+  const botNames = useBotNames(bots.data);
   const list = useAsync(
-    () =>
+    (signal) =>
       api.get<MemoriesResponse>("/v1/memories", token, {
         bot_id: botId || undefined,
         limit: 200,
-      }),
+      }, signal),
     [token, botId],
   );
   const searching = debouncedQuery.trim().length > 0;
   const search = useAsync(
-    () =>
+    (signal) =>
       searching
         ? api.get<MemorySearchResponse>("/v1/memories/search", token, {
             q: debouncedQuery.trim(),
             bot_id: botId || undefined,
             limit: 50,
-          })
+          }, signal)
         : Promise.resolve(null),
     [token, botId, debouncedQuery, searching],
   );
@@ -75,21 +89,23 @@ export function MemoriesPage() {
   const entries = searching ? (search.data?.hits ?? []) : (list.data?.entries ?? []);
   const loading = searching ? search.loading : list.loading;
   const error = searching ? search.error : list.error;
-  useEffect(() => {
-    if (!editing) return;
-    setContent(editing.content);
-  }, [editing]);
 
-  async function refresh() {
+  function refresh() {
+    list.reload();
     if (searching) search.reload();
-    else list.reload();
+  }
+
+  function openEdit(entry: MemoryEntry) {
+    setContent(entry.content);
+    setFormError(null);
+    setEditing(entry);
   }
 
   async function add(event: FormEvent) {
     event.preventDefault();
     setFormError(null);
     if (!content.trim()) {
-      setFormError("内容不能为空");
+      setFormError("请输入内容");
       return;
     }
     setBusy(true);
@@ -158,6 +174,7 @@ export function MemoriesPage() {
 
   return (
     <div className="animate-fade-up">
+      <HubTabs group="library" />
       <PageHeader
         title="长期记忆"
         actions={
@@ -173,39 +190,39 @@ export function MemoriesPage() {
           onChange={(event) => setBotId(event.target.value)}
           className="w-auto min-w-[140px]"
         >
-          <option value="">默认 Bot</option>
+          <option value="">默认助手</option>
           {(bots.data ?? []).map((bot) => (
             <option key={bot.id} value={bot.id}>
-              {bot.name}
+              {botNames.get(bot.id)}
             </option>
           ))}
         </Select>
         <div className="relative min-w-[200px] flex-1 sm:max-w-md">
           <Search
-            size={14}
-            className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-faint"
+            size={16} strokeWidth={1.5}
+            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-faint"
           />
           <Input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="语义搜索记忆…"
+            placeholder="搜索记忆"
             className="pl-8 pr-8"
           />
           {query ? (
             <button
               type="button"
               onClick={() => setQuery("")}
-              className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-ink-faint hover:text-ink"
+              className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-ink-faint hover:text-ink"
               aria-label="清除搜索"
             >
-              <X size={13} />
+              <X size={16} strokeWidth={1.5} />
             </button>
           ) : null}
         </div>
-        <div className="ml-auto flex items-center gap-2 text-[11px] text-ink-faint">
+        <div className="ml-auto flex items-center gap-2 text-[12px] text-ink-faint">
           {searching ? (
             <Badge tone="blue">
-              <Sparkles size={10} />
+              <Search size={16} strokeWidth={1.5} />
               语义搜索
             </Badge>
           ) : null}
@@ -223,7 +240,7 @@ export function MemoriesPage() {
         <Card>
           <EmptyState
             icon={Brain}
-            title={searching ? "没有匹配的记忆" : "还没有记忆"}
+            title={searching ? "换个关键词查找记忆" : "添加第一条记忆"}
             action={
               !searching ? (
                 <Button variant="primary" icon={Plus} onClick={openAdd}>
@@ -236,7 +253,7 @@ export function MemoriesPage() {
       ) : (
         <Card className="overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="table-shell">
+            <table className="table-shell mobile-cards">
               <thead>
                 <tr>
                   <th>内容</th>
@@ -248,15 +265,12 @@ export function MemoriesPage() {
               <tbody>
                 {entries.map((entry, index) => (
                   <tr key={entry.id ?? `external-${index}`}>
-                    <td>
-                      <div className="line-clamp-2 min-w-[220px] max-w-[680px] whitespace-pre-wrap break-words text-[12px]">
+                    <td data-label="内容">
+                      <div className="line-clamp-2 min-w-[220px] max-w-[680px] whitespace-pre-wrap break-words text-[13px] text-ink">
                         {entry.content}
                       </div>
-                      <div className="mt-0.5 text-[10px] text-ink-faint md:hidden">
-                        {entry.source}
-                      </div>
                     </td>
-                    <td className="hidden md:table-cell">
+                    <td data-label="来源" className="hidden md:table-cell">
                       <div className="flex flex-wrap items-center gap-1">
                         <Badge
                           tone={
@@ -267,34 +281,34 @@ export function MemoriesPage() {
                                 : "neutral"
                           }
                         >
-                          {entry.source}
+                          {SOURCE_LABELS[entry.source] ?? entry.source}
                         </Badge>
                         {entry.score !== null && entry.score !== undefined ? (
                           <Badge tone="blue">{entry.score.toFixed(3)}</Badge>
                         ) : null}
                       </div>
                     </td>
-                    <td className="hidden whitespace-nowrap text-[11px] text-ink-faint lg:table-cell">
+                    <td data-label="更新时间" className="hidden whitespace-nowrap text-[12px] text-ink-faint lg:table-cell">
                       {formatDate(entry.updated_at ?? entry.created_at)}
                     </td>
-                    <td>
+                    <td data-label="操作">
                       {entry.id ? (
-                        <div className="flex items-center justify-end gap-0.5">
+                        <div className="flex items-center justify-end gap-1">
                           <button
                             type="button"
-                            onClick={() => setEditing(entry)}
-                            className="btn btn-ghost h-7 w-7 p-0"
+                            onClick={() => openEdit(entry)}
+                            className="btn btn-ghost h-8 w-8 p-0"
                             title="编辑"
                           >
-                            <Pencil size={12} />
+                            <Pencil size={16} strokeWidth={1.5} />
                           </button>
                           <button
                             type="button"
                             onClick={() => setDeleteTarget(entry)}
-                            className="btn btn-ghost h-7 w-7 p-0 text-ink-faint"
+                            className="btn btn-ghost h-8 w-8 p-0 text-ink-faint"
                             title="删除"
                           >
-                            <Trash2 size={12} />
+                            <Trash2 size={16} strokeWidth={1.5} />
                           </button>
                         </div>
                       ) : null}
@@ -343,7 +357,7 @@ export function MemoriesPage() {
             <Textarea
               value={content}
               onChange={(event) => setContent(event.target.value)}
-              placeholder="用户偏好简洁、直接的回答。"
+              placeholder="例如：回答先给结论，再列依据"
               maxLength={4000}
               className="min-h-40"
               autoFocus

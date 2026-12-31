@@ -30,14 +30,13 @@ pub struct AppState {
     pub runtime: Arc<AgentRuntime>,
     pub scheduler: Arc<Scheduler>,
     pub executor: ExecutorClient,
+    pub(crate) browser_control: Arc<crate::services::handoff::LiveControl>,
     pub mcp: McpHub,
     pub rate_limiter: Arc<RateLimiter>,
     pub secrets: SecretStore,
     pub otel: OtelExporter,
     pub memories: MemoryService,
-    /// Set when a console config change cannot be applied without a restart.
     pub config_restart_pending: Arc<AtomicBool>,
-    /// Serializes config writes so concurrent saves cannot interleave.
     pub config_save_lock: Arc<tokio::sync::Mutex<()>>,
     pub version: &'static str,
     pub started_at: Instant,
@@ -49,6 +48,17 @@ pub async fn build_state(config: Config) -> Result<AppState> {
     let db = db::connect(&config).await?;
     crate::services::plugins::load(&config).await;
     let recovered = crate::agent::runtime::recover_turns(&db).await?;
+    db::queue::pause_interrupted(&db).await?;
+    db::side::recover(&db).await?;
+    db::recovery::recover(&db).await?;
+    db::teams::recover(&db).await?;
+    db::boards::recover(&db).await?;
+    db::reports::recover(&db).await?;
+    db::projects::recover(&db, &config).await?;
+    db::projects::session::recover(&db).await?;
+    db::handoff::expire(&db).await?;
+    db::transfers::expire(&db).await?;
+    db::instructions::expire_disabled(&db, &config).await?;
     if recovered > 0 {
         tracing::warn!(recovered, "marked unfinished turns as interrupted");
     }
@@ -97,8 +107,6 @@ pub async fn build_state(config: Config) -> Result<AppState> {
         otel.clone(),
         registry.clone(),
     );
-    // 宿主能力通过 trait 对象注入；attach 失败是启动流程被改坏的信号，直接报错
-    // （以前是 `let _ = ...set(...)`，绑不上时工具只会在被调用时回一句 not ready）。
     let host: Arc<dyn crate::agent::tools::ToolHost> = runtime.clone();
     registry.attach_host(host)?;
     let scheduler = Scheduler::new(db.clone(), runtime.clone(), config.clone());
@@ -118,6 +126,7 @@ pub async fn build_state(config: Config) -> Result<AppState> {
         runtime,
         scheduler,
         executor,
+        browser_control: Default::default(),
         mcp,
         rate_limiter,
         secrets,

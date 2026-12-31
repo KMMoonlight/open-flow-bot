@@ -2,55 +2,71 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
+use base64::prelude::{BASE64_STANDARD, Engine};
 use chrono::{SecondsFormat, Utc};
 use sqlx::SqlitePool;
+use sqlx::migrate::{Migrate, MigrateError};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 
 use crate::config::Config;
 
-// 持久化层。约定：领域 SQL 只允许出现在 `db::` 的子模块里，上层通过这里的
-// 函数读写数据库，行结构体统一从 `db::models` 取。
-//
-// 两个刻意保留的例外，都是"策略"而不是领域查询：
-//   * `services::scheduler::retention`：按表名跑统一的保留期规则；
-//   * `services::users::purge_user`：删除用户时按表名跑统一的级联清单。
-// 它们都以表名驱动，不携带业务语义，收进 `db::` 反而会隐藏"哪些表被一次性
-// 清空"这个重要信息。因此也不提供 `delete_for_user` 之类的半个领域 API：按用户
-// 批量清理统一走 `purge_user` 的那份清单。
+pub mod account_export;
+pub mod account_limits;
+pub mod activity;
 pub mod approvals;
 pub mod audit;
+pub mod boards;
 pub mod bots;
+pub mod branches;
+pub mod browser_places;
 pub mod config_overrides;
 pub mod conversation_summaries;
 pub mod conversations;
 pub mod devices;
 pub mod events;
+pub(crate) mod executions;
 pub mod files;
 pub mod goals;
+pub mod handoff;
 pub mod heartbeats;
 pub mod hooks;
+pub mod instructions;
 pub mod job_runs;
 pub mod jobs;
+pub mod library;
+pub mod lookup;
 pub mod mcp;
 pub mod memories;
+pub mod memory_control;
 pub mod messages;
 pub mod metrics;
+pub mod model_choices;
 pub mod model_profiles;
 pub mod models;
 pub mod notifications;
 pub mod pairing;
+pub mod projects;
 pub mod provider_connections;
 pub mod provider_oauth;
+pub mod queue;
+pub mod recovery;
+pub mod reports;
+pub mod reviews;
 pub mod search;
 pub mod secrets;
 pub mod settings;
+pub mod side;
 pub mod skills;
 pub mod status;
 pub mod subagents;
+pub mod teams;
 pub mod todos;
+pub mod transfers;
 pub mod turns;
 pub mod users;
+pub mod web_push;
 pub mod webhooks;
+pub mod workbench;
 
 pub fn now_iso() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
@@ -68,12 +84,39 @@ pub async fn connect(config: &Config) -> Result<SqlitePool> {
         .connect_with(options)
         .await
         .context("connect sqlite")?;
-    sqlx::migrate!("./migrations")
-        .run(&pool)
-        .await
-        .context("run migrations")?;
+    run_migrations(&pool).await.context("run migrations")?;
     seed_settings(&pool, config).await?;
     Ok(pool)
+}
+
+async fn run_migrations(pool: &SqlitePool) -> Result<(), MigrateError> {
+    let mut migrator = sqlx::migrate!("./migrations");
+    match migrator.run(pool).await {
+        Err(MigrateError::VersionMismatch(_)) => {}
+        result => return result,
+    }
+
+    let applied = pool.acquire().await?.list_applied_migrations().await?;
+    let known = include_str!("legacy_migration_checksums.csv");
+    for migration in migrator.migrations.to_mut() {
+        let Some(old) = applied.iter().find(|m| m.version == migration.version) else {
+            continue;
+        };
+        if old.checksum == migration.checksum {
+            continue;
+        }
+        let pair = format!(
+            "{},{},{}",
+            migration.version,
+            BASE64_STANDARD.encode(&old.checksum),
+            BASE64_STANDARD.encode(&migration.checksum)
+        );
+        if !known.lines().any(|line| line == pair) {
+            return Err(MigrateError::VersionMismatch(migration.version));
+        }
+        migration.checksum = old.checksum.clone();
+    }
+    migrator.run(pool).await
 }
 
 async fn seed_settings(pool: &SqlitePool, config: &Config) -> Result<()> {
@@ -113,9 +156,6 @@ async fn seed_settings(pool: &SqlitePool, config: &Config) -> Result<()> {
     Ok(())
 }
 
-/// Model paired with an environment-selected provider. Console-managed
-/// providers are registered later, so they seed an empty model and the user
-/// picks one in the console.
 fn default_model_for(provider: &str, config: &Config) -> String {
     match provider {
         "openai" => config.openai_model.clone(),

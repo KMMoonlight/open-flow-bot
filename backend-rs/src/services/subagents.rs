@@ -20,7 +20,6 @@ pub enum SubagentError {
     Invalid(String),
 }
 
-/// 取消子代理后返回的运行记录。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct SubagentCancelView {
     pub id: String,
@@ -29,7 +28,6 @@ pub struct SubagentCancelView {
     pub result: Option<String>,
     pub status: String,
     pub finished_at: Option<String>,
-    /// 结构化结果（调用方给了 schema 才有）。
     #[ts(type = "unknown")]
     pub result_json: Option<Value>,
     #[ts(type = "unknown")]
@@ -43,26 +41,20 @@ pub struct SubagentResult {
     pub child_conversation_id: String,
     pub status: String,
     pub output: String,
-    /// Parsed and validated output when the caller supplied a schema.
     pub output_json: Option<Value>,
-    /// Why structured output failed validation, when applicable.
     pub error: Option<String>,
-    /// Git worktree metadata when the run was isolated.
     pub worktree: Option<Value>,
 }
 
-/// 单次子代理运行的对外形状。
 #[derive(Debug, Clone, serde::Serialize, ts_rs::TS)]
 pub struct SubagentResultView {
     pub id: String,
     pub child_conversation_id: String,
     pub status: String,
     pub output: String,
-    /// 调用方给了 schema 且校验通过时的结构化结果。
     #[ts(type = "unknown")]
     pub output_json: Option<Value>,
     pub error: Option<String>,
-    /// 隔离运行时才有。
     #[ts(type = "unknown")]
     pub worktree: Option<Value>,
 }
@@ -112,21 +104,12 @@ impl WorktreeRef {
     }
 }
 
-/// `subagent_runs.status` 的终态判定。
-///
-/// 这是**子代理运行账本**的词表，与 [`TurnStatus`] 不是同一套（没有
-/// `queued` / `waiting_approval`），所以不复用 `TurnStatus::is_terminal`。
 fn run_status_is_terminal(status: &str) -> bool {
     ["completed", "failed", "cancelled", "interrupted"].contains(&status)
 }
 
-/// Serializes the check-then-insert sequence for subagent runs so parallel
-/// tool execution cannot exceed the per-turn run limit.
 static CREATE_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 
-/// One entry in a delegated batch. `context` is optional background material
-/// appended to the child's goal; `output_schema` constraints are validated
-/// before any child starts.
 #[derive(Clone, Debug)]
 pub struct SubagentTask {
     pub goal: String,
@@ -168,13 +151,6 @@ impl SubagentTask {
     }
 }
 
-/// Delegate a batch concurrently. All tasks are validated before the first
-/// child is created so a bad schema cannot leave a partial batch behind.
-/// Per-task failures after that point are returned in place.
-/// 子代理的发起上下文：谁发起的、挂在哪个会话与回合下。
-///
-/// 这四个值在四个入口上完全一样，而且 `parent_conversation_id` / `parent_turn_id`
-/// 都是 `Option<&str>`——按位置传写反了编译器不拦，只会让子代理挂到错的地方。
 #[derive(Clone, Copy)]
 pub struct ParentScope<'a> {
     pub parent_conversation_id: Option<&'a str>,
@@ -191,7 +167,7 @@ pub async fn run_tasks(
     background: bool,
 ) -> Result<Vec<Result<SubagentResult, SubagentError>>, SubagentError> {
     if tasks.is_empty() {
-        return Err(SubagentError::Invalid("tasks must not be empty".into()));
+        return Err(SubagentError::Invalid("请至少添加一个任务".into()));
     }
     if tasks.len() > 10 {
         return Err(SubagentError::Invalid(
@@ -228,8 +204,6 @@ struct CreatedRun {
     worktree: Option<WorktreeRef>,
 }
 
-/// Run a subagent and wait for its final answer. Used by the synchronous API
-/// endpoint and by the `subagent` tool in foreground mode.
 pub async fn run_subagent(
     runtime: &Arc<AgentRuntime>,
     db: &SqlitePool,
@@ -241,9 +215,6 @@ pub async fn run_subagent(
     drive_created(runtime, db, created, true, false).await
 }
 
-/// Start a subagent and return its run id immediately. The child turn keeps
-/// running (and can still pause for approvals) after the parent tool call and
-/// even after the parent turn finishes. A notification is created on finish.
 pub async fn start_background_subagent(
     runtime: &Arc<AgentRuntime>,
     db: &SqlitePool,
@@ -267,8 +238,6 @@ pub async fn start_background_subagent(
     })
 }
 
-/// Keep the spawn in a synchronous helper. This breaks the recursive `Send`
-/// inference cycle between `run_turn` and the subagent tool.
 fn spawn_drive(runtime: Arc<AgentRuntime>, db: SqlitePool, created: CreatedRun) {
     tokio::spawn(async move {
         if let Err(error) = drive_created(&runtime, &db, created, false, true).await {
@@ -325,9 +294,6 @@ async fn create_run(
     let turn_id = uuid::Uuid::new_v4().simple().to_string();
     let run_id = uuid::Uuid::new_v4().simple().to_string();
     let created = now_iso();
-    // A child agent cannot ask the user anything its parent could not ask.
-    // Propagate the parent's origin so a subagent started by a job/webhook is
-    // also treated as unattended.
     let origin: String = if let Some(parent_turn_id) = scope.parent_turn_id {
         crate::db::turns::origin_of(db, parent_turn_id)
             .await?
@@ -371,9 +337,6 @@ async fn create_run(
     let turn = crate::db::turns::get(db, &turn_id)
         .await?
         .ok_or_else(|| sqlx::Error::RowNotFound)?;
-    // Register the run before the child starts so clients can cancel a
-    // long-running subagent while it is still working or waiting for an
-    // approval.
     let schema_json = output_schema.as_ref().map(|schema| schema.to_string());
     crate::db::subagents::insert_run(
         db,
@@ -424,9 +387,6 @@ async fn create_run(
     })
 }
 
-/// Create a git worktree for a top-level subagent and point its child turn at
-/// it. Any failure (not a git repository, missing git, executor down) is a
-/// soft fallback to the shared workspace, matching Hermes' behavior.
 async fn create_worktree(
     runtime: &Arc<AgentRuntime>,
     db: &SqlitePool,
@@ -535,16 +495,11 @@ async fn drive_created(
     } else {
         TurnStatus::Failed
     };
-    // If the runtime failed before transitioning the turn, mark it failed
-    // immediately instead of polling a turn nobody will finish.
     if run_result.is_err() && !status.is_terminal() {
         let _ = crate::db::turns::fail_if_active(db, &turn_id, "subagent runtime error").await;
         status = TurnStatus::Failed;
     }
 
-    // A child turn that needs approval suspends itself. Keep the parent tool
-    // call alive until the approval is decided and the child finishes, so the
-    // child's answer is returned to the parent instead of being dropped.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(35 * 60);
     while !status.is_terminal() {
         if std::time::Instant::now() >= deadline {
@@ -685,7 +640,6 @@ async fn drive_created(
     })
 }
 
-/// 子代理结束时通知发起方的材料。
 pub struct CompletionNotice<'a> {
     pub user_id: &'a str,
     pub bot_id: &'a str,
@@ -726,7 +680,7 @@ async fn notify_completion(
         "status": notice.status,
         "deep_link": format!("/conversations/{}", notice.child_conversation_id),
     });
-    let _ = notifications::create_unless_muted(
+    let Ok(Some(notice_row)) = notifications::create_unless_muted(
         db,
         notice.user_id,
         Some(notice.bot_id),
@@ -735,7 +689,12 @@ async fn notify_completion(
         &body,
         payload.clone(),
     )
-    .await;
+    .await
+    else {
+        return;
+    };
+    let mut payload = payload;
+    payload["notification_id"] = json!(notice_row.id);
     let config = runtime.config.clone();
     let db = db.clone();
     let user_id = notice.user_id.to_string();
@@ -745,7 +704,6 @@ async fn notify_completion(
     });
 }
 
-/// Status of one run, or the most recent runs for this user and bot.
 pub async fn run_status(
     db: &SqlitePool,
     user_id: &str,

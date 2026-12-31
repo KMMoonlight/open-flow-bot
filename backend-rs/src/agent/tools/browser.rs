@@ -28,8 +28,23 @@ impl ToolRegistry {
         if action == "vault" {
             return self.browser_vault(arguments, context, session).await;
         }
-        let payload = self.browser_payload(action, arguments, session).await?;
+        let mut payload = self.browser_payload(action, arguments, session).await?;
+        crate::services::handoff::bind(&self.context, context, &mut payload).await?;
+        let place = payload["environment"]["id"].as_str().map(str::to_owned);
         let result = self.context.executor.browser(payload).await?;
+        if let Some(id) = place {
+            let active = crate::db::browser_places::current(
+                &self.context.db,
+                &self.context.config,
+                &context.user_id,
+                session,
+            )
+            .await
+            .map_err(|_| "browser authorization unavailable")?;
+            if active.is_none_or(|r| r.id != id) {
+                return Err("browser authorization expired".into());
+            }
+        }
         if action == "screenshot" {
             let encoded = result
                 .get("png_base64")
@@ -74,11 +89,6 @@ impl ToolRegistry {
         Ok(result)
     }
 
-    /// 把工具参数翻译成浏览器 sidecar 的请求体。
-    ///
-    /// 与 `browser()` 分开：这里只做"参数 → 请求体"的翻译与校验（含 `open` 的
-    /// SSRF 检查），不碰执行与结果后处理。动作清单是扁平的，加一个动作只需要在
-    /// 这里加一支。
     async fn browser_payload(
         &self,
         action: &str,
@@ -329,8 +339,6 @@ impl ToolRegistry {
         Ok(payload)
     }
 
-    /// Browser credential operations. Passwords are decrypted only for the
-    /// duration of a fill action and are never returned to the model.
     async fn browser_vault(
         &self,
         arguments: &Value,
@@ -413,6 +421,7 @@ impl ToolRegistry {
                 if let Some(selector) = password_selector {
                     payload["password_selector"] = json!(selector);
                 }
+                crate::services::handoff::bind(&self.context,context,&mut payload).await?;
                 self.context.executor.browser(payload).await
             }
             "save" => Err(

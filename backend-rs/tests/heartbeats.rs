@@ -172,7 +172,6 @@ async fn heartbeat_crud_validation_and_conversation_cleanup() {
     assert_eq!(updated["interval_seconds"], 120);
     assert_eq!(updated["prompt"], "check email");
 
-    // Deleting the conversation also clears the heartbeat.
     let (status, body) = call(
         &state,
         &token,
@@ -211,7 +210,6 @@ async fn scheduler_fires_heartbeat_once_and_coalesces_missed_ticks() {
     .await;
     assert_eq!(status, StatusCode::OK);
 
-    // Simulate many missed intervals: only one turn may fire.
     force_due(&state, id).await;
     let runs = state.scheduler.tick().await.unwrap();
     assert_eq!(runs.len(), 1, "{runs:?}");
@@ -247,7 +245,6 @@ async fn scheduler_fires_heartbeat_once_and_coalesces_missed_ticks() {
         heartbeat["next_run_at"]
     );
 
-    // The next tick must not replay the old slot.
     let runs = state.scheduler.tick().await.unwrap();
     assert!(runs.is_empty(), "{runs:?}");
     assert_eq!(turn_count(&state, id, "heartbeat").await, 1);

@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use sqlx::SqlitePool;
 
 use super::turns::turn_payload;
-use crate::agent::runtime::active_turn_id;
+use crate::agent::runtime::TURN_CREATE_LOCK;
 use crate::auth::Device;
 use crate::db::now_iso;
 use crate::error::{ApiError, ApiResult};
@@ -22,7 +22,6 @@ use crate::state::AppState;
 
 pub use crate::db::models::ConversationRow;
 
-/// 分支出一段新会话的结果。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct ConversationBranched {
     pub id: String,
@@ -31,25 +30,19 @@ pub struct ConversationBranched {
     pub title: String,
     pub created_at: String,
     pub updated_at: String,
-    /// 从哪个会话分出来的。
     pub source_conversation_id: String,
-    /// 复制过去的消息条数。
     pub messages: i64,
 }
 
-/// 重新生成的响应：新一轮 + 被丢弃的消息条数。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct RegenerateResponse {
     pub turn: crate::routes::turns::TurnResponse,
     pub removed_messages: i64,
 }
 
-/// 会话详情（`GET` / `PATCH`）。
-///
-/// 对外契约：改动会生成到 `admin/src/api-types/ConversationResponse.ts`，
-/// 前端编译期就会报错。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct ConversationResponse {
+    pub branch: Option<crate::services::branches::BranchDraft>,
     pub id: String,
     pub user_id: String,
     pub bot_id: String,
@@ -62,6 +55,7 @@ pub struct ConversationResponse {
 impl From<crate::db::models::ConversationRow> for ConversationResponse {
     fn from(row: crate::db::models::ConversationRow) -> Self {
         Self {
+            branch: None,
             id: row.id,
             user_id: row.user_id,
             bot_id: row.bot_id,
@@ -73,7 +67,6 @@ impl From<crate::db::models::ConversationRow> for ConversationResponse {
     }
 }
 
-/// 会话列表项：多一个最后消息预览（截断到 200 字符）。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct ConversationListItem {
     pub id: String,
@@ -82,9 +75,11 @@ pub struct ConversationListItem {
     pub created_at: String,
     pub updated_at: String,
     pub last_message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub revision_of: Option<String>,
 }
 
-/// 新建会话的响应：列表项形状再加 `user_id`。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct ConversationCreated {
     pub id: String,
@@ -109,6 +104,8 @@ pub struct ListQuery {
     pub bot_id: Option<String>,
     #[serde(default)]
     pub include_archived: bool,
+    #[serde(default)]
+    pub summary_only: bool,
     #[serde(default = "default_conversation_limit")]
     pub limit: i64,
     #[serde(default)]
@@ -126,7 +123,9 @@ pub struct UpdateConversation {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BranchConversation {
+    pub redo: Option<crate::services::branches::Redo>,
     pub up_to_seq: Option<i64>,
     pub title: Option<String>,
 }
@@ -149,8 +148,7 @@ fn default_limit() -> i64 {
     100
 }
 
-/// 消息附件（指向一个已上传文件）。
-#[derive(Debug, Clone, serde::Serialize, ts_rs::TS)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, ts_rs::TS)]
 pub struct MessageAttachment {
     pub id: String,
     pub name: String,
@@ -159,7 +157,56 @@ pub struct MessageAttachment {
     pub sha256: String,
 }
 
-/// 一条消息的对外形状。
+#[derive(Debug, Clone, serde::Serialize, ts_rs::TS)]
+pub struct ChatRevision {
+    pub turn_id: String,
+    pub conversation_id: String,
+    pub status: String,
+    pub delivery: Option<String>,
+    pub feedback: Option<String>,
+    pub text: Option<String>,
+    pub truncated: bool,
+    pub more: bool,
+    pub attachments: Vec<MessageAttachment>,
+    pub outputs: Option<Vec<crate::services::review::ChatOutput>>,
+}
+
+impl From<&crate::db::reviews::Delivery> for ChatRevision {
+    fn from(row: &crate::db::reviews::Delivery) -> Self {
+        let feedback = row.feedback.as_deref().map(|text| {
+            text.split("\n\nAttached files:\n")
+                .next()
+                .unwrap_or_default()
+                .split("\n\n待修改的原文\n\n")
+                .next()
+                .unwrap_or_default()
+                .to_string()
+        });
+        Self {
+            turn_id: row.turn_id.clone(),
+            conversation_id: row.conversation_id.clone(),
+            status: row.status.clone(),
+            delivery: row.kind.clone(),
+            feedback,
+            text: row
+                .body
+                .as_deref()
+                .map(|text| text.chars().take(32000).collect()),
+            truncated: row
+                .body
+                .as_ref()
+                .is_some_and(|text| text.chars().count() > 32000),
+            more: row.more,
+            attachments: row
+                .attachments
+                .as_deref()
+                .and_then(|s| serde_json::from_str(s).ok())
+                .unwrap_or_default(),
+            outputs: crate::services::review::chat_outputs(row.outputs.as_deref()),
+        }
+    }
+}
+
 #[derive(Debug, Clone, serde::Serialize, ts_rs::TS)]
 pub struct MessageResponse {
     pub seq: i64,
@@ -168,22 +215,29 @@ pub struct MessageResponse {
     pub turn_id: Option<String>,
     pub role: String,
     pub content: String,
-    /// 流式生成中的草稿文本；`is_draft` 为 false 时无意义。
     pub draft_content: Option<String>,
     pub is_draft: bool,
-    /// 工具调用载荷，形状由具体工具决定。
     #[ts(type = "unknown")]
     pub tool_calls: Option<Value>,
     pub tool_call_id: Option<String>,
-    /// 推理内容（部分模型才有）。
     #[ts(type = "unknown")]
     pub reasoning: Option<Value>,
     pub created_at: String,
-    /// 由调用方按 `seq` 关联填入；`serialize_message` 里恒为空数组。
     pub attachments: Vec<MessageAttachment>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub approval: Option<crate::db::approvals::ApprovalReceipt>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub delivery: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub revisions: Option<Vec<ChatRevision>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub outputs: Option<Vec<crate::services::review::ChatOutput>>,
 }
 
-/// 一页消息。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct MessagesPage {
     pub messages: Vec<MessageResponse>,
@@ -202,6 +256,10 @@ pub fn serialize_message(row: &MessageRow) -> MessageResponse {
         .as_deref()
         .and_then(|raw| serde_json::from_str::<Value>(raw).ok());
     MessageResponse {
+        approval: None,
+        delivery: None,
+        revisions: None,
+        outputs: None,
         seq: row.seq,
         id: row.id.clone(),
         conversation_id: row.conversation_id.clone(),
@@ -232,16 +290,23 @@ pub async fn list(
         query.offset.max(0),
     )
     .await?;
+    let review = state.config.review_for(&device.user_id);
     let items: Vec<ConversationListItem> = rows
         .into_iter()
         .map(|row| ConversationListItem {
             id: row.id,
-            title: row.title,
+            title: if query.summary_only {
+                crate::services::executions::label(Some(&row.title), "对话")
+            } else {
+                row.title
+            },
             bot_id: row.bot_id,
             created_at: row.created_at,
             updated_at: row.updated_at,
+            revision_of: row.revision_of.filter(|_| review),
             last_message: row
                 .last_message
+                .filter(|_| !query.summary_only)
                 .map(|value| value.chars().take(200).collect::<String>())
                 .unwrap_or_default(),
         })
@@ -311,8 +376,12 @@ pub async fn get_one(
     device: Device,
 ) -> ApiResult<Json<ConversationResponse>> {
     let row = crate::db::conversations::find(&state.db, &conversation_id, &device.user_id).await?;
-    row.map(|row| Json(row.into()))
-        .ok_or_else(|| ApiError::NotFound("conversation not found".into()))
+    let mut result = ConversationResponse::from(
+        row.ok_or_else(|| ApiError::NotFound("conversation not found".into()))?,
+    );
+    result.branch =
+        crate::db::branches::draft(&state.db, &device.user_id, &conversation_id).await?;
+    Ok(Json(result))
 }
 
 pub async fn messages(
@@ -346,10 +415,43 @@ pub async fn messages(
         &rows.iter().map(|row| row.seq).collect::<Vec<_>>(),
     )
     .await?;
+    let tools: Vec<_> = rows
+        .iter()
+        .filter(|m| m.role == "tool" && m.tool_call_id.is_some())
+        .map(|m| m.seq)
+        .collect();
+    let approvals =
+        crate::db::approvals::receipts(&state.db, &device.user_id, &conversation_id, &tools)
+            .await?;
+    let deliveries = if state.config.review_for(&device.user_id) {
+        let seqs: Vec<_> = rows
+            .iter()
+            .filter(|m| m.role == "assistant" && m.draft_content.is_none())
+            .map(|m| m.seq)
+            .collect();
+        crate::db::reviews::deliveries(&state.db, &device.user_id, &conversation_id, &seqs).await?
+    } else {
+        Default::default()
+    };
     let messages: Vec<MessageResponse> = rows
         .iter()
         .map(|row| {
             let mut value = serialize_message(row);
+            if let Some((delivery, rest)) =
+                deliveries.get(&row.seq).and_then(|rows| rows.split_first())
+            {
+                value.delivery = delivery.kind.clone();
+                value.outputs = crate::services::review::chat_outputs(delivery.outputs.as_deref());
+                if !rest.is_empty() {
+                    value.revisions = Some(
+                        rest.iter()
+                            .filter(|d| d.depth > 0)
+                            .map(ChatRevision::from)
+                            .collect(),
+                    );
+                }
+            }
+            value.approval = approvals.get(&row.seq).cloned();
             value.attachments = attachments.get(&row.seq).cloned().unwrap_or_default();
             value
         })
@@ -560,12 +662,42 @@ pub async fn delete(
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
+#[derive(Deserialize)]
+pub struct BranchQuery {
+    message_seq: i64,
+}
+pub async fn branch_preview(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    device: Device,
+    Query(query): Query<BranchQuery>,
+) -> ApiResult<Json<crate::services::branches::BranchPreview>> {
+    Ok(Json(
+        crate::services::branches::preview(&state, &device.user_id, &id, query.message_seq).await?,
+    ))
+}
+
 pub async fn branch(
     State(state): State<AppState>,
     Path(conversation_id): Path<String>,
     device: Device,
     Json(body): Json<BranchConversation>,
 ) -> ApiResult<Json<ConversationBranched>> {
+    if let Some(redo) = body.redo {
+        if body.title.is_some() || body.up_to_seq.is_some() {
+            return Err(ApiError::BadRequest("请按预览位置创建分支".into()));
+        }
+        return Ok(Json(
+            crate::services::branches::create(
+                &state,
+                &device.user_id,
+                &device.id,
+                &conversation_id,
+                redo,
+            )
+            .await?,
+        ));
+    }
     let Some((source_title, bot_id)) =
         crate::db::conversations::branch_source(&state.db, &conversation_id, &device.user_id)
             .await?
@@ -596,31 +728,10 @@ pub async fn branch(
         &created,
     )
     .await?;
-    // 在事务内读源会话的快照：复制过程不能看到复制开始后新写入的消息。
     let rows =
         crate::db::messages::final_messages_through(&mut *tx, &conversation_id, up_to_seq).await?;
-    let mut copied = 0;
-    for row in rows {
-        let copy_id = uuid::Uuid::new_v4().simple().to_string();
-        let new_seq = crate::db::messages::insert(
-            &mut *tx,
-            crate::db::messages::NewMessage {
-                id: &copy_id,
-                conversation_id: &new_id,
-                turn_id: None,
-                role: &row.role,
-                content: &row.content,
-                tool_calls_json: row.tool_calls_json.as_deref(),
-                tool_call_id: row.tool_call_id.as_deref(),
-                reasoning_json: row.reasoning_json.as_deref(),
-                // 分支复制保留原消息时间：历史时间线不因分叉而改变。
-                created_at: &row.created_at,
-            },
-        )
-        .await?;
-        crate::db::messages::copy_attachments(&mut tx, row.seq, new_seq).await?;
-        copied += 1;
-    }
+    let copied = rows.len() as i64;
+    crate::db::branches::copy(&mut tx, &device.user_id, &new_id, &rows).await?;
     tx.commit().await?;
     let _ = audit::record(
         &state.db,
@@ -654,9 +765,7 @@ pub async fn delete_message(
         return Err(ApiError::NotFound("message not found".into()));
     };
     if role == "tool" {
-        return Err(ApiError::BadRequest(
-            "tool messages cannot be deleted individually".into(),
-        ));
+        return Err(ApiError::BadRequest("工具消息与对应的调用一同保留".into()));
     }
     let mut tx = state.db.begin().await?;
     crate::db::messages::delete_attachments(&mut tx, seq).await?;
@@ -699,12 +808,27 @@ pub async fn regenerate(
             "only assistant messages can be regenerated".into(),
         ));
     }
-    if let Some(active) = active_turn_id(&state.db, &conversation_id).await? {
+    let guard = TURN_CREATE_LOCK.lock().await;
+    let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
+    let ctx = crate::db::queue::context(&mut tx, &device.user_id, &conversation_id)
+        .await?
+        .ok_or_else(|| ApiError::NotFound("conversation not found".into()))?;
+    if let Some(active) = ctx.active_id {
         return Err(ApiError::Conflict(format!(
             "conversation already has an active turn: {active}"
         )));
     }
-    let mut tx = state.db.begin().await?;
+    if crate::db::queue::has_pending(&mut tx, &conversation_id).await? {
+        return Err(ApiError::Conflict(
+            "处理完待发消息后即可重新生成回答".into(),
+        ));
+    }
+    let limit = state.config.max_concurrent_turns_per_user;
+    if !crate::services::interactive::capacity(&mut tx, &device.user_id, limit).await? {
+        return Err(ApiError::TooManyRequests(format!(
+            "user already has {limit} active turns"
+        )));
+    }
     crate::db::messages::delete_attachments_from(&mut tx, &conversation_id, seq).await?;
     let removed = crate::db::messages::delete_from_seq(&mut *tx, &conversation_id, seq).await?;
     let turn_id = uuid::Uuid::new_v4().simple().to_string();
@@ -717,16 +841,16 @@ pub async fn regenerate(
         &client_msg_id,
     )
     .await?;
+    crate::agent::turn::ready_to_start(&mut *tx, &turn_id).await?;
     tx.commit().await?;
-    let bot_id =
-        crate::db::conversations::bot_id(&state.db, &conversation_id, &device.user_id).await?;
+    drop(guard);
     hooks::emit_now(
         &state.db,
         state.config.clone(),
         &state.executor,
         hooks::HookEvent {
             user_id: device.user_id.to_string(),
-            bot_id: bot_id.clone(),
+            bot_id: Some(ctx.bot_id),
             scope: device.user_id.to_string(),
             event: "on_session_reset",
             data: json!({
@@ -770,13 +894,6 @@ pub async fn regenerate(
         turn: turn_payload(&fresh),
         removed_messages: removed as i64,
     }))
-}
-
-pub async fn conversation_exists(
-    db: &SqlitePool,
-    conversation_id: &str,
-) -> Result<bool, sqlx::Error> {
-    crate::db::conversations::exists_any(db, conversation_id).await
 }
 
 pub async fn attachments_for(

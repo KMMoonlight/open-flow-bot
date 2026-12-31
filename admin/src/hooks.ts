@@ -1,7 +1,7 @@
 import {
   useCallback,
   useEffect,
-  useRef,
+  useEffectEvent,
   useState,
   type DependencyList,
 } from "react";
@@ -15,53 +15,77 @@ interface AsyncState<T> {
   setData: (value: T | null) => void;
 }
 
+type Resource = "bots" | "conversations" | "instructions" | "executions" | "notifications" | "browser";
+
+export function invalidate(resource: Resource) {
+  window.dispatchEvent(new Event(`wency:invalidate:${resource}`));
+}
+
+interface Load<T> {
+  deps: DependencyList;
+  pending: object | null;
+  data: T | null;
+  error: string | null;
+}
+
+function initialLoad<T>(deps: DependencyList): Load<T> {
+  return { deps, pending: {}, data: null, error: null };
+}
+
 export function useAsync<T>(
   loader: (signal: AbortSignal) => Promise<T>,
   deps: DependencyList,
+  resource?: Resource,
 ): AsyncState<T> {
-  const [data, setData] = useState<T | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [nonce, setNonce] = useState(0);
-  const loaderRef = useRef(loader);
-  // 同理：渲染期写 ref 在并发渲染下不可靠。这个 effect 必须排在取数 effect **之前**，
-  // 这样切换依赖时，取数用的是本次渲染的 loader。
-  useEffect(() => {
-    loaderRef.current = loader;
-  });
+  const [state, setState] = useState(() => initialLoad<T>(deps));
+  const load = useEffectEvent(loader);
+
+  if (state.deps.length !== deps.length || deps.some((dep, i) => !Object.is(dep, state.deps[i]))) {
+    setState(initialLoad<T>(deps));
+  }
+  const reload = useCallback(() => {
+    setState((current) => ({ ...current, pending: {}, error: null }));
+  }, []);
+  const setData = useCallback((data: T | null) => {
+    setState((current) => ({ ...current, data, pending: null, error: null }));
+  }, []);
 
   useEffect(() => {
+    if (!resource) return;
+    const event = `wency:invalidate:${resource}`;
+    window.addEventListener(event, reload);
+    return () => window.removeEventListener(event, reload);
+  }, [resource, reload]);
+
+  const pending = state.pending;
+  useEffect(() => {
+    if (!pending) return;
     const controller = new AbortController();
-    let active = true;
-    setLoading(true);
-    setError(null);
-    loaderRef
-      .current(controller.signal)
-      .then((value) => {
-        if (active) {
-          setData(value);
-          setError(null);
-        }
-      })
-      .catch((caught: unknown) => {
-        if (!active || controller.signal.aborted) return;
-        if ((caught as { name?: string })?.name === "AbortError") return;
-        setError(errorMessage(caught));
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-      controller.abort();
-    };
-    // The caller owns the dependency list; the loader is kept in a ref.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [...deps, nonce]);
+    function finish(result: Partial<Pick<Load<T>, "data" | "error">>) {
+      if (controller.signal.aborted) return;
+      setState((current) => current.pending === pending
+        ? { ...current, ...result, pending: null }
+        : current);
+    }
+    async function run() {
+      try {
+        finish({ data: await load(controller.signal) });
+      } catch (caught) {
+        finish({ error: errorMessage(caught) });
+      }
+    }
+    void run();
+    return () => controller.abort();
+  }, [pending]);
 
-  const reload = useCallback(() => setNonce((value) => value + 1), []);
+  return { data: state.data, error: state.error, loading: pending !== null, reload, setData };
+}
 
-  return { data, error, loading, reload, setData };
+export function useRoutePanel(scope: string) {
+  const [openedOn, setOpenedOn] = useState<string | null>(null);
+  if (openedOn !== null && openedOn !== scope) setOpenedOn(null);
+  const setOpen = useCallback((open: boolean) => setOpenedOn(open ? scope : null), [scope]);
+  return [openedOn === scope, setOpen] as const;
 }
 
 export function useDebounced<T>(value: T, delay = 300): T {

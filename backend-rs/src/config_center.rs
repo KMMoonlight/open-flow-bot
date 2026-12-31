@@ -1,9 +1,3 @@
-//! Console-managed runtime configuration.
-//!
-//! Values are stored in `config_overrides`; secrets are encrypted with the
-//! same vault as other credentials. On every build the environment provides
-//! the base values and stored overrides are applied on top.
-
 use std::collections::HashMap;
 
 use serde_json::{Value, json};
@@ -13,8 +7,6 @@ use crate::config::Config;
 use crate::db::now_iso;
 use crate::services::secrets::SecretStore;
 
-/// Namespace used for server-wide provider credentials. Device-owned secrets
-/// live under their own user id, so these never show up in the console vault.
 pub const CONFIG_SECRET_USER: &str = "__config__";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -752,8 +744,6 @@ fn list_value(value: &str) -> Vec<String> {
         .collect()
 }
 
-/// Apply stored overrides to an environment-derived config. Invalid values are
-/// skipped with a warning instead of preventing the server from starting.
 pub fn apply_overrides(config: &mut Config, overrides: &HashMap<String, String>) {
     for (key, value) in overrides {
         if spec(key).is_none() {
@@ -765,19 +755,6 @@ pub fn apply_overrides(config: &mut Config, overrides: &HashMap<String, String>)
     refresh_derived(config, overrides);
 }
 
-/// 把一条 `KEY=value` 写进 `Config`。
-///
-/// 与 `field_value` 是**写/读一对**：每个键在这两处各有一个分支。看起来像重复，
-/// 但没有更好的写法——Rust 没有字段反射，要"按键名写字段/读字段"只能逐键列出。
-///
-/// 评估过把 104 个键收进一张 `(key, apply_fn, read_fn)` 数据表：实测只有 45 个臂
-/// 是"非空才写 / 布尔 / 列表"这类规整形态，其余 59 个各带判断（空串回退、枚举映射、
-/// JSON 解析、多字段联动）。收表之后这 59 个仍要写成闭包，新增键仍要同时提供
-/// apply 与 read 两份实现——只是从两个 `match` 挪进一个表，可读性没变好，还多了一层
-/// 间接。所以这里保留直白的分支写法，用 `tests/config_specs.rs` 的快照守住行为
-/// （104 个键 × 3 个探针值，应用后读回比对）。
-///
-/// 键名即环境变量名；未知键静默忽略（历史行为，`apply_overrides` 依赖它）。
 fn apply_one(config: &mut Config, key: &str, value: &str) {
     match key {
         "OPENAI_API_KEY" => config.openai_api_key = nonempty(value),
@@ -1065,7 +1042,6 @@ fn apply_one(config: &mut Config, key: &str, value: &str) {
     }
 }
 
-/// Recompute values that are normally derived from the primary credential.
 fn refresh_derived(config: &mut Config, overrides: &HashMap<String, String>) {
     let env_nonempty = |key: &str| {
         std::env::var(key)
@@ -1111,10 +1087,6 @@ pub enum FieldValue {
     Secret(bool),
 }
 
-/// 读回一个键的当前值（控制台展示用）。
-///
-/// 与私有的 `apply_one` 成对：Secret 类键只返回"是否已设置"，不落明文。
-/// 未登记的键返回空文本（历史行为）。
 pub fn field_value(config: &Config, key: &str) -> FieldValue {
     let text = |value: String| FieldValue::Text(value);
     match key {
@@ -1259,14 +1231,9 @@ pub fn field_value(config: &Config, key: &str) -> FieldValue {
     }
 }
 
-/// 配置页的完整描述：分节 → 分组 → 字段。
-///
-/// 这些类型是控制台配置页的契约；`fields` 的口径（`overridden` / `source` /
-/// `configured`）决定界面怎么显示"这个值从哪来、是不是被控制台改过"。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct ConfigDescription {
     pub sections: Vec<ConfigSection>,
-    /// 有非热更新键被改过，需要重启进程才生效。
     pub restart_pending: bool,
     pub vault_enabled: bool,
 }
@@ -1282,7 +1249,6 @@ pub struct ConfigSection {
 pub struct ConfigGroup {
     pub id: String,
     pub label: String,
-    /// 组内所有键都支持热更新。
     pub hot: bool,
     pub fields: Vec<ConfigField>,
 }
@@ -1294,12 +1260,9 @@ pub struct ConfigField {
     pub kind: ConfigFieldKind,
     pub hot: bool,
     pub advanced: bool,
-    /// 这个键的值是否被控制台覆盖（而不是来自环境变量）。
     pub overridden: bool,
     pub source: ConfigFieldSource,
-    /// 文本类键的当前值；密钥类为 null。
     pub value: Option<String>,
-    /// 密钥类键是否已设置（其余为 null）。
     pub configured: Option<bool>,
     pub placeholder: String,
     pub min: Option<f64>,
@@ -1550,8 +1513,6 @@ pub async fn save_overrides(
     values: &HashMap<String, Value>,
 ) -> Result<Vec<String>, String> {
     let mut changed = Vec::new();
-    // Validate every value before writing so one bad field cannot leave a
-    // partially applied save behind.
     let mut prepared: Vec<(String, bool, Option<String>)> = Vec::new();
     for (key, value) in values {
         let field = spec(key).ok_or_else(|| format!("unknown config key: {key}"))?;
@@ -1619,7 +1580,6 @@ mod tests {
         assert_eq!(config.openai_api_key.as_deref(), Some("sk-test"));
         assert_eq!(config.openai_model, "gpt-test");
         assert_eq!(config.openai_base_url, "https://example.com/v1");
-        // Responses falls back to the overridden OpenAI settings.
         assert_eq!(config.openai_responses_api_key.as_deref(), Some("sk-test"));
         assert_eq!(config.openai_responses_model, "gpt-test");
     }

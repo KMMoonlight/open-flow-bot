@@ -1,14 +1,7 @@
-//! `devices` 表的读写。
-//!
-//! 设备令牌只存哈希（`token_hash`）。凡是"按设备 id 操作"的路径都必须同时限定
-//! `user_id`：设备 id 是可见的，只按 id 更新会让一个用户改到别人的设备。
-//! 轮换令牌额外要求 `revoked_at IS NULL`——已撤销的设备不该被复活。
-
 use sqlx::SqlitePool;
 
 use super::models::DeviceRow;
 
-/// 未撤销的设备数（首启引导用）。
 pub async fn count_active(pool: &SqlitePool) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar("SELECT COUNT(*) FROM devices WHERE revoked_at IS NULL")
         .fetch_one(pool)
@@ -62,7 +55,6 @@ pub async fn list_for_user(
     .await
 }
 
-/// 轮换令牌。返回 `false` 表示设备不存在、不属于该用户或已撤销。
 pub async fn rotate_token(
     pool: &SqlitePool,
     device_id: &str,
@@ -83,7 +75,6 @@ pub async fn rotate_token(
     Ok(result.rows_affected() == 1)
 }
 
-/// 撤销设备。返回 `false` 表示设备不存在或不属于该用户。
 pub async fn revoke(
     pool: &SqlitePool,
     device_id: &str,
@@ -99,22 +90,6 @@ pub async fn revoke(
     Ok(result.rows_affected() == 1)
 }
 
-/// 撤销某用户全部未撤销设备（改密码时强制所有端重新登录）。
-pub async fn revoke_all(
-    pool: &SqlitePool,
-    user_id: &str,
-    revoked_at: &str,
-) -> Result<u64, sqlx::Error> {
-    let result =
-        sqlx::query("UPDATE devices SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL")
-            .bind(revoked_at)
-            .bind(user_id)
-            .execute(pool)
-            .await?;
-    Ok(result.rows_affected())
-}
-
-/// 事务内设置密码（管理员重置密码与撤销设备要一起生效）。
 pub async fn set_password_in(
     conn: &mut sqlx::SqliteConnection,
     user_id: &str,
@@ -130,7 +105,6 @@ pub async fn set_password_in(
     Ok(())
 }
 
-/// 事务内撤销全部设备。
 pub async fn revoke_all_in(
     conn: &mut sqlx::SqliteConnection,
     user_id: &str,
@@ -145,7 +119,6 @@ pub async fn revoke_all_in(
     Ok(result.rows_affected())
 }
 
-/// 注册推送令牌（已撤销的设备不接受）。
 pub async fn set_push_token(
     pool: &SqlitePool,
     device_id: &str,
@@ -166,7 +139,6 @@ pub async fn set_push_token(
     Ok(result.rows_affected() == 1)
 }
 
-/// WS 客户端确认收到的最大事件序号。
 pub async fn set_ws_ack(
     pool: &SqlitePool,
     device_id: &str,
@@ -182,7 +154,6 @@ pub async fn set_ws_ack(
     Ok(())
 }
 
-/// 设备是否已被撤销（WS 心跳用它决定是否断开）。
 pub async fn revoked_at(
     pool: &SqlitePool,
     device_id: &str,
@@ -193,7 +164,6 @@ pub async fn revoked_at(
         .await
 }
 
-/// 读一台设备（配对成功后回读用）。
 pub async fn find(pool: &SqlitePool, id: &str) -> Result<crate::auth::Device, sqlx::Error> {
     sqlx::query_as(&format!(
         "SELECT {} FROM devices WHERE id = ?",
@@ -204,10 +174,6 @@ pub async fn find(pool: &SqlitePool, id: &str) -> Result<crate::auth::Device, sq
     .await
 }
 
-/// 按 token 摘要找**未吊销、且所属用户未禁用**的设备。
-///
-/// 这两条过滤条件属于鉴权语义，不是"顺手加的 where"：少了任一条，一个被吊销的设备
-/// 或一个被禁用的用户就能继续用旧 token 访问。
 pub async fn find_active_by_token_hash(
     pool: &SqlitePool,
     token_hash: &str,
@@ -217,6 +183,21 @@ pub async fn find_active_by_token_hash(
     )
     .bind(token_hash)
     .fetch_optional(pool)
+    .await
+}
+
+pub async fn current_in(
+    db: &mut sqlx::SqliteConnection,
+    device: &crate::auth::Device,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM devices d JOIN users u ON u.id=d.user_id
+         WHERE d.id=? AND d.user_id=? AND d.token_hash=? AND d.revoked_at IS NULL AND u.disabled_at IS NULL)"
+    )
+    .bind(&device.id)
+    .bind(&device.user_id)
+    .bind(&device.token_hash)
+    .fetch_one(db)
     .await
 }
 
@@ -258,7 +239,6 @@ mod tests {
         .await
         .unwrap();
 
-        // 别人拿同一个设备 id 改不动：设备 id 是可见的。
         assert!(
             !rotate_token(&pool, "d-1", "u-2", "h-x", "2024-02-01T00:00:00Z")
                 .await
@@ -269,7 +249,6 @@ mod tests {
                 .await
                 .unwrap()
         );
-        // 本人可以。
         assert!(
             rotate_token(&pool, "d-1", "u-1", "h-2", "2024-02-01T00:00:00Z")
                 .await
@@ -280,7 +259,6 @@ mod tests {
                 .await
                 .unwrap()
         );
-        // 已撤销的设备不能被轮换复活。
         assert!(
             !rotate_token(&pool, "d-1", "u-1", "h-3", "2024-02-03T00:00:00Z")
                 .await

@@ -2,18 +2,12 @@ use chrono::{Duration, SecondsFormat, Utc};
 
 use sqlx::FromRow;
 
-// 表读写已搬进 `db::heartbeats`；re-export 让既有调用点保持原样。
 pub use crate::db::heartbeats::{delete, due, get, mark_fired, set_enabled, upsert};
 
-/// Hermes-style heartbeats are recurring session prompts. A one-minute floor
-/// keeps a typo from turning into a hot loop; the upper bound keeps the stored
-/// schedule within a range chrono can represent comfortably.
 pub const MIN_INTERVAL_SECONDS: i64 = 60;
 pub const MAX_INTERVAL_SECONDS: i64 = 7 * 24 * 60 * 60;
 pub const MAX_PROMPT_CHARS: usize = 20_000;
 
-/// Bound the work claimed by one scheduler tick. Any remaining due rows are
-/// picked up on the next tick instead of flooding the runtime at once.
 pub(crate) const DUE_LIMIT: i64 = 500;
 
 #[derive(Clone, Debug, FromRow)]
@@ -30,14 +24,12 @@ pub struct HeartbeatRow {
     pub updated_at: String,
 }
 
-/// 心跳配置的对外形状。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct HeartbeatResponse {
     pub conversation_id: String,
     pub prompt: String,
     pub interval_seconds: i64,
     pub enabled: bool,
-    /// `enabled` 的反面，方便界面直接绑定"已暂停"。
     pub paused: bool,
     pub next_run_at: String,
     pub last_run_at: Option<String>,

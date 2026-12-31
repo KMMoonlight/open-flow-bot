@@ -4,6 +4,7 @@ import { useAuth } from "@/auth";
 import { api, errorMessage } from "@/api";
 import { useAsync } from "@/hooks";
 import {
+  Badge,
   Button,
   Card,
   CardHeader,
@@ -277,7 +278,7 @@ export function ProviderManager({
               size="sm"
               onClick={openCreate}
               disabled={!vaultEnabled || !providers.data}
-              title={!vaultEnabled ? "凭证库不可用" : undefined}
+              title={!vaultEnabled ? "凭证库待启用" : undefined}
             >
               添加 Provider
             </Button>
@@ -306,7 +307,7 @@ export function ProviderManager({
                   <tr key={connection.name}>
                     <td>
                       <div className="font-medium text-ink">{connection.name}</div>
-                      <div className="mt-0.5 max-w-[360px] truncate text-[11px] text-ink-faint">
+                      <div className="mt-1 max-w-[360px] truncate text-[12px] text-ink-faint">
                         {connection.base_url}
                       </div>
                     </td>
@@ -317,38 +318,41 @@ export function ProviderManager({
                     <td>
                       <span className="code">{connection.model}</span>
                     </td>
-                    <td className="text-[12px] text-ink-muted">
-                      {!connection.enabled
-                        ? "已停用"
-                        : connection.configured
-                          ? "已启用"
-                          : "缺少密钥"}
+                    <td>
+                      {!connection.enabled ? (
+                        <Badge tone="neutral">已停用</Badge>
+                      ) : connection.configured ? (
+                        <Badge tone="green">已启用</Badge>
+                      ) : (
+                        <Badge tone="orange">缺少密钥</Badge>
+                      )}
                     </td>
                     <td>
-                      <div className="flex items-center justify-end gap-0.5">
+                      <div className="flex items-center justify-end gap-1">
                         <button
                           type="button"
                           onClick={() => openEdit(connection)}
-                          className="btn btn-ghost h-7 gap-1 px-1.5 text-[11px]"
+                          className="btn btn-ghost h-8 gap-2 px-2 text-[13px]"
                         >
-                          <Pencil size={12} />
+                          <Pencil size={16} strokeWidth={1.5} />
                           编辑
                         </button>
                         <button
                           type="button"
                           onClick={() => toggle(connection)}
                           disabled={rowBusy === connection.name}
-                          className="btn btn-ghost h-7 px-1.5 text-[11px] disabled:opacity-40"
+                          className="btn btn-ghost h-8 px-2 text-[13px] disabled:opacity-40"
                         >
                           {connection.enabled ? "停用" : "启用"}
                         </button>
                         <button
                           type="button"
                           onClick={() => setDeleting(connection)}
+                          aria-label="删除"
                           title="删除"
-                          className="btn btn-ghost h-7 w-7 p-0 text-ink-faint"
+                          className="btn btn-ghost h-8 w-8 p-0 text-ink-faint hover:bg-danger-wash hover:text-danger"
                         >
-                          <Trash2 size={12} />
+                          <Trash2 size={16} strokeWidth={1.5} />
                         </button>
                       </div>
                     </td>
@@ -361,7 +365,7 @@ export function ProviderManager({
                         {STATIC_NAMES[group.id] ?? group.id}
                       </div>
                       {staticEndpoint(group) ? (
-                        <div className="mt-0.5 max-w-[360px] truncate text-[11px] text-ink-faint">
+                        <div className="mt-1 max-w-[360px] truncate text-[12px] text-ink-faint">
                           {staticEndpoint(group)}
                         </div>
                       ) : null}
@@ -370,8 +374,12 @@ export function ProviderManager({
                     <td>
                       <span className="code">{staticModel(group) || "—"}</span>
                     </td>
-                    <td className="text-[12px] text-ink-muted">
-                      {staticStatus(group) ? "已配置" : "未配置"}
+                    <td>
+                      {staticStatus(group) ? (
+                        <Badge tone="green">已配置</Badge>
+                      ) : (
+                        <Badge tone="neutral">待配置</Badge>
+                      )}
                     </td>
                     <td>
                       <div className="flex justify-end">
@@ -388,7 +396,7 @@ export function ProviderManager({
                 ))}
                 {!connections.length && !visibleGroups.length ? (
                   <tr>
-                    <td colSpan={5} className="text-center text-[11px] text-ink-faint">
+                    <td colSpan={5} className="text-center text-[12px] text-ink-faint">
                       暂无 Provider
                     </td>
                   </tr>
@@ -414,7 +422,7 @@ export function ProviderManager({
           </>
         }
       >
-        <div className="space-y-2.5">
+        <div className="space-y-3">
           {formError ? <ErrorBanner message={formError} /> : null}
           <Field label="名称">
             <Input
@@ -425,7 +433,7 @@ export function ProviderManager({
               autoFocus={creating}
             />
           </Field>
-          <div className="grid gap-2.5 sm:grid-cols-2">
+          <div className="grid gap-2 sm:grid-cols-2">
             <Field label="类型">
               <Select
                 value={form.kind}
@@ -464,7 +472,7 @@ export function ProviderManager({
               value={form.api_key}
               onChange={(event) => set("api_key", event.target.value)}
               placeholder={
-                editing?.configured ? "已配置，留空保持不变" : "sk-…"
+                editing?.configured ? "已配置，留空沿用当前值" : "sk-…"
               }
             />
           </Field>

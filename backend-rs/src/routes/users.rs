@@ -28,7 +28,6 @@ pub struct DeleteQuery {
     pub confirm: Option<String>,
 }
 
-/// 用户条目（管理端）。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct UserResponse {
     pub id: String,
@@ -64,10 +63,6 @@ pub struct UserCreated {
     pub user: UserResponse,
 }
 
-/// 一次更新实际改了哪些东西。
-///
-/// 用结构体而不是 `json!`：键集合是已知的（role / disabled / revoked_devices /
-/// password_reset），拼 JSON 只会让前端拿到一个 `unknown`。
 #[derive(Debug, Default, serde::Serialize, ts_rs::TS)]
 pub struct UserChanges {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -78,9 +73,14 @@ pub struct UserChanges {
     pub revoked_devices: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub password_reset: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cancelled_turns: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stopped_processes: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub execution_pending: Option<bool>,
 }
 
-/// 删除用户的结果：把清掉了什么原样回给调用方。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct UserDeleted {
     pub deleted: users::PurgeSummary,
@@ -205,15 +205,19 @@ pub async fn update(
                     "refusing to disable the last active admin".into(),
                 ));
             }
-            if users::disable_user(&state.db, &user_id).await? {
-                // Disabling must cut access immediately, not at token expiry.
-                let revoked = users::revoke_devices(&state.db, &user_id).await?;
+            if let Some((revoked, cancelled)) =
+                crate::db::account_limits::suspend(&state.db, &user_id).await?
+            {
+                changes.cancelled_turns = Some(cancelled);
                 changes.disabled = Some(true);
                 changes.revoked_devices = Some(revoked);
             }
         } else if users::enable_user(&state.db, &user_id).await? {
             changes.disabled = Some(false);
         }
+        let stopped = users::sync_execution(&state.db, &state.executor, &user_id).await;
+        changes.execution_pending = Some(stopped.is_none());
+        changes.stopped_processes = stopped;
     }
 
     if let Some(hash) = password_hash {
@@ -278,4 +282,69 @@ pub async fn delete(
     )
     .await;
     Ok(Json(UserDeleted { deleted: summary }))
+}
+
+#[derive(Debug, serde::Serialize, serde::Deserialize, ts_rs::TS)]
+pub struct ExecutionPolicy {
+    pub simultaneous: u64,
+    pub cpu_seconds: u64,
+    pub memory_bytes: u64,
+    pub storage_bytes: u64,
+    pub wall_seconds: u64,
+}
+#[derive(Debug, serde::Serialize, serde::Deserialize, ts_rs::TS)]
+pub struct ExecutionUsage {
+    pub active: u64,
+    pub bytes: u64,
+    pub suspended: bool,
+    pub sandbox: String,
+    pub network: bool,
+    pub limits: ExecutionPolicy,
+}
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct UserResources {
+    pub execution: Option<ExecutionUsage>,
+    pub execution_pending: bool,
+    pub files_bytes: i64,
+    pub files_limit: i64,
+    pub daily_micros: i64,
+    pub reserved_and_spent_micros: i64,
+    pub input_per_ktok: i64,
+    pub output_per_ktok: i64,
+}
+pub async fn resources(
+    State(state): State<AppState>,
+    Path(user_id): Path<String>,
+    device: crate::auth::Device,
+) -> ApiResult<Json<UserResources>> {
+    if device.user_id != user_id
+        && users::get_user(&state.db, &device.user_id)
+            .await?
+            .is_none_or(|r| r.role != "admin" || r.disabled_at.is_some())
+    {
+        return Err(ApiError::Forbidden("请查看当前账号的资源。".into()));
+    }
+    users::get_user(&state.db, &user_id)
+        .await?
+        .ok_or_else(|| ApiError::NotFound("请核对账号。".into()))?;
+    let pending = crate::db::account_limits::pending_for(&state.db, &user_id)
+        .await?
+        .is_some();
+    let execution = state
+        .executor
+        .resources(&user_id, "status")
+        .await
+        .ok()
+        .and_then(|v| serde_json::from_value(v).ok());
+    let policy = crate::services::model_budget::Policy::read().map_err(ApiError::internal)?;
+    Ok(Json(UserResources {
+        execution,
+        execution_pending: pending,
+        files_bytes: crate::db::files::used_bytes(&state.db, &user_id).await?,
+        files_limit: state.config.user_storage_quota_bytes,
+        daily_micros: policy.daily,
+        reserved_and_spent_micros: crate::db::account_limits::spent(&state.db, &user_id).await?,
+        input_per_ktok: policy.input,
+        output_per_ktok: policy.output,
+    }))
 }

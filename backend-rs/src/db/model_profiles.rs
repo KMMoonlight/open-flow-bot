@@ -1,15 +1,12 @@
-//! `model_profiles` 表的读写。
-//!
-//! 字段校验与归一化（`normalize`）在 `services::model_profiles`；这里进来的已经是
-//! 归一化过的 `Input`。
-
 use sqlx::SqlitePool;
 
 use crate::services::model_profiles::{Normalized, Profile};
 
 const SELECT: &str = "SELECT provider, model, reasoning_effort, context_window, max_output_tokens, supports_images, created_at, updated_at FROM model_profiles";
 
-pub async fn list(pool: &SqlitePool) -> Result<Vec<Profile>, sqlx::Error> {
+pub async fn list<'e>(
+    pool: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+) -> Result<Vec<Profile>, sqlx::Error> {
     sqlx::query_as(&format!("{SELECT} ORDER BY provider, model"))
         .fetch_all(pool)
         .await

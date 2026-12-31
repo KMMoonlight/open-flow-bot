@@ -16,14 +16,10 @@ use crate::services::audit;
 use crate::services::documents;
 use crate::state::AppState;
 
-/// Upload ceiling for a single file. The route also installs this value as the
-/// request body limit, otherwise uploads die at Axum's 2MB multipart default
-/// long before the documented 50MB mark.
 pub const MAX_FILE_BYTES: usize = 50 * 1024 * 1024;
 
 pub use crate::db::models::FileRow;
 
-/// 文件列表项。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct FileResponse {
     pub id: String,
@@ -34,7 +30,6 @@ pub struct FileResponse {
     pub created_at: String,
 }
 
-/// 提取出来的文本（分页读取）。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct FileTextResponse {
     pub file_id: String,
@@ -80,18 +75,14 @@ pub async fn upload(
         return Err(ApiError::BadRequest("file is larger than 50MB".into()));
     }
     let digest = format!("{:x}", Sha256::digest(&data));
-    let already_stored =
-        crate::db::files::exists_with_digest(&state.db, &device.user_id, &digest).await?;
-    let quota = state.config.user_storage_quota_bytes;
-    if quota > 0 && !already_stored {
-        let used = crate::db::files::used_bytes(&state.db, &device.user_id).await?;
-        if used + data.len() as i64 > quota {
-            return Err(ApiError::PayloadTooLarge(format!(
-                "user storage quota exceeded ({used}/{} bytes)",
-                quota
-            )));
-        }
-    }
+    let _admission = crate::services::file_admission::reserve(
+        &state.db,
+        &device.user_id,
+        state.config.user_storage_quota_bytes,
+        &digest,
+        data.len(),
+    )
+    .await?;
     let files_dir = state.config.files_dir_for_user(&device.user_id);
     tokio::fs::create_dir_all(&files_dir)
         .await
@@ -165,6 +156,9 @@ pub async fn upload(
 
 #[derive(Deserialize)]
 pub struct ListQuery {
+    #[serde(default)]
+    q: String,
+    id: Option<String>,
     #[serde(default = "default_limit")]
     limit: i64,
     #[serde(default)]
@@ -182,7 +176,15 @@ pub async fn list(
 ) -> ApiResult<Json<Vec<FileResponse>>> {
     let limit = query.limit.clamp(1, 200);
     let offset = query.offset.max(0);
-    let rows = crate::db::files::list_for_user(&state.db, &device.user_id, limit, offset).await?;
+    let rows = crate::db::files::list_for_user(
+        &state.db,
+        &device.user_id,
+        query.q.trim(),
+        query.id.as_deref(),
+        limit,
+        offset,
+    )
+    .await?;
     let items: Vec<FileResponse> = rows
         .into_iter()
         .map(|row| FileResponse {
@@ -209,13 +211,17 @@ pub async fn delete(
     let attached = crate::db::files::attachments_of(&state.db, &file_id).await?;
     if attached > 0 {
         return Err(ApiError::Conflict(
-            "file is attached to a message; delete the message first".into(),
+            "此文件随消息保存，移除对应消息后可删除文件".into(),
         ));
     }
     let same_blob =
         crate::db::files::other_rows_with_digest(&state.db, &device.user_id, &row.sha256, &file_id)
             .await?;
-    crate::db::files::delete(&state.db, &file_id, &device.user_id).await?;
+    if !crate::db::files::delete(&state.db, &file_id, &device.user_id).await? {
+        return Err(ApiError::Conflict(
+            "此文件随消息或分支草稿保存，更新关联内容后可重试".into(),
+        ));
+    }
     if same_blob == 0 {
         let _ = tokio::fs::remove_file(&row.path).await;
         let _ = tokio::fs::remove_file(documents::text_path_for(&row.path)).await;
@@ -368,7 +374,7 @@ fn parse_range(value: &str, total: usize) -> Option<(usize, usize)> {
     Some((start, end))
 }
 
-fn percent_encode(value: &str) -> String {
+pub(super) fn percent_encode(value: &str) -> String {
     value
         .bytes()
         .map(|byte| {

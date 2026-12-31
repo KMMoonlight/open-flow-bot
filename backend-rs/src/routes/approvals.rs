@@ -15,6 +15,7 @@ use crate::state::AppState;
 
 #[derive(Deserialize)]
 pub struct ListQuery {
+    turn_id: Option<String>,
     #[serde(default = "default_status")]
     status: String,
     #[serde(default = "default_limit")]
@@ -24,7 +25,6 @@ pub struct ListQuery {
 }
 
 fn default_status() -> String {
-    // 默认只看待处理；字面量从枚举取，别在这里手打。
     ApprovalStatus::Pending.as_str().to_string()
 }
 
@@ -34,19 +34,17 @@ fn default_limit() -> i64 {
 
 #[derive(Deserialize)]
 pub struct DecisionRequest {
+    version: Option<String>,
     decision: String,
-    /// Required when the pending item is an ask_user clarification.
     answer: Option<String>,
 }
 
-/// 一条待审批记录的对外形状。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct ApprovalResponse {
     pub id: String,
     pub turn_id: String,
     pub tool_call_id: String,
     pub tool: String,
-    /// 工具参数（形状由具体工具决定）。
     #[ts(type = "unknown")]
     pub action: Value,
     pub reason: Option<String>,
@@ -56,11 +54,32 @@ pub struct ApprovalResponse {
     pub expires_at: String,
     pub created_at: String,
     pub decided_at: Option<String>,
+    pub version: String,
+    pub allow_key: Option<String>,
 }
 
+fn version(row: &ApprovalRow) -> String {
+    crate::auth::hash_token(
+        &json!([
+            row.id,
+            row.turn_id,
+            row.tool_call_id,
+            row.tool_name,
+            row.action_json,
+            row.expires_at
+        ])
+        .to_string(),
+    )
+}
 impl From<&ApprovalRow> for ApprovalResponse {
     fn from(row: &ApprovalRow) -> Self {
         Self {
+            allow_key: serde_json::from_str(&row.action_json)
+                .ok()
+                .and_then(|action| {
+                    crate::agent::policy::approval_allow_key(&row.tool_name, &action)
+                }),
+            version: version(row),
             id: row.id.clone(),
             turn_id: row.turn_id.clone(),
             tool_call_id: row.tool_call_id.clone(),
@@ -95,9 +114,15 @@ pub async fn list(
     let limit = query.limit.clamp(1, 200);
     let offset = query.offset.max(0);
     let status = (query.status != "all").then_some(query.status.as_str());
-    let rows =
-        crate::db::approvals::list_for_user(&state.db, &device.user_id, status, limit, offset)
-            .await?;
+    let rows = crate::db::approvals::list_for_user(
+        &state.db,
+        &device.user_id,
+        status,
+        query.turn_id.as_deref(),
+        limit,
+        offset,
+    )
+    .await?;
     Ok(Json(
         rows.iter().map(serialize_approval).collect::<Vec<_>>(),
     ))
@@ -130,13 +155,17 @@ pub async fn decide(
     let Some(row) = row else {
         return Err(ApiError::NotFound("approval not found".into()));
     };
-    if row.status != ApprovalStatus::Pending {
-        return Err(ApiError::Conflict(format!(
-            "approval is already {}",
-            row.status
-        )));
+    if row.status != ApprovalStatus::Pending
+        || body.version.as_deref().is_some_and(|v| v != version(&row))
+    {
+        return Err(ApiError::Conflict("审批已更新，请查看最新结果".into()));
     }
     let is_clarification = row.tool_name == "ask_user";
+    if body.decision == "allow_always"
+        && (is_clarification || ApprovalResponse::from(&row).allow_key.is_none())
+    {
+        return Err(ApiError::BadRequest("请选择本次操作的处理方式".into()));
+    }
     if body.decision == "skip" && !is_clarification {
         return Err(ApiError::BadRequest(
             "skip is only valid for an ask_user clarification".into(),
@@ -150,9 +179,7 @@ pub async fn decide(
                 .and_then(Value::as_bool)
                 .is_some_and(|allow| !allow)
         {
-            return Err(ApiError::BadRequest(
-                "this clarification does not allow skipping".into(),
-            ));
+            return Err(ApiError::BadRequest("请填写回答后提交".into()));
         }
         if !matches!(body.decision.as_str(), "deny" | "skip") {
             let answer = body
@@ -178,7 +205,7 @@ pub async fn decide(
         .as_deref()
         .map(str::trim)
         .filter(|value| !value.is_empty());
-    crate::db::approvals::decide(
+    let won = crate::db::approvals::decide(
         &state.db,
         &approval_id,
         &device.user_id,
@@ -186,8 +213,12 @@ pub async fn decide(
         &body.decision,
         answer,
         &now_iso(),
+        Some((&device, &row)),
     )
     .await?;
+    if !won {
+        return Err(ApiError::Conflict("审批已更新，请查看最新结果".into()));
+    }
 
     if body.decision == "allow_always" {
         if let Ok(action) = serde_json::from_str::<Value>(&row.action_json) {

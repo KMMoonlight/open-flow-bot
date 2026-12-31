@@ -4,12 +4,12 @@ import type { WebhookDeliveryResponse } from "./api-types/WebhookDeliveryRespons
 import type { AuthResult } from "./api-types/AuthResult";
 import type { DeviceResponse } from "./api-types/DeviceResponse";
 import type { MeResponse } from "./api-types/MeResponse";
+import type { UserSettingsView } from "./api-types/UserSettingsView";
 import type { SetupStatus as SetupStatusGenerated } from "./api-types/SetupStatus";
 import type { ProfileList } from "./api-types/ProfileList";
 import type { ProfileResponse } from "./api-types/ProfileResponse";
 import type { SecretResponse } from "./api-types/SecretResponse";
 import type { BotResponse } from "./api-types/BotResponse";
-import type { FileResponse } from "./api-types/FileResponse";
 import type { FileTextResponse } from "./api-types/FileTextResponse";
 import type { JobResponse } from "./api-types/JobResponse";
 import type { MemoryHit } from "./api-types/MemoryHit";
@@ -17,24 +17,13 @@ import type { MemoryList } from "./api-types/MemoryList";
 import type { MemorySearch } from "./api-types/MemorySearch";
 import type { NotificationResponse } from "./api-types/NotificationResponse";
 import type { TurnResponse } from "./api-types/TurnResponse";
-import type { TurnUsage as TurnUsageGenerated } from "./api-types/TurnUsage";
 import type { HookResponse } from "./api-types/HookResponse";
 import type { McpServerResponse } from "./api-types/McpServerResponse";
 import type { WebhookResponse } from "./api-types/WebhookResponse";
 import type { GoalResponse } from "./api-types/GoalResponse";
 import type { SubagentRunResponse } from "./api-types/SubagentRunResponse";
-import type { ConversationCreated as ConversationCreatedType } from "./api-types/ConversationCreated";
 import type { ConversationListItem } from "./api-types/ConversationListItem";
 import type { ConversationResponse } from "./api-types/ConversationResponse";
-
-// 前端 DTO 类型。
-//
-// 已经有生成类型的（目前是 `Bot` → `api-types/BotResponse.ts`）从后端结构体导出，
-// 后端改字段会让 `npm run typecheck` 立刻报错。
-//
-// **其余仍是手写**：后端多数响应还是 `Json<Value>`、`openapi.json` 的 200 也没有
-// schema，没有可生成的源。迁移按域进行（见 docs/backlog.md #21），每迁一个域就在
-// `src/api-types/` 多一个文件，这个文件里对应的手写接口换成 re-export。
 
 export type SetupStatus = SetupStatusGenerated;
 
@@ -50,10 +39,6 @@ export interface Health {
   database: boolean;
   executor: boolean;
   browser: boolean | Record<string, unknown> | null;
-}
-
-export interface Ready extends Omit<Health, "status"> {
-  status: "ready" | "not_ready";
 }
 
 export interface Metrics {
@@ -96,8 +81,6 @@ export type ModelProfile = ProfileResponse;
 
 export type ModelProfilesResponse = ProfileList;
 
-// `Bot` 现在来自后端生成（`src/api-types/BotResponse.ts`），不再手写：
-// 后端改字段 → 重新生成 → `npm run typecheck` 立刻报错。
 export type Bot = BotResponse;
 
 export interface BotCreate {
@@ -106,29 +89,10 @@ export interface BotCreate {
   avatar?: string | null;
   system_prompt?: string;
   model?: string | null;
+  model_provider?:string;
 }
 
-export interface BotSettings {
-  model_provider?: string;
-  model?: string;
-  approval_mode?: "dangerous" | "strict" | "off";
-  approval_enabled?: boolean;
-  auto_memory?: boolean;
-  max_steps?: number;
-  max_context_tokens?: number;
-  max_turn_tokens?: number;
-  daily_token_budget?: number;
-  input_cost_per_million?: number;
-  output_cost_per_million?: number;
-  system_prompt?: string;
-  always_allow_commands?: string[];
-  allowed_tools?: string[];
-  disabled_tools?: string[];
-}
-
-// 会话三个形状都来自后端生成，见 `src/api-types/`。
 export type ConversationSummary = ConversationListItem;
-export type ConversationCreated = ConversationCreatedType;
 
 export type Conversation = ConversationResponse;
 
@@ -141,6 +105,10 @@ export interface Attachment {
 }
 
 export interface Message {
+  approval?: import("./api-types/ApprovalReceipt").ApprovalReceipt;
+  delivery?: string;
+  revisions?: import("./api-types/ChatRevision").ChatRevision[];
+  outputs?: import("./api-types/ChatOutput").ChatOutput[];
   seq: number;
   id: string;
   conversation_id: string;
@@ -180,7 +148,6 @@ export interface JobRun {
 
 export interface JobRunResult {
   status: string;
-  /** Only present when the server runs turns inline; async mode returns status only. */
   run?: JobRun | null;
 }
 
@@ -257,38 +224,11 @@ export interface CuratorResponse {
   archive_after_days: number;
 }
 
-export interface Settings {
-  model_provider: string;
-  model: string;
-  approval_mode: string;
-  approval_enabled: boolean;
-  auto_memory: boolean;
-  max_steps: number;
-  max_context_tokens: number;
-  max_turn_tokens: number;
-  daily_token_budget: number;
-  input_cost_per_million: number;
-  output_cost_per_million: number;
-  system_prompt: string;
-  always_allow_commands: string[];
-  deny_commands: string[];
-  scheduler_paused: boolean;
-}
-
-export type FileItem = FileResponse;
-
-export interface Snapshot {
-  id: string;
-  label: string;
-  created_at: string;
-}
-
-export interface SnapshotList {
-  snapshots: Snapshot[];
-}
+export type Settings = Omit<UserSettingsView, "busy_send_mode"> & {
+  busy_send_mode: "queue" | "direct";
+};
 
 export type Turn = TurnResponse;
-export type TurnUsage = TurnUsageGenerated;
 
 export type ConfigFieldKind =
   | "text"
@@ -366,7 +306,6 @@ export interface ProvidersResponse {
 }
 
 export type AdminUser = UserResponse;
-export type AdminUsersResponse = import("./api-types/UserList").UserList;
 
 export interface UsersResponse {
   users: AdminUser[];

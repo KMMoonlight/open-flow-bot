@@ -1,0 +1,6 @@
+PASS E3.1 two live devices, version mismatch, one decision, one audited winner, web push signature, empty body and independent webhook
+PASS E3.2 quiet window and retained inbox, timeout, unsubscribe, revoked device, key persistence, HTTP 410 cleanup
+PASS E3.3 worker activation, installed icon sizes, push refusal and recovery, hidden preview, deep link, desktop decision and offline phone revalidation
+PASS E3.4 microphone consent, editable transcription, stop, discard, no automatic approval, camera attachment, playback stop and text-only fallback
+PASS E3.1 two live devices, version mismatch, one decision, one audited winner, web push signature, empty body and independent webhook
+PASS E3.2 quiet window and retained inbox, timeout, unsubscribe, revoked device, key persistence, HTTP 410 cleanup

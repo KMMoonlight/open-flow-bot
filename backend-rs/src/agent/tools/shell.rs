@@ -29,11 +29,23 @@ impl ToolRegistry {
             .and_then(Value::as_u64)
             .unwrap_or(60)
             .clamp(1, 300);
+        let proof =
+            crate::services::review::evidence::before_command(&self.context, context, command, cwd)
+                .await;
         let result = self
             .context
             .executor
             .exec(&context.executor_scope(), command, cwd, timeout)
-            .await?;
+            .await;
+        if let Some(check) = proof {
+            crate::services::review::evidence::after_command(
+                &self.context,
+                check,
+                result.as_ref().ok(),
+            )
+            .await;
+        }
+        let result = result?;
         Ok(json!({
             "exit_code": result.get("exit_code"),
             "stdout": result.get("stdout").and_then(Value::as_str).unwrap_or_default().chars().take(20_000).collect::<String>(),
@@ -166,10 +178,6 @@ impl ToolRegistry {
         if language != "python" && language != "python3" {
             return Err("only Python executes are supported".into());
         }
-        // Hardline commands are refused even when approvals are disabled. The
-        // script itself can call os.system(), so apply the same literal screen
-        // to the code before running it (defense in depth; obfuscated variants
-        // still rely on the executor sandbox).
         if let Some(reason) =
             crate::agent::policy::hardline_violation("shell", &json!({"command": code}))
         {
@@ -192,9 +200,6 @@ impl ToolRegistry {
             .route("/call", axum::routing::post(execute_code_bridge))
             .layer(axum::extract::DefaultBodyLimit::max(2 * 1024 * 1024))
             .with_state(bridge.clone());
-        // The executor may run in a separate container. Loopback is the safe
-        // default; an operator-set hostname makes the ephemeral bridge
-        // reachable on the container network (still token-authenticated).
         let bridge_host = self
             .context
             .config
@@ -271,9 +276,6 @@ impl ToolRegistry {
         }))
     }
 
-    /// Dispatch used by the `execute_code` bridge. Keeping this match separate
-    /// from [`Self::execute_in_context`] both enforces the allowlist and stops
-    /// the async type from recursively containing `execute_code` itself.
     async fn execute_bridge_tool(
         &self,
         name: &str,
@@ -367,8 +369,6 @@ async fn execute_code_bridge(
         );
     }
     let mut arguments = arguments;
-    // The top-level allowlist only contains execute_code, so nested calls must
-    // be checked against the Bot's own tool allow/deny lists as well.
     let (allowed, disabled) = match crate::agent::policy::tool_permissions(
         &bridge.registry.context.db,
         &bridge.context.user_id,
@@ -444,7 +444,6 @@ async fn execute_code_bridge(
                 })),
             );
         }
-        // 类型化设置里已经解析好 deny_commands（JSON 数组，坏 JSON 回退空）。
         let patterns = crate::services::settings::UserSettings::load(
             &bridge.registry.context.db,
             &bridge.context.user_id,
@@ -461,9 +460,6 @@ async fn execute_code_bridge(
                 })),
             );
         }
-        // There is no way to pause a running script for a human approval, so
-        // any command that would normally be gated is refused instead of
-        // being silently allowed.
         let (needs_approval, reason) = crate::agent::policy::requires_approval(
             name,
             &arguments,

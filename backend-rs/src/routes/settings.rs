@@ -33,6 +33,7 @@ pub async fn update(
     Json(body): Json<UpdateRequest>,
 ) -> ApiResult<Json<crate::services::settings::types::UserSettingsView>> {
     let allowed = [
+        "busy_send_mode",
         "model_provider",
         "model",
         "approval_mode",
@@ -62,10 +63,13 @@ pub async fn update(
     }
     let raw = raw_user_settings(&state.db, &device.user_id).await?;
     let mut normalized = SettingsDraft::default();
+    normalized.choice(
+        &body,
+        "busy_send_mode",
+        vec!["queue", "direct"],
+        "请选择排队或直接执行",
+    )?;
 
-    // `model_provider` 特殊：它要校验 provider 是否在服务端配置过，并且在"没同时
-    // 指定 model"时顺手把该 provider 的默认模型补上（原来那个模型不属于新 provider
-    // 或还是种子值 `mock-1` 时）。
     if let Some(value) = body.values.get("model_provider") {
         let provider = value.as_str().ok_or("model_provider must be a string")?;
         if !state.runtime.providers.is_available(provider) {
@@ -99,8 +103,6 @@ pub async fn update(
         }
     }
 
-    // 其余键都是"取出来 → 校验 → 归一化成字符串"同一种形状，逐条列出，
-    // 文案与改造前逐字一致（前端会把它们直接显示给用户）。
     normalized.text(
         &body,
         "model",
@@ -269,7 +271,6 @@ pub async fn update(
     ))
 }
 
-/// 校验通过的设置项（键 → 归一化后的字符串）。
 #[derive(Default)]
 struct SettingsDraft(Vec<(String, String)>);
 
@@ -282,7 +283,6 @@ impl SettingsDraft {
         self.0
     }
 
-    /// 布尔 → `"true"` / `"false"`。
     fn flag(
         &mut self,
         body: &UpdateRequest,
@@ -297,7 +297,6 @@ impl SettingsDraft {
         Ok(())
     }
 
-    /// 整数，闭区间。
     fn int(
         &mut self,
         body: &UpdateRequest,
@@ -318,7 +317,6 @@ impl SettingsDraft {
         Ok(())
     }
 
-    /// 浮点，闭区间（单价这类）。
     fn decimal(
         &mut self,
         body: &UpdateRequest,
@@ -339,7 +337,6 @@ impl SettingsDraft {
         Ok(())
     }
 
-    /// 文本，按 `TextRule` 校验。
     fn text(
         &mut self,
         body: &UpdateRequest,
@@ -363,7 +360,6 @@ impl SettingsDraft {
         Ok(())
     }
 
-    /// 枚举，值必须在 `allowed` 里。
     fn choice(
         &mut self,
         body: &UpdateRequest,
@@ -384,7 +380,6 @@ impl SettingsDraft {
         Ok(())
     }
 
-    /// 字符串数组，序列化成 JSON 存库。
     fn list(
         &mut self,
         body: &UpdateRequest,
@@ -419,14 +414,10 @@ impl SettingsDraft {
     }
 }
 
-/// 错误文案是 `&'static str` 常量，这里统一转成 `Result<_, &'static str>` 需要的形态。
-/// 少数需要拼接的消息（如 `{key} must be a string`）走 `leak`——它们只出现在校验失败
-/// 路径上，次数有限，长度也固定，泄漏的量可以忽略。
 fn message(text: &str) -> &'static str {
     Box::leak(text.to_string().into_boxed_str())
 }
 
-/// 文本项的校验规则。
 struct TextRule {
     not_string: &'static str,
     max_len: usize,
@@ -445,7 +436,6 @@ impl TextRule {
     }
 }
 
-/// 字符串数组项的校验规则。
 struct ListRule {
     not_list: &'static str,
     max_items: Option<(usize, &'static str)>,
@@ -485,7 +475,6 @@ impl ListRule {
     }
 }
 
-/// Notification types are dotted identifiers (`turn.completed`) plus the `*` wildcard.
 fn valid_kind(kind: &str) -> bool {
     kind.chars()
         .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-' | '*'))
@@ -508,7 +497,6 @@ mod tests {
         SettingsDraft::default()
     }
 
-    /// 布尔项统一存成 "true"/"false"——设置表是 KV 文本，控制台与运行时都按这个读。
     #[test]
     fn flags_normalize_to_text() {
         let body = body(&[
@@ -533,7 +521,6 @@ mod tests {
         );
     }
 
-    /// 区间外的整数必须被拒，且用的是各自的文案（前端直接展示给用户）。
     #[test]
     fn ints_outside_the_range_are_rejected() {
         let body = body(&[("max_steps", json!(500))]);
@@ -551,7 +538,6 @@ mod tests {
         assert_eq!(error, "max_steps must be between 1 and 100");
     }
 
-    /// `model` 不允许空串（空模型没法跑），`system_prompt` 允许清空。
     #[test]
     fn text_rules_differ_on_empty_values() {
         let body = body(&[("model", json!("")), ("system_prompt", json!(""))]);
@@ -588,7 +574,6 @@ mod tests {
         );
     }
 
-    /// 列表项：非数组、超条目上限、条目过长各自有自己的错误文案。
     #[test]
     fn list_rules_report_the_right_problem() {
         let mut d = draft();
@@ -631,8 +616,6 @@ mod tests {
         );
     }
 
-    /// 列表项会 trim。`always_allow_commands` 以前不 trim，和另外两个列表不一致；
-    /// 统一之后 " shell " 与 "shell" 存成同一个值——这是有意的归一化。
     #[test]
     fn list_entries_are_trimmed_and_stored_as_json() {
         let body = body(&[("always_allow_commands", json!([" shell ", "git status"]))]);
@@ -648,7 +631,6 @@ mod tests {
         assert_eq!(inner[0].1, r#"["shell","git status"]"#);
     }
 
-    /// 枚举项只接受白名单里的值。
     #[test]
     fn choices_are_restricted() {
         let body = body(&[("approval_mode", json!("sometimes"))]);

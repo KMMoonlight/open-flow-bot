@@ -209,7 +209,7 @@ export function SecretsPage({ title = "密钥与凭据", embedded = false }: { t
       />
 
       <p className="mb-3 text-[12px] leading-relaxed text-ink-muted">
-        凭证仅供你的账号及 Bot 使用，保存后不回显明文。
+        凭证保存在你的账号中，助手通过名称调用。
         <Link to="/connections" className="app-link ml-1">连接外部 MCP 服务</Link>
       </p>
 
@@ -228,8 +228,8 @@ export function SecretsPage({ title = "密钥与凭据", embedded = false }: { t
           {vaultDisabled ? (
             <EmptyState
               icon={Lock}
-              title="密钥库未启用"
-              description="请管理员检查服务端密钥配置；正常启动时会自动生成加密主密钥。"
+              title="启用密钥库"
+              description="管理员可在服务端配置密钥。服务启动时会自动生成加密主密钥。"
             />
           ) : secrets.loading ? (
             <LoadingRows rows={3} columns={3} />
@@ -238,8 +238,8 @@ export function SecretsPage({ title = "密钥与凭据", embedded = false }: { t
           ) : !secretRows.length ? (
             <EmptyState
               icon={KeyRound}
-              title="还没有密钥"
-              description="保存外部服务的 API Key、访问令牌或 OAuth 凭证，再在 MCP 服务中按名称选择。Authorization 认证请保存完整的 Bearer 令牌值。"
+              title="添加第一个密钥"
+              description="保存外部服务所需的访问密钥或授权凭证，供已连接的服务在授权范围内使用。"
             />
           ) : (
             <div className="overflow-x-auto">
@@ -269,17 +269,17 @@ export function SecretsPage({ title = "密钥与凭据", embedded = false }: { t
                           <button
                             type="button"
                             onClick={() => openSecret(entry)}
-                            className="btn btn-ghost h-7 gap-1 px-1.5 text-[11px]"
+                            className="btn btn-ghost h-8 gap-2 px-2 text-[13px]"
                           >
-                            <KeyRound size={13} />
+                            <KeyRound size={16} strokeWidth={1.5} />
                             更新
                           </button>
                           <button
                             type="button"
                             onClick={() => setDeleteSecret(entry)}
-                            className="btn btn-ghost h-7 gap-1 px-1.5 text-[11px] text-[#b42318]"
+                            className="btn btn-ghost h-8 gap-2 px-2 text-[13px] text-danger"
                           >
-                            <Trash2 size={13} />
+                            <Trash2 size={16} strokeWidth={1.5} />
                             删除
                           </button>
                         </div>
@@ -317,7 +317,7 @@ export function SecretsPage({ title = "密钥与凭据", embedded = false }: { t
           ) : !credentialRows.length ? (
             <EmptyState
               icon={Globe}
-              title="还没有站点凭据"
+              title="添加站点凭据"
               description="保存站点账号密码，浏览器工具在自动登录时会按站点取用。"
             />
           ) : (
@@ -336,7 +336,7 @@ export function SecretsPage({ title = "密钥与凭据", embedded = false }: { t
                     <tr key={`${entry.site}-${entry.username}`}>
                       <td>
                         <div className="font-semibold text-ink">{entry.site}</div>
-                        <div className="text-[11px] text-ink-faint">
+                        <div className="text-[12px] text-ink-faint">
                           {entry.scheme}:// · 端口 {entry.port}
                         </div>
                       </td>
@@ -351,17 +351,17 @@ export function SecretsPage({ title = "密钥与凭据", embedded = false }: { t
                           <button
                             type="button"
                             onClick={() => openCredential(entry)}
-                            className="btn btn-ghost h-7 gap-1 px-1.5 text-[11px]"
+                            className="btn btn-ghost h-8 gap-2 px-2 text-[13px]"
                           >
-                            <KeyRound size={13} />
+                            <KeyRound size={16} strokeWidth={1.5} />
                             更新
                           </button>
                           <button
                             type="button"
                             onClick={() => setDeleteCredential(entry)}
-                            className="btn btn-ghost h-7 gap-1 px-1.5 text-[11px] text-[#b42318]"
+                            className="btn btn-ghost h-8 gap-2 px-2 text-[13px] text-danger"
                           >
-                            <Trash2 size={13} />
+                            <Trash2 size={16} strokeWidth={1.5} />
                             删除
                           </button>
                         </div>
@@ -415,8 +415,8 @@ export function SecretsPage({ title = "密钥与凭据", embedded = false }: { t
             />
           </Field>
           <p className="text-[12px] text-ink-faint">
-            名称仅支持字母、数字与 <code className="font-mono">_ - .</code>；
-            写入后无法再读回明文，只能覆盖或删除。
+            名称支持字母、数字与 <code className="font-mono">_ - .</code>；
+            密钥加密保存，可按名称更新或删除。
           </p>
         </div>
       </Modal>
@@ -481,7 +481,7 @@ export function SecretsPage({ title = "密钥与凭据", embedded = false }: { t
             <strong className="font-mono font-semibold text-ink">
               {deleteSecret?.name}
             </strong>{" "}
-            会被删除，引用它的外部服务连接将无法认证。
+            将被删除。关联服务需要新的密钥完成认证。
           </>
         }
         confirmLabel="删除"
@@ -496,11 +496,11 @@ export function SecretsPage({ title = "密钥与凭据", embedded = false }: { t
         title="删除站点凭据？"
         message={
           <>
-            {deleteCredential?.site} 的账号{" "}
+            将删除 {deleteCredential?.site} 上账号{" "}
             <strong className="font-mono font-semibold text-ink">
               {deleteCredential?.username}
             </strong>{" "}
-            将不能再自动登录。
+            的自动登录凭据。
           </>
         }
         confirmLabel="删除"

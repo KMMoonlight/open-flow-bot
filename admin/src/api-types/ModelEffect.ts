@@ -1,0 +1,1 @@
+export type ModelEffect = { id: string, conversation_id: string, title: string, bot: string, bot_id: string, preview: string, inherits_model: boolean, inherits_provider: boolean, dynamic: boolean, inherits_budget: boolean, };

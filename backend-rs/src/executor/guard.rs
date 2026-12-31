@@ -18,6 +18,47 @@ pub enum GuardError {
     Io(#[from] std::io::Error),
 }
 
+fn ensure_directory(
+    root: &Path,
+    relative: &Path,
+    allow_links: bool,
+) -> Result<PathBuf, GuardError> {
+    let mut current = root.to_path_buf();
+    for part in relative.components() {
+        use std::path::Component;
+        match part {
+            Component::Normal(name) => current.push(name),
+            Component::CurDir => continue,
+            _ => return Err(GuardError::Escape),
+        }
+        match std::fs::create_dir(&current) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                if !allow_links && current.symlink_metadata()?.is_symlink() {
+                    return Err(GuardError::Escape);
+                }
+                current = current.canonicalize()?;
+                if !current.starts_with(root) {
+                    return Err(GuardError::Escape);
+                }
+                if !current.is_dir() {
+                    return Err(GuardError::NotDirectory);
+                }
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(current)
+}
+
+pub(super) fn scoped_root(base: &Path, scope: &str) -> Result<PathBuf, GuardError> {
+    if super::safe_scope(scope) != scope {
+        return Err(GuardError::Escape);
+    }
+    std::fs::create_dir_all(base)?;
+    ensure_directory(&base.canonicalize()?, Path::new(scope), false)
+}
+
 pub fn resolve_path(
     config: &ExecutorConfig,
     scope: &str,
@@ -30,15 +71,8 @@ pub fn resolve_path(
     } else {
         raw.trim()
     };
-    let workspace_root = config.workspace_for(scope);
-    let files_root = config.files_for(scope);
-    std::fs::create_dir_all(&workspace_root)?;
-    std::fs::create_dir_all(&files_root)?;
-    // Canonicalize the roots as well: the temp directory on macOS is reached
-    // through `/var` -> `/private/var`, and comparing a canonical child with a
-    // non-canonical root would reject every valid path.
-    let workspace_root = std::fs::canonicalize(&workspace_root)?;
-    let files_root = std::fs::canonicalize(&files_root)?;
+    let workspace_root = scoped_root(&config.workspace_dir, scope)?;
+    let files_root = scoped_root(&config.files_dir, &super::scope_root(scope))?;
     let candidate = if Path::new(raw).is_absolute() {
         PathBuf::from(raw)
     } else {
@@ -52,17 +86,23 @@ pub fn resolve_path(
             return Err(GuardError::Missing);
         }
         let parent = candidate.parent().unwrap_or(&workspace_root);
-        std::fs::create_dir_all(parent)?;
-        let parent = std::fs::canonicalize(parent)?;
+        let parent = if let Ok(relative) = parent.strip_prefix(&workspace_root) {
+            ensure_directory(&workspace_root, relative, true)?
+        } else if allow_files && parent.starts_with(&files_root) {
+            ensure_directory(
+                &files_root,
+                parent
+                    .strip_prefix(&files_root)
+                    .map_err(|_| GuardError::Escape)?,
+                true,
+            )?
+        } else {
+            return Err(GuardError::Escape);
+        };
         let target = match candidate.file_name() {
             Some(name) => parent.join(name),
             None => parent,
         };
-        // `exists()` follows symlinks, so a dangling link looks like a missing
-        // file. Refuse the leaf when it is a symlink instead of adding the raw
-        // name back to the path: the later open would follow it outside the
-        // workspace. A regular file that appeared between the two checks is
-        // canonicalized normally.
         match std::fs::symlink_metadata(&target) {
             Ok(metadata) if metadata.file_type().is_symlink() => return Err(GuardError::Escape),
             Ok(_) => std::fs::canonicalize(&target)?,
@@ -127,5 +167,27 @@ mod tests {
         let config = test_config(dir.path());
         let resolved = resolve_path(&config, "user", "sub/new.txt", false, false).unwrap();
         assert!(resolved.ends_with("sub/new.txt"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn scoped_roots_and_parent_creation_stay_inside_the_user_directory() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let config = test_config(dir.path());
+        let alice = resolve_path(&config, "alice", ".", false, true).unwrap();
+        let bob = resolve_path(&config, "bob", ".", false, true).unwrap();
+        std::os::unix::fs::symlink(&bob, alice.join(".worktrees")).unwrap();
+        for (scope, path) in [
+            ("alice", "../bob/new/a"),
+            ("alice", ".worktrees/new/a"),
+            ("alice/.worktrees/new", "."),
+            ("../bob", "new/a"),
+        ] {
+            assert!(matches!(
+                resolve_path(&config, scope, path, false, false),
+                Err(GuardError::Escape)
+            ));
+        }
+        assert!(!bob.join("new").exists());
     }
 }

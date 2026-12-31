@@ -10,8 +10,6 @@ use crate::db::events;
 use crate::events::WsFrame;
 use crate::state::AppState;
 
-/// 握手重放的上限。判定 `replay_truncated` 和实际拉取共用这个值：只改一处会
-/// 让客户端误判"还有更多"或"已完整"。
 pub(crate) const REPLAY_LIMIT: i64 = 200;
 
 #[derive(Deserialize)]
@@ -46,36 +44,37 @@ async fn handle_socket(mut socket: WebSocket, state: AppState) {
         }
     };
 
-    // 读不到水位时按 0 处理：连接继续，客户端会通过 REST 补齐历史。
+    let mut rx = state.bus.subscribe();
     let since_seq = hello.since_seq.max(0);
-    let max_seq = events::max_seq(&state.db, &device.user_id)
-        .await
-        .unwrap_or(0);
-    let replay_count = events::count_after(&state.db, &device.user_id, since_seq)
-        .await
-        .unwrap_or(0);
+    let Ok(max_seq) = events::max_seq(&state.db, &device.user_id).await else {
+        return;
+    };
+    let Ok(mut replay) =
+        events::replay(&state.db, &device.user_id, since_seq, REPLAY_LIMIT + 1).await
+    else {
+        return;
+    };
+    replay.retain(|frame| frame.seq <= max_seq);
     let hello_frame = WsFrame::Hello {
         device_id: device.id.clone(),
         server_seq: max_seq,
-        replay_truncated: replay_count > REPLAY_LIMIT,
+        replay_truncated: replay.len() > REPLAY_LIMIT as usize,
     };
     if send_frame(&mut socket, &hello_frame).await.is_err() {
         return;
     }
 
-    let replay = events::replay(&state.db, &device.user_id, since_seq, REPLAY_LIMIT)
-        .await
-        .unwrap_or_default();
-    for event in replay {
-        if send_frame(&mut socket, &WsFrame::from(event))
-            .await
-            .is_err()
+    let active = || crate::db::account_limits::connected(&state.db, &device.user_id, &device.id);
+    for event in replay.into_iter().take(REPLAY_LIMIT as usize) {
+        if !active().await
+            || send_frame(&mut socket, &WsFrame::from(event))
+                .await
+                .is_err()
         {
             return;
         }
     }
 
-    let mut rx = state.bus.subscribe();
     let mut ticker = interval(Duration::from_secs(20));
     ticker.tick().await;
     loop {
@@ -84,16 +83,15 @@ async fn handle_socket(mut socket: WebSocket, state: AppState) {
                 match frame {
                     Ok(frame) => {
                         let allowed = match &frame {
-                            WsFrame::Event { user_id, .. } => user_id == &device.user_id,
+                            WsFrame::Event { user_id, seq, .. } => user_id == &device.user_id && *seq > max_seq,
                             WsFrame::Delta { user_id, .. } => user_id == &device.user_id,
                             _ => true,
                         };
-                        if allowed && send_frame(&mut socket, &frame).await.is_err() {
+                        if allowed && (!active().await||send_frame(&mut socket, &frame).await.is_err()) {
                             break;
                         }
                     }
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    Err(_) => break,
                 }
             }
             message = socket.recv() => {

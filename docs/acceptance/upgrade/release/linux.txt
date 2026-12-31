@@ -1,0 +1,47 @@
+Linux ARM64 · Alpine 3.25.1 · kernel 7.3.9-0-virt · Docker 29.10.2 · Compose v5.8.1
+Disposable VM, 3 vCPU, 4 GiB RAM, synthetic data. No host data mount or published application port.
+Build images: debian:trixie-slim, rust:1.97-slim.
+Digest: sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
+Digest: sha256:8e8cf8f7fd54a2d23d5a743b3a03f56e26b6c774276c33fa0595111704ebb15c
+
+$ docker compose config --quiet   (copy of .env.example)
+PASS: sample environment compose configuration
+Services: api, admin, browser, caddy, executor, searxng
+
+$ bash scripts/verify-file-review.sh
+Production API image with INSTALL_FILE_REVIEW=true, no network uplink, read-only root, tmpfs, 2 GiB RAM.
+PASS: CSV, Excel totals, stale formula, Markdown, isolated HTML and original bytes
+PASS: PDF, Word, slides, overflow and blank page
+PASS: scanned pages and OCR confidence [92.6, 92.4]
+
+Additional conversion checks inside the API runtime layer:
+Python 3.13.5 · LibreOffice 26.8.3.1 · Poppler 25.03.0 · Tesseract 5.5.0 (chi_sim + eng)
+result.csv text [[]]
+result.xlsx text [[]]
+result.md text [[]]
+result.pdf text [[], (1, [], None), (2, [], None)]
+result.docx text [[], (1, [], None), (2, [], None)]
+result.pptx text [[], (1, [], None)]
+result.html text [['已提取静态内容与可展开图表', '外部资源已隔离']]
+overflow.pptx text [[], (1, ['文本框超出页面边界', '文字超出页面边界'], None)]
+stale.xlsx text [['Summary B4 公式合计待核对', '第 2 列合计待核对']]
+blank.pdf text [[], (1, ['空白页'], None)]
+scan.pdf text [[], (1, ['扫描页，需要 OCR 识别'], None)]
+raster.pdf ocr [[], (1, ['已提取 OCR 文字，请核对原图'], 92.6), (2, ['已提取 OCR 文字，请核对原图'], 92.4)]
+linked.docx text [['文档引用了外部资源，请核对原件']]
+linked.pptx text [['文档引用了外部资源，请核对原件']]
+linked.xlsx text [['文档引用了外部资源，请核对原件']]
+PASS: seccomp denies network sockets, allows Unix sockets
+
+$ bash scripts/verify-sandbox.sh
+Production executor image, non-root, --network none, --cap-drop ALL, no-new-privileges, SANDBOX_NETWORK=0.
+PASS: Bubblewrap /proc mode empty and in-sandbox command tools
+PASS: scoped mounts, environment, private network and kernel limits
+PASS: worktree quotas, suspension, restart, storage, time limit and process cleanup
+
+$ bash scripts/verify-workbench.sh
+Default API and executor images. Separate filesystems with shared loopback only. No host mounts or port forwarding.
+Repeated with the optional file review API image. Synthetic Git repository and local model stub.
+PASS: separate API and executor filesystems, branch, stale write, task file reference
+PASS: project test, terminal, Git CLI input and stop, static preview via API
+PASS: selective commit, confirmation bound to revision, fast-forward and final content

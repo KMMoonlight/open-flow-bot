@@ -1,0 +1,183 @@
+use personal_agent_backend::db;
+use sqlx::sqlite::SqlitePoolOptions;
+
+#[tokio::test]
+async fn ux06_to_18_preserve_a_previously_active_workspace() {
+    let db = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await
+        .unwrap();
+    let mut before = sqlx::migrate!("./migrations");
+    before.migrations.to_mut().retain(|m| m.version <= 65);
+    before.run(&db).await.unwrap();
+    sqlx::raw_sql(r#"
+      INSERT INTO devices(id,user_id,name,platform,token_hash,created_at)
+        VALUES('phone','default','Phone','web','hash','t');
+      INSERT INTO conversations(id,title,created_at,updated_at)
+        VALUES('chat','My chat','t','t');
+      INSERT INTO turns(id,conversation_id,status,created_at)
+        VALUES('first','chat','completed','t');
+      INSERT INTO messages(id,conversation_id,turn_id,role,content,created_at)
+        VALUES('ask','chat','first','user','original question'||char(10)||char(10)||'Attached files:'||char(10)||'- private path','t'),
+              ('reply','chat','first','assistant','original reply','t');
+      INSERT INTO notifications(id,user_id,type,title,body,data_json,created_at)
+        VALUES('notice','default','turn.completed','Done','summary','{"turn_id":"first","conversation_id":"chat"}','t');
+      INSERT INTO conversation_queues(conversation_id,revision,updated_at) VALUES('chat',12,'t');
+      INSERT INTO queue_items(id,conversation_id,client_msg_id,request_hash,position,text,attachments,created_at)
+        VALUES('queued','chat','client','digest',1,'follow assistant','[]','t');
+      INSERT INTO webhooks(id,name,secret,prompt_template,enabled,created_at)
+        VALUES('hook','Existing hook','test-hook','existing template',1,'t');
+      INSERT INTO bot_teams(id,user_id,name,coordinator_id,created_at,updated_at)
+        VALUES('team','default','My team','default','t','t');
+      INSERT INTO weekly_records VALUES('default','draft','weekly',
+        '{"state":"uncertain","delivery_key":"confirmed-once","body":"previous draft"}','t');
+      INSERT INTO dev_sessions(id,user_id,turn_id,device_id,scope,kind,revision,status,stdout,created_at,expires_at)
+        VALUES('old-cli','default','first','phone','default','cli','sha','exited','old receipt','t','t');
+    "#).execute(&db).await.unwrap();
+    for _ in 0..2 {
+        sqlx::migrate!("./migrations").run(&db).await.unwrap();
+    }
+    let unread = db::activity::unread(&db, "default").await.unwrap();
+    assert_eq!(unread.len(), 1);
+    assert_eq!(unread[0].turn.as_deref(), Some("first"));
+    assert_eq!(unread[0].conversation.as_deref(), Some("chat"));
+    let answer_seq: i64 = sqlx::query_scalar("SELECT seq FROM messages WHERE id='reply'")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(unread[0].message_seq, Some(answer_seq));
+    let inbox = db::notifications::list(&db, "default", false, None, 5, 0)
+        .await
+        .unwrap();
+    let data: serde_json::Value = serde_json::from_str(&inbox[0].data_json).unwrap();
+    assert_eq!(data["message_seq"], answer_seq);
+    assert_eq!(data["subject"]["title"], "My chat");
+    assert_eq!(data["subject"]["request"], "original question");
+    assert!(!inbox[0].data_json.contains("private path"));
+    let stored = db::notifications::get(&db, "default", "notice")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!stored.data_json.contains("original question"));
+    assert_eq!(
+        db::reports::history(&db, "default").await.unwrap(),
+        (true, false)
+    );
+    let kept: i64=sqlx::query_scalar(r#"
+       SELECT (SELECT count(*) FROM messages WHERE content='original reply')
+        + (SELECT count(*) FROM webhooks WHERE enabled=1 AND event_name IS NULL AND prompt_template='existing template')
+        + (SELECT count(*) FROM bot_teams WHERE chat_id IS NULL AND name='My team')
+        + (SELECT count(*) FROM weekly_records WHERE json_extract(body,'$.delivery_key')='confirmed-once'
+            AND json_extract(body,'$.state')='uncertain')
+        + (SELECT count(*) FROM queue_items q JOIN conversation_queues c USING(conversation_id)
+            WHERE q.position=1 AND q.text='follow assistant' AND q.model_choice IS NULL AND c.revision=12)
+    "#).fetch_one(&db).await.unwrap();
+    assert_eq!(kept, 5);
+    let created: i64 = sqlx::query_scalar(
+        "SELECT (SELECT count(*) FROM saved_results)+(SELECT count(*) FROM conversation_models)
+         +(SELECT count(*) FROM project_exchanges)+(SELECT count(*) FROM project_sessions)
+         +(SELECT count(*) FROM browser_places)+(SELECT count(*) FROM draft_transfers)",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(created, 0);
+    assert!(
+        db::workbench::code_runs(&db, "default", "chat", "default")
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let sessions = db::workbench::recent(&db, "default", "first")
+        .await
+        .unwrap();
+    assert_eq!(sessions[0].stdout, "old receipt");
+    assert!(sessions[0].code.is_none());
+
+    sqlx::raw_sql(r#"
+      INSERT INTO active_views VALUES('phone','tab',unixepoch()+30);
+      INSERT INTO secrets(id,user_id,name,value_nonce,value_ciphertext,created_at,updated_at)
+        VALUES('key','draft-transfer:default','copy','n','encrypted','t','t');
+      INSERT INTO draft_transfers(id,user_id,sender,conversation_id,bot_id,chars,files,created_at,expires_at)
+        VALUES('copy','default','phone','chat','default',3,0,'t','z');
+      UPDATE devices SET revoked_at='later' WHERE id='phone';
+    "#).execute(&db).await.unwrap();
+    let leftover: i64 = sqlx::query_scalar(
+        "SELECT (SELECT count(*) FROM active_views)
+        +(SELECT count(*) FROM draft_transfers)+(SELECT count(*) FROM secrets WHERE id='key')",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(leftover, 0);
+    assert!(
+        sqlx::query("PRAGMA foreign_key_check")
+            .fetch_all(&db)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn ux08_attachment_order_survives_upgrade_copy_and_compaction() {
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await
+        .unwrap();
+    let mut before = sqlx::migrate!("./migrations");
+    before.migrations.to_mut().retain(|m| m.version <= 75);
+    before.run(&pool).await.unwrap();
+    sqlx::raw_sql(
+        r#"
+      INSERT INTO conversations(id,title,created_at,updated_at)
+       VALUES('a','Original','t','t'),('b','Copy','t','t');
+      INSERT INTO messages(seq,id,conversation_id,role,content,created_at)
+       VALUES(21,'original','a','user','compare','t'),(22,'copy','b','user','compare','t');
+      INSERT INTO files(id,sha256,name,mime,size,path,created_at)
+       VALUES('z','h1','one','text/plain',7,'p1','t'),('a','h2','two','text/plain',7,'p2','t'),
+             ('r','h3','three','text/plain',7,'p3','t'),('d','h4','four','text/plain',7,'p4','t');
+      INSERT INTO message_attachments(message_seq,file_id) VALUES(21,'z'),(21,'a');
+    "#,
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+    sqlx::query("PRAGMA reverse_unordered_selects=ON")
+        .execute(&pool)
+        .await
+        .unwrap();
+    for file in ["r", "a", "d"] {
+        db::messages::attach_file(&pool, 21, file).await.unwrap();
+    }
+    {
+        let mut tx = pool.begin().await.unwrap();
+        db::messages::copy_attachments(&mut tx, 21, 22, "default")
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+    sqlx::query("VACUUM").execute(&pool).await.unwrap();
+    for (seq, chat) in [(21, "a"), (22, "b")] {
+        let rows = db::messages::attachments_for(&pool, &[seq]).await.unwrap();
+        let expected = ["z", "a", "r", "d"];
+        assert_eq!(
+            rows.iter().map(|f| f.file_id.as_str()).collect::<Vec<_>>(),
+            expected
+        );
+        let mut conn = pool.acquire().await.unwrap();
+        let preview = db::branches::files(&mut conn, chat, seq, "default")
+            .await
+            .unwrap();
+        assert_eq!(
+            preview
+                .iter()
+                .map(|f| f.file_id.as_str())
+                .collect::<Vec<_>>(),
+            expected
+        );
+    }
+}

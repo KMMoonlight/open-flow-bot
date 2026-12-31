@@ -1,9 +1,3 @@
-//! 工具调用落库之前的预处理：MCP 桥展开 + `pre_tool_call` 钩子。
-//!
-//! 时点是刻意的：钩子跑在"assistant 消息落库"和"审批决策"之前，因此钩子改写后的
-//! 参数才是用户批准的那份、也才是模型历史里看到的那份。hardline 与 deny 名单会在
-//! 最终参数上再判一次（`approval.rs`）。
-
 use std::collections::HashMap;
 
 use anyhow::Result;
@@ -15,17 +9,13 @@ use crate::agent::types::ToolCall;
 use crate::db::models::TurnRow;
 use crate::services::hooks;
 
-/// 钩子对每个调用的处置结果。
 #[derive(Default)]
 pub(crate) struct PreToolOutcome {
-    /// 被钩子拦下的调用（call id → 原因），执行阶段换成一条 tool 错误。
     pub blocked: HashMap<String, String>,
-    /// 被钩子预先放行的调用（call id → 备注），审批阶段直接放行。
     pub approved: HashMap<String, String>,
 }
 
 impl AgentRuntime {
-    /// 就地展开 MCP 桥并跑 `pre_tool_call` 钩子，返回值供后面的审批与执行阶段使用。
     pub(crate) async fn prepare_tool_calls(
         &self,
         turn: &TurnRow,
@@ -40,7 +30,6 @@ impl AgentRuntime {
         }
         let scope = turn_scope(turn);
         for call in calls.iter_mut() {
-            // 白名单外的调用留给审批阶段补 tool 结果，没必要再问钩子。
             if !tool_permitted(&call.name, allowed_tools, disabled_tools) {
                 continue;
             }
@@ -119,7 +108,6 @@ mod tests {
         (dir, state, turn)
     }
 
-    /// 没有工具调用时不做任何事：不跑钩子、不写 blocked/approved。
     #[tokio::test]
     async fn empty_call_list_is_a_noop() {
         let (_dir, state, turn) = setup().await;
@@ -134,7 +122,6 @@ mod tests {
         assert!(outcome.approved.is_empty());
     }
 
-    /// 没配 `pre_tool_call` 钩子时，调用的参数原样保留（不被改写、不被拦）。
     #[tokio::test]
     async fn calls_pass_through_when_no_hook_is_configured() {
         let (_dir, state, turn) = setup().await;

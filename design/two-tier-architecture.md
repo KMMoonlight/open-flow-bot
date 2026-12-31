@@ -65,7 +65,7 @@ WencyBot 运行在用户自己的服务器上，通过浏览器提供会话、�
 
 通知保存在服务端收件箱，可在控制台查看、标记已读或删除。通知中的 `deep_link` 使用 Web 页面路径：审批指向 `/approvals`，会话指向 `/conversations/{id}`。
 
-通知可以发送到设备注册的 HTTP(S) Webhook，也可以通过 `PUSH_WEBHOOK_URL` 发送到统一通知服务。设备通知注册的 provider 只支持 `webhook`。数据库升级会清除其他 provider 的旧注册，保留 Webhook 订阅。
+设备 Webhook 通过 `/v1/devices/{device_id}/push` 注册，也可以配置 `PUSH_WEBHOOK_URL` 接入统一通知服务。浏览器推送在 `/v1/web-push` 单独授权和停用。两者的设置与站内未读状态见[推送与通知](../docs/reference.md#推送与通知)。
 
 ## 外部服务凭证
 
@@ -92,4 +92,4 @@ design/        架构设计
 research/      第三方产品调研与模块对比
 ```
 
-CI 验证 Rust 格式与全部测试，以及控制台类型检查和生产构建。后续实现以 Rust 后端和 Web 控制台为准；第三方调研中的入口与平台对比不代表本项目的开发计划。
+[工程维护清单](../docs/backlog.md)按改动范围列出测试和验证入口。产品规划见[第二轮升级手册](../docs/product-upgrade-v2.md)，第三方产品调研保留在 [research](../research/)。

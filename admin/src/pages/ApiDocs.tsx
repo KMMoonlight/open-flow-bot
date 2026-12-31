@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import {
   BookOpen,
   Check,
@@ -22,8 +22,6 @@ import {
   Spinner,
   useToast,
 } from "@/components/ui";
-
-/* ---------- OpenAPI 的最小类型 ---------- */
 
 type JsonSchema = {
   $ref?: string;
@@ -82,11 +80,11 @@ type OpenApiSpec = {
 const METHODS = ["get", "post", "put", "patch", "delete"] as const;
 
 const METHOD_TONE: Record<string, string> = {
-  get: "text-[#0b6b3a] bg-[#e9f6ee]",
-  post: "text-[#005bab] bg-primary-wash",
-  put: "text-[#8a4b00] bg-[#fdf2e6]",
-  patch: "text-[#6a2ba8] bg-[#f4ecfd]",
-  delete: "text-[#b42318] bg-[#fdeceb]",
+  get: "text-positive bg-positive-wash",
+  post: "text-primary-active bg-primary-wash",
+  put: "text-warning bg-warning-wash",
+  patch: "text-info-purple bg-info-purple-wash",
+  delete: "text-danger bg-danger-wash",
 };
 
 const STATUS_TONE = (code: string) => {
@@ -95,8 +93,6 @@ const STATUS_TONE = (code: string) => {
   if (code.startsWith("4")) return "orange" as const;
   return "red" as const;
 };
-
-/* ---------- schema → 示例值 ---------- */
 
 function refName(ref: string) {
   return ref.split("/").pop() ?? ref;
@@ -240,8 +236,6 @@ function curlFor(
   return lines.join(" \\\n");
 }
 
-/* ---------- 页面 ---------- */
-
 type Endpoint = {
   id: string;
   method: string;
@@ -323,23 +317,8 @@ export function ApiDocsPage() {
     return order.map((tag) => ({ tag, items: buckets.get(tag)! }));
   }, [endpoints, filter, tagMeta]);
 
-  const visibleIds = useMemo(
-    () => new Set(grouped.flatMap((group) => group.items.map((item) => item.id))),
-    [grouped],
-  );
-
-  const selected =
-    endpoints.find((endpoint) => endpoint.id === selectedId) ??
-    (filter.trim()
-      ? grouped[0]?.items[0]
-      : endpoints[0]) ??
-    null;
-
-  useEffect(() => {
-    if (selectedId && !visibleIds.has(selectedId) && filter.trim()) {
-      setSelectedId(null);
-    }
-  }, [filter, selectedId, visibleIds]);
+  const visible = grouped.flatMap((group) => group.items);
+  const selected = visible.find((endpoint) => endpoint.id === selectedId) ?? visible[0] ?? null;
 
   async function copy(text: string, key: string) {
     try {
@@ -347,14 +326,14 @@ export function ApiDocsPage() {
       setCopied(key);
       window.setTimeout(() => setCopied(null), 1600);
     } catch {
-      toast.push("复制失败，请手动选择文本", "error");
+      toast.push("可选中文本手动复制", "error");
     }
   }
 
   const origin = typeof window === "undefined" ? "" : window.location.origin;
 
   return (
-    <div>
+    <div className="animate-fade-up">
       <PageHeader
         title="API 文档"
         actions={
@@ -366,9 +345,9 @@ export function ApiDocsPage() {
               href="/v1/openapi.json"
               target="_blank"
               rel="noreferrer"
-              className="btn btn-secondary h-8 gap-1.5 px-2.5 text-[12px]"
+              className="btn btn-utility btn-sm gap-2"
             >
-              <ExternalLink size={13} />
+              <ExternalLink size={16} strokeWidth={1.5} />
               原始 OpenAPI JSON
             </a>
           </>
@@ -385,8 +364,8 @@ export function ApiDocsPage() {
       ) : !endpoints.length ? (
         <EmptyState
           icon={BookOpen}
-          title="没有可展示的接口"
-          description="openapi.json 里没有解析到任何 path。"
+          title="接口定义待加载"
+          description="载入接口定义后可查看路径和参数。"
         />
       ) : (
         <div className="grid gap-3 lg:grid-cols-[290px_minmax(0,1fr)]">
@@ -395,30 +374,30 @@ export function ApiDocsPage() {
               <div className="border-b border-hairline p-2">
                 <div className="relative">
                   <SearchIcon
-                    size={13}
-                    className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-ink-faint"
+                    size={16} strokeWidth={1.5}
+                    className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-ink-faint"
                   />
                   <Input
                     value={filter}
                     onChange={(event) => setFilter(event.target.value)}
                     placeholder="搜索路径、摘要或分组"
-                    className="h-8 pl-7 text-[12px]"
+                    className="h-9 pl-9 text-[13px]"
                   />
                 </div>
-                <div className="mt-1.5 px-0.5 text-[11px] text-ink-faint">
+                <div className="mt-2 px-1 text-[12px] text-ink-faint">
                   {endpoints.length} 个接口 · {tagMeta.size} 个分组
-                  {filter.trim() ? ` · 命中 ${visibleIds.size}` : ""}
+                  {filter.trim() ? ` · 命中 ${visible.length}` : ""}
                 </div>
               </div>
-              <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
+              <div className="min-h-0 flex-1 overflow-y-auto p-2">
                 {!grouped.length ? (
                   <div className="px-2 py-6 text-center text-[12px] text-ink-faint">
-                    没有匹配的接口
+                    换个关键词查找接口
                   </div>
                 ) : (
                   grouped.map((group) => (
                     <div key={group.tag} className="mb-2 last:mb-0">
-                      <div className="px-1.5 py-1 text-[10px] font-medium tracking-[0.2px] text-ink-faint uppercase">
+                      <div className="px-2 py-1 text-[12px] font-medium text-ink-faint">
                         {tagMeta.get(group.tag)?.label ?? group.tag}
                       </div>
                       <div className="space-y-px">
@@ -429,8 +408,9 @@ export function ApiDocsPage() {
                               key={endpoint.id}
                               type="button"
                               onClick={() => setSelectedId(endpoint.id)}
+                              aria-pressed={active}
                               className={
-                                "flex w-full items-start gap-1.5 rounded px-1.5 py-1 text-left transition-colors " +
+                                "flex min-h-11 w-full items-start gap-2 rounded px-2 py-1 text-left transition-colors " +
                                 (active
                                   ? "bg-primary-wash"
                                   : "hover:bg-canvas")
@@ -438,7 +418,7 @@ export function ApiDocsPage() {
                             >
                               <span
                                 className={
-                                  "mt-px shrink-0 rounded px-1 py-px font-mono text-[9px] font-semibold uppercase " +
+                                  "mt-px shrink-0 rounded px-1 py-px font-mono text-[12px] font-semibold uppercase " +
                                   (METHOD_TONE[endpoint.method] ?? "bg-canvas text-ink-muted")
                                 }
                               >
@@ -447,13 +427,13 @@ export function ApiDocsPage() {
                               <span className="min-w-0">
                                 <span
                                   className={
-                                    "block truncate font-mono text-[11px] " +
+                                    "block truncate font-mono text-[12px] " +
                                     (active ? "text-primary-active" : "text-ink-secondary")
                                   }
                                 >
                                   {endpoint.path}
                                 </span>
-                                <span className="block truncate text-[11px] leading-4 text-ink-faint">
+                                <span className="block truncate text-[12px] leading-4 text-ink-faint">
                                   {endpoint.operation.summary ?? "—"}
                                 </span>
                               </span>
@@ -495,8 +475,6 @@ export function ApiDocsPage() {
   );
 }
 
-/* ---------- 单个接口 ---------- */
-
 function OperationDetail({
   endpoint,
   schemas,
@@ -525,11 +503,11 @@ function OperationDetail({
   return (
     <div className="space-y-3">
       <Card>
-        <div className="border-b border-hairline px-3.5 py-2.5">
-          <div className="flex flex-wrap items-center gap-1.5">
+        <div className="border-b border-hairline px-4 py-3">
+          <div className="flex flex-wrap items-center gap-2">
             <span
               className={
-                "rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase " +
+                "rounded px-2 py-0.5 font-mono text-[12px] font-semibold uppercase " +
                 (METHOD_TONE[endpoint.method] ?? "bg-canvas text-ink-muted")
               }
             >
@@ -547,29 +525,29 @@ function OperationDetail({
                     `curl:${endpoint.id}`,
                   )
                 }
-                className="btn btn-ghost h-7 gap-1 px-1.5 text-[11px]"
+                className="btn btn-ghost h-8 gap-2 px-2 text-[13px]"
                 title="复制 curl"
               >
                 {copied === `curl:${endpoint.id}` ? (
-                  <Check size={12} />
+                  <Check size={16} strokeWidth={1.5} />
                 ) : (
-                  <Copy size={12} />
+                  <Copy size={16} strokeWidth={1.5} />
                 )}
                 curl
               </button>
             </div>
           </div>
-          <div className="mt-1.5 text-[13px] font-medium text-ink">
+          <div className="mt-2 text-[13px] font-medium text-ink">
             {operation.summary ?? endpoint.path}
           </div>
-          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+          <div className="mt-1 flex flex-wrap items-center gap-2">
             <Badge tone={secured ? "blue" : "green"} className="gap-1">
-              {secured ? <Lock size={10} /> : <Unlock size={10} />}
+              {secured ? <Lock size={13} strokeWidth={1.5} /> : <Unlock size={13} strokeWidth={1.5} />}
               {secured ? "需要 Bearer token" : "公开"}
             </Badge>
             <Badge tone="neutral">{tagLabel}</Badge>
             {operation.operationId ? (
-              <span className="font-mono text-[10px] text-ink-faint">
+              <span className="font-mono text-[12px] text-ink-faint">
                 {operation.operationId}
               </span>
             ) : null}
@@ -577,7 +555,7 @@ function OperationDetail({
         </div>
 
         {operation.description ? (
-          <p className="border-b border-hairline px-3.5 py-2.5 text-[12px] leading-relaxed whitespace-pre-line text-ink-muted">
+          <p className="border-b border-hairline px-4 py-3 text-[12px] leading-relaxed whitespace-pre-line text-ink-muted">
             {operation.description}
           </p>
         ) : null}
@@ -604,13 +582,13 @@ function OperationDetail({
                           {parameter.name}
                         </span>
                         {parameter.required ? (
-                          <span className="ml-1 text-[11px] text-[#b42318]">*</span>
+                          <span className="ml-1 text-[12px] text-danger">*</span>
                         ) : null}
                       </td>
-                      <td className="text-[11px] text-ink-muted">
+                      <td className="text-[12px] text-ink-muted">
                         {parameter.in ?? "—"}
                       </td>
-                      <td className="font-mono text-[11px] text-ink-muted">
+                      <td className="font-mono text-[12px] text-ink-muted">
                         {paramType(parameter)}
                       </td>
                       <td className="hidden text-[12px] text-ink-muted md:table-cell">
@@ -657,7 +635,7 @@ function OperationDetail({
                 Object.values(response.content ?? {})[0]?.schema;
               return (
                 <div key={code}>
-                  <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
                     <Badge tone={STATUS_TONE(code)} className="font-mono">
                       {code}
                     </Badge>
@@ -665,13 +643,13 @@ function OperationDetail({
                       {response.description ?? "—"}
                     </span>
                     {schema && schemaLabel(schema) !== "Error" ? (
-                      <span className="font-mono text-[10px] text-ink-faint">
+                      <span className="font-mono text-[12px] text-ink-faint">
                         {schemaLabel(schema)}
                       </span>
                     ) : null}
                   </div>
                   {schema && code.startsWith("2") ? (
-                    <div className="mt-1.5">
+                    <div className="mt-2">
                       <CodeBlock
                         value={JSON.stringify(
                           schemaExample(schema, schemas),
@@ -685,7 +663,7 @@ function OperationDetail({
               );
             })}
             {!responses.length ? (
-              <div className="text-[12px] text-ink-faint">没有声明响应</div>
+              <div className="text-[12px] text-ink-faint">响应格式由服务端定义</div>
             ) : null}
           </div>
         </Section>
@@ -697,14 +675,14 @@ function OperationDetail({
         </Section>
       </Card>
 
-      <div className="flex items-start gap-2 rounded-lg border border-hairline bg-canvas px-3 py-2.5 text-[12px] text-ink-muted">
-        <BookOpen size={14} className="mt-0.5 shrink-0 text-ink-faint" />
+      <div className="flex items-start gap-2 rounded-lg border border-hairline bg-canvas px-3 py-3 text-[12px] text-ink-muted">
+        <BookOpen size={16} strokeWidth={1.5} className="mt-1 shrink-0 text-ink-faint" />
         <div>
           <span className="font-medium text-ink">{tagLabel}</span>
           {tagDescription ? ` — ${tagDescription}` : null}
-          <span className="mt-1 block text-[11px] text-ink-faint">
+          <span className="mt-1 block text-[12px] text-ink-faint">
             本页由 <code className="font-mono">openapi.json</code>{" "}
-            实时渲染；接口若有变动，刷新即可。示例值是按 schema 生成的占位符，不是真实数据。
+            实时生成，刷新即可查看更新。示例值根据接口定义生成。
           </span>
         </div>
       </div>
@@ -724,13 +702,13 @@ function Section({
   children: ReactNode;
 }) {
   return (
-    <div className="border-b border-hairline px-3.5 py-2.5 last:border-b-0">
-      <div className="mb-1.5 flex items-center gap-1.5">
-        <span className="text-[11px] font-medium tracking-[0.2px] text-ink-faint uppercase">
+    <div className="border-b border-hairline px-4 py-3 last:border-b-0">
+      <div className="mb-2 flex items-center gap-2">
+        <span className="text-[12px] font-medium text-ink-faint">
           {title}
         </span>
         {hint ? (
-          <span className="font-mono text-[10px] text-ink-faint">{hint}</span>
+          <span className="font-mono text-[12px] text-ink-faint">{hint}</span>
         ) : null}
         {copy ? <span className="ml-auto">{copy}</span> : null}
       </div>
@@ -750,10 +728,10 @@ function CopyButton({
     <button
       type="button"
       onClick={onClick}
-      className="btn btn-ghost h-6 gap-1 px-1.5 text-[10px]"
+      className="btn btn-ghost h-7 gap-1.5 px-2 text-[12px]"
       title="复制"
     >
-      {active ? <Check size={11} /> : <Copy size={11} />}
+      {active ? <Check size={14} strokeWidth={1.5} /> : <Copy size={14} strokeWidth={1.5} />}
       {active ? "已复制" : "复制"}
     </button>
   );
@@ -761,7 +739,7 @@ function CopyButton({
 
 function CodeBlock({ value }: { value: string }) {
   return (
-    <pre className="max-h-[320px] overflow-auto rounded-lg border border-hairline bg-canvas p-2.5 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-ink-secondary">
+    <pre className="max-h-[320px] overflow-auto rounded-lg border border-hairline bg-canvas p-3 font-mono text-[12px] leading-relaxed whitespace-pre-wrap text-ink-secondary">
       {value}
     </pre>
   );

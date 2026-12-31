@@ -62,8 +62,8 @@ export function PluginsPage() {
 
       <div className="relative mb-3 max-w-sm">
         <SearchIcon
-          size={14}
-          className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-faint"
+          size={16} strokeWidth={1.5}
+          className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-faint"
         />
         <Input
           value={query}
@@ -82,7 +82,7 @@ export function PluginsPage() {
           ) : !rows.length ? (
             <EmptyState
               icon={Package}
-              title="没有匹配的插件"
+              title={query.trim() ? "没有匹配的插件" : "暂无已安装插件"}
               description="插件通过 WENCY_PLUGIN_DIR 指向的目录加载，提供额外的工具与生命周期钩子。"
             />
           ) : (
@@ -107,16 +107,16 @@ export function PluginsPage() {
                         >
                           <td className="text-ink-faint">
                             {open ? (
-                              <ChevronDown size={14} />
+                              <ChevronDown size={16} strokeWidth={1.5} />
                             ) : (
-                              <ChevronRight size={14} />
+                              <ChevronRight size={16} strokeWidth={1.5} />
                             )}
                           </td>
                           <td>
                             <div className="font-semibold text-ink">
                               {plugin.name}
                             </div>
-                            <div className="text-[11px] text-ink-faint">
+                            <div className="text-[12px] text-ink-faint">
                               {plugin.description || "—"}
                             </div>
                           </td>
@@ -128,7 +128,7 @@ export function PluginsPage() {
                               </Badge>
                             </div>
                           </td>
-                          <td className="hidden font-mono text-[11px] text-ink-faint lg:table-cell">
+                          <td className="hidden font-mono text-[12px] text-ink-faint lg:table-cell">
                             {plugin.source}
                           </td>
                         </tr>
@@ -144,7 +144,7 @@ export function PluginsPage() {
                                       plugin.tools.map((tool) => (
                                         <span
                                           key={tool}
-                                          className="rounded bg-white px-1.5 py-0.5 font-mono text-[11px] text-ink-muted"
+                                          className="rounded border border-hairline bg-surface px-2 py-1 font-mono text-[12px] text-ink-muted"
                                         >
                                           {tool}
                                         </span>
@@ -163,7 +163,7 @@ export function PluginsPage() {
                                       plugin.hooks.map((hook) => (
                                         <span
                                           key={hook}
-                                          className="rounded bg-white px-1.5 py-0.5 font-mono text-[11px] text-ink-muted"
+                                          className="rounded border border-hairline bg-surface px-2 py-1 font-mono text-[12px] text-ink-muted"
                                         >
                                           {hook}
                                         </span>

@@ -29,17 +29,22 @@ jobs:
       - name: Tests
         run: cargo test --all-targets
         env:
-          # Tests must not depend on a developer's local .env; pin the values
-          # that change behaviour instead of inheriting ambient settings.
           RUST_LOG: warn
-      # 文档注释里的坏链接、坏代码块只有 doc 才会发现。当前是 0 warning，所以钉死成
-      # 硬失败——否则它会慢慢涨回去，而没人会手动跑 `cargo doc`。
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Agent evaluation (offline, scripted responses)
+        run: |
+          cargo build --locked --bin api --bin executor
+          node --test ../eval/metrics.test.mjs
+          node ../eval/run.mjs
+      - name: API recovery after crash and shutdown
+        run: node ../eval/run.mjs --stability 2
+        timeout-minutes: 2
       - name: Docs
         run: cargo doc --no-deps
         env:
           RUSTDOCFLAGS: -D warnings
-      # 已经清到 0 warning，所以钉死成硬失败。新增一条 warning 就必须顺手修掉，
-      # 否则它会像之前那 30 条一样攒下来、再没人回头看。
       - name: Clippy
         run: cargo clippy --all-targets
         env:
@@ -78,7 +83,7 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: admin/package-lock.json
-      - run: cargo build --manifest-path backend-rs/Cargo.toml --bin api
+      - run: cargo build --locked --manifest-path backend-rs/Cargo.toml --bin api --bin executor
       - run: npm ci
         working-directory: admin
       - run: npx playwright install --with-deps chromium
@@ -91,8 +96,120 @@ jobs:
         working-directory: admin
         env:
           WEB_TEST_PREVIEW: "1"
+      - run: npm run test:interface
+        working-directory: admin
+        env:
+          WEB_TEST_PREVIEW: "1"
+      - run: npm run test:queue
+        working-directory: admin
+        env:
+          WEB_TEST_PREVIEW: "1"
+      - run: npm run test:progress
+        working-directory: admin
+        env:
+          WEB_TEST_PREVIEW: "1"
+      - run: npm run test:decisions
+        working-directory: admin
+        env:
+          WEB_TEST_PREVIEW: "1"
+      - run: npm run test:review
+        working-directory: admin
+        env:
+          WEB_TEST_PREVIEW: "1"
+      - run: npm run test:boards
+        working-directory: admin
+        env:
+          WEB_TEST_PREVIEW: "1"
+      - run: npm run test:reports
+        working-directory: admin
+        env:
+          WEB_TEST_PREVIEW: "1"
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends python3-docx python3-pptx python3-openpyxl python3-reportlab python3-pdfminer python3-pil libreoffice-impress libreoffice-writer poppler-utils fonts-dejavu-core libseccomp2 tesseract-ocr tesseract-ocr-eng tesseract-ocr-chi-sim apache2-bin apache2-utils unzip
+      - run: npm run test:files
+        working-directory: admin
+        env:
+          FILE_REVIEW_PYTHON: /usr/bin/python3
+          WEB_TEST_OCR: "1"
+          WEB_TEST_PREVIEW: "1"
+      - run: npm run test:review -- --web-only --delivery-only
+        working-directory: admin
+        env:
+          FILE_REVIEW_PYTHON: /usr/bin/python3
+          WEB_TEST_INSPECT: "1"
+          WEB_TEST_PREVIEW: "1"
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: browser
+      - run: npm run test:handoff
+        working-directory: admin
+        env:
+          WEB_TEST_PREVIEW: "1"
+      - run: npm run test:skills
+        working-directory: admin
+        env:
+          WEB_TEST_PREVIEW: "1"
+      - run: npm run test:memory
+        working-directory: admin
+        env:
+          WEB_TEST_PREVIEW: "1"
+      - run: npm run test:mobile
+        working-directory: admin
+        env:
+          WEB_TEST_PREVIEW: "1"
+      - run: npm run test:projects
+        working-directory: admin
+        env:
+          WEB_TEST_PREVIEW: "1"
+      - run: npm run test:branch-teams
+        working-directory: admin
+        env:
+          WEB_TEST_PREVIEW: "1"
+      - name: Workspace flows for UX06 to UX18
+        working-directory: admin
+        env:
+          WEB_TEST_PREVIEW: "1"
+          FILE_REVIEW_PYTHON: /usr/bin/python3
+        run: |
+          for suite in activity start materials lookup models documents routines delegation exchange places receive session journey
+          do
+            npm run "test:$suite"
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: web-screenshots
           path: admin/test-results/
+
+  developer-workspaces:
+    name: Workspace, account isolation and recovery
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: backend-rs
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: admin/package-lock.json
+      - run: cargo build --locked --manifest-path backend-rs/Cargo.toml --bin api --bin executor --bin admin
+      - run: npm ci && npx playwright install chromium && npm run build
+        working-directory: admin
+      - run: npm run test:isolation && npm run test:workbench
+        working-directory: admin
+        env:
+          WEB_TEST_PREVIEW: "1"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: workspace-checks
+          path: admin/test-results/
+
+  sandbox:
+    name: Linux executor isolation and workbench
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash scripts/verify-sandbox.sh
+      - run: bash scripts/verify-workbench.sh

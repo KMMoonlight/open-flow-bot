@@ -1,0 +1,29 @@
+
+.ws-doc-import,.ws-result-actions { font-size:13px; color:var(--color-ink-secondary); border-radius:12px; border:1px solid var(--ws-border); padding: 12px; margin: 8px 0; overflow-wrap:anywhere; min-width:0; }
+.ws-doc-import { max-height:min(380px,48dvh); overflow:auto; }
+.ws-doc-import .up-body { white-space:pre-wrap; max-height:115px; overflow:auto; }
+.ws-result-actions select { max-width:100%; min-width:0; }
+.ws-result-actions summary { padding-block: 8px; font-size:13px; cursor:pointer; }
+.ws-doc-connection,.ws-delivery-summary { display:grid; gap: 8px; overflow-wrap:anywhere; }
+.ws-delivery-summary { padding: 12px; border-radius:10px; background:var(--ws-sidebar); }
+@media (max-width: 639px) {
+  .ws-result-actions .up-card { padding: 12px; }
+  .ws-result-options section { gap: 4px; }
+  .ws-result-options section button { padding: 8px; font-size: 13px; }
+  .ws-result-options h3 { width: 100%; padding-top: 8px; }
+}
+@media (max-width: 639px), (pointer: coarse) {
+  .ws-result-actions button, .ws-result-options button { min-height: 44px; min-width: 44px; }
+}
+
+.ws-result-options { display: grid; gap: 4px; min-width: 0; }
+.ws-result-options header, .ws-result-options section { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.ws-result-options header { border-bottom: 1px solid var(--ws-border); padding-bottom: 4px; }
+.ws-result-options strong { margin-right: auto; font-weight: 600; }
+.ws-result-options h3 { min-width: 8.5em; font-size: 13px; font-weight: 500; color: var(--color-ink-muted); }
+.ws-result-options button { color: var(--color-ink-secondary); border-radius: 8px; padding: 8px 8px; min-height: 36px; background: var(--ws-sidebar); }
+.ws-result-options header button { color: var(--color-primary-active); background: transparent; }
+.ws-result-options button:hover, .ws-result-options button[aria-pressed=true] { background: var(--color-primary-wash); color: var(--color-primary-active); }
+.ws-result-options:not(:last-child) { margin-bottom: 12px; }
+.ws-output-head .ws-output-edition { color: var(--color-ink-muted); font-size: var(--text-meta); }
+

@@ -1,5 +1,3 @@
--- One active turn per conversation. Older duplicates are interrupted before the
--- unique index is created so existing databases can migrate safely.
 UPDATE turns
 SET status = 'interrupted',
     error = COALESCE(error, 'superseded during migration'),

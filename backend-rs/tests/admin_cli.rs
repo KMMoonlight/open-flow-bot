@@ -1,10 +1,3 @@
-//! 运维 CLI（`admin`）的集成测试。
-//!
-//! `src/bin/admin.rs` 有 1500 多行、几乎全是**破坏性操作**（删用户、恢复备份、清审计），
-//! 而在加这些测试之前覆盖率是 **0%**。破坏性工具没人测，等于把风险留给半夜值班的人。
-//!
-//! 每个测试用独立 `DATA_DIR`（临时目录），只碰自己那份数据。
-
 use std::path::Path;
 use std::process::Command;
 
@@ -14,7 +7,6 @@ use tempfile::TempDir;
 fn admin(data_dir: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_admin"));
     command.env("DATA_DIR", data_dir);
-    // 别继承开发者本地的 .env / 密钥。
     command.env_remove("ADMIN_DELETE_CONFIRM");
     command.env_remove("ADMIN_RESTORE_CONFIRM");
     command
@@ -35,7 +27,6 @@ fn run(data_dir: &Path, args: &[&str]) -> Run {
     }
 }
 
-/// `user create` 打印 `<id>  <name>  <email>`，取第一段。
 fn create_user(data_dir: &Path, name: &str) -> String {
     let result = run(data_dir, &["user", "create", name]);
     assert_eq!(result.status, 0, "stderr: {}", result.stderr);
@@ -77,7 +68,6 @@ fn pair_prints_a_usable_code() {
     let id = create_user(dir.path(), "bob");
     let result = run(dir.path(), &["pair", "--user", &id]);
     assert_eq!(result.status, 0, "stderr: {}", result.stderr);
-    // 输出是多行的（"Pairing code: XXX" + 用户 + 有效期 + 提示），从中取码。
     let code = result
         .stdout
         .lines()
@@ -101,11 +91,9 @@ fn user_role_promotes_and_refuses_to_drop_the_last_admin() {
     let promoted = run(dir.path(), &["user", "role", &id, "admin"]);
     assert_eq!(promoted.status, 0, "stderr: {}", promoted.stderr);
 
-    // 迁移种下的 `default` 与 carol 都是 admin；把 carol 降级应当成功。
     let demoted = run(dir.path(), &["user", "role", &id, "user"]);
     assert_eq!(demoted.status, 0, "stderr: {}", demoted.stderr);
 
-    // 无效角色名必须被挡住。
     let invalid = run(dir.path(), &["user", "role", &id, "root"]);
     assert_eq!(invalid.status, 2);
     assert!(
@@ -133,15 +121,11 @@ fn user_export_writes_a_readable_json_file() {
         .find(|path| path.extension().is_some_and(|ext| ext == "json"))
         .expect("导出的 JSON 文件");
     let value: Value = serde_json::from_str(&std::fs::read_to_string(&exported).unwrap()).unwrap();
-    // 导出是刻意的列子集，但用户本身的关键字段必须在。
     assert_eq!(value["user"]["id"], id);
     assert_eq!(value["user"]["name"], "dave");
     assert!(value.get("bots").is_some(), "{}", value);
 }
 
-/// 注意：`backup` 不带参数时写到 `<DATA_DIR>/backups`，而 `backup list` 也读那里；
-/// **带一个自定义目录时 `list` 看不到它**——这是当前行为，测试把它钉住，
-/// 免得以后有人以为 `list` 会扫描任意路径。
 #[test]
 fn backup_creates_a_restorable_directory() {
     let dir = TempDir::new().unwrap();
@@ -178,8 +162,6 @@ fn restore_requires_an_explicit_confirmation() {
     );
 }
 
-/// 删除用户是**不可逆**的，所以没有 `ADMIN_DELETE_CONFIRM=1` 时一定要拒绝；
-/// 带上确认之后要真的删掉。
 #[test]
 fn user_delete_demands_confirmation_then_removes_the_user() {
     let dir = TempDir::new().unwrap();
@@ -192,7 +174,6 @@ fn user_delete_demands_confirmation_then_removes_the_user() {
         "{}",
         refused.stderr
     );
-    // 拒绝之后用户还在。
     let listed = run(dir.path(), &["user", "list"]);
     assert!(listed.stdout.contains("frank"), "{}", listed.stdout);
 

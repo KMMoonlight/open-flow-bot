@@ -103,15 +103,15 @@ export function McpPage({ title = "MCP 服务", embedded = false }: { title?: st
     event.preventDefault();
     setFormError(null);
     if (!form.name.trim()) {
-      setFormError("名称不能为空");
+      setFormError("请输入名称");
       return;
     }
     if (form.transport === "http" && !form.url.trim()) {
-      setFormError("HTTP transport 需要 url");
+      setFormError("HTTP 模式需要填写服务地址");
       return;
     }
     if (form.transport === "stdio" && !form.command.trim()) {
-      setFormError("stdio transport 需要 command");
+      setFormError("stdio 模式需要填写启动命令");
       return;
     }
     if (
@@ -154,7 +154,7 @@ export function McpPage({ title = "MCP 服务", embedded = false }: { title?: st
         oauth_token_auth: oauth ? form.oauth_token_auth : undefined,
         enabled: form.enabled,
       });
-      toast.push("MCP server 已添加");
+      toast.push("MCP 服务已添加");
       setCreating(false);
       setForm(emptyForm);
       servers.reload();
@@ -171,7 +171,7 @@ export function McpPage({ title = "MCP 服务", embedded = false }: { title?: st
       await api.patch<McpServer>(`/v1/mcp/servers/${server.id}`, token, {
         enabled: !server.enabled,
       });
-      toast.push(server.enabled ? "MCP server 已停用" : "MCP server 已启用");
+      toast.push(server.enabled ? "MCP 服务已停用" : "MCP 服务已启用");
       servers.reload();
       tools.reload();
     } catch (caught) {
@@ -201,7 +201,7 @@ export function McpPage({ title = "MCP 服务", embedded = false }: { title?: st
     setBusy(true);
     try {
       await api.delete(`/v1/mcp/servers/${deleteTarget.id}`, token);
-      toast.push("MCP server 已删除");
+      toast.push("MCP 服务已删除");
       setDeleteTarget(null);
       servers.reload();
       tools.reload();
@@ -246,7 +246,7 @@ export function McpPage({ title = "MCP 服务", embedded = false }: { title?: st
           ) : !servers.data?.length ? (
             <EmptyState
               icon={Server}
-              title="还没有 MCP server"
+              title="连接第一个 MCP 服务"
               action={
                 <Button
                   variant="primary"
@@ -262,11 +262,11 @@ export function McpPage({ title = "MCP 服务", embedded = false }: { title?: st
               {servers.data.map((server) => (
                 <div key={server.id} className="px-3 py-2">
                   <div className="flex items-start gap-2">
-                    <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded bg-canvas">
+                    <span className="mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-canvas">
                       {server.transport === "stdio" ? (
-                        <Terminal size={12} className="text-ink-muted" />
+                        <Terminal size={16} strokeWidth={1.5} className="text-ink-muted" />
                       ) : (
-                        <Cable size={12} className="text-ink-muted" />
+                        <Cable size={16} strokeWidth={1.5} className="text-ink-muted" />
                       )}
                     </span>
                     <div className="min-w-0 flex-1">
@@ -275,20 +275,20 @@ export function McpPage({ title = "MCP 服务", embedded = false }: { title?: st
                           {server.name}
                         </span>
                         <Badge tone={server.enabled ? "green" : "neutral"}>
-                          {server.enabled ? "enabled" : "disabled"}
+                          {server.enabled ? "已启用" : "已停用"}
                         </Badge>
                         <Badge tone="neutral">{server.transport}</Badge>
                         <Badge tone="blue">
-                          <Wrench size={10} />
+                          <Wrench size={14} strokeWidth={1.5} />
                           {toolsByServer.get(server.id)?.length ??
                             server.tool_count}{" "}
-                          tools
+                          个工具
                         </Badge>
                         {server.auth_type === "oauth" ? (
-                          <Badge tone="purple">oauth</Badge>
+                          <Badge tone="purple">OAuth</Badge>
                         ) : null}
                       </div>
-                      <div className="mt-1 truncate text-[11px] text-ink-faint">
+                      <div className="mt-1 truncate text-[12px] text-ink-faint">
                         {server.transport === "stdio"
                           ? [server.command, ...server.args].filter(Boolean).join(" ")
                           : server.url}
@@ -299,11 +299,11 @@ export function McpPage({ title = "MCP 服务", embedded = false }: { title?: st
                         type="button"
                         onClick={() => refreshServer(server)}
                         disabled={!server.enabled || refreshingId === server.id}
-                        className="btn btn-ghost h-7 w-7 p-0 disabled:opacity-40"
+                        className="btn btn-ghost h-8 w-8 p-0 disabled:opacity-40"
                         title="刷新工具"
                       >
                         <RefreshCw
-                          size={13}
+                          size={16} strokeWidth={1.5}
                           className={
                             refreshingId === server.id ? "animate-spin" : ""
                           }
@@ -312,17 +312,17 @@ export function McpPage({ title = "MCP 服务", embedded = false }: { title?: st
                       <button
                         type="button"
                         onClick={() => toggle(server)}
-                        className="btn btn-ghost h-7 px-1.5 text-[11px]"
+                        className="btn btn-ghost h-8 px-2 text-[13px]"
                       >
                         {server.enabled ? "停用" : "启用"}
                       </button>
                       <button
                         type="button"
                         onClick={() => setDeleteTarget(server)}
-                        className="btn btn-ghost h-7 w-7 p-0 text-ink-faint"
+                        className="btn btn-ghost h-8 w-8 p-0 text-ink-faint"
                         title="删除"
                       >
-                        <Trash2 size={13} />
+                        <Trash2 size={16} strokeWidth={1.5} />
                       </button>
                     </div>
                   </div>
@@ -353,16 +353,16 @@ export function McpPage({ title = "MCP 服务", embedded = false }: { title?: st
           ) : tools.loading ? (
             <LoadingRows rows={5} columns={2} />
           ) : !tools.data?.length ? (
-            <EmptyState icon={Boxes} title="没有发现工具" />
+            <EmptyState icon={Boxes} title="工具列表为空" />
           ) : (
             <div className="max-h-[640px] divide-y divide-hairline overflow-y-auto">
               {tools.data.map((tool) => (
-                <div key={`${tool.server_id}-${tool.name}`} className="px-3 py-1.5">
-                  <div className="flex flex-wrap items-center gap-1.5">
+                <div key={`${tool.server_id}-${tool.name}`} className="px-3 py-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="code">{tool.exposed_name}</span>
                     <Badge tone="neutral">{tool.server_name}</Badge>
                     {tool.description ? (
-                      <span className="line-clamp-1 text-[11px] text-ink-faint">
+                      <span className="line-clamp-1 text-[12px] text-ink-faint">
                         {tool.description}
                       </span>
                     ) : null}
@@ -377,7 +377,7 @@ export function McpPage({ title = "MCP 服务", embedded = false }: { title?: st
       <Modal
         open={creating}
         onClose={() => setCreating(false)}
-        title="添加 MCP server"
+        title="添加 MCP 服务"
         width="max-w-xl"
         footer={
           <>
@@ -501,7 +501,7 @@ export function McpPage({ title = "MCP 服务", embedded = false }: { title?: st
                       setForm({ ...form, auth_secret: event.target.value })
                     }
                   >
-                    <option value="">不使用凭证</option>
+                    <option value="">匿名连接</option>
                     {secretNames.map((entry) => <option key={entry.name} value={entry.name}>{entry.name}</option>)}
                   </Select>
                 </Field>
@@ -546,7 +546,7 @@ export function McpPage({ title = "MCP 服务", embedded = false }: { title?: st
                           })
                         }
                       >
-                        <option value="">不使用 Client Secret</option>
+                        <option value="">省略 Client Secret</option>
                         {secretNames.map((entry) => <option key={entry.name} value={entry.name}>{entry.name}</option>)}
                       </Select>
                     </Field>
@@ -560,7 +560,7 @@ export function McpPage({ title = "MCP 服务", embedded = false }: { title?: st
                           })
                         }
                       >
-                        <option value="">不使用 Refresh Token</option>
+                        <option value="">省略 Refresh Token</option>
                         {secretNames.map((entry) => <option key={entry.name} value={entry.name}>{entry.name}</option>)}
                       </Select>
                     </Field>
@@ -581,7 +581,7 @@ export function McpPage({ title = "MCP 服务", embedded = false }: { title?: st
           {form.transport === "http" && <div className="text-[12px] text-ink-muted">
             {secrets.error ? <ErrorBanner message={secrets.error} onRetry={secrets.reload} /> : null}
             <Link to="/connections/credentials" className="app-link">管理我的凭证</Link>
-            <span className="ml-2">凭证由服务端取用，不会发送给模型。</span>
+            <span className="ml-2">连接时由服务端使用凭证完成认证。</span>
           </div>}
           <label className="flex items-center gap-2 text-[12px] text-ink-muted">
             <input
@@ -602,11 +602,11 @@ export function McpPage({ title = "MCP 服务", embedded = false }: { title?: st
         open={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}
         onConfirm={remove}
-        title="删除 MCP server？"
+        title="删除 MCP 服务？"
         message={
           <>
             <strong className="font-semibold text-ink">{deleteTarget?.name}</strong>{" "}
-            及其工具会从模型中移除，已配置的凭证不会被删除。
+            及其工具将移除，已配置的凭证会保留。
           </>
         }
         confirmLabel="删除"

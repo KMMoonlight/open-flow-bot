@@ -288,7 +288,6 @@ async fn no_agent_job_runs_command_without_a_turn() {
     let (_, conversations) = call(&state, &token, "GET", "/v1/conversations", None).await;
     assert_eq!(conversations.as_array().unwrap().len(), 0);
 
-    // Empty command clears no_agent mode and requires a prompt again.
     let (status, _) = call(
         &state,
         &token,

@@ -1,8 +1,3 @@
-//! turn 生命周期的分阶段实现。
-//!
-//! `run_loop` 只保留"读 plan → 循环 → 收尾"的骨架；准备、执行、收尾各自在子模
-//! 块里，边界见 `docs/refactor-batch-2.md`。
-
 pub(crate) mod approval;
 pub(crate) mod core;
 pub(crate) mod execute;
@@ -19,3 +14,46 @@ pub(crate) use execute::ExecEnd;
 pub(crate) use finish::{StepEnd, StepOutcome};
 pub(crate) use persist::{PersistInputs, StepFlow};
 pub(crate) use plan::TurnPlan;
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+struct TurnProgress {
+    steps_used: usize,
+    edited_paths: Vec<String>,
+    verify_rounds: usize,
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct Checkpoint {
+    next_step_v1: TurnProgress,
+    pub(crate) after_seq: i64,
+}
+
+impl Checkpoint {
+    pub(crate) fn resumable(turn: &crate::db::models::TurnRow) -> Option<Self> {
+        use crate::db::status::TurnStatus;
+        if turn.origin != "interactive"
+            || !matches!(turn.status, TurnStatus::Interrupted | TurnStatus::Paused)
+            || turn.cancel_requested != 0
+        {
+            return None;
+        }
+        serde_json::from_str(turn.pending_calls_json.as_deref()?).ok()
+    }
+
+    pub(crate) fn steps_used(&self) -> usize {
+        self.next_step_v1.steps_used
+    }
+}
+
+pub(crate) async fn ready_to_start<'e>(
+    db: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    id: &str,
+) -> Result<(), sqlx::Error> {
+    let progress = serde_json::to_string(&TurnProgress::default())
+        .map_err(|e| sqlx::Error::Encode(Box::new(e)))?;
+    if !crate::db::turns::save_checkpoint(db, id, &progress).await? {
+        return Err(sqlx::Error::RowNotFound);
+    }
+    Ok(())
+}

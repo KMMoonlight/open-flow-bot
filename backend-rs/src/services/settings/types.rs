@@ -1,18 +1,3 @@
-//! 用户级设置的类型化视图。
-//!
-//! 设置存在 `user_settings` / `settings` 两张 KV 表里（`TEXT` 键值对），bot 级
-//! 还叠加一层 `bots.settings_json`，然后是逐轮覆盖。四层叠加的顺序在本模块
-//! **一处**实现，调用方不再自己拼 map。
-//!
-//! 设计取舍：结构体内部保留原始键值对（[`UserSettings::raw`]）作为唯一真源，
-//! 类型化字段是它的派生视图。这样：
-//!
-//! * 缺省值与解析规则集中一处，`to_json()` 的对外形状与改造前的 `serialize()`
-//!   逐字段一致（有快照对比测试守着）；
-//! * 尚未类型化的键仍能被读取（`raw("compression_model")`），不需要为了一个键
-//!   等下一轮重构；
-//! * 覆盖顺序（global → user → bot → turn）只写一次，而不是每个调用点各拼一次。
-
 use std::collections::HashMap;
 
 use serde_json::Value;
@@ -20,10 +5,6 @@ use sqlx::SqlitePool;
 
 use crate::services::notification_prefs::Prefs as NotificationPrefs;
 
-/// 审批策略。
-///
-/// `dangerous` 只拦危险操作，`strict` 连文件写与每条 shell 都要审批，`smart`
-/// 交给辅助模型判断，`off` 关闭审批（hardline 黑名单仍然生效）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ApprovalMode {
     Dangerous,
@@ -33,7 +14,6 @@ pub enum ApprovalMode {
 }
 
 impl ApprovalMode {
-    /// 控制台允许写入的全部取值。
     pub const ALL: [Self; 4] = [Self::Dangerous, Self::Strict, Self::Smart, Self::Off];
 
     pub fn as_str(self) -> &'static str {
@@ -45,9 +25,6 @@ impl ApprovalMode {
         }
     }
 
-    /// 解析库里的字符串。**未知值回退到 `dangerous`**：这是改造前的实际行为
-    /// （`policy` 只对 `off` / `strict` / `smart` 特判，其余等价于 `dangerous`），
-    /// 保持回退而不是报错，避免一条脏设置让整个 turn 起不来。
     pub fn parse(value: &str) -> Self {
         match value.trim().to_ascii_lowercase().as_str() {
             "strict" => Self::Strict,
@@ -64,21 +41,8 @@ impl std::fmt::Display for ApprovalMode {
     }
 }
 
-/// 用户（含 bot 与逐轮覆盖）的生效设置。
-///
-/// **字段分两类，别混用**：
-///
-/// * **行为源**：`run_loop` 与工具链真的按它做决定——`always_allow_commands`、
-///   `deny_commands`、`allowed_tools`、`disabled_tools`、`max_turn_tokens`、
-///   `daily_token_budget`、两个单价、`max_context_tokens`（模型无 context profile
-///   时）、`model_provider` / `model`（经 `raw()` 读取以保留 config 回退）。
-/// * **只用于对外序列化**：`approval_enabled`、`approval_mode`、`max_steps`、
-///   `auto_memory`、`scheduler_paused`、`notifications`。`run_loop` 读它们时走
-///   `raw(...)`，因为"键缺失"要回退到环境配置而不是控制台缺省值——改这些字段
-///   不会改变运行行为，只会改变 `/v1/settings` 的输出。
 #[derive(Clone, Debug)]
 pub struct UserSettings {
-    /// 原始键值对。类型化字段都是它的派生视图。
     raw: HashMap<String, String>,
 
     pub model_provider: String,
@@ -101,12 +65,9 @@ pub struct UserSettings {
     pub notifications: NotificationPrefs,
 }
 
-/// 用户设置的对外形状。
-///
-/// 字段与 `to_json()` 一一对应；`to_json()` 现在就是 `view()` 序列化的结果，
-/// 所以类型和实际输出不会各自漂移。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct UserSettingsView {
+    pub busy_send_mode: String,
     pub model_provider: String,
     pub model: String,
     pub approval_mode: String,
@@ -125,8 +86,15 @@ pub struct UserSettingsView {
     pub notifications: crate::services::notification_prefs::NotificationPrefsView,
 }
 
+pub(crate) fn busy_send_mode(value: Option<&str>) -> &'static str {
+    if value == Some("direct") {
+        "direct"
+    } else {
+        "queue"
+    }
+}
+
 impl UserSettings {
-    /// 从原始键值对构造。缺省值全部集中在这里，与改造前的 `serialize()` 一致。
     pub fn from_raw(raw: HashMap<String, String>) -> Self {
         let mut settings = Self {
             raw: HashMap::new(),
@@ -154,14 +122,11 @@ impl UserSettings {
         settings
     }
 
-    /// 读库：全局 `settings` 表 + 用户 `user_settings` 表（后者覆盖前者）。
     pub async fn load(db: &SqlitePool, user_id: &str) -> Result<Self, sqlx::Error> {
         let raw = super::raw_user_settings(db, user_id).await?;
         Ok(Self::from_raw(raw))
     }
 
-    /// bot 级覆盖。历史数据里既有 JSON 字符串也有数字/布尔，统一按改造前的规则
-    /// 转成字符串再合并，避免"同一个键两种格式"带来的静默差异。
     pub fn merge_bot(&mut self, bot_settings: &serde_json::Map<String, Value>) {
         for (key, value) in bot_settings {
             let value = match value {
@@ -173,7 +138,6 @@ impl UserSettings {
         self.reparse();
     }
 
-    /// 逐轮覆盖（OpenAI 兼容入口可以指定 provider/model）。
     pub fn with_turn_overrides(mut self, provider: Option<&str>, model: Option<&str>) -> Self {
         if let Some(provider) = provider.map(str::trim).filter(|value| !value.is_empty()) {
             self.raw
@@ -186,23 +150,17 @@ impl UserSettings {
         self
     }
 
-    /// 尚未类型化的键（例如压缩 / 视觉的辅助路由）。逐步收编，读到的键请补到
-    /// 类型化字段上。
     pub fn raw(&self, key: &str) -> Option<&str> {
         self.raw.get(key).map(String::as_str)
     }
 
-    /// 原始键值对视图，供仍未改造的下游 helper 使用。
     pub fn raw_map(&self) -> &HashMap<String, String> {
         &self.raw
     }
 
-    /// 对外 JSON（`GET /v1/settings` 与 `/v1/sync` 的 `settings` 字段）。
-    ///
-    /// `approval_mode` 故意输出**原始字符串**而不是解析后的枚举：脏值要原样回显，
-    /// 否则控制台会把它悄悄改写成 `dangerous`。
     pub fn view(&self) -> UserSettingsView {
         UserSettingsView {
+            busy_send_mode: busy_send_mode(self.raw("busy_send_mode")).to_owned(),
             model_provider: self.model_provider.clone(),
             model: self.model.clone(),
             approval_mode: self
@@ -225,7 +183,6 @@ impl UserSettings {
         }
     }
 
-    /// 保留 `Value` 版本给旧调用点；实现就是 `view()` 的序列化。
     pub fn to_json(&self) -> Value {
         serde_json::to_value(self.view()).unwrap_or(Value::Null)
     }
@@ -239,8 +196,6 @@ impl UserSettings {
         );
         self.approval_enabled = self.flag("approval_enabled", true);
         self.auto_memory = self.flag("auto_memory", false);
-        // 数值字段**不夹取、不 trim**：对外 JSON 必须与旧实现逐字节一致，范围由
-        // 写入侧校验（`routes::settings::update` 已把 max_steps 钉在 1..=100）。
         self.max_steps = parse_i64(self.raw("max_steps")).unwrap_or(20);
         self.max_context_tokens = parse_i64(self.raw("max_context_tokens")).unwrap_or(12_000);
         self.max_turn_tokens = parse_i64(self.raw("max_turn_tokens")).unwrap_or(50_000);
@@ -253,19 +208,12 @@ impl UserSettings {
         self.deny_commands = super::deny_commands(&self.raw);
         self.allowed_tools = parse_string_or_list(self.raw("allowed_tools"));
         self.disabled_tools = parse_string_or_list(self.raw("disabled_tools"));
-        // 旧实现对这一项用的是 `setting_truthy`（带 trim），照抄以免漂移。
         self.scheduler_paused = self
             .raw("scheduler_paused")
             .is_some_and(super::setting_truthy);
         self.notifications = super::super::notification_prefs::from_settings(&self.raw);
     }
 
-    /// 布尔键，语义与旧 `serialize()` 一致：键不存在时用 `default`，**存在但
-    /// 不在真值表里就是 `false`**（旧实现是 `matches!(...)`，不是回退 default）。
-    ///
-    /// 与 [`parse_bool`] 的区别是刻意的：后者是 `run_loop` 的语义（未知值回退
-    /// 环境配置）。trim 规则也按旧实现保留——旧 `serialize` 对这两个键用的是
-    /// **无 trim** 的 `matches!`。
     fn flag(&self, key: &str, default: bool) -> bool {
         match self.raw(key) {
             Some(value) => matches!(
@@ -277,8 +225,6 @@ impl UserSettings {
     }
 }
 
-/// 布尔设置的解析。与改造前 `runtime::parse_bool` 逐字一致：已知真值为
-/// `1/true/yes/on`，已知假值为 `0/false/no/off`，**其它输入回退 `default`**。
 pub fn parse_bool(value: &str, default: bool) -> bool {
     match value.trim().to_ascii_lowercase().as_str() {
         "1" | "true" | "yes" | "on" => true,
@@ -295,14 +241,12 @@ fn parse_f64(value: Option<&str>) -> Option<f64> {
     value.and_then(|value| value.parse().ok())
 }
 
-/// JSON 数组形态的列表（`always_allow_commands`、`deny_commands`）。
 fn parse_list(value: Option<&str>) -> Vec<String> {
     value
         .and_then(|value| serde_json::from_str::<Vec<String>>(value).ok())
         .unwrap_or_default()
 }
 
-/// 两种历史形态都接受：JSON 数组，或逗号 / 换行分隔的字符串。
 fn parse_string_or_list(value: Option<&str>) -> Vec<String> {
     let Some(value) = value else {
         return vec![];
@@ -311,8 +255,6 @@ fn parse_string_or_list(value: Option<&str>) -> Vec<String> {
         Ok(list) => list,
         Err(_) => value.split(',').map(str::to_owned).collect(),
     };
-    // 两个分支都 trim 并丢掉空串：`[""]` 如果留下，白名单"非空但谁也匹配不上"，
-    // 该 turn 会一个工具都用不上。
     items
         .into_iter()
         .map(|item| item.trim().to_string())
@@ -332,8 +274,6 @@ mod tests {
             .collect()
     }
 
-    /// 覆盖各种历史写法的样本：空、单键、布尔三种写法、JSON 数组、非法数字、
-    /// 未知审批模式。
     fn fixtures() -> Vec<HashMap<String, String>> {
         vec![
             raw(&[]),
@@ -384,10 +324,6 @@ mod tests {
         ]
     }
 
-    /// 改造前 `services::settings::serialize()` 的逐字副本。
-    ///
-    /// 生产实现已经改成委托 `UserSettings`，所以不能再拿它当基准——那样等于
-    /// 自己跟自己比。把旧实现冻结在测试里，这条对拍才真的能拦住字段漂移。
     fn legacy_serialize(raw: &HashMap<String, String>) -> Value {
         let always_allow: Vec<String> = raw
             .get("always_allow_commands")
@@ -459,12 +395,15 @@ mod tests {
         })
     }
 
-    /// 对外 JSON 必须逐字段等于改造前的实现（冻结副本见上）。
     #[test]
     fn to_json_matches_the_legacy_serializer() {
         for fixture in fixtures() {
             let legacy = legacy_serialize(&fixture);
-            let typed = UserSettings::from_raw(fixture.clone()).to_json();
+            let mut typed = UserSettings::from_raw(fixture.clone()).to_json();
+            assert_eq!(
+                typed.as_object_mut().unwrap().remove("busy_send_mode"),
+                Some(json!("queue"))
+            );
             assert_eq!(typed, legacy, "diff for {fixture:?}");
         }
     }
@@ -488,7 +427,6 @@ mod tests {
         assert_eq!(ApprovalMode::parse("weird"), ApprovalMode::Dangerous);
         assert_eq!(ApprovalMode::parse(" STRICT "), ApprovalMode::Strict);
         assert_eq!(ApprovalMode::parse(""), ApprovalMode::Dangerous);
-        // 脏值要原样回显给控制台，不能被解析结果覆盖。
         let settings = UserSettings::from_raw(raw(&[("approval_mode", "weird")]));
         assert_eq!(settings.approval_mode, ApprovalMode::Dangerous);
         assert_eq!(settings.to_json()["approval_mode"], "weird");
@@ -510,7 +448,6 @@ mod tests {
         assert_eq!(settings.max_steps, 30);
         assert_eq!(settings.approval_mode, ApprovalMode::Strict);
         assert_eq!(settings.model, "bot-model");
-        // bot 没覆盖的键保持用户值。
         assert_eq!(settings.to_json()["max_steps"], 30);
     }
 
@@ -536,8 +473,6 @@ mod tests {
         assert_eq!(settings.disabled_tools, vec!["web_search", "browser"]);
     }
 
-    /// 数值字段不做范围夹取：库里存什么就回显什么（范围由写入侧校验）。
-    /// 越界值交给 `to_json` 原样输出，避免一次 GET 就悄悄改写数据。
     #[test]
     fn numeric_fields_echo_stored_values_without_clamping() {
         let settings = UserSettings::from_raw(raw(&[
@@ -549,7 +484,6 @@ mod tests {
         assert_eq!(settings.max_context_tokens, -5);
         assert_eq!(settings.to_json()["max_turn_tokens"], 200_000);
 
-        // 无法解析时回退缺省值，不 panic、不夹取。
         let settings = UserSettings::from_raw(raw(&[
             ("max_steps", "999999999999999999999"),
             ("max_context_tokens", " 12000"),

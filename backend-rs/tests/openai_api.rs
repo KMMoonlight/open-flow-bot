@@ -18,7 +18,6 @@ async fn test_state() -> (TempDir, AppState) {
     let mut config = Config::build(dir.path().to_path_buf()).unwrap();
     config.turn_inline = true;
     config.model_provider = "mock".into();
-    // Keep tests independent from the developer's environment.
     config.openai_api_key = None;
     config.openai_key_pool.clear();
     let state = build_state(config).await.unwrap();
@@ -294,7 +293,6 @@ async fn client_tools_return_tool_calls_without_running_an_agent_turn() {
     let arguments: Value =
         serde_json::from_str(call["function"]["arguments"].as_str().unwrap()).unwrap();
     assert_eq!(arguments["city"], "Paris");
-    // Direct mode is one provider call; it must not create a queued turn.
     let turns: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM turns")
         .fetch_one(&state.db)
         .await

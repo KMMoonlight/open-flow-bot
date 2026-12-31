@@ -1,0 +1,6 @@
+PASS F01 CSV 5 rows, quoted data, Excel totals, stale cached formula, literal formula, Markdown, scoped download and stale SHA
+PASS F02 real DOCX/PPTX/PDF pages, overflow, blank page and scanned document OCR status
+PASS F02 OCR two scanned pages, text verified, same source bytes, confidence 89 / 89.4
+PASS F03 HTML allowlist, linked content, damaged, oversized and cross-owner markers for all seven formats
+PASS F04 per-format and global rollback retains original download
+PASS F05 mobile pagination, pinned download, isolated native HTML interaction with no external requests or session access, overflow

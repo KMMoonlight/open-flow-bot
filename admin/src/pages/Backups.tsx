@@ -1,10 +1,9 @@
 import { useState } from "react";
 import {
-  Archive,
   DatabaseBackup,
   RefreshCw,
   ShieldCheck,
-  TriangleAlert,
+  Terminal,
 } from "lucide-react";
 import { useAuth } from "@/auth";
 import { api, errorMessage, formatBytes, formatDate } from "@/api";
@@ -19,7 +18,6 @@ import {
   ErrorBanner,
   LoadingRows,
   PageHeader,
-  StatTile,
   useToast,
 } from "@/components/ui";
 import type {
@@ -104,37 +102,41 @@ export function BackupsPage() {
       {backups.error ? (
         <ErrorBanner message={backups.error} onRetry={backups.reload} />
       ) : (
-        <div className="space-y-3">
-          <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-            <StatTile
-              label="自动备份"
-              value={data ? (data.enabled ? "已开启" : "未开启") : "—"}
-              detail={
-                data?.enabled
-                  ? `每 ${data.interval_hours} 小时`
-                  : "设置 BACKUP_ENABLED=1 开启"
-              }
-              icon={DatabaseBackup}
-            />
-            <StatTile
-              label="保留份数"
-              value={data ? data.keep : "—"}
-              detail="超出后自动清理最旧的备份"
-              icon={Archive}
-            />
-            <StatTile
-              label="现有备份"
-              value={rows.length}
-              detail={formatBytes(totalBytes)}
-              icon={ShieldCheck}
-            />
-            <StatTile
-              label="存放位置"
-              value={<span className="text-[12px] font-medium">{data?.root ?? "—"}</span>}
-              detail="BACKUP_DIR"
-              icon={Archive}
-            />
-          </div>
+        <div className="space-y-4">
+          <Card className="overflow-hidden">
+            <div className="grid grid-cols-2 gap-px bg-hairline lg:grid-cols-4">
+              <div className="bg-surface px-5 py-4">
+                <div className="text-[12px] text-ink-muted">自动备份</div>
+                <div className="mt-2 text-[20px] font-semibold leading-tight text-ink">
+                  {data ? (data.enabled ? "已开启" : "未开启") : "—"}
+                </div>
+                <div className="mt-1 text-[12px] text-ink-faint">
+                  {data?.enabled ? `每 ${data.interval_hours} 小时` : "设置 BACKUP_ENABLED=1 开启"}
+                </div>
+              </div>
+              <div className="bg-surface px-5 py-4">
+                <div className="text-[12px] text-ink-muted">保留份数</div>
+                <div className="mt-2 text-[20px] font-semibold leading-tight text-ink tabular-nums">
+                  {data ? data.keep : "—"}
+                </div>
+                <div className="mt-1 text-[12px] text-ink-faint">超出后自动清理最旧备份</div>
+              </div>
+              <div className="bg-surface px-5 py-4">
+                <div className="text-[12px] text-ink-muted">现有备份</div>
+                <div className="mt-2 text-[20px] font-semibold leading-tight text-ink tabular-nums">
+                  {rows.length}
+                </div>
+                <div className="mt-1 text-[12px] text-ink-faint tabular-nums">{formatBytes(totalBytes)}</div>
+              </div>
+              <div className="bg-surface px-5 py-4">
+                <div className="text-[12px] text-ink-muted">存放位置</div>
+                <div className="mt-2 truncate font-mono text-[13px] font-medium leading-6 text-ink" title={data?.root ?? undefined}>
+                  {data?.root ?? "—"}
+                </div>
+                <div className="mt-1 font-mono text-[12px] text-ink-faint">BACKUP_DIR</div>
+              </div>
+            </div>
+          </Card>
 
           <Card className="overflow-hidden">
             <CardHeader
@@ -160,7 +162,7 @@ export function BackupsPage() {
             ) : !rows.length ? (
               <EmptyState
                 icon={DatabaseBackup}
-                title="还没有备份"
+                title="创建首份备份"
                 description="立即备份一次，或开启自动备份让服务端定时执行。"
               />
             ) : (
@@ -211,10 +213,10 @@ export function BackupsPage() {
                           <button
                             type="button"
                             onClick={() => verify(entry)}
-                            className="btn btn-ghost h-7 gap-1 px-1.5 text-[11px]"
+                            className="btn btn-ghost h-8 gap-2 px-2 text-[13px]"
                             title="校验备份内的数据库"
                           >
-                            <ShieldCheck size={13} />
+                            <ShieldCheck size={16} strokeWidth={1.5} />
                             校验
                           </button>
                         </td>
@@ -226,10 +228,10 @@ export function BackupsPage() {
             )}
           </Card>
 
-          <div className="flex items-start gap-2 rounded-lg border border-hairline bg-canvas px-3 py-2.5 text-[12px] text-ink-muted">
-            <TriangleAlert size={14} className="mt-0.5 shrink-0 text-[#b54708]" />
+          <div className="flex items-start gap-2 rounded-lg border border-hairline bg-canvas px-3 py-3 text-[12px] text-ink-muted">
+            <Terminal size={16} strokeWidth={1.5} className="mt-1 shrink-0" />
             <div className="min-w-0 break-words">
-              恢复不支持通过 HTTP 触发：需要先停掉服务，再用{" "}
+              恢复备份时，暂停服务后运行{" "}
               <code className="font-mono text-ink">
                 wency-admin restore --from &lt;备份目录&gt; --confirm
               </code>{" "}
@@ -249,7 +251,7 @@ export function BackupsPage() {
         message={
           <>
             服务端会对数据库做一次一致性快照（VACUUM INTO），并复制数据目录与插件目录。
-            大仓库可能需要几十秒。
+            大型仓库通常需要几十秒。
           </>
         }
         confirmLabel="开始备份"

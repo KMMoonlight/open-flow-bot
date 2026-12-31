@@ -1,0 +1,47 @@
+WencyBot · 第二轮第二批 UX02、UX03、UX04 · 2026-12-30
+本地验收分组摘要。使用临时账号、隔离数据、本机回环服务及 Chromium。
+
+Rust 1.100.1 · backend-rs
+  cargo test --locked --all-targets --no-fail-fast　546 通过，0 失败，0 忽略。含 API 类型、OpenAPI 和文档计数。
+  cargo test --locked --doc　通过，当前无文档测试用例。
+  RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps　通过。
+  cargo +1.90.0 fmt --all -- --check　通过。
+  cargo +1.90.0 clippy --all-targets --locked -- -D warnings　通过。
+
+Node 25.6.0 · admin
+  npm run typecheck、npm run lint、npm test、npm run build 均通过。界面与 API 文案检查 10964 项。
+  Vitest　12 个文件，74 项通过。
+  npm run test:web　开发版和生产构建均覆盖 29 页 × 320、390、768、1440 像素，分别通过 116 组布局检查。
+
+生产构建联调 · admin
+  WEB_TEST_PREVIEW=1，WEB_TEST_INSPECT=1，FILE_REVIEW_PYTHON 指向带文件解析依赖的本机 Python。
+  以下为各脚本输出的通过记录条数，包含重叠场景。branch-teams 按 B3 和 C1 记录统计。
+  npm run test:web              通过，21 条
+  npm run test:queue            通过，23 条
+  npm run test:progress         通过，19 条
+  npm run test:decisions        通过，13 条
+  npm run test:review           通过，36 条
+  npm run test:boards           通过，8 条
+  npm run test:reports          通过，9 条
+  npm run test:files            通过，5 条
+  npm run test:handoff          通过，3 条
+  npm run test:skills           通过，4 条
+  npm run test:memory           通过，4 条
+  npm run test:mobile           通过，4 条
+  npm run test:isolation        通过，6 条
+  npm run test:workbench        通过，7 条
+  npm run test:projects         通过，6 条
+  npm run test:branch-teams     通过，17 条
+
+并发和中断复验 · admin
+  npm run test:queue -- --api-only --rounds 3　并发发送、重试和重启后顺序通过 3 轮。
+  npm run test:progress -- --api-only --instructions-only --rounds 3　并行步骤、补充回执和末步竞态通过 3 轮。
+  npm run test:review -- --api-only --pause-only --rounds 3　写入、暂停、恢复与队列交接通过 3 轮。
+
+本地脚本评估 · 项目根目录
+  node --test eval/metrics.test.mjs　3 项通过。
+  node eval/run.mjs　scripted-smoke 30/30，通过。
+  node eval/run.mjs --stability 2　2 次网关中断均恢复，2 次后续请求均通过。
+
+验证范围涵盖本地 Rust API、SQLite、执行器、实际文件处理和浏览器操作。模型和外部收件端使用本地样例。
+真机输入法、系统后台、真实外部模型、线上负载和生产用户指标另行验证。

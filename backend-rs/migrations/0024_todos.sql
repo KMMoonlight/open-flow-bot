@@ -1,4 +1,3 @@
--- Small per-conversation task list maintained by the agent's `todo` tool.
 CREATE TABLE IF NOT EXISTS todos (
     id TEXT PRIMARY KEY,
     conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,

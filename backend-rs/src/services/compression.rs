@@ -102,11 +102,9 @@ pub async fn compress(
     get_summary(db, conversation_id).await
 }
 
-/// 一次压缩产生的摘要。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct SummaryResponse {
     pub conversation_id: String,
-    /// 覆盖到哪一条消息序号。
     pub through_seq: i64,
     pub summary: String,
     pub created_at: String,

@@ -14,6 +14,8 @@ use sha2::Sha256;
 use tempfile::TempDir;
 use tower::ServiceExt;
 
+use personal_agent_backend::agent::providers::{MockProvider, Provider};
+use personal_agent_backend::agent::types::{Message, ProviderEvent};
 use personal_agent_backend::config::Config;
 use personal_agent_backend::executor::{ExecutorConfig, ExecutorState, routes as executor_routes};
 use personal_agent_backend::routes;
@@ -809,4 +811,168 @@ async fn hook_api_validates_events_commands_and_urls() {
     )
     .await;
     assert!(listed.as_array().unwrap().is_empty());
+}
+
+async fn start_file_write(setup: &Setup, mode: &str) -> Value {
+    let (state, token) = (&setup.state, &setup.token);
+    let (status, settings) = call(
+        state,
+        token,
+        "PUT",
+        "/v1/settings",
+        Some(json!({"values": {"approval_enabled": true, "approval_mode": mode}})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{settings}");
+    let (_, conv) = call(state, token, "POST", "/v1/conversations", Some(json!({}))).await;
+    let (_, turn) = call(
+        state,
+        token,
+        "POST",
+        &format!("/v1/conversations/{}/turns", conv["id"].as_str().unwrap()),
+        Some(json!({
+            "text": r#"/direct-call write_file {"path":"note.txt","content":"hello"}"#,
+            "client_msg_id": "verify-write"
+        })),
+    )
+    .await;
+    turn
+}
+
+async fn approve_write(setup: &Setup, path: &str) {
+    let (state, token) = (&setup.state, &setup.token);
+    let (_, pending) = call(state, token, "GET", "/v1/approvals?status=pending", None).await;
+    assert_eq!(pending.as_array().unwrap().len(), 1, "{pending}");
+    assert_eq!(pending[0]["action"]["path"], path);
+    let (_, decision) = call(
+        state,
+        token,
+        "POST",
+        &format!(
+            "/v1/approvals/{}/decision",
+            pending[0]["id"].as_str().unwrap()
+        ),
+        Some(json!({"decision": "allow_once"})),
+    )
+    .await;
+    assert_eq!(decision["status"], "allowed", "{decision}");
+}
+
+async fn verification_paths(setup: &Setup, hook: &Value) -> Vec<Value> {
+    let requests: Vec<String> = sqlx::query_scalar(
+        "SELECT request_json FROM hook_deliveries WHERE hook_id = ? ORDER BY rowid",
+    )
+    .bind(hook["id"].as_str().unwrap())
+    .fetch_all(&setup.state.db)
+    .await
+    .unwrap();
+    requests
+        .iter()
+        .map(|raw| serde_json::from_str::<Value>(raw).unwrap()["data"]["changed_paths"].clone())
+        .collect()
+}
+
+#[tokio::test]
+async fn resumed_turn_verifies_approved_file_writes() {
+    for mode in ["dangerous", "strict"] {
+        let setup = setup().await;
+        let hook = create_hook(
+            &setup,
+            json!({
+                "name": "verify", "kind": "shell", "events": ["pre_verify"],
+                "command": "cat >/dev/null"
+            }),
+        )
+        .await;
+        let turn = start_file_write(&setup, mode).await;
+        if mode == "strict" {
+            assert_eq!(turn["status"], "waiting_approval");
+            approve_write(&setup, "note.txt").await;
+        }
+        let (_, end) = call(
+            &setup.state,
+            &setup.token,
+            "GET",
+            &format!("/v1/turns/{}", turn["id"].as_str().unwrap()),
+            None,
+        )
+        .await;
+        assert_eq!(end["status"], "completed", "{end}");
+        let file = setup
+            ._workspace
+            .path()
+            .join(&setup.user_id)
+            .join("note.txt");
+        assert_eq!(std::fs::read_to_string(file).unwrap(), "hello");
+        assert_eq!(
+            verification_paths(&setup, &hook).await,
+            [json!(["note.txt"])],
+            "{mode}"
+        );
+    }
+}
+
+struct FixAfterVerification;
+
+#[async_trait::async_trait]
+impl Provider for FixAfterVerification {
+    async fn stream(
+        &self,
+        mut messages: Vec<Message>,
+        tools: Vec<Value>,
+        model: &str,
+        tx: tokio::sync::mpsc::Sender<ProviderEvent>,
+    ) -> anyhow::Result<()> {
+        if messages
+            .last()
+            .is_some_and(|m| m.content.starts_with("<pre-verify>"))
+        {
+            messages.push(Message::user(
+                r#"/direct-call write_file {"path":"fix.txt","content":"fixed"}"#,
+            ));
+        }
+        MockProvider.stream(messages, tools, model, tx).await
+    }
+}
+
+#[tokio::test]
+async fn resumed_turn_keeps_paths_and_verification_limit_across_restart() {
+    let mut setup = setup().await;
+    setup.state.runtime.providers.register(
+        "mock",
+        Arc::new(FixAfterVerification),
+        Some("mock-1".into()),
+    );
+    let hook = create_hook(
+        &setup,
+        json!({
+            "name": "verify", "kind": "shell", "events": ["pre_verify"],
+            "command": r#"cat >/dev/null; printf '{"action":"block","message":"check the file"}'"#
+        }),
+    )
+    .await;
+    let turn = start_file_write(&setup, "strict").await;
+    assert_eq!(turn["status"], "waiting_approval");
+    approve_write(&setup, "note.txt").await;
+    assert_eq!(
+        verification_paths(&setup, &hook).await,
+        [json!(["note.txt"])]
+    );
+
+    setup.state.db.close().await;
+    setup.state = build_state((*setup.state.config).clone()).await.unwrap();
+    approve_write(&setup, "fix.txt").await;
+    let (_, end) = call(
+        &setup.state,
+        &setup.token,
+        "GET",
+        &format!("/v1/turns/{}", turn["id"].as_str().unwrap()),
+        None,
+    )
+    .await;
+    assert_eq!(end["status"], "completed", "{end}");
+    assert_eq!(
+        verification_paths(&setup, &hook).await,
+        [json!(["note.txt"]), json!(["note.txt", "fix.txt"])]
+    );
 }

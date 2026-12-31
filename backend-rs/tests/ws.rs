@@ -16,6 +16,9 @@ async fn websocket_hello_and_turn_events() {
     let dir = TempDir::new().unwrap();
     let mut config = Config::build(dir.path().to_path_buf()).unwrap();
     config.turn_inline = true;
+    config.conversation_queue_enabled = true;
+    config.conversation_queue_user_ids.clear();
+    config.conversation_queue_dispatch = false;
     config.model_provider = "mock".into();
     config.executor_url = "http://127.0.0.1:9".into();
     let state = build_state(config).await.unwrap();
@@ -114,14 +117,34 @@ async fn websocket_hello_and_turn_events() {
         }
     }
     assert!(seen_completed, "turn.completed event was not received");
+    client
+        .post(format!("{base}/v1/conversations/{conversation_id}/queue"))
+        .bearer_auth(&token)
+        .json(&json!({"text":"private input", "client_msg_id":"ws-q"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let frame = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            if let Message::Text(text) = socket.next().await.unwrap().unwrap() {
+                let event: Value = serde_json::from_str(&text).unwrap();
+                if event["event"] == "queue.changed" {
+                    break event;
+                }
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(frame["conversation_id"], conversation_id);
+    assert_eq!(frame["payload"], json!({"revision":1}));
+    assert!(!frame.to_string().contains("private input"));
     let _ = socket.close(None).await;
     server.abort();
 }
 
-/// 握手时 `replay_truncated` 必须与实际重放条数用同一个上限。
-///
-/// 只改判定阈值或只改拉取条数都会让客户端误判：要么以为还有更多而反复重连，
-/// 要么以为已完整而漏掉事件。
 #[tokio::test]
 async fn websocket_marks_truncated_replay_past_the_limit() {
     let dir = TempDir::new().unwrap();
@@ -151,7 +174,6 @@ async fn websocket_marks_truncated_replay_past_the_limit() {
     let token = pair["token"].as_str().unwrap().to_string();
     let user_id = pair["user_id"].as_str().unwrap().to_string();
 
-    // 201 条事件刚好越过 200 的重放上限。
     for index in 0..201 {
         record_event(
             &state.db,
@@ -187,19 +209,53 @@ async fn websocket_marks_truncated_replay_past_the_limit() {
     };
     assert_eq!(hello["replay_truncated"], true);
 
-    // 实际重放的帧数就等于上限，多出的留给 REST 同步。
+    let watermark = hello["server_seq"].as_i64().unwrap();
+    let event = record_event(
+        &state.db,
+        "queue.changed",
+        None,
+        None,
+        None,
+        json!({"revision": 9}),
+    )
+    .await
+    .unwrap();
+    assert!(event.seq > watermark);
+    let mut old = event.clone();
+    old.seq = watermark;
+    state.bus.publish_event(old);
+    state.bus.publish_event(event.clone());
+
     let mut replayed = 0;
-    while let Ok(Some(Ok(Message::Text(text)))) =
-        tokio::time::timeout(Duration::from_secs(3), socket.next()).await
-    {
+    let mut live = 0;
+    loop {
+        let next = tokio::time::timeout(Duration::from_secs(3), socket.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let Message::Text(text) = next else {
+            panic!("expected a text frame")
+        };
         let value: Value = serde_json::from_str(text.as_str()).unwrap();
-        if value["type"] != "event" {
+        if value["type"] == "ping" {
             break;
         }
         assert_eq!(value["user_id"], user_id.as_str());
-        replayed += 1;
+        if value["event"] == "queue.changed" {
+            assert_eq!(value["seq"], event.seq);
+            assert_eq!(replayed, 200);
+            live += 1;
+            socket
+                .send(Message::Text(json!({"type":"ping"}).to_string().into()))
+                .await
+                .unwrap();
+        } else {
+            replayed += 1;
+        }
     }
     let _ = socket.close(None).await;
     assert_eq!(replayed, 200);
+    assert_eq!(live, 1);
     server.abort();
 }

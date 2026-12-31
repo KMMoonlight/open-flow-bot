@@ -15,6 +15,7 @@ import {
   LoadingRows,
   PageHeader,
   Select,
+  Tabs,
   Textarea,
   Toggle,
   useToast,
@@ -156,7 +157,7 @@ export function ConfigPage() {
 
   async function save() {
     if (!dirty) {
-      toast.push("没有修改");
+      toast.push("已是最新配置");
       return;
     }
     const values: Record<string, unknown> = {};
@@ -177,7 +178,7 @@ export function ConfigPage() {
       values[key] = field.kind === "bool" ? trimmed === "true" : value;
     }
     if (!Object.keys(values).length) {
-      toast.push("没有修改");
+      toast.push("已是最新配置");
       return;
     }
     setBusy(true);
@@ -219,7 +220,7 @@ export function ConfigPage() {
           toast.push("API 已重启");
           break;
         } catch {
-          // The container is still coming back; keep polling briefly.
+          continue;
         }
       }
       if (!recovered) toast.push("重启超时，请刷新页面", "error");
@@ -246,7 +247,7 @@ export function ConfigPage() {
       <div className="animate-fade-up">
         <PageHeader title="配置" />
         <ErrorBanner
-          message={config.error ?? "无法加载配置"}
+          message={config.error ?? "请重新加载配置"}
           onRetry={config.reload}
         />
       </div>
@@ -299,36 +300,31 @@ export function ConfigPage() {
 
       {!config.data.vault_enabled ? (
         <div className="mb-2">
-          <ErrorBanner message="凭证库不可用，密钥无法保存。请检查数据目录写权限或 SECRETS_KEY。" />
+          <ErrorBanner message="启用密钥保存功能需要数据目录写权限或 SECRETS_KEY。" />
         </div>
       ) : null}
 
       {config.data.restart_pending ? (
-        <div className="mb-2 flex flex-wrap items-center gap-2 rounded border border-[var(--color-sticker-orange)]/40 bg-[var(--color-sticker-orange)]/10 px-2.5 py-1.5 text-[11px] text-ink-secondary">
-          <span className="sticker-dot" style={{ background: "var(--color-sticker-orange)" }} />
+        <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-warning/30 bg-warning-wash px-3 py-2 text-[12px] text-ink-secondary">
+          <span className="sticker-dot" style={{ background: "var(--color-warning)" }} />
           部分配置已保存，重启 API 后生效。
         </div>
       ) : null}
 
-      <div className="mb-3 flex flex-wrap gap-1 border-b border-hairline pb-2">
-        {config.data.sections.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            onClick={() => {
-              setSection(item.id);
-              setEditingStatic(null);
-            }}
-            className={
-              section === item.id
-                ? "rounded bg-primary-wash px-2.5 py-1 text-[12px] font-medium text-primary-active"
-                : "rounded px-2.5 py-1 text-[12px] font-medium text-ink-muted hover:bg-canvas hover:text-ink"
-            }
-          >
-            {item.label}
-          </button>
-        ))}
-      </div>
+      <Tabs
+        variant="underline"
+        className="config-tabs mb-4"
+        ariaLabel="配置分区"
+        value={section}
+        onChange={(next) => {
+          setSection(next);
+          setEditingStatic(null);
+        }}
+        items={config.data.sections.map((item) => ({
+          value: item.id,
+          label: item.label,
+        }))}
+      />
 
       {active ? (
         <div className="space-y-3">
@@ -445,7 +441,7 @@ function GroupCard({
   return (
     <Card className="overflow-hidden">
       <CardHeader title={group.label} />
-      <div className="grid gap-2.5 p-3 sm:grid-cols-2 xl:grid-cols-3">
+      <div className="grid gap-2 p-3 sm:grid-cols-2 xl:grid-cols-3">
         {fields.map((field) => (
           <ConfigInput
             key={field.key}
@@ -486,10 +482,10 @@ function ConfigInput({
   const value = compactValue(field, draft);
   const wide = field.kind === "json";
   const label = (
-    <span className="flex min-w-0 items-center gap-1.5">
+    <span className="flex min-w-0 items-center gap-2">
       <span className="truncate">{field.label}</span>
       {reverted ? (
-        <span className="shrink-0 text-[9px] font-normal text-ink-faint">
+        <span className="shrink-0 text-[12px] font-normal text-ink-faint">
           将恢复默认
         </span>
       ) : null}
@@ -507,12 +503,12 @@ function ConfigInput({
             ariaLabel={field.label}
           />
           {reverted ? (
-            <span className="text-[10px] text-ink-faint">将恢复默认</span>
+            <span className="text-[12px] text-ink-faint">将恢复默认</span>
           ) : field.overridden ? (
             <button
               type="button"
               onClick={() => onRevert(field.key)}
-              className="text-[10px] text-ink-faint hover:text-ink"
+              className="text-[12px] text-ink-faint hover:text-ink"
             >
               恢复默认
             </button>
@@ -523,8 +519,6 @@ function ConfigInput({
   }
 
   if (field.kind === "secret") {
-    // Clearing removes the console override; an env-only credential has
-    // nothing to clear, so don't offer a button that would do nothing.
     const hasOverride = field.overridden;
     return (
       <Field
@@ -541,8 +535,8 @@ function ConfigInput({
               cleared
                 ? "保存后清除"
                 : field.configured
-                  ? "已配置，留空保持不变"
-                  : field.placeholder || "未配置"
+                  ? "已配置，留空沿用当前值"
+                  : field.placeholder || "待配置"
             }
             onChange={(event) => onEdit(field.key, event.target.value)}
             className="min-w-0 flex-1"
@@ -581,7 +575,7 @@ function ConfigInput({
           value={value}
           onChange={(event) => onEdit(field.key, event.target.value)}
         >
-          <option value="">未设置</option>
+          <option value="">待设置</option>
           {field.options.map((option) => (
             <option key={option.value} value={option.value}>
               {option.label}
@@ -593,7 +587,7 @@ function ConfigInput({
           value={value}
           onChange={(event) => onEdit(field.key, event.target.value)}
           placeholder="{}"
-          className="min-h-20 font-mono text-[11px]"
+          className="min-h-20 font-mono text-[12px]"
         />
       ) : (
         <Input
@@ -612,7 +606,7 @@ function ConfigInput({
         <button
           type="button"
           onClick={() => onRevert(field.key)}
-          className="mt-1 text-[10px] text-ink-faint hover:text-ink"
+          className="mt-1 text-[12px] text-ink-faint hover:text-ink"
         >
           恢复默认
         </button>

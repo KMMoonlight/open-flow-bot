@@ -1,0 +1,319 @@
+WencyBot 第二轮产品升级　UX06–18　本地验收摘录　2026-12-30
+
+环境　macOS　Node.js 25　Chromium　临时账号和工作区　前端生产构建　服务端调试构建
+模型使用本机脚本化响应，设备能力采用浏览器模拟。外部文档使用本机独立 Apache，编程会话调用实装 Codex CLI。
+下列场景摘自脚本标准输出。保留原场景名称和断言摘要，省略临时目录、构建进度和运行时提示。
+
+服务端　548 项通过，0 项失败，0 项忽略。包含 0065 和 0075 两种旧库升级至 0076。
+静态检查　Rust 格式、Clippy、文档和 Release 编译检查通过。Web 类型、ESLint、13349 个文案与标签检查通过。
+前端　14 个测试文件的 100 项单测通过，生产构建成功。
+离线验收　3 项指标测试、30 项脚本化任务通过。2 次中断均恢复并完成下一次请求。
+浏览器及集成　30 组脚本通过。通用页面检查 29 页 × 4 档宽度，另有各功能专项操作。
+
+[01] npm run test:journey
+PASS Journey 1 mobile home at 320x395, combined feature menu, two files and editable desktop copy, zero early model calls
+PASS Journey 2 one explicit submission with both files, no sign-off, search by result, original position and next draft
+PASS Journey 3 mobile result actions scoped by account, return from collaboration, original input and single model call
+PASS Journey 4 active request on a short phone, direct access to stop while choosing material, follow-up draft retained
+
+[02] npm run test:activity
+PASS UX06.1 private worker click, current device, merged inbox, one exact historical answer and back to latest
+PASS UX06.2 blur and covered replies keep unread, focused draft survives updates, one unread mark, no foreground completion alert, cross-device visible receipt
+PASS UX06.3 reading keeps the decision open, answer retires it, old link keeps the answer
+PASS UX06.4 exact earlier answer from both push and inbox after restart with history disabled, read across devices and back to latest
+PASS UX06.5 distinct inbox subjects, removed chat retires previews and links, old push returns to accessible inbox
+
+[03] npm run test:start
+PASS UX07.1 first message from a 320px phone, editable idea → conversation → last position
+PASS UX07.2 workspace grant, another account denied, scoped list, workspace + attachment + editable prompt
+PASS UX07.3 administrator readiness, preset defaults and explicit opt out
+
+[04] npm run test:materials
+PASS UX08.1 out-of-order uploads, one failure, same name, reload, ready subset, library and drop, one ordered request
+PASS UX08.2 pasted image, photo picker, text and touch send at 320 × 395, same image order on the model wire and after reload
+
+[05] npm run test:lookup
+PASS UX09.1 body, filename, title, exact title ranking, time, types, account checks and literal wildcards
+PASS UX09.2 Cmd/Ctrl K and filters → pin → original turn → live draft → read saved results on 320px phone
+PASS UX09.3 active project search → pin → remove member → stale preview, pin and old link retired
+PASS UX09.4 message location and continuing an old answer with execution history switched off
+
+[06] npm run test:models
+PASS UX10.5 model and provider changes keep tools, inherited queues only vs daily account budget, other account isolated
+PASS UX10.1 explicit model + effort, dynamic change, replay vs changed request and unpriced measured usage
+PASS UX10.2 withdrawn model and budget hold, mobile edit retaining file, explicit resume
+PASS UX10.3 persistent conversation selection and wire-level reasoning
+PASS UX10.4 wrong-target and attachment guards, idempotent concurrent move, inline redirect
+
+[07] npm run test:documents
+PASS UX11.0 authenticated Apache DAV collection on loopback
+PASS UX11.1 user-connected WebDAV source → preview → chat, rejected credentials, account and path isolation
+PASS UX11.2 no PUT before confirmation, confirmed version → Apache-backed ZIP → independently verified text and attachments
+PASS UX11.3 editing invalidates consent, new attachment rejected, uncertain receipt → read-back only, exact remote content
+PASS UX11.4 definite failure → 320px retry, revoke, renew and fresh version-bound consent
+PASS UX11.5 draft-only account, preserved local copy, no send button, approval or remote write
+
+[08] npm run test:routines
+UX12.1 PASS one-off turn tool scope, personal preference with expiration, removal effective next turn
+UX12.2 PASS editable method, private details excluded, draft preserved, explicit save/enable/pause/edit, suggestions disabled
+UX12.3 PASS 320px event plan, scoped signed conditions, concurrent and subsequent duplicate delivery returns same turn
+UX12.4 PASS real scheduler skip window, draft-only catch-up and stale receipt checks
+
+[09] npm run test:delegation
+UX13.0 PASS Enter during startup, Escape and editing cancel, exactly one unchanged submission
+UX13.1 PASS ordinary chat sends directly, named natural-language request, isolated parallel dispatch and blocked coordinator
+UX13.2 PASS targeted in-flight and post-completion redo, unaffected version retained, single summary, no review debt, team saved explicitly
+UX13.3 PASS touch, scoped file approval routed to chat, dependent review bound to actual file version
+UX13.4 PASS scoped material and owner, duplicate client request is idempotent
+UX13.5 PASS ordinary discussion, full-width mention, independent reviewer, Escape keeps draft, explicit start from home
+
+[10] npm run test:exchange
+UX14.1 PASS digest-bound preview, restricted sender/recipient, observer sees progress only, one review decision
+UX14.2 PASS concurrent feedback retains editor, anchored feedback, stale decision rejected, old resolution retained, revised edition reviewed and both downloads exact
+UX14.3 PASS two-person handoff, recipient-account return, role change retires links and open decisions, rejoin is fresh, read-only creates no decision
+
+[11] npm run test:code-threads
+PASS UX15.1 installed Codex exec, isolated home and real JSONL receipt with branch, usage and billing source
+PASS UX15.2 resume the exact thread after API restart from a later turn, with original context and read-only touch history
+PASS UX15.3 cross-account, other conversation, write escalation and changed branch blocked before dispatch
+PASS UX15.4 new independent session, concurrent starts, stop across turns, revoked shell permission preserves history
+PASS UX15.5 CLI structured proposal, permission and replay protection, authorized file edit inside fork, exact diff and file, superseded consent rejected, isolated commit, main unchanged
+
+[12] npm run test:places
+PASS UX16.1 real Chromium sign-in, explicit personal project and page, encrypted state, separate accounts and revision checks
+PASS UX16.2 320px opt-in, prepared URL draft, actual restored cookie after restart, independent context and different origin
+PASS UX16.3 exact expiry renewal, revoke two conversations and live jar, preserved completed thread
+PASS UX16.4 unavailable membership rejected before handback, expiry and role changes remove restoration rights and secrets
+
+[13] npm run test:receive
+PASS UX17.1 actual multipart navigation + service worker, 320px preview, source draft merge, consent, encrypted one-time copy and account isolation
+PASS UX17.2 desktop receives the correct chat, keeps both local drafts, sends once, phone views result inline
+PASS UX17.3 signed-out share, discard, direct web fallback for text and files, login returns to original chat or resolved notification
+PASS UX17.4 missing file, request replay, concurrent pickup, retry, expiry and rollback cleanup
+
+[14] npm run test:session
+UX18.1 PASS two projects, other account and device, explicit release, two simultaneous claims yield one owner
+UX18.2 PASS 320px pickup, permitted Bot only, no tools, named actor usage and project cap, manual adoption
+UX18.3 PASS revocation during model I/O, role downgrade, expiry, restart and disabled-feature history
+
+[15] npm run test:web
+PASS: initial setup recovers from a failed request and links to model configuration
+PASS: administrator creates a user with a Web login password
+PASS: late settings response preserves the next unsaved edit
+PASS: editing a memory refreshes both search and the unfiltered list
+PASS: Bot search, live Bot list, details and keyboard send with a real attachment
+PASS: multiple Bots and conversation replies
+PASS: loading blocks early send; failed send preserves draft and retries idempotently
+PASS: real streaming deltas, stop, reload recovery, failure and interruption states
+PASS: Markdown, code, tables, reasoning, clipboard, questions and denied tool approval
+PASS: authenticated image preview, audio/video controls, document preview and download
+PASS: sync failure recovers without losing drafts; WebSocket reconnects without duplicate replies
+PASS: rich messages and inline questions fit small touch screens
+PASS: history pagination survives the 200-message window and preserves reading position
+PASS: full Markdown/JSON export and confirmed deletion; cancelling deletion preserves history
+PASS: a lost acknowledgement from the home page does not duplicate the submitted message
+PASS: encrypted credentials connect to an authenticated MCP service
+PASS: mobile navigation, scroll locking and form dialogs
+PASS: animated panels restore focus; reduced motion disables animations and releases scroll lock
+CHECKED: 29 pages at 320px
+CHECKED: 29 pages at 390px
+CHECKED: 29 pages at 768px
+CHECKED: 29 pages at 1440px
+PASS: all 116 page/viewport combinations without horizontal page overflow
+PASS: member Web login, role navigation and Bot/credential isolation
+PASS: logout synchronizes between the user and admin applications
+
+[16] npm run test:queue
+PASS Q01/Q02/Q06/Q08: FIFO, concurrent POSTs, cross-endpoint retries, CAS, API restarts × 1
+PASS Q03: reordered, withdrawn and edited inputs
+PASS Q04: no dispatch while waiting for approval
+PASS Q05: paused after failed
+PASS Q05: paused after cancelled
+PASS Q07: private files, removed attachment blocks, replacement attached
+PASS Q09: another conversation releases capacity
+PASS Q03/Q09: slow reference preparation permits edits and other turns, stale content discarded
+PASS rollout: single test user, independent dispatch switch, disabled approval, withdrawal, direct send and checkpoint recovery
+PASS UX02.1 switch chat and new-chat Bot, caret, offline editing, missing attachment and logout
+PASS UX02.2 confirmed miss, manual retry after reload, lost acknowledgement, one turn
+PASS UX02.3 deleted attachment after a confirmed miss, replace in place, original order, other file and text retained on reload without replay
+PASS Q01/Q06: browser race, conflict, offline sync, page closure × 1
+PASS Q10: keyboard reorder, accessible sequence, edit dialog focus and Escape
+PASS Q01 boundary: T1 completed in flight, one deferred POST, no direct fallback
+PASS Q05: late withdraw links to the claimed turn, which remains visible and stoppable
+PASS Q05: failure while manually paused invalidates an already open confirmation
+PASS Q03: manual pause, mobile reorder, withdraw, edit, reload and explicit resume
+PASS capacity: draft retained at 20 items, clear leaves running job intact, retry accepted
+PASS Q02/Q05/Q10: independent mobile conversations, IME, newline, file, ambiguous receipt, typing, cancel/resume × 1
+PASS Q02: a withdrawal during lost acknowledgement stays withdrawn until a fresh submission
+PASS Q07: edit and replace a missing attachment on mobile
+PASS Q04: reload retains the approval and the separate queue
+
+[17] npm run test:progress
+PASS I01/I02: parallel tools, idempotent receipts, ordered second request, last response race × 1
+PASS I03: waiting approval refuses injection and original approval remains unchanged
+PASS I04: SIGKILL after acknowledgement, checkpoint resumes once without repeating tools or instructions
+PASS I05: SIGKILL before response, unconfirmed input never silently replayed
+PASS I06: oversize input remains retrievable without displacing prior tools or starting another turn
+PASS I07: explicit context rejection and uncertain gateway response produce distinct receipts
+PASS I08: approval restart, step 3 injection or feature shutdown, message deletion and original receipt retry
+PASS I09: conversation receipts page across turns with no gaps or duplicates
+PASS R01: active, question, terminal, attachment, usage, approvals, private fields and late tool event
+PASS R02: keyset pagination across 105 turns and 210 messages, expired events marked incomplete
+PASS R03: scheduler job appears alongside interactive turns without its prompt or private output
+PASS R04: per-user access, feature rollback, read-only receipts and original chat retained
+PASS UI01: keyboard, lost POST response, two screens, original draft and file, receipts, manual queue confirmation once
+PASS UI03: account default, restart, mobile, one-message override, direct draft stays bound across automatic handoff
+PASS UI02: list/chat, offline reconnect, approval focus, in-flight detail, all filters and final state agree
+PASS UI04: existing Jobs page, mixed execution list, incomplete old task and exact original conversation beyond 200 messages
+PASS UI05: disabled entries hidden, original messages and residual receipts readable
+PASS UI06: direct-only rollout, IME, newline, length, no modal, expired draft only sent as a new message on explicit choice
+PASS UX02.5 final-step supplement offered inline, explicit send once without queue, missing acknowledgement resolved and independent draft retained
+
+[18] npm run test:decisions
+PASS UX01.10 migration 63 to 65 retains history, accepted decision, live permission and queue without inferred sign-offs
+PASS UX01.1 ordinary + formal text, read receipts, deduplication, owner, version, withdrawal and stale decision
+PASS UX01.2 text-only revision references the signed text, new version, competing devices and one receipt
+PASS UX01.3 modified text invalidates signing, queue retains contract through restart and capability rollback
+PASS UX01.6 queued request completed while review disabled retains its text and exact sign-off after re-enabling
+PASS UX01.7 file write permission, exact download and sign-off of the delivered version remain independent
+PASS UX01.4 desktop and phone read, copy, quote, edit, preserve draft, on-demand details and historical links
+PASS UX01.5 explicit slash and per-message choice, inline accept/revise/withdraw, second device and live review update
+PASS UX01.8 file-only reply on phone, direct preview, download and independent acceptance without a summary
+PASS UX02.4 caret and draft survive file details and return to chat
+PASS UX01.9 ordinary file-only reply, two pinned versions of one filename downloadable directly after reload
+PASS UX05.1 two distinct decisions, version mismatch, skip policy, shared controls and updated notices, same account on two devices
+PASS UX05.2 expired authorization retires on its open phone page and reload, independent question and original tool receipts remain
+
+[19] npm run test:review
+PASS P01/P02: real file write, pause, isolated side costs, restart, one resume and queue handoff × 1
+PASS P03: pause before dispatch, model price check, tool-free side answer and explicit A4 handoff
+PASS P04: pending command, interrupted side receipt, gated rollout and cancel after disabling pause
+PASS P05: side during approval leaves the real prompt and main context intact
+PASS P06: step and daily budgets block resume, side budget checked before model, changed permissions apply to next tool
+PASS P07: cancellation during resumed inference blocks the next write and preserves the first exactly once
+PASS P08: side context includes only returned built-in tool names at the chosen message cutoff, with no arguments or raw results
+PASS U01: two screens, waiting, pause, side view, focus, original draft, one explicit instruction, narrow layout
+PASS U02: /side, standalone /btw, IME, newline, length, no auto-send or dialog, resume after controls disabled
+PASS UX03.1 safe interruption shows completed action, cost and resume, one real write after restart, next draft untouched
+PASS UX03.2 missing write acknowledgement after restart opens actual operation with no automatic replay or retry shortcut
+PASS D01: 3 + 3 CSV rows, 1 duplicate, 5 real merged rows, exact downloads, two unchanged originals, versioned test exit 0
+PASS D02: tenant boundaries, opaque IDs, selection validation, stale workspace and frozen bytes
+PASS UX09.5 search points from the original handoff to its actual completed revision
+PASS D03: one linked revision across competing requests and restart, chosen immutable file and feedback only
+PASS D04: 6 rows despite model success, command exit 1 prevails, no raw console output in review
+PASS D05: stale after test, non-test exit 0, concurrent shared changes, deleted-file diff and restricted content
+PASS E1.5 approved delivery → reviewed draft, no source files, paths or cross-user access
+PASS D06: accepting twice records one decision, starts no operation and leaves the review filter
+PASS D07: oversize and missing coverage, removed snapshots retain evidence, original attachment works with review off
+PASS D08: service stopped during initial capture, original cursor recoverable, missing baseline explicitly shown
+PASS D09: original review baseline survives pause, side and restart, capacity protects concurrent revisions
+PASS D10: empty suite is distinguished from a passing test, original exit code preserved
+PASS D11: accepting a result preserves verification and leaves an outstanding approval untouched
+PASS D12: competing feedback creates one new task and copies only the selected frozen bytes to a private attachment
+PASS UX04.1 multi-file priority, code line, CSV cell, scoped version, one revision after lost ack, update at origin and pinned downloads
+PASS UX04.2 three versions, failed fourth keeps last usable version, selected earlier bytes and independent composer draft survive reload
+PASS UX04.7 recent list groups isolated revisions by the original, complete history preserved and a separate follow-up remains reachable
+PASS UX04.8 revision progress, new bytes, draft and reading position preserved beyond the latest 200 messages
+PASS UX03.3 stopped task retains confirmed file, queue stays paused and sign-off is absent
+PASS UX04.6 assistant attachment preview and exact hash feedback in the original conversation, single download entry
+PASS UX04.3 rendered PDF, marked upper-right region, scoped feedback includes page and exact document hash
+PASS UX04.5 shared directory changes available at origin with real check version, input originals excluded
+PASS U03: two devices, five-row preview, diff, original file, exact download, human acceptance, preserved chat draft
+PASS F06: B2 scoped cell selection populates editable revision
+PASS U04: execution list, failure over model claim, explicit selection and feedback, two-way links
+PASS U05: live version check, purged snapshot removes preview and disables unsupported actions, flag off restores chat
+
+[20] npm run test:boards
+PASS E1.6 approved board → private skill with five-row gate, original names removed
+PASS C2.1 C3.1 dependency cycle, file conflict, approval race, 6 to 5, exact versions, owner and opt-in note 1
+PASS C2.2 independent parallel reads, cancellation, budget release and read-only reviewer 1
+PASS C3.2 second failure stops, unrelated work preserved, final acceptance held 1
+PASS C2.3 C3.3 startup interruption, serial mode, manual correction, read-only rollback
+PASS UX05.3 roster changes remove affected decisions, reject stale authorizations and preserve independent evidence 1
+PASS C2 UI planner, CSV uploads, scoped approval, mobile verification, pinned download and final receipt
+PASS UX04.4 automatic row count, out-of-order first version rejected at record 4, both versions pinned and human sign-off separate
+
+[21] npm run test:reports
+PASS D3 credentials, repository and bot scope, redirect, rate limit, separate trial, account protection 1
+PASS W01 local left-closed window, pagination, three unique merged PRs and links 1
+PASS W02 restart retains notification and draft, zero unconfirmed deliveries 1
+PASS W03 target edit invalidates approval, claimed body locked, selected recipient once 1
+PASS W04 double confirmation, lost receipt, restart, explicit reconciliation and one delivery 1
+PASS W05 next period one new PR, catch-up plan, partial fetch failure, disconnect and manual resume 1
+PASS W07 original draft retained, stale credentials and prior approval rejected on device rotation and revocation, zero attempts
+PASS W06 zero-change policy, revoke between pages, receipt negative, same-key retry, local inbox and independent rollback
+PASS reports UI connections, editable schedule interval, notification deep link, mobile edit and receipt
+
+[22] npm run test:files
+PASS F01 CSV 5 rows, quoted data, Excel totals, stale cached formula, literal formula, Markdown, scoped download and stale SHA
+PASS F02 real DOCX/PPTX/PDF pages, overflow, blank page and scanned document OCR status
+PASS F03 HTML allowlist, linked content, damaged, oversized and cross-owner markers for all seven formats
+PASS F04 per-format and global rollback retains original download
+PASS F05 mobile pagination, pinned download, isolated native HTML interaction with no external requests or session access, overflow
+
+[23] npm run test:handoff
+PASS H01 login, exclusive ownership, owner-bound preview, no model activity during control, sanitized logs and explicit encrypted reuse
+PASS H02 changed origin, explicit disconnect, idle expiry, restart, blocked stale resume and rollback
+PASS H03 desktop preview, mobile control, original and fit, scrolled clicks, password and OTP masks, refreshed handback, explicit resume and clear
+
+[24] npm run test:skills
+PASS E1.1 tool discovery and load, dependency repair, extra consent, pin, rollback, disable, cache and durable provenance
+PASS E1.2 second account, five records, quoted fields, formula as text, inconsistent headers and foreign input
+PASS E1.3 weekly draft and gated rollback with history
+PASS E1.4 desktop catalog, consent, five-row file download, mobile diff, disable and retained usage
+
+[25] npm run test:memory
+PASS E2.1 legacy cleanup, Friday → Thursday pending and confirmed, unchanged schedule, prompt cache and stale external search
+PASS E2.2 member-only grants, private and team scopes, revocation, expiry and future validity
+PASS E2.3 rollback, disabled injection, offline delete, old extraction suppression, reindex, restart, pending synchronization and redacted history
+PASS E2.4 desktop conflict review and mobile scope, attribution and deletion
+
+[26] npm run test:mobile
+PASS E3.1 two live devices, version mismatch, one decision, one audited winner, web push signature, empty body and independent webhook
+PASS E3.2 quiet window and retained inbox, timeout, unsubscribe, revoked device, key persistence, HTTP 410 cleanup
+PASS E3.3 worker activation, installed icon sizes, push refusal and recovery, hidden preview, deep link, desktop decision and offline phone revalidation
+PASS E3.4 microphone consent, editable transcription, stop, discard, no automatic approval, camera attachment, playback stop and text-only fallback
+
+[27] npm run test:isolation
+PASS E4.1 local seatbelt, scoped command roots and cleared executor credentials, isolated network
+PASS E4.2 cross-worktree job limit, second user remains available, process-group termination, size, CPU, memory and wall caps
+PASS E4.3 account-scoped REST, search, downloads, WebSocket replay/live, access to resources and revocation
+PASS E4.4 atomic concurrent uploads, deduplication, model output cap, usage settlement, over-budget refusal before dispatch and unaffected file reads
+PASS E4.5 atomic suspension, device and approval cancellation, zero remaining jobs, disabled scheduler after restart, aggregate-only audit
+PASS E4.6 verified snapshot, clean offline restore, re-rooted attachment bytes and ownership, workspace files, symlink skipped, integrity check
+
+[28] npm run test:workbench
+PASS D6.1 isolated executor, Git status and task scope, file filtering, cross-account and tool policy checks
+PASS D6.6 desktop file tree, keyboard save, diff, check, confirmation, preview script isolation, terminal and mobile read-only
+PASS D6.2 concurrent edits yield one winner, stale save and symlink blocked, same filename in two branches, chat references use the correct tree
+PASS D6.3 test output success and failure, terminal pipe/ownership/cancel, confirmed selective commit, reviewed fast-forward and preserved divergence
+PASS D6 CLI offline version check codex-cli 0.180.0-alpha.5.1
+PASS D6.4 external CLI and synthetic stdin adapter, separate logs, single private HTML port, no generic proxy, device revocation
+PASS D6.5 expiry, restart with terminal and preview disabled, server cleanup, read-only historical diff and audit
+
+[29] npm run test:projects
+PASS E5.1 explicit invitation, decline and re-invite, observer download, no execution, sharing, membership management or approval, no admin override
+PASS E5.2 preview digest, private attachments and credentials excluded, one explicit reference, concurrent edits yield 200/409, author and approver preserved
+PASS E5.3 independent approval, recipient version, confirming device, local receipt exactly once, disconnect invalidates grant
+PASS E5.4 removal during execution, queued instructions, pending grants, stale watchers and downloads revoked, late output dropped, downgrade and device revoke
+PASS E5.5 audit by principal without text, restart interrupted, owner-only history after rollback, no personal memories
+PASS E5.6 desktop + 375px invitation, observer download, chat preview, referenced task, live edits and receipt, file sharing, old page cleared on removal
+
+[30] npm run test:branch-teams
+C1.1–5 stable IDs, coordinator, structured fanout, quotas, owner and explicit quotes 1
+C1.13 role revocation, 32-task owner limit, archive and re-enable, material type
+C1.6–11 revoke while queued, role changes, file policies, budgets, tool isolation, restart 1
+B3.1–3 prefix, draft attachments, retries, owner and original preserved 1
+B3.12 literal headers retained, actual reference stripped, draft survives source deletion
+B3.11 lost executor receipt preserved the backup, retry never applied twice
+B3.4–9 version drift twice, protection, active owner, receipt, restore and undo 1
+B3.10 + C1.12 read-only rollback and staged access
+B3 UI task review links to the selected prompt and both snapshots
+B3 UI inline preview, reload, explicit send and original
+B3 UI original and draft show the same authored text without server paths
+B3 UI target download, stale confirm, mobile recovery and backup link
+B3 UI read-only rollback with retained download
+C1 UI IME, keyboard navigation and selection by unique ID after two renames
+C1 UI creation, explicit mentions, reference, attachment, mobile send, member edit
+C1 UI 59 unique messages preserved across pagination and new replies
+C1 UI read-only rollback, 1280/375/320 layouts

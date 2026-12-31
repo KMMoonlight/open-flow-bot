@@ -7,9 +7,25 @@ use crate::db::now_iso;
 use crate::services::injection;
 use crate::services::memory_provider::MemoryProvider;
 
-/// Memories are injected into every future prompt, so treat them as a
-/// persistent instruction channel: refuse credentials and imperative
-/// injection/exfiltration text instead of storing it.
+pub(crate) fn temporary_request(content: &str) -> bool {
+    let lower = content.to_ascii_lowercase();
+    [
+        "这次",
+        "这一次",
+        "本次",
+        "这轮",
+        "本轮",
+        "临时要求",
+        "仅限今天",
+        "just this once",
+        "this time only",
+        "for this turn",
+        "for this task only",
+    ]
+    .iter()
+    .any(|p| lower.contains(p))
+}
+
 pub fn check_content(content: &str) -> Result<(), String> {
     if crate::services::redact::redact(content) != content {
         return Err(
@@ -26,8 +42,6 @@ pub fn check_content(content: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Very similar embeddings are treated as the same fact. The threshold is
-/// deliberately conservative so contradictory preferences are not merged.
 const SEMANTIC_DEDUPE_THRESHOLD: f32 = 0.98;
 
 #[derive(Clone, Debug, FromRow)]
@@ -46,10 +60,10 @@ pub struct MemoryRow {
 
 #[derive(Clone)]
 pub struct MemoryService {
-    db: SqlitePool,
-    config: std::sync::Arc<Config>,
+    pub(super) db: SqlitePool,
+    pub(super) config: std::sync::Arc<Config>,
     keys: ApiKeyRing,
-    provider: MemoryProvider,
+    pub(super) provider: MemoryProvider,
 }
 
 impl MemoryService {
@@ -72,6 +86,23 @@ impl MemoryService {
         source: &str,
         conversation_id: Option<&str>,
     ) -> Result<Value, String> {
+        if self.controlled(user_id).await.map_err(|e| e.to_string())? {
+            let r = self
+                .propose(
+                    user_id,
+                    bot_id,
+                    content,
+                    source,
+                    conversation_id,
+                    None,
+                    None,
+                )
+                .await
+                .map_err(|e| e.to_string())?;
+            return Ok(
+                json!({"id":r.row.id,"content":r.row.content,"updated_at":r.row.updated_at,"source":r.row.source,"pending_confirmation":r.pending}),
+            );
+        }
         let content = content.trim();
         if content.is_empty() || content.chars().count() > 4_000 {
             return Err("memory content must be 1-4000 characters".into());
@@ -125,18 +156,12 @@ impl MemoryService {
         )
         .await
         .map_err(|error| error.to_string())?;
-        // The local store is authoritative; mirror the fact to the external
-        // provider in the background so a slow or unavailable service cannot
-        // delay a tool call or fail the local write.
         if self.provider.enabled() {
             let provider = self.provider.clone();
             let user_id = user_id.to_string();
             let bot_id = bot_id.to_string();
             let content = content.to_string();
             let source = source.to_string();
-            // The upsert may have matched an existing row, whose id differs
-            // from the freshly generated one; mirror the id the local store
-            // actually uses so later updates/deletes address the same entry.
             let memory_id =
                 crate::db::memories::id_for_content(&self.db, &user_id, &bot_id, &content)
                     .await
@@ -179,6 +204,19 @@ impl MemoryService {
         bot_id: &str,
         limit: i64,
     ) -> Result<Vec<MemoryRow>, String> {
+        if self.controlled(user_id).await.map_err(|e| e.to_string())? {
+            let mut rows = self
+                .scoped(user_id, bot_id)
+                .await
+                .map_err(|e| e.to_string())?;
+            rows.truncate(limit.clamp(1, 200) as usize);
+            for r in &mut rows {
+                if r.bot_id != bot_id {
+                    r.source_conversation_id = None;
+                }
+            }
+            return Ok(rows);
+        }
         crate::db::memories::list(&self.db, user_id, bot_id, limit)
             .await
             .map_err(|error| error.to_string())
@@ -191,6 +229,13 @@ impl MemoryService {
         id: &str,
         content: &str,
     ) -> Result<Option<MemoryResponse>, String> {
+        if self.controlled(user_id).await.map_err(|e| e.to_string())? {
+            let r = self
+                .legacy_change(user_id, bot_id, id, Some(content))
+                .await
+                .map_err(|e| e.to_string())?;
+            return Ok(r.map(|r| MemoryResponse::new(&r, None)));
+        }
         let content = content.trim();
         if content.is_empty() || content.chars().count() > 4_000 {
             return Err("memory content must be 1-4000 characters".into());
@@ -239,9 +284,6 @@ impl MemoryService {
         Ok(Some(MemoryResponse::new(&row, None)))
     }
 
-    /// Replace the first memory containing `substring` with new content. This
-    /// gives the agent a way to correct a fact instead of deleting and
-    /// re-adding it under a different wording.
     pub async fn patch(
         &self,
         user_id: &str,
@@ -268,6 +310,9 @@ impl MemoryService {
         bot_id: &str,
         substring: &str,
     ) -> Result<u64, String> {
+        if self.controlled(user_id).await.map_err(|e| e.to_string())? {
+            return Err("请在记忆页选择要删除的条目".into());
+        }
         let rows = crate::db::memories::matching(&self.db, user_id, bot_id, substring)
             .await
             .map_err(|error| error.to_string())?;
@@ -295,6 +340,13 @@ impl MemoryService {
         bot_id: &str,
         id: &str,
     ) -> Result<bool, String> {
+        if self.controlled(user_id).await.map_err(|e| e.to_string())? {
+            return Ok(self
+                .legacy_change(user_id, bot_id, id, None)
+                .await
+                .map_err(|e| e.to_string())?
+                .is_some());
+        }
         let deleted = crate::db::memories::delete_by_id(&self.db, id, user_id, bot_id)
             .await
             .map_err(|error| error.to_string())?;
@@ -312,8 +364,6 @@ impl MemoryService {
         Ok(deleted)
     }
 
-    /// Search local memories and merge screened results from the configured
-    /// external provider. External failures degrade to local-only recall.
     pub async fn search(
         &self,
         user_id: &str,
@@ -322,6 +372,12 @@ impl MemoryService {
         limit: i64,
     ) -> Result<Vec<MemoryHit>, String> {
         let limit = limit.clamp(1, 50) as usize;
+        if self.controlled(user_id).await.map_err(|e| e.to_string())? {
+            return self
+                .find_managed(user_id, bot_id, query, limit)
+                .await
+                .map_err(|e| e.to_string());
+        }
         let mut results = self
             .search_local(user_id, bot_id, query, limit as i64)
             .await?;
@@ -332,7 +388,6 @@ impl MemoryService {
                         if results.len() >= limit {
                             break;
                         }
-                        // 去重：本地命中的内容与外部提供方返回的重复时只留本地那条。
                         if results.iter().any(|hit| hit.content == content) {
                             continue;
                         }
@@ -397,9 +452,6 @@ impl MemoryService {
         !self.keys.is_empty()
     }
 
-    /// Call the configured OpenAI-compatible embeddings endpoint and return
-    /// its response body. Used by both memory embedding and the public
-    /// `/v1/embeddings` route.
     pub async fn embed_request(&self, input: &[String], model: &str) -> Result<Value, String> {
         if self.keys.is_empty() {
             return Err("embeddings are not configured".into());
@@ -439,10 +491,6 @@ impl MemoryService {
     }
 }
 
-/// 语义/关键词检索的一条结果。
-///
-/// 与 [`MemoryResponse`] 的区别：外部记忆提供方返回的条目**没有本地 id 与时间戳**，
-/// 所以这些字段可空；`source` 会是 `external`。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct MemoryHit {
     pub id: Option<String>,
@@ -457,7 +505,7 @@ pub struct MemoryHit {
 }
 
 impl MemoryHit {
-    fn local(row: &MemoryRow, score: Option<f32>) -> Self {
+    pub(super) fn local(row: &MemoryRow, score: Option<f32>) -> Self {
         Self {
             id: Some(row.id.clone()),
             content: row.content.clone(),
@@ -472,7 +520,6 @@ impl MemoryHit {
     }
 }
 
-/// 记忆条目的对外形状（列表 / 新增 / 修改）。`score` 只在检索结果里有值。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct MemoryResponse {
     pub id: String,

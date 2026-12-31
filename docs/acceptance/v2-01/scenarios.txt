@@ -1,0 +1,39 @@
+WencyBot · 2026-12-30 · UX01 / UX05
+本地专项记录 · 仅摘录脚本的成功项，序号按需求排列。
+个人回复与签收、需本人处理的决定、旧数据升级和协作权限共 13 个场景。
+
+PASS UX01.1 ordinary + formal text, read receipts, deduplication, owner, version, withdrawal and stale decision
+PASS UX01.2 text-only revision references the signed text, new version, competing devices and one receipt
+PASS UX01.3 modified text invalidates signing, queue retains contract through restart and capability rollback
+PASS UX01.4 desktop and phone read, copy, quote, edit, preserve draft, on-demand details and historical links
+PASS UX01.5 explicit slash and per-message choice, inline accept/revise/withdraw, second device and live review update
+PASS UX01.6 queued request completed while review disabled retains its text and exact sign-off after re-enabling
+PASS UX01.7 file write permission, exact download and sign-off of the delivered version remain independent
+PASS UX01.8 file-only reply on phone, direct preview, download and independent acceptance without a summary
+PASS UX01.9 ordinary file-only reply, two pinned versions of one filename downloadable directly after reload
+PASS UX01.10 migration 63 to 65 retains history, accepted decision, live permission and queue without inferred sign-offs
+PASS UX05.1 two distinct decisions, version mismatch, skip policy, shared controls and updated notices, same account on two devices
+PASS UX05.2 expired authorization retires on its open phone page and reload, independent question and original tool receipts remain
+PASS UX05.3 roster changes remove affected decisions, reject stale authorizations and preserve independent evidence 1
+
+关联入口的回归摘录
+PASS I03: waiting approval refuses injection and original approval remains unchanged
+PASS UI02: list/chat, offline reconnect, approval focus, in-flight detail, all filters and final state agree
+PASS UI04: existing Jobs page, mixed execution list, incomplete old task and exact original conversation beyond 200 messages
+PASS P01/P02: real file write, pause, isolated side costs, restart, one resume and queue handoff × 1
+PASS D06: accepting twice records one decision, starts no operation and leaves the review filter
+PASS D11: accepting a result preserves verification and leaves an outstanding approval untouched
+PASS U03: two devices, five-row preview, diff, original file, exact download, human acceptance, preserved chat draft
+PASS U04: execution list, failure over model claim, explicit selection and feedback, two-way links
+PASS U05: live version check, purged snapshot removes preview and disables unsupported actions, flag off restores chat
+PASS F06: B2 scoped cell selection populates editable revision
+PASS E3.1 two live devices, version mismatch, one decision, one audited winner, web push signature, empty body and independent webhook
+PASS E3.3 worker activation, installed icon sizes, push refusal and recovery, hidden preview, deep link, desktop decision and offline phone revalidation
+PASS H01 login, exclusive ownership, owner-bound preview, no model activity during control, sanitized logs and explicit encrypted reuse
+PASS H02 changed origin, explicit disconnect, idle expiry, restart, blocked stale resume and rollback
+PASS E5.1 explicit invitation, decline and re-invite, observer download, no execution, sharing, membership management or approval, no admin override
+PASS E5.3 independent approval, recipient version, confirming device, local receipt exactly once, disconnect invalidates grant
+PASS E5.4 removal during execution, queued instructions, pending grants, stale watchers and downloads revoked, late output dropped, downgrade and device revoke
+PASS W02 restart retains notification and draft, zero unconfirmed deliveries 1
+PASS W03 target edit invalidates approval, claimed body locked, selected recipient once 1
+PASS W04 double confirmation, lost receipt, restart, explicit reconciliation and one delivery 1

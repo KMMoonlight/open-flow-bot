@@ -1,8 +1,16 @@
+import { FilePages, useFilePage } from "@/workspace/FileList";
+import { HubTabs } from "@/workspace/HubTabs";
+import { useDevMode } from "@/devMode";
+import { useListParams, useListReturn } from "@/useListParams";
+import { Discovery, FindField } from "@/workspace/Discovery";
+import { Link, useSearchParams } from "react-router-dom";
+import { checkable, checkLink } from "@/workspace/FileCheck";
 import { useRef, useState } from "react";
 import {
   Download,
   FileText,
   FolderOpen,
+  Pin,
   RefreshCw,
   Trash2,
   Upload,
@@ -16,7 +24,7 @@ import {
   formatDate,
   uploadFile,
 } from "@/api";
-import { useAsync, useDocumentTitle } from "@/hooks";
+import { useDocumentTitle } from "@/hooks";
 import {
   Badge,
   Button,
@@ -34,14 +42,44 @@ import type { FileText as FileTextPayload, StoredFile } from "@/types";
 
 const MAX_BYTES = 50 * 1024 * 1024;
 
+function fileTypeLabel(mime: string, name: string): string {
+  const lower = (mime || "").toLowerCase();
+  const ext = name.toLowerCase().split(".").pop() ?? "";
+  if (lower.startsWith("image/") || /^(png|jpe?g|gif|webp|svg|avif)$/.test(ext)) return "图片";
+  if (lower.startsWith("audio/") || /^(mp3|wav|m4a|ogg|flac)$/.test(ext)) return "音频";
+  if (lower.startsWith("video/") || /^(mp4|webm|mov)$/.test(ext)) return "视频";
+  if (lower.includes("pdf") || ext === "pdf") return "PDF";
+  if (lower.includes("spreadsheet") || lower.includes("excel") || /^(csv|xlsx?|tsv)$/.test(ext)) return "表格";
+  if (lower.includes("presentation") || lower.includes("powerpoint") || /^(pptx?)$/.test(ext)) return "演示文稿";
+  if (lower.includes("wordprocessing") || lower.includes("msword") || /^(docx?)$/.test(ext)) return "文档";
+  if (/^(md|markdown)$/.test(ext)) return "Markdown";
+  if (/^(json|ya?ml|toml|xml|ts|tsx|js|jsx|py|rs|go|java|css|html|sh|sql)$/.test(ext)) return "代码";
+  if (lower.startsWith("text/") || ext === "txt") return "文本";
+  if (/^(zip|tar|gz|7z|rar)$/.test(ext)) return "压缩包";
+  return "文件";
+}
+
 export function FilesPage() {
-  const { token: authToken } = useAuth();
+  const { devMode } = useDevMode();
+  const { token: authToken,me } = useAuth();
+  const inspect = me?.capabilities?.includes("file_review") && document.documentElement.dataset.app === "workspace";
   const token = authToken!;
   const toast = useToast();
   useDocumentTitle("文件");
   const inputRef = useRef<HTMLInputElement | null>(null);
 
-  const files = useAsync(() => api.get<StoredFile[]>("/v1/files", token), [token]);
+  const { params, term, page: index, go, update: setParams } = useListParams();
+  const back = useListReturn(["/files", "/search"]);
+  const scope = params.get("view");
+  const pinned = scope === "saved" || params.get("pinned") === "true";
+  const view = scope === "file" || scope === "result" ? scope : "";
+  const selected = params.get("select");
+  const searchView = !selected && (view !== "" || pinned);
+  const documents = me?.capabilities.some(k => ["webdav_documents", "document_history"].includes(k));
+  const [revision, setRevision] = useState(0);
+  const page = selected ? 0 : index;
+  const files = useFilePage(token, term, page, selected, !searchView);
+  const rows = files.rows;
 
   const [uploading, setUploading] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<StoredFile | null>(null);
@@ -54,7 +92,7 @@ export function FilesPage() {
     event.target.value = "";
     if (!file) return;
     if (file.size > MAX_BYTES) {
-      toast.push("文件超过 50MB 上限", "error");
+      toast.push("请选择 50 MB 以内的文件", "error");
       return;
     }
     setUploading(true);
@@ -65,7 +103,9 @@ export function FilesPage() {
         text_available: boolean;
         text_note: string | null;
       }>("/v1/files", token, file);
-      files.reload();
+      if (page || term || selected || searchView) {
+        setParams({});
+      } else files.reload();
       if (stored.text_available) {
         toast.push(`${stored.name} 已上传，已提取文本`);
       } else if (stored.text_note) {
@@ -85,7 +125,9 @@ export function FilesPage() {
     try {
       await api.delete(`/v1/files/${file.id}`, token);
       setDeleteTarget(null);
-      files.reload();
+      if (selected) setParams({}, { replace: true });
+      else if (page > 0 && rows.length === 1) go(page - 1);
+      else files.reload();
       toast.push("文件已删除");
     } catch (error) {
       toast.push(errorMessage(error), "error");
@@ -118,22 +160,17 @@ export function FilesPage() {
     }
   }
 
-  const rows = files.data ?? [];
-
   return (
     <div className="animate-fade-up">
+      <HubTabs group="library" />
       <PageHeader
         title="文件"
         actions={
           <>
-            <Button
-              variant="utility"
-              icon={RefreshCw}
-              onClick={files.reload}
-              loading={files.loading}
-            >
-              刷新
-            </Button>
+            {documents && <Link className="app-link mr-1 text-action" to="/files/deliveries">文档投递</Link>}
+            <Button variant="utility" icon={RefreshCw} aria-label="刷新" title="刷新"
+              onClick={searchView ? () => setRevision(n => n + 1) : files.reload}
+              loading={!searchView && files.loading} />
             <Button
               variant="primary"
               icon={Upload}
@@ -152,8 +189,16 @@ export function FilesPage() {
         }
       />
 
+      <FileViews view={view} pinned={pinned} />
+      {searchView ? <Discovery key={revision} fixed={view || "saved"} /> : <>
+      {selected ? <Link {...back} className="up-link">
+        {back.to.pathname === "/search" ? "返回搜索结果" : back.to.search ? "返回文件列表" : "返回全部文件"}
+      </Link> :
+        <div className="mb-3"><FindField placeholder="搜索全部文件名" /></div>}
       {files.error ? (
         <ErrorBanner message={files.error} onRetry={files.reload} />
+      ) : selected && !files.loading && !rows.length ? (
+        <p>文件列表已更新，可以查看其他资料。</p>
       ) : (
         <Card className="overflow-hidden">
           {files.loading ? (
@@ -161,12 +206,12 @@ export function FilesPage() {
           ) : !rows.length ? (
             <EmptyState
               icon={FolderOpen}
-              title="还没有文件"
-              description="上传 PDF、Word、Markdown 或纯文本，助手就能在对话里引用；单文件上限 50MB。"
+              title={page > 0 ? "这一页的文件已更新" : term ? "没有匹配的文件" : "上传第一个文件"}
+              description={page > 0 ? "返回上一页继续查找。" : term ? "换个文件名或清除搜索条件。" : "上传 PDF、Word、Markdown 或纯文本后，可在对话里引用。单文件上限 50 MB。"}
             />
           ) : (
             <div className="overflow-x-auto">
-              <table className="table-shell">
+              <table className="table-shell mobile-cards ws-file-table">
                 <thead>
                   <tr>
                     <th>文件</th>
@@ -179,55 +224,58 @@ export function FilesPage() {
                 <tbody>
                   {rows.map((file) => (
                     <tr key={file.id}>
-                      <td>
-                        <div className="flex items-center gap-2.5">
-                          <span className="flex h-6 w-6 items-center justify-center rounded bg-canvas">
-                            <FileText size={12} className="text-ink-muted" />
+                      <td data-label="文件">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-canvas">
+                            <FileText size={16} strokeWidth={1.5} className="text-ink-muted" />
                           </span>
                           <div>
-                            <div className="font-semibold text-ink">{file.name}</div>
-                            <div className="font-mono text-[11px] text-ink-faint">
-                              {file.sha256.slice(0, 16)}
-                            </div>
+                            <div className="break-all font-semibold text-ink">{file.name}</div>
+                            {inspect && checkable(file.name) && <Link aria-label={"检查 "+file.name} className="up-link" to={checkLink(file.id,file.sha256)}>检查文件</Link>}
+                            {devMode && (
+                              <div className="font-mono text-[12px] text-ink-faint">
+                                {file.sha256.slice(0, 16)}
+                              </div>
+                            )}
                           </div>
                         </div>
                       </td>
-                      <td className="whitespace-nowrap text-[12px] text-ink-muted">
+                      <td data-label="大小" className="whitespace-nowrap text-[12px] text-ink-muted">
                         {formatBytes(file.size)}
                       </td>
-                      <td className="hidden md:table-cell">
-                        <Badge tone="neutral">{file.mime}</Badge>
+                      <td data-label="类型" className="hidden md:table-cell">
+                        <Badge tone="neutral">{devMode ? file.mime : fileTypeLabel(file.mime, file.name)}</Badge>
                       </td>
-                      <td className="hidden whitespace-nowrap text-[12px] text-ink-faint lg:table-cell">
+                      <td data-label="上传时间" className="hidden whitespace-nowrap text-[12px] text-ink-faint lg:table-cell">
                         {formatDate(file.created_at)}
                       </td>
-                      <td>
-                        <div className="flex items-center gap-1">
+                      <td data-label="操作" className="max-sm:mt-2 max-sm:border-t max-sm:border-hairline max-sm:pt-2">
+                        <div className="flex items-center gap-1 max-sm:w-full max-sm:justify-between">
                           <button
                             type="button"
                             onClick={() => openPreview(file)}
-                            className="btn btn-ghost h-7 gap-1 px-1.5 text-[11px]"
-                            title="查看提取的文本"
+                            className="btn btn-ghost h-8 gap-2 px-2 text-[13px]"
+                            title="预览提取的文本"
                           >
-                            <FileText size={13} />
-                            文本
+                            <FileText size={16} strokeWidth={1.5} />
+                            预览
                           </button>
                           <button
                             type="button"
                             onClick={() => download(file)}
-                            className="btn btn-ghost h-7 gap-1 px-1.5 text-[11px]"
+                            className="btn btn-ghost h-8 gap-2 px-2 text-[13px]"
                             title="下载原文件"
                           >
-                            <Download size={13} />
+                            <Download size={16} strokeWidth={1.5} />
                             下载
                           </button>
                           <button
                             type="button"
                             onClick={() => setDeleteTarget(file)}
-                            className="btn btn-ghost h-7 gap-1 px-1.5 text-[11px] text-[#b42318]"
+                            className="btn btn-ghost h-8 gap-2 px-2 text-[13px] text-danger"
                             title="删除文件"
                           >
-                            <Trash2 size={13} />
+                            <Trash2 size={16} strokeWidth={1.5} />
                             删除
                           </button>
                         </div>
@@ -241,6 +289,8 @@ export function FilesPage() {
         </Card>
       )}
 
+      {!files.loading && !files.error && <FilePages page={page} more={files.more} go={go} />}
+      </>}
       <Modal
         open={Boolean(preview)}
         onClose={() => setPreview(null)}
@@ -283,7 +333,7 @@ export function FilesPage() {
           <>
             文件{" "}
             <strong className="font-semibold text-ink">{deleteTarget?.name}</strong>{" "}
-            及其提取出的文本会被删除；引用它的历史消息不受影响。
+            及其提取文本将被删除，历史消息会保留。
           </>
         }
         confirmLabel="删除"
@@ -292,4 +342,30 @@ export function FilesPage() {
       />
     </div>
   );
+}
+
+function FileViews({ view, pinned }: { view: string; pinned: boolean }) {
+  const [params, update] = useSearchParams();
+  const query = (scope: string, saved: boolean) => {
+    const next = new URLSearchParams();
+    if (scope) next.set("view", scope);
+    if (saved) next.set("pinned", "true");
+    for (const key of ["q", "since", "project"]) {
+      if (key === "project" && scope === "file") continue;
+      if (key !== "q" && !scope && !saved) continue;
+      const value = params.get(key);
+      if (value) next.set(key, value);
+    }
+    return next;
+  };
+  return <div className="ws-file-views">
+    <nav className="ws-file-tabs" aria-label="文件视图">
+      {[["", "全部"], ["result", "成果"], ["file", "资料"]].map(([key, name]) =>
+        <Link key={key} aria-current={view === key ? "page" : undefined}
+          to={{ pathname: "/files", search: query(key, pinned).toString() }}>{name}</Link>)}
+    </nav>
+    <button className="ws-file-pinned" type="button" aria-pressed={pinned} onClick={() => update(query(view, !pinned))}>
+      <Pin size={16} strokeWidth={1.5} />已固定
+    </button>
+  </div>;
 }

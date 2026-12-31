@@ -1,14 +1,3 @@
-//! turn 的驱动循环：`run_turn` / `resume_turn` / `run_loop` 以及它们直接用到的事件
-//! 发射、文本补全、记忆与技能快照。
-//!
-//! 搬进来的理由：这些方法和 `lifecycle.rs` 里的实现细节是**互相调用**的一整块，
-//! 分居两个模块只能靠 `pub(crate)` 互相开洞（第二批遗留的 #18）。放在同一个父模块
-//! `agent::turn` 下之后，对外只剩 `run_turn` / `resume_turn` 两个 `pub(crate)`
-//! 入口，其余全是 `pub(super)`。
-//!
-//! `runtime.rs` 现在只保留：`AgentRuntime` 结构体与构造、`start_turn`（spawn 入口）、
-//! `expire_approvals`、`append_user_message`、进程级恢复函数与查询 helper。
-
 use std::collections::HashMap;
 use std::time::Instant;
 
@@ -18,7 +7,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::sync::mpsc;
 
-use crate::agent::turn::TurnPlan;
+use crate::agent::turn::{Checkpoint, TurnPlan, TurnProgress};
 use crate::db::models::TurnRow;
 use crate::db::now_iso;
 use crate::db::status::{ApprovalStatus, TurnStatus};
@@ -41,15 +30,25 @@ impl AgentRuntime {
         if turn.status != TurnStatus::Queued {
             return Ok(());
         }
-        crate::db::turns::mark_running(&self.db, turn_id).await?;
+        if crate::db::turns::mark_running(&self.db, turn_id).await? == 0 {
+            return Ok(());
+        }
         turn.status = TurnStatus::Running;
+        let progress = match turn.pending_calls_json.as_deref() {
+            Some(raw) => match serde_json::from_str::<Checkpoint>(raw) {
+                Ok(checkpoint) => checkpoint.next_step_v1,
+                Err(_) => return self.fail(&turn, "invalid turn checkpoint").await,
+            },
+            None => TurnProgress::default(),
+        };
         self.emit(&turn, "turn.started", json!({"status": "running"}))
             .await?;
+        crate::services::review::evidence::start(self, &turn).await;
         let start = otel::now_ns();
         let trace_id = turn.id.clone();
         let span_id = OtelExporter::new_span_id();
         let turn_clone = turn.clone();
-        let result = self.run_loop(turn).await;
+        let result = self.run_loop(turn, progress).await;
         let otel = self.otel.clone();
         let failed = result.is_err();
         let attributes = json!({
@@ -98,9 +97,8 @@ impl AgentRuntime {
         let pending = pending_state.calls;
         let auto = pending_state.auto;
         let blocked = pending_state.blocked;
+        let mut progress = pending_state.progress;
 
-        // Only one resume may claim the turn. Without the status predicate two
-        // concurrent approval decisions can both execute the pending calls.
         let claimed = crate::db::turns::resume(&self.db, turn_id).await?;
         if claimed == 0 {
             return Ok(());
@@ -114,11 +112,6 @@ impl AgentRuntime {
         )
         .await?;
 
-        // Approved calls resume concurrently like fresh tool calls, while
-        // denials and ask_user answers stay serialized. A call with no
-        // approval row is only allowed when it was explicitly marked as
-        // auto-cleared; otherwise fail closed. Hook-blocked calls are replayed
-        // with their block reason so they produce a tool error without running.
         let mut plan: Vec<(usize, ToolCall, Option<String>, bool)> =
             Vec::with_capacity(pending.len());
         for (index, call) in pending.iter().enumerate() {
@@ -153,7 +146,7 @@ impl AgentRuntime {
 
         for (index, call, _, _) in plan {
             if let Some(execution) = executions.remove(&index) {
-                self.finish_call(&turn, execution).await?;
+                self.finish_call(&turn, execution, &mut progress).await?;
                 continue;
             }
             let approval = approvals.iter().find(|row| row.tool_call_id == call.id);
@@ -177,16 +170,13 @@ impl AgentRuntime {
                         duration_ms: 0,
                         is_error: false,
                     };
-                    self.finish_call(&turn, execution).await?;
+                    self.finish_call(&turn, execution, &mut progress).await?;
                     continue;
                 }
                 if matches!(
                     status,
                     ApprovalStatus::Skipped | ApprovalStatus::Expired | ApprovalStatus::Cancelled
                 ) {
-                    // A skip is a valid answer shape: the model needs to see
-                    // that the user declined instead of being told the call
-                    // failed approval.
                     let result = clarification::answer_result(answer, status).to_string();
                     let execution = ToolExecution {
                         call: call.clone(),
@@ -194,7 +184,7 @@ impl AgentRuntime {
                         duration_ms: 0,
                         is_error: false,
                     };
-                    self.finish_call(&turn, execution).await?;
+                    self.finish_call(&turn, execution, &mut progress).await?;
                     continue;
                 }
                 self.record_denial(&turn, &call, status.as_str()).await?;
@@ -219,7 +209,7 @@ impl AgentRuntime {
         let trace_id = turn.id.clone();
         let span_id = OtelExporter::new_span_id();
         let turn_clone = turn.clone();
-        let result = self.run_loop(turn).await;
+        let result = self.run_loop(turn, progress).await;
         let otel = self.otel.clone();
         let failed = result.is_err();
         let attributes = json!({
@@ -246,12 +236,43 @@ impl AgentRuntime {
         result
     }
 
-    pub(super) async fn run_loop(&self, turn: TurnRow) -> Result<()> {
+    async fn park_requested(&self, turn: &TurnRow, progress: &TurnProgress) -> Result<bool> {
+        use crate::{db, events::stage_event};
+        if turn.origin != "interactive"
+            || !self.config.pause_for(&turn.user_id)
+            || !db::turns::pause_pending(&self.db, &turn.id).await?
+        {
+            return Ok(false);
+        }
+        let mut tx = self.db.begin_with("BEGIN IMMEDIATE").await?;
+        if !db::turns::pause_here(&mut tx, &turn.id, &serde_json::to_string(progress)?).await? {
+            return Ok(true);
+        }
+        let ctx = db::queue::context(&mut tx, &turn.user_id, &turn.conversation_id)
+            .await?
+            .ok_or(sqlx::Error::RowNotFound)?;
+        let event = stage_event(
+            &mut tx,
+            &ctx,
+            "turn.paused",
+            Some(&turn.id),
+            None,
+            json!({"status":"paused","steps":progress.steps_used}),
+        )
+        .await?;
+        tx.commit().await?;
+        self.bus.publish_event(event);
+        Ok(true)
+    }
+
+    async fn run_loop(&self, turn: TurnRow, mut progress: TurnProgress) -> Result<()> {
+        let interactive = turn.origin == "interactive";
+        if self.park_requested(&turn, &progress).await? {
+            return Ok(());
+        }
         let Some(plan) = crate::agent::turn::TurnPlan::prepare(self, &turn).await? else {
             return Ok(());
         };
-        // 解构成局部变量，让下面的循环体与改造前逐行一致（少一层 plan. 前缀，
-        // 也避免把 TurnPlan 的字段名改动扩散到整个循环）。
         let TurnPlan {
             settings,
             provider: primary_provider,
@@ -270,17 +291,23 @@ impl AgentRuntime {
             user_message,
             hook_context,
         } = plan;
-        let mut input_tokens_total = 0i64;
-        let mut output_tokens_total = 0i64;
+        let mut input_tokens_total = turn.input_tokens;
+        let mut output_tokens_total = turn.output_tokens;
         let approval_enabled = approval.enabled;
         let approval_mode = approval.mode;
         let always_allow = approval.always_allow;
         let allowed_tools = approval.allowed_tools;
         let disabled_tools = approval.disabled_tools;
 
-        let mut edited_paths_seen: Vec<String> = vec![];
-        let mut verify_rounds = 0usize;
-        for _ in 0..max_steps {
+        while progress.steps_used < max_steps {
+            if self.park_requested(&turn, &progress).await? {
+                return Ok(());
+            }
+            let pending = if interactive && self.config.instructions_for(&turn.user_id) {
+                crate::db::instructions::pending(&self.db, &turn.user_id, &turn.id).await?
+            } else {
+                Vec::new()
+            };
             let prepared = crate::agent::turn::step::StepContextInputs {
                 settings: &settings,
                 model: &model,
@@ -293,10 +320,41 @@ impl AgentRuntime {
             let Some(step) = self.prepare_step_messages(&turn, prepared).await? else {
                 return Ok(());
             };
-            let messages = step.messages;
-            let estimated_input_tokens = step.estimated_input_tokens;
+            let mut messages = step.messages;
+            if interactive
+                && (!crate::db::turns::save_checkpoint(
+                    &self.db,
+                    &turn.id,
+                    &serde_json::to_string(&progress)?,
+                )
+                .await?
+                    || self.park_requested(&turn, &progress).await?)
+            {
+                return Ok(());
+            }
+            let delivery = if pending.is_empty() {
+                None
+            } else {
+                crate::services::instructions::Delivery::prepare(
+                    self,
+                    &turn,
+                    pending,
+                    &mut messages,
+                    max_context_tokens,
+                    progress.steps_used as i64 + 1,
+                    serde_json::to_string(&progress)?,
+                )
+                .await?
+            };
+            let estimated_input_tokens = if delivery.is_some() {
+                crate::services::tokens::estimate_messages(&messages)
+            } else {
+                step.estimated_input_tokens
+            };
             let transform_llm_output = step.transform_hooks;
             let inputs = crate::agent::turn::stream::StreamInputs {
+                delivery: delivery.as_ref(),
+                used_memories: &step.used_memories,
                 model: &model,
                 primary_provider: &primary_provider,
                 allowed_tools: &allowed_tools,
@@ -309,6 +367,7 @@ impl AgentRuntime {
                 model_profile: model_profile.clone(),
                 bot_context_tokens,
             };
+            progress.steps_used += 1;
             let Some(call) = self
                 .stream_provider_call(
                     &turn,
@@ -328,6 +387,23 @@ impl AgentRuntime {
                 mut calls,
                 reasoning,
             } = call;
+            if interactive
+                && !crate::db::turns::claim_step(&self.db, &turn.id, !calls.is_empty()).await?
+            {
+                if crate::db::turns::pause_pending(&self.db, &turn.id).await? {
+                    self.update_usage(
+                        &turn,
+                        input_tokens_total,
+                        output_tokens_total,
+                        input_price,
+                        output_price,
+                    )
+                    .await?;
+                    self.drop_message(&turn, message_seq).await?;
+                    self.park_requested(&turn, &progress).await?;
+                }
+                return Ok(());
+            }
             let preface = self
                 .prepare_tool_calls(&turn, &mut calls, &allowed_tools, &disabled_tools)
                 .await?;
@@ -354,8 +430,8 @@ impl AgentRuntime {
                     user_message: &user_message,
                     model: &model,
                     settings: &settings,
-                    edited_paths_seen: &edited_paths_seen,
-                    verify_rounds: &mut verify_rounds,
+                    edited_paths_seen: &progress.edited_paths,
+                    verify_rounds: &mut progress.verify_rounds,
                 };
                 match self.finish_without_tools(&turn, step).await? {
                     crate::agent::turn::StepEnd::Continue => continue,
@@ -374,18 +450,20 @@ impl AgentRuntime {
                 hook_blocked,
                 hook_approved: &hook_approved,
             };
-            let (calls, hook_blocked) =
-                match self.resolve_calls(&turn, calls, approval_inputs).await? {
-                    crate::agent::turn::Resolved::Ready {
-                        calls,
-                        hook_blocked,
-                    } => (calls, hook_blocked),
-                    crate::agent::turn::Resolved::Suspended => return Ok(()),
-                    crate::agent::turn::Resolved::Retry => continue,
-                };
+            let (calls, hook_blocked) = match self
+                .resolve_calls(&turn, calls, approval_inputs, &progress)
+                .await?
+            {
+                crate::agent::turn::Resolved::Ready {
+                    calls,
+                    hook_blocked,
+                } => (calls, hook_blocked),
+                crate::agent::turn::Resolved::Suspended => return Ok(()),
+                crate::agent::turn::Resolved::Retry => continue,
+            };
 
             match self
-                .execute_calls(&turn, calls, &hook_blocked, &mut edited_paths_seen)
+                .execute_calls(&turn, calls, &hook_blocked, &mut progress)
                 .await?
             {
                 crate::agent::turn::ExecEnd::Aborted => return Ok(()),
@@ -416,8 +494,6 @@ impl AgentRuntime {
         Ok(())
     }
 
-    /// `on_session_end` fires once a turn reaches a terminal state. A turn
-    /// suspended for approval is not over yet; the resumed turn emits it.
     async fn emit_session_end(&self, turn: &TurnRow) {
         let Some(status) = crate::db::turns::status_of(&self.db, &turn.id)
             .await
@@ -504,8 +580,6 @@ impl AgentRuntime {
         Ok(())
     }
 
-    /// Ordered routes for compression: explicit task route, task fallback,
-    /// then the main chat route (deduplicated).
     pub(crate) fn compression_routes(
         &self,
         primary_provider: &str,
@@ -564,7 +638,7 @@ impl AgentRuntime {
             .collect())
     }
 
-    pub(super) fn schedule_message_embedding(
+    pub(crate) fn schedule_message_embedding(
         &self,
         turn: &TurnRow,
         seq: i64,
@@ -639,10 +713,23 @@ impl AgentRuntime {
         Ok(memory)
     }
 
-    /// The skill index is part of the cached prompt prefix. Freeze it per
-    /// conversation (like memory) so `skill_manage` writes do not invalidate
-    /// the provider cache; the agent can still call `skills_list` for changes.
     pub(crate) async fn skill_index_for_prompt(&self, turn: &TurnRow) -> String {
+        let mut index = self.local_skill_index(turn).await;
+        if let Ok(list) =
+            crate::services::library::index(&self.db, &self.config, &turn.user_id, &turn.bot_id)
+                .await
+        {
+            for (name, description) in list {
+                if index.is_empty() {
+                    index.push_str("## Available skills\n");
+                }
+                index.push_str(&format!("- {name}: {description}\n"));
+            }
+        }
+        index
+    }
+
+    async fn local_skill_index(&self, turn: &TurnRow) -> String {
         let ttl = self.config.skill_snapshot_seconds;
         if ttl > 0 {
             let snapshots = self.skill_snapshots.lock().await;
@@ -684,9 +771,6 @@ impl AgentRuntime {
         if !db_memories.is_empty() {
             memory_parts.push(db_memories.join("\n"));
         }
-        // External providers add recall beyond the local store. Their output
-        // is untrusted and already screened for credentials/injection by the
-        // provider client; failures must not break prompt construction.
         let provider = MemoryProvider::new(self.config.clone());
         if provider.enabled() {
             let query = crate::db::messages::last_user_content(&self.db, &turn.conversation_id)
@@ -724,8 +808,6 @@ impl AgentRuntime {
         Ok(memory)
     }
 
-    /// Provider call whose output is not part of the user-facing reply
-    /// (compression, memory extraction). Emits auxiliary-call hooks around it.
     pub(crate) async fn complete_text(
         &self,
         turn: &TurnRow,
@@ -744,7 +826,9 @@ impl AgentRuntime {
             "session_id": turn.conversation_id,
         });
         self.emit_hook(turn, "pre_auxiliary_call", base.clone());
-        let result = self.complete_text_inner(provider_name, model, prompt).await;
+        let result = self
+            .complete_text_inner(&turn.user_id, provider_name, model, prompt)
+            .await;
         match &result {
             Ok(text) => self.emit_hook(
                 turn,
@@ -777,8 +861,9 @@ impl AgentRuntime {
         result
     }
 
-    pub(super) async fn complete_text_inner(
+    async fn complete_text_inner(
         &self,
+        user: &str,
         provider_name: &str,
         model: &str,
         prompt: &str,
@@ -786,7 +871,11 @@ impl AgentRuntime {
         if !self.providers.is_available(provider_name) {
             anyhow::bail!("model provider '{provider_name}' is not configured");
         }
-        let provider = self.providers.get(provider_name);
+        let provider = crate::services::model_budget::for_user(
+            &self.db,
+            user,
+            self.providers.get(provider_name),
+        );
         let messages = vec![
             Message::system(
                 "You extract durable long-term memory. Return ONLY a JSON array of short strings, or [].",

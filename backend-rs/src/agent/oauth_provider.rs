@@ -20,13 +20,6 @@ struct CachedProvider {
     provider: Arc<dyn Provider>,
 }
 
-/// A provider backed by an OAuth subscription token.
-///
-/// The access token is read from the encrypted vault on demand and refreshed
-/// ahead of expiry. A provider rejection (401/403) also forces one refresh and
-/// retry, which covers tokens revoked before their advertised expiry. The
-/// inner provider is rebuilt whenever the token changes, so long-lived server
-/// processes pick up rotated credentials without a restart.
 pub struct OAuthProvider {
     profile: OAuthProfile,
     config: Arc<Config>,
@@ -58,8 +51,6 @@ impl OAuthProvider {
     }
 
     async fn provider_for(&self, force_refresh: bool) -> anyhow::Result<Arc<dyn Provider>> {
-        // Serialize token checks so two concurrent turns cannot both consume
-        // the same rotating refresh token.
         let _guard = self.refresh_lock.lock().await;
         let token = provider_oauth::ensure_token(
             &self.db,
@@ -87,7 +78,6 @@ impl OAuthProvider {
         let mut headers = self.profile.extra_headers().map_err(anyhow::Error::msg)?;
         if let Some(header) = &self.profile.account_header {
             let stored = self.profile.account_id.as_deref().unwrap_or("").trim();
-            // A stored account id is already emitted by extra_headers().
             if stored.is_empty() {
                 if let Some(account) = provider_oauth::account_id_from_token(token) {
                     headers.push((header.clone(), account));

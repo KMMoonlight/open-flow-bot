@@ -25,7 +25,6 @@ pub struct RestartRequest {
     pub confirm: bool,
 }
 
-/// 重启请求的回执。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct Restarting {
     pub restarting: bool,
@@ -57,7 +56,7 @@ pub async fn update(
     Json(body): Json<UpdateRequest>,
 ) -> ApiResult<Json<config_center::ConfigDescription>> {
     if body.values.is_empty() {
-        return Err(ApiError::BadRequest("values must not be empty".into()));
+        return Err(ApiError::BadRequest("请至少设置一项配置".into()));
     }
     let _guard = state.config_save_lock.lock().await;
     let changed = config_center::save_overrides(&state.db, &state.secrets, &body.values)
@@ -69,8 +68,6 @@ pub async fn update(
     let config = Config::build_with(state.config.data_dir.clone(), &overrides)
         .map_err(|error| ApiError::Internal(error.to_string()))?;
 
-    // Provider credentials and routing rebuild immediately; everything else
-    // is picked up by the next process start.
     state.runtime.providers.reload_static(&config);
     if state.secrets.enabled() {
         provider_connections::register_all(
@@ -106,8 +103,6 @@ pub async fn update(
     )))
 }
 
-/// Restart the API inside its container. Compose recreates the process, which
-/// reloads environment defaults plus the stored console overrides.
 pub async fn restart(
     State(state): State<AppState>,
     admin: Admin,

@@ -9,39 +9,24 @@ use rand::RngCore;
 pub struct Config {
     pub data_dir: PathBuf,
     pub files_dir: PathBuf,
-    /// Directory scanned at startup for JSON plugin manifests.
     pub plugins_dir: PathBuf,
     pub database_url: String,
     pub executor_url: String,
     pub executor_token: String,
-    /// Hostname the executor uses to reach the local `execute_code` tool
-    /// bridge. Loopback means the bridge only listens on 127.0.0.1 (local
-    /// executor); any other value binds all interfaces so a separate
-    /// executor container/host can connect.
     pub execute_code_bridge_host: String,
     pub model_provider: String,
     pub openai_api_key: Option<String>,
-    /// Extra credentials from `OPENAI_API_KEYS` (comma/whitespace separated).
-    /// The primary key is merged in by [`Config::openai_keys`].
     pub openai_key_pool: Vec<String>,
     pub openai_base_url: String,
     pub openai_model: String,
-    /// OpenAI-compatible image generation model used by `image_generate`.
     pub openai_image_model: String,
-    /// Optional generic text-to-video endpoint (plugin-style integration).
-    /// The endpoint receives `{"model": ..., "prompt": ..., "image_url": ...}`
-    /// and must return `{"url": ...}` or `{"data_base64": ...}`.
     pub video_generation_url: Option<String>,
     pub video_generation_api_key: Option<String>,
     pub video_generation_model: String,
-    /// Image backend: `openai` (Chat Completions-compatible images API) or
-    /// `fal` (fal.ai queue-free `fal.run` endpoint).
     pub image_provider: String,
     pub fal_key: Option<String>,
     pub fal_image_model: String,
     pub fal_base_url: String,
-    /// Video backend: `auto` (xAI when configured, otherwise the generic
-    /// endpoint), `generic`, or `xai`.
     pub video_provider: String,
     pub xai_api_key: Option<String>,
     pub xai_video_model: String,
@@ -55,32 +40,23 @@ pub struct Config {
     pub anthropic_key_pool: Vec<String>,
     pub anthropic_base_url: String,
     pub anthropic_model: String,
-    /// Native Google Gemini API credentials.
     pub gemini_api_key: Option<String>,
     pub gemini_key_pool: Vec<String>,
     pub gemini_base_url: String,
     pub gemini_model: String,
-    /// AWS Bedrock Converse credentials.
     pub bedrock_access_key: Option<String>,
     pub bedrock_secret_key: Option<String>,
     pub bedrock_session_token: Option<String>,
     pub bedrock_region: String,
     pub bedrock_model: String,
-    /// Azure OpenAI (deployment-scoped Chat Completions).
     pub azure_openai_api_key: Option<String>,
     pub azure_openai_key_pool: Vec<String>,
     pub azure_openai_base_url: Option<String>,
     pub azure_openai_model: String,
     pub azure_openai_api_version: String,
     pub anthropic_max_tokens: u32,
-    /// Extended-thinking budget for Anthropic models; 0 disables thinking.
     pub anthropic_thinking_budget_tokens: u32,
-    /// Anthropic cache breakpoint TTL: `5m` or `1h`. Extended TTL requires
-    /// the `extended-cache-ttl-2025-04-11` beta header.
     pub anthropic_cache_ttl: String,
-    /// Optional dedicated provider/model for vision and compression. When a
-    /// model is unset the main chat route is used. Fallbacks are tried after
-    /// the configured route and before giving up.
     pub vision_provider: Option<String>,
     pub vision_model: Option<String>,
     pub vision_fallback_provider: Option<String>,
@@ -89,8 +65,6 @@ pub struct Config {
     pub compression_model: Option<String>,
     pub compression_fallback_provider: Option<String>,
     pub compression_fallback_model: Option<String>,
-    /// OpenRouter provider-routing preferences, sent as the request
-    /// `provider` object. Ignored for direct (non-OpenRouter) endpoints.
     pub provider_routing: Option<serde_json::Value>,
     pub model_fallback: Option<String>,
     pub provider_retries: usize,
@@ -100,26 +74,15 @@ pub struct Config {
     pub embedding_model: String,
     pub message_embeddings_enabled: bool,
     pub auto_memory: bool,
-    /// Long-term memory backend. `builtin` uses only the local SQLite store;
-    /// `http` adds write-through and recall against an external REST service
-    /// at `MEMORY_PROVIDER_URL`.
     pub memory_provider: String,
     pub memory_provider_url: Option<String>,
     pub memory_provider_key: Option<String>,
     pub memory_provider_timeout_seconds: u64,
-    /// Freeze the rendered memory block for this many seconds so the prompt
-    /// prefix stays byte-stable across turns. 0 disables freezing.
     pub memory_snapshot_seconds: u64,
-    /// Freeze the skill index for this many seconds for the same reason.
     pub skill_snapshot_seconds: u64,
     pub max_subagent_depth: usize,
     pub max_subagent_runs_per_turn: usize,
-    /// Give each top-level subagent its own git worktree of the user's
-    /// workspace. Off by default; falls back to the shared workspace when the
-    /// workspace is not a git repository or git is unavailable.
     pub subagent_worktree_isolation: bool,
-    /// Remove worktrees belonging to finished subagent runs after this many
-    /// days. 0 keeps them indefinitely.
     pub subagent_worktree_cleanup_days: i64,
     pub max_steps: i64,
     pub scheduler_enabled: bool,
@@ -141,25 +104,36 @@ pub struct Config {
     pub webhook_delivery_retention_days: i64,
     pub snapshot_retention_days: i64,
     pub max_concurrent_turns_per_user: usize,
+    pub chat_standard: bool,
+    pub conversation_queue_enabled: bool,
+    pub conversation_queue_dispatch: bool,
+    pub conversation_queue_user_ids: Vec<String>,
+    pub turn_instructions_enabled: bool,
+    pub turn_instructions_user_ids: Vec<String>,
+    pub execution_records_enabled: bool,
+    pub execution_records_user_ids: Vec<String>,
+    pub turn_pause_enabled: bool,
+    pub turn_pause_user_ids: Vec<String>,
+    pub side_questions_enabled: bool,
+    pub side_questions_user_ids: Vec<String>,
+    pub task_review_enabled: bool,
+    pub task_review_user_ids: Vec<String>,
+    pub branch_redo_enabled: bool,
+    pub branch_redo_user_ids: Vec<String>,
+    pub snapshot_restore_enabled: bool,
+    pub snapshot_restore_user_ids: Vec<String>,
+    pub bot_teams_enabled: bool,
+    pub bot_teams_user_ids: Vec<String>,
+    pub capabilities: HashMap<String, Vec<String>>,
     pub turn_inline: bool,
     pub searxng_url: Option<String>,
     pub browser_enabled: bool,
-    /// Defer MCP tool schemas and expose tool_search/tool_describe/tool_call
-    /// instead. Keeps the provider request small when many MCP servers are
-    /// configured; set TOOL_SEARCH_ENABLED=0 to load every schema up front.
     pub tool_search_enabled: bool,
-    /// Allow web_extract/browser to reach loopback and private network
-    /// addresses. Off by default to prevent SSRF into the host or metadata
-    /// services.
     pub allow_private_urls: bool,
-    /// Hostnames (and their subdomains) that web_extract/browser may never
-    /// visit.
     pub web_blocklist: Vec<String>,
     pub public_base_url: Option<String>,
     pub push_webhook_url: Option<String>,
-    /// Scheduled backups: `VACUUM INTO` plus the data directories, pruned to
-    /// `backup_keep` copies. A key turns each copy into one encrypted archive
-    /// instead of a readable directory.
+    pub web_push_subject: Option<String>,
     pub backup_enabled: bool,
     pub backup_interval_hours: u64,
     pub backup_keep: usize,
@@ -168,12 +142,76 @@ pub struct Config {
 }
 
 impl Config {
+    pub fn permits(&self, name: &str, user: &str) -> bool {
+        self.capabilities
+            .get(name)
+            .is_some_and(|ids| ids.is_empty() || ids.iter().any(|id| id == user))
+    }
+    pub fn capabilities_for(&self, user: &str) -> Vec<String> {
+        let mut keys = self
+            .capabilities
+            .keys()
+            .filter(|k| self.permits(k, user))
+            .cloned()
+            .collect::<Vec<_>>();
+        keys.sort();
+        keys
+    }
+    pub fn instructions_for(&self, user: &str) -> bool {
+        self.turn_instructions_enabled
+            && (self.turn_instructions_user_ids.is_empty()
+                || self.turn_instructions_user_ids.iter().any(|id| id == user))
+    }
+
+    pub fn pause_for(&self, user: &str) -> bool {
+        self.turn_pause_enabled
+            && (self.turn_pause_user_ids.is_empty()
+                || self.turn_pause_user_ids.iter().any(|id| id == user))
+    }
+
+    pub fn side_questions_for(&self, user: &str) -> bool {
+        self.side_questions_enabled
+            && (self.side_questions_user_ids.is_empty()
+                || self.side_questions_user_ids.iter().any(|id| id == user))
+    }
+
+    pub fn review_for(&self, user: &str) -> bool {
+        self.executions_for(user)
+            && self.task_review_enabled
+            && (self.task_review_user_ids.is_empty()
+                || self.task_review_user_ids.iter().any(|id| id == user))
+    }
+
+    pub fn redo_for(&self, user: &str) -> bool {
+        self.branch_redo_enabled
+            && (self.branch_redo_user_ids.is_empty()
+                || self.branch_redo_user_ids.iter().any(|id| id == user))
+    }
+    pub fn restore_for(&self, user: &str) -> bool {
+        self.snapshot_restore_enabled
+            && (self.snapshot_restore_user_ids.is_empty()
+                || self.snapshot_restore_user_ids.iter().any(|id| id == user))
+    }
+    pub fn teams_for(&self, user: &str) -> bool {
+        self.bot_teams_enabled
+            && (self.bot_teams_user_ids.is_empty()
+                || self.bot_teams_user_ids.iter().any(|id| id == user))
+    }
+
+    pub fn executions_for(&self, user: &str) -> bool {
+        self.execution_records_enabled
+            && (self.execution_records_user_ids.is_empty()
+                || self.execution_records_user_ids.iter().any(|id| id == user))
+    }
+
     pub fn from_env() -> Result<Self> {
         let data_dir = PathBuf::from(std::env::var("DATA_DIR").unwrap_or_else(|_| "./data".into()));
         Self::build(data_dir)
     }
 
     pub fn build(data_dir: PathBuf) -> Result<Self> {
+        crate::services::model_budget::Policy::read()?;
+        let chat_standard = std::env::var("WENCY_CHAT_PRESET").as_deref() == Ok("standard");
         std::fs::create_dir_all(&data_dir)
             .with_context(|| format!("create data dir {}", data_dir.display()))?;
         let data_dir = std::fs::canonicalize(&data_dir).unwrap_or(data_dir);
@@ -372,6 +410,63 @@ impl Config {
             notification_retention_days: env_i64("NOTIFICATION_RETENTION_DAYS", 30).max(0),
             webhook_delivery_retention_days: env_i64("WEBHOOK_DELIVERY_RETENTION_DAYS", 30).max(0),
             snapshot_retention_days: env_i64("SNAPSHOT_RETENTION_DAYS", 0).max(0),
+            chat_standard,
+            conversation_queue_enabled: env_bool_default(
+                "CONVERSATION_QUEUE_ENABLED",
+                chat_standard,
+            ),
+            conversation_queue_dispatch: env_bool_default("CONVERSATION_QUEUE_DISPATCH", true),
+            conversation_queue_user_ids: env_list("CONVERSATION_QUEUE_USER_IDS"),
+            turn_instructions_enabled: env_bool_default("TURN_INSTRUCTIONS_ENABLED", chat_standard),
+            turn_instructions_user_ids: env_list("TURN_INSTRUCTIONS_USER_IDS"),
+            execution_records_enabled: env_bool_default("EXECUTION_RECORDS_ENABLED", chat_standard),
+            execution_records_user_ids: env_list("EXECUTION_RECORDS_USER_IDS"),
+            turn_pause_enabled: env_bool_default("TURN_PAUSE_ENABLED", chat_standard),
+            turn_pause_user_ids: env_list("TURN_PAUSE_USER_IDS"),
+            side_questions_enabled: env_bool_default("SIDE_QUESTIONS_ENABLED", chat_standard),
+            side_questions_user_ids: env_list("SIDE_QUESTIONS_USER_IDS"),
+            task_review_enabled: env_bool_default("TASK_REVIEW_ENABLED", chat_standard),
+            task_review_user_ids: env_list("TASK_REVIEW_USER_IDS"),
+            branch_redo_enabled: env_bool("BRANCH_REDO_ENABLED"),
+            branch_redo_user_ids: env_list("BRANCH_REDO_USER_IDS"),
+            snapshot_restore_enabled: env_bool("SNAPSHOT_RESTORE_ENABLED"),
+            snapshot_restore_user_ids: env_list("SNAPSHOT_RESTORE_USER_IDS"),
+            bot_teams_enabled: env_bool("BOT_TEAMS_ENABLED"),
+            bot_teams_user_ids: env_list("BOT_TEAMS_USER_IDS"),
+            capabilities: [
+                "team_boards",
+                "board_parallel",
+                "board_rework",
+                "browser_handoff",
+                "browser_places",
+                "draft_transfer",
+                "github_reports",
+                "webdav_documents",
+                "weekly_drafts",
+                "report_delivery",
+                "file_review",
+                "workbench",
+                "workbench_write",
+                "dev_preview",
+                "dev_terminal",
+                "dev_cli",
+                "dev_codex",
+                "skill_versions",
+                "memory_control",
+                "voice_input",
+                "voice_playback",
+                "camera_capture",
+                "web_push",
+                "project_sharing",
+                "project_sessions",
+            ]
+            .into_iter()
+            .filter_map(|key| {
+                let prefix = key.to_ascii_uppercase();
+                env_bool(&format!("{prefix}_ENABLED"))
+                    .then(|| (key.to_string(), env_list(&format!("{prefix}_USER_IDS"))))
+            })
+            .collect(),
             max_concurrent_turns_per_user: env_u64("MAX_CONCURRENT_TURNS_PER_USER", 4).max(1)
                 as usize,
             turn_inline: env_bool("TURN_INLINE"),
@@ -383,6 +478,7 @@ impl Config {
             public_base_url: std::env::var("PUBLIC_BASE_URL")
                 .ok()
                 .filter(|s| !s.is_empty()),
+            web_push_subject: env_optional("WEB_PUSH_SUBJECT"),
             push_webhook_url: std::env::var("PUSH_WEBHOOK_URL")
                 .ok()
                 .filter(|s| !s.is_empty()),
@@ -396,9 +492,6 @@ impl Config {
         })
     }
 
-    /// Build a config from environment variables with console-managed
-    /// overrides applied on top. Secret overrides are already decrypted by the
-    /// caller and travel as plain strings only in memory.
     pub fn build_with(data_dir: PathBuf, overrides: &HashMap<String, String>) -> Result<Self> {
         let mut config = Self::build(data_dir)?;
         crate::config_center::apply_overrides(&mut config, overrides);
@@ -413,8 +506,6 @@ impl Config {
         self.plugins_dir.clone()
     }
 
-    /// Credentials for the Chat Completions provider: the primary key first,
-    /// followed by the pool from `OPENAI_API_KEYS`.
     pub fn openai_keys(&self) -> Vec<String> {
         merged_keys(self.openai_api_key.as_deref(), &self.openai_key_pool)
     }
@@ -487,8 +578,6 @@ impl Config {
     }
 }
 
-/// Secret vault key. `SECRETS_KEY` wins; otherwise a key is generated once in
-/// the data directory so console-managed credentials work without extra setup.
 fn load_or_create_secrets_key(data_dir: &Path) -> Result<Option<String>> {
     if let Ok(value) = std::env::var("SECRETS_KEY") {
         let value = value.trim();
@@ -545,7 +634,6 @@ fn env_optional(key: &str) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
-/// Build the OpenRouter `provider` preference object from environment.
 fn provider_routing_from_env() -> Option<serde_json::Value> {
     let mut routing = serde_json::Map::new();
     if let Some(sort) = env_optional("PROVIDER_ROUTING_SORT") {
@@ -648,9 +736,6 @@ fn env_bool_default(key: &str, default: bool) -> bool {
     }
 }
 
-/// Tool search accepts Hermes-style `auto`/`on`/`off` as well as booleans.
-/// Unknown non-empty values stay enabled so `auto` (the documented default)
-/// does the right thing.
 fn env_tool_search_enabled(key: &str, default: bool) -> bool {
     match std::env::var(key) {
         Ok(value) => !matches!(
@@ -669,11 +754,6 @@ fn env_bool(key: &str) -> bool {
             .as_str(),
         "1" | "true" | "yes" | "on"
     )
-}
-
-pub fn ensure_path(path: &Path) -> Result<()> {
-    std::fs::create_dir_all(path)?;
-    Ok(())
 }
 
 fn safe_scope(value: &str) -> String {

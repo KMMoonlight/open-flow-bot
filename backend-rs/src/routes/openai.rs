@@ -38,8 +38,6 @@ const MAX_IMAGE_BYTES: usize = 5 * 1024 * 1024;
 const MAX_TOTAL_IMAGE_BYTES: usize = 20 * 1024 * 1024;
 const IMAGE_MIMES: [&str; 4] = ["image/png", "image/jpeg", "image/webp", "image/gif"];
 
-/// OpenAI-shaped error envelope. Clients only need `error.message`, but the
-/// other fields keep SDKs that inspect `type`/`code` happy.
 pub struct OpenAiError {
     status: StatusCode,
     message: String,
@@ -133,9 +131,6 @@ pub struct ChatRequest {
     pub stream_options: Option<StreamOptions>,
     #[serde(default)]
     pub user: Option<String>,
-    /// Client-executed function tools. When present the request is handled as
-    /// a direct provider call instead of an agent turn: the caller owns the
-    /// tool loop and the server never executes these tools.
     #[serde(default)]
     pub tools: Vec<Value>,
     #[serde(default)]
@@ -193,8 +188,6 @@ pub struct EmbeddingsRequest {
 pub enum EmbeddingInput {
     Text(String),
     Texts(Vec<String>),
-    /// OpenAI also accepts pre-tokenized arrays; this backend only supports
-    /// text, but decoding them lets us return a proper error envelope.
     Tokens(Vec<Vec<i64>>),
 }
 
@@ -295,9 +288,6 @@ fn parse_model_override(
     (None, Some(raw.to_string()))
 }
 
-/// Stable conversation id for a retried idempotency key. Each distinct request
-/// gets its own conversation, but a retry lands on the same turn and receives
-/// the stored answer instead of running the agent twice.
 fn idempotent_conversation_id(device_id: &str, key: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(device_id.as_bytes());
@@ -320,10 +310,6 @@ fn valid_tool_name(name: &str) -> bool {
             .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-'))
 }
 
-/// Validate client function tools. `Some` means the request must bypass the
-/// agent loop: the caller owns the tool loop and the server only performs one
-/// provider call. `tool_choice=none` keeps the bypass but sends no tools, so
-/// built-in server tools are never exposed by accident.
 fn prepare_direct_tools(request: &ChatRequest) -> Result<Option<Vec<Value>>, OpenAiError> {
     if request.tools.is_empty() {
         return Ok(None);
@@ -615,8 +601,6 @@ enum DirectEvent {
     End,
 }
 
-/// Run a provider call and forward events. The caller either consumes them as
-/// SSE frames or collects them into one response.
 fn spawn_direct(
     provider: Arc<dyn Provider>,
     messages: Vec<Message>,
@@ -706,9 +690,6 @@ fn append_reasoning_value(target: &mut String, value: &Value) {
     }
 }
 
-/// Normalize a reasoning block from any provider into plain text. OpenAI
-/// compatible models send `text`, Anthropic sends `thinking`, and the
-/// Responses API sends a `summary` array.
 fn reasoning_block_text(value: &Value) -> Option<String> {
     if let Some(text) = value.get("text").and_then(Value::as_str) {
         return Some(text.to_string());
@@ -1077,6 +1058,15 @@ async fn store_image(
     data: &[u8],
 ) -> Result<(String, String, String), OpenAiError> {
     let digest = format!("{:x}", Sha256::digest(data));
+    let _admission = crate::services::file_admission::reserve(
+        &state.db,
+        user_id,
+        state.config.user_storage_quota_bytes,
+        &digest,
+        data.len(),
+    )
+    .await
+    .map_err(|e| OpenAiError::invalid(e.to_string()))?;
     let dir = state.config.files_dir_for_user(user_id);
     tokio::fs::create_dir_all(&dir)
         .await
@@ -1409,9 +1399,6 @@ fn stream_response(
                     },
                     Ok(_) => {}
                     Err(broadcast::error::RecvError::Lagged(_)) => {
-                        // Deltas can be dropped when the subscriber falls
-                        // behind, but the terminal event must not be. Recover
-                        // the outcome from the turn row instead of hanging.
                         let row =
                             crate::db::turns::status_and_error_of(&state.state.db, &state.turn_id)
                                 .await
@@ -1637,9 +1624,6 @@ pub async fn chat_completions(
             "at most {MAX_MESSAGES} messages are supported"
         )));
     }
-    // Client-supplied function tools use a single provider call; the caller
-    // executes the tools. Agent mode never exposes client tools and direct
-    // mode never exposes server tools, so the two loops cannot mix.
     if let Some(tools) = prepare_direct_tools(&body)? {
         let mut messages = direct_messages(&state, &body.messages).await?;
         let (provider_name, model) =
@@ -1660,7 +1644,11 @@ pub async fn chat_completions(
                 .and_then(|profile| profile.max_output_tokens)
                 .and_then(|value| u32::try_from(value).ok()),
         };
-        let provider = state.runtime.providers.get(&provider_name);
+        let provider = crate::services::model_budget::for_user(
+            &state.db,
+            &device.user_id,
+            state.runtime.providers.get(&provider_name),
+        );
         let id = format!("chatcmpl-{}", uuid::Uuid::new_v4().simple());
         let created = chrono::Utc::now().timestamp();
         if body.stream {
@@ -1875,8 +1863,6 @@ pub async fn chat_completions(
         .as_ref()
         .map(|options| options.include_usage)
         .unwrap_or(false);
-    // Subscribe before starting the turn so no delta is lost, then hand the
-    // receiver to the SSE response.
     let receiver = state.bus.subscribe();
     let response = stream_response(
         state.clone(),

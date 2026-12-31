@@ -19,18 +19,13 @@ pub struct SubagentTaskInput {
 
 #[derive(Deserialize)]
 pub struct CreateSubagent {
-    /// Single goal. Omit when sending `tasks`.
     pub goal: Option<String>,
-    /// Run up to 10 goals concurrently.
     pub tasks: Option<Vec<SubagentTaskInput>>,
     pub parent_conversation_id: Option<String>,
     pub parent_turn_id: Option<String>,
     pub bot_id: Option<String>,
-    /// Return immediately and let the child run in the background.
     #[serde(default)]
     pub background: bool,
-    /// Optional JSON Schema for structured output (supported subset: type,
-    /// enum, required, properties, additionalProperties, items).
     pub output_schema: Option<Value>,
 }
 
@@ -41,7 +36,6 @@ fn map_error(error: subagents::SubagentError) -> ApiError {
     }
 }
 
-/// 批量模式下失败的条目：只有序号和原因，没有运行记录。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct SubagentBatchFailed {
     pub index: usize,
@@ -49,10 +43,6 @@ pub struct SubagentBatchFailed {
     pub error: String,
 }
 
-/// 批量模式的一条结果——成功或失败。
-///
-/// 用 untagged 联合而不是"所有字段都可选的结构体"：前端按 `index` 是否存在就能分辨，
-/// 而可选字段拼出来的结构体会让"成功项其实没有 error"这类事实丢失。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 #[serde(untagged)]
 pub enum SubagentBatchEntry {
@@ -60,13 +50,11 @@ pub enum SubagentBatchEntry {
     Failed(SubagentBatchFailed),
 }
 
-/// 批量创建子代理的结果。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct SubagentBatch {
     pub results: Vec<SubagentBatchEntry>,
 }
 
-/// 创建子代理的响应：单个执行时直接回运行结果，批量时回 `{ results: [...] }`。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 #[serde(untagged)]
 pub enum SubagentCreateResponse {
@@ -101,7 +89,6 @@ fn parse_json(raw: &Option<String>) -> Value {
         .unwrap_or(Value::Null)
 }
 
-/// 子代理运行的对外形状。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct SubagentRunResponse {
     pub id: String,
@@ -111,7 +98,6 @@ pub struct SubagentRunResponse {
     pub status: String,
     pub depth: i64,
     pub result: Option<String>,
-    /// 结构化结果（若调用方要求了 output_schema）。
     #[ts(type = "unknown")]
     pub result_json: Value,
     #[ts(type = "unknown")]

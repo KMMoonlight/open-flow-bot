@@ -1,0 +1,39 @@
+WencyBot · 第二轮第一批 · 2026-12-30
+本地验收分组摘要，来自本轮各组通过后的记录。使用临时账号和回环服务。
+
+Rust 1.100.1 · cargo test --locked --all-targets --no-fail-fast 及文档示例
+  543 通过，0 失败，0 忽略。含 API 类型、OpenAPI 和文档计数校验。
+  cargo doc --locked --no-deps 通过，文档警告按失败处理。
+  rustfmt 与 Clippy 通过，使用 Rust 1.90.0 的工具组件。
+
+Node 25.6.0 · Web 客户端
+  Vitest 共 8 个文件，51 项通过。TypeScript、ESLint、界面文案检查与生产构建通过。
+  29 个页面 × 4 个宽度，116 组布局均通过。
+
+各组命令在 admin 目录运行，均使用 WEB_TEST_PREVIEW=1。组间有重复覆盖，以下为脚本内的通过记录数。
+  npm run test:decisions       通过，11 条，后续 API 复核另加 1 条升级验证
+  npm run test:progress        通过，18 条
+  npm run test:review          通过，25 条
+  npm run test:web             通过，21 条
+  npm run test:mobile          通过，4 条
+  npm run test:boards          通过，7 条
+  npm run test:projects        通过，6 条
+  npm run test:reports         通过，9 条
+  npm run test:handoff         通过，3 条
+  npm run test:queue           通过，20 条
+  npm run test:branch-teams    通过，含 B3 / C1 的接口与浏览器路径
+  npm run test:workbench       通过，7 条
+  npm run test:skills          通过，4 条
+  npm run test:memory          通过，4 条
+  npm run test:files           通过，5 条
+  npm run test:isolation       通过，6 条
+
+补充复核
+  test:decisions -- --web-only 开发服务复核通过。
+  test:decisions -- --api-only 含旧库升级的 6 条记录通过。
+  WEB_TEST_INSPECT=1 test:review -- --web-only --delivery-only 共 4 条通过，含 F06。
+  文件与批注复验使用已有独立 Python 环境。未启用额外 OCR 语言包复验。
+
+离线 Agent 评测
+  评分逻辑 3 项通过。预编排响应 30/30，模拟网关故障恢复 2/2，后续请求成功 2/2。
+  模型与外部收件端均为本地样例。以上数字仅说明这组预设路径的执行结果。

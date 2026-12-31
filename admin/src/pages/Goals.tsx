@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { Link } from "react-router-dom";
+import { HubTabs } from "@/workspace/HubTabs";
 import { Plus, RefreshCw, Target, Trash2 } from "lucide-react";
 import { useAuth } from "@/auth";
 import { api, errorMessage, formatRelative } from "@/api";
@@ -117,9 +119,17 @@ export function GoalsPage() {
   }
 
   const rows = goals.data ?? [];
+  const conversationTitles = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const option of conversations.data ?? []) {
+      if (option.title) map.set(option.id, option.title);
+    }
+    return map;
+  }, [conversations.data]);
 
   return (
     <div className="animate-fade-up">
+      <HubTabs group="automation" />
       <PageHeader
         title="目标"
         actions={
@@ -163,12 +173,12 @@ export function GoalsPage() {
           ) : !rows.length ? (
             <EmptyState
               icon={Target}
-              title="还没有目标"
+              title="创建第一个目标"
               description="目标让助手在多轮对话中持续朝一个方向推进，跨轮次保留进度。"
             />
           ) : (
             <div className="overflow-x-auto">
-              <table className="table-shell">
+              <table className="table-shell mobile-cards">
                 <thead>
                   <tr>
                     <th>目标</th>
@@ -178,31 +188,36 @@ export function GoalsPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {rows.map((goal) => (
+                  {rows.map((goal) => {
+                    const chatTitle = conversationTitles.get(goal.conversation_id);
+                    return (
                     <tr key={goal.id}>
-                      <td>
+                      <td data-label="目标">
                         <div className="max-w-[420px] truncate font-medium text-ink">
                           {goal.objective}
                         </div>
-                        <div className="font-mono text-[11px] text-ink-faint">
-                          {goal.conversation_id}
-                        </div>
+                        <Link
+                          to={`/conversations/${goal.conversation_id}`}
+                          className="app-link text-[12px]"
+                        >
+                          {chatTitle || "查看所属对话"}
+                        </Link>
                       </td>
-                      <td>
+                      <td data-label="状态">
                         <Badge tone={statusTone(goal.status)}>
                           {STATUS_LABEL[goal.status] ?? goal.status}
                         </Badge>
                       </td>
-                      <td className="hidden whitespace-nowrap text-[12px] text-ink-faint lg:table-cell">
+                      <td data-label="更新时间" className="hidden whitespace-nowrap text-[12px] text-ink-faint lg:table-cell">
                         {formatRelative(goal.updated_at)}
                       </td>
-                      <td>
+                      <td data-label="操作">
                         <div className="flex flex-wrap items-center gap-1">
                           {goal.status !== "active" ? (
                             <button
                               type="button"
                               onClick={() => setGoalStatus(goal, "active")}
-                              className="btn btn-ghost h-7 px-1.5 text-[11px]"
+                              className="btn btn-ghost h-8 px-2 text-[13px]"
                             >
                               恢复
                             </button>
@@ -210,30 +225,33 @@ export function GoalsPage() {
                             <button
                               type="button"
                               onClick={() => setGoalStatus(goal, "paused")}
-                              className="btn btn-ghost h-7 px-1.5 text-[11px]"
+                              className="btn btn-ghost h-8 px-2 text-[13px]"
                             >
                               暂停
                             </button>
                           )}
-                          <button
-                            type="button"
-                            onClick={() => setGoalStatus(goal, "completed")}
-                            className="btn btn-ghost h-7 px-1.5 text-[11px]"
-                          >
-                            完成
-                          </button>
+                          {goal.status !== "completed" ? (
+                            <button
+                              type="button"
+                              onClick={() => setGoalStatus(goal, "completed")}
+                              className="btn btn-ghost h-8 px-2 text-[13px]"
+                            >
+                              完成
+                            </button>
+                          ) : null}
                           <button
                             type="button"
                             onClick={() => setDeleteTarget(goal)}
-                            className="btn btn-ghost h-7 gap-1 px-1.5 text-[11px] text-[#b42318]"
+                            className="btn btn-ghost h-8 gap-2 px-2 text-[13px] text-danger"
                           >
-                            <Trash2 size={13} />
+                            <Trash2 size={16} strokeWidth={1.5} />
                             删除
                           </button>
                         </div>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -299,7 +317,7 @@ export function GoalsPage() {
             <strong className="font-semibold text-ink">
               {deleteTarget?.objective}
             </strong>{" "}
-            的记录会被删除，助手不再追踪它的进度。
+            的记录将被删除，进度跟踪同时结束。
           </>
         }
         confirmLabel="删除"

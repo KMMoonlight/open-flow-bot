@@ -1,25 +1,15 @@
-//! Git worktree management for isolated subagents.
-//!
-//! Worktrees live at `<workspace>/.worktrees/<name>` and are created from the
-//! user's workspace HEAD. They are deliberately *not* a security boundary:
-//! the sandbox still mounts only the user's workspace, but each subagent gets
-//! its own checkout and branch so concurrent children do not fight over the
-//! same files. Everything here fails soft: when the workspace is not a git
-//! repository (or git is missing), callers fall back to the shared workspace.
-
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
 use tokio::process::Command;
 
-use super::ExecutorConfig;
+use super::{ExecutorConfig, SandboxMode, guard};
 
 pub const WORKTREES_DIR: &str = ".worktrees";
 
 #[derive(Clone, Debug, Serialize)]
 pub struct WorktreeInfo {
-    /// Workspace-relative path, e.g. `.worktrees/subagent-<run>`.
     pub path: String,
     pub branch: String,
     pub base: String,
@@ -49,14 +39,93 @@ fn worktree_path(root: &Path, name: &str) -> PathBuf {
     root.join(WORKTREES_DIR).join(name)
 }
 
-async fn git(root: &Path, args: &[&str]) -> Result<std::process::Output> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(args)
-        .output()
-        .await
-        .context("run git")?;
+pub(super) async fn git(
+    config: &ExecutorConfig,
+    scope: &str,
+    root: &Path,
+    args: &[&str],
+) -> Result<std::process::Output> {
+    let workspace = guard::scoped_root(&config.workspace_dir, scope)?;
+    let relative = root.strip_prefix(&workspace)?;
+    let mut command = if config.sandbox_mode == SandboxMode::None {
+        let mut git = Command::new("git");
+        git.current_dir(root);
+        git
+    } else if config.sandbox_mode == SandboxMode::Seatbelt {
+        let mut git = Command::new(super::seatbelt::BIN);
+        git.current_dir(root)
+            .args(super::seatbelt::args(config, scope, false))
+            .arg("/Library/Developer/CommandLineTools/usr/bin/git");
+        git
+    } else {
+        let mut bwrap = Command::new(&config.bwrap_bin);
+        bwrap
+            .args(super::runner::sandbox_base(config.sandbox_mode))
+            .arg("--bind")
+            .arg(&workspace)
+            .arg("/workspace")
+            .arg("--chdir")
+            .arg(Path::new("/workspace").join(relative))
+            .args([
+                "--setenv",
+                "GIT_CONFIG_NOSYSTEM",
+                "1",
+                "--setenv",
+                "GIT_CONFIG_GLOBAL",
+                "/dev/null",
+                "--setenv",
+                "GIT_ATTR_NOSYSTEM",
+                "1",
+                "--",
+                "/usr/bin/git",
+            ]);
+        bwrap
+    };
+    super::runner::local_child_env(&mut command);
+    if config.sandbox_mode == SandboxMode::Seatbelt {
+        super::seatbelt::env(&mut command, config, scope, &[]);
+    }
+    command
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_ATTR_NOSYSTEM", "1")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .stdin(std::process::Stdio::null())
+        .args([
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "core.quotePath=false",
+            "-c",
+            "gc.auto=0",
+            "-c",
+            "credential.helper=",
+            "-c",
+            "user.name=Wency",
+            "-c",
+            "user.email=workspace@localhost",
+        ])
+        .args(args);
+    let (mut child, _lease) = super::limits::spawn(config, scope, &mut command).await?;
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let read = async {
+        let (a, b, status) = tokio::join!(
+            super::runner::read_capped(stdout, 4 * 1024 * 1024),
+            super::runner::read_capped(stderr, 32 * 1024),
+            child.wait()
+        );
+        anyhow::ensure!(!a.1, "git output too large");
+        Ok::<_, anyhow::Error>(std::process::Output {
+            stdout: a.0,
+            stderr: b.0,
+            status: status.context("run git")?,
+        })
+    };
+    let output = tokio::time::timeout(std::time::Duration::from_secs(30), read).await??;
     if !output.status.success() {
         bail!(
             "git {}: {}",
@@ -71,17 +140,20 @@ fn stdout(output: &std::process::Output) -> String {
     String::from_utf8_lossy(&output.stdout).trim().to_string()
 }
 
-/// Create `<workspace>/.worktrees/<name>` on a new branch. Returns an error
-/// when the workspace is not a git work tree or has no commit yet, which
-/// callers treat as "use the shared workspace".
 pub async fn create(config: &ExecutorConfig, scope: &str, name: &str) -> Result<WorktreeInfo> {
     validate_name(name)?;
-    let root = config.workspace_for(scope);
+    let root = guard::scoped_root(&config.workspace_dir, scope)?;
     tokio::fs::create_dir_all(&root)
         .await
         .with_context(|| format!("create workspace {}", root.display()))?;
-    git(&root, &["rev-parse", "--is-inside-work-tree"]).await?;
-    let base = stdout(&git(&root, &["rev-parse", "HEAD"]).await?);
+    git(
+        config,
+        scope,
+        &root,
+        &["rev-parse", "--is-inside-work-tree"],
+    )
+    .await?;
+    let base = stdout(&git(config, scope, &root, &["rev-parse", "HEAD"]).await?);
     if base.is_empty() {
         bail!("workspace repository has no commits");
     }
@@ -91,8 +163,10 @@ pub async fn create(config: &ExecutorConfig, scope: &str, name: &str) -> Result<
     }
     let branch = format!("wency-subagent/{name}");
     let branch_arg = branch.clone();
-    let path_arg = path.to_string_lossy().to_string();
+    let path_arg = format!("{WORKTREES_DIR}/{name}");
     git(
+        config,
+        scope,
         &root,
         &[
             "worktree",
@@ -105,7 +179,7 @@ pub async fn create(config: &ExecutorConfig, scope: &str, name: &str) -> Result<
         ],
     )
     .await?;
-    exclude_worktrees(&root).await;
+    exclude_worktrees(config, scope, &root).await;
     Ok(WorktreeInfo {
         path: format!("{WORKTREES_DIR}/{name}"),
         branch,
@@ -113,25 +187,24 @@ pub async fn create(config: &ExecutorConfig, scope: &str, name: &str) -> Result<
     })
 }
 
-/// Keep worktrees out of the parent workspace's `git status` without touching
-/// tracked files. Uses the repository's info/exclude, which may live outside
-/// the workspace when the workspace itself is a worktree.
-async fn exclude_worktrees(root: &Path) {
-    let Ok(output) = git(root, &["rev-parse", "--git-path", "info/exclude"]).await else {
+async fn exclude_worktrees(config: &ExecutorConfig, scope: &str, root: &Path) {
+    let Ok(output) = git(
+        config,
+        scope,
+        root,
+        &["rev-parse", "--git-path", "info/exclude"],
+    )
+    .await
+    else {
         return;
     };
     let raw = stdout(&output);
     if raw.is_empty() {
         return;
     }
-    let path = if Path::new(&raw).is_absolute() {
-        PathBuf::from(raw)
-    } else {
-        root.join(raw)
+    let Ok(path) = guard::resolve_path(config, scope, &raw, false, false) else {
+        return;
     };
-    if let Some(parent) = path.parent() {
-        let _ = tokio::fs::create_dir_all(parent).await;
-    }
     let existing = tokio::fs::read_to_string(&path).await.unwrap_or_default();
     if existing.lines().any(|line| line.trim() == ".worktrees/") {
         return;
@@ -151,22 +224,22 @@ pub async fn status(
     base: Option<&str>,
 ) -> Result<WorktreeStatus> {
     validate_name(name)?;
-    let root = config.workspace_for(scope);
+    let root = guard::scoped_root(&config.workspace_dir, scope)?;
     let path = worktree_path(&root, name);
     if !tokio::fs::try_exists(&path).await.unwrap_or(false) {
         bail!("worktree does not exist");
     }
-    let branch = stdout(&git(&path, &["rev-parse", "--abbrev-ref", "HEAD"]).await?);
+    let branch = stdout(&git(config, scope, &path, &["rev-parse", "--abbrev-ref", "HEAD"]).await?);
     let commits = match base.filter(|value| !value.trim().is_empty()) {
         Some(base) => {
             let range = format!("{base}..HEAD");
-            stdout(&git(&path, &["rev-list", "--count", &range]).await?)
+            stdout(&git(config, scope, &path, &["rev-list", "--count", &range]).await?)
                 .parse::<i64>()
                 .unwrap_or(0)
         }
         None => 0,
     };
-    let dirty = !stdout(&git(&path, &["status", "--porcelain"]).await?).is_empty();
+    let dirty = !stdout(&git(config, scope, &path, &["status", "--porcelain"]).await?).is_empty();
     Ok(WorktreeStatus {
         path: format!("{WORKTREES_DIR}/{name}"),
         branch,
@@ -175,24 +248,28 @@ pub async fn status(
     })
 }
 
-/// Remove a worktree and its branch. Uncommitted work is discarded; callers
-/// are expected to have surfaced the branch to the user first.
 pub async fn remove(config: &ExecutorConfig, scope: &str, name: &str) -> Result<bool> {
     validate_name(name)?;
-    let root = config.workspace_for(scope);
+    let root = guard::scoped_root(&config.workspace_dir, scope)?;
     let path = worktree_path(&root, name);
-    // Stale checkpoints for a removed worktree are useless and can be large.
     let worktree_scope = format!("{scope}/.worktrees/{name}");
     let _ = super::snapshots::purge(config, &worktree_scope).await;
     if !tokio::fs::try_exists(&path).await.unwrap_or(false) {
         return Ok(false);
     }
     git(
+        config,
+        scope,
         &root,
-        &["worktree", "remove", "--force", &path.to_string_lossy()],
+        &[
+            "worktree",
+            "remove",
+            "--force",
+            &format!("{WORKTREES_DIR}/{name}"),
+        ],
     )
     .await?;
     let branch = format!("wency-subagent/{name}");
-    let _ = git(&root, &["branch", "-D", &branch]).await;
+    let _ = git(config, scope, &root, &["branch", "-D", &branch]).await;
     Ok(true)
 }

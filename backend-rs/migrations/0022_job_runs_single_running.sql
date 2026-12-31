@@ -1,6 +1,3 @@
--- Only one run of a job may be in flight at a time. This lets the scheduler
--- and a manual run race safely without a process-wide mutex, and protects
--- against two API replicas starting the same job.
 UPDATE job_runs AS jr
 SET status = 'interrupted',
     finished_at = COALESCE(jr.finished_at, jr.started_at)

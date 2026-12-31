@@ -1,58 +1,66 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { Code2, FileText, Search } from "lucide-react";
+import { useModelSelection } from "./ModelSelection";
+import { StartOptions } from "./StartOptions";
 import { useAuth } from "@/auth";
-import { api, errorMessage, uploadFile } from "@/api";
-import { useDocumentTitle } from "@/hooks";
+import { api, ApiError, errorMessage } from "@/api";
+import { invalidate, useDocumentTitle } from "@/hooks";
 import { ErrorBanner } from "@/components/ui";
 import { BotAvatar, botName } from "./BotAvatar";
+import { useDelegation } from "./useDelegation";
 import { Composer } from "./Composer";
+import { deliveryDraft, turnPayload } from "./delivery";
 import { useWorkspace } from "./WorkspaceContext";
-import type { Attachment, Turn } from "@/types";
-
-const prompts = [
-  { icon: FileText, label: "写点东西", text: "帮我整理一下思路，写一份清楚的文稿。请先问我主题和使用场景。" },
-  { icon: Search, label: "研究问题", text: "我想研究一个问题，请先帮我明确研究范围和需要的资料。" },
-  { icon: Code2, label: "一起写代码", text: "帮我完成一个编程任务，请先和我确认项目背景和需求。" },
-];
+import { prepareFiles, type AddFiles } from "./materials";
+import { useDraft } from "./useDraft";
+import { draftStore } from "./drafts";
+import type { Turn } from "@/types";
 
 function Home() {
-  const { token } = useAuth();
-  const { activeBot, loading, error: workspaceError, refresh } = useWorkspace();
+  const { token, me } = useAuth();
+  const { activeBot, botNames, loading, error: workspaceError, refresh } = useWorkspace();
   const navigate = useNavigate();
-  const [text, setText] = useState("");
+  const { store, draft, missing, uploading } = useDraft("home:" + (activeBot?.id ?? "default"));
+  const models=useModelSelection(token!,{bot_id:activeBot?.id},draft,store.patch);
+  const { text = "", files: attachments = [] } = draft;
+  const setText = (text: string) => store.patch({ text, caret: undefined });
   const [busy, setBusy] = useState(false);
-  const [uploading, setUploading] = useState(false);
-  const [attachments, setAttachments] = useState<Array<Pick<Attachment, "id" | "name">>>([]);
   const [error, setError] = useState<string | null>(null);
   const sendLock = useRef(false);
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
-  useDocumentTitle(botName(activeBot));
+  useDocumentTitle(botName(activeBot, botNames));
 
-  async function attach(file: File) {
-    if (file.size > 50 * 1024 * 1024) { setError("文件不能超过 50MB"); return; }
-    setUploading(true); setError(null);
-    try {
-      const saved = await uploadFile<Pick<Attachment, "id" | "name">>("/v1/files", token!, file);
-      if (alive.current) setAttachments((current) => [...current, saved]);
-    } catch (caught) { if (alive.current) setError(errorMessage(caught)); }
-    finally { if (alive.current) setUploading(false); }
-  }
+  const attach:AddFiles = (files,source,replace) => {
+    if (!files.length || store.read().edit) return;
+    setError(null);
+    void prepareFiles(store,token!,files,source,replace);
+  };
+  const delegation=useDelegation({store,text,files:attachments,bot:activeBot?.id,available:!busy&&!loading&&!workspaceError&&!uploading&&!missing.length});
   async function start(event: FormEvent) {
     event.preventDefault();
-    if ((!text.trim() && !attachments.length) || sendLock.current || uploading || loading || workspaceError) return;
+    if ((!text.trim() && !attachments.length) || sendLock.current || uploading || loading || workspaceError || missing.length) return;
+    if(delegation.intercept())return;
     sendLock.current = true; setBusy(true); setError(null);
     try {
-      const content = text.trim() || "请查看这些附件。";
-      const conversation = await api.post<{ id: string }>("/v1/conversations", token!, { title: text.trim().slice(0, 60) || attachments[0]?.name || "新对话", bot_id: activeBot?.id });
+      const content = deliveryDraft(text, me?.task_review_enabled).text;
+      const conversation = await api.post<{ id: string }>("/v1/conversations", token!, { title: content.slice(0, 60) || attachments[0]?.name || "新对话", bot_id: activeBot?.id });
+      if (!store.active()) return;
       const clientMsgId = crypto.randomUUID();
+      const chat = draftStore(me!, "chat:" + conversation.id);
+      const review = deliveryDraft(text, me?.task_review_enabled).require_review;
+      chat.write({ pending: { selection:{choice:models.current},text, files: attachments, requestId: clientMsgId, deferred: false, review, caret: draft.caret } });
+      if (store.read().text === draft.text && JSON.stringify(store.read().files) === JSON.stringify(draft.files)) store.write({});
       try {
-        const turn = await api.post<Turn>(`/v1/conversations/${conversation.id}/turns`, token!, { text: content, attachments: attachments.map((file) => file.id), client_msg_id: clientMsgId });
-        refresh();
+        const turn = await api.post<Turn>(`/v1/conversations/${conversation.id}/turns`, token!, { model_choice:models.current??undefined,...turnPayload(text, attachments, me?.task_review_enabled), client_msg_id: clientMsgId });
+        chat.finish(clientMsgId);
         if (alive.current) navigate(`/conversations/${conversation.id}`, { state: { turn } });
       } catch (caught) {
-        if (alive.current) navigate(`/conversations/${conversation.id}`, { state: { draft: text, attachments, retryId: clientMsgId, error: errorMessage(caught) } });
+        const rejected = caught instanceof ApiError && caught.status < 500 && caught.status !== 408;
+        if (rejected && chat.read().pending?.requestId === clientMsgId) chat.patch({ ...draft, pending: undefined });
+        if (alive.current) navigate(`/conversations/${conversation.id}`, { state: rejected ? { error: errorMessage(caught) } : null });
+      } finally {
+        invalidate("conversations");
       }
     } catch (caught) { if (alive.current) setError(errorMessage(caught)); }
     finally { if (alive.current) setBusy(false); sendLock.current = false; }
@@ -62,19 +70,36 @@ function Home() {
     <div className="ws-home-scroll">
       <section className="ws-welcome" key={activeBot?.id ?? "default"}>
         <BotAvatar bot={activeBot} size="xl" />
-        <h1>有什么可以帮你？</h1>
-        <p>{activeBot?.description || `我是${botName(activeBot)}，随时可以开始。`}</p>
-        <div className="ws-suggestions">{prompts.map((prompt) => <button key={prompt.label} type="button" onClick={() => setText(prompt.text)}><prompt.icon size={15} strokeWidth={1.6} />{prompt.label}</button>)}</div>
+        <StartOptions fileCount={attachments.length} fill={idea => {
+          const next = text.trim() ? text.trimEnd() + "\n" + idea : idea;
+          setText(next);
+          requestAnimationFrame(() => {
+            if (!alive.current) return;
+            const field = document.querySelector<HTMLTextAreaElement>(".ws-home .ws-composer-row textarea");
+            field?.focus();
+            field?.setSelectionRange(next.length, next.length);
+          });
+        }}/>
       </section>
     </div>
     <div className="ws-composer-dock">
       {(error || workspaceError) && <div className="ws-composer-error"><ErrorBanner message={error || workspaceError!} onRetry={workspaceError ? refresh : undefined} /></div>}
-      <Composer text={text} onChange={setText} onSubmit={start} placeholder={`给${botName(activeBot)}发消息`} label="任务内容" submitting={busy} blocked={loading || !!workspaceError} uploading={uploading} attachments={attachments} onAttach={(file) => void attach(file)} onRemove={(id) => setAttachments((current) => current.filter((file) => file.id !== id))} />
+      {delegation.panel}
+      {!delegation.open&&<Composer transfer={activeBot?{bot_id:activeBot.id}:undefined} models={models} text={text} onChange={setText} onSubmit={start} placeholder={`给${botName(activeBot, botNames)}发消息`} label="任务内容"
+        caret={draft.caret} onCaret={caret => store.patch({ caret })} missing={missing}
+        submitting={busy} starting={loading} blocked={!!workspaceError} uploading={uploading} attachments={attachments}
+        onAttach={attach} onRemove={ids => store.patch({ files: store.read().files?.filter(file => !ids.includes(file.id)) })} />}
     </div>
   </div>;
 }
 
 export function WorkspaceHome() {
   const location = useLocation();
-  return <Home key={location.key} />;
+  const { activeBot, loading, error, refresh } = useWorkspace();
+  if (!activeBot && (loading || error)) return <div className="ws-home">
+    <div className="ws-home-scroll">
+      {error ? <ErrorBanner message={error} onRetry={refresh}/> : <p role="status">正在打开对话…</p>}
+    </div>
+  </div>;
+  return <Home key={location.key + ":" + activeBot?.id} />;
 }

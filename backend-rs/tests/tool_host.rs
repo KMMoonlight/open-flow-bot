@@ -1,8 +1,3 @@
-//! 宿主能力注入的边界：只能绑一次，且失败可见。
-//!
-//! 改造前是 `let _ = self.runtime.set(runtime)`——绑不上时没有任何提示，工具要到被
-//! 调用时才回一句 "runtime is not ready"。这组测试钉住新行为。
-
 use std::sync::Arc;
 
 use serde_json::Value;
@@ -108,7 +103,6 @@ async fn scheduler_can_only_be_attached_once() {
     );
 }
 
-/// 未 attach 宿主时，辅助模型调用要退回"只看环境变量"的路由，而不是 panic。
 #[tokio::test]
 async fn unattached_host_falls_back_to_the_config_router() {
     let (_dir, _config, registry) = registry().await;

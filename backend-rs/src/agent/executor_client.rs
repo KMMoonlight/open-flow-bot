@@ -5,8 +5,6 @@ use serde_json::{Value, json};
 
 use crate::config::Config;
 
-/// Percent-encode a query value. Scopes contain `/`, so they cannot be
-/// interpolated into a URL without encoding.
 fn encode_query(value: &str) -> String {
     let mut output = String::with_capacity(value.len());
     for byte in value.bytes() {
@@ -68,8 +66,49 @@ impl ExecutorClient {
         Ok(value)
     }
 
-    /// Run a Python script in the executor sandbox. The bridge URL and token
-    /// are ephemeral and scoped to this single execution.
+    pub(crate) async fn workbench(
+        &self,
+        op: &crate::executor::workbench::Operation,
+    ) -> crate::error::ApiResult<Value> {
+        use crate::error::ApiError;
+        let unavailable =
+            || ApiError::ServiceUnavailable("正在等待工作区执行器，请稍后刷新。".into());
+        let res = self
+            .client
+            .post(format!("{}/workbench", self.base_url))
+            .header("x-executor-token", &self.token)
+            .timeout(Duration::from_secs(120))
+            .json(op)
+            .send()
+            .await
+            .map_err(|_| unavailable())?;
+        let status = res.status().as_u16();
+        let value = res.json::<Value>().await.map_err(|_| unavailable())?;
+        let message = || {
+            value["detail"]
+                .as_str()
+                .unwrap_or("请核对工作区状态。")
+                .to_owned()
+        };
+        match status {
+            200 => Ok(value),
+            400 => Err(ApiError::BadRequest(message())),
+            409 => Err(ApiError::Conflict(message())),
+            404 => Err(ApiError::NotFound(message())),
+            429 => Err(ApiError::TooManyRequests(message())),
+            413 => Err(ApiError::PayloadTooLarge(message())),
+            _ => Err(unavailable()),
+        }
+    }
+    pub async fn resources(&self, user: &str, action: &str) -> Result<Value, String> {
+        self.post_with_timeout(
+            "/resources",
+            json!({"scope":user,"action":action}),
+            Duration::from_secs(5),
+        )
+        .await
+    }
+
     pub async fn execute_code(
         &self,
         scope: &str,
@@ -109,30 +148,6 @@ impl ExecutorClient {
         .await
     }
 
-    pub async fn exec_with_stdin(
-        &self,
-        scope: &str,
-        command: &str,
-        cwd: Option<&str>,
-        timeout: u64,
-        stdin: &str,
-    ) -> Result<Value, String> {
-        self.post(
-            "/exec",
-            json!({
-                "scope": scope,
-                "command": command,
-                "cwd": cwd,
-                "timeout": timeout,
-                "stdin": stdin,
-            }),
-        )
-        .await
-    }
-
-    /// Execute a trusted lifecycle hook command. Hook scripts are user
-    /// configuration, so they skip the automatic pre-risky-command snapshot;
-    /// they still run in the same sandbox and are bounded by the timeout.
     pub async fn hook_exec(
         &self,
         scope: &str,
@@ -172,9 +187,6 @@ impl ExecutorClient {
             .await
     }
 
-    /// Ask the executor to canonicalize a path with its workspace/files guard.
-    /// Returns the absolute executor-side path, which callers can pass to
-    /// ffmpeg or other local tools without risking a tenant escape.
     pub async fn resolve_path(
         &self,
         scope: &str,
@@ -202,7 +214,6 @@ impl ExecutorClient {
         .await
     }
 
-    /// Write binary data (downloaded media) into the executor workspace.
     pub async fn write_base64(
         &self,
         scope: &str,
@@ -385,21 +396,33 @@ impl ExecutorClient {
         .await
     }
 
+    pub(crate) async fn review<T: serde::de::DeserializeOwned>(
+        &self,
+        request: crate::executor::snapshots::review::Request,
+    ) -> Result<T, String> {
+        let value = self
+            .post_with_timeout("/snapshots/review", json!(request), Duration::from_secs(30))
+            .await?;
+        serde_json::from_value(value).map_err(|_| "快照数据待同步".into())
+    }
+
     pub async fn snapshot_create(&self, scope: &str, label: &str) -> Result<Value, String> {
         self.post("/snapshots", json!({"scope": scope, "label": label}))
             .await
     }
 
-    pub async fn snapshot_restore(&self, scope: &str, id: &str) -> Result<Value, String> {
-        self.post(
-            &format!(
-                "/snapshots/{}/restore?scope={}",
-                encode_query(id),
-                encode_query(scope)
-            ),
-            json!({}),
-        )
-        .await
+    pub(crate) async fn recovery<T: serde::de::DeserializeOwned>(
+        &self,
+        request: crate::executor::snapshots::recovery::Operation,
+    ) -> Result<T, String> {
+        let value = self
+            .post_with_timeout(
+                "/snapshots/recovery",
+                json!(request),
+                Duration::from_secs(60),
+            )
+            .await?;
+        serde_json::from_value(value).map_err(|_| "请刷新工作区记录".to_owned())
     }
 
     pub async fn snapshot_diff(&self, scope: &str, id: &str) -> Result<Value, String> {

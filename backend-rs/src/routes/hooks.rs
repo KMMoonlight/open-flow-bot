@@ -35,9 +35,7 @@ pub struct UpdateHook {
     pub command: Option<String>,
     pub timeout_seconds: Option<u64>,
     pub url: Option<String>,
-    /// Empty string removes the stored signing secret.
     pub secret: Option<String>,
-    /// Empty object removes all custom headers.
     pub headers: Option<HashMap<String, String>>,
 }
 
@@ -47,10 +45,6 @@ pub struct TestHook {
     pub data: Option<Value>,
 }
 
-/// 钩子的对外形状。
-///
-/// `config` 里去掉 `secret_name`——那是内部引用键，签名密钥留在密钥库里，
-/// 接口只回 `has_secret` 这个布尔。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct HookResponse {
     pub id: String,
@@ -166,7 +160,6 @@ fn timeout_seconds(value: Option<u64>) -> u64 {
 }
 
 async fn check_deny_commands(state: &AppState, user_id: &str, command: &str) -> ApiResult<()> {
-    // 走 `UserSettings` 的解析路径，别自己再解一次 JSON——坏数据的回退规则只有一处。
     let patterns = crate::services::settings::UserSettings::from_raw(
         crate::services::settings::raw_user_settings(&state.db, user_id).await?,
     )
@@ -391,13 +384,11 @@ pub async fn update(
     Ok(Json(serialize(&row)))
 }
 
-/// 删除回执。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct Deleted {
     pub deleted: bool,
 }
 
-/// 一条钩子投递记录。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct HookDeliveryResponse {
     pub id: String,
@@ -409,7 +400,6 @@ pub struct HookDeliveryResponse {
     pub created_at: String,
 }
 
-/// 手动测试钩子的结果。`result` 是被调用方的原始回包。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct HookTestResult {
     pub event: String,

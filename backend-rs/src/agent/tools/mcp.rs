@@ -6,9 +6,6 @@ use super::{ToolCallContext, ToolRegistry};
 use crate::agent::types::ToolCall;
 
 impl ToolRegistry {
-    /// Search deferred MCP tool metadata. All query terms must match the
-    /// exposed name, server name or description; results are ordered by
-    /// relevance and truncated so a broad query cannot flood the context.
     pub(super) async fn tool_search(
         &self,
         arguments: &Value,
@@ -56,7 +53,6 @@ impl ToolRegistry {
         Ok(json!({"tools": tools, "total": total, "limit": limit}))
     }
 
-    /// Return the full function schemas for named deferred MCP tools.
     pub(super) async fn tool_describe(
         &self,
         arguments: &Value,
@@ -95,11 +91,6 @@ impl ToolRegistry {
         Ok(json!({"tools": found, "missing": missing}))
     }
 
-    /// Rewrite `tool_call` bridge wrappers into the concrete MCP calls they
-    /// name. This runs before the assistant message is persisted, so approval
-    /// decisions, bot allowlists, hardline checks and audit all see the real
-    /// tool instead of an opaque wrapper. Malformed wrappers are left in
-    /// place; executing one returns an error and has no side effects.
     pub fn expand_bridge_calls(&self, user_id: &str, calls: &mut Vec<ToolCall>) -> usize {
         if !calls.iter().any(|call| call.name == "tool_call") {
             return 0;
@@ -176,8 +167,6 @@ fn search_terms(query: &str) -> Vec<String> {
         .collect()
 }
 
-/// 打分规则：每个词至少命中一个可搜索字段；名字权重高于描述，所以 `mail`
-/// 会优先命中 `send_mail`，而不是某个描述里恰好提到 mail 的无关服务。
 fn tool_search_score(tool: &McpTool, terms: &[String]) -> i64 {
     if terms.is_empty() {
         return 1;

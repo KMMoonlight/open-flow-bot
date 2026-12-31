@@ -33,7 +33,31 @@ Wency 提供两个 Web 入口：
 | 用户工作空间 `/` | 每个用户 | 和 Bot 对话、处理任务、管理文件和服务连接 |
 | 管理后台 `/admin/` | 管理员 | 管理用户、模型、实例配置、备份与运维 |
 
-**用户端**以聊天为中心：侧栏选择 Bot、打开最近对话，底部输入消息或上传附件，顶部可展开 Bot 详情；任务、文件和服务凭证放在侧栏。需要授权时到「待我确认」处理。桌面与手机浏览器使用同一套响应式页面，手机上侧栏收为抽屉。
+**用户端**以聊天为中心：侧栏选择 Bot、打开最近对话，底部输入消息或上传附件，顶部可展开 Bot 详情；任务、文件和服务凭证放在侧栏。需要授权时，在原对话或侧栏的「确认」中处理。桌面与手机浏览器使用同一套响应式页面，手机上侧栏收为抽屉。
+
+**消息排队（试用，默认关闭）**　启用后，Bot 工作时可以输入下一件事并选择「排到后面」。展开待发列表可以编辑文字和附件、调整顺序、撤回或暂停队列。关掉网页也会继续执行。当前任务等待审批时，后续消息会等候。当前任务失败、停止或中断时，队列会暂停，核对操作结果后再决定是否继续。参见[试用与停用步骤](DEPLOY.md#conversation-queue)。
+
+**任务运行中发消息（试用，默认关闭）**　同时启用排队和直接执行后，在「偏好设置 → 任务执行中发送消息」选择账号默认值。排队会在当前任务完成后开始下一件事。「补充本轮」会把纯文本要求加入当前任务的下一次模型请求。继续用原输入框发送，想临时换一种方式，切换发送键旁的选项即可。补充记录显示加入的步骤和时间。
+
+**草稿与发送回执**　同一个浏览器按账号、设备和对话保存输入、光标和已上传的附件引用。新对话按助手分开。退出账号清除本机草稿。遇到断线，客户端先查询原请求。补充内容写到一半时原任务结束，可以选择「作为新消息发送」或「排到下一项」。
+
+**查看任务进度**　等待时看回复旁的一行当前动作，点「进展」查看已完成的部分和下一步。流式回复直接显示内容。提问和授权在原对话处理。启用[执行记录](DEPLOY.md#task-progress)后，「执行详情」保留步骤、耗时和用量。离开后可从侧栏「待我处理」找回需要自己作决定的工作。
+
+**暂停和侧问（试用，默认关闭）**　在输入框上方点「暂停」，当前操作收尾并保存进度后点「继续任务」。点「侧问」或在原输入框输入 `/side`、`/btw`，先看本地摘要，也可以单独向模型提问。选择「加入当前任务」后，回答会成为本轮补充。
+
+**查看和修改结果（试用，默认关闭）**　点文件名下载对应版本，点「预览」或「查看差异」直接查看。选中表格单元格、代码行或文档区域后，在原输入框填写修改要求。原回复会同步修改进度、新版和上一版，点「查看修改过程」可进入关联对话。文档渲染按[文件检查配置](DEPLOY.md#upgrade-trials)开放。
+
+**按需签收**　发送前在对话选项中选择「完成后由我验收」，或输入 `/review 请写一句邀请语`。原回复下可通过、要求修改或撤回验收。见[启用与停用](DEPLOY.md#turn-review)和[签收验收记录](docs/product-upgrade-v2-acceptance.md)。
+
+**继续工作**　在首页打开上次对话，选择多份资料，或按 `⌘ K` / `Ctrl K` 搜索正文、文件和助手。从「文件」查看自己提供的资料、收到的成果和已固定的版本。从顶栏选择本条或当前对话的模型。切走后看原会话的未读标记，设备通知可带回对应结果。
+
+**分工与协作（试用）**　在输入框点名两位助手或输入 `/team`，核对分工后开始，汇总回到原会话。群聊和任务板保留独立入口。需要同事参与时，从回复的「分享与交接」选定版本和接收人。在可信项目中还可轮流编辑同一份正文，用当前操作者的助手做只读分析。
+
+**复用和交付（试用）**　从回复的「更多」选择再做一次、保存为技能、记住偏好或创建计划。接入 WebDAV 后可读入文档，确认目标与具体版本后写入目录并核对回执。手机与电脑可通过「接续与分享」交接草稿副本。
+
+**日常工作（试用）**　按时间窗读取指定 GitHub 仓库的合并记录，生成带来源的周报草稿，核对后投递到本地模拟群。可接管浏览器登录再交还助手。在文件页检查表格、文档、PDF 与 HTML，提取扫描页文字。开发工作台支持文件树、差异、测试、独立工作树与合并确认。按需开放 Codex CLI 会话续接和项目范围的站点登录，见[第二轮配置与回退](DEPLOY.md#ux06-18)。
+
+**长期使用（试用）**　从通过验收的交付物建立版本技能，管理记忆的来源、期限和共享对象。手机端可打开通知、核对审批、拍照、转写语音和播报回复。新能力按账号开放，见[配置、资源和停用步骤](DEPLOY.md#upgrade-trials)。
 
 **多用户、多 Bot**：管理员创建账号和登录密码。每个用户拥有独立的 Bot、对话、文件与凭证；每个 Bot 有自己的身份、模型设置和记忆。
 
@@ -47,13 +71,13 @@ Wency 提供两个 Web 入口：
 
 - **审批控制**：危险命令和浏览器交互默认需要批准；严格模式还会审批文件写入，也可按需要调整审批策略。
 - **有底线**：就算关了审批，读私钥、读 `.env`、`sudo`、`ssh`/`scp` 这类命令仍然被硬拦；还能给每个 Bot 配工具白名单和命令黑名单。
-- **隔离**：模型密钥只在 API 进程，shell 只在执行器容器里跑，浏览器是独立侧车；文件访问被限制在工作区和文件库里。
+- **隔离**：模型密钥保留在 API 进程。默认本地命令通过 Bubblewrap 隔离用户工作区和文件库，浏览器运行在独立侧车。建议只向受信任的用户开放命令执行。
 - **可回头**：工作区有快照可回滚，操作有审计日志，token 有预算上限。
 - **数据自持**：会话、文件、记忆、密钥都留在你的服务器上。
 
 ## 开始用
 
-需要一台安装了 Docker 和 Docker Compose 的机器（本机也行）。
+需要 Docker 和 Docker Compose。默认执行器要求 Linux 容器支持用户命名空间。升级前可用 `bash scripts/verify-sandbox.sh` 验证，旧配置 `SANDBOX_MODE=auto` 探测失败时也会停止启动。
 
 ```bash
 git clone https://github.com/KMMoonlight/wency-bot.git
@@ -99,6 +123,7 @@ admin/         用户 Web 与管理 Web（React + Tailwind，独立入口）
 browser/       浏览器侧车（Playwright）
 searxng/       搜索侧车配置
 scripts/       部署与冒烟检查
+eval/          文件任务评测与故障恢复验证
 data-rs/       运行数据与工作区（不入库）
 design/        架构设计文档
 research/      模块调研与笔记
@@ -107,23 +132,20 @@ docs/          详细参考文档
 
 ## 文档
 
-- [DEPLOY.md](DEPLOY.md) —— 服务器部署与运维
-- [docs/reference.md](docs/reference.md) —— 后端完整参考：架构、部署、API、审批、运维、当前范围
-- [backend-rs/README.md](backend-rs/README.md) —— 服务端实现与开发
-- [admin/README.md](admin/README.md) —— 用户端与管理后台
-- [design/two-tier-architecture.md](design/two-tier-architecture.md) —— Docker 后端与 Web 控制台的架构和职责
-- [docs/backlog.md](docs/backlog.md) —— 架构评审结论与技术债清单
-- [docs/refactor-batch-1.md](docs/refactor-batch-1.md) —— 第一批改造方案与完成情况（db 层、状态枚举、类型化设置）
-- [docs/refactor-batch-2.md](docs/refactor-batch-2.md) —— 第二批改造方案（拆 `run_loop` 与 `tools.rs`）
-- [docs/refactor-batch-3.md](docs/refactor-batch-3.md) —— 第三批改造方案（agent 层收口：依赖注入、模块边界、配置数据化）
-- [docs/refactor-batch-4.md](docs/refactor-batch-4.md) —— 第四批改造方案（前端：类型 codegen、lint/测试基线、数据层）
+| 想做什么 | 从这里开始 |
+| --- | --- |
+| 部署、升级、备份或回退 | [服务器部署](DEPLOY.md) · [试用开关](DEPLOY.md#upgrade-trials) · [备份与恢复](DEPLOY.md#10-备份) |
+| 理解系统或接入 API | [两层架构](design/two-tier-architecture.md) · [后端参考](docs/reference.md) · [OpenAPI](backend-rs/openapi.json) |
+| 本地开发 | [Rust 服务端](backend-rs/README.md) · [用户端与管理端](admin/README.md) · [浏览器侧车](browser/README.md) · [交互约定](DESIGN.md) |
+| 修改代码并验证 | [工程维护清单](docs/backlog.md) · [SQL 分层与迁移](docs/refactor-batch-3.md) · [接口类型生成](docs/refactor-batch-6.md) · [文件任务评测](eval/README.md) |
+| 查看产品进度 | [第二轮升级手册](docs/product-upgrade-v2.md) · [签收与待办验收](docs/product-upgrade-v2-acceptance.md) · [原对话内完成工作](docs/product-upgrade-v2-02-acceptance.md) · [UX06–18 逐项复验](docs/product-upgrade-v2-03-07-acceptance.md) · [界面截图](docs/acceptance/v2-03/index.html) |
 
-## 现在到什么程度
+[第一轮升级手册](docs/product-upgrade.md)保留各阶段的验收依据和复验命令，包括[消息队列](docs/queue-acceptance.md)、[执行记录](docs/progress-acceptance.md)、[暂停与交付](docs/review-acceptance.md)、[分支与群聊](docs/branch-team-acceptance.md)和[任务板、文件及协作](docs/upgrade-acceptance.md)。
 
-当前维护 Rust 后端、用户 Web 与管理 Web，根目录 `docker-compose.yml` 使用这套实现。早期的 Python 原型已删除（git 历史里仍可查）。
+## 适用范围
 
-已支持多用户多 Bot、流式回复与工具调用、审批与审计、定时任务与 Webhook、MCP 与插件、技能与记忆、浏览器自动化、快照与备份、通知收件箱与 Webhook 通知、OpenAI 兼容接口。
+当前版本通过 Docker Compose 部署 Rust 后端、用户工作空间和管理后台。
 
-还没做：扫描版 PDF 的 OCR、语音 STT/TTS。
+扫描页 OCR 使用可选本机 Tesseract，语音输入与播报由浏览器提供。当前面向个人与可信小团队。周报外发使用模拟接收端，真实设备授权和模型费用需在目标环境验证。
 
-**部署形态是有意选择单实例**：SQLite 单写者，多副本吞吐收益很小；每用户并发回合上限靠进程内锁保证，多实例下会被突破；重启会把进行中的回合标成 `interrupted`。理由与将来的迁移路径见 [docs/reference.md](docs/reference.md#单实例部署有意选择不是还没做)。
+只运行一个 API 实例。SQLite 写入和进程内并发控制的限制见[单实例部署](docs/reference.md#single-instance)。重启后，可以从有效检查点手动恢复交互任务。继续执行会重新请求模型，可能产生费用。

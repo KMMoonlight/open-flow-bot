@@ -1,19 +1,25 @@
 import { useState, type FormEvent } from "react";
-import { Navigate, useNavigate } from "react-router-dom";
+import { Navigate, useNavigate, useLocation } from "react-router-dom";
 import { ArrowRight } from "lucide-react";
 import { useAuth } from "@/auth";
+import { BrandMark } from "@/components/BrandMark";
 import { Button, ErrorBanner, Input } from "@/components/ui";
-import { errorMessage } from "@/api";
-import { useDocumentTitle } from "@/hooks";
+import { errorMessage, request } from "@/api";
+import { useAsync, useDocumentTitle } from "@/hooks";
+import type { SetupStatus } from "@/types";
 
 export function LoginPage({ admin = false }: { admin?: boolean }) {
   const {
     token,
     loginWithPassword,
     setPassword: savePassword,
-    setup,
   } = useAuth();
   const navigate = useNavigate();
+  const from:unknown=useLocation().state?.next;
+  const next=!admin&&typeof from==="string"&&/^\/(?:share(?:\?retry=(?:storage|size))?(?:#[a-f0-9-]{36})?|notifications(?:\/open\/[0-9]{1,12})?|(?:conversations|files\/check|projects|approvals)\/[\w-]+(?:\?[\w=%&.-]+)?)$/.test(from)?from:"/";
+  const { data: setup, error: setupError, reload } = useAsync(
+    (signal) => request<SetupStatus>("/v1/setup/status", { signal }), [],
+  );
   const needsPassword = admin && (setup?.needs_password ?? false);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -22,7 +28,13 @@ export function LoginPage({ admin = false }: { admin?: boolean }) {
   const [busy, setBusy] = useState(false);
   useDocumentTitle(needsPassword ? "初始化管理后台" : admin ? "管理员登录" : "登录");
 
-  if (token) return <Navigate to="/" replace />;
+  if (token) return <Navigate to={next} replace />;
+
+  if (setupError) {
+    return <div className="grid min-h-dvh place-items-center p-6">
+      <ErrorBanner message="重新连接服务以继续初始化。" onRetry={reload} />
+    </div>;
+  }
 
   if (setup === null) {
     return (
@@ -33,8 +45,8 @@ export function LoginPage({ admin = false }: { admin?: boolean }) {
   }
 
   if (!admin && setup.needs_password) {
-    return <div className="grid min-h-dvh place-items-center p-5"><div className="max-w-sm space-y-4 text-center">
-      <h1 className="text-xl font-semibold">工作空间还未初始化</h1>
+    return <div className="grid min-h-dvh place-items-center p-6"><div className="max-w-sm space-y-4 text-center">
+      <h1 className="text-xl font-semibold">工作空间待初始化</h1>
       <p className="text-sm text-ink-muted">请联系管理员完成设置并创建你的账号。</p>
     </div></div>;
   }
@@ -54,9 +66,10 @@ export function LoginPage({ admin = false }: { admin?: boolean }) {
     try {
       if (needsPassword) await savePassword(password);
       else await loginWithPassword(username, password);
-      navigate("/", { replace: true });
+      navigate(next, { replace: true });
     } catch (caught) {
       setError(errorMessage(caught));
+      if (needsPassword) reload();
     } finally {
       setBusy(false);
     }
@@ -64,28 +77,23 @@ export function LoginPage({ admin = false }: { admin?: boolean }) {
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-canvas px-4 py-8">
-      <div className="w-full max-w-[360px]">
-        <div className="mb-3 flex items-center gap-2">
-          <div className="grid h-6 w-6 grid-cols-2 gap-[2px] rounded-[6px] bg-night p-[5px]">
-            <span className="rounded-[1px] bg-sticker-sky" />
-            <span className="rounded-[1px] bg-sticker-pink" />
-            <span className="rounded-[1px] bg-sticker-purple" />
-            <span className="rounded-[1px] bg-white" />
-          </div>
-          <span className="text-[14px] font-semibold text-ink">Wency</span>
+      <div className="w-full max-w-[380px]">
+        <div className="mb-4 flex items-center gap-2">
+          <BrandMark size={24} tone="ink" />
+          <span className="text-[15px] font-semibold text-ink">Wency</span>
         </div>
 
-        <div className="card p-4">
-          <h1 className="text-[16px] font-semibold text-ink">
+        <div className="card p-6">
+          <h1 className="text-page font-semibold text-ink">
             {needsPassword ? "设置管理员密码" : admin ? "登录管理后台" : "登录你的工作空间"}
           </h1>
-          <p className="mt-1 text-[12px] text-ink-muted">
+          <p className="mt-2 text-[13px] leading-relaxed text-ink-muted">
             {needsPassword
-              ? "第一次使用，设置一个账户密码。"
-              : admin ? "管理用户、模型和服务器。" : "和你的 Bot 一起，把想法变成结果。"}
+              ? "首次使用，设置管理员密码"
+              : admin ? "管理用户、模型与实例配置" : "使用账号登录工作空间"}
           </p>
 
-          <form onSubmit={onSubmit} className="mt-3 space-y-3">
+          <form onSubmit={onSubmit} className="mt-6 space-y-4">
             {needsPassword ? null : (
               <label className="block">
                 <span className="label">用户名</span>
@@ -133,7 +141,7 @@ export function LoginPage({ admin = false }: { admin?: boolean }) {
               className="w-full"
             >
               {needsPassword ? "保存并进入" : "登录"}
-              <ArrowRight size={14} />
+              <ArrowRight size={16} strokeWidth={1.5} />
             </Button>
           </form>
 
@@ -141,9 +149,9 @@ export function LoginPage({ admin = false }: { admin?: boolean }) {
             <a href="/login" className="app-link">返回用户登录</a>
           </div>}
           {setup?.needs_setup ? (
-            <div className="mt-3 border-t border-hairline pt-2.5 text-[11px] leading-relaxed text-ink-muted">
-              还没有用户：先在服务器上运行{" "}
-              <code className="code">admin user create &lt;name&gt;</code>。
+            <div className="mt-4 border-t border-hairline pt-3 text-[12px] leading-relaxed text-ink-muted">
+              在服务器上运行以下命令创建首个用户{" "}
+              <code className="code">admin user create &lt;name&gt;</code>
             </div>
           ) : null}
         </div>

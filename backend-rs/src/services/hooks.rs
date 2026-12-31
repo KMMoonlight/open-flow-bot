@@ -1,18 +1,3 @@
-//! Lifecycle hooks.
-//!
-//! Two kinds are supported, both configured per user (optionally per bot):
-//!
-//! * `shell` — a command executed through the executor with a JSON event
-//!   envelope on stdin. For `pre_tool_call` the script can block, ask for
-//!   human approval, or modify the tool arguments. Timeouts and failures fail
-//!   closed on that control path. Other events are observers.
-//! * `webhook` — a signed outbound POST. Delivery is asynchronous, retried
-//!   once on network/5xx errors, and recorded in `hook_deliveries`.
-//!
-//! Hooks run before approval policy, so a `modify` result is what the user
-//! approves and what actually executes. Hardline policy and the command
-//! denylist are still evaluated afterwards and cannot be unblocked by a hook.
-
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -28,8 +13,6 @@ use crate::config::Config;
 use crate::db::now_iso;
 use crate::services::secrets::SecretStore;
 
-/// Events the server emits. Hook configs may use an exact name, `*`, or a
-/// prefix such as `pre_*`.
 pub const EVENTS: &[&str] = &[
     "pre_tool_call",
     "post_tool_call",
@@ -92,10 +75,9 @@ impl HookRow {
     }
 }
 
-/// Validate an event pattern and return a canonical list.
 pub fn check_events(events: &[String]) -> Result<Vec<String>, String> {
     if events.is_empty() {
-        return Err("events must not be empty".into());
+        return Err("请至少选择一个事件".into());
     }
     if events.len() > MAX_EVENTS_PER_HOOK {
         return Err(format!(
@@ -119,7 +101,7 @@ pub fn check_events(events: &[String]) -> Result<Vec<String>, String> {
         }
     }
     if cleaned.is_empty() {
-        return Err("events must not be empty".into());
+        return Err("请至少选择一个事件".into());
     }
     Ok(cleaned)
 }
@@ -217,8 +199,6 @@ fn envelope(hook: &HookRow, event: &str, bot_id: Option<&str>, data: &Value) -> 
         "timestamp": now_iso(),
         "data": data,
     });
-    // Claude Code-compatible top-level fields so existing hook scripts keep
-    // working without digging into `data`.
     if let Some(name) = data.get("tool_name").and_then(Value::as_str) {
         value["tool_name"] = json!(name);
         value["tool_input"] = data.get("args").cloned().unwrap_or_else(|| json!({}));
@@ -240,7 +220,6 @@ enum ShellOutcome {
     Approve(String),
     Modify(Value),
     Context(String),
-    /// A replacement value from a `transform_*` hook.
     Replace(String),
 }
 
@@ -286,7 +265,6 @@ fn parse_decision(raw: &str) -> ShellOutcome {
             }
         }
         (_, Some("modify")) => {
-            // Claude Code-compatible shape.
             let patch = value.get("tool_input").cloned().unwrap_or(Value::Null);
             if patch.is_object() {
                 ShellOutcome::Modify(patch)
@@ -338,7 +316,6 @@ fn context_from_output(raw: &str) -> Option<String> {
         ) {
             return None;
         }
-        // A bare JSON string is a valid string return.
         if let Some(text) = value.as_str() {
             let text = text.trim();
             if !text.is_empty() {
@@ -350,10 +327,6 @@ fn context_from_output(raw: &str) -> Option<String> {
     Some(trimmed.to_string())
 }
 
-/// 一次投递的结果。
-///
-/// 这几个字段总是一起出现（谁投的、成没成、回了什么码、多久），分开传会让每个调用点
-/// 排一堆 `None, None, 0`，读的时候要数位置。
 pub(super) struct DeliveryOutcome<'a> {
     pub status: &'a str,
     pub request: Option<&'a Value>,
@@ -607,8 +580,6 @@ pub struct PreToolResult {
     pub args: Value,
 }
 
-/// Run `pre_tool_call` control hooks. `data` must contain `tool_name`,
-/// `args`, `tool_call_id` and optionally the conversation/turn ids.
 pub async fn pre_tool_call(
     db: &SqlitePool,
     config: Arc<Config>,
@@ -621,8 +592,6 @@ pub async fn pre_tool_call(
     let original_args = data.get("args").cloned().unwrap_or_else(|| json!({}));
     let hooks = match matching_hooks(db, user_id, bot_id, "pre_tool_call").await {
         Ok(hooks) => hooks,
-        // Control hooks must fail closed: if the hook table cannot be read we
-        // cannot know whether a policy hook was meant to block this call.
         Err(error) => {
             return PreToolResult {
                 block: Some(format!(
@@ -701,8 +670,6 @@ pub async fn pre_tool_call(
     }
 }
 
-/// Run `pre_llm_call` hooks and return context strings to append to the
-/// current user message.
 pub async fn pre_llm_call(
     db: &SqlitePool,
     config: Arc<Config>,
@@ -758,18 +725,10 @@ pub async fn pre_llm_call(
     contexts
 }
 
-/// Emit an observer event. Shell hooks run in the background; webhooks are
-/// signed and delivered in the background.
-/// 一次钩子事件：谁发生的、什么范围、哪个事件、附带什么数据。
-///
-/// 这五个值在任何钩子调用点都同时出现，而且 `event` / `scope` 都是 `&str`——
-/// 按位置传的时候把它们写反，编译器不会拦。
 pub struct HookEvent<'a> {
     pub user_id: String,
     pub bot_id: Option<String>,
     pub scope: String,
-    /// 事件名。用 `&'a str` 而不是 `&'static str`：`POST /hooks/{id}/test` 的事件名
-    /// 来自请求体，钉成 `'static` 会逼调用方去 leak 一个字符串。
     pub event: &'a str,
     pub data: Value,
 }
@@ -782,7 +741,6 @@ pub fn emit(db: SqlitePool, config: Arc<Config>, executor: ExecutorClient, ev: H
         event,
         data,
     } = ev;
-    // `emit` 把工作搬进 spawned task，事件名必须变成 owned。
     let event = event.to_string();
     tokio::spawn(async move {
         let hooks = matching_hooks(&db, &user_id, bot_id.as_deref(), &event)
@@ -820,8 +778,6 @@ pub fn emit(db: SqlitePool, config: Arc<Config>, executor: ExecutorClient, ev: H
     });
 }
 
-/// Await a shell observer event (used where ordering matters, e.g. before a
-/// server shutdown). Ordinary runtime events use [`emit`].
 pub async fn emit_now(
     db: &SqlitePool,
     config: Arc<Config>,
@@ -849,8 +805,6 @@ pub async fn emit_now(
     }
 }
 
-/// Whether any enabled hook matches this event. Used to avoid buffering
-/// streamed output when no transform hook needs the complete text.
 pub async fn has_hooks(db: &SqlitePool, user_id: &str, bot_id: Option<&str>, event: &str) -> bool {
     matching_hooks(db, user_id, bot_id, event)
         .await
@@ -858,8 +812,6 @@ pub async fn has_hooks(db: &SqlitePool, user_id: &str, bot_id: Option<&str>, eve
         .unwrap_or(false)
 }
 
-/// Run `pre_command` control hooks before a shell or process-start call.
-/// Returning a message blocks execution; the denial is fed back to the model.
 pub async fn pre_command(
     db: &SqlitePool,
     config: Arc<Config>,
@@ -912,9 +864,6 @@ pub async fn pre_command(
     None
 }
 
-/// Run the `pre_verify` gate after file edits and before finishing a turn.
-/// A block message tells the model what still needs verification and the
-/// runtime continues the loop instead of completing the turn.
 pub async fn pre_verify(
     db: &SqlitePool,
     config: Arc<Config>,
@@ -928,7 +877,7 @@ pub async fn pre_verify(
         Ok(hooks) => hooks,
         Err(error) => {
             return Some(format!(
-                "lifecycle hook lookup failed ({error}); the turn cannot be verified"
+                "Turn verification failed during lifecycle hook lookup ({error})"
             ));
         }
     };
@@ -967,10 +916,6 @@ pub async fn pre_verify(
     None
 }
 
-/// Run `transform_*` hooks in order. Each shell hook receives the original
-/// data plus an `input` field containing the previous hook's replacement.
-/// A non-empty stdout replaces the value; failures and timeouts keep the
-/// previous value so an observer-style transform can never break a turn.
 pub async fn transform(
     db: &SqlitePool,
     config: Arc<Config>,
@@ -1014,8 +959,6 @@ pub async fn transform(
     current
 }
 
-/// Deliver one webhook and record the result. Exposed for tests and the
-/// `hooks test` endpoint.
 pub async fn deliver_webhook(
     db: &SqlitePool,
     config: &Config,
@@ -1230,9 +1173,6 @@ fn hex_encode(bytes: &[u8]) -> String {
     out
 }
 
-/// Run a single configured hook synchronously. Used by
-/// `POST /v1/hooks/{id}/test` so operators can debug a script or endpoint
-/// before relying on it.
 pub async fn test_hook(
     db: &SqlitePool,
     config: &Config,

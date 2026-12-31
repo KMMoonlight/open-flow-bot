@@ -9,8 +9,6 @@ use crate::config::Config;
 use crate::db::now_iso;
 use crate::services::secrets::SecretStore;
 
-/// Dynamic provider credentials live in the vault under a reserved scope so
-/// they never appear in a user's secret list.
 pub const SECRET_SCOPE: &str = "__providers__";
 const NAME_MAX: usize = 40;
 const MODEL_MAX: usize = 200;
@@ -24,8 +22,6 @@ pub struct KindSpec {
     pub label: &'static str,
     pub default_base_url: &'static str,
     pub needs_api_version: bool,
-    /// Wire protocol used by the adapter: `openai`, `responses`, `anthropic`,
-    /// `gemini` or `azure`.
     pub protocol: &'static str,
     pub group: &'static str,
 }
@@ -34,9 +30,6 @@ const COMMON: &str = "common";
 const HOSTED: &str = "hosted";
 const LOCAL: &str = "local";
 
-/// Provider presets. Most hosted providers expose an OpenAI-compatible API,
-/// so adding a provider mostly means choosing its default endpoint. `custom`
-/// covers any other OpenAI-compatible gateway and requires a base URL.
 pub const KINDS: &[KindSpec] = &[
     KindSpec {
         value: "openai",
@@ -412,7 +405,6 @@ pub fn kind_spec(kind: &str) -> Option<KindSpec> {
     KINDS.iter().copied().find(|spec| spec.value == kind)
 }
 
-/// 已配置的 provider 连接（对外形状，**不含 API key**）。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct ConnectionResponse {
     pub name: String,
@@ -421,7 +413,6 @@ pub struct ConnectionResponse {
     pub model: String,
     pub api_version: String,
     pub enabled: bool,
-    /// 是否已经填过 API key（只回布尔，不回密钥）。
     pub configured: bool,
     pub created_at: String,
     pub updated_at: String,
@@ -443,7 +434,6 @@ impl From<(&Connection, bool)> for ConnectionResponse {
     }
 }
 
-/// provider 类型目录的一项。
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct ProviderKind {
     pub value: String,
@@ -680,9 +670,6 @@ pub async fn update(
     {
         return Err("API key is required".into());
     }
-    // A stored key belongs to the endpoint it was entered for. Repointing the
-    // base URL (or switching protocol) without supplying a new key would send
-    // the existing credential to a different host.
     if normalized.api_key.is_none()
         && (normalized.base_url != existing.base_url || normalized.kind != existing.kind)
     {

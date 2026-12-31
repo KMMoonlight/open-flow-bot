@@ -1,0 +1,917 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+import { join } from 'node:path';
+import { parseArgs } from 'node:util';
+import { fixture, until } from './queue-fixture.mjs';
+
+const { values: options } = parseArgs({ options: {
+  'api-only': { type: 'boolean' }, 'web-only': { type: 'boolean' },
+  'instructions-only': {type:'boolean'}, rounds: { type: 'string', default: '1' },
+} });
+const rounds = Number(options.rounds);
+assert.ok(Number.isSafeInteger(rounds) && rounds > 0);
+assert.ok(!options['api-only'] || !options['web-only']);
+const send = text => ({ text, client_msg_id: randomUUID() });
+const turnPath = t => '/turns/' + t.id;
+const receipts = t => turnPath(t) + '/instructions';
+const calls = (...names) => ({ tool_calls: names.map((name,index)=>({
+  index,id:randomUUID(),type:'function',function:{name,arguments: JSON.stringify(
+    name==='ask_user' ? {question:'要继续核对吗？'} : {path:'input.txt'})},
+})) });
+const frame = (res,delta) => res.write('data: '+JSON.stringify({choices:[{index:0,delta,finish_reason:delta.tool_calls?'tool_calls':null}]})+'\n\n');
+
+function model() {
+  const gates = new Set();
+  let readGate;
+  let steps;
+  let requests;
+  function gate() {
+    const pending=Promise.withResolvers();
+    gates.add(pending);
+    return { wait:()=>until(()=>pending.touched,'scripted boundary'),
+      release:pending.resolve, async stop(){pending.touched=true; await pending.promise;} };
+  }
+  return {
+    gate, releaseAll(){for(const g of gates) g.resolve();},
+    async beforeRead(){await readGate?.stop();},
+    plan(responses,read){
+      readGate=read;
+      steps=responses;
+      requests=[];
+      return requests;
+    },
+    async onRequest(messages,res) {
+      if (!steps) return false;
+      const next=steps[requests.length];
+      requests.push(messages);
+      assert.ok(next,'Unexpected additional model request');
+      if (next.hold) await next.hold.stop();
+      if (res.destroyed) return true;
+      if (next.error) {res.writeHead(next.error).end(next.detail ?? 'fixture error');return true;}
+      res.writeHead(200,{'content-type':'text/event-stream'});
+      frame(res,next.delta ?? {content:next.text ?? '已完成核对'});
+      if (next.stream) await next.stream.stop();
+      if (!res.destroyed) res.end('data: [DONE]\n\n');
+      return true;
+    },
+  };
+}
+
+function tools(env) {
+  const { request,conversation }=env;
+  async function start(text,files=[]) {
+    const path=await conversation();
+    const turn=await request(path+'/turns',{...send(text),attachments:files});
+    return {path,turn};
+  }
+  const waitStatus = (turn,status) => until(async()=>{
+    const value=await request(turnPath(turn));
+    return value.status===status && value;
+  },status+' turn');
+  const waitItem = (turn,status) => until(async()=>{
+    const {items}=await request(receipts(turn));
+    return items.find(item=>item.status===status);
+  },status+' receipt');
+  return {start,waitItem,waitStatus};
+}
+
+async function instructions(env,engine) {
+  const {request,bob,restart,dev,readCount}=env;
+  const {start,waitStatus,waitItem}=tools(env);
+  for (let i=0;i<rounds;i++) {
+    const read=engine.gate(), receive=engine.gate(), stream=engine.gate();
+    const history=engine.plan([{delta:calls('read_file','read_file')},{hold:receive,stream}],read);
+    const {path,turn}=await start('先读取两份测试资料，再写摘要 '+i);
+    await read.wait();
+    const one=send('只列三点'),two=send('用中文表述');
+    const ids=await Promise.all(Array.from({length:4},()=>request(receipts(turn),one)));
+    assert.equal(new Set(ids.map(item=>item.id)).size,1);
+    assert.equal(ids[0].status,'pending');
+    await request(receipts(turn),two);
+    await request(receipts(turn),{...one,text:'变更'},{status:409});
+    await request(receipts(turn),{...send('附件'),attachments:['file']},{status:422});
+    await request(receipts(turn),one,{token:bob.token,status:404});
+    await request(receipts(turn),null,{token:bob.token,status:404});
+    await request(path+'/instructions',null,{token:bob.token,status:404});
+    assert.equal(history.length,1);
+    assert.ok(!(await request(path+'/messages')).messages.some(m=>m.content===one.text));
+    read.release();
+    await receive.wait();
+    assert.equal(history.length,2);
+    const payload=history[1];
+    assert.deepEqual(payload.slice(-5).map(m=>m.role),['assistant','tool','tool','user','user']);
+    assert.deepEqual(payload.slice(-5)[0].tool_calls.map(c=>c.id),payload.slice(-4,-2).map(m=>m.tool_call_id));
+    assert.equal(payload.filter(m=>m.content===one.text).length,1);
+    assert.equal(payload.at(-1).content,two.text);
+    assert.ok((await request(receipts(turn))).items.every(r=>r.status==='sending' && r.target_step===2 && !r.message_seq));
+    receive.release();
+    await stream.wait();
+    const applied=await waitItem(turn,'applied');
+    assert.equal(applied.id,ids[0].id);
+    assert.equal(applied.target_step,2);
+    assert.equal((await request(turnPath(turn))).status,'running');
+    const late=await request(receipts(turn),send('在最终回复中途到达'));
+    stream.release();
+    await waitStatus(turn,'completed');
+    const records=(await request(path+'/instructions')).items;
+    assert.deepEqual(records.map(r=>r.status),['applied','applied','not_applied']);
+    assert.equal(records[2].id,late.id);
+    assert.equal(records[2].reason,'completed');
+    const chat=(await request(path+'/messages')).messages;
+    assert.deepEqual(chat.map(m=>m.role),['user','assistant','tool','tool','user','user','assistant']);
+    assert.equal(chat[4].seq,applied.message_seq);
+    assert.equal(chat[4].content,one.text);
+    assert.equal((await request(receipts(turn),one)).message_seq,chat[4].seq);
+    const after=await request(receipts(turn),send('已结束'));
+    assert.equal(after.status,'not_applied');
+    assert.equal(history.length,2);
+    assert.deepEqual((await request(path+'/queue')).items,[]);
+  }
+  console.log('PASS I01/I02: parallel tools, idempotent receipts, ordered second request, last response race ×',rounds);
+  {
+    const log=engine.plan([{delta:calls('ask_user')},{}]);
+    const {turn}=await start('提问并等待');
+    await waitStatus(turn,'waiting_approval');
+    const getPrompt=async()=> (await request('/approvals?status=pending')).find(row=>row.turn_id===turn.id);
+    const original=await getPrompt();
+    const err=await request(receipts(turn),send('不要审批'),{status:409});
+    assert.match(err.detail,/处理当前提问或审批/);
+    assert.deepEqual(await getPrompt(),original);
+    assert.equal((await request(receipts(turn))).items.length,0);
+    await request('/approvals/'+original.id+'/decision',{decision:'allow_once',answer:'继续'});
+    await waitStatus(turn,'completed');
+    assert.equal(log.length,2);
+    assert.ok(!JSON.stringify(log[1]).includes('不要审批'));
+    console.log('PASS I03: waiting approval refuses injection and original approval remains unchanged');
+  }
+  {
+    const before=readCount();
+    const read=engine.gate(), stream=engine.gate();
+    const log=engine.plan([{delta:calls('read_file')},{stream},{}],read);
+    const {turn,path}=await start('恢复检查点');
+    await read.wait();
+    await request(receipts(turn),send('只列三点'));
+    read.release();
+    await stream.wait();
+    const saved=await waitItem(turn,'applied');
+    await request(receipts(turn),send('待加入时被中断'));
+    await restart();
+    stream.release();
+    const stopped=await waitStatus(turn,'interrupted');
+    assert.ok(stopped.can_resume);
+    const list=(await request(receipts(turn))).items;
+    assert.equal(list[0].message_seq,saved.message_seq);
+    assert.equal(list[1].reason,'interrupted');
+    await request(turnPath(turn)+'/resume',{});
+    await waitStatus(turn,'completed');
+    assert.equal(log.length,3);
+    assert.equal(log[2].filter(m=>m.content==='只列三点').length,1);
+    assert.equal(log[2].filter(m=>m.content==='待加入时被中断').length,0);
+    assert.equal(readCount()-before,1);
+    assert.equal((await request(path+'/messages')).messages.filter(m=>m.content==='只列三点').length,1);
+    console.log('PASS I04: SIGKILL after acknowledgement, checkpoint resumes once without repeating tools or instructions');
+  }
+  {
+    const read=engine.gate(), hold=engine.gate();
+    const log=engine.plan([{delta:calls('read_file')},{hold},{}],read);
+    const {turn,path}=await start('响应前中断');
+    await read.wait();
+    await request(receipts(turn),send('无法确认是否送达'));
+    read.release();
+    await hold.wait();
+    await restart();
+    hold.release();
+    assert.ok((await waitStatus(turn,'interrupted')).can_resume);
+    assert.ok((await request('/executions/decisions')).items.some(t=>t.id===turn.id&&t.kind==='resume'));
+    assert.equal((await waitItem(turn,'unconfirmed')).reason,'no_ack');
+    assert.ok(!(await request(path+'/messages')).messages.some(m=>m.content==='无法确认是否送达'));
+    await request(turnPath(turn)+'/resume',{});
+    await waitStatus(turn,'completed');
+    assert.equal(log.length,3);
+    assert.equal(log[2].filter(m=>m.content==='无法确认是否送达').length,0);
+    assert.ok(!(await request('/executions/decisions')).items.some(t=>t.id===turn.id));
+    console.log('PASS I05: SIGKILL before response, unconfirmed input never silently replayed');
+  }
+  {
+    const configure=limit=>request('/bots/'+dev.id+'/settings',{
+      allowed_tools:['read_file','ask_user'],max_steps:6,model_provider:'openai',model:'queue-fixture',max_context_tokens:limit,
+    },{method:'PUT'});
+    await configure(1800);
+    const read=engine.gate();
+    const log=engine.plan([{delta:calls('read_file')},{}],read);
+    const {turn,path}=await start('测试上下文容量');
+    await read.wait();
+    const long='长'.repeat(2000);
+    await request(receipts(turn),send(long));
+    await request(receipts(turn),send('保留短要求'));
+    read.release();
+    await waitStatus(turn,'completed');
+    assert.equal((await waitItem(turn,'not_applied')).reason,'context_limit');
+    assert.equal((await waitItem(turn,'applied')).text,'保留短要求');
+    assert.deepEqual(log[1].slice(-3).map(m=>m.role),['assistant','tool','user']);
+    assert.equal(log[1].at(-1).content,'保留短要求');
+    assert.ok(!JSON.stringify(log).includes(long));
+    assert.ok(!(await request(path+'/messages')).messages.some(m=>m.content===long));
+    await configure(12000);
+    console.log('PASS I06: oversize input remains retrievable without displacing prior tools or starting another turn');
+  }
+  {
+    const detail=JSON.stringify({error:{code:'context_length_exceeded'}});
+    for (const [error,status,reason] of [[400,'not_applied','context_limit'],[502,'unconfirmed','no_ack']]) {
+      const read=engine.gate();
+      const log=engine.plan([{delta:calls('read_file')},{error,detail}],read);
+      const {turn,path}=await start('区分模型拒绝与网络故障');
+      await read.wait();
+      const input=send('按日期排序');
+      await request(receipts(turn),input);
+      read.release();
+      await waitStatus(turn,'failed');
+      const item=await waitItem(turn,status);
+      assert.equal(item.reason,reason);
+      assert.equal(item.text,input.text);
+      assert.equal(item.message_seq,null);
+      assert.equal(item.target_step,2);
+      assert.equal(log.length,2);
+      assert.equal(log[1].at(-1).content,input.text);
+      assert.ok(!(await request(path+'/messages')).messages.some(m=>m.content===input.text));
+      assert.equal((await request(path+'/queue')).items.length,0);
+    }
+    console.log('PASS I07: explicit context rejection and uncertain gateway response produce distinct receipts');
+  }
+  for (const enabled of [true, false]) {
+    const read=engine.gate(), ask=engine.gate();
+    const log=engine.plan([{delta:calls('read_file')},{hold:ask,delta:calls('ask_user')},{}],read);
+    const {turn,path}=await start('先读文件，再等我确认');
+    const first=send('先核对来源'), later=send('然后附上时间');
+    await read.wait();
+    await request(receipts(turn),first);
+    read.release();
+    await ask.wait();
+    await request(receipts(turn),later);
+    ask.release();
+    await waitStatus(turn,'waiting_approval');
+    const prompt=async()=> (await request('/approvals?status=pending')).find(a=>a.turn_id===turn.id);
+    const approval=await until(prompt,'pending question');
+    assert.deepEqual((await request(receipts(turn))).items.map(i=>i.status),['applied','pending']);
+    await restart(true,{instructions:enabled});
+    assert.deepEqual(await prompt(),approval);
+    assert.equal(log.length,2);
+    assert.equal((await request(turnPath(turn))).status,'waiting_approval');
+    await request('/approvals/'+approval.id+'/decision',{decision:'allow_once',answer:'已确认'});
+    await waitStatus(turn,'completed');
+    assert.equal(log.length,3);
+    assert.equal(log[2].filter(m=>m.content===first.text).length,1);
+    assert.equal(log[2].filter(m=>m.content===later.text).length,enabled?1:0);
+    const group=log[2].slice(enabled?-3:-2);
+    assert.equal(group[0].tool_calls[0].id,group[1].tool_call_id);
+    assert.match(group[1].content,/已确认/);
+    const [one,two]=(await request(receipts(turn))).items;
+    assert.equal(one.target_step,2);
+    assert.equal(two.status,enabled?'applied':'not_applied');
+    assert.equal(two.reason,enabled?null:'disabled');
+    assert.equal(two.target_step,enabled?3:null);
+    await request(path+'/messages/'+one.message_seq,null,{method:'DELETE',status:204});
+    const deleted=await request(receipts(turn),first);
+    assert.equal(deleted.text,'');
+    assert.equal(deleted.message_seq,null);
+    assert.equal(deleted.id,one.id);
+    assert.equal((await request(path+'/queue')).items.length,0);
+    if (!enabled) await restart();
+  }
+  console.log('PASS I08: approval restart, step 3 injection or feature shutdown, message deletion and original receipt retry');
+  {
+    const path=await env.conversation(), ids=[];
+    engine.plan([{},{},{}]);
+    for(let i=0;i<3;i++){
+      const turn=await request(path+'/turns',send('回执翻页 '+i));
+      await waitStatus(turn,'completed');
+      for(let j=0;j<15;j++) ids.push((await request(receipts(turn),send('保留内容 '+i+'-'+j))).id);
+    }
+    const latest=await request(path+'/instructions');
+    assert.equal(latest.items.length,40);
+    const earlier=await request(path+'/instructions?before_seq='+latest.next_before_seq);
+    assert.equal(earlier.next_before_seq,null);
+    assert.deepEqual([...earlier.items,...latest.items].map(i=>i.id),ids);
+  }
+  console.log('PASS I09: conversation receipts page across turns with no gaps or duplicates');
+}
+
+
+const execution=turn=>turnPath(turn)+'/execution';
+const circle=path=>path.split('/').at(-1);
+function fixtureDb(env,callback) {
+  const db=new DatabaseSync(join(env.root,'data/db/agent.db'));
+  try { db.exec('PRAGMA busy_timeout=5000'); return callback(db); }
+  finally {db.close();}
+}
+function addOldRecords(env,path){
+  const cid=circle(path);
+  fixtureDb(env,db=>{
+    db.exec('BEGIN IMMEDIATE');
+    const turn=db.prepare(`INSERT INTO turns(id,user_id,bot_id,conversation_id,status,origin,created_at,started_at,finished_at)
+           SELECT ?,user_id,bot_id,id,'completed','interactive','2024-09-05T06:00:00Z','2024-09-05T06:00:00Z','2024-09-05T06:01:00Z'
+             FROM conversations WHERE id=?`);
+    const msg=db.prepare(`INSERT INTO messages(id,conversation_id,turn_id,role,content,created_at)
+          VALUES(?,?,?,?,?,'2024-09-05T06:00:00Z')`);
+    for (let i=0;i<105;i++){
+      const id='old-'+String(i).padStart(3,'0')+'-'+cid;
+      turn.run(id,cid);
+      msg.run(randomUUID(),cid,id,'user',i===0?'最早的文档整理任务':'历史任务 '+i);
+      msg.run(randomUUID(),cid,id,'assistant','存档摘要 '+i);
+    }
+    db.exec('COMMIT');
+  });
+  return {id:'old-000-'+cid};
+}
+
+async function runJob(env,engine) {
+  const {request,dev}=env;
+  engine.plan([{text:'内部回复 PRIVATE_RESULT'}]);
+  const job=await request('/jobs',{name:'每周摘要',bot_id:dev.id,schedule:'every 1h',prompt:'PRIVATE_PROMPT'});
+  await request('/jobs/'+job.id+'/run',{});
+  return until(async()=> (await request('/jobs/'+job.id+'/runs')).find(run=>run.status==='completed'),'manual job');
+}
+
+async function executions(env,engine) {
+  const {request,upload,alice,bob,restart,conversation}=env;
+  const {start,waitStatus}=tools(env);
+  const list=(path,filter)=>request('/executions?filter='+filter+'&conversation_id='+circle(path));
+  const read=engine.gate();
+  engine.plan([{delta:calls('read_file')},{delta:calls('ask_user')},{}],read);
+  const file=await upload('要点.txt');
+  const {turn,path}=await start('读取文件并提问\nPRIVATE_TEXT',[file.id]);
+  await read.wait();
+  const active=await request(execution(turn));
+  assert.deepEqual((await list(path,'active')).items,[active.summary]);
+  assert.equal(active.summary.goal,'读取文件并提问');
+  assert.equal(active.summary.action,'tool_started');
+  assert.equal(active.summary.tool,'read_file');
+  assert.equal(active.files[0].name,'要点.txt');
+  assert.equal(active.files[0].input,true);
+  assert.equal(active.summary.review_status,null);
+  assert.equal(active.summary.incomplete,false);
+  assert.ok(!JSON.stringify(active).includes('PRIVATE_'));
+  assert.ok(!JSON.stringify(active).includes('input.txt'));
+  await request(execution(turn),null,{token:bob.token,status:404});
+  await request('/executions',{},{token:bob.token,method:'POST',status:405});
+  assert.deepEqual((await request('/executions',null,bob)).items,[]);
+  read.release();
+  await waitStatus(turn,'waiting_approval');
+  const waiting=await until(async()=>{
+    const data=await request(execution(turn));
+    return data.summary.pending_approvals===1&&data;
+  },'approval projection');
+  assert.equal(waiting.summary.action,'question');
+  assert.equal(waiting.approvals[0].status,'pending');
+  assert.equal(waiting.approvals[0].tool,'ask_user');
+  assert.deepEqual((await list(path,'attention')).items,[waiting.summary]);
+  assert.deepEqual((await list(path,'active')).items,[]);
+  assert.ok(!JSON.stringify(waiting).includes('要继续核对吗'));
+  const original=(await request('/approvals?status=pending')).find(a=>a.turn_id===turn.id);
+  await request('/approvals/'+original.id+'/decision',{decision:'allow_once',answer:'PRIVATE_ANSWER'});
+  await waitStatus(turn,'completed');
+  const done=await until(async()=>{
+    const data=await request(execution(turn));
+    return !data.summary.incomplete && data;
+  },'completed projection');
+  assert.equal(done.summary.action,'completed');
+  assert.equal(done.summary.review_status,null);
+  assert.equal(done.approvals[0].status,'allowed');
+  assert.equal(done.summary.pending_approvals,0);
+  assert.equal(done.cost_usd,null);
+  assert.ok(done.total_tokens>0);
+  assert.ok(done.steps.some(step=>step.tool==='read_file' && step.result==='ok' && step.duration_ms>=0));
+  for (const secret of ['PRIVATE_','input.txt','fixture-read-ok','output_preview','arguments','file_id','path:'])
+    assert.ok(!JSON.stringify(done).includes(secret),'leaked field '+secret);
+  assert.deepEqual((await list(path,'ended')).items,[done.summary]);
+  assert.deepEqual((await list(path,'review')).items,[]);
+  assert.deepEqual((await list(path,'attention')).items,[]);
+  fixtureDb(env,db=>db.prepare(`INSERT INTO events(type,user_id,bot_id,turn_id,conversation_id,payload_json,created_at)
+    SELECT 'tool.started',user_id,bot_id,id,conversation_id,'{"tool":"shell","arguments":"PRIVATE_LATE"}',finished_at FROM turns WHERE id=?`).run(turn.id));
+  assert.deepEqual(await request(execution(turn)),done);
+  console.log('PASS R01: active, question, terminal, attachment, usage, approvals, private fields and late tool event');
+  const historyPath=await conversation();
+  const old=addOldRecords(env,historyPath);
+  const latest=await request(historyPath+'/messages?limit=200&before_seq='+Number.MAX_SAFE_INTEGER);
+  assert.equal(latest.messages.length,200);
+  assert.ok(!latest.messages.some(m=>m.turn_id===old.id));
+  const found=[];
+  let cursor='';
+  do {
+    const page=await request('/executions?limit=13&conversation_id='+circle(historyPath)+cursor);
+    found.push(...page.items.map(i=>i.id));
+    cursor=page.next_before?'&before='+page.next_before:'';
+  } while(cursor && found.length<200);
+  assert.equal(new Set(found).size,105);
+  assert.equal(found.length,105);
+  assert.equal(found.at(-1),old.id);
+  const legacy=await request(execution(old));
+  assert.equal(legacy.summary.incomplete,true);
+  assert.equal(legacy.summary.goal,'最早的文档整理任务');
+  assert.equal(legacy.steps.length,0);
+  console.log('PASS R02: keyset pagination across 105 turns and 210 messages, expired events marked incomplete');
+  const job=await runJob(env,engine);
+  const automation={id:job.turn_id};
+  const scheduled=await request(execution(automation));
+  assert.equal(scheduled.summary.origin,'job');
+  assert.equal(scheduled.summary.goal,'每周摘要');
+  assert.ok(!JSON.stringify(scheduled).includes('PRIVATE_'));
+  await request(receipts(automation),send('不能干预自动任务'),{status:409});
+  assert.ok((await request('/executions')).items.find(i=>i.id===job.turn_id));
+  assert.equal((await request(execution(automation))).summary.review_status,null);
+  console.log('PASS R03: scheduler job appears alongside interactive turns without its prompt or private output');
+  const late=send('原会话仍可读取');
+  const saved=await request(receipts(turn),late);
+  await restart(true,{userIds:[alice.user_id]});
+  const me=await request('/me');
+  assert.ok(me.turn_instructions_enabled && me.execution_records_enabled);
+  assert.ok(!(await request('/me',null,bob)).execution_records_enabled);
+  await request('/executions',null,{token:bob.token,status:403});
+  await restart(true,{instructions:false,executions:false});
+  const off=await request('/me');
+  assert.ok(off.has_turn_instructions && !off.turn_instructions_enabled && !off.execution_records_enabled);
+  assert.equal((await request(receipts(turn),late)).id,saved.id);
+  await request(receipts(turn),send('停用'),{status:403});
+  await request(execution(turn),null,{status:403});
+  await request('/executions',null,{status:403});
+  assert.equal((await request(receipts(turn))).items[0].text,late.text);
+  assert.ok((await request(path+'/messages')).messages.some(m=>m.turn_id===turn.id));
+  await restart();
+  console.log('PASS R04: per-user access, feature rollback, read-only receipts and original chat retained');
+}
+
+
+const button=(page,name)=>page.getByRole('button',{name,exact:true});
+const textbox=page=>page.getByRole('textbox',{name:'消息内容'});
+const record=(page,turn)=>page.locator('.ws-exec-card[data-turn-id="'+turn.id+'"]');
+const dialog=page=>page.getByRole('dialog');
+const receiptButton=page=>page.locator('.ws-receipt-link');
+const receiptList=page=>page.getByRole('region',{name:'补充记录'});
+const mode=page=>page.getByRole('combobox',{name:'本条发送方式'});
+
+async function capture(env,page,name) {
+  await page.evaluate(async()=>{
+    await document.fonts.ready;
+    await Promise.allSettled(document.getAnimations()
+      .filter(a=>a.effect?.getComputedTiming().endTime<1000).map(a=>a.finished));
+  });
+  const layout=await page.evaluate(()=>{
+    const nodes=[...document.querySelectorAll('.ws-exec-card,.ws-exec-tabs,.ws-instructions,.ws-composer,.dialog-panel,.ws-exec-detail,.ws-receipts')];
+    return {
+      overflow:document.documentElement.scrollWidth>innerWidth+1,
+      outside:nodes.filter(el=>{
+        const rect=el.getBoundingClientRect();
+        return rect.left < -1 || rect.right>innerWidth+1 || el.scrollWidth>el.clientWidth+1;
+      }).map(el=>el.className),
+      small:innerWidth>680?[]:[...document.querySelectorAll('.ws-exec-card button,.ws-exec-tabs button,.ws-instructions button,.ws-exec-card a,.ws-receipt-actions button,.ws-send-mode select,.ws-send')]
+        .filter(el=>el.getBoundingClientRect().height<44).map(el=>[el.innerText,el.getBoundingClientRect().height]),
+    };
+  });
+  await page.screenshot({path:join(env.output,'progress-'+name+'.png'),animations:'disabled'});
+  assert.deepEqual(layout,{overflow:false,outside:[],small:[]},'layout '+name+' '+JSON.stringify(layout));
+}
+
+async function uiInstructions(env,engine) {
+  const {page,request}=env;
+  const {start,waitStatus,waitItem}=tools(env);
+  const read=engine.gate(),receive=engine.gate(),stream=engine.gate();
+  const log=engine.plan([{delta:calls('read_file')},{hold:receive,stream},{}],read);
+  const {turn,path}=await start('读取产品笔记，整理一份摘要');
+  await read.wait();
+  const pc=await page(path),phone=await page(path,true);
+  await pc.locator('.ws-progress-line').getByText('正在读取文件').waitFor();
+  assert.equal(await pc.locator('.ws-exec-card,.ws-typing,.ws-working').count(),0);
+  await button(pc,'进展').click();
+  await pc.locator('.ws-progress-facts').getByText('下一步').waitFor();
+  assert.equal(await pc.locator('.ws-progress-line').count(),0);
+  await button(pc,'进展').click();
+  await button(pc,'排到后面').waitFor();
+  assert.equal(await mode(pc).inputValue(),'queue');
+  await textbox(pc).fill('只列三点');
+  await mode(pc).selectOption('direct');
+  assert.equal(await textbox(pc).inputValue(),'只列三点');
+  assert.equal(await dialog(pc).count(),0);
+  await button(pc,'补充本轮').waitFor();
+  await capture(env,pc,'add-desktop');
+  assert.equal(await pc.getByLabel('上传对话附件').count(),1);
+  await pc.getByLabel('上传对话附件').setInputFiles({name:'选择去向.txt',mimeType:'text/plain',buffer:Buffer.from('附件')});
+  await button(pc,'改为排队').waitFor();
+  assert.ok(await button(pc,'补充本轮').isDisabled());
+  assert.equal(await mode(pc).inputValue(),'direct');
+  await button(pc,'改为排队').click();
+  assert.equal(await mode(pc).inputValue(),'queue');
+  assert.equal(await textbox(pc).inputValue(),'只列三点');
+  await button(pc,'移除 选择去向.txt').click();
+  await mode(pc).selectOption('direct');
+  const endpoint='**/v1'+receipts(turn);
+  const ids=[];
+  await pc.route(endpoint,async route=>{
+    if(route.request().method()!=='POST') return route.continue();
+    ids.push(route.request().postDataJSON().client_msg_id);
+    const response=await route.fetch();
+    if(ids.length===1) await route.fulfill({status:503,json:{detail:'fixture lost ack'}});
+    else await route.fulfill({response});
+  });
+  await pc.route('**/v1/drafts/resolve',r=>r.fulfill({status:503,json:{detail:'offline'}}),{times:1});
+  await textbox(pc).press('Enter');
+  await button(pc,'核对上条').waitFor();
+  await textbox(pc).fill('另开一条做翻译');
+  await button(pc,'核对上条').click();
+  await button(pc,'核对上条').waitFor({state:'hidden'});
+  assert.equal(ids.length,1);
+  assert.equal((await request(receipts(turn))).items.length,1);
+  assert.equal(await textbox(pc).inputValue(),'另开一条做翻译');
+  assert.equal(await mode(pc).inputValue(),'queue');
+  await pc.locator('input[type=file]').setInputFiles({name:'草稿.txt',mimeType:'text/plain',buffer:Buffer.from('仅供草稿')});
+  await button(pc,'移除 草稿.txt').waitFor();
+  assert.ok(await mode(pc).isDisabled());
+  await receiptButton(phone).getByText('待加入').waitFor();
+  await capture(env,phone,'pending-mobile');
+  await phone.setViewportSize({width:320,height:620});
+  await capture(env,phone,'pending-narrow');
+  await phone.setViewportSize({width:375,height:750});
+  read.release();
+  await receive.wait();
+  assert.equal(log[1].filter(m=>m.content==='只列三点').length,1);
+  await receiptButton(pc).getByText('等待模型回执').waitFor();
+  assert.equal(await pc.getByText('本轮已接收',{exact:true}).count(),0);
+  receive.release();
+  await stream.wait();
+  await waitItem(turn,'applied');
+  await pc.locator('.ws-message-bot .transcript-md').getByText('已完成核对',{exact:true}).first().waitFor();
+  assert.equal(await pc.locator('.ws-exec-card,.ws-typing,.ws-working,.ws-progress-line').count(),0);
+  await button(pc,'进展').click();
+  await pc.locator('.ws-progress-facts').getByText('读取文件',{exact:true}).waitFor();
+  await capture(env,pc,'summary-desktop');
+  await button(pc,'进展').click();
+  await capture(env,pc,'stream-desktop');
+  await receiptButton(phone).getByText('本轮已接收').waitFor();
+  await phone.getByText('本次补充',{exact:true}).waitFor();
+  assert.equal(await phone.locator('#turn-'+turn.id).count(),1);
+  await mode(phone).selectOption('direct');
+  await textbox(phone).fill('另外列出待确认事项');
+  await button(phone,'补充本轮').click();
+  await receiptButton(pc).getByText('待加入').waitFor();
+  stream.release();
+  await waitStatus(turn,'completed');
+  await receiptButton(phone).getByText('已保留，待安排').waitFor();
+  await receiptButton(phone).click();
+  await receiptList(phone).getByText('第 2 步').waitFor();
+  await receiptList(phone).getByText('本轮已接收',{exact:true}).waitFor();
+  await receiptList(phone).getByText('已保留，待安排',{exact:true}).waitFor();
+  await capture(env,phone,'receipts-mobile');
+  await receiptButton(pc).click();
+  await button(pc,'填入输入框').click();
+  assert.equal(await textbox(pc).inputValue(),'另开一条做翻译\n另外列出待确认事项');
+  await button(pc,'移除 草稿.txt').waitFor();
+  assert.equal(log.length,2);
+  await button(phone,'转为下一条').click();
+  await receiptList(phone).getByText(/费用按模型用量计算/).waitFor();
+  assert.equal(await dialog(phone).count(),0);
+  await button(phone,'取消').click();
+  assert.deepEqual((await request(path+'/queue')).items,[]);
+  await button(phone,'转为下一条').click();
+  await button(phone,'确认转入队列').click();
+  await until(()=>log.length===3,'one explicitly forwarded turn');
+  assert.equal(log[2].at(-1).content,'另外列出待确认事项');
+  await until(async()=>(await request(receipts(turn))).items[1].forward_status==='dispatched','forwarded receipt');
+  await phone.reload();
+  await receiptButton(phone).click();
+  await receiptList(phone).getByText('已作为新任务发出').waitFor();
+  assert.equal(await button(phone,'转为下一条').count(),0);
+  await textbox(phone).fill('回看之前的草稿');
+  await receiptList(phone).getByRole('link',{name:'查看对应任务'}).first().click();
+  await phone.getByRole('region',{name:'历史任务原消息'}).getByText('只列三点',{exact:true}).waitFor();
+  assert.equal(new URL(phone.url()).searchParams.get('turn'),turn.id);
+  await phone.getByRole('link',{name:'返回最新对话'}).click();
+  assert.equal(await textbox(phone).inputValue(),'回看之前的草稿');
+  await phone.close();
+  await pc.close();
+  console.log('PASS UI01: keyboard, lost POST response, two screens, original draft and file, receipts, manual queue confirmation once');
+}
+
+
+async function uiExecutions(env,engine) {
+  const {page,upload}=env;
+  const {start,waitStatus}=tools(env);
+  const file=await upload('阅读材料.txt');
+  const read=engine.gate(),finish=engine.gate();
+  engine.plan([{delta:calls('read_file')},{delta:calls('ask_user')},{stream:finish}],read);
+  const {path,turn}=await start('核对本周进展，整理待确认的问题',[file.id]);
+  await read.wait();
+  const pc=await page(path),phone=await page(path,true);
+  await phone.locator('.ws-progress-line').getByText('正在读取文件').waitFor();
+  const drawer=pc.getByRole('link',{name:/^待办与动态/});
+  await drawer.click();
+  await button(pc,'进行中').click();
+  await record(pc,turn).getByText('已开始读取文件').waitFor();
+  await capture(env,pc,'active-desktop');
+  await button(record(pc,turn),'执行详情').click();
+  await dialog(pc).getByText(/阅读材料\.txt/).waitFor();
+  await dialog(pc).locator("dd").filter({hasText:/^待结算$/}).first().waitFor();
+  assert.ok(!(await dialog(pc).innerText()).includes('input.txt'));
+  await pc.keyboard.press('Escape');
+  await phone.context().setOffline(true);
+  read.release();
+  await waitStatus(turn,'waiting_approval');
+  await button(pc,'待我处理').click();
+  await record(pc,turn).getByText('补充信息',{exact:true}).waitFor();
+  await record(pc,turn).getByText('回答后继续这次工作',{exact:true}).waitFor();
+  assert.equal(await record(pc,turn).count(),1);
+  await phone.context().setOffline(false);
+  await phone.evaluate(()=>window.dispatchEvent(new Event('online')));
+  const question=tab=>tab.getByRole('textbox',{name:'要继续核对吗？',exact:true});
+  await question(phone).waitFor();
+  assert.equal(await phone.getByText('查看待确认操作 →').count(),0);
+  await mode(phone).selectOption('direct');
+  await textbox(phone).fill('稍后补充');
+  await phone.getByText('处理当前提问或审批后即可补充本轮').waitFor();
+  assert.ok(await button(phone,'补充本轮').isDisabled());
+  await capture(env,phone,'question-mobile');
+  await record(pc,turn).getByRole('link',{name:'去回答'}).click();
+  await question(pc).waitFor();
+  assert.equal(new URL(pc.url()).searchParams.get('turn'),turn.id);
+  await until(()=>question(pc).evaluate(el=>el===document.activeElement),'direct question focus');
+  await question(pc).fill('继续整理');
+  await button(pc,'提交回答').click();
+  await finish.wait();
+  await pc.locator('.ws-message-bot .transcript-md').getByText('已完成核对',{exact:true}).first().waitFor();
+  assert.equal(await pc.locator('.ws-progress-line').count(),0);
+  await phone.getByRole('button',{name:'打开菜单'}).click();
+  await phone.getByRole('dialog').getByRole('link',{name:/^待办与动态/}).click();
+  await record(phone,turn).getByText('正在生成回复').waitFor();
+  await button(record(phone,turn),'执行详情').click();
+  await dialog(phone).getByText('已回答').waitFor();
+  await dialog(phone).getByText(/成功 ·/).first().waitFor();
+  await capture(env,phone,'details-mobile');
+  finish.release();
+  await waitStatus(turn,'completed');
+  await dialog(phone).getByText('已完成',{exact:true}).first().waitFor();
+  await pc.locator('[data-reply-turn="'+turn.id+'"]').waitFor();
+  await record(pc,turn).waitFor({state:'detached'});
+  assert.equal(await pc.getByText('待验收').count(),0);
+  await button(dialog(phone),'关闭').click();
+  await button(phone,'待验收').click();
+  await phone.getByText('暂无匹配记录').waitFor();
+  assert.equal(await record(phone,turn).count(),0);
+  await button(phone,'已结束').click();
+  await record(phone,turn).getByText('结果已生成，可查看原对话').waitFor();
+  await button(phone,'进行中').click();
+  await phone.getByText('暂无匹配记录').waitFor();
+  await button(phone,'全部').click();
+  await record(phone,turn).getByText('结果已生成，可查看原对话').waitFor();
+  await capture(env,phone,'list-mobile');
+  await phone.setViewportSize({width:320,height:620});
+  await capture(env,phone,'list-narrow');
+  await capture(env,pc,'completed-desktop');
+  await pc.close();
+  await phone.close();
+  console.log('PASS UI02: list/chat, offline reconnect, approval focus, in-flight detail, all filters and final state agree');
+}
+
+
+async function preferences(env,engine) {
+  const {request,page,bob,conversation,restart}=env;
+  const path=await conversation();
+  const pc=await page(path);
+  await pc.locator('.ws-account-trigger').click();
+  await pc.getByRole('link',{name:/账号与安全/}).click();
+  await pc.locator('main').getByRole('link',{name:'偏好设置',exact:true}).click();
+  assert.ok(await pc.getByRole('radio',{name:'排队'}).isChecked());
+  await pc.getByRole('radio',{name:'补充本轮'}).check();
+  await capture(env,pc,'settings-desktop');
+  const original=(await request('/settings')).daily_token_budget;
+  await request('/settings',{values:{daily_token_budget:original+100000}},{method:'PUT'});
+  const saved=pc.waitForRequest(req=>req.method()==='PUT' && req.url().endsWith('/v1/settings'));
+  await button(pc,'保存偏好').click();
+  await pc.getByText('执行中发送已改为补充本轮',{exact:true}).waitFor();
+  assert.deepEqual((await saved).postDataJSON(),{values:{busy_send_mode:'direct'}});
+  assert.equal((await request('/settings')).daily_token_budget,original+100000);
+  await request('/settings',{values:{daily_token_budget:original}},{method:'PUT'});
+  assert.equal((await request('/settings')).busy_send_mode,'direct');
+  assert.equal((await request('/settings',null,bob)).busy_send_mode,'queue');
+  await pc.close();
+  await restart();
+  assert.equal((await request('/me')).busy_send_mode,'direct');
+  const read=engine.gate(),stream=engine.gate(),second=engine.gate();
+  const log=engine.plan([{delta:calls('read_file')},{stream},{stream:second}],read);
+  const first=await request(path+'/turns',send('整理产品调研笔记'));
+  await read.wait();
+  const phone=await page(path,true);
+  await button(phone,'补充本轮').waitFor();
+  assert.equal(await mode(phone).inputValue(),'direct');
+  await textbox(phone).fill('用表格展示');
+  await capture(env,phone,'direct-mobile');
+  await button(phone,'补充本轮').click();
+  await receiptButton(phone).getByText('待加入').waitFor();
+  assert.equal(await dialog(phone).count(),0);
+  assert.equal((await request(path+'/queue')).items.length,0);
+  await mode(phone).selectOption('queue');
+  await textbox(phone).fill('另开一条写评审邮件');
+  await button(phone,'排到后面').click();
+  await until(async()=>(await request(path+'/queue')).items.length===1,'queued alternative');
+  await until(async()=>await mode(phone).inputValue()==='direct','default mode restored');
+  assert.equal((await request(receipts(first))).items.length,1);
+  read.release();
+  await stream.wait();
+  assert.equal(log[1].at(-1).content,'用表格展示');
+  await textbox(phone).fill('正在编辑的补充');
+  stream.release();
+  await second.wait();
+  assert.equal(log[2].at(-1).content,'另开一条写评审邮件');
+  assert.ok(!JSON.stringify(log).includes('正在编辑的补充'));
+  await button(phone,'排到下一项').waitFor();
+  await receiptButton(phone).getByText('原任务已完成',{exact:true}).waitFor();
+  assert.equal((await request(receipts(first))).items[0].turn_status,'completed');
+  assert.equal(await textbox(phone).inputValue(),'正在编辑的补充');
+  assert.ok(await button(phone,'排到后面').isDisabled());
+  assert.equal((await request(path+'/queue')).items.length,0);
+  await phone.reload();
+  await button(phone,'排到下一项').click();
+  await until(async()=>(await request(path+'/queue')).items[0]?.text==='正在编辑的补充','explicit transfer');
+  const queued=await request(path+'/queue');
+  await request(path+'/queue/'+queued.items[0].id+'?revision='+queued.revision,null,{method:'DELETE'});
+  assert.equal((await request(path+'/instructions')).items.length,1);
+  second.release();
+  await button(phone,'发送').waitFor();
+  await phone.goto(new URL('/settings',phone.url()).href);
+  assert.ok(await phone.getByRole('radio',{name:'补充本轮'}).isChecked());
+  await capture(env,phone,'settings-mobile');
+  await phone.getByRole('radio',{name:'排队'}).check();
+  await button(phone,'保存偏好').click();
+  await phone.getByText('执行中发送已改为排队',{exact:true}).waitFor();
+  assert.equal((await request('/me')).busy_send_mode,'queue');
+  await phone.close();
+  console.log('PASS UI03: account default, restart, mobile, one-message override, direct draft stays bound across automatic handoff');
+}
+
+async function archiveAndRollback(env,engine) {
+  const {request,page,conversation,restart}=env;
+  const path=await conversation();
+  const turn=addOldRecords(env,path);
+  const run=await runJob(env,engine);
+  await request(path,{title:'token=PRIVATE_TITLE'},{method:'PATCH'});
+  const summaries=await request('/conversations?summary_only=true');
+  assert.ok(summaries.every(item=>item.last_message===''));
+  assert.ok(!JSON.stringify(summaries).includes('PRIVATE_'));
+  const title = summaries.find(item => '/conversations/' + item.id === path).title;
+  const tab=await page(path);
+  await tab.locator('.ws-message-flow').getByText('存档摘要 104',{exact:true}).waitFor();
+  assert.equal(await tab.getByText('最早的文档整理任务',{exact:true}).count(),0);
+  await tab.getByRole('link',{name:/^待办与动态/}).click();
+  await record(tab,{id:run.turn_id}).getByText('每周摘要',{exact:true}).waitFor();
+  assert.match((await tab.getByRole('navigation', { name: '助手列表' }).getByRole('button').first().getAttribute('title')) ?? '', /继续 · /);
+  assert.ok(!(await tab.locator('body').innerText()).includes('PRIVATE_'));
+  await tab.getByRole('navigation', {name:'常用功能'}).getByRole('link',{name:'定时任务',exact:true}).click();
+  await tab.getByRole('heading',{name:'定时任务'}).waitFor();
+  await tab.getByRole('link',{name:'查看执行记录'}).click();
+  assert.match((await tab.getByRole('navigation', { name: '助手列表' }).getByRole('button').first().getAttribute('title')) ?? '', /继续 · /);
+  await record(tab,{id:run.turn_id}).locator('time').waitFor();
+  assert.ok(!(await tab.locator('body').innerText()).includes('PRIVATE_'));
+  assert.ok(title.length > 0);
+  await capture(env,tab,'history-desktop');
+  const more=button(tab,'更早记录');
+  for(let i=0;i<rounds+30;i++){
+    await tab.locator('.ws-exec-card').first().waitFor();
+    if(await record(tab,turn).count()) break;
+    const url=tab.url();
+    const first=await tab.locator('.ws-exec-card').first().getAttribute('data-turn-id');
+    await more.click();
+    await tab.waitForURL(next=>next.href!==url);
+    await record(tab,{id:first}).waitFor({state:'detached'});
+  }
+  await record(tab,turn).getByText('部分记录',{exact:true}).waitFor();
+  await record(tab,turn).getByRole('link',{name:'查看结果'}).click();
+  await tab.getByRole('region',{name:'历史任务原消息'}).getByText('存档摘要 0',{exact:true}).waitFor();
+  assert.equal(await tab.getByText('存档摘要 104',{exact:true}).count(),0);
+  assert.ok(!(await tab.locator('body').innerText()).includes('PRIVATE_'));
+  assert.ok(!(await tab.title()).includes('PRIVATE_'));
+  assert.equal(await textbox(tab).count(),0);
+  await capture(env,tab,'old-task');
+  await tab.getByRole('link',{name:'返回最新对话'}).click();
+  await tab.locator('.ws-message-flow').getByText('存档摘要 104',{exact:true}).waitFor();
+  await tab.close();
+  console.log('PASS UI04: existing Jobs page, mixed execution list, incomplete old task and exact original conversation beyond 200 messages');
+
+  const sendLater=send('保留的补充内容');
+  await request(receipts(turn),sendLater);
+  await restart(true,{instructions:false,executions:false});
+  const phone=await page(path,true);
+  await phone.locator('.ws-message-flow').getByText('存档摘要 104',{exact:true}).waitFor();
+  await receiptButton(phone).click();
+  await receiptList(phone).getByText(sendLater.text).waitFor();
+  await button(phone,'填入输入框').click();
+  assert.equal(await textbox(phone).inputValue(),sendLater.text);
+  assert.equal(await phone.locator('.ws-exec-card').count(),0);
+  await phone.goto(new URL('/executions',phone.url()).href);
+  await phone.waitForURL('**/jobs');
+  await phone.getByRole('heading',{name:'定时任务'}).waitFor();
+  await phone.close();
+  await restart();
+  console.log('PASS UI05: disabled entries hidden, original messages and residual receipts readable');
+}
+
+async function directOnly(env,engine) {
+  const {request,restart,page}=env;
+  await restart(false,{instructions:true,executions:false});
+  const {start,waitStatus}=tools(env);
+  const read=engine.gate();
+  const log=engine.plan([{delta:calls('read_file')},{},{text:'作为独立消息收到'}],read);
+  const {path,turn}=await start('整理要点');
+  await read.wait();
+  const pc=await page(path);
+  await button(pc,'补充本轮').waitFor();
+  assert.equal(await mode(pc).count(),0);
+  assert.equal(await pc.locator('.ws-exec-card').count(),0);
+  await textbox(pc).fill('字'.repeat(4001));
+  assert.ok(await button(pc,'补充本轮').isDisabled());
+  await textbox(pc).fill('列出三点');
+  await textbox(pc).dispatchEvent('keydown',{key:'Enter',code:'Enter',isComposing:true});
+  await textbox(pc).press('Shift+Enter');
+  assert.equal(await textbox(pc).inputValue(),'列出三点\n');
+  assert.equal((await request(receipts(turn))).items.length,0);
+  await textbox(pc).press('Enter');
+  await receiptButton(pc).getByText('待加入').waitFor();
+  assert.equal(await dialog(pc).count(),0);
+  await textbox(pc).fill('再补充例子');
+  read.release();
+  await waitStatus(turn,'completed');
+  await button(pc,'作为新消息发送').waitFor();
+  await textbox(pc).press('Enter');
+  assert.equal(await textbox(pc).inputValue(),'再补充例子');
+  assert.ok(await button(pc,'发送').isDisabled());
+  await receiptButton(pc).getByText('本轮已完成').waitFor();
+  assert.equal(log[1].filter(m=>m.content==='列出三点').length,1);
+  assert.equal(log.length,2);
+  await button(pc,'作为新消息发送').click();
+  await pc.getByLabel('对话消息').getByText('作为独立消息收到',{exact:true}).waitFor();
+  assert.equal(log.length,3);
+  assert.equal(log[2].filter(m=>m.content==='再补充例子').length,1);
+  assert.equal(await textbox(pc).inputValue(),'');
+  await pc.goto(new URL('/settings',pc.url()).href);
+  await pc.getByText('审批与自主性',{exact:true}).waitFor();
+  assert.equal(await pc.getByRole('radio',{name:'排队'}).count(),0);
+  await pc.close();
+  console.log('PASS UI06: direct-only rollout, IME, newline, length, no modal, expired draft only sent as a new message on explicit choice');
+
+  const end=engine.gate();
+  const requests=engine.plan([{text:'正文已写好',stream:end},{text:'已另列三点'}]);
+  const last=await start('写一段介绍');
+  await end.wait();
+  const phone=await page(last.path,true,true,undefined,{width:320,height:680});
+  await button(phone,'补充本轮').waitFor();
+  await textbox(phone).fill('另列三点特色');
+  await button(phone,'补充本轮').click();
+  await receiptButton(phone).getByText('待加入').waitFor();
+  end.release();
+  await waitStatus(last.turn,'completed');
+  const quick=button(phone,'作为新消息发送');
+  await quick.waitFor();
+  const pending=(await request(receipts(last.turn))).items[0];
+  assert.equal(pending.status,'not_applied');
+  assert.equal(requests.length,1);
+  assert.equal(await dialog(phone).count(),0);
+  assert.equal(await receiptList(phone).count(),0);
+  await textbox(phone).fill('稍后再写英文稿');
+  await capture(env,phone,'retained-narrow');
+  const submitted=[];
+  await phone.route('**/v1'+last.path+'/turns',async route=>{
+    if(route.request().method()!=='POST') return route.continue();
+    submitted.push(route.request().postDataJSON());
+    const response=await route.fetch();
+    assert.ok(response.ok());
+    await route.fulfill({status:503,json:{detail:'fixture lost ack'}});
+  });
+  await quick.click();
+  await phone.getByLabel('对话消息').getByText('已另列三点',{exact:true}).waitFor();
+  await receiptButton(phone).getByText('已作为新任务发出').waitFor();
+  await phone.reload();
+  await receiptButton(phone).getByText('已作为新任务发出').waitFor();
+  assert.equal(await quick.count(),0);
+  assert.equal(await textbox(phone).inputValue(),'稍后再写英文稿');
+  assert.equal(requests.length,2);
+  assert.equal(requests[1].at(-1).content,pending.text);
+  assert.deepEqual(submitted.map(body=>body.client_msg_id),['instruction-'+pending.id]);
+  assert.equal((await request(receipts(last.turn))).items[0].forward_status,'dispatched');
+  await phone.close();
+  await restart();
+  console.log('PASS UX02.5 final-step supplement offered inline, explicit send once without queue, missing acknowledgement resolved and independent draft retained');
+}
+
+const engine=model();
+await fixture(async env=>{
+  if (!options['web-only']) {
+    await instructions(env,engine);
+    if(!options['instructions-only']) await executions(env,engine);
+  }
+  if (!options['api-only']) {
+    await uiInstructions(env,engine);
+    await preferences(env,engine);
+    if(!options['instructions-only']) {
+      await uiExecutions(env,engine);
+      await archiveAndRollback(env,engine);
+    }
+    await directOnly(env,engine);
+  }
+},true,engine);

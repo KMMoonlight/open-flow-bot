@@ -1,12 +1,3 @@
-//! 配置键的"应用 → 读回"快照。
-//!
-//! `config_center::apply_one` 是配置解析的唯一入口：环境变量、控制台覆盖、热更新都
-//! 走它。改造它的结构（把 286 行的 match 换成数据表）时，"行为没变"必须可证明，所以
-//! 这里对每个键各喂三个探针值（常规值 / 数字 / 空串），把读回结果落成快照。
-//!
-//! 更新方式：`UPDATE_CONFIG_FIXTURES=1 cargo test --test config_specs`。
-//! **改动 fixture 必须在 PR 里说明原因**——它代表的是对外可见的配置语义。
-
 use std::collections::BTreeMap;
 
 use tempfile::TempDir;
@@ -14,10 +5,8 @@ use tempfile::TempDir;
 use personal_agent_backend::config::Config;
 use personal_agent_backend::config_center::{apply_overrides, field_value};
 
-/// 三个探针：常规值、数字、空串（空串覆盖"清空/回退默认值"这条路径）。
 const PROBES: [&str; 3] = ["probe-value", "42", ""];
 
-/// `apply_one` 认识的全部键（由 `apply_overrides` 驱动，键名即环境变量名）。
 const KEYS: &[&str] = &[
     "OPENAI_API_KEY",
     "OPENAI_API_KEYS",
@@ -134,7 +123,6 @@ fn snapshot() -> String {
             let mut overrides = std::collections::HashMap::new();
             overrides.insert((*key).to_string(), (*probe).to_string());
             apply_overrides(&mut config, &overrides);
-            // FieldValue 没有 Debug：按变体手工渲染，Secret 只记"是否已设置"，不落任何密钥。
             let value = match field_value(&config, key) {
                 personal_agent_backend::config_center::FieldValue::Text(text) => {
                     format!("text:{text}")
@@ -173,17 +161,11 @@ fn applying_every_key_round_trips_through_field_value() {
     );
 }
 
-/// 文档里的配置键数量必须和代码一致。
-///
-/// `docs/reference.md` 写着"104 个键在 `apply_one` / `field_value` 各有一个分支"
-/// 和"只有 78 个键出现在控制台（`SECTIONS`）"。这两个数字是给人看的地图，
-/// **改代码不改文档就会变成假地图**——所以让测试盯着它们。
 #[test]
 fn reference_doc_key_counts_match_the_code() {
     use personal_agent_backend::config::Config;
     use std::collections::HashMap;
 
-    // 1) 环境变量键总数：以快照 fixture 为准（它由全量键生成）。
     let fixture = std::fs::read_to_string(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/config_fields.txt"),
     )
@@ -194,7 +176,6 @@ fn reference_doc_key_counts_match_the_code() {
         .filter(|key| !key.is_empty())
         .collect();
 
-    // 2) 控制台可见键数：`describe()` 的输出就是控制台实际渲染的东西。
     let description = personal_agent_backend::config_center::describe(
         &Config::build(std::env::temp_dir()).expect("config builds"),
         &HashMap::new(),
@@ -212,7 +193,6 @@ fn reference_doc_key_counts_match_the_code() {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/reference.md"),
     )
     .unwrap();
-    // 从 "**104 个键在这两处…" 这样的**行内**取数字：找到标记，再往回取数字。
     let number_before = |marker: &str| -> usize {
         let at = doc
             .find(marker)
@@ -230,7 +210,6 @@ fn reference_doc_key_counts_match_the_code() {
             .unwrap_or_else(|_| panic!("`{marker}` 前面的不是数字"))
     };
     let claimed_total = number_before(" 个键在这两处各有一个分支");
-    // 控制台键数现在写成"全部 **104 个键都出现在控制台**"，标记取"个键都出现在控制台"。
     let claimed_console = number_before(" 个键都出现在控制台");
 
     assert_eq!(

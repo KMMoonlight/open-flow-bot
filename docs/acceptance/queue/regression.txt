@@ -1,0 +1,83 @@
+2026-12-29   WencyBot   S0 / A1 / A2 / A3
+Base commit 7e2867fb8d89 with local changes, isolated fixtures
+
+cargo test --locked --manifest-path backend-rs/Cargo.toml --all-targets --no-fail-fast
+suite                               passed  failed  ignored
+src/lib.rs                             249       0        0
+src/bin/admin.rs                         0       0        0
+src/bin/api.rs                           0       0        0
+src/bin/executor.rs                      0       0        0
+tests/admin_cli.rs                       9       0        0
+tests/api.rs                            36       0        0
+tests/api_types.rs                       2       0        0
+tests/approvals.rs                      17       0        0
+tests/columns.rs                         2       0        0
+tests/config_specs.rs                    2       0        0
+tests/doc_numbers.rs                     3       0        0
+tests/executor.rs                       23       0        0
+tests/features.rs                       10       0        0
+tests/heartbeats.rs                      6       0        0
+tests/hooks.rs                          18       0        0
+tests/jobs.rs                           14       0        0
+tests/mcp.rs                             7       0        0
+tests/multiuser.rs                       8       0        0
+tests/onboarding.rs                      6       0        0
+tests/openai_api.rs                     11       0        0
+tests/openapi_schema.rs                  3       0        0
+tests/platform.rs                        9       0        0
+tests/prompt_cache.rs                    6       0        0
+tests/provider_oauth.rs                  7       0        0
+tests/providers.rs                      10       0        0
+tests/queue.rs                           9       0        0
+tests/queue_upgrade.rs                   1       0        0
+tests/schema_snapshot.rs                 4       0        0
+tests/search_compress.rs                 7       0        0
+tests/skills.rs                          4       0        0
+tests/subagents.rs                       6       0        0
+tests/tool_host.rs                       3       0        0
+tests/tools.rs                          10       0        0
+tests/vision.rs                          1       0        0
+tests/ws.rs                              2       0        0
+total                                  505       0        0
+
+Separate repetitions, excluded from the total
+tests/queue.rs  20/20 runs passed, 9 tests per run
+tests/queue_upgrade.rs  30/30 runs passed, 1 tests per run
+
+admin • npm run typecheck && npm run lint && npm test && npm run build
+Test Files  3 passed (3)
+Tests  25 passed (25)
+
+admin • npm run test:web and WEB_TEST_PREVIEW=1 npm run test:web
+Matching output for both runs
+PASS: initial setup recovers from a failed request and links to model configuration
+PASS: administrator creates a user with a Web login password
+PASS: late settings response preserves the next unsaved edit
+PASS: editing a memory refreshes both search and the unfiltered list
+PASS: Bot search, live Bot list, details and keyboard send with a real attachment
+PASS: multiple Bots and conversation replies
+PASS: loading blocks early send; failed send preserves draft and retries idempotently
+PASS: real streaming deltas, stop, reload recovery, failure and interruption states
+PASS: Markdown, code, tables, reasoning, clipboard, questions and denied tool approval
+PASS: authenticated image preview, audio/video controls, document preview and download
+PASS: sync failure recovers without losing drafts; WebSocket reconnects without duplicate replies
+PASS: rich messages and inline questions fit small touch screens
+PASS: history pagination survives the 200-message window and preserves reading position
+PASS: full Markdown/JSON export and confirmed deletion; cancelling deletion preserves history
+PASS: a lost acknowledgement from the home page does not duplicate the submitted message
+PASS: encrypted credentials connect to an authenticated MCP service
+PASS: mobile navigation, scroll locking and form dialogs
+PASS: animated panels restore focus; reduced motion disables animations and releases scroll lock
+CHECKED: 29 pages at 320px
+CHECKED: 29 pages at 390px
+CHECKED: 29 pages at 768px
+CHECKED: 29 pages at 1440px
+PASS: all 116 page/viewport combinations without horizontal page overflow
+PASS: member Web login, role navigation and Bot/credential isolation
+PASS: logout synchronizes between the user and admin applications
+
+node eval/run.mjs
+{"mode": "scripted-smoke", "attempted": 30, "passed": 30, "tool_calls": 50, "tool_errors": 0}
+
+node eval/run.mjs --stability 100
+{"mode": "offline-stability", "cycles": 100, "gateway_failures_handled": 100, "recovered": 100, "followups_passed": 100}

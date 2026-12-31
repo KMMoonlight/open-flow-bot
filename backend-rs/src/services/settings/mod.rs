@@ -44,9 +44,6 @@ pub fn deny_commands(raw: &HashMap<String, String>) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Global pause in the `settings` table wins; otherwise the user's own flag
-/// applies. Pausing stops new scheduled and webhook-triggered runs, while
-/// in-flight turns are left alone and manual runs remain available.
 pub async fn scheduler_paused(db: &SqlitePool, user_id: &str) -> Result<bool, sqlx::Error> {
     let global = crate::db::settings::global_value(db, "scheduler_paused").await?;
     if global.as_deref().is_some_and(setting_truthy) {
@@ -56,34 +53,17 @@ pub async fn scheduler_paused(db: &SqlitePool, user_id: &str) -> Result<bool, sq
     Ok(user.as_deref().is_some_and(setting_truthy))
 }
 
-/// 对外 JSON。
-///
-/// 逐键解析已经收进 [`UserSettings`]；这里保留函数是为了让路由层零改动，
-/// 行为与改造前逐字段一致（`types` 里有 26 组快照对比测试守着）。
 pub fn serialize(raw: &HashMap<String, String>) -> Value {
     UserSettings::from_raw(raw.clone()).to_json()
 }
 
-/// 设置的四层合并结果，供"模型/能力来自哪一层"这类判断使用。
-///
-/// 合并顺序 global → user → bot（`bots.settings_json`）。同时保留 `user` 与
-/// `bot_json` 两层原始视图，是因为少数优先级规则需要区分"这个值是 bot 写的还是
-/// 用户写的"——例如模型：逐轮覆盖 > bot settings_json > `bots.model` 列 > 用户设置，
-/// 只看合并结果会把后两级压成一级。
-///
-/// **`bots.settings_json` 的解析只发生在这一处**（`agent/` 里不再各自 `from_str`）。
 pub struct SettingsLayers {
-    /// 仅 global + user 的合并结果。
     pub user: UserSettings,
-    /// global + user + bot 的合并结果。
     pub merged: UserSettings,
-    /// bot 行本身（要读 `model`、`system_prompt` 等列时用）。
     pub bot: Option<crate::services::users::BotRow>,
-    /// bot 的 `settings_json` 解析结果；坏 JSON 时为空。
     pub bot_json: serde_json::Map<String, Value>,
 }
 
-/// 一次性取齐四层设置。`bot_id` 不存在时 `bot`/`bot_json` 为空，`merged` 等于 `user`。
 pub async fn load_layers(
     db: &SqlitePool,
     user_id: &str,
@@ -91,6 +71,13 @@ pub async fn load_layers(
 ) -> Result<SettingsLayers, sqlx::Error> {
     let user = UserSettings::load(db, user_id).await?;
     let bot = crate::services::users::get_bot(db, bot_id).await?;
+    Ok(layers(user, bot))
+}
+
+pub(crate) fn layers(
+    user: UserSettings,
+    bot: Option<crate::services::users::BotRow>,
+) -> SettingsLayers {
     let bot_json = bot
         .as_ref()
         .and_then(|bot| {
@@ -99,12 +86,12 @@ pub async fn load_layers(
         .unwrap_or_default();
     let mut merged = user.clone();
     merged.merge_bot(&bot_json);
-    Ok(SettingsLayers {
+    SettingsLayers {
         user,
         merged,
         bot,
         bot_json,
-    })
+    }
 }
 
 #[cfg(test)]

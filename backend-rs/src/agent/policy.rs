@@ -49,9 +49,6 @@ static PATTERNS: LazyLock<Vec<Pattern>> = LazyLock::new(|| {
     .collect()
 });
 
-/// Commands that are never safe to run unattended, and that should not become
-/// safe merely because approval mode is `off`. Keep this list deliberately
-/// short and unambiguous so ordinary workspace deletes still work.
 static HARDLINE_PATTERNS: LazyLock<Vec<Pattern>> = LazyLock::new(|| {
     [
         (
@@ -87,8 +84,6 @@ static HARDLINE_PATTERNS: LazyLock<Vec<Pattern>> = LazyLock::new(|| {
     .collect()
 });
 
-/// Returns the hardline reason if this call must be refused even when the
-/// user disabled approvals.
 pub fn hardline_violation(tool_name: &str, arguments: &Value) -> Option<String> {
     let is_command = tool_name == "shell"
         || (tool_name == "process"
@@ -103,9 +98,6 @@ pub fn hardline_violation(tool_name: &str, arguments: &Value) -> Option<String> 
         .map(|pattern| pattern.reason.to_string())
 }
 
-/// Commands that smart approval may never auto-approve, regardless of what
-/// the auxiliary model answers. Matching calls escalate to the human instead,
-/// so an injected tool argument cannot talk its way past credential checks.
 pub fn smart_approval_blocker(tool_name: &str, arguments: &Value) -> Option<String> {
     if tool_name == "execute_code" {
         return Some("runs arbitrary Python that can call tools".into());
@@ -182,9 +174,6 @@ pub fn smart_approval_blocker(tool_name: &str, arguments: &Value) -> Option<Stri
     None
 }
 
-/// User-configured glob denylist (Hermes-style). Matching commands are
-/// refused before any approval check, so disabling approvals or allowing a
-/// command once cannot bypass them. Supports `*` and `?` wildcards.
 pub fn deny_list_violation(
     tool_name: &str,
     arguments: &Value,
@@ -203,8 +192,6 @@ pub fn deny_list_violation(
         .map(|pattern| format!("command matches deny pattern '{pattern}'"))
 }
 
-/// Classic wildcard match: `*` matches any run of characters, `?` matches
-/// exactly one. Linear scan with backtracking to the last `*`.
 fn glob_matches(pattern: &str, text: &str) -> bool {
     let pattern: Vec<char> = pattern.chars().collect();
     let text: Vec<char> = text.chars().collect();
@@ -293,9 +280,6 @@ pub fn approval_allow_key(tool_name: &str, arguments: &Value) -> Option<String> 
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
             match action {
-                // Credential operations are keyed by operation and site so an
-                // always-allow on listing or deleting cannot silently cover a
-                // future fill on a different site.
                 "vault" => {
                     let operation = arguments
                         .get("operation")
@@ -319,8 +303,6 @@ pub fn approval_allow_key(tool_name: &str, arguments: &Value) -> Option<String> 
                     }
                     Some(key)
                 }
-                // Raw CDP is keyed by method; approving DOM inspection must
-                // not also approve Runtime.evaluate or synthetic input.
                 "cdp" => {
                     let method = arguments
                         .get("method")
@@ -333,8 +315,6 @@ pub fn approval_allow_key(tool_name: &str, arguments: &Value) -> Option<String> 
                         Some(format!("browser:cdp:{method}"))
                     }
                 }
-                // Dialog keys include the operation and whether a dialog is
-                // being accepted, so "list" cannot cover "once:accept".
                 "dialog" => {
                     let operation = arguments
                         .get("operation")
@@ -365,10 +345,6 @@ pub fn requires_approval(
     approve_all_shell: bool,
     always_allow: &[String],
 ) -> (bool, Option<String>) {
-    // Asking the user a question is a clarification, not an approval. It must
-    // work even when the approval module is disabled. Malformed calls are not
-    // queued, because they cannot be answered and would block the turn; they
-    // fall through to a normal tool error instead.
     if tool_name == "ask_user" {
         return (
             clarification::normalize(arguments).is_ok(),
@@ -404,30 +380,21 @@ pub fn requires_approval(
         }
     }
     if is_mcp {
-        // MCP servers can send mail, change external systems or run local
-        // commands. The server config is trusted, but the concrete call is
-        // chosen by the model, so it goes through the same approval flow.
         return (
             true,
             Some("MCP tool calls can change external state".into()),
         );
     }
     if is_plugin {
-        // Plugin tools run shell commands or call webhooks with model-chosen
-        // arguments. The manifest is operator-controlled, but the call is not.
         return (
             true,
             Some("plugin tools run commands or call external services".into()),
         );
     }
     if tool_name == "delete_file" {
-        // Deleting data is irreversible in spirit even with snapshots, so it
-        // is gated in every approval mode except `Off`.
         return (true, Some("delete_file removes workspace data".into()));
     }
     if tool_name == "execute_code" {
-        // The script can call tools in a loop, so a human reviews the whole
-        // program instead of individual calls.
         return (
             true,
             Some("execute_code runs Python that can call tools".into()),
@@ -513,7 +480,6 @@ pub fn requires_approval(
         return (false, None);
     }
     if tool_name == "process" && arguments.get("action").and_then(Value::as_str) != Some("start") {
-        // status/list/kill only touch processes this user already started.
         return (false, None);
     }
     let command = arguments
@@ -1077,7 +1043,6 @@ pub(crate) async fn tool_permissions(
     user_id: &str,
     bot_id: &str,
 ) -> Result<(Vec<String>, Vec<String>), sqlx::Error> {
-    // 走分层视图（global → user → bot），`bots.settings_json` 的解析只在 settings 层。
     let layers = crate::services::settings::load_layers(db, user_id, bot_id).await?;
     Ok((layers.merged.allowed_tools, layers.merged.disabled_tools))
 }
@@ -1096,9 +1061,6 @@ pub(crate) fn tool_permitted(name: &str, allowed: &[String], disabled: &[String]
     {
         return true;
     }
-    // The tool-search bridge exposes deferred MCP tools. Keep it available
-    // when the bot allowlist mentions any MCP tool; the concrete call is
-    // checked again after expansion, so this cannot broaden what executes.
     matches!(name, "tool_search" | "tool_describe" | "tool_call")
         && allowed
             .iter()
