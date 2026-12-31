@@ -18,7 +18,9 @@ import type { Bot, ConversationSummary } from "@/types";
 import type { BotTeam } from "@/api-types/BotTeam";
 import type { ExecutionPage } from "@/api-types/ExecutionPage";
 import type { ProjectSummary } from "@/api-types/ProjectSummary";
+import { TaskPopups } from "./TaskPopups";
 import { activityChanged, useActivity } from "./activity";
+import { listTeams } from "./sharedTeams";
 import { recentConversations } from "./recentConversations";
 import { useProgressRefresh } from "./useProgressRefresh";
 
@@ -39,8 +41,6 @@ type WorkspaceState = {
   botPresence: ReadonlyMap<string, BotPresence>;
   summaryOnly: boolean;
   unread: ReadonlyMap<string, number>;
-  notices: number;
-  decisions: number;
   loading: boolean;
   error: string | null;
   selectBot: (bot: Bot) => void;
@@ -52,12 +52,14 @@ const Context = createContext<WorkspaceState | null>(null);
 
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const { token, me } = useAuth();
-  const trackExecutions = !!me?.execution_records_enabled;
+  const groupsOnly = !!me?.capabilities?.includes("desktop_gateway") && !desktop?.local;
+  const trackExecutions = !groupsOnly && !!me?.execution_records_enabled;
+  const gateway = !!me?.capabilities?.includes("desktop_gateway");
   const teamsEnabled = !!(me?.bot_teams_enabled || me?.has_bot_teams);
-  const projectsEnabled = !!me?.capabilities?.some(
+  const projectsEnabled = !groupsOnly && !!me?.capabilities?.some(
     (c) => c === "project_sharing" || c === "project_history",
   );
-  const activity = useActivity(token!, !!me?.capabilities?.includes("web_push"), trackExecutions, me?.user.id);
+  const { feed: activity, popups, dismiss } = useActivity(groupsOnly ? "" : token!, !!me?.capabilities?.includes("web_push"), trackExecutions, me!.user.id);
   const toast = useToast();
   const location = useLocation();
   const navigate = useNavigate();
@@ -84,20 +86,20 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     }
   });
   const bots = useAsync(
-    (signal) => api.get<Bot[]>("/v1/bots", token!, undefined, signal),
-    [token],
+    (signal) => groupsOnly ? Promise.resolve([] as Bot[]) : api.get<Bot[]>("/v1/bots", token!, undefined, signal),
+    [token, groupsOnly],
     "bots",
   );
   const teams = useAsync<BotTeam[]>(
     async (signal) => {
       if (!teamsEnabled) return [];
       try {
-        return await api.get<BotTeam[]>("/v1/teams", token!, undefined, signal);
+        return await listTeams(token!, signal, gateway);
       } catch {
         return [];
       }
     },
-    [token, teamsEnabled],
+    [token, teamsEnabled, gateway],
   );
   const projects = useAsync<ProjectSummary[]>(
     async (signal) => {
@@ -112,16 +114,16 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   );
   const params = new URLSearchParams(location.search);
   const botNames = useBotNames(bots.data);
-  const summaryOnly = location.pathname.split("/")[1] === "executions" || params.has("turn");
+  const summaryOnly = location.pathname === "/jobs/runs" || params.has("turn");
   const conversations = useAsync(
     (signal) =>
-      api.get<ConversationSummary[]>(
+      groupsOnly ? Promise.resolve([] as ConversationSummary[]) : api.get<ConversationSummary[]>(
         "/v1/conversations",
         token!,
-        { limit: 100, summary_only: summaryOnly || undefined },
+        { limit: 200, pinned_first: true, summary_only: summaryOnly || undefined },
         signal,
       ),
-    [token, summaryOnly],
+    [token, summaryOnly, groupsOnly],
     "conversations",
   );
   const activeFeed = useAsync(
@@ -158,7 +160,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     [activity?.conversation_unread],
   );
   const recentChats = useMemo(
-    () => recentConversations(conversations.data ?? [], id, unread),
+    () => recentConversations(conversations.data ?? [], id, unread, "recent"),
     [conversations.data, id, unread],
   );
   useEffect(() => {
@@ -229,8 +231,6 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const value = useMemo<WorkspaceState>(
     () => ({
       unread,
-      notices: activity?.unread ?? 0,
-      decisions: activity?.decisions ?? 0,
       botNames,
       bots: bots.data ?? [],
       teams: teams.data ?? [],
@@ -277,11 +277,13 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       summaryOnly,
       recentChats,
       unread,
-      activity,
       lastId,
     ],
   );
-  return <Context.Provider value={value}>{children}</Context.Provider>;
+  return <Context.Provider value={value}>
+    {children}
+    <TaskPopups notices={popups} dismiss={dismiss} conversations={value.conversations} />
+  </Context.Provider>;
 }
 
 export function useWorkspace() {

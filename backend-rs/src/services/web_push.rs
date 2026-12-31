@@ -206,7 +206,12 @@ pub async fn deliver(
     event: &str,
     notice: Option<&str>,
 ) -> ApiResult<()> {
-    if !c.permits("web_push", u) {
+    if !c.permits("web_push", u)
+        || !matches!(
+            event,
+            "turn.completed" | "turn.failed" | "approval.requested"
+        )
+    {
         return Ok(());
     }
     let Some(subject) = subject(c) else {
@@ -216,7 +221,7 @@ pub async fn deliver(
     if !prefs.push_enabled || prefs.is_muted(event) || prefs.in_quiet_hours(Utc::now()) {
         return Ok(());
     }
-    if matches!(event, "turn.completed" | "subagent.completed") {
+    if event == "turn.completed" {
         let Some(id) = notice else { return Ok(()) };
         if crate::db::notifications::is_chat_result(pool, u, id).await?
             || crate::db::activity::present(pool, u).await?

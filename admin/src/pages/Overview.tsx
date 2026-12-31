@@ -4,7 +4,6 @@ import { Link } from "react-router-dom";
 import {
   Activity,
   AlertCircle,
-  Bell,
   Cpu,
   Database,
   Server,
@@ -28,7 +27,6 @@ import type {
   Heartbeat,
   Metrics,
   ModelsResponse,
-  NotificationsResponse,
   UsersResponse,
 } from "@/types";
 
@@ -43,6 +41,41 @@ function formatTarget(target: string | null | undefined, userNames: Map<string, 
 }
 
 export function OverviewPage() {
+  const { me, token } = useAuth();
+  if (me?.capabilities?.includes("gateway_only")) return <GatewayOverview token={token!} />;
+  return <FullOverview />;
+}
+
+type GatewayUsage = { requests: number; running: number; unresolved: number; tokens: number; amount_micros: number; groups: number; messages: number };
+
+function GatewayOverview({ token }: { token: string }) {
+  useDocumentTitle("总览");
+  const { data, loading, error, reload } = useAsync(
+    signal => api.get<GatewayUsage>("/v1/gateway/summary", token, undefined, signal),
+    [token],
+  );
+  return <section className="space-y-5">
+    <h1 className="text-xl font-semibold">网关总览</h1>
+    {error && <ErrorBanner message={error} onRetry={reload} />}
+    {loading && !data && <LoadingRows />}
+    {data && <div className="grid grid-cols-3 gap-4">
+      {[
+        ["累计推理", formatNumber(data.requests)],
+        ["正在推理", formatNumber(data.running)],
+        ["待核对用量", formatNumber(data.unresolved)],
+        ["累计用量", formatNumber(data.tokens) + " tokens"],
+        ["已结算", formatUsd(data.amount_micros / 1000000)],
+        ["共享群聊", formatNumber(data.groups) + " 个群 · " + formatNumber(data.messages) + " 条消息"],
+      ].map(([label, value]) => <Card key={label}><div className="p-5">
+        <div className="text-sm text-ink-muted">{label}</div>
+        <p className="mt-2 text-xl font-semibold tabular-nums">{value}</p>
+      </div></Card>)}
+    </div>}
+    <button className="btn btn-ghost" onClick={reload}>刷新用量</button>
+  </section>;
+}
+
+function FullOverview() {
   const auth = useAuth();
   const token = auth.token!;
   const me = auth.me;
@@ -54,7 +87,7 @@ export function OverviewPage() {
   const chatFeatures = [
     ["排队", me?.conversation_queue_enabled],
     ["补充本轮", me?.turn_instructions_enabled],
-    ["执行记录", me?.execution_records_enabled],
+    ["执行详情", me?.execution_records_enabled],
     ["暂停与继续", me?.turn_pause_enabled],
     ["侧问", me?.side_questions_enabled],
     ["指定验收", me?.task_review_enabled],
@@ -89,16 +122,11 @@ export function OverviewPage() {
     },
     [token],
   );
-  const notifications = useAsync(
-    () => api.get<NotificationsResponse>("/v1/notifications", token, { limit: 1 }),
-    [token],
-  );
   useDocumentTitle("总览");
 
   const data = metrics.data;
   const status = health.data?.status ?? heartbeat.data?.status;
   const healthy = status === "ok";
-  const unread = notifications.data?.unread_count ?? 0;
   const pendingApprovals = data?.approvals_pending ?? 0;
   const availableModels = useMemo(
     () =>
@@ -171,15 +199,6 @@ export function OverviewPage() {
           <span className="text-[12px] text-ink-muted tabular-nums">
             实例运行时间 {data.uptime_seconds < 60 ? "不足 1 分钟" : formatDuration(data.uptime_seconds)}
           </span>
-        ) : null}
-        {unread > 0 ? (
-          <a
-            href="/notifications"
-            className="app-link ml-auto inline-flex items-center gap-2 text-[12px] font-medium text-primary hover:underline"
-          >
-            <Bell size={16} strokeWidth={1.5} />
-            <span className="tabular-nums">{unread} 条未读</span>
-          </a>
         ) : null}
       </div>
 

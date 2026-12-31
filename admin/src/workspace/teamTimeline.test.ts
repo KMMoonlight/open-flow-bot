@@ -7,7 +7,7 @@ function page(first: number, last: number, state: string): TeamPage {
     team: {
       id: "group", name: "test", coordinator_id: "a", allow_files: false, auto_approve_executors: false,
       revision: 1, created_at: "", updated_at: "", my_role: "owner", my_status: "active",
-      owner_name: "Alpha", people_count: 1, pending_approvals: 0,
+      owner_name: "Alpha", shared: false, people_count: 1, pending_approvals: 0,
     },
     members: [], people: [], active: state === "running", has_boards: false, has_more: first > 1,
     can_send: true, can_manage: true,

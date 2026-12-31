@@ -47,16 +47,19 @@ pub async fn get(
     device: Device,
     Query(q): Query<Pagination>,
 ) -> ApiResult<Json<TeamPage>> {
-    Ok(Json(
-        store::page(
-            &state.db,
-            &device.user_id,
-            &id,
-            q.before_seq.unwrap_or(i64::MAX),
-            50,
-        )
-        .await?,
-    ))
+    let mut page = store::page(
+        &state.db,
+        &device.user_id,
+        &id,
+        q.before_seq.unwrap_or(i64::MAX),
+        50,
+    )
+    .await?;
+    let owner = store::owner_of(&state.db, &device.user_id, &id, false).await?;
+    if teams::writable(&state, &owner).is_err() || state.config.runs_on_desktop(&device.user_id) {
+        page.can_send = false;
+    }
+    Ok(Json(page))
 }
 pub async fn send(
     State(state): State<AppState>,
@@ -88,4 +91,75 @@ pub async fn approve(
     Ok(Json(
         teams::decide_approval(&state, &device.user_id, &id, action).await?,
     ))
+}
+
+use crate::db::teams::files::{self as shared, SharedFile};
+
+pub async fn files(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    device: Device,
+    Query(filters): Query<shared::Filters>,
+) -> ApiResult<Json<Vec<SharedFile>>> {
+    Ok(Json(
+        shared::list(&state.db, &device.user_id, &id, filters).await?,
+    ))
+}
+
+pub async fn download(
+    State(state): State<AppState>,
+    Path((id, file)): Path<(String, String)>,
+    device: Device,
+) -> ApiResult<axum::response::Response> {
+    use axum::{http::header, response::IntoResponse};
+    let (name, data) = shared::read(&state.db, &device.user_id, &id, &file).await?;
+    let disposition = format!(
+        "attachment; filename*=UTF-8''{}",
+        super::files::percent_encode(&name)
+    );
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/octet-stream"),
+            (header::CONTENT_DISPOSITION, &disposition),
+            (header::CACHE_CONTROL, "private, no-store"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        data,
+    )
+        .into_response())
+}
+
+#[derive(serde::Deserialize)]
+pub struct FilePin {
+    pinned: bool,
+}
+
+async fn change_file(
+    state: &AppState,
+    user: &str,
+    team: &str,
+    file: &str,
+    pin: Option<bool>,
+) -> ApiResult<StatusCode> {
+    let owner = store::owner_of(&state.db, user, team, false).await?;
+    teams::writable(state, &owner)?;
+    shared::change(&state.db, user, team, file, pin).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn pin(
+    State(state): State<AppState>,
+    Path((id, file)): Path<(String, String)>,
+    device: Device,
+    Json(input): Json<FilePin>,
+) -> ApiResult<StatusCode> {
+    change_file(&state, &device.user_id, &id, &file, Some(input.pinned)).await
+}
+
+pub async fn withdraw(
+    State(state): State<AppState>,
+    Path((id, file)): Path<(String, String)>,
+    device: Device,
+) -> ApiResult<StatusCode> {
+    change_file(&state, &device.user_id, &id, &file, None).await
 }

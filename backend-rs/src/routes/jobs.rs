@@ -1,5 +1,5 @@
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -66,17 +66,16 @@ pub struct JobUpdate {
     pub idle_only: Option<bool>,
 }
 
-#[derive(Debug, serde::Serialize, ts_rs::TS)]
-pub struct JobRunResponse {
-    pub id: String,
-    pub job_id: String,
-    pub status: String,
-    pub turn_id: Option<String>,
-    pub trigger: String,
-    pub started_at: String,
-    pub finished_at: Option<String>,
-    pub output: Option<String>,
-    pub error: Option<String>,
+#[derive(Deserialize)]
+pub struct RunQuery {
+    job_id: Option<String>,
+    before: Option<String>,
+}
+
+#[derive(serde::Serialize, ts_rs::TS)]
+pub struct JobRunPage {
+    items: Vec<crate::db::job_runs::JobRunItem>,
+    next_before: Option<String>,
 }
 
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
@@ -336,6 +335,25 @@ pub async fn stop_run(
     )
     .await;
     Ok(axum::http::StatusCode::NO_CONTENT)
+}
+
+pub async fn history(
+    State(state): State<AppState>,
+    device: Device,
+    Query(query): Query<RunQuery>,
+) -> ApiResult<Json<JobRunPage>> {
+    const PAGE_SIZE: usize = 20;
+    let mut items = crate::db::job_runs::history(
+        &state.db,
+        &device.user_id,
+        query.job_id.as_deref(),
+        query.before.as_deref(),
+        (PAGE_SIZE + 1) as i64,
+    )
+    .await?;
+    let next_before = (items.len() > PAGE_SIZE).then(|| items[PAGE_SIZE - 1].run.id.clone());
+    items.truncate(PAGE_SIZE);
+    Ok(Json(JobRunPage { items, next_before }))
 }
 
 pub async fn runs(

@@ -1,6 +1,5 @@
 import { Link, Navigate } from "react-router-dom";
 import { api,formatDate } from "@/api";
-import { useListReturn } from "@/useListParams";
 import { useAuth } from "@/auth";
 import { useAsync,useDocumentTitle } from "@/hooks";
 import { ErrorBanner } from "@/components/ui";
@@ -13,11 +12,10 @@ import { useWorkspace } from "./WorkspaceContext";
 
 export function ApprovalDetail({id}:{id:string}){
   const {token, me}=useAuth();
-  const back = useListReturn("/approvals");
   const {botNames}=useWorkspace();
-  useDocumentTitle("提问与审批");
+  useDocumentTitle("审批详情");
   const info=useAsync(async signal=>{
-    if(!/^[A-Za-z0-9_-]{1,128}$/.test(id))throw new Error("请从通知中重新打开审批");
+    if(!/^[A-Za-z0-9_-]{1,128}$/.test(id))throw new Error("请从原对话重新打开审批");
     const action=await api.get<Approval>("/v1/approvals/"+id,token!,undefined,signal);
     const turn=await api.get<Turn>("/v1/turns/"+encodeURIComponent(action.turn_id),token!,undefined,signal);
     return {action,turn};
@@ -29,7 +27,7 @@ export function ApprovalDetail({id}:{id:string}){
   if (info.loading && !a && online) return <p role="status">正在定位原记录…</p>;
   const status = a ? approvalStatus(a,now) : "";
   return <div className="up-page">
-    <div className="up-row up-spread"><h1>审批详情</h1><Link className="up-link" {...back}>提问与审批</Link></div>
+    <h1>审批详情</h1>
     {!online?<p role="status">设备离线，联网后核对最新状态。</p>:info.error&&<ErrorBanner message={info.error} onRetry={info.reload}/>}
     {a&&t&&<article className="up-card" data-approval-id={a.id}>
       <div className="up-row up-spread">
@@ -46,7 +44,7 @@ export function ApprovalDetail({id}:{id:string}){
           {a.answer&&<p className="up-body">{a.answer}</p>}
         </div>}
       <Link className="up-link" to={"/conversations/"+t.conversation_id+(me?.execution_records_enabled?"?turn="+t.id:"")}>
-        {me?.execution_records_enabled ? "查看任务" : "回到对话"}
+        回到对话
       </Link>
     </article>}
   </div>;

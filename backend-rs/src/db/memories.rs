@@ -1,6 +1,25 @@
 use sqlx::SqlitePool;
 
 use crate::services::memories::MemoryRow;
+use crate::services::memory_control::fingerprint;
+
+pub(crate) async fn learning_context(
+    db: &SqlitePool,
+    user_id: &str,
+    bot_id: &str,
+) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT content FROM memories WHERE user_id=?1 AND bot_id=?2 AND pending=0
+         AND (valid_from IS NULL OR valid_from<=?3) AND (expires_at IS NULL OR expires_at>?3)
+         AND NOT EXISTS(SELECT 1 FROM memory_controls WHERE user_id=?1 AND inject=0)
+         ORDER BY updated_at DESC LIMIT 12",
+    )
+    .bind(user_id)
+    .bind(bot_id)
+    .bind(super::now_iso())
+    .fetch_all(db)
+    .await
+}
 
 pub async fn list(
     db: &SqlitePool,
@@ -50,8 +69,21 @@ pub async fn update_content(
     db: &SqlitePool,
     update: ContentUpdate<'_>,
 ) -> Result<bool, sqlx::Error> {
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+    let previous: Option<MemoryRow> = sqlx::query_as(
+        "SELECT * FROM memories WHERE id=? AND user_id=? AND bot_id=? AND content<>?",
+    )
+    .bind(update.id)
+    .bind(update.user_id)
+    .bind(update.bot_id)
+    .bind(update.content)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some(row) = previous {
+        super::memory_control::suppress(&mut tx, &row).await?;
+    }
     let result = sqlx::query(
-        "UPDATE memories SET content = ?, embedding_json = COALESCE(?, embedding_json), embedding_model = COALESCE(?, embedding_model), updated_at = ? WHERE id = ? AND user_id = ? AND bot_id = ?",
+        "UPDATE memories SET content = ?, embedding_json = ?, embedding_model = ?, updated_at = ? WHERE id = ? AND user_id = ? AND bot_id = ?",
     )
     .bind(update.content)
     .bind(update.embedding_json)
@@ -60,26 +92,10 @@ pub async fn update_content(
     .bind(update.id)
     .bind(update.user_id)
     .bind(update.bot_id)
-    .execute(db)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok(result.rows_affected() > 0)
-}
-
-pub async fn matching(
-    db: &SqlitePool,
-    user_id: &str,
-    bot_id: &str,
-    substring: &str,
-) -> Result<Vec<(String, String)>, sqlx::Error> {
-    let pattern = format!("%{substring}%");
-    sqlx::query_as(
-        "SELECT id, content FROM memories WHERE user_id = ? AND bot_id = ? AND content LIKE ?",
-    )
-    .bind(user_id)
-    .bind(bot_id)
-    .bind(pattern)
-    .fetch_all(db)
-    .await
 }
 
 pub async fn delete_matching(
@@ -87,15 +103,21 @@ pub async fn delete_matching(
     user_id: &str,
     bot_id: &str,
     substring: &str,
-) -> Result<u64, sqlx::Error> {
-    let result =
-        sqlx::query("DELETE FROM memories WHERE user_id = ? AND bot_id = ? AND content LIKE ?")
-            .bind(user_id)
-            .bind(bot_id)
-            .bind(format!("%{substring}%"))
-            .execute(db)
-            .await?;
-    Ok(result.rows_affected())
+) -> Result<Vec<String>, sqlx::Error> {
+    let mut tx = db.begin().await?;
+    let rows: Vec<MemoryRow> = sqlx::query_as(
+        "DELETE FROM memories WHERE user_id = ? AND bot_id = ? AND instr(content, ?) > 0 RETURNING *",
+    )
+    .bind(user_id)
+    .bind(bot_id)
+    .bind(substring)
+    .fetch_all(&mut *tx)
+    .await?;
+    for row in &rows {
+        super::memory_control::suppress(&mut tx, row).await?;
+    }
+    tx.commit().await?;
+    Ok(rows.into_iter().map(|row| row.id).collect())
 }
 
 pub async fn delete_by_id(
@@ -104,14 +126,22 @@ pub async fn delete_by_id(
     user_id: &str,
     bot_id: &str,
 ) -> Result<bool, sqlx::Error> {
-    let result = sqlx::query("DELETE FROM memories WHERE id = ? AND user_id = ? AND bot_id = ?")
-        .bind(id)
-        .bind(user_id)
-        .bind(bot_id)
-        .execute(db)
-        .await?;
-    Ok(result.rows_affected() == 1)
+    let mut tx = db.begin().await?;
+    let row = sqlx::query_as(
+        "DELETE FROM memories WHERE id = ? AND user_id = ? AND bot_id = ? RETURNING *",
+    )
+    .bind(id)
+    .bind(user_id)
+    .bind(bot_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some(row) = &row {
+        super::memory_control::suppress(&mut tx, row).await?;
+    }
+    tx.commit().await?;
+    Ok(row.is_some())
 }
+
 pub struct MemoryWrite<'a> {
     pub id: &'a str,
     pub user_id: &'a str,
@@ -124,9 +154,14 @@ pub struct MemoryWrite<'a> {
     pub now: &'a str,
 }
 
-pub async fn upsert(pool: &SqlitePool, write: MemoryWrite<'_>) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "INSERT INTO memories(id, user_id, bot_id, content, source, source_conversation_id, embedding_json, embedding_model, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(user_id, bot_id, content) DO UPDATE SET source = excluded.source, source_conversation_id = excluded.source_conversation_id, embedding_json = COALESCE(excluded.embedding_json, memories.embedding_json), embedding_model = COALESCE(excluded.embedding_model, memories.embedding_model), updated_at = excluded.updated_at",
+pub async fn upsert(pool: &SqlitePool, write: MemoryWrite<'_>) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query(
+        "INSERT INTO memories(id, user_id, bot_id, content, source, source_conversation_id, embedding_json, embedding_model, created_at, updated_at)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10
+         WHERE ?5<>'auto' OR NOT EXISTS(
+             SELECT 1 FROM memory_suppressions WHERE user_id=?2 AND bot_id=?3 AND digest=?11
+         )
+         ON CONFLICT(user_id, bot_id, content) DO UPDATE SET source = excluded.source, source_conversation_id = excluded.source_conversation_id, embedding_json = COALESCE(excluded.embedding_json, memories.embedding_json), embedding_model = COALESCE(excluded.embedding_model, memories.embedding_model), updated_at = excluded.updated_at",
     )
     .bind(write.id)
     .bind(write.user_id)
@@ -138,9 +173,10 @@ pub async fn upsert(pool: &SqlitePool, write: MemoryWrite<'_>) -> Result<(), sql
     .bind(write.embedding_model)
     .bind(write.now)
     .bind(write.now)
+    .bind(fingerprint(write.content))
     .execute(pool)
     .await?;
-    Ok(())
+    Ok(result.rows_affected() > 0)
 }
 
 pub async fn id_for_content(
@@ -204,7 +240,7 @@ pub async fn find_containing(
     substring: &str,
 ) -> Result<Option<MemoryRow>, sqlx::Error> {
     sqlx::query_as(&format!(
-        "SELECT {} FROM memories WHERE user_id = ? AND bot_id = ? AND instr(content, ?) > 0 ORDER BY updated_at DESC LIMIT 1",
+        "SELECT {} FROM memories WHERE user_id = ? AND bot_id = ? AND instr(content, ?) > 0 AND (SELECT count(*) FROM memories WHERE user_id=?1 AND bot_id=?2 AND instr(content, ?3)>0)=1",
         crate::db::models::MEMORY_COLUMNS
     ))
     .bind(user_id)

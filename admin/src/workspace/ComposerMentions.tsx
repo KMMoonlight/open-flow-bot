@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { BookOpen, FileText, FolderOpen, Terminal } from "lucide-react";
+import { BookOpen, FileText, FolderOpen } from "lucide-react";
 import { api } from "@/api";
 import { useAuth } from "@/auth";
 import { useAsync } from "@/hooks";
@@ -11,7 +11,7 @@ export interface MentionCandidate {
   label: string;
   meta: string;
   insert: string;
-  kind: "workspace" | "file" | "skill" | "command";
+  kind: "workspace" | "file" | "skill";
 }
 
 export interface MentionTrigger {
@@ -35,7 +35,6 @@ export function detectTrigger(text: string, caret: number): MentionTrigger | nul
 
 export function useMentionCandidates(
   trigger: MentionTrigger | null,
-  reviewEnabled?: boolean,
   botId?: string,
 ): MentionCandidate[] {
   const { token } = useAuth();
@@ -111,19 +110,10 @@ export function useMentionCandidates(
       return out.slice(0, 8);
     }
 
-    const cmds: MentionCandidate[] = [];
-    if (reviewEnabled && matches("review 验收")) {
-      cmds.push({
-        id: "cmd:review",
-        label: "/review",
-        meta: "完成后由我验收",
-        insert: "/review ",
-        kind: "command",
-      });
-    }
+    const candidates: MentionCandidate[] = [];
     for (const skill of skills.data ?? []) {
       if (!matches(skill.name + " " + (skill.description ?? ""))) continue;
-      cmds.push({
+      candidates.push({
         id: "skill:" + skill.name,
         label: "/" + skill.name,
         meta: skill.description || "技能",
@@ -131,8 +121,8 @@ export function useMentionCandidates(
         kind: "skill",
       });
     }
-    return cmds.slice(0, 8);
-  }, [trigger, workspaceFiles.data, savedFiles.data, skills.data, reviewEnabled]);
+    return candidates.slice(0, 8);
+  }, [trigger, workspaceFiles.data, savedFiles.data, skills.data]);
 }
 
 export function ComposerMentions({
@@ -153,16 +143,9 @@ export function ComposerMentions({
   const safeIndex = Math.min(activeIndex, candidates.length - 1);
 
   return (
-    <div className="ws-mention-menu" role="listbox" aria-label={trigger.mode === "@" ? "引用文件" : "快捷指令与技能"}>
+    <div className="ws-mention-menu" role="listbox" aria-label={trigger.mode === "@" ? "引用文件" : "技能"}>
       {candidates.map((item, index) => {
-        const Icon =
-          item.kind === "workspace"
-            ? FolderOpen
-            : item.kind === "file"
-              ? FileText
-              : item.kind === "skill"
-                ? BookOpen
-                : Terminal;
+        const Icon = item.kind === "workspace" ? FolderOpen : item.kind === "file" ? FileText : BookOpen;
         return (
           <button
             key={item.id}
@@ -170,7 +153,7 @@ export function ComposerMentions({
             role="option"
             aria-selected={index === safeIndex}
             data-active={index === safeIndex}
-            className={item.id === "cmd:review" ? "ws-mention-item ws-review-command" : "ws-mention-item"}
+            className="ws-mention-item"
             onMouseDown={(event) => {
               event.preventDefault();
             }}

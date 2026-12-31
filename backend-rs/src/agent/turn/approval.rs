@@ -4,7 +4,7 @@ use anyhow::Result;
 use serde_json::json;
 
 use super::TurnProgress;
-use super::lifecycle::SmartVerdict;
+use super::smart::SmartVerdict;
 use crate::agent::policy::requires_approval;
 use crate::agent::policy::tool_permitted;
 use crate::agent::runtime::{AgentRuntime, is_unattended_origin, turn_scope};
@@ -22,6 +22,7 @@ pub(crate) struct ApprovalInputs<'a> {
     pub always_allow: &'a [String],
     pub provider: &'a str,
     pub model: &'a str,
+    pub max_steps: usize,
     pub hook_blocked: HashMap<String, String>,
     pub hook_approved: &'a HashMap<String, String>,
 }
@@ -38,6 +39,10 @@ pub(crate) enum Resolved {
 pub(super) const CHANGED: &str = "操作对象、权限或预算已变化，请核对后重新发起。";
 
 impl AgentRuntime {
+    pub(super) fn shell_once(&self) -> bool {
+        self.config.approve_all_shell || crate::desktop::grants::enabled()
+    }
+
     pub(super) async fn approval_action(
         &self,
         turn: &TurnRow,
@@ -104,6 +109,22 @@ impl AgentRuntime {
             return Ok(false);
         }
         let settings = layers.merged;
+        if action.is_none()
+            && matches!(call.name.as_str(), "shell" | "process")
+            && settings.approval_enabled
+            && requires_approval(
+                &call.name,
+                &call.arguments,
+                true,
+                settings.approval_mode,
+                self.shell_once(),
+                &settings.always_allow_commands,
+            )
+            .0
+            && settings.approval_mode != ApprovalMode::Smart
+        {
+            return Ok(false);
+        }
         if !tool_permitted(
             &call.name,
             &settings.allowed_tools,
@@ -141,8 +162,8 @@ impl AgentRuntime {
         &self,
         turn: &TurnRow,
         calls: Vec<ToolCall>,
-        inputs: ApprovalInputs<'_>,
-        progress: &TurnProgress,
+        mut inputs: ApprovalInputs<'_>,
+        progress: &mut TurnProgress,
     ) -> Result<Resolved> {
         let mut permitted = Vec::with_capacity(calls.len());
         for call in calls {
@@ -199,7 +220,7 @@ impl AgentRuntime {
                     &call.arguments,
                     inputs.approval_enabled,
                     inputs.approval_mode,
-                    self.config.approve_all_shell,
+                    self.shell_once(),
                     inputs.always_allow,
                 )
             })
@@ -214,16 +235,21 @@ impl AgentRuntime {
                 decisions[index].1 = Some(message.clone());
             }
         }
-        if inputs.approval_enabled && inputs.approval_mode == ApprovalMode::Smart {
+        if inputs.approval_enabled
+            && inputs.approval_mode == ApprovalMode::Smart
+            && turn.origin == "interactive"
+        {
             let mut reviewed_calls = Vec::with_capacity(calls.len());
             let mut reviewed_decisions = Vec::with_capacity(decisions.len());
-            let mut denied: Vec<(ToolCall, Option<String>)> = vec![];
+            let can_redirect =
+                progress.direct_reads_after.is_none() && progress.steps_used + 1 < inputs.max_steps;
             for (call, decision) in std::mem::take(&mut calls).into_iter().zip(decisions) {
                 if !decision.0
                     || inputs.hook_approved.contains_key(&call.id)
                     || (self.config.approve_all_shell
                         && matches!(call.name.as_str(), "shell" | "process"))
-                    || matches!(call.name.as_str(), "ask_user" | "cronjob" | "subagent")
+                    || !matches!(call.name.as_str(), "shell" | "process" | "execute_code")
+                    || (call.name == "process" && call.arguments["action"] != "start")
                 {
                     reviewed_calls.push(call);
                     reviewed_decisions.push(decision);
@@ -250,12 +276,11 @@ impl AgentRuntime {
                         }),
                     },
                 );
-                let verdict = self
-                    .smart_review(turn, &call, inputs.provider, inputs.model)
-                    .await;
+                let verdict = self.smart_review(turn, &call, &inputs, can_redirect).await;
                 let choice = match verdict {
                     SmartVerdict::Allow => Some("allow"),
                     SmartVerdict::Deny => Some("deny"),
+                    SmartVerdict::Direct => Some("direct"),
                     SmartVerdict::Ask => None,
                 };
                 if let Some(choice) = choice {
@@ -282,6 +307,16 @@ impl AgentRuntime {
                 }
                 match verdict {
                     SmartVerdict::Allow => {
+                        if !self
+                            .automation_still_allowed(turn, &call, None)
+                            .await
+                            .unwrap_or(false)
+                        {
+                            inputs.hook_blocked.insert(call.id.clone(), CHANGED.into());
+                            reviewed_calls.push(call);
+                            reviewed_decisions.push((false, None));
+                            continue;
+                        }
                         let _ = audit::record_scoped(
                             &self.db,
                             None,
@@ -295,7 +330,14 @@ impl AgentRuntime {
                         reviewed_calls.push(call);
                         reviewed_decisions.push((false, None));
                     }
-                    SmartVerdict::Deny => denied.push((call, decision.1)),
+                    SmartVerdict::Deny | SmartVerdict::Direct => {
+                        let direct = verdict == SmartVerdict::Direct;
+                        if direct {
+                            progress.direct_reads_after = Some(progress.steps_used);
+                        }
+                        self.record_smart_skip(turn, &call, decision.1.as_deref(), direct)
+                            .await?;
+                    }
                     SmartVerdict::Ask => {
                         reviewed_calls.push(call);
                         reviewed_decisions.push(decision);
@@ -304,10 +346,6 @@ impl AgentRuntime {
             }
             calls = reviewed_calls;
             decisions = reviewed_decisions;
-            for (call, reason) in denied {
-                self.record_smart_denial(turn, &call, reason.as_deref())
-                    .await?;
-            }
         }
         if decisions.iter().any(|(required, _)| *required) {
             if is_unattended_origin(&turn.origin) {

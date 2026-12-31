@@ -1,5 +1,4 @@
 mod templates;
-pub(crate) use templates::catalog;
 use crate::{
     agent::{policy::tool_permitted, tools::ToolCallContext},
     auth::Device,
@@ -113,8 +112,8 @@ pub async fn list(s: &AppState, u: &str) -> ApiResult<SkillLibrary> {
                 && let Ok(spec) = templates::recipe(&m.kind)
             {
                 m.multiple = spec.multiple();
-                m.accept = spec.accept;
-                m.output = spec.output;
+                m.accept = spec.accept.into();
+                m.output = spec.output.into();
             }
             release.missing = missing(&release.manifest, layers);
             if layers
@@ -126,13 +125,8 @@ pub async fn list(s: &AppState, u: &str) -> ApiResult<SkillLibrary> {
             }
         }
     }
-    let templates = if enabled {
-        templates::catalog()?
-    } else {
-        vec![]
-    };
     Ok(SkillLibrary {
-        templates,
+        templates: vec![],
         entries,
         enabled,
     })
@@ -188,8 +182,7 @@ async fn source(s: &AppState, u: &str, draft: &SkillDraft) -> ApiResult<(String,
                 b.tasks.iter().filter(|t| t.spec.kind == "verify").count()
             )
         }
-        (None, None) => "可信目录".into(),
-        _ => return Err(bad("请选择一个来源")),
+        _ => return Err(bad("请选择一项已验收的任务或任务板交付")),
     };
     Ok((origin, target))
 }
@@ -197,7 +190,7 @@ pub async fn create(s: &AppState, d: &Device, input: SkillDraft) -> ApiResult<Sk
     let u = &d.user_id;
     permitted(&s.config, u)?;
     let (origin, target) = source(s, u, &input).await?;
-    let m = templates::compile(&input.kind, input.save, target, origin, 1)?;
+    let m = templates::draft(&input.kind, input.save, target, origin)?;
     let id = uuid();
     let mut tx = s.db.begin_with("BEGIN IMMEDIATE").await?;
     store::create(&mut tx, u, &input.bot_id, &id).await?;
@@ -294,10 +287,7 @@ pub async fn change(
             if m.save == save && m.target == input.target {
                 return Err(bad("请调整交付方式或核验行数"));
             }
-            add = Some((
-                v,
-                templates::compile(&m.kind, save, input.target, m.origin.clone(), v)?,
-            ));
+            add = Some((v, templates::revise(m, save, input.target, v)?));
         }
         "test" => {
             let manifest = m.clone();
@@ -387,8 +377,8 @@ pub async fn run(s: &AppState, d: &Device, id: &str, input: SkillInputs) -> ApiR
             .await?
             .ok_or_else(store::missing)?;
         total += row.size;
-        if !(1..=1024 * 1024).contains(&total) || !row.name.to_lowercase().ends_with(&spec.accept) {
-            return Err(bad("请核对模板文件格式，输入合计至多 1 MB"));
+        if !(1..=1024 * 1024).contains(&total) || !row.name.to_lowercase().ends_with(spec.accept) {
+            return Err(bad("请核对输入文件格式，输入合计至多 1 MB"));
         }
         let path = super::review::attachment_path(s, u, &row).await?;
         let bytes = tokio::fs::read(path).await.map_err(|_| store::missing())?;

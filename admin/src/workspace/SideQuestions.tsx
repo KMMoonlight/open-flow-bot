@@ -9,7 +9,6 @@ import { instructionStatus } from "./InstructionPanel";
 import { live, nextAction, price, stamp, statusNames } from "./executionText";
 import { useProgressRefresh } from "./useProgressRefresh";
 import type { ProgressFacts } from "./taskProgress";
-import { ProgressSummary } from "./ChatProgress";
 
 type Question = { client_msg_id: string; through_seq: number; quote: string; question: string; reply_to?: string };
 export type SideDraft = { id: string; text: string };
@@ -75,7 +74,10 @@ export function SideQuestions({ token, draft, edit, close, target, active, progr
     {!data && page.loading && <p role="status">正在读取任务进度…</p>}
     {data && <section className="ws-side-progress" aria-label="只读进度">
       <h3>{data.summary.goal}</h3>
-      {progress ? <ProgressSummary facts={progress}/> : <p>{[statusNames[data.summary.status],nextAction(data.summary)].filter(Boolean).join(" · ")}</p>}
+      {progress ? <dl className="ws-progress-facts">
+        {progress.completed && <><dt>已完成</dt><dd>{progress.completed}</dd></>}
+        <dt>当前</dt><dd>{progress.current}</dd>
+      </dl> : <p>{[statusNames[data.summary.status],nextAction(data.summary)].filter(Boolean).join(" · ")}</p>}
     </section>}
     <div className="ws-side-history" ref={transcript} aria-live="polite">
       {data?.items.map(item => <article key={item.id}>

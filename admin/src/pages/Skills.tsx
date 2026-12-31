@@ -1,6 +1,5 @@
 import { lazy, useMemo, useState, type FormEvent } from "react";
 import { SkillMarketPanel, ImportDialog, type ImportTarget } from "./SkillMarket";
-import { HubHeader } from "@/workspace/HubTabs";
 import {
   Archive,
   Eye,
@@ -17,6 +16,7 @@ import { useAuth } from "@/auth";
 import { api, errorMessage, formatDate, formatRelative } from "@/api";
 import { useAsync, useDocumentTitle } from "@/hooks";
 import {
+  PageHeader,
   Badge,
   Button,
   Card,
@@ -51,12 +51,12 @@ const emptyForm: SkillForm = {
 export function SkillsPage() {
   const auth=useAuth();
   const token = auth.token!;
-  const library=document.documentElement.dataset.app==="workspace" && auth.me?.capabilities?.some(k=>k==="skill_versions"||k==="skill_history");
+  const library=document.documentElement.dataset.app==="workspace" && auth.me?.capabilities?.includes("skill_history");
   const [params, navigate] = useSearchParams();
   const { state } = useLocation();
   const seed = state?.skill as Partial<SkillForm> | undefined;
-  const templates = library && (params.get("tab")==="templates" || params.has("id") || params.has("template"));
-  const personal = !templates && params.get("tab")==="personal";
+  const versions = library && (params.get("tab")==="templates" || params.has("id") || params.has("template"));
+  const personal = !versions && params.get("tab")==="personal";
   const installed = params.get("tab")==="installed";
   const [target,setTarget]=useState<ImportTarget>();
   const [marketRevision,refreshMarket]=useState(0);
@@ -70,7 +70,7 @@ export function SkillsPage() {
   const [deleteTarget, setDeleteTarget] = useState<SkillSummary | null>(null);
   useDocumentTitle("技能");
 
-  const needsPersonal = Boolean(personal || templates || seed);
+  const needsPersonal = Boolean(personal || versions || seed);
   const skills = useAsync(
     signal => needsPersonal ? api.get<SkillSummary[]>("/v1/skills", token, {personal:true},signal) : Promise.resolve(null),
     [token,needsPersonal],
@@ -128,7 +128,7 @@ export function SkillsPage() {
         pinned: form.pinned,
       });
       toast.push(editingName ? "技能已更新" : "技能已创建");
-      if (templates || seed) navigate({tab:"personal"}, { replace: true, state: null });
+      if (versions || seed) navigate({tab:"personal"}, { replace: true, state: null });
       setEditingName(null);
       setCreating(false);
       setForm(emptyForm);
@@ -176,10 +176,9 @@ export function SkillsPage() {
 
   return (
     <div className="animate-fade-up">
-      <HubHeader
-        group="library"
+      <PageHeader
         title="技能"
-        actions={personal || templates ?
+        actions={personal || versions ?
           <Button variant="primary" icon={Plus} onClick={openCreate}>新建技能</Button> :
           <>
             <Button icon={GitBranch} onClick={()=>setTarget({source:""})}>从 GitHub 安装</Button>
@@ -188,10 +187,10 @@ export function SkillsPage() {
         }
       />
       <nav aria-label="技能管理" className="ui-tabs-underline skill-tabs mb-4">
-        <Link to="/skills" aria-current={!templates && !personal && !installed ? "page" : undefined}>技能市场</Link>
+        <Link to="/skills" aria-current={!versions && !personal && !installed ? "page" : undefined}>技能市场</Link>
         <Link to="/skills?tab=installed" aria-current={installed ? "page" : undefined}>已安装</Link>
         <Link to="/skills?tab=personal" aria-current={personal ? "page" : undefined}>个人技能</Link>
-        {library && <Link to="/skills?tab=templates" aria-current={templates ? "page" : undefined}>模板与版本</Link>}
+        {library && <Link to="/skills?tab=templates" aria-current={versions ? "page" : undefined}>技能版本</Link>}
       </nav>
       {target && <ImportDialog target={target} close={()=>setTarget(undefined)} done={item=>{
         setTarget(undefined);
@@ -199,7 +198,7 @@ export function SkillsPage() {
         refreshMarket(n=>n+1);
         navigate({tab:"installed"});
       }}/>}
-      {templates ? <SkillLibraryPage onCopy={m => {
+      {versions ? <SkillLibraryPage onCopy={m => {
         setForm({ ...emptyForm, name:m.name, description:m.description, content:m.content.replace(/^---\n[\s\S]*?\n---\n/, "").trim() });
         setFormError(null);
         setCreating(true);

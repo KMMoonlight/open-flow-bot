@@ -16,8 +16,7 @@ pub(crate) struct StepOutcome<'a> {
     pub user_message: &'a str,
     pub model: &'a str,
     pub settings: &'a UserSettings,
-    pub edited_paths_seen: &'a [String],
-    pub verify_rounds: &'a mut usize,
+    pub(super) progress: &'a mut super::TurnProgress,
 }
 
 impl AgentRuntime {
@@ -31,10 +30,9 @@ impl AgentRuntime {
             user_message,
             model,
             settings,
-            edited_paths_seen,
-            verify_rounds,
+            progress,
         } = step;
-        if *verify_rounds < 2 && !edited_paths_seen.is_empty() {
+        if progress.verify_rounds < 2 && !progress.edited_paths.is_empty() {
             if let Some(message) = hooks::pre_verify(
                 &self.db,
                 self.config.clone(),
@@ -45,7 +43,7 @@ impl AgentRuntime {
                 json!({
                     "session_id": turn.conversation_id,
                     "turn_id": turn.id,
-                    "changed_paths": edited_paths_seen.to_vec(),
+                    "changed_paths": progress.edited_paths,
                     "assistant_response": text.chars().take(10_000).collect::<String>(),
                     "model": model,
                     "platform": "api",
@@ -53,7 +51,7 @@ impl AgentRuntime {
             )
             .await
             {
-                *verify_rounds += 1;
+                progress.verify_rounds += 1;
                 self.add_message(
                     turn,
                     "user",
@@ -88,8 +86,12 @@ impl AgentRuntime {
             },
         );
         self.complete(turn).await?;
-        self.maybe_extract_memories(turn, settings.raw_map(), model)
-            .await?;
+        if let Err(error) = self
+            .maybe_extract_memories(turn, settings, model, text, progress)
+            .await
+        {
+            tracing::warn!(turn_id = %turn.id, %error, "automatic memory extraction skipped");
+        }
         Ok(StepEnd::Done)
     }
 }

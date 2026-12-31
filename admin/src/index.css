@@ -1314,19 +1314,6 @@ html[data-app="workspace"][data-theme="dark"] {
     white-space: nowrap;
   }
 
-  .ws-composer-hint {
-    font-size: 12px;
-    color: var(--color-ink-faint);
-    padding: 4px 8px;
-    border-radius: 6px;
-    transition: color var(--duration-fast) var(--ease-out), background-color var(--duration-fast) var(--ease-out);
-  }
-
-  .ws-composer-hint:hover {
-    color: var(--color-ink);
-    background: var(--color-hover);
-  }
-
   .ws-composer-end {
     display: inline-flex;
     align-items: center;
@@ -1365,12 +1352,6 @@ html[data-app="workspace"][data-theme="dark"] {
     }
     .ui-dock-handle,
     .ui-dock-expand {
-      display: none;
-    }
-  }
-
-  @media (max-width: 639px) {
-    .ws-composer-hint {
       display: none;
     }
   }

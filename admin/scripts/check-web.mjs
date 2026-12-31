@@ -283,14 +283,13 @@ try {
   console.log('PASS: invalid avatar recovery, image crop, upload and reload');
   const defaultMemory = await api(page, 'GET', `${base}/v1/memories`);
   const memoryBots = await api(page, 'GET', `${base}/v1/bots`);
-  await page.goto(`${base}/files`);
-  await page.getByRole('link', { name: '记忆', exact: true }).click();
+  await page.goto(`${base}/memories`);
   const memoryFilter = page.getByRole('combobox', { name: '按助手筛选记忆' });
   await page.getByText('memory-check after', { exact: true }).waitFor();
   assert.equal(await memoryFilter.inputValue(), defaultMemory.bot_id);
   assert.deepEqual(await memoryFilter.locator('option').evaluateAll(options => options.map(o => o.value)), memoryBots.map(b => b.id));
   await memoryFilter.selectOption({ label: '写作 Bot' });
-  await page.getByText('添加第一条记忆', { exact: true }).waitFor();
+  await page.getByText('暂无长期记忆', { exact: true }).waitFor();
   await memoryFilter.selectOption(defaultMemory.bot_id);
   await page.getByText('memory-check after', { exact: true }).waitFor();
   console.log('PASS: memory filter hides for one assistant, selects the default and switches between real assistants');
@@ -461,7 +460,7 @@ try {
   console.log('PASS: narrow desktop touch navigation, scroll locking and form dialogs');
   console.log('PASS: animated panels restore focus; reduced motion disables animations and releases scroll lock');
 
-  const workspacePaths = ['/', '/bots', '/conversations', '/connections/credentials', '/connections', '/account', '/settings', '/jobs', '/approvals', '/notifications', '/files', '/memories', '/skills', '/goals', '/subagents', '/snapshots', '/webhooks', '/hooks', '/devices', '/search'];
+  const workspacePaths = ['/', '/bots', '/conversations', '/connections/credentials', '/connections', '/account', '/settings', '/jobs', '/files', '/memories', '/skills', '/jobs/runs', '/snapshots', '/webhooks', '/hooks', '/devices', '/search'];
   const adminPaths = ['/admin/', '/admin/users', '/admin/config', '/admin/models', '/admin/plugins', '/admin/backups', '/admin/audit', '/admin/api-docs', '/admin/account'];
   let totalChecked = 0;
   for (const width of [320, 390, 768, 1440]) {
@@ -472,6 +471,23 @@ try {
       await page.locator('main h1').waitFor();
       await page.locator('.skeleton').last().waitFor({ state: 'hidden', timeout: 20000 });
       assert.equal(await page.locator('h1:visible').count(), 1, `${route} at ${width}px needs one visible page title`);
+      if (width >= 1366 && ['/jobs', '/jobs/runs'].includes(route)) {
+        const heading = page.locator('main h1');
+        assert.ok(await heading.evaluate(el => {
+          const active = el.closest('a[aria-current="page"]');
+          const other = active?.closest('nav')?.querySelector('a:not([aria-current])');
+          return other && getComputedStyle(el).fontSize === getComputedStyle(other).fontSize;
+        }), `${route} 的一级标题应为当前标签，字号与其他标签一致`);
+        if (route === '/jobs') {
+          const create = page.locator('main header').getByRole('button', { name: '新建任务' });
+          await create.press('Enter');
+          const field = page.getByRole('dialog').getByRole('textbox', { name: '名称', exact: true });
+          await field.and(page.locator(':focus')).waitFor();
+          await page.keyboard.press('Escape');
+          await closeDialog(page);
+          await create.and(page.locator(':focus')).waitFor();
+        }
+      }
       if (width < 1024 && route === '/admin/') {
         await page.getByRole('heading', { name: '在桌面端打开管理后台' }).waitFor();
         await page.getByRole('link', { name: '打开用户端' }).waitFor();

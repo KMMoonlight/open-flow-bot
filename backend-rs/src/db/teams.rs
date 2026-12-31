@@ -1,3 +1,4 @@
+pub mod files;
 use crate::error::{ApiError, ApiResult};
 use serde::{Deserialize, Serialize};
 use sqlx::{SqliteConnection, SqlitePool};
@@ -9,6 +10,10 @@ pub async fn has_history(db: &SqlitePool, user: &str) -> Result<bool, sqlx::Erro
             UNION ALL
             SELECT 1 FROM team_people p JOIN bot_teams t ON t.id=p.team_id
             WHERE p.user_id=?1 AND p.status IN ('active','invited') AND t.chat_id IS NULL
+            UNION ALL
+            SELECT 1 FROM shared_people p JOIN shared_teams t ON t.id=p.team_id
+            JOIN users o ON o.id=t.owner AND o.disabled_at IS NULL
+            WHERE p.user_id=?1 AND p.status IN ('active','invited')
         )",
     )
     .bind(user)
@@ -39,6 +44,7 @@ pub struct BotTeam {
     pub my_role: String,
     pub my_status: String,
     pub owner_name: String,
+    pub shared: bool,
     pub people_count: i64,
     pub pending_approvals: i64,
 }
@@ -169,6 +175,8 @@ pub struct TeamPost {
     pub mentions: Vec<String>,
     #[serde(default)]
     pub file_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<files::Attachment>,
     #[serde(default)]
     pub quote_ids: Vec<String>,
 }
@@ -202,6 +210,7 @@ pub struct TeamAccess {
     pub team: BotTeam,
     pub owner_id: String,
     pub caller_name: String,
+    pub visible_after: i64,
 }
 
 const TEAM_SELECT: &str = "SELECT t.id,t.name,t.coordinator_id,t.allow_files,t.auto_approve_executors,
@@ -209,6 +218,7 @@ const TEAM_SELECT: &str = "SELECT t.id,t.name,t.coordinator_id,t.allow_files,t.a
  CASE WHEN t.user_id=?1 THEN 'owner' ELSE COALESCE(p.role,'observer') END AS my_role,
  CASE WHEN t.user_id=?1 THEN 'active' ELSE COALESCE(p.status,'removed') END AS my_status,
  COALESCE(o.name,'群主') AS owner_name,
+ EXISTS(SELECT 1 FROM team_people tp WHERE tp.team_id=t.id) AS shared,
  1 + (SELECT COUNT(*) FROM team_people tp WHERE tp.team_id=t.id AND tp.status='active') AS people_count,
  CASE WHEN t.user_id=?1 THEN (SELECT COUNT(*) FROM team_assignments ta WHERE ta.team_id=t.id AND ta.status='queued' AND ta.approval='pending') ELSE 0 END AS pending_approvals
  FROM bot_teams t
@@ -272,7 +282,7 @@ async fn access(
     allow_invited: bool,
 ) -> ApiResult<TeamAccess> {
     let team: BotTeam = sqlx::query_as(&format!(
-        "{TEAM_SELECT} WHERE t.id=?2 AND (t.user_id=?1 OR p.id IS NOT NULL)"
+        "{TEAM_SELECT} WHERE t.id=?2 AND o.disabled_at IS NULL AND (t.user_id=?1 OR p.id IS NOT NULL)"
     ))
     .bind(caller)
     .bind(tid)
@@ -291,7 +301,14 @@ async fn access(
         .fetch_optional(&mut *db)
         .await?
         .unwrap_or_else(|| "成员".into());
+    let visible_after = if caller == owner_id {
+        0
+    } else {
+        sqlx::query_scalar("SELECT visible_after FROM team_people WHERE team_id=? AND user_id=? AND status IN ('active','invited')")
+            .bind(tid).bind(caller).fetch_one(&mut *db).await?
+    };
     Ok(TeamAccess {
+        visible_after,
         team,
         owner_id,
         caller_name,
@@ -411,13 +428,15 @@ pub async fn page(
         tid,
     )
     .await?;
-    let mut messages: Vec<TeamMessage> =
-        sqlx::query_as(&format!("{MESSAGES} AND seq<? ORDER BY seq DESC LIMIT ?"))
-            .bind(tid)
-            .bind(before)
-            .bind(if limit < 0 { -1 } else { limit + 1 })
-            .fetch_all(&mut *tx)
-            .await?;
+    let mut messages: Vec<TeamMessage> = sqlx::query_as(&format!(
+        "{MESSAGES} AND seq>? AND seq<? ORDER BY seq DESC LIMIT ?"
+    ))
+    .bind(tid)
+    .bind(acc.visible_after)
+    .bind(before)
+    .bind(if limit < 0 { -1 } else { limit + 1 })
+    .fetch_all(&mut *tx)
+    .await?;
     let has_more = limit > 0 && messages.len() > limit as usize;
     if has_more {
         messages.pop();
@@ -639,7 +658,9 @@ pub async fn manage_people(
                 return Err(ApiError::Conflict("邀请已处理或已失效".into()));
             }
             let n = sqlx::query(
-                "UPDATE team_people SET status='active',joined_at=? WHERE team_id=? AND user_id=? AND status='invited'",
+                "UPDATE team_people SET status='active',joined_at=?,
+                 visible_after=(SELECT coalesce(max(seq),0) FROM team_messages WHERE team_id=team_people.team_id)
+                 WHERE team_id=? AND user_id=? AND status='invited'",
             )
             .bind(&now)
             .bind(tid)
@@ -838,6 +859,7 @@ pub async fn enqueue(
     caller: &str,
     tid: &str,
     post: TeamPost,
+    quota: i64,
 ) -> ApiResult<(TeamDispatch, String, bool)> {
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     let acc = access(&mut tx, caller, tid, false).await?;
@@ -850,15 +872,15 @@ pub async fn enqueue(
         &serde_json::to_string(&post).map_err(ApiError::internal)?,
         &[],
     );
-    let previous: Option<(String, String)> = sqlx::query_as(
-        "SELECT id,request_hash FROM team_messages WHERE team_id=? AND client_msg_id=?",
+    let previous: Option<(String, String, String, i64)> = sqlx::query_as(
+        "SELECT id,request_hash,coalesce(author_id,''),seq FROM team_messages WHERE team_id=? AND client_msg_id=?",
     )
     .bind(tid)
     .bind(&post.client_msg_id)
     .fetch_optional(&mut *tx)
     .await?;
-    if let Some((mid, old)) = previous {
-        if hash != old {
+    if let Some((mid, old, author, seq)) = previous {
+        if hash != old || author != caller || seq <= acc.visible_after {
             return Err(ApiError::Conflict("请为新消息使用新的请求标识".into()));
         }
         let d = dispatch(&mut tx, owner, tid, mid).await?;
@@ -874,7 +896,7 @@ pub async fn enqueue(
     let members = members(&mut tx, owner, tid).await?;
     let targets: &[String] = if !post.mentions.is_empty() {
         &post.mentions
-    } else if team.people_count <= 1 {
+    } else if !team.shared {
         std::slice::from_ref(&team.coordinator_id)
     } else {
         &[]
@@ -886,7 +908,7 @@ pub async fn enqueue(
             .find(|m| m.enabled && m.available && m.bot_id == *bot)
             .ok_or_else(changed)?;
         let can_read_files = team.allow_files && member.allow_files;
-        if !post.file_ids.is_empty() && !can_read_files {
+        if (!post.file_ids.is_empty() || !post.attachments.is_empty()) && !can_read_files {
             return Err(ApiError::Forbidden("请选择已开启资料阅读的成员".into()));
         }
         selected.push(member);
@@ -905,7 +927,11 @@ pub async fn enqueue(
             ));
         }
     }
-    let mut files = Vec::new();
+    if team.shared && !post.file_ids.is_empty() {
+        return Err(ApiError::BadRequest("请从本机重新选择并发送群文件".into()));
+    }
+    let mid = id();
+    let mut files = files::publish(&mut tx, caller, &acc, &mid, &post.attachments, quota).await?;
     for file in &post.file_ids {
         let (id, name, size): (String, String, i64) =
             sqlx::query_as("SELECT id,name,size FROM files WHERE id=? AND user_id=?")
@@ -922,13 +948,15 @@ pub async fn enqueue(
         files.push(TeamFile { id, name, size });
     }
     let mut quotes = Vec::new();
+    let boundary = files::audience(&mut tx, tid).await?;
     for quote in &post.quote_ids {
-        let row: TeamMessage = sqlx::query_as(&format!("{MESSAGES} AND id=?"))
+        let row: TeamMessage = sqlx::query_as(&format!("{MESSAGES} AND id=? AND seq>?"))
             .bind(tid)
             .bind(quote)
+            .bind(boundary)
             .fetch_optional(&mut *tx)
             .await?
-            .ok_or_else(|| ApiError::NotFound("请从当前群聊选择引用消息".into()))?;
+            .ok_or_else(|| ApiError::NotFound("请移除引用，或选择全体群成员可见的消息".into()))?;
         quotes.push(TeamQuote {
             id: row.id,
             author_id: row.author_id,
@@ -937,7 +965,6 @@ pub async fn enqueue(
         });
     }
     let now = super::now_iso();
-    let mid = id();
     sqlx::query(
         "INSERT INTO team_messages(id,team_id,client_msg_id,request_hash,role,author_id,display_name,
         content,mentions_json,files_json,quotes_json,created_at) VALUES(?,?,?,?,'user',?,?,?,?,?,?,?)",
@@ -955,6 +982,16 @@ pub async fn enqueue(
     .bind(&now)
     .execute(&mut *tx)
     .await?;
+    if team.shared {
+        for file in &files {
+            sqlx::query("INSERT INTO team_file_links(team_id,message_id,file_id) VALUES(?,?,?)")
+                .bind(tid)
+                .bind(&mid)
+                .bind(&file.id)
+                .execute(&mut *tx)
+                .await?;
+        }
+    }
     let auto_approved = team.my_role == "owner" || team.auto_approve_executors;
     let approval = if auto_approved { "approved" } else { "pending" };
     let requested_by = if team.my_role == "owner" {
@@ -1112,7 +1149,29 @@ pub async fn claim(db: &SqlitePool, user: &str) -> ApiResult<Option<Job>> {
     }))
 }
 
+async fn still_visible(db: &mut SqliteConnection, job: &Job) -> ApiResult<bool> {
+    let allowed: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM team_assignments a
+          JOIN team_sessions s ON s.id=a.session_id
+          JOIN team_members b ON b.team_id=a.team_id AND b.bot_id=s.bot_id
+          JOIN bot_teams t ON t.id=a.team_id
+          JOIN team_messages m ON m.id=s.message_id AND m.team_id=a.team_id
+         WHERE a.id=?1 AND a.status='running' AND a.approval='approved'
+           AND (a.requested_by IS NULL OR EXISTS(
+             SELECT 1 FROM team_people p WHERE p.team_id=a.team_id AND p.user_id=a.requested_by
+               AND p.status='active' AND p.role='executor' AND p.visible_after<m.seq))
+           AND b.enabled=1 AND (m.files_json='[]' OR (b.allow_files=1 AND t.allow_files=1))
+           AND NOT EXISTS(SELECT 1 FROM team_people p WHERE p.team_id=a.team_id AND p.status='active' AND p.visible_after>=m.seq)
+           AND NOT EXISTS(SELECT 1 FROM team_file_links l JOIN team_files f ON f.id=l.file_id
+             WHERE l.message_id=m.id AND f.content IS NULL))"
+    ).bind(&job.task.id).fetch_one(db).await?;
+    Ok(allowed)
+}
+
 pub async fn authorize(db: &SqlitePool, user: &str, job: &Job) -> ApiResult<bool> {
+    if !still_visible(&mut *db.acquire().await?, job).await? {
+        return Ok(false);
+    }
     let result = sqlx::query(
         "UPDATE team_assignments AS a SET provider=?,model=?
         WHERE id=? AND user_id=? AND team_id=? AND status='running' AND approval='approved' AND EXISTS(
@@ -1138,7 +1197,8 @@ pub async fn finish(db: &SqlitePool, user: &str, job: &Job, answer: Option<&str>
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     let now = super::now_iso();
     let t = &job.task;
-    let response = if let Some(text) = answer {
+    let revoked = answer.is_some() && !still_visible(&mut tx, job).await?;
+    let response = if let Some(text) = answer.filter(|_| !revoked) {
         let mid = id();
         sqlx::query(
             "INSERT INTO team_messages(id,team_id,role,author_id,display_name,content,created_at)
@@ -1161,8 +1221,12 @@ pub async fn finish(db: &SqlitePool, user: &str, job: &Job, answer: Option<&str>
         input_tokens=?,output_tokens=?,cost_usd=?,estimated=?,finished_at=?
         WHERE id=? AND user_id=? AND team_id=? AND status='running'",
     )
-    .bind(&t.status)
-    .bind(&t.reason)
+    .bind(if revoked { "blocked" } else { &t.status })
+    .bind(if revoked {
+        Some("member")
+    } else {
+        t.reason.as_deref()
+    })
     .bind(response)
     .bind(t.input_tokens)
     .bind(t.output_tokens)

@@ -10,7 +10,7 @@ import { enterWelcome } from "@/components/motion";
 import { BotAvatar, botName } from "./BotAvatar";
 import { useDelegation } from "./useDelegation";
 import { Composer } from "./Composer";
-import { deliveryDraft, turnPayload } from "./delivery";
+import { turnPayload } from "./delivery";
 import { useWorkspace } from "./WorkspaceContext";
 import { prepareFiles, type AddFiles } from "./materials";
 import { useDraft } from "./useDraft";
@@ -44,12 +44,11 @@ function Home() {
     if(delegation.intercept())return;
     sendLock.current = true; setBusy(true); setError(null);
     try {
-      const content = deliveryDraft(text, me?.task_review_enabled).text;
+      const content = text.trim();
       const conversation = await api.post<{ id: string }>("/v1/conversations", token!, { title: content.slice(0, 60) || attachments[0]?.name || "新对话", bot_id: activeBot?.id });
       if (!store.active()) return;
       const clientMsgId = crypto.randomUUID();
       const chat = draftStore(me!, "chat:" + conversation.id);
-      const review = deliveryDraft(text, me?.task_review_enabled).require_review;
       if (models.current) {
         try {
           await saveModelChoice(token!, conversation.id, models.current);
@@ -64,10 +63,10 @@ function Home() {
         }
         if (!store.active()) return;
       }
-      chat.write({ pending: { selection:{choice:models.current},text, files: attachments, requestId: clientMsgId, deferred: false, review, caret: draft.caret } });
+      chat.write({ pending: { selection:{choice:models.current},text, files: attachments, requestId: clientMsgId, deferred: false, caret: draft.caret } });
       if (store.read().text === draft.text && JSON.stringify(store.read().files) === JSON.stringify(draft.files)) store.write({});
       try {
-        const turn = await api.post<Turn>(`/v1/conversations/${conversation.id}/turns`, token!, { model_choice:models.current??undefined,...turnPayload(text, attachments, me?.task_review_enabled), client_msg_id: clientMsgId, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+        const turn = await api.post<Turn>(`/v1/conversations/${conversation.id}/turns`, token!, { model_choice:models.current??undefined,...turnPayload(text, attachments), client_msg_id: clientMsgId, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone });
         chat.finish(clientMsgId);
         if (alive.current) navigate(`/conversations/${conversation.id}`, { state: { turn } });
       } catch (caught) {

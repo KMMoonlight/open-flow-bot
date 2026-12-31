@@ -21,7 +21,14 @@ pub async fn used_bytes<'e>(
     user_id: &str,
 ) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar(
-        "SELECT COALESCE(SUM(size), 0) FROM (SELECT DISTINCT sha256, size FROM files WHERE user_id = ?)",
+        "SELECT COALESCE(SUM(size), 0) FROM (
+            SELECT DISTINCT sha256, size FROM files WHERE user_id = ?1
+            UNION ALL SELECT sha256, size FROM team_files WHERE uploaded_by=?1 AND content IS NOT NULL
+            UNION ALL SELECT f.sha256, length(f.content) FROM shared_files f
+            JOIN shared_people p ON f.member_id=p.id
+            WHERE p.user_id=?1 AND f.content IS NOT NULL
+            AND (f.message_id IS NOT NULL OR f.created_at>unixepoch()-86400)
+         )",
     )
     .bind(user_id)
     .fetch_one(pool)

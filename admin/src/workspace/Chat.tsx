@@ -1,10 +1,11 @@
 import { Fragment,lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
-import { dismissMenu, useMenu } from "./dismissMenu";
+import { ConversationMenu } from "./ConversationMenu";
 import { Link, useLocation, useNavigate, useNavigationType, useOutletContext, useParams } from "react-router-dom";
-import { ArrowDown, ChevronDown, Globe2, MessageCircleQuestion, Pause, Square, Loader2 } from "lucide-react";
+import { ArrowDown, Globe2, History, ListChecks, MessageCircleQuestion, Pause, Square, Loader2, SquarePen, Terminal } from "lucide-react";
+import { useDevMode } from "@/devMode";
 import { useAuth } from "@/auth";
-import { api, ApiError, downloadFile, errorMessage, fileBlob, uploadFile } from "@/api";
+import { api, ApiError, errorMessage, fileBlob, uploadFile } from "@/api";
 import { invalidate, useAsync, useDocumentTitle } from "@/hooks";
 import { Button, ConfirmDialog, ErrorBanner, useToast } from "@/components/ui";
 import { BrowserPlacePicker } from "./BrowserPlaces";
@@ -12,10 +13,10 @@ import { BrowserPanel } from "./BrowserPanel";
 const Workbench=lazy(()=>import("./Workbench"));
 import { askPrefix, Delegated, useDelegation } from "./useDelegation";
 import { Composer } from "./Composer";
-import { deliveryDraft, resumeCommandPattern, sideCommandPattern, versionDraft, turnPayload } from "./delivery";
+import { resumeCommandPattern, versionDraft, turnPayload } from "./delivery";
 import { useModelSelection } from "./ModelSelection";
 import { ConversationQueuePanel } from "./ConversationQueuePanel";
-import { InstructionPanel } from "./InstructionPanel";
+import { InstructionPanel, useInstructionRecords } from "./InstructionPanel";
 import { SideQuestions, type SideDraft } from "./SideQuestions";
 import { followUpChoice } from "./followUp";
 import { prepareFiles, type AddFiles } from "./materials";
@@ -44,7 +45,7 @@ import { botName as displayBotName } from "./BotAvatar";
 import type { Bot, Conversation, Message, MessagesPage, Turn } from "@/types";
 
 function Chat() {
-  const optionsMenu = useMenu();
+  const { devMode } = useDevMode();
   const [detailTurn, setDetailTurn] = useState<string | null>(null);
   const [showInstructions, setShowInstructions] = useState(false);
   const { titleSlot } = useOutletContext<{ titleSlot: HTMLDivElement | null }>();
@@ -57,7 +58,8 @@ function Chat() {
   const navigation = useNavigationType();
   const [newTurn] = useState<string | undefined>(() => navigation === "PUSH" ? location.state?.turn?.id : undefined);
   const navigate = useNavigate();
-  const conversation = useAsync(() => api.get<Conversation>(`/v1/conversations/${id}`, token), [id, token]);
+  const conversation = useAsync(signal => api.get<Conversation>(`/v1/conversations/${id}`, token, undefined, signal), [id, token]);
+  const refreshConversation = conversation.reload;
   const branch = conversation.data?.branch;
   const [sending, setSending] = useState(false);
   const [preparing, setPreparing] = useState(false);
@@ -121,13 +123,20 @@ function Chat() {
     disconnected.current = feed.reconnecting;
   }, [feed.reconnecting, refreshProfile]);
   useEffect(() => {
-    const visible = () => { if (!document.hidden) void refreshProfile().catch(() => {}); };
+    const visible = () => {
+      if (document.hidden) return;
+      refreshConversation();
+      void refreshProfile().catch(() => {});
+    };
     document.addEventListener("visibilitychange", visible);
     return () => document.removeEventListener("visibilitychange", visible);
-  }, [refreshProfile]);
+  }, [refreshProfile, refreshConversation]);
   const bot = bots.find(bot => bot.id === conversation.data?.bot_id);
   const botName = displayBotName(bot, botNames);
   const working = !turnFinished(feed.turn);
+  const canViewInstructions = !!(me?.turn_instructions_enabled || me?.has_turn_instructions);
+  const instructions = useInstructionRecords(id, token, canViewInstructions && !seq && !reviewing &&
+    (!requested || requested === feed.turn?.id), working);
   const enabled = !!queue.data?.enabled;
   const pending = !!queue.data?.items.length;
   const waiting = feed.turn?.status === "waiting_approval";
@@ -140,10 +149,9 @@ function Chat() {
   const target = me?.turn_instructions_enabled && working && feed.turn?.origin === "interactive" ? feed.turn.id : null;
   const choice = interrupted && draft.choice?.turnId === feed.turn?.id ? null :
     text || attachments.length || uploading || draft.choice?.turnId === target ? draft.choice ?? null : null;
-  const review = deliveryDraft(text, me?.task_review_enabled).require_review;
   const edit = draft.edit;
   const { direct, expired, canChoose } = followUpChoice({
-    target: edit ? null : target, preferred: me?.busy_send_mode, choice, hasText: !!text, hasFiles: !!attachments.length || uploading || review,
+    target: edit ? null : target, preferred: me?.busy_send_mode, choice, hasText: !!text, hasFiles: !!attachments.length || uploading,
     queueAvailable: queue.data?.enabled ?? !!me?.conversation_queue_enabled,
   });
   const queueing = enabled && !direct && (working || pending);
@@ -155,19 +163,15 @@ function Chat() {
   const canResume = pausedReady || (interrupted && !!feed.turn?.can_resume && !facts?.uncertain);
   const resumeCommand = (paused || canResume || (interrupted && !!facts?.uncertain)) &&
     !edit && !expired && !attachments.length && resumeCommandPattern.test(text.trim());
-  const sideCommand = !edit && canAsk && !expired && !attachments.length && !uploading
-    ? text.trim().match(sideCommandPattern) : null;
   const tooLong = direct && Array.from(text.trim()).length > 4000;
-  const separate = direct && (!!attachments.length || review);
-  const needsQueue = direct && (waiting && !!text || separate || tooLong);
+  const needsQueue = direct && (waiting && !!text || !!attachments.length || tooLong);
   const busy = working || pending;
   const unavailable = busy && !queueing && !direct && !resumeCommand;
   const editTooLong = !!edit && Array.from(revisionFeedback(edit,text)).length>4000;
   const queueNote = preparing ? "正在读取所选版本…"
     : edit ? editTooLong ? "修改意见与所选位置合计可填 4000 字" : undefined
-    : expired || sideCommand ? undefined
-    : missing.length ? undefined
-    : separate ? review ? "验收要求随新消息发送" : "附件随新消息发送"
+    : expired || missing.length ? undefined
+    : direct && attachments.length ? "附件随新消息发送"
     : tooLong ? "补充本轮支持 1 至 4000 字"
     : !text.trim() && !attachments.length ? undefined
     : direct && waiting ? "处理当前提问或审批后即可补充本轮"
@@ -184,7 +188,7 @@ function Chat() {
     }
     return { action: found.action, anchor: found.anchor };
   }, [token, id, approvalTurn, earlierId]);
-  useDocumentTitle(requested ? reviewing ? "交付审阅" : "执行记录" : (conversation.data?.title ?? "对话"));
+  useDocumentTitle(requested ? reviewing ? "交付审阅" : "历史对话" : (conversation.data?.title ?? "对话"));
   useEffect(() => { if (conversation.data?.bot_id) setActiveBotId(conversation.data.bot_id); }, [conversation.data?.bot_id, setActiveBotId]);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   useLayoutEffect(() => {
@@ -236,7 +240,7 @@ function Chat() {
   const starting=feed.loading||(!conversation.data&&conversation.loading);
   const blocked = resuming || !!feed.error || (!conversation.data&&!conversation.loading) || queue.saving ||
     !!failed || !!missing.length || uploading || sending || preparing;
-  const delegation=useDelegation({store,text,files:attachments,id,bot:conversation.data?.bot_id,refresh:feed.refresh,available:!edit&&!busy&&!review&&!sideCommand&&!blocked&&!starting});
+  const delegation=useDelegation({store,text,files:attachments,id,bot:conversation.data?.bot_id,refresh:feed.refresh,available:!edit&&!busy&&!blocked&&!starting});
   const focusDelegation=new URLSearchParams(location.search).get("delegation");
   async function send(event: FormEvent | null, intent: "default" | "alternate" | "new" = "default") {
     event?.preventDefault();
@@ -250,15 +254,9 @@ function Chat() {
       if (canResume && !cancelling) await resume("message");
       return;
     }
-    if (sideCommand && feed.turn) {
-      setSide({ id: feed.turn.id, text: [side?.id === feed.turn.id ? side.text : "", sideCommand[1]].filter(Boolean).join("\n") });
-      setShowSide(true);
-      store.write({});
-      return;
-    }
     if (!text.trim() && !attachments.length) return;
     if (intent === "alternate") {
-      if (!canChoose || !enabled || !target || review || expired) return;
+      if (!canChoose || !enabled || !target || expired) return;
       if (!direct && (waiting || attachments.length || Array.from(text.trim()).length > 4000)) {
         setError(waiting ? "处理当前提问或审批后即可补充本轮" : attachments.length ? "附件随新消息发送" : "补充本轮支持 1 至 4000 字");
         return;
@@ -268,7 +266,7 @@ function Chat() {
     if(delegation.intercept())return;
     const correction = (intent === "alternate" ? !direct : intent === "default" && direct) && target;
     await submit({
-      text, files: attachments, review, requestId: crypto.randomUUID(), caret: draft.caret,
+      text, files: attachments, requestId: crypto.randomUUID(), caret: draft.caret,
       selection:correction?undefined:{choice:models.current},
       deferred: !correction && busy, instructionFor: correction || undefined,
     });
@@ -296,7 +294,7 @@ function Chat() {
     }
     const body = {
       model_choice: sent.selection?.choice ?? undefined,
-      ...turnPayload(sent.text, sent.files, sent.review),
+      ...turnPayload(sent.text, sent.files, retry && sent.review === true),
       client_msg_id: sent.requestId,
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     };
@@ -405,14 +403,10 @@ function Chat() {
       if (alive.current) setResuming(false);
     }
   }
-  async function exportAs(format: "markdown" | "json") {
-    try { await downloadFile(`/v1/conversations/${id}/export?format=${format}`, token, `conversation-${id}.${format === "markdown" ? "md" : "json"}`); }
-    catch (caught) { setError(errorMessage(caught)); }
-  }
   async function remove() {
     setDeleting(true);
     try { await api.delete(`/v1/conversations/${id}`, token); store.write({}); invalidate("conversations"); navigate("/conversations"); }
-    catch (caught) { setError(errorMessage(caught)); setDeleting(false); }
+    catch (caught) { toast.push(errorMessage(caught), "error"); setDeleting(false); }
   }
 
   async function targetResult(message: Message, choice: EditChoice) {
@@ -432,7 +426,7 @@ function Chat() {
         signoff:data.signoff_version, location:choice.location, edition:choice.edition,
       };
       if (!store.active()) return;
-      if (data.can_decide && !store.read().files?.length && !review) {
+      if (data.can_decide && !store.read().files?.length) {
         store.patch({edit:pin,choice:null});
       } else if (file?.can_download) {
         let copy: DraftFile;
@@ -510,7 +504,7 @@ function Chat() {
       {hasBrowser && <button type="button" aria-expanded={tabOpen} onClick={()=>{setShowSide(false);setBrowser(tabOpen?"":feed.turn!.id);}}>
         <Globe2 size={16} strokeWidth={1.5}/>浏览器</button>}
       {me?.side_questions_enabled && (canAsk || side?.id === feed.turn?.id) &&
-        <button type="button" aria-expanded={!!sideVisible} ref={sideButton} title="侧问 · /side"
+        <button type="button" aria-expanded={!!sideVisible} ref={sideButton}
           onClick={() => {
             if (!feed.turn) return;
             if (side?.id !== feed.turn.id) setSide({ id: feed.turn.id, text: "" });
@@ -539,45 +533,24 @@ function Chat() {
   const ended = feed.turn && !working && feed.turn.status !== "completed";
   const progress = feed.turn && facts && !pausedReady && feed.turn.status !== "completed" &&
     <ChatProgress key={feed.turn.id} turn={{...feed.turn, pause_requested: pausingNow}} facts={facts}
-      openDetail={openDetail} showSide={!!sideVisible} cancelling={cancelling}
+      showSide={!!sideVisible} cancelling={cancelling}
       pending={pending} resuming={resuming} inspect={inspect} />;
   return <div className="ws-session">
     {titleSlot && createPortal(
-      <div className="ws-chat-context">
-        <details ref={optionsMenu} className="ws-chat-menu" onKeyDown={dismissMenu}>
-          <summary aria-label="对话选项" aria-describedby="active-conversation" title={conversation.data?.title}>
-            <h1 id="active-conversation">{conversation.data?.title || "正在读取对话…"}</h1><ChevronDown size={16} strokeWidth={1.5} />
-          </summary>
-          <div onClick={event => {
-            if (!(event.target as Element).closest("button, a")) return;
-            const menu = optionsMenu.current;
-            if (menu?.contains(document.activeElement)) menu.querySelector("summary")?.focus({ preventScroll: true });
-            menu?.removeAttribute("open");
-          }}>
-          <span className="ws-menu-title">{conversation.data?.title}</span>
-          {hasDraft && canPause && <button type="button" disabled={taskPending} onClick={taskClick}>{taskLabel}</button>}
-          {working && (hasDraft || canPause || canResume) && <button type="button" disabled={cancelling || resuming} onClick={() => void cancel()}>停止任务</button>}
-          {ended && openDetail && <button type="button" onClick={openDetail}>执行详情</button>}
-          {ended && original && feed.turn?.status !== "cancelled" && !facts?.risk && !canResume && !hasDraft && !failed &&
-            <button type="button" onClick={() => {
-              store.patch({ text: userText(original.content, original.attachments),
-                files: original.attachments, choice:{mode:"queue",turnId:null} });
-              document.querySelector<HTMLTextAreaElement>(".ws-composer-row textarea")?.focus();
-            }}>编辑原消息</button>}
-          {(me?.turn_instructions_enabled || me?.has_turn_instructions) &&
-            <button type="button" onClick={() => setShowInstructions(true)}>补充记录</button>}
-          {conversation.data?.bot_id && <Link to={`/conversations?assistant=${encodeURIComponent(conversation.data.bot_id)}`}>该助手历史对话</Link>}
-          {me?.task_review_enabled && !review && !edit && (!working || enabled) && <button type="button" onClick={() => {
-            store.patch({ text: "/review " + text, choice: { mode: "queue", turnId: target }, caret: undefined });
+      <ConversationMenu token={token} conversation={conversation.data} onUpdate={conversation.setData}
+        onDelete={() => setConfirmDelete(true)}>
+        {hasDraft && canPause && <button type="button" disabled={taskPending} onClick={taskClick}><Pause size={16} strokeWidth={1.5} />{taskLabel}</button>}
+        {working && (hasDraft || canPause || canResume) && <button type="button" disabled={cancelling || resuming} onClick={() => void cancel()}><Square size={16} strokeWidth={1.5} />停止任务</button>}
+        {openDetail && <button type="button" onClick={openDetail}><ListChecks size={16} strokeWidth={1.5} />执行详情</button>}
+        {ended && original && feed.turn?.status !== "cancelled" && !facts?.risk && !canResume && !hasDraft && !failed &&
+          <button type="button" onClick={() => {
+            store.patch({ text: userText(original.content, original.attachments),
+              files: original.attachments, choice:{mode:"queue",turnId:null} });
             document.querySelector<HTMLTextAreaElement>(".ws-composer-row textarea")?.focus();
-          }}>完成后由我验收</button>}
-          {feed.turn && me?.capabilities?.includes("workbench") && <Link to={`/conversations/${id}?turn=${feed.turn.id}&workbench=1`}>开发工作台</Link>}
-          <button type="button" onClick={() => void exportAs("markdown")}>导出 Markdown</button>
-          <button type="button" onClick={() => void exportAs("json")}>导出 JSON</button>
-          <button type="button" onClick={() => setConfirmDelete(true)}>删除对话</button>
-          </div>
-        </details>
-      </div>, titleSlot)}
+          }}><SquarePen size={16} strokeWidth={1.5} />编辑原消息</button>}
+        {devMode && <Link to="/snapshots"><History size={16} strokeWidth={1.5} />工作区快照</Link>}
+        {feed.turn && me?.capabilities?.includes("workbench") && <Link to={`/conversations/${id}?turn=${feed.turn.id}&workbench=1`}><Terminal size={16} strokeWidth={1.5} />开发工作台</Link>}
+      </ConversationMenu>, titleSlot)}
     {trackedId && detailTurn === trackedId && <ExecutionDialog info={info} close={() => setDetailTurn(null)} inChat/>}
     <div className="workspace-chat ws-chat relative">
     <ChatOutline
@@ -651,9 +624,9 @@ function Chat() {
       </span>}
       {controls}
       </div>
-      {(me?.turn_instructions_enabled || me?.has_turn_instructions) &&
-        <InstructionPanel id={id} token={token} active={working}
-          latestTurn={feed.turn?.id} open={showInstructions} setOpen={setShowInstructions} showTasks={me.execution_records_enabled}
+      {canViewInstructions &&
+        <InstructionPanel records={instructions} token={token} active={working}
+          latestTurn={feed.turn?.id} open={showInstructions} setOpen={setShowInstructions} showTasks={me?.execution_records_enabled}
           sendRetained={!starting && !blocked && !edit && !expired && (!busy || enabled) ? item => void submit({
             text: item.text, files: [], requestId: "instruction-" + item.id, deferred: busy,
           }) : undefined}
@@ -671,15 +644,16 @@ function Chat() {
       {needsQueue && enabled && !expired && <div className="ws-unsent ws-draft-action">
         <span>{queueNote}</span><button type="button" onClick={() => store.patch({ choice: { mode: "queue", turnId: target } })}>改为排队</button>
       </div>}
-      {unavailable && !edit && !expired && target && !attachments.length && !review && !waiting &&
+      {unavailable && !edit && !expired && target && !attachments.length && !waiting &&
         <div className="ws-unsent ws-draft-action"><button type="button" onClick={() => store.patch({ choice: { mode: "direct", turnId: target } })}>改为补充本轮</button></div>}
       {tabEnabled&&me?.capabilities?.includes("browser_places")&&!edit&&<BrowserPlacePicker key={id} chat={id} locked={!!(pending||busy||sending||working)}/>}
       {delegation.panel}
-      {!delegation.open&&<Composer starting={starting} botId={!edit&&!failed?conversation.data?.bot_id:undefined} models={direct||sideCommand||edit?undefined:models} text={text} onChange={value => {
+      {!delegation.open&&<Composer starting={starting} botId={!edit&&!failed?conversation.data?.bot_id:undefined} models={direct||edit?undefined:models} text={text} onChange={value => {
           const next = edit || !value && !attachments.length ? null :
             choice ?? { mode: direct ? "direct" : "queue", turnId: target };
           store.patch({ text: value, choice: next, caret: undefined });
-        }} onSubmit={send} direct={!edit && direct} sideCommand={!!sideCommand} resumeCommand={resumeCommand}
+        }} onSubmit={send} direct={!edit && direct} resumeCommand={resumeCommand}
+        showInstructions={canViewInstructions && (instructions.hasIssue || failed?.instructionFor) ? () => setShowInstructions(true) : undefined}
         separateAction={edit ? "发送修改要求" : undefined}
         context={edit && <div className="ws-attachments"><span className="ws-attachment ws-edit-target">
           <span title={edit.path}>修改 {edit.path}</span>
@@ -687,10 +661,10 @@ function Chat() {
           <button type="button" aria-label="移除修改对象" onClick={()=>store.patch({ edit:undefined,choice:{mode:"queue",turnId:null} })}>×</button>
         </span></div>}
         caret={draft.caret} onCaret={caret => store.patch({ caret })} missing={missing}
-        onAlternateSubmit={!edit && canChoose && !sideCommand && !review ? () => void send(null, "alternate") : undefined}
+        onAlternateSubmit={!edit && canChoose ? () => void send(null, "alternate") : undefined}
         placeholder={edit ? "写下修改要求" : pausedReady ? `给${botName}发消息` : direct ? "补充本次要求" : queueing ? "下一条任务" : `给${botName}发消息`}
         label="消息内容" submitting={sending || resuming} working={working} queueing={!edit && queueing} queueNote={!edit && needsQueue && enabled ? undefined : queueNote} allowTyping
-        blocked={blocked || (resumeCommand && (!canResume || cancelling)) || (edit ? editTooLong || !!attachments.length : !sideCommand && (expired || needsQueue || unavailable))}
+        blocked={blocked || (resumeCommand && (!canResume || cancelling)) || (edit ? editTooLong || !!attachments.length : expired || needsQueue || unavailable)}
         taskAction={taskAction} uploading={uploading} attachments={attachments}
         onAttach={attach} onRemove={(ids) => {
           const files = store.read().files?.filter(file => !ids.includes(file.id)) ?? [];

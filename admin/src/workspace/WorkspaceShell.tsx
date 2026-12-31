@@ -1,7 +1,9 @@
 import { animateList } from "@/components/listMotion";
 import { Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Link, NavLink, Outlet, useLocation, useNavigate, useNavigationType } from "react-router-dom";
+import { DesktopProject } from "./DesktopProject";
+import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate, useNavigationType } from "react-router-dom";
 import {
+  Users,
   ArrowUpRight,
   ChevronDown,
   ChevronRight,
@@ -9,12 +11,14 @@ import {
   Clock3,
   Moon,
   FolderKanban,
-  FolderOpen,
+  Blocks,
+  Cable,
+  Brain,
   History,
-  Inbox,
   LogOut,
   Menu,
   MessageSquare,
+  Pin,
   Plus,
   Search,
   Settings2,
@@ -31,6 +35,7 @@ import { useDialog } from "@/components/useDialog";
 import { BotAvatar, GroupAvatar, UserAvatar, botName } from "./BotAvatar";
 import { WorkspaceProvider, useWorkspace } from "./WorkspaceContext";
 import { UnreadCount } from "./UnreadCount";
+import { isSharedRoom, onDesktop, type ListedTeam } from "./sharedTeams";
 import { Results } from "./Discovery";
 import { usePresence } from "./usePresence";
 import { dismissMenu, useMenu } from "./dismissMenu";
@@ -57,8 +62,6 @@ function Navigation({ onNavigate }: { onNavigate?: () => void }) {
     botPresence,
     conversations,
     recentChats,
-    notices,
-    decisions,
     summaryOnly,
     activeBot,
     selectBot,
@@ -66,7 +69,9 @@ function Navigation({ onNavigate }: { onNavigate?: () => void }) {
     refresh,
   } = useWorkspace();
   const location = useLocation();
-  const unreadChats = recentChats.items.filter(chat => chat.unreadCount);
+  const pinnedChats = recentChats.items.filter(chat => chat.pinned_at)
+    .sort((a, b) => (b.pinned_at ?? "").localeCompare(a.pinned_at ?? ""));
+  const unreadChats = recentChats.items.filter(chat => chat.unreadCount && !chat.pinned_at);
   const [query, setQuery] = useState("");
   const { cycle } = useTheme();
   const openSearch = useRef<HTMLButtonElement>(null);
@@ -77,21 +82,8 @@ function Navigation({ onNavigate }: { onNavigate?: () => void }) {
   };
   const [searching, setSearching] = useState(false);
   const [moreBots, setMoreBots] = useState(false);
-  const history = !!me?.execution_records_enabled;
-  const hasAttention = decisions > 0;
-  const inboxTarget = history ? "/executions" : "/approvals";
-  const inInbox =
-    location.pathname === "/executions" ||
-    location.pathname.startsWith("/approvals") ||
-    location.pathname.startsWith("/notifications");
-  const inLibrary =
-    location.pathname.startsWith("/files") ||
-    location.pathname.startsWith("/memories") ||
-    location.pathname.startsWith("/skills") ||
-    location.pathname.startsWith("/snapshots");
-  const inAutomation =
-    location.pathname.startsWith("/jobs") ||
-    location.pathname.startsWith("/goals");
+  const inSkills = location.pathname.startsWith("/skills");
+  const inJobs = location.pathname.startsWith("/jobs");
   const accountMenu = useMenu();
   function leave() {
     accountMenu.current?.removeAttribute("open");
@@ -100,6 +92,7 @@ function Navigation({ onNavigate }: { onNavigate?: () => void }) {
   }
   const inProjects = location.pathname.startsWith("/projects");
   const inTeams = location.pathname.startsWith("/teams");
+  const createTeam = me?.bot_teams_enabled && (!me.capabilities?.includes("desktop_gateway") || onDesktop());
   const teamsEnabled = !!(me?.bot_teams_enabled || me?.has_bot_teams);
   const projectsEnabled = !!me?.capabilities?.some(
     (c) => c === "project_sharing" || c === "project_history",
@@ -113,15 +106,17 @@ function Navigation({ onNavigate }: { onNavigate?: () => void }) {
   const shortcuts = [
     { label: "新建对话", to: activeBot ? "/?bot=" + encodeURIComponent(activeBot.id) : "/", icon: Plus },
     { label: "新建助手", to: "/bots?new=1", icon: Plus },
-    ...(me?.bot_teams_enabled ? [{ label: "新建群聊", to: "/teams?new=1", icon: Plus }] : []),
+    ...(createTeam ? [{ label: "新建群聊", to: "/teams?new=1", icon: Plus }] : []),
     { label: "更换我的头像", to: "/account?avatar=1", icon: Settings2 },
-    { label: "待我处理", to: history ? "/executions?filter=attention" : "/approvals", icon: Inbox },
-    { label: "资料库与文件", to: "/files", icon: FolderOpen },
-    { label: "定时任务与自动化", to: "/jobs", icon: Clock3 },
-    { label: "通知", to: "/notifications", icon: Inbox },
+    { label: "技能", to: "/skills", icon: Blocks },
+    { label: "MCP", to: "/mcp", icon: Cable },
+    { label: "记忆", to: "/memories", icon: Brain },
+    ...(devMode ? [{ label: "工作区快照", to: "/snapshots", icon: History }] : []),
+    { label: "定时任务", to: "/jobs", icon: Clock3 },
+    { label: "事件触发", to: "/webhooks", icon: Settings2 },
     { label: "偏好设置", to: "/settings", icon: Settings2 },
     ...(showConnections ? [{ label: "服务与凭证", to: "/connections", icon: Settings2 }] : []),
-  ].filter(item => term ? item.label.includes(term) : item.icon === Plus);
+  ].filter(item => term ? item.label.toLowerCase().includes(term.toLowerCase()) : item.icon === Plus);
   const sortedBots = bots
     .map((bot) => {
       const liveRank = botPresence.has(bot.id) ? 500 : 0;
@@ -134,7 +129,7 @@ function Navigation({ onNavigate }: { onNavigate?: () => void }) {
     .sort((a, b) => b.rank - a.rank)
     .map(({ bot }) => bot);
   const visibleBots = moreBots ? sortedBots : sortedBots.slice(0, 6);
-  const visibleTeams = teams.slice(0, 6);
+  const visibleTeams: ListedTeam[] = teams.slice(0, 6);
   const visibleProjects = projects.slice(0, 5);
 
   return (
@@ -186,34 +181,23 @@ function Navigation({ onNavigate }: { onNavigate?: () => void }) {
       {!searching && (
         <nav aria-label="常用功能" className="ws-hub-nav">
           <Link
-            to={inboxTarget}
-            className={`ws-hub-link ${inInbox ? "is-active" : ""}`}
+            to="/skills"
+            className={`ws-hub-link ${inSkills ? "is-active" : ""}`}
             onClick={leave}
-            aria-current={inInbox ? "page" : undefined}
+            aria-current={inSkills ? "page" : undefined}
           >
-            <Inbox size={16} strokeWidth={1.5} />
-            <span>待办与动态</span>
-            {hasAttention && (
-              <strong className="ws-nav-count" aria-label={`${decisions} 项待处理`}>
-                {decisions > 99 ? "99+" : decisions}
-              </strong>
-            )}
-            {notices > 0 && <i className="ws-unread-dot" title={`${notices} 条未读`} />}
+            <Blocks size={16} strokeWidth={1.5} />
+            <span>技能</span>
           </Link>
-          <Link
-            to="/files"
-            className={`ws-hub-link ${inLibrary ? "is-active" : ""}`}
-            onClick={leave}
-            aria-current={inLibrary ? "page" : undefined}
-          >
-            <FolderOpen size={16} strokeWidth={1.5} />
-            <span>资料库</span>
-          </Link>
+          <NavLink to="/mcp" className={({isActive}) => isActive ? "ws-hub-link is-active" : "ws-hub-link"} onClick={leave}>
+            <Cable size={16} strokeWidth={1.5} />
+            <span>MCP</span>
+          </NavLink>
           <Link
             to="/jobs"
-            className={`ws-hub-link ${inAutomation ? "is-active" : ""}`}
+            className={`ws-hub-link ${inJobs ? "is-active" : ""}`}
             onClick={leave}
-            aria-current={inAutomation ? "page" : undefined}
+            aria-current={inJobs ? "page" : undefined}
           >
             <Clock3 size={16} strokeWidth={1.5} />
             <span>定时任务</span>
@@ -259,9 +243,8 @@ function Navigation({ onNavigate }: { onNavigate?: () => void }) {
                 const isBotActive =
                   !inTeams &&
                   !inProjects &&
-                  !inInbox &&
-                  !inLibrary &&
-                  !inAutomation &&
+                  !inSkills &&
+                  !inJobs &&
                   activeBot?.id === bot.id &&
                   (location.pathname === "/" || location.pathname.startsWith("/conversations/"));
                 return (
@@ -312,7 +295,7 @@ function Navigation({ onNavigate }: { onNavigate?: () => void }) {
                   <Link to={teamsEnabled ? "/teams" : "/projects"} onClick={leave}>
                     {teamsEnabled ? "全部群聊" : "全部协作项目"}
                   </Link>
-                  {me?.bot_teams_enabled && (
+                  {createTeam && (
                     <Link to="/teams?new=1" onClick={leave}>
                       <Plus size={14} strokeWidth={1.5} />新建群聊
                     </Link>
@@ -330,6 +313,8 @@ function Navigation({ onNavigate }: { onNavigate?: () => void }) {
                       >
                         <GroupAvatar group={team} size="xs" />
                         <span>{team.name}</span>
+                        {isSharedRoom(team.id) && <Users className="shrink-0" size={14} aria-label="共享群" role="img" />}
+                        <UnreadCount count={team.unread_count} />
                         {team.my_status === "invited" ? (
                           <span className="ws-bot-live" data-state="waiting">邀请</span>
                         ) : team.pending_approvals > 0 ? (
@@ -375,6 +360,18 @@ function Navigation({ onNavigate }: { onNavigate?: () => void }) {
               </button>
             )}
             <div className="ws-history-bar">
+              {pinnedChats.length > 0 && (
+                <nav aria-label="置顶对话" ref={animateList}>
+                  {pinnedChats.map(chat => (
+                    <NavLink key={chat.id} to={`/conversations/${chat.id}`} onClick={leave} title={chat.title}
+                      className={({ isActive }) => `ws-channel-row ${isActive ? "is-active" : ""}`}>
+                      <Pin size={16} strokeWidth={1.5} />
+                      <span>{chat.title || "新对话"}</span>
+                      <UnreadCount count={chat.unreadCount} />
+                    </NavLink>
+                  ))}
+                </nav>
+              )}
               <NavLink
                 to="/conversations"
                 end
@@ -448,7 +445,7 @@ function usePageScroll() {
     if (!page?.classList.contains("ws-main-page")) return;
     const history = positions.current;
     const top = history.get(type === "POP" ? key : state?.restoreKey) ?? 0;
-    const list = ["/search", "/files", "/notifications", "/conversations", "/approvals"].includes(
+    const list = ["/search", "/files", "/conversations", "/jobs/runs"].includes(
       pathname,
     );
     if (list || type !== "REPLACE") page.scrollTop = top;
@@ -531,11 +528,7 @@ function Shell() {
       openSearch();
     };
     window.addEventListener("keydown", quick);
-    window.addEventListener("wency:search", openSearch);
-    return () => {
-      window.removeEventListener("keydown", quick);
-      window.removeEventListener("wency:search", openSearch);
-    };
+    return () => window.removeEventListener("keydown", quick);
   }, [desktop, setDrawer, details, setDetails, chat, navigate, activeBot]);
   const shellRef = useRef<HTMLDivElement>(null);
   const { present: drawerPresent, panel: drawerRef, scrim: drawerScrim } = usePresence(drawer, "left");
@@ -688,6 +681,7 @@ function Shell() {
               <span>职责与提示词</span>
               <p>{activeBot?.system_prompt || "未填写职责"}</p>
             </div>
+            {onDesktop() && activeBot && <DesktopProject key={activeBot.id} bot={activeBot.id} />}
             <nav className="ws-detail-links">
               <Link to="/memories" onClick={() => setDetails(false)}>
                 记忆
@@ -701,10 +695,34 @@ function Shell() {
   );
 }
 
+function SharedShell() {
+  const { me, logout } = useAuth();
+  const { pathname } = useLocation();
+  const room = /^\/teams\/st-[a-zA-Z0-9_-]+\/?$/.test(pathname);
+  if (!room && pathname !== "/teams") return <Navigate to="/teams" replace />;
+  return <div className="workspace-app ws-app">
+    <aside className="ws-sidebar">
+      <div className="flex h-full flex-col items-start gap-4 p-4">
+        <Brand />
+        <Link to="/teams" className="btn btn-ghost">共享群聊</Link>
+        <p className="up-meta">在 Wency 桌面端使用个人助手和本机项目。</p>
+        <span className="mt-auto">{me?.user.name}</span>
+        <button className="btn btn-ghost" onClick={() => logout()}>退出登录</button>
+      </div>
+    </aside>
+    <section className="ws-main-column">
+      <main className={room ? "workspace-main ws-main ws-main-chat" : "workspace-main ws-main ws-main-page"}>
+        <Suspense fallback={<p role="status">正在打开群聊…</p>}><PageContent titleSlot={null} /></Suspense>
+      </main>
+    </section>
+  </div>;
+}
+
 export function WorkspaceShell() {
+  const { me } = useAuth();
   return (
     <WorkspaceProvider>
-      <Shell />
+      {me?.capabilities?.includes("desktop_gateway") && !onDesktop() ? <SharedShell /> : <Shell />}
     </WorkspaceProvider>
   );
 }

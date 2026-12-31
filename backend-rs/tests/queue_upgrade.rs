@@ -153,6 +153,18 @@ async fn old_database_export_backup_and_isolated_restore_keep_pending_inputs_sep
 
     let state = build_state(config.clone()).await.unwrap();
     check_legacy(&state.db).await;
+    let old = db::conversations::find(&state.db, "old", "default")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(old.pinned_at.is_none());
+    let pinned = db::conversations::update(&state.db, "old", "default", None, None, Some(true))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(pinned.pinned_at.is_some());
+    assert_eq!(pinned.title, "earlier");
+    assert_eq!(pinned.updated_at, old.updated_at);
     assert!(!db::teams::has_history(&state.db, "default").await.unwrap());
     sqlx::raw_sql("INSERT INTO conversations(id,title,created_at,updated_at) VALUES('fork','fork','t','t');
         INSERT INTO conversation_forks(conversation_id,source_id,user_id,request_id,version,message_seq,message_count,draft,attachments_json,created_at)
@@ -280,6 +292,11 @@ async fn old_database_export_backup_and_isolated_restore_keep_pending_inputs_sep
     config.turn_instructions_enabled = false;
     let restored = build_state(config).await.unwrap();
     check_legacy(&restored.db).await;
+    let recovered = db::conversations::find(&restored.db, "old", "default")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(recovered.pinned_at, pinned.pinned_at);
     let team = db::teams::page(&restored.db, "default", "team", i64::MAX, 50)
         .await
         .unwrap();

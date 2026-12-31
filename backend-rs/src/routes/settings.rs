@@ -50,6 +50,16 @@ pub async fn update(
     device: Device,
     Json(body): Json<UpdateRequest>,
 ) -> ApiResult<Json<crate::services::settings::types::UserSettingsView>> {
+    if state.config.gateway_only {
+        let admin = crate::auth::user_is_admin(&state, &device.user_id).await?;
+        for name in body.values.keys() {
+            if name != "user_avatar"
+                && !(admin && matches!(name.as_str(), "model" | "model_provider"))
+            {
+                return Err(ApiError::Forbidden("请在本机工作区调整个人偏好".into()));
+            }
+        }
+    }
     let allowed = [
         "user_avatar",
         "busy_send_mode",

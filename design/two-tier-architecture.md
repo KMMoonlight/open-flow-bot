@@ -4,6 +4,8 @@ WencyBot 运行在用户自己的服务器上，通过浏览器提供会话、�
 
 关联阅读：[后端完整参考](../docs/reference.md)、[服务端实现](../backend-rs/README.md)、[控制台](../admin/README.md)、[Personal Agent 模块地图](../research/personal-agent-module-map.md)。
 
+桌面版后续设计见 [Tauri 本地 Agent、模型网关与多人群聊改造方案](tauri-local-agent.md)。下文描述现有服务端执行方式。
+
 ## 架构
 
 ```text

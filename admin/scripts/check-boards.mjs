@@ -180,11 +180,22 @@ async function api(ctx,n){
 }
 async function web(ctx){
  testOrder=true;
- const pc=await ctx.page('/teams/'+ctx.team.id,false,false);
+ const pc=await ctx.page('/teams/'+ctx.team.id,false,false,ctx.alice,{width:1366,height:768});
  pc.setDefaultTimeout(16000);
  await pc.getByRole('link',{name:'任务板'}).click();
  await button(pc,'新建任务').click();
- await pc.getByLabel('从技能模板创建').selectOption('csv');
+ assert.equal(await pc.getByLabel(/从技能模板创建|从已启用的技能版本创建/).count(),0);
+ await pc.getByPlaceholder('这次要交付什么？').fill('整理两份 CSV');
+ await pc.getByLabel('T1 分工').selectOption('write');
+ await pc.getByLabel('任务内容').fill('按完整行合并去重');
+ await pc.getByLabel('验收条件').fill('按首次出现顺序输出');
+ await pc.getByLabel('文件名').fill('交付.csv');
+ await button(pc,'添加分工').click();
+ await pc.getByLabel('T2 分工').selectOption('verify');
+ await pc.getByLabel('T2 负责人').selectOption(ctx.review.id);
+ await pc.getByLabel('任务内容').last().fill('核验交付文件');
+ await pc.getByLabel('验收条件').last().fill('核对表头和行数');
+ await pc.getByRole('radio',{name:'T1'}).check();
  assert.equal(await pc.getByLabel('业务要求行数（选填）').inputValue(),'');
  await pc.locator('input[type=file]').first().setInputFiles([{name:'一组.csv',mimeType:'text/csv',buffer:Buffer.from(left)},{name:'二组.csv',mimeType:'text/csv',buffer:Buffer.from(right)}]);
  await visible(pc,'二组.csv');
@@ -205,17 +216,33 @@ async function web(ctx){
  await pc.getByText(/历史版本与修改记录/).first().click();
  const [prior]=await Promise.all([pc.waitForEvent('download'),button(pc,'下载旧版 交付.csv').first().click()]);
  assert.equal(await readFile(await prior.path(),'utf8'),reversed);
- const mobile=await ctx.page(new URL(pc.url()).pathname+new URL(pc.url()).search,true,false);
- await button(mobile,'确认交付').waitFor();
- await capture(ctx,mobile,'boards-mobile');
+ await pc.reload();
+ await button(pc,'确认交付').waitFor();
  const [download]=await Promise.all([pc.waitForEvent('download'),button(pc,'下载 交付.csv').first().click()]);
  assert.equal(await readFile(await download.path(),'utf8'),merged);
- await button(mobile,'确认交付').click();
- await visible(mobile,'已通过');
- await mobile.reload();await visible(mobile,'已通过');
- await mobile.getByText(/人工确认 ·/).waitFor();
- await mobile.close();await pc.close();
- console.log('PASS C2 UI planner, CSV uploads, scoped approval, mobile verification, pinned download and final receipt');
+ await button(pc,'确认交付').click();
+ await visible(pc,'已通过');
+ await pc.reload();await visible(pc,'已通过');
+ await pc.getByText(/人工确认 ·/).waitFor();
+ const board_id=new URL(pc.url()).searchParams.get('board');
+ let saved=await ctx.request('/skill-library',{kind:'csv',bot_id:ctx.dev.id,save:true,board_id,target:5});
+ saved=(await ctx.request('/skill-library')).entries.find(entry=>entry.id===saved.id);
+ for(const action of ['repair','test','activate']){
+   const release=saved.versions[0];
+   if(action==='repair'&&!release.missing.length)continue;
+   saved=await ctx.request('/skill-library/'+saved.id,{revision:saved.revision,version:1,action,
+     grant:action==='repair'?release.missing:release.manifest.tools});
+ }
+ await pc.reload();
+ await button(pc,'新建任务').click();
+ const choices=pc.getByLabel('从已启用的技能版本创建');
+ await choices.selectOption(saved.id);
+ assert.equal(await choices.count(),0);
+ assert.equal(await pc.getByLabel('文件名').inputValue(),'交付.csv');
+ assert.equal(await pc.getByLabel('业务要求行数（选填）').inputValue(),'5');
+ assert.equal(await pc.getByPlaceholder('这次要交付什么？').inputValue(),saved.versions[0].manifest.title);
+ await pc.close();
+ console.log('PASS desktop blank planner, CSV uploads, scoped approval, pinned download, final receipt and account version reuse');
  console.log('PASS UX04.4 automatic row count, out-of-order first version rejected at record 4, both versions pinned and human sign-off separate');
 }
 await fixture(async env=>{

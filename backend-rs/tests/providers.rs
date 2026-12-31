@@ -472,7 +472,7 @@ async fn openai_provider_does_not_rotate_after_a_bad_request() {
 const GEMINI_SSE: &str = concat!(
     "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Hello\"}]}}],\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":5}}\n\n",
     "data: {\"candidates\":[{\"content\":{\"parts\":[{\"functionCall\":{\"name\":\"shell\",\"args\":{\"command\":\"echo hi\"}}}]}}]}\n\n",
-    "data: {}\n\n",
+    "data: {\"candidates\":[{\"finishReason\":\"STOP\"}]}\n\n",
 );
 
 async fn gemini_stream(headers: HeaderMap, Json(payload): Json<Value>) -> impl IntoResponse {

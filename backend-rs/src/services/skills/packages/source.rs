@@ -13,71 +13,6 @@ const MAX_COUNT: usize = 256;
 const DOC: &str = "SKILL.md";
 pub type Upload = Vec<(String, Vec<u8>)>;
 
-pub fn market() -> ApiResult<Vec<MarketSkill>> {
-    let mut items: Vec<_> = crate::services::library::catalog()?
-        .into_iter()
-        .map(|m| MarketSkill {
-            category: if m.kind == "project" {
-                "开发"
-            } else {
-                "办公"
-            }
-            .into(),
-            source: format!("market:{}", m.name),
-            name: m.name,
-            title: m.title,
-            description: m.description,
-        })
-        .collect();
-    for (name, title, category, description) in [
-        (
-            "pdf",
-            "PDF 文档",
-            "办公",
-            "读取、创建和检查 PDF，核对页面渲染和排版。",
-        ),
-        (
-            "jupyter-notebook",
-            "Jupyter 笔记本",
-            "数据",
-            "创建和修改用于实验、分析或教学的笔记本。",
-        ),
-        (
-            "gh-address-comments",
-            "处理代码评审",
-            "开发",
-            "整理当前分支的 GitHub 评审意见并逐条处理。",
-        ),
-        (
-            "playwright",
-            "浏览器操作",
-            "开发",
-            "从终端操作浏览器，复现交互、采集页面和截图。",
-        ),
-        (
-            "notion-meeting-intelligence",
-            "会议准备",
-            "办公",
-            "根据 Notion 资料整理议程和参会者阅读材料。",
-        ),
-        (
-            "gh-fix-ci",
-            "检查 CI 失败",
-            "开发",
-            "定位 GitHub Actions 失败的检查，整理日志与修复计划。",
-        ),
-    ] {
-        items.push(MarketSkill {
-            name: name.into(),
-            title: title.into(),
-            category: category.into(),
-            description: description.into(),
-            source: format!("https://github.com/openai/skills/tree/main/skills/.curated/{name}"),
-        });
-    }
-    Ok(items)
-}
-
 pub(super) fn github(source: &str) -> ApiResult<(String, String)> {
     let rest = source
         .strip_prefix("https://github.com/")
@@ -445,7 +380,7 @@ fn parse(
     .into_iter()
     .find(|v| !v.is_empty())
     .unwrap_or_else(|| digest[..12].to_owned());
-    let mut tools = match &meta["allowed-tools"] {
+    let tools = match &meta["allowed-tools"] {
         Value::Sequence(list) => list.iter().map(scalar).filter(|s| !s.is_empty()).collect(),
         v => scalar(v)
             .split([',', ' '])
@@ -453,13 +388,6 @@ fn parse(
             .map(str::to_string)
             .collect(),
     };
-    if source.starts_with("market:") {
-        let m = crate::services::library::catalog()?
-            .into_iter()
-            .find(|m| m.name == name)
-            .ok_or("请选择市场中的技能")?;
-        tools = m.tools;
-    }
     let package = SkillPackage {
         name,
         description,
@@ -500,27 +428,19 @@ pub async fn prepare(
         if !uploads.is_empty() {
             return Err("每次请选择一种来源".into());
         }
-        if let Some(name) = source.strip_prefix("market:") {
-            let m = crate::services::library::catalog()?
-                .into_iter()
-                .find(|m| m.name == name)
-                .ok_or("市场中没有此技能")?;
-            uploads.push((DOC.into(), m.content.into_bytes()));
+        let (url, path) = if source.starts_with(directory::PREFIX) {
+            source = source.trim_end_matches('/').to_owned();
+            let (repo, _) = directory::repository(&source)?;
+            github(&format!("https://github.com/{repo}"))?
         } else {
-            let (url, path) = if source.starts_with(directory::PREFIX) {
-                source = source.trim_end_matches('/').to_owned();
-                let (repo, _) = directory::repository(&source)?;
-                github(&format!("https://github.com/{repo}"))?
-            } else {
-                github(&source)?
-            };
-            let bytes = fetch(&url).await?;
-            return tokio::task::spawn_blocking(move || {
-                read_zip(source, bytes, &path, choice.as_deref())
-            })
-            .await
-            .map_err(ApiError::internal)?;
-        }
+            github(&source)?
+        };
+        let bytes = fetch(&url).await?;
+        return tokio::task::spawn_blocking(move || {
+            read_zip(source, bytes, &path, choice.as_deref())
+        })
+        .await
+        .map_err(ApiError::internal)?;
     }
     tokio::task::spawn_blocking(move || {
         if uploads.len() == 1 {

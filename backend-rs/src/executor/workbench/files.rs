@@ -63,6 +63,10 @@ pub fn path(root: &Path, name: &str) -> ApiResult<PathBuf> {
 fn open(path: &Path) -> ApiResult<std::fs::File> {
     let mut opts = std::fs::OpenOptions::new();
     opts.read(true);
+    #[cfg(target_os = "macos")]
+    if crate::desktop::grants::enabled() {
+        return guard::regular(path, &mut opts).map_err(|_| missing());
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;

@@ -8,15 +8,13 @@ export function ResultActions({
   message,
   edition,
   close,
-  inspect,
   share,
   documents,
 }: {
-  inspect?: () => void;
   share: boolean;
   documents: boolean;
   message: Message;
-  edition: number;
+  edition?: number;
   close: () => void;
 }) {
   const [action, select] = useState("");
@@ -32,19 +30,14 @@ export function ResultActions({
         }
       }}
     >
-      <div className="ws-result-options">
-        <header>
-          <strong>第 {edition} 版</strong>
-          {inspect && <button type="button" onClick={() => { close(); inspect(); }}>执行详情</button>}
-          <button type="button" onClick={close}>收起</button>
-        </header>
-        {(share || documents) && <section aria-label="交付">
-          {share && <button type="button" aria-pressed={action === "share"} onClick={() => select("share")}>分享与交接</button>}
-          {documents && <button type="button" aria-pressed={action === "export"} onClick={() => select("export")}>
-            发送文档
-          </button>}
-        </section>}
-      </div>
+      <section className="ws-result-options" aria-label="交付">
+        {edition && <strong>第 {edition} 版</strong>}
+        {share && <button type="button" aria-pressed={action === "share"} onClick={() => select("share")}>分享与交接</button>}
+        {documents && <button type="button" aria-pressed={action === "export"} onClick={() => select("export")}>
+          发送文档
+        </button>}
+        <button type="button" onClick={close}>收起</button>
+      </section>
       <Suspense fallback={<p role="status">正在准备…</p>}>
         {share && action === "share" && <ShareResult origin={message.turn_id ?? message.id} />}
         {documents && action === "export" && <DocumentExport message={message} />}

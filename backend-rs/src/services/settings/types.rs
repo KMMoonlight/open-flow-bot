@@ -6,10 +6,11 @@ use sqlx::SqlitePool;
 use crate::config::DEFAULT_MAX_STEPS;
 use crate::services::notification_prefs::Prefs as NotificationPrefs;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ApprovalMode {
     Dangerous,
     Strict,
+    #[default]
     Smart,
     Off,
 }
@@ -100,9 +101,9 @@ impl UserSettings {
             raw: HashMap::new(),
             model_provider: String::new(),
             model: String::new(),
-            approval_mode: ApprovalMode::Dangerous,
+            approval_mode: ApprovalMode::default(),
             approval_enabled: true,
-            auto_memory: false,
+            auto_memory: true,
             max_steps: DEFAULT_MAX_STEPS,
             max_context_tokens: 12_000,
             daily_token_budget: 0,
@@ -166,7 +167,7 @@ impl UserSettings {
             approval_mode: self
                 .raw("approval_mode")
                 .map(str::to_owned)
-                .unwrap_or_else(|| ApprovalMode::Dangerous.as_str().to_string()),
+                .unwrap_or_else(|| self.approval_mode.to_string()),
             approval_enabled: self.approval_enabled,
             auto_memory: self.auto_memory,
             max_steps: self.max_steps,
@@ -189,12 +190,12 @@ impl UserSettings {
     fn reparse(&mut self) {
         self.model_provider = self.raw("model_provider").unwrap_or_default().to_string();
         self.model = self.raw("model").unwrap_or_default().to_string();
-        self.approval_mode = ApprovalMode::parse(
-            self.raw("approval_mode")
-                .unwrap_or(ApprovalMode::Dangerous.as_str()),
-        );
+        self.approval_mode = self
+            .raw("approval_mode")
+            .map(ApprovalMode::parse)
+            .unwrap_or_default();
         self.approval_enabled = self.flag("approval_enabled", true);
-        self.auto_memory = self.flag("auto_memory", false);
+        self.auto_memory = self.flag("auto_memory", true);
         self.max_steps = parse_i64(self.raw("max_steps")).unwrap_or(DEFAULT_MAX_STEPS);
         self.max_context_tokens = parse_i64(self.raw("max_context_tokens")).unwrap_or(12_000);
         self.daily_token_budget = parse_i64(self.raw("daily_token_budget")).unwrap_or(0);
@@ -301,6 +302,7 @@ mod tests {
             raw(&[("scheduler_paused", "no")]),
             raw(&[("auto_memory", "true")]),
             raw(&[("approval_mode", "strict")]),
+            raw(&[("approval_mode", "dangerous")]),
             raw(&[("approval_mode", "smart")]),
             raw(&[("approval_mode", "off")]),
             raw(&[("approval_mode", "weird")]),
@@ -354,7 +356,7 @@ mod tests {
                     "1" | "true" | "yes" | "on"
                 )
             })
-            .unwrap_or(false);
+            .unwrap_or(true);
         let approval_enabled = raw
             .get("approval_enabled")
             .map(|value| {
@@ -371,7 +373,7 @@ mod tests {
         json!({
             "model_provider": raw.get("model_provider").cloned().unwrap_or_default(),
             "model": raw.get("model").cloned().unwrap_or_default(),
-            "approval_mode": raw.get("approval_mode").cloned().unwrap_or_else(|| "dangerous".into()),
+            "approval_mode": raw.get("approval_mode").cloned().unwrap_or_else(|| "smart".into()),
             "approval_enabled": approval_enabled,
             "auto_memory": auto_memory,
             "max_steps": max_steps,
@@ -405,14 +407,15 @@ mod tests {
     }
 
     #[test]
-    fn defaults_match_the_legacy_ones() {
+    fn defaults_enable_automatic_memory() {
         let settings = UserSettings::from_raw(HashMap::new());
         assert_eq!(settings.max_steps, 200);
         assert_eq!(settings.max_context_tokens, 12_000);
         assert_eq!(settings.daily_token_budget, 0);
         assert!(settings.approval_enabled);
-        assert!(!settings.auto_memory);
-        assert_eq!(settings.approval_mode, ApprovalMode::Dangerous);
+        assert!(settings.auto_memory);
+        assert_eq!(settings.approval_mode, ApprovalMode::Smart);
+        assert_eq!(settings.view().approval_mode, "smart");
         assert!(settings.system_prompt.is_empty());
         assert!(settings.always_allow_commands.is_empty());
     }

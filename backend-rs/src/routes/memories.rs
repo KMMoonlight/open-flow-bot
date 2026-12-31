@@ -150,6 +150,7 @@ pub async fn update(
         .await
         .map_err(ApiError::BadRequest)?
         .ok_or_else(|| ApiError::NotFound("memory not found".into()))?;
+    state.runtime.invalidate_memories(&bot_id).await;
     let _ = audit::record(
         &state.db,
         Some(&device.id),
@@ -176,6 +177,7 @@ pub async fn delete(
     {
         return Err(ApiError::NotFound("memory not found".into()));
     }
+    state.runtime.invalidate_memories(&bot_id).await;
     let _ = audit::record(
         &state.db,
         Some(&device.id),

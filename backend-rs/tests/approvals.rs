@@ -716,16 +716,49 @@ async fn expired_approval_resumes_turn_with_denial() {
     assert_eq!(final_turn["status"], "completed");
 }
 
+struct Reviewer(&'static str);
+
+#[async_trait::async_trait]
+impl Provider for Reviewer {
+    async fn stream(
+        &self,
+        messages: Vec<Message>,
+        tools: Vec<Value>,
+        model: &str,
+        tx: tokio::sync::mpsc::Sender<ProviderEvent>,
+    ) -> anyhow::Result<()> {
+        if let Some(input) = messages
+            .last()
+            .and_then(|m| m.content.strip_prefix("[smart-approval]\n"))
+        {
+            let value: Value = serde_json::from_str(input)?;
+            anyhow::ensure!(messages.len() == 2 && tools.is_empty());
+            anyhow::ensure!(
+                value["user_requests"][0]
+                    .as_str()
+                    .is_some_and(|s| !s.is_empty())
+            );
+            tx.send(ProviderEvent::Text(self.0.into())).await?;
+            tx.send(ProviderEvent::Done).await?;
+            return Ok(());
+        }
+        MockProvider.stream(messages, tools, model, tx).await
+    }
+}
+
 #[tokio::test]
 async fn smart_approval_allows_low_risk_calls_without_a_prompt() {
     let (_dir, state, token) = setup().await;
-    update_settings(&state, &token, json!({"approval_mode": "smart"})).await;
+    state
+        .runtime
+        .providers
+        .register("mock", Arc::new(Reviewer("ALLOW")), Some("mock-1".into()));
     let conversation_id = create_conversation(&state, &token).await;
     let turn = send_turn(
         &state,
         &token,
         &conversation_id,
-        "/shell rm -rf /tmp/x # smart-approval:allow",
+        "/shell awk '{sum+=$2} END{print sum}' orders.txt",
         "smart-1",
     )
     .await;
@@ -735,6 +768,40 @@ async fn smart_approval_allows_low_risk_calls_without_a_prompt() {
     let results = tool_messages(&state, &conversation_id).await;
     assert_eq!(results.len(), 1);
     assert_eq!(results[0]["stdout"], "ok\n");
+}
+
+#[tokio::test]
+async fn smart_approval_cannot_authorize_protected_commands() {
+    let (_dir, state, token) = setup().await;
+    state
+        .runtime
+        .providers
+        .register("mock", Arc::new(Reviewer("ALLOW")), Some("mock-1".into()));
+    for (index, command) in [
+        "rm -rf /tmp/x",
+        "cat .env",
+        "git push",
+        "cat notes.txt > report.txt",
+        "python3 -c 'print(1)'",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let conversation_id = create_conversation(&state, &token).await;
+        let turn = send_turn(
+            &state,
+            &token,
+            &conversation_id,
+            &format!("/shell {command}"),
+            &format!("protected-{index}"),
+        )
+        .await;
+        assert_eq!(turn["status"], "waiting_approval", "{command}: {turn}");
+        let approvals = pending(&state, &token).await;
+        assert_eq!(approvals.len(), 1);
+        assert!(tool_messages(&state, &conversation_id).await.is_empty());
+        decide(&state, &token, approvals[0]["id"].as_str().unwrap(), "deny").await;
+    }
 }
 
 #[tokio::test]
@@ -767,13 +834,17 @@ async fn smart_approval_escalates_uncertain_calls_to_the_user() {
 #[tokio::test]
 async fn smart_approval_denies_flagged_calls() {
     let (_dir, state, token) = setup().await;
+    state
+        .runtime
+        .providers
+        .register("mock", Arc::new(Reviewer("DENY")), Some("mock-1".into()));
     update_settings(&state, &token, json!({"approval_mode": "smart"})).await;
     let conversation_id = create_conversation(&state, &token).await;
     let turn = send_turn(
         &state,
         &token,
         &conversation_id,
-        "/shell rm -rf /tmp/x # smart-approval:deny",
+        "/shell rm -rf /tmp/x",
         "smart-3",
     )
     .await;
@@ -794,13 +865,17 @@ async fn smart_approval_denies_flagged_calls() {
 #[tokio::test]
 async fn smart_approval_cannot_bypass_the_hardline_blocklist() {
     let (_dir, state, token) = setup().await;
+    state
+        .runtime
+        .providers
+        .register("mock", Arc::new(Reviewer("ALLOW")), Some("mock-1".into()));
     update_settings(&state, &token, json!({"approval_mode": "smart"})).await;
     let conversation_id = create_conversation(&state, &token).await;
     let turn = send_turn(
         &state,
         &token,
         &conversation_id,
-        "/shell rm -rf / # smart-approval:allow",
+        "/shell rm -rf /",
         "smart-4",
     )
     .await;
@@ -820,13 +895,17 @@ async fn smart_approval_cannot_bypass_the_hardline_blocklist() {
 #[tokio::test]
 async fn smart_approval_never_answers_ask_user() {
     let (_dir, state, token) = setup().await;
+    state
+        .runtime
+        .providers
+        .register("mock", Arc::new(Reviewer("ALLOW")), Some("mock-1".into()));
     update_settings(&state, &token, json!({"approval_mode": "smart"})).await;
     let conversation_id = create_conversation(&state, &token).await;
     let turn = send_turn(
         &state,
         &token,
         &conversation_id,
-        "/ask Which city? smart-approval:allow | Tokyo | Paris",
+        "/ask Which city? | Tokyo | Paris",
         "smart-5",
     )
     .await;

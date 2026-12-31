@@ -1,6 +1,5 @@
 import { animateList } from "@/components/listMotion";
 import { FilePages, useFilePage } from "@/workspace/FileList";
-import { HubHeader } from "@/workspace/HubTabs";
 import { useDevMode } from "@/devMode";
 import { useListParams, useListReturn } from "@/useListParams";
 import { Discovery, FindField } from "@/workspace/Discovery";
@@ -27,6 +26,7 @@ import {
 } from "@/api";
 import { useDocumentTitle } from "@/hooks";
 import {
+  PageHeader,
   Button,
   Card,
   ConfirmDialog,
@@ -179,8 +179,7 @@ export function FilesPage() {
 
   return (
     <div className="animate-fade-up">
-      <HubHeader
-        group="library"
+      <PageHeader
         title="文件"
         actions={
           <>

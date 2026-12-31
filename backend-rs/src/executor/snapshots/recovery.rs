@@ -401,7 +401,8 @@ fn replace(root: &Path, edit: Edit) -> Result<()> {
             let meta = path.symlink_metadata()?;
             ensure!((mode(&meta)? == "100755") == edit.was_executable);
             ensure!(
-                meta.len() as usize == bytes.len() && std::fs::read(&path)? == *bytes,
+                meta.len() as usize == bytes.len()
+                    && crate::executor::guard::read(&path)? == *bytes,
                 "file changed"
             );
         } else {

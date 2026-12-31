@@ -70,7 +70,42 @@ impl FromRequestParts<AppState> for Device {
             .and_then(|value| value.to_str().ok());
         let token = bearer_token(header)
             .ok_or_else(|| ApiError::Unauthorized("missing bearer token".into()))?;
-        authenticate_token(state, &token).await
+        let device = authenticate_token(state, &token).await?;
+        if !state.config.gateway_only
+            && state.config.runs_on_desktop(&device.user_id)
+            && !matches!(
+                parts.method,
+                axum::http::Method::GET | axum::http::Method::HEAD
+            )
+        {
+            let route = parts
+                .extensions
+                .get::<axum::extract::OriginalUri>()
+                .map_or(parts.uri.path(), |v| v.0.path());
+            let family = route
+                .strip_prefix("/v1/")
+                .and_then(|s| s.split('/').next())
+                .unwrap_or_default();
+            if !matches!(
+                family,
+                "inference"
+                    | "shared-teams"
+                    | "auth"
+                    | "pair"
+                    | "devices"
+                    | "users"
+                    | "config"
+                    | "model-profiles"
+                    | "providers"
+                    | "settings"
+                    | "secrets"
+            ) {
+                return Err(ApiError::Conflict(
+                    "个人工作已迁入本机，请在新版桌面端继续".into(),
+                ));
+            }
+        }
+        Ok(device)
     }
 }
 

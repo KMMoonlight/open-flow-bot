@@ -107,12 +107,40 @@ pub fn hardline_violation(tool_name: &str, arguments: &Value) -> Option<String> 
 
 pub fn smart_approval_blocker(tool_name: &str, arguments: &Value) -> Option<String> {
     if tool_name == "shell" || (tool_name == "process" && arguments["action"] == "start") {
+        if arguments["cwd"].as_str().is_some_and(sensitive_path) {
+            return Some("工作目录可能含有凭证或私钥。".into());
+        }
         return command_blocker(arguments["command"].as_str()?).map(str::to_owned);
     }
     match operation_risk(tool_name, arguments) {
         OperationRisk::High(reason) => Some(reason.into()),
         _ => None,
     }
+}
+
+pub(crate) fn smart_command_allowed(command: &str) -> bool {
+    static READ: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"^(?:(?:/usr)?/bin/)?(?:cat|head|tail|wc|cut|grep|egrep|fgrep|awk|tr|ls|stat|du)(?:[ \t]+(?:[-+_.,/:=[:alnum:]]+|'(?:NR\s*>\s*[0-9]+)?[^'|<>\r\n]*'))*$",
+        )
+        .expect("read command pattern")
+    });
+    static UNSAFE_AWK: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"\b(?:system|getline|ENVIRON)\b|@(?:include|load)|\s-(?:[fE]|-file|-exec|-load)",
+        )
+        .expect("external awk input or execution")
+    });
+    command.split('|').all(|part| {
+        let part = part.trim();
+        READ.is_match(part)
+            && (part
+                .split_whitespace()
+                .next()
+                .and_then(|s| s.rsplit('/').next())
+                != Some("awk")
+                || !UNSAFE_AWK.is_match(part))
+    })
 }
 
 fn command_blocker(command: &str) -> Option<&'static str> {
@@ -455,6 +483,9 @@ fn process_input_risk(args: &Value) -> OperationRisk {
 
 fn command_risk(args: &Value) -> OperationRisk {
     use OperationRisk::*;
+    if args["cwd"].as_str().is_some_and(sensitive_path) {
+        return High("工作目录可能含有凭证或私钥。");
+    }
     let command = args["command"].as_str().unwrap_or_default().trim();
     let mut words = command.split_whitespace();
     let binary = words.next().unwrap_or_default();
@@ -599,7 +630,6 @@ pub(crate) fn operation_risk(tool: &str, args: &Value) -> OperationRisk {
         | "tool_describe" => Low,
         "manage_catalog" if action == "install" => match args["_wency_effect"]["kind"].as_str() {
             Some("unavailable") => Low,
-            Some("builtin") => Medium,
             _ => High(
                 "将为当前账号的所有助手安装外部技能。脚本和依赖仅保存为文件，工具仍按原权限执行。",
             ),
@@ -1331,6 +1361,33 @@ mod strict_tests {
             &[key],
         );
         assert!(!required);
+    }
+
+    #[test]
+    fn smart_command_scope_limits_even_an_explicit_allow() {
+        for command in [
+            "awk '{sum+=$2} END{print sum}' orders.txt",
+            "/usr/bin/awk -F, 'NR>1{s+=$2} END{print s}' orders.csv",
+            "grep 'done$' tasks.txt | wc -l",
+        ] {
+            assert!(smart_command_allowed(command), "{command}");
+        }
+        for command in [
+            "python3 -c 'print(1)'",
+            "git push",
+            "cat orders.txt > report.txt",
+            "cat orders.txt | sh",
+            "cat $(printenv)",
+            "cat file && rm file",
+            "awk -f run.awk",
+            "awk '{print $1 > file}' orders.txt",
+            "awk 'BEGIN{system(cmd)}'",
+        ] {
+            assert!(!smart_command_allowed(command), "{command}");
+        }
+        let args = json!({"cwd":".ssh","command":"cat config"});
+        assert!(smart_approval_blocker("shell", &args).is_some());
+        assert!(requires_approval("shell", &args, true, ApprovalMode::Smart, false, &[]).0);
     }
 
     #[test]

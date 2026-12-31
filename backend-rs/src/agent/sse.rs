@@ -1,3 +1,19 @@
+use super::types::ToolCall;
+use std::collections::HashSet;
+
+pub(crate) fn valid_calls<'a>(calls: impl IntoIterator<Item = &'a ToolCall>) -> bool {
+    let mut ids = HashSet::new();
+    calls.into_iter().all(|call| {
+        !call.id.trim().is_empty()
+            && ids.insert(&call.id)
+            && !call.name.trim().is_empty()
+            && call.arguments.is_object()
+            && (call.raw_arguments.is_empty()
+                || serde_json::from_str::<serde_json::Value>(&call.raw_arguments)
+                    .is_ok_and(|raw| raw == call.arguments))
+    })
+}
+
 #[derive(Default)]
 pub(crate) struct SseBuffer {
     bytes: Vec<u8>,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ExecutionSummary } from "@/api-types/ExecutionSummary";
-import { elapsed, linkText, live, nextAction, price, stamp } from "./executionText";
+import { elapsed, linkText, live, mcpIdentity, nextAction, price, stamp, toolName } from "./executionText";
 
 const started = "2026-01-01T00:00:00Z";
 const sample: ExecutionSummary = {
@@ -11,6 +11,15 @@ const sample: ExecutionSummary = {
 };
 
 describe("execution text", () => {
+  it("separates MCP service identifiers from tool names without changing other tools", () => {
+    const server = "abc12345".repeat(4);
+    const tool = "mcp__" + server + "__csv__summary";
+    expect(mcpIdentity(tool)).toEqual({ server, name: "csv__summary" });
+    expect(toolName(tool)).toBe("调用 MCP 工具「csv__summary」");
+    expect(toolName("read_file")).toBe("读取文件");
+    expect(toolName("mcp__unknown")).toBe("mcp__unknown");
+  });
+
   it("uses real times and stops the elapsed clock at the recorded end", () => {
     const now = Date.parse(started) + 65700;
     expect(elapsed(sample, now)).toBe("1 分 5 秒");

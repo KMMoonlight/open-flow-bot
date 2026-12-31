@@ -195,6 +195,11 @@ async fn run_job_creates_conversation_and_turn() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(run["status"], "completed");
     assert_eq!(run["run"]["status"], "completed");
+    let (status, history) = call(&state, &token, "GET", "/v1/job-runs", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(history["items"][0]["job_name"], "one shot");
+    assert!(run["run"]["turn_id"].is_string());
+    assert_eq!(history["items"][0]["run"]["turn_id"], run["run"]["turn_id"]);
 
     let (_, conversations) = call(&state, &token, "GET", "/v1/conversations", None).await;
     let conversation = conversations
@@ -213,6 +218,67 @@ async fn run_job_creates_conversation_and_turn() {
     let (_, fresh) = call(&state, &token, "GET", &format!("/v1/jobs/{job_id}"), None).await;
     assert_eq!(fresh["enabled"], false);
     assert!(fresh["next_run_at"].is_null());
+}
+
+#[tokio::test]
+async fn job_history_scopes_filters_and_pages_across_equal_timestamps() {
+    let (_dir, state, token) = setup().await;
+    for name in ["alpha", "beta", "private"] {
+        sqlx::query(
+            "INSERT INTO jobs(id,name,schedule,kind,timezone,prompt,created_at,updated_at,user_id)
+             VALUES(?1,?1,'every 1h','interval','UTC','hidden','2026-01-01','2026-01-01',?2)",
+        )
+        .bind(name)
+        .bind(if name == "private" {
+            "other"
+        } else {
+            "default"
+        })
+        .execute(&state.db)
+        .await
+        .unwrap();
+    }
+    for i in 0..23 {
+        let job = match i {
+            22 => "private",
+            21 => "beta",
+            _ => "alpha",
+        };
+        sqlx::query(
+            "INSERT INTO job_runs(id,job_id,status,started_at,output)
+             VALUES(?,?,'completed','2026-01-01T02:00:00Z','ok')",
+        )
+        .bind(format!("run-{i:02}"))
+        .bind(job)
+        .execute(&state.db)
+        .await
+        .unwrap();
+    }
+    let get = async |query: &str| {
+        let (status, page) =
+            call(&state, &token, "GET", &format!("/v1/job-runs{query}"), None).await;
+        assert_eq!(status, StatusCode::OK);
+        page
+    };
+    let page = get("").await;
+    assert_eq!(page["items"].as_array().unwrap().len(), 20);
+    assert_eq!(page["items"][0]["job_name"], "beta");
+    assert_eq!(page["next_before"], "run-02");
+    assert!(!page.to_string().contains("hidden"));
+    let older = get("?before=run-02").await;
+    assert_eq!(older["items"].as_array().unwrap().len(), 2);
+    assert_eq!(older["items"][0]["run"]["id"], "run-01");
+    assert!(older["next_before"].is_null());
+    let filtered = get("?job_id=alpha").await;
+    assert_eq!(filtered["next_before"], "run-01");
+    assert_eq!(filtered["items"][0]["job_name"], "alpha");
+    for query in [
+        "?job_id=private",
+        "?before=run-22",
+        "?job_id=alpha&before=run-21",
+    ] {
+        assert_eq!(get(query).await, json!({"items":[],"next_before":null}));
+    }
 }
 
 #[tokio::test]

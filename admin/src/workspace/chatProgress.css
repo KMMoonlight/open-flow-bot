@@ -13,8 +13,7 @@
 .ws-progress-line span { text-overflow: ellipsis; white-space: nowrap; min-width: 0; overflow: hidden; }
 .ws-progress-line svg { flex: none; color: var(--color-primary); }
 .ws-progress-row .ws-progress-button { padding: 0 8px; min-height: 32px; justify-content: center; border-radius: 8px; font-size: 12px; color: var(--color-ink-muted); }
-.ws-progress-button[aria-expanded]:first-child { padding-inline-start: 0; }
-.ws-progress-button:hover, .ws-progress-button[aria-expanded=true] { color: var(--color-ink); }
+.ws-progress-button:hover { color: var(--color-ink); }
 .ws-progress-facts {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
@@ -54,7 +53,7 @@
     font-weight: 500;
     padding-right: 4px;
   }
-  .ws-app[data-short] .ws-chat:has(.ws-extra-input[data-open=true]) .ws-turn-progress:not(.is-ended):not(:has(.ws-progress-facts)) {
+  .ws-app[data-short] .ws-chat:has(.ws-extra-input[data-open=true]) .ws-turn-progress:not(.is-ended) {
     position: sticky;
     bottom: 0;
     background: var(--color-canvas);

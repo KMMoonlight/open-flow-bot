@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Code2, ArrowUpRight, ChevronRight, Clock3, Layers3 } from "lucide-react";
-import { api, ApiError, formatDate } from "@/api";
+import { Code2, ArrowUpRight, Clock3, Layers3 } from "lucide-react";
+import { api, ApiError } from "@/api";
 import type { ExecutionDetail } from "@/api-types/ExecutionDetail";
 import type { ExecutionSummary } from "@/api-types/ExecutionSummary";
 import { MemoryUse } from "./MemoryCenter";
@@ -36,18 +36,16 @@ function Status({ item }: { item: ExecutionSummary }) {
   </span>;
 }
 
-export function ExecutionCard({ item, inChat = false, expand, onPending, controls }: {
-  item: ExecutionSummary; inChat?: boolean; expand: () => void; onPending?: () => void; controls?: React.ReactNode;
+export function ExecutionCard({ item, expand, onPending, controls }: {
+  item: ExecutionSummary; expand: () => void; onPending?: () => void; controls?: React.ReactNode;
 }) {
   const { me } = useAuth();
   const review = me?.task_review_enabled && !live(item) && (item.has_changes || item.review_status);
-  return <article className={`ws-exec-card${inChat ? " is-chat" : ""}`} aria-label="任务进度" data-turn-id={item.id}>
+  return <article className="ws-exec-card is-chat" aria-label="任务进度" data-turn-id={item.id}>
     <div className="ws-exec-copy">
       <div className="ws-exec-meta">
         <Status item={item} />
-        {!inChat && <span className="ws-exec-source">{item.bot} · {originNames[item.origin] ?? "历史任务"}</span>}
         <TimeTaken item={item} />
-        {!inChat && <time title={stamp(item.created_at)} dateTime={item.created_at}>{formatDate(item.created_at)}</time>}
         {item.incomplete && <span className="ws-incomplete">部分记录</span>}
       </div>
       <h3 title={item.goal}>{item.goal}</h3>
@@ -57,13 +55,13 @@ export function ExecutionCard({ item, inChat = false, expand, onPending, control
     </div>
     <div className="ws-exec-actions">
       {controls}
-      {review ? <Link className="ws-exec-primary" to={taskLink({ conversation_id: item.conversation_id, turn_id: item.id }, true)}>
+      {review && <Link className="ws-exec-primary" to={taskLink({ conversation_id: item.conversation_id, turn_id: item.id }, true)}>
         查看交付<ArrowUpRight size={16} strokeWidth={1.5} />
-      </Link> : !inChat && <ExecutionLink item={item} />}
-      {inChat && onPending && item.pending_approvals > 0 &&
+      </Link>}
+      {onPending && item.pending_approvals > 0 &&
         <button type="button" className="ws-exec-primary" onClick={onPending}>{linkText(item)}</button>}
       <button type="button" className="ws-exec-more" onClick={expand} aria-label="执行详情">
-        {inChat ? <><Layers3 size={16} strokeWidth={1.5} />详情</> : <>执行详情<ChevronRight size={16} strokeWidth={1.5} /></>}
+        <Layers3 size={16} strokeWidth={1.5} />详情
       </button>
     </div>
   </article>;
@@ -73,11 +71,11 @@ export function useExecution(turn: string, token: string, conversation?: string,
   const auth = useAuth();
   const info = useAsync(async signal => {
     if (!enabled) return null;
-    if (!/^[A-Za-z0-9_-]{1,128}$/.test(turn)) throw new Error("请从执行记录选择任务");
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(turn)) throw new Error("请从原对话重新打开任务");
     try {
       const data = await api.get<ExecutionDetail>(`/v1/turns/${turn}/execution`, token, undefined, signal);
       if (data.summary.id !== turn || (conversation && data.summary.conversation_id !== conversation)) {
-        throw new Error("请从执行记录打开对应的对话。");
+        throw new Error("请从原对话重新打开任务。");
       }
       return data;
     } catch (error) {
@@ -99,7 +97,7 @@ export function ExecutionDialog({ info, close, inChat }: {
   return <Modal open onClose={close} title="执行详情" width="max-w-2xl"
     footer={item && !inChat ? <ExecutionLink item={item} /> : null}>
     {info.error && <ErrorBanner message={info.error} onRetry={info.reload} />}
-    {!data && info.loading && <div role="status">正在读取执行记录…</div>}
+    {!data && info.loading && <div role="status">正在读取执行详情…</div>}
     {data && item && <div className="ws-exec-detail">
       <div className="ws-exec-meta">
         <Status item={item} /><TimeTaken item={item} /><span>{originNames[item.origin] ?? "历史任务"}</span>

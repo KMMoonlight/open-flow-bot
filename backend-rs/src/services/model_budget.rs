@@ -13,7 +13,7 @@ pub(crate) struct Policy {
     pub daily: i64,
     pub input: i64,
     pub output: i64,
-    max_output: u32,
+    pub(crate) max_output: u32,
 }
 impl Policy {
     pub fn read() -> anyhow::Result<Self> {
@@ -44,7 +44,7 @@ impl Policy {
     pub(crate) fn minimum(&self, text: &str) -> i64 {
         self.cost(text.len().max(1) as i64, i64::from(self.max_output))
     }
-    fn cost(&self, input: i64, output: i64) -> i64 {
+    pub(crate) fn cost(&self, input: i64, output: i64) -> i64 {
         let micros = (i128::from(input) * i128::from(self.input)
             + i128::from(output) * i128::from(self.output)
             + 999)
@@ -71,7 +71,7 @@ pub(crate) fn for_user(
         inner,
     })
 }
-fn input_bound(messages: &[Message], tools: &[Value]) -> anyhow::Result<i64> {
+pub(crate) fn input_bound(messages: &[Message], tools: &[Value]) -> anyhow::Result<i64> {
     let mut n = 512 + serde_json::to_vec(tools)?.len();
     for m in messages {
         n += 128

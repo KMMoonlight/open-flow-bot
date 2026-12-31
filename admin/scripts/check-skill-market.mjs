@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { button, capture, complete, fixture, options, until, visible } from "./upgrade-fixture.mjs";
 
 const endpoint = "/skill-packages";
+const desktop = { width: 1366, height: 768 };
 const doc = (name, version = 1) => `---
 name: ${name}
 description: >
@@ -25,6 +26,7 @@ function form(source, files = {}, options = {}) {
 }
 let tool, output, prompts;
 const engine = {
+  features: ["skill_versions"],
   releaseAll() {},
   apiEnv: () =>
     process.env.SKILL_TEST_GITHUB || process.env.SKILL_TEST_SH
@@ -67,6 +69,11 @@ async function apiTest({ request, bob, restart, dev, conversation, upload }) {
     "notes/scripts/test.py": "raise Exception()",
     "notes/requirements.txt": "example",
   };
+  assert.deepEqual(await list(), { catalog: [], installed: [] });
+  assert.deepEqual((await request("/skill-library")).templates, []);
+  for (const action of ["preview", "install"]) {
+    await request(endpoint + "/" + action, form("market:wency-csv"), { status: 400 });
+  }
   await request(endpoint + "/search", undefined, { token: null, status: 401 });
   await request(endpoint + "/search?q=a", undefined, { status: 400 });
   await request(endpoint + "/search?q=react&page=1", undefined, { status: 400 });
@@ -168,10 +175,16 @@ async function apiTest({ request, bob, restart, dev, conversation, upload }) {
     return output;
   }
   const args = (id) => ({ action: "install", items: [{ kind: "skill", id }] });
-  assert.match(await run("manage_catalog", { action: "search", query: "合并" }), /wency-csv/);
-  assert.match(await run("manage_catalog", args("wency-csv")), /installed/);
+  const local = await run("manage_catalog", { action: "search", kind: "skill" });
+  assert.match(local, /team-note/);
+  assert.doesNotMatch(local, /wency-csv|wency-records|wency-project|jupyter-notebook|openai\/skills/);
+  for (const source of ["wency-csv", "market:wency-csv", "pdf"]) {
+    assert.match(await run("manage_catalog", args(source)), /请提供 skills.sh/);
+  }
+  assert.deepEqual((await list()).installed.map((i) => i.package.name), [name]);
   assert.match(await run("skill_view", { name, path: "references/sample.md" }), /sample/);
-  assert.match(prompts, /wency-csv/);
+  assert.match(prompts, /team-note/);
+  assert.doesNotMatch(prompts, /wency-csv/);
   const job = await request("/jobs", {
     name: "mount-note",
     schedule: "in 1h",
@@ -234,13 +247,12 @@ async function apiTest({ request, bob, restart, dev, conversation, upload }) {
   }
 }
 async function directoryUI(ctx) {
-  for (const [width, height, query, repo, path] of [
-    [1440, 1000, "vercel-react-best-practices", "vercel-labs/agent-skills", "skills/react-best-practices"],
-    [390, 844, "find-skills", "vercel-labs/skills", "skills/find-skills"],
+  for (const [query, repo, path] of [
+    ["vercel-react-best-practices", "vercel-labs/agent-skills", "skills/react-best-practices"],
+    ["find-skills", "vercel-labs/skills", "skills/find-skills"],
   ]) {
-    const touch = width < 640;
-    const click = (el) => touch ? el.tap() : el.click();
-    const page = await ctx.page("/skills", touch, false, ctx.bob, { width, height });
+    const click = (el) => el.click();
+    const page = await ctx.page("/skills", false, false, ctx.bob, desktop);
     const directory = page.getByRole("region", { name: "skills.sh" });
     const search = page.getByRole("searchbox", { name: "搜索技能" });
     const requests = [];
@@ -249,7 +261,7 @@ async function directoryUI(ctx) {
     });
     await directory.getByRole("listitem").nth(9).or(directory.getByRole("alert")).waitFor({ timeout: 20000 });
     assert.equal(await directory.getByRole("alert").count(), 0, await directory.innerText());
-    await capture(ctx, page, "skills-sh-home-" + width, ".skill-row");
+    await capture(ctx, page, "skills-sh-home-" + query, ".skill-row");
     await click(button(directory, "加载更多"));
     assert.ok(await directory.getByRole("listitem").count() > 20);
     await search.fill(query);
@@ -257,10 +269,9 @@ async function directoryUI(ctx) {
     const row = directory.getByRole("listitem").filter({ has: page.locator('a[href="' + url + '"]') });
     await row.or(directory.getByRole("alert")).waitFor({ timeout: 20000 });
     assert.equal(await row.count(), 1, (await directory.innerText()).slice(0, 300));
-    await capture(ctx, page, "skills-sh-" + width, ".skill-row");
+    await capture(ctx, page, "skills-sh-" + query, ".skill-row");
     const install = button(row, "安装" + query + "，来源 " + repo);
-    if (touch) await install.tap();
-    else await install.press("Enter");
+    await install.press("Enter");
     const done = row.getByRole("link", { name: "已安装" });
     await done.or(row.getByRole("alert")).waitFor({ timeout: 30000 });
     assert.ok(await done.isVisible(), await row.innerText());
@@ -281,12 +292,13 @@ async function directoryUI(ctx) {
     await click(button(dialog, "卸载"));
     await current.waitFor({ state: "hidden" });
     await page.close();
-    console.log("PASS live skills.sh " + width + " leaderboard, search, one-click install, reload, check update and uninstall " + url);
+    console.log("PASS live skills.sh desktop leaderboard, search, one-click install, reload, check update and uninstall " + url);
   }
 }
 
-async function marketPage(ctx, touch, viewport) {
-  const page = await ctx.page("/skills?tab=installed", touch, false, ctx.bob, viewport);
+async function marketPage(ctx, viewport) {
+  const page = await ctx.page("/skills?tab=installed", false, false, ctx.bob, viewport);
+  const home = Promise.withResolvers();
   const link = page.getByRole("link", { name: "技能市场", exact: true });
   const pending = Promise.withResolvers();
   let attempts = 0;
@@ -296,6 +308,7 @@ async function marketPage(ctx, touch, viewport) {
     const params = new URL(route.request().url()).searchParams;
     const q = params.get("q") ?? "";
     queries.push(q);
+    if (queries.length === 1) await home.promise;
     if (q === "重试" && ++attempts === 1) {
       return route.fulfill({ status: 503, json: { detail: "连接 skills.sh 失败" } });
     }
@@ -313,83 +326,59 @@ async function marketPage(ctx, touch, viewport) {
       : Array.from({ length: 20 }, (_, i) => sample("skill-" + i));
     return route.fulfill({ json: { skills, has_more: !next } });
   });
-  if (touch) await link.tap();
-  else await link.click();
+  await link.click();
   const directory = page.getByRole("region", { name: "skills.sh" });
+  await visible(directory, "正在加载 skills.sh…");
+  assert.equal(await page.locator(".skill-row").count(), 0);
+  assert.equal(await page.getByLabel("技能分类").count(), 0);
+  assert.equal(await page.getByRole("link", { name: /模板与版本|技能版本/ }).count(), 0);
+  home.resolve();
   await visible(directory, "skill-0");
+  assert.equal(await page.locator(".skill-row").count(), 20);
+  assert.equal(await page.getByText(/合并 CSV|项目巡检|工作记录汇总|PDF 文档|openai\/skills/).count(), 0);
   assert.equal(await page.getByText(/安装后本账号|在对话中输入 \/ 选择技能/).count(), 0);
-  if ([1440, 390, 320].includes(viewport.width)) {
-    const click = (element) => touch ? element.tap() : element.click();
-    const search = page.getByRole("searchbox", { name: "搜索技能" });
-    await click(button(directory, "加载更多"));
-    await visible(directory, "next-page");
-    assert.equal(await directory.getByRole("listitem").count(), 21);
-    await page.getByLabel("技能分类").selectOption("skills.sh");
-    assert.equal(await button(page, "安装合并 CSV").count(), 0);
-    await search.fill("a");
-    await visible(page, "输入至少 2 个字符搜索 skills.sh");
-    await search.fill("older");
-    await until(() => queries.includes("older"), "directory search");
-    const old = await pending.promise;
-    await search.fill("重试");
-    await visible(directory, "连接 skills.sh 失败");
-    await old.fulfill({ json: { skills: [sample("obsolete")], has_more: false } });
-    await click(button(directory, "重试"));
-    await visible(directory, "match");
-    assert.equal(attempts, 2);
-    assert.equal(await directory.getByText("obsolete").count(), 0);
-    assert.ok(!queries.includes("a"));
-    await search.fill("empty");
-    await visible(page, "没有匹配的技能");
-    await page.getByLabel("技能分类").selectOption("Wency");
-    await search.clear();
-    await visible(page, "合并 CSV");
-    assert.equal(await directory.count(), 0);
-    await page.getByLabel("技能分类").selectOption("");
-    await visible(directory, "skill-0");
-  }
+  const search = page.getByRole("searchbox", { name: "搜索技能" });
+  await button(directory, "加载更多").click();
+  await visible(directory, "next-page");
+  assert.equal(await directory.getByRole("listitem").count(), 21);
+  await search.click();
+  await search.press("a");
+  await visible(page, "输入至少 2 个字符搜索 skills.sh");
+  await search.fill("older");
+  await until(() => queries.includes("older"), "directory search");
+  const old = await pending.promise;
+  await search.dispatchEvent("compositionstart");
+  await search.fill("chongshi");
+  await search.fill("重试");
+  await search.dispatchEvent("compositionend", { data: "重试" });
+  await visible(directory, "连接 skills.sh 失败");
+  assert.ok(await search.evaluate((el) => el === document.activeElement));
+  await old.fulfill({ json: { skills: [sample("obsolete")], has_more: false } });
+  await button(directory, "重试").click();
+  await visible(directory, "match");
+  assert.equal(attempts, 2);
+  assert.equal(await directory.getByText("obsolete").count(), 0);
+  assert.ok(!queries.includes("a") && !queries.includes("chongshi"));
+  await search.fill("empty");
+  await visible(page, "没有匹配的技能");
+  assert.equal(await page.locator(".skill-row").count(), 0);
+  await search.clear();
+  await visible(directory, "skill-0");
   return page;
 }
 
 async function ui(ctx) {
-  for (const [width, height] of [
-    [1440, 1000],
-    [390, 844],
-    [320, 620],
-    [320, 395],
-    [1280, 900],
-  ]) {
-    const touch = width < 640;
-    const page = await marketPage(ctx, touch, { width, height });
-    const click = (locator) => (touch ? locator.tap() : locator.click());
+  for (const viewport of [desktop, { width: 1440, height: 900 }]) {
+    const { width, height } = viewport;
+    const page = await marketPage(ctx, viewport);
+    const click = (locator) => locator.click();
     const name = "test-" + width + "-" + height;
     const installCalls = [];
     page.on("request", (r) => {
       if (r.url().endsWith(endpoint + "/install")) installCalls.push(r.url());
     });
-    await visible(page, "合并 CSV");
     assert.equal(await page.getByRole("heading", { level: 1 }).count(), 1);
-    const search = page.getByRole("searchbox", { name: "搜索技能" });
-    await search.fill("会议");
-    await visible(page, "会议准备");
-    assert.equal(await button(page, "安装合并 CSV").count(), 0);
-    await search.clear();
-    await visible(page, "skill-0");
     await capture(ctx, page, "market-" + width + "-" + height, ".skill-row");
-    if (width === 1440) {
-      await click(button(page, "安装合并 CSV"));
-      await page
-        .getByRole("listitem")
-        .filter({ hasText: "合并 CSV" })
-        .getByRole("link", { name: "已安装" })
-        .waitFor();
-      await until(
-        async () => (await ctx.request(endpoint, undefined, ctx.bob)).installed.length === 1,
-        "market install"
-      );
-      assert.equal(installCalls.length, 1);
-      installCalls.length = 0;
-    }
     const gh = button(page, "从 GitHub 安装");
     await click(gh);
     const dialog = page.getByRole("dialog");
@@ -397,18 +386,16 @@ async function ui(ctx) {
     await input.waitFor();
     await until(() => input.evaluate((el) => el === document.activeElement), "GitHub dialog focus");
     await input.fill("https://example.org/demo/skills");
-    if (touch) await click(button(dialog, "预览技能"));
-    else await input.press("Enter");
+    await input.press("Enter");
     await dialog.getByText(/请粘贴 GitHub/).waitFor();
-    if (touch) await click(button(dialog, "取消"));
-    else await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
-    if (!touch) assert.ok(await gh.evaluate((el) => el === document.activeElement));
+    assert.ok(await gh.evaluate((el) => el === document.activeElement));
     await click(button(page, "从本地安装"));
     const file = dialog.locator('input[aria-label="技能文件"]');
     const choose = async (v) =>
       file.setInputFiles({ name: "SKILL.md", mimeType: "text/markdown", buffer: Buffer.from(doc(name, v)) });
-    if (width === 390) {
+    if (width === 1440) {
       const dir = join(ctx.root, "folder");
       await mkdir(dir);
       await writeFile(join(dir, "SKILL.md"), doc(name));
@@ -431,21 +418,25 @@ async function ui(ctx) {
     await click(button(dialog, "关闭"));
     await click(button(row, "停用"));
     await visible(row, "已停用");
-    if (width === 390 || width === 1440) {
-      const csv = page
-        .getByRole("listitem")
-        .filter({ has: page.getByRole("heading", { name: "wency-csv", exact: true }) });
-      await click(button(csv, "更新"));
-      await visible(dialog, "已是当前版本");
-      await click(button(dialog, "关闭").last());
-      await click(button(row, "更新"));
-      await choose(2);
-      await click(button(dialog, "检查更新"));
-      await visible(dialog, name);
-      await click(button(dialog, "确认更新"));
-      await dialog.waitFor({ state: "hidden" });
-      await row.getByText(/本地文件 · 2/).waitFor();
-      await visible(row, "已停用");
+    await click(button(row, "更新"));
+    await choose(2);
+    await click(button(dialog, "检查更新"));
+    await visible(dialog, name);
+    await click(button(dialog, "确认更新"));
+    await dialog.waitFor({ state: "hidden" });
+    await row.getByText(/本地文件 · 2/).waitFor();
+    await visible(row, "已停用");
+    if (width === 1366) {
+      const state = join(ctx.root, "data", "skills", ctx.bob.user_id, ".installed", name + ".json");
+      const legacy = JSON.parse(await readFile(state, "utf8"));
+      legacy.package.source = "market:" + name;
+      await writeFile(state, JSON.stringify(legacy));
+      await page.reload();
+      await row.getByText(/Wency · 2/).waitFor();
+      assert.equal(await button(row, "更新").count(), 0);
+      await button(row, "详情").click();
+      await visible(dialog, "查看 SKILL.md");
+      await button(dialog, "关闭").click();
     }
     await click(button(row, "启用"));
     await visible(row, "已启用");
@@ -466,7 +457,7 @@ async function ui(ctx) {
   }
 }
 async function githubUI(ctx) {
-  const tab = await ctx.page("/skills", false, false, ctx.bob);
+  const tab = await ctx.page("/skills", false, false, ctx.bob, desktop);
   const dialog = tab.getByRole("dialog");
   await button(tab, "从 GitHub 安装").click();
   await dialog.getByRole("textbox").fill("https://github.com/openai/skills");
@@ -503,7 +494,7 @@ async function chatUI(ctx) {
     { method: "PUT" }
   );
   const chat = await ctx.conversation("安装附件技能");
-  const tab = await ctx.page(chat, true, true, ctx.alice, { width: 390, height: 844 });
+  const tab = await ctx.page(chat, false, true, ctx.alice, desktop);
   const response = tab.waitForResponse((r) => r.url().endsWith("/v1/files") && r.request().method() === "POST");
   await tab
     .getByLabel("上传对话附件")
@@ -515,29 +506,29 @@ async function chatUI(ctx) {
   };
   const input = tab.getByRole("textbox", { name: "消息内容" });
   await input.fill("把附件里的技能安装给我的助手");
-  await button(tab, "发送").tap();
+  await button(tab, "发送").click();
   await visible(tab, "确认安装技能");
   await visible(tab, "in-chat");
-  await capture(ctx, tab, "skill-approval-390");
-  await button(tab, "允许一次").tap();
+  await capture(ctx, tab, "skill-approval-1366");
+  await button(tab, "允许一次").click();
   await until(
     async () => (await ctx.request(endpoint)).installed.some((i) => i.package.name === "in-chat"),
-    "installed via mobile chat",
+    "installed via desktop chat",
     20000
   );
   await visible(tab, "已处理");
   await input.fill("/in-chat");
   await visible(tab, "/in-chat");
   await tab.close();
-  console.log("PASS mobile chat attachment, approval and slash menu in same chat");
+  console.log("PASS desktop chat attachment, approval and slash menu in same chat");
 }
 await fixture(
   async (ctx) => {
     if (!options["web-only"]) await apiTest(ctx);
     if (!options["api-only"]) {
       if (process.env.SKILL_TEST_SH) await directoryUI(ctx);
-      await chatUI(ctx);
       await ui(ctx);
+      await chatUI(ctx);
       if (process.env.SKILL_TEST_GITHUB) await githubUI(ctx);
     }
   },

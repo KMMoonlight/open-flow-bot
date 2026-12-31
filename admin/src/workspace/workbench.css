@@ -49,7 +49,6 @@
 .wb-approval {border:1px solid var(--color-hairline);padding: 12px;border-radius:12px}
 .wb-frame {height:46vh;width:100%;border:1px solid var(--color-hairline);border-radius:10px}
 .ws-session:has(.wb-panel) .ws-exec-card .ws-exec-actions{flex-wrap:wrap;gap: 8px}
-.ws-session:has(.wb-panel) .ws-composer-hint { display: none; }
 @media (max-width: 1023px) {
   .ws-session:has(.wb-panel) > .ws-chat { display: none; }
   .wb-panel { width: 100%; border: 0; }

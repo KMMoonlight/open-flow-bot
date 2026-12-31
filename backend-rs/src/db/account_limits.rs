@@ -1,5 +1,7 @@
 use sqlx::SqlitePool;
 
+pub(crate) mod inference;
+
 pub async fn active(db: &SqlitePool, user: &str) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users WHERE id=? AND disabled_at IS NULL)")
         .bind(user)
@@ -81,8 +83,8 @@ pub async fn done(db: &SqlitePool, user: &str, revision: &str) -> Result<bool, s
     )
 }
 
-pub async fn reserve(
-    db: &SqlitePool,
+pub async fn reserve<'e>(
+    db: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
     user: &str,
     id: &str,
     amount: i64,
@@ -91,12 +93,13 @@ pub async fn reserve(
     let result = sqlx::query(
         "INSERT INTO model_charges(id,user_id,day,amount_micros)
        SELECT ?,id,date('now'),? FROM users WHERE id=? AND disabled_at IS NULL
-       AND ?-? >= COALESCE((SELECT SUM(amount_micros) FROM model_charges
-         WHERE user_id=users.id AND day=date('now')),0)",
+       AND (?=0 OR ?-? >= COALESCE((SELECT SUM(amount_micros) FROM model_charges
+         WHERE user_id=users.id AND day=date('now')),0))",
     )
     .bind(id)
     .bind(amount)
     .bind(user)
+    .bind(limit)
     .bind(limit)
     .bind(amount)
     .execute(db)
@@ -104,7 +107,12 @@ pub async fn reserve(
     Ok(result.rows_affected() == 1)
 }
 
-pub async fn settle(db: &SqlitePool, user: &str, id: &str, actual: i64) -> Result<(), sqlx::Error> {
+pub async fn settle<'e>(
+    db: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    user: &str,
+    id: &str,
+    actual: i64,
+) -> Result<(), sqlx::Error> {
     sqlx::query(
         "UPDATE model_charges SET amount_micros=?,settled=1 WHERE user_id=? AND id=? AND settled=0",
     )

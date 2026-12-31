@@ -99,8 +99,8 @@ await fixture(
     await noDecision(ctx);
     const local = "校对时标明出处";
     await field(pc, "消息内容").fill(local);
-    await pc.getByRole("navigation", { name: "常用功能" }).getByRole("link", { name: "资料库", exact: true }).click();
-    await pc.waitForURL((u) => u.pathname === "/files");
+    await pc.getByRole("navigation", { name: "常用功能" }).getByRole("link", { name: "技能", exact: true }).click();
+    await pc.waitForURL((u) => u.pathname === "/skills");
     await pc.keyboard.press("Control+k");
     const find = field(pc, "搜索工作空间");
     await find.fill("榆木书桌");

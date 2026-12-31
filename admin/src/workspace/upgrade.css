@@ -10,6 +10,8 @@
   overflow-wrap: anywhere;
 }
 .up-page h1 { font-size: 22px; line-height: 1.35; font-weight: 600; }
+.up-page > .ws-hub-header { margin-bottom: 0; }
+.up-page .ws-hub-header h1 { font: inherit; }
 .up-page h2 { font-size: 16px; font-weight: 600; }
 .up-stack, .up-card, .up-form { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 12px; min-width: 0; }
 .up-card { border: 1px solid var(--up-line); border-radius: 12px; padding: 20px; background: var(--color-surface); }

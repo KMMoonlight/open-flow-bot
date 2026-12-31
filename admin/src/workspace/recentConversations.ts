@@ -1,13 +1,14 @@
 import type { ConversationSummary } from "@/types";
 
-export function recentConversations(all: ConversationSummary[], active?: string, unread?: ReadonlyMap<string, number>) {
+export function recentConversations(all: ConversationSummary[], active?: string, unread?: ReadonlyMap<string, number>, order: "list" | "recent" = "list") {
   const byId = new Map(all.map(item => [item.id, item]));
   const groups = new Map<string, ConversationSummary & { unreadCount?: number }>();
   let current = active;
-  for (const item of all) {
+  const ordered = order === "recent" ? [...all].sort((a, b) => b.updated_at.localeCompare(a.updated_at)) : all;
+  for (const item of ordered) {
     let source = item;
     const visited = new Set<string>();
-    while (source.revision_of) {
+    while (source.revision_of && !source.pinned_at) {
       visited.add(source.id);
       const parent = byId.get(source.revision_of);
       if (!parent || parent.bot_id !== item.bot_id) break;

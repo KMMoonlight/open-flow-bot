@@ -26,7 +26,10 @@
         "identifier": "workspace",
         "windows": ["main"],
         "permissions": [
+          "core:event:allow-listen",
+          "core:event:allow-unlisten",
           "dialog:allow-save",
+          "dialog:allow-message",
           "fs:allow-write-file",
           "opener:allow-open-url",
           "opener:allow-default-urls",

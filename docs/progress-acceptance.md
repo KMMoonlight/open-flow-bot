@@ -2,7 +2,7 @@
 
 **WencyBot · A4 / B1 · 2026-12-29 · 单实例 Web 本地验收**
 
-> 本文保留第一轮复验时的界面和数据。当前版本的「待我处理」「待验收」、原消息操作与旧链接行为见[第二轮 UX01、UX05](product-upgrade-v2-acceptance.md)。
+> 本文保留第一轮复验时的界面和数据。当前版本的通知与历史入口见[工作空间任务通知](product-upgrade-v2-03-07-acceptance.md#task-popups)。
 
 [升级手册](product-upgrade.md#control) · [启用与停用](../DEPLOY.md#task-progress) · [接口约定](reference.md#turn-instructions) · [场景日志](acceptance/progress/scenarios.txt) · [回归汇总](acceptance/progress/regression.txt) · [复验命令](#rerun)
 
@@ -28,9 +28,9 @@
 | [OpenAI 后续消息偏好](https://learn.chatgpt.com/docs/reference/settings)和 [Codex 的 Queue 与 Steer](https://developers.openai.com/blog/mastering-codex-remote-for-engineering) | 把运行中发消息的默认行为放进设置，区分当前任务和下一任务 | [账号偏好](../admin/src/pages/Settings.tsx)和[本条选择](../admin/src/workspace/followUp.ts)。按已有队列习惯默认排队，直接执行对应 Steer |
 | [Claude Code 的工作中输入与排队](https://code.claude.com/docs/en/interactive-mode#queue-messages-while-claude-works) | 在执行期间继续用原输入框，用户能看到已提交内容 | [同一输入框](../admin/src/workspace/Composer.tsx)沿用桌面发送和换行习惯。运行时空输入显示暂停，输入后原位显示发送。停止在「对话选项」中 |
 | [Mira 排队与引导](https://mira.pro/docs/zh/queue) | 引导在运行中的下一步加入，消息历史可辨认，后续任务可单独调整 | [直接执行](../backend-rs/src/services/instructions.rs)在工具批次结束后加入，[消息视图](../admin/src/workspace/MessageView.tsx)直接显示原文，回执在补充记录中查看 |
-| [Codex Remote 的进度、审批与查看成果](https://developers.openai.com/blog/mastering-codex-remote-for-engineering) | 查看进度后能回到正在处理的工作，继续审批或查看结果 | [执行记录](../admin/src/workspace/Executions.tsx)和对话复用[任务卡](../admin/src/workspace/ExecutionCard.tsx)，审批继续使用原卡片 |
+| [Codex Remote 的进度、审批与查看成果](https://developers.openai.com/blog/mastering-codex-remote-for-engineering) | 查看进度后能回到正在处理的工作，继续审批或查看结果 | [历史任务](../admin/src/workspace/ConversationExecution.tsx)和对话复用[任务卡](../admin/src/workspace/ExecutionCard.tsx)，审批继续使用原卡片 |
 
-各产品的具体投递时机有差异。Wency 的两种方式以「属于哪个任务」区分。前序成功后排队消息会创建新回合，直接执行的补充始终绑定原回合。发送一条补充只需在原输入框输入和发送。从「对话选项」查看补充记录，在原消息处展开执行详情。
+各产品的具体投递时机有差异。Wency 的两种方式以「属于哪个任务」区分。前序成功后排队消息会创建新回合，直接执行的补充始终绑定原回合。发送一条补充只需在原输入框输入和发送。补充投递异常时，从输入框的「添加与工具」查看补充记录。在原消息处展开执行详情。
 
 [项目交互约定](../DESIGN.md)把查阅官方交互、复用已有入口和检查正向表达纳入后续功能评审。文案检查覆盖聊天、后台、空状态、说明、表单、无障碍标签和应用内 API 文档。实际费用、删除范围、审批、错误和中断状态保持明确。模型回复、用户输入、工具原文保持原样。
 
@@ -43,12 +43,12 @@
 - 两个入口同时启用时，偏好按账号保存。设置页只提交发生变化的字段。已有草稿保留本条选项，切到另一任务时保留原补充，用户可选择「作为新任务编辑」。
 - 直接执行支持 1–4000 字纯文本，每回合最多 20 条。附件走排队或普通发送。等待审批时可先编辑文字，审批通过原卡片完成。仅启用一种方式时只显示相应操作。
 - [存储](../backend-rs/migrations/0047_turn_instructions.sql)按回合与请求标识去重。[主循环](../backend-rs/src/agent/turn/core.rs)取出本批补充，待前序工具完整返回，再按接收顺序组装下一次模型请求。补充仅使用剩余空间，超限的一条保留原文，后续能放下的内容仍按顺序加入。
-- 在输入框上方按行显示待加入的补充，开始发送后移出。在「对话选项 → 补充记录」中可查看「等待模型回执」和「本轮已接收」。后者表示携带补充的请求已经收到模型响应。是否满足要求由用户查看结果确认。[回执与恢复](../backend-rs/src/agent/turn/stream.rs)在创建回复草稿前保存用户消息及检查点。
+- 在输入框上方按行显示待加入的补充，开始发送后移出。有异常回执时，在「添加与工具 → 补充记录」中可查看「等待模型回执」和「本轮已接收」。后者表示携带补充的请求已经收到模型响应。是否满足要求由用户查看结果确认。[回执与恢复](../backend-rs/src/agent/turn/stream.rs)在创建回复草稿前保存用户消息及检查点。
 - 错过最后一步或超出上下文时点「发送」。送达状态未知时点「重发」。点正文直接编辑，也可从[补充记录](../admin/src/workspace/InstructionPanel.tsx)处理。两处共用原输入框的提交逻辑，沿用该补充的请求标识。
 
 [待加入的窄屏状态](acceptance/progress/pending-narrow.png) · [待处理补充](acceptance/progress/receipts-mobile.png) · [补充记录](acceptance/progress/history-receipts-mobile.png)
 
-2026-12-31 在本地生产预览上复验 `node scripts/check-progress.mjs --web-only --instructions-only`，使用隔离 SQLite、Rust API、模拟模型和 Chromium。[桌面](acceptance/v2-02/progress-summary-desktop.png)和[模拟触屏](acceptance/progress/applied-mobile.png)中，「只列三点」只显示一次，气泡只保留原文，输入框上方没有接收回执。模拟提交响应丢失后核对原请求，草稿和附件仍在。手机刷新后原文仍只有一条，从「对话选项」可查看回执并回到对应任务。
+2026-12-31 在本地生产预览上复验 `node scripts/check-progress.mjs --web-only --instructions-only`，使用隔离 SQLite、Rust API、模拟模型和 Chromium。[桌面](acceptance/v2-02/progress-summary-desktop.png)和[模拟触屏](acceptance/progress/applied-mobile.png)中，「只列三点」只显示一次，气泡只保留原文，输入框上方没有接收回执。模拟提交响应丢失后核对原请求，草稿和附件仍在。手机刷新后原文仍只有一条，当时可从「对话选项」查看回执并回到对应任务。
 
 ### 模型与存储证据
 
@@ -98,7 +98,7 @@
 | UI01 | 桌面 Enter 发送，模拟提交成功但响应丢失。重试沿用同一 ID，另一窗口同步回执。新草稿和附件保留。点正文直接编辑，点发送只提交一次。从历史补充回看对应任务再返回，当前草稿保留 |
 | UI02 | 手机断网期间进入待回答，恢复连接后与电脑状态一致。点击「去回答」定位原提问，回答后详情显示「已回答」。保持详情打开直到任务完成，逐项验证筛选 |
 | UI03 | 电脑把偏好改成直接执行，同时由另一端更新预算。保存只提交发送方式。重启后手机沿用偏好，另一账号仍为排队。临时排一条后恢复默认方式。自动接续任务时，原补充草稿保留 |
-| UI04 | 从定时任务返回执行记录，按游标翻页，打开 200 条消息窗口以外的首个任务。只呈现当时的原消息，点击返回最新对话 |
+| UI04 | 在定时任务的执行记录按任务筛选，从执行详情打开对应结果。另用历史链接打开 200 条消息窗口以外的首个任务，核对部分记录、原消息和返回最新对话 |
 | UI05 | 停用两项功能后重新登录，历史补充可以填回输入框，原会话和定时任务正常打开 |
 | UI06 | 单独开启直接执行，核对中文输入法选词、Shift+Enter 换行、4001 字限制与发送。发送全程使用原输入框，完成后恢复普通发送 |
 | UI07 | 连续读取两次，显示第二段思考，再读取一次。修复前 3 项全部出现在第一段思考下。修复后两组分别显示 2 项和 1 项，展开、收起和刷新后位置与顺序一致。同一批中的提问在两次读取之间，提交回答后继续执行，回看历史任务时顺序一致 |

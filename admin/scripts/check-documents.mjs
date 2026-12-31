@@ -215,8 +215,7 @@ DocumentRoot "${storage}"
       const held = await submit(accepted, "send");
       assert.equal(held.state, "uncertain");
       assert.equal((await decision(held.id)).kind, "document_receipt");
-      const inbox = await page("/executions?filter=attention", false, false);
-      await inbox.getByRole("link", { name: "核对回执" }).click();
+      const inbox = await page("/files/deliveries?draft=" + held.id, false, false, alice, {width:1366,height:768});
       await button(inbox, "核对回执").waitFor();
       assert.equal(new URL(inbox.url()).pathname, "/files/deliveries");
       await inbox.close();

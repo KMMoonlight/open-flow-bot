@@ -10,8 +10,41 @@
 | 正在忙别的事 | 原对话未读标记或设备通知 → 对应回复 | 返回最新对话，继续自己的草稿 |
 | 只记得一句话 | 侧栏搜索或 `⌘ K` / `Ctrl K` → 原版本 | 固定、查看新版、继续修改或另开分支 |
 | 结果需要交付 | 回复旁的「更多」→ 选定用途 | 发送文档、请同事复核或交给同事继续 |
-| 需要多人协作 | 输入框点名分工，或打开协作项目 | 原对话中的汇总、按版本反馈、轮流接手 |
+| 需要多人协作 | 点名后选择「安排协作」，或打开协作项目 | 原对话中的汇总、按版本反馈、轮流接手 |
 | 需要沿用已有现场 | 工作台或项目登录 | 同一编程会话、指定站点 |
+
+## 2026-12-31 · 资料库和定时任务的标签栏（历史记录）
+
+后续已取消资料库入口，定时任务保留原标签栏。最新文件入口见[群文件验收](branch-team-acceptance.md#team-files)。
+
+[文件页实测](acceptance/v2-03/hub-tabs.png)　当前标签兼作唯一的一级标题，字号与相邻标签同为 13px。操作与标签同排，文件筛选区上移 52px。记忆和任务表单通过弹窗指定初始焦点，取消时回到原按钮。
+
+- 在 `admin/` 执行 `npm run build -- --outDir "$WENCY_TEST_DIST"`，使用隔离生产预览、本地 Rust API 和临时数据库。Chromium 1366 × 768 下检查文件、两种记忆页面、技能、工作区快照、任务管理和执行记录。深浅主题均有覆盖。核对鼠标与键盘切换、上传一次、模拟中文选词、刷新、读取失败重试、取消与焦点恢复，无横向溢出或按钮遮挡。技能榜单和快照列表使用模拟响应，未验证线上部署。
+- `WEB_TEST_PREVIEW=1 npm run test:job-history` 和 `WEB_TEST_PREVIEW=1 npm run test:progress -- --archive-only` 通过。将当前标签的标题层级、字号与新建任务弹窗的焦点检查补入 `check-web.mjs`，本轮只复验受影响路径。
+- ESLint 与样式检查通过。复验 `npm run lint` 时，文案检查命中并行修改的 `backend-rs/src/services/memories.rs` 中三条用户输入匹配词。仅在隔离副本中使用该文件的 HEAD 版本，整项检查通过。
+
+<a id="task-popups"></a>
+## 2026-12-31 · 工作空间任务通知
+
+侧栏及搜索移除「待办与动态」和各列表入口。普通对话从原回复查看执行详情，定时任务在「任务管理」按行看运行记录，或在「执行记录」按任务筛选。旧列表地址返回全部对话。点击[右上角通知](../admin/src/workspace/TaskPopups.tsx)定位结果、失败原因、审批或追问，决定留在原对话。偏好设置中的开关默认开启，按本机账号保存，和系统推送分开。
+
+本轮在 1366 × 768 的无头 Chromium 中使用隔离生产预览包、本地 Rust API、临时数据库、模拟模型和推送端点。未验证系统级实际投递和线上部署。
+
+- `WEB_TEST_PREVIEW=1 npm run test:activity` 通过。覆盖四种通知、开关重载、旧链接、自动收起后保留未读、重复同步、遮挡、跨设备未读和删除对话后的回退。首次验证发现关闭弹窗会使草稿失焦，修正后复验通过。点击审批只定位，明确拒绝后测试计划仍存在。
+- `WEB_TEST_PREVIEW=1 npm run test:progress -- --question-only` 通过。从执行详情切到资料库，收到追问后点击回到输入框，回答后继续执行，最终详情显示已回答。
+- `WEB_TEST_PREVIEW=1 npm run test:job-history` 通过。首次预览包缺少定时任务历史的摘要请求，使用更新后的构建复验了任务筛选、翻页、重试、单次运行、焦点及账号隔离。
+- 前端构建、`npm run lint` 和 taskNotices、native、executionText、hooks 四组共 24 项单测通过。Rust 1.100.1 的 `cargo test --locked --test api_types --test openapi_schema` 五项契约检查通过。告警与浏览器推送两项 Rust 单测通过。
+- `npm run test:mobile -- --api-only` 只运行本地接口验证，覆盖单项审批链接、双设备同时提交只生效一次、静默时段、过期及撤权，模拟推送和独立 Webhook 均通过。
+
+## 2026-12-31 · 对话标题菜单
+
+[普通对话的四项操作](acceptance/v2-03/conversation-menu.png) · [侧栏和历史列表中的置顶对话](acceptance/v2-03/conversation-history.png)
+
+对照 [ChatGPT 置顶对话说明](https://help.openai.com/en/articles/6825453-chatgpt-release-notes)和 [Claude Code 会话命名](https://code.claude.com/docs/en/sessions)。Wency 侧栏以助手为主，改名和置顶都从当前对话标题进入。再次点标题可以取消置顶。历史对话从侧栏进入，点击助手名称仍优先打开进行中或最近的对话。
+
+- 在 `admin/` 执行 `npm run build -- --outDir "$WENCY_TEST_DIST"`、`npm run lint` 和 `npm test -- src/workspace/recentConversations.test.ts src/workspace/delivery.test.ts src/workspace/followUp.test.ts`，构建、文案、样式及 25 项单测通过。侧栏连用复验前清理了失效的 `inInbox` 引用。
+- `WENCY_TEST_API` 指向本轮独立构建的 Rust API，`WENCY_TEST_DIST` 指向上述生产构建。运行 `WEB_TEST_PREVIEW=1 node scripts/check-conversation-menu.mjs`。本机 Chromium 1366 × 768、临时 SQLite 和模拟模型通过。检查首击、键盘、模拟中文选词、空标题与超长标题、保存失败重试、焦点和草稿恢复，核对刷新、跨设备改名、置顶与取消、两种导出文件的正文、异常补充记录、取消删除和实际删除。开启审阅后输入 `/review` 仍按原文发送。脚本初版在流式正文出现时过早检查菜单，改为等待最终回复和发送键恢复后再核对四项操作。
+- 在 `backend-rs/` 用 Rust 1.100.1 和独立构建目录运行 `cargo test --locked --test api --test multiuser conversation`、`cargo test --locked --test columns --test instructions --test api_types --test openapi_schema` 和 `cargo test --locked --test queue_upgrade old_database_export` 涉及的用例，均通过。核对并发改名与置顶、账号隔离、重复操作、排序后分页、超过 40 条的异常补充回执、旧库升级及备份恢复。迁移 [0083](../backend-rs/migrations/0083_conversation_pins.sql) 让旧对话默认保持未置顶。未验证原生系统输入法、真实模型和目标部署环境。
 
 ## 2026-12-31 · macOS 工作空间 0.1.0
 
@@ -34,7 +67,14 @@
 
 ## 2026-12-31 · 技能市场和安装管理
 
-从「资料库 → 技能」浏览 [skills.sh](https://skills.sh) 榜单，搜索公开 GitHub 技能。保留 3 个内置技能和 6 个精选公开仓库技能。内置和 skills.sh 首次安装直接写入，手动导入和更新先核对内容。删除搜索框下的常驻提示和详情页的重复说明。支持 GitHub 仓库、目录、SKILL.md 文件页、本地 Markdown、ZIP 和文件夹，对话支持市场标识、链接和附件。来源与文件按 [Agent Skills 格式](https://agentskills.io/specification) 和 [OpenAI 技能目录](https://github.com/openai/skills) 核对。Wency 按账号隔离，安装、停用后下一步读取新索引。执行脚本、安装依赖和调用工具另按实际权限处理。[入口、边界与恢复](reference.md#skill-market)
+**移除预置技能**　「资料库 → 技能」只从 [skills.sh](https://skills.sh) 获取榜单和搜索结果。移除 3 个 Wency 技能包、6 个固定推荐和对应筛选器。加载、失败和空结果都只显示当前来源的状态。保留 GitHub、本地导入和个人技能。旧版安装副本可查看、启停和卸载。对话安装使用公开链接或当前对话附件。[电脑端市场](acceptance/v2-03/skills-sh-desktop.png) · [接口和使用说明](reference.md#skill-market)
+
+- 本机使用 Rust 1.100.1、临时 SQLite、隔离账号和 Chromium 生产预览。运行 `npm run build` 和 `npm run lint`，通过。设置 `WEB_TEST_PREVIEW=1`，通过 `WENCY_TEST_API` 和 `WENCY_TEST_DIST` 使用独立产物。市场使用 `/private/tmp/wency-market-only-api` 和 `/private/tmp/wency-market-only-dist`，版本与任务板最后复验使用两者的 `-final` 产物。
+- `npm run test:skill-market` 和 `SKILL_TEST_SH=1 npm run test:skill-market -- --web-only` 通过。在 1366 × 768 从真实榜单搜索、键盘安装两个公开技能，核对每项只提交一次、刷新、检查更新和卸载。另在 1366 × 768 和 1440 × 900 模拟延迟、中文输入合成、旧结果晚到、失败重试、空结果和分页去重。核对鼠标点击、焦点恢复、本地文件与文件夹导入和旧来源管理。模拟模型检查旧名称和市场标识均无法安装、对话附件审批和权限变化。
+- `npm run test:skills` 分别使用 `--api-only` 和 `--web-only` 验证历史版本，`npm run test:boards -- --web-only` 验证从空白分工开始、验收后复用当前账号已启用的版本和核验行数，`npm run test:review -- --api-only --delivery-only` 验证已验收任务生成草稿及账号隔离。版本页面首次复验时脚本仍引用旧视口变量，换成当前电脑页面后复验通过。开启版本功能的空账号也没有预置条目。
+- 在 `backend-rs` 运行 `cargo +1.100.1 test --locked`，分别指定 `--lib skill`、`--lib registered_actions_have_an_explicit_default_risk`、`--test skills --test api_types --test openapi_schema --test schema_snapshot` 和 `--test features openapi`，共 26 项通过。未连接真实模型，未验证系统输入法和目标部署环境。
+
+以下为移除预置技能前的接入记录。
 
 **skills.sh 接入复验**　[正式 API](https://skills.sh/docs/api) 要求 Vercel OIDC，匿名请求实测返回认证要求。Wency 使用网站的公开榜单和搜索接口，实测榜单每页 200 条，关键词至少 2 个字符。按用户要求省去市场安装的二次弹窗，保留技能详情链接、仓库来源和名称校验。只取公开 GitHub 来源，压缩包上限和技能格式沿用现有规则。对话的公开搜索独立指定来源，外部安装沿用审批。
 
@@ -265,7 +305,7 @@
 [界面](acceptance/v2-03/index.html#ux09) · [复验](../admin/scripts/check-lookup.mjs) · [版本回归](../admin/scripts/check-review.mjs)
 
 1. 从侧栏、快捷键和手机搜索一段正文或文件名。查找范围覆盖本人的助手、对话、请求、正式回答、成果路径、文件和当前有权查看的项目内容。按相关性展示摘要、来源和日期，再按类型、项目或时间收窄。打开「消息全文和语义检索」确认关键词，返回后检查筛选、页码与位置。
-2. 固定一份结果，在「文件 → 已固定」中打开。切换「全部」「成果」「资料」并检查固定条件，回看旧版和最新可用版。关闭执行记录后仍可定位旧消息、把修改要求带回最新对话。
+2. 分别固定文字回复和文件，在综合搜索的「已固定」中回看原对话和最新可用版。关闭执行记录后仍可定位旧消息、把修改要求带回最新对话。
 3. 从旧版继续修改、从这里另开对话，分别检查原记录。需要实际恢复文件时另走已有的[恢复预览与保护副本](branch-team-acceptance.md)。撤销项目成员后核对搜索摘要、固定结果和旧链接的权限。
 
 旧的 `/search/messages`、文件与执行记录入口继续可达。搜索结果实时按当前权限计算，固定项只保存对象标识。
@@ -299,10 +339,10 @@
 
 1. 在输入框右下角打开「选择模型」，选择模型和思考程度，按 Escape 收起后焦点回到入口。刷新并发送消息，核对所选模型和思考程度。选「默认」恢复跟随助手。排一条明确指定模型的消息，另排一条「跟随助手设置」。分别修改助手默认模型、账号偏好模型和每日预算。表单中不出现待发消息计数、预览或对话链接，浏览器不请求 `/v1/model-choices/effects`。
 2. 在运行前调整可用模型、账号预算。已固定模型保留原选择，跟随项采用实际派发时的配置。条件变化时保留文字、附件和位置，更换模型后主动恢复。修改助手默认模型后原有工具权限保持原样。
-3. 在纯文字待发消息右侧点一次「引导」，直接加入当前任务。改变目标，或改用带附件的消息，核对可行动作。并发重复提交只生成一次补充，原排队项同步更新。
+3. 在纯文字待发消息右侧点一次「补充本轮」，直接加入当前任务。改变目标，或改用带附件的消息，核对可行动作。并发重复提交只生成一次补充，原排队项同步更新。
 4. 展开执行详情，按来源查看本次、侧问、重试和分工用量。已返回的 token、估算、待结算和外部 CLI 计费分别显示。部署者配置有效模型单价后再核对金额。
 
-2026-12-31 从 [桌面](acceptance/v2-03/ux10-redirect.png) 和 [模拟手机](acceptance/v2-03/ux10-redirect-mobile.png) 队列各点一次「引导」。两端均只向目标消息发出一次请求，带附件的消息保留，队列中没有额外说明、悬停提示和二次确认。更新了旧的 `admin/dist` 和验收截图。使用 `npm run build`、`npm run lint` 和 `WEB_TEST_PREVIEW=1` 下的 `check-models.mjs`，本机 Chromium、隔离数据库、Rust API 和模拟模型验证通过。
+**更名前的记录**　2026-12-31 从 [桌面](acceptance/v2-03/ux10-redirect.png) 和 [模拟手机](acceptance/v2-03/ux10-redirect-mobile.png) 队列各点一次「引导」。两端均只向目标消息发出一次请求，带附件的消息保留，队列中没有额外说明、悬停提示和二次确认。更新了旧的 `admin/dist` 和验收截图。使用 `npm run build`、`npm run lint` 和 `WEB_TEST_PREVIEW=1` 下的 `check-models.mjs`，本机 Chromium、隔离数据库、Rust API 和模拟模型验证通过。
 
 2026-12-31 编辑待发消息复验通过。原版正文紧贴模型选择器，附件名与移除按钮分在两端。[手机](acceptance/v2-03/ux10-recover.png)和[桌面](acceptance/v2-03/ux10-queue-edit-desktop.png)现用统一表单和附件控件。键盘移除后焦点回正文，按 Escape 取消保留原文和文件。更换模型保存后再恢复队列，附件标识不变。另测了[长文件名](acceptance/v2-03/ux10-queue-multiple.png)、多份附件和[矮屏](acceptance/v2-03/ux10-queue-short.png)。首次 320 × 395 验证发现推理强度挤占正文位置，矮屏改成两项并排后，在 320 × 395 和 390 × 480 复查正文、首个附件和保存按钮均完整可见，保存后刷新读回一致。更多附件随表单滚动。使用隔离生产构建、本地 Rust API、模拟提供方及 Chromium 桌面和模拟触屏。运行 `npm run build`、`npm run lint` 以及 `WEB_TEST_PREVIEW=1` 下的 `check-models.mjs`、`check-materials.mjs`、`check-queue.mjs --web-only`。未连接真机。
 
@@ -333,13 +373,22 @@
 [界面](acceptance/v2-03/index.html#ux12) · [复验](../admin/scripts/check-routines.mjs) · [日期规则](../admin/src/workspace/routineSchedule.test.ts)
 
 1. 一次性要求留在当前对话。需要长期采用时，在「记忆」添加偏好，选择所属助手，通过「纠正或共享」调整有效期。删除后核对后续对话实际使用的记忆。
-2. 在普通回复打开「更多」，核对无重复执行、偏好或技能表单，收起后保留原草稿。个人技能在「技能」中管理，正式交付的版本保留独立的验收流程。
+2. 普通回复保留「复制」和可用的「执行详情」。未开放分享或文档投递时省去「更多」。查看详情后保留原草稿。个人技能在「技能」中管理，正式交付的版本保留独立的验收流程。
 3. 桌面输入「以后每周五上午 9 点帮我核对项目进度」，触屏输入「以后每月十五号早上九点半盘点库存」。输入时没有计划表单，发送后直接启用，回复显示下次执行时间和时区。重试同一条消息仅创建一条任务。问题、缺少时间或助手无权管理任务时均不自动创建。
 4. 从侧栏进入「定时任务」，按任务名称找到对应记录，修改或暂停后刷新核对。模拟调度器停机并恢复，从运行记录查看错过的时间范围。起草补办要求时，保留原输入框中的草稿，由用户决定是否发送。
-5. 在「定时任务」选择「按事件」，新建事件任务，设置事件名称、提示词与接收对话。由受信任系统发送签名事件，相同 `id` 的并发与重复投递只生成一个回合，其他事件保持独立。事件验证和去重参考[Webhook 投递实践](https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks)。
+5. 在侧栏搜索「事件触发」，打开后新建事件任务，设置事件名称、提示词与接收对话。由受信任系统发送签名事件，相同 `id` 的并发与重复投递只生成一个回合，其他事件保持独立。事件验证和去重参考[Webhook 投递实践](https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks)。
 6. 以纽约时区排队发送「每周五上午9点检查库存」，重放请求并核对任务的时区、时间及数量。另发「10秒后提醒我核对更新」，等待真实调度器执行，核对仅有一次运行、结果回到原对话、任务自动停用。
 7. 同一对话创建两条任务，发送「把刚才的任务改成每周一上午9点」，核对只有后一条改期，任务编号、时区与内容保持不变。在原对话暂停、改期、恢复。执行一次并保存运行记录，再发送「取消这个任务」。核对回复为「已暂停」、下次执行时间清空、审批数为零。重发「以后不执行了」，检查同一任务的历史结果保持不变，另一条任务仍启用。重新查看历史，恢复原任务，对明确的「删除这个任务」选择「保留任务」。其他对话无法凭同名指令操作。
 8. 在桌面和手机启动一次「更新周报」。等待执行开始，用键盘或触摸点按「停止本次执行」。核对本次运行与关联回合都已停止、模型请求断开、原下次执行时间保持不变。用其他账号及上一轮的运行编号重放请求，分别得到 404 和 409。再次运行完成，历史包含两次已停止及一次已完成。
+
+#### 定时任务管理与执行记录 · 2026-12-31
+
+侧栏「定时任务」只保留「任务管理」和「执行记录」。旧入口 `/goals` 返回任务管理，已存目标数据和后端接口保留。`/jobs?trigger=event` 转到独立的 `/webhooks`。按[已有执行记录交互对照](progress-acceptance.md#patterns)保留原对话定位。汇总以任务运行记录为准，能查到没有对话回合的命令任务。
+
+- 在 `admin/` 执行 `npm run build -- --outDir "$WENCY_TEST_DIST"`、`npm run lint`，生产构建、类型、文案和样式检查通过。使用独立构建的 `WENCY_TEST_API` 和上述生产预览，执行 `WEB_TEST_PREVIEW=1 npm run test:job-history`、`WEB_TEST_PREVIEW=1 npm run test:progress -- --archive-only`，均通过。Chromium 1366 × 768，临时 SQLite 与账号，本地 Rust API、模拟模型。实际手动运行一次文字任务，命令历史和失败数据通过测试库写入。检查正常空列表、普通对话隔离、侧栏摘要、搜索和模拟中文选词、首次运行、输出、失败脱敏、键盘焦点、执行详情与原对话、按任务筛选、翻页、刷新、首次加载 503 后重试、旧链接及详情开关。任务完成通知短暂遮住刷新按钮，移至筛选框旁后复验通过。翻页检查改为等到目标游标和对应记录出现后再展开输出。
+- 在 `backend-rs/` 使用 Rust 1.100.1、独立构建目录和 `cargo test --locked --offline`。运行 `--test jobs -- job_history run_job_creates_conversation_and_turn no_agent_job_runs_command` 涉及的 3 项用例，另用 `--test api_types --test doc_numbers --test openapi_schema --test features -- generated_ openapi_ sql_layer_counts` 核对 8 项契约和文档检查。补齐测试数据的 UTC 时区并允许本机模拟执行器监听回环端口后，失败两项复验通过。验证同一开始时间的稳定分页、账号和筛选范围、命令执行及回合关联。未使用真实模型、生产数据或目标部署环境。
+
+#### 既有例行计划验收
 
 2026-12-31 在独立生产构建、本地 Rust API 和临时 SQLite 数据库上，`check-routines.mjs` 的 6 组用例通过。桌面使用 Chromium，触屏使用 390 × 844 和 320 × 620 模拟视口。另在 320 × 395 触屏视口核对一次性提醒。调度器真实执行，模型回复和执行服务使用模拟端点，未在真机或线上环境验证。前端构建、lint、34 项单测通过。后端时间解析、任务、队列、升级、工具契约和作用域共 35 项通过。
 
@@ -358,7 +407,11 @@
 
 [界面](acceptance/v2-03/index.html#ux13) · [复验](../admin/scripts/check-delegation.mjs) · [协作入口](../admin/src/workspace/useDelegation.tsx)
 
-1. 发普通消息，或询问「独立复核是什么意思」。直接使用当前助手。再试「@开发 评估成本，@审查 核对时效」，按实际助手名称替换。也可以用 `/team`。在输入框内核对负责人、分工、依赖和目标，按 Escape 退回原稿。系统根据明确点名和协作意图提供入口，用户决定开始。试全角「＠」、名称相互包含的两位助手和重复点名。分工按首次点名排序，同一位助手的要求合并显示。安排独立复核时优先由另一位可用助手检查。
+**2026-12-31 普通对话与协作复验**　在 `admin/` 用隔离生产预览和 `WENCY_TEST_DELEGATION=chat npm run test:delegation` 验证 UX13.0 至 UX13.2。1366 × 768 Chromium、Rust API、临时 SQLite 和模拟模型下，点名后回车只发一条原文，点「安排协作」可确认成员和分工。并行执行、局部返工、保留未变版本和单份汇总均通过。
+
+初测发现单聊点名时还会尝试读取同名文件。修正后，已开放协作的账号直接输入 `@开发` 并发送，模拟文件接口收到零次读取。从引用菜单选择同名文件 `@"开发"` 后只读取一次。重测 `/team` 时，等对应回合的回复操作出现后再提交，分工表正常打开，Esc 返回原稿。后端 `cargo +1.100.1 test --locked --lib services::context_refs::tests` 通过 10 项。
+
+1. 发普通消息，或询问「独立复核是什么意思」。直接使用当前助手。再试「@开发 评估成本，@审查 核对时效」，按实际助手名称替换。直接按 Enter 仍向当前助手发送，已启用协作的账号点名时保留原文。引用同名文件可从 `@` 菜单选取。点「安排协作」或提交 `/team` 可打开分工表。在输入框内核对负责人、分工、依赖和目标，按 Escape 退回原稿。系统根据明确点名和协作意图提供入口，用户决定开始。试全角「＠」、名称相互包含的两位助手和重复点名。分工按首次点名排序，同一位助手的要求合并显示。安排独立复核时优先由另一位可用助手检查。
 2. 执行两项可独立的分析，核对并行进展、前置条件和协调助手的等待状态。换一个需要生成文件并独立核对的委托，在原处确认写入，核对复核步骤引用的正是生成文件的实际版本。
 3. 在其中一项仍执行时修改要求。先预览谁受影响，再确认。另一项保留已完成版本，依赖旧成果的汇总重新生成。检查晚到的旧结果、已结束后再次局部修改、同一次请求重放。
 4. 打开原会话，检查最终只有一份当前汇总，各自的来源、过程和剩余事项可查。需要经常复用时才保存团队。临时协作按当前账号的助手权限、额度和并行上限执行。
@@ -440,6 +493,16 @@
 
 [按后果分级专项](../admin/scripts/check-effects.mjs)使用本机 API、执行器、浏览器服务、临时 SQLite 和工作区，模型与网站由本地测试服务模拟。严格模式与 Shell 逐次审批同时开启时，创建技能、单条待办清空、追加、移至空位置、普通文本进程输入、普通浏览与同站搜索都没有审批记录。重名创建保留原技能。覆盖、批量清空、命令重定向、交互确认、密码、提交与跨站下载按高风险处理。审批期间修改目标后，旧授权未覆盖新内容。伪造文件、待办和网页判定字段未改变结果。[浏览器专项](../browser/effects.test.cjs)检查 19 个控件情形及目标地址变更。模拟下载由本地服务返回附件，读回 report.txt 的 12 字节内容。
 
+**多来源新闻检索**　在本机 API 和临时数据库中发送“看一下今天有什么值得关注的新闻”。模拟模型按旧版工具说明把三次搜索包装为 Python，回合停在 `waiting_approval`，搜索请求为零。去掉按次数选择脚本的指引后，用模拟模型分两批直接调用三次 `web_search` 和三次 `web_extract`。默认与严格模式下，六个结果都按调用顺序返回，审批记录为零。一个网页返回 503 时，其余两篇正文仍可读取。单独请求运行同类 Python 脚本仍需单次审批，拒绝后没有发出搜索请求。模型、SearXNG 和文章页均为本机模拟服务，真实模型的工具选择和线上部署待验证。
+
+在 `backend-rs/` 运行 `cargo +1.100.1 test --locked --offline --test schema_snapshot` 和 `cargo +1.100.1 test --locked --offline --lib -- agent::tools::spec:: execute_code_cannot_be_always_allowed`，共 11 项通过。浏览器开关两种状态的[工具快照](../backend-rs/tests/fixtures/tool_schemas)均只更新了这三个工具的说明。
+
+**默认「帮我批准」**　核对了 [Codex 自动审查说明](https://learn.chatgpt.com/docs/sandboxing/auto-review)。保留沙箱与已有授权，已获准的读取直接执行，需要审查时再结合意图和实际参数判断。Wency 使用当前模型的独立无工具请求，只提供本轮用户请求、已生效补充和待审操作等必要信息。为了保留原有脚本授权范围，审查可以建议把批量读取改为直接调用原工具，实际运行 Python 仍需本人单次批准。
+
+在 `admin/` 执行 `WEB_TEST_PREVIEW=1 node scripts/check-smart-approval.mjs`。本机 API、临时 SQLite 和执行器配合模拟模型、搜索服务和网页，复演 [批量检索与文件整理](../admin/scripts/check-smart-approval.mjs)。第一步的 Python 脚本被跳过，下一步只提供允许的工具，两次搜索、一次文件读取和两次正文提取没有审批记录。一个网页返回 503，另一篇正文和文件结果均保留。模型尝试批准执行脚本、给出附条件的同意，或助手指定 `strict` 与 `dangerous` 时，脚本均停在审批，拒绝后没有搜索或文件读取。1366 × 768 核验选中项、键盘焦点、首次保存、刷新、账号隔离和保存失败后的重试。另见[桌面端复验](tauri-local-agent-rollout.md#工作文件夹与-mcp-复验)。
+
+在 `backend-rs/` 执行 `cargo +1.100.1 test --locked --offline --lib -- agent::policy:: agent::tools::spec:: agent::turn::smart:: agent::turn::plan:: agent::turn::learning:: services::settings:: services::mcp::effect_tests:: db::settings::`，57 项通过。执行 `cargo +1.100.1 test --locked --offline --test approvals --test mcp --test hooks --no-fail-fast`，47 项通过。复验旧默认值升级、覆盖设置、操作范围、模糊回复、审批与恢复。数据库层查询数同步后，`doc_numbers` 的 SQL 统计测试通过。前端 `npm run lint`、`npm run build`、桌面模式 Vite 构建和审批与执行文案 10 项测试通过。本次使用隔离数据，未验证真实模型的审查命中率、已安装应用包或生产部署。
+
 **定时任务按后果审批**　此前每分钟运行的普通文字计划被标为高风险。移除次数门槛后，通过本地 API、临时数据库与模拟模型复验严格模式。创建每分钟执行一次的计划，改成每 30 秒执行一次并设置 2 次重试和 3 次补跑，暂停后恢复，均无审批记录。拒绝删除后计划保持启用。另用[调度器预算测试](../backend-rs/tests/jobs.rs)在隔离账号下触发同一个每分钟计划。首次执行完成，用满每日令牌预算后下一次执行因预算不足失败，调高预算后再次执行成功。
 
 本次使用隔离构建目录。Rust 库测试覆盖分级、工具注册表、技能、MCP 与插件。集成测试覆盖审批、计划、工具、技能、MCP、配置和 API 契约，另选三个钩子及恢复用例。前端生产构建、文案和样式检查、审批文案测试、check-decisions.mjs 和 check-automation.mjs 中的计划审批场景通过。MCP 信任规则和插件清单使用本地测试数据，未接入生产服务。
@@ -484,11 +547,11 @@ npm run test:decisions -- --web-only
 本次只验证本地行为。触摸、输入法和矮屏使用浏览器模拟。未执行真机软键盘、系统推送、真实服务及计费、目标环境部署和远端 CI。此前各批次的原始验收范围单独保留在下文。
 
 <a id="notifications"></a>
-### 通知列表排版与状态复验
+### 旧版通知列表排版与状态复验
 
 [手机浅色](acceptance/v2-03/automation-notice-390.png) · [手机深色](acceptance/v2-03/automation-notice-dark.png) · [长助手名筛选](acceptance/v2-03/automation-notice-filter.png) · [桌面](acceptance/v2-03/automation-notice-1280.png)
 
-[通知页](../admin/src/pages/Notifications.tsx)和[页面样式](../admin/src/pages/notifications.css)使用现有按钮、选择器和状态标签。未读数随标题显示，按助手筛选时保留全账号已读范围。错误、警告和成功各用固定的图标、文字与颜色。待处理与普通信息分开，未读圆点独立于结果。
+当时的通知页使用现有按钮、选择器和状态标签。未读数随标题显示，按助手筛选时保留全账号已读范围。错误、警告和成功各用固定的图标、文字与颜色。待处理与普通信息分开，未读圆点独立于结果。
 
 - [自动化专项](../admin/scripts/check-automation.mjs)在原页面复现查看入口、标记与删除不在同一行。调整后，五组视口的三个操作中心纵坐标相差不超过 1px，触屏点击区至少 44 × 44px，筛选控件同高、同字号、同圆角。320px 下长助手名曾把「任务已完成」挤成五行，调整宽度分配后原用例通过，名称省略、状态保持单行。
 - 在 390px 触屏和 1280px 键盘操作中，首次标记请求模拟 HTTP 503。提示失败后服务端仍为未读，重试成功后圆点消失、失败标签保留。再标未读，三次操作各发一次请求。核对删除、全部已读和计划恢复后的数据，已解除的提醒移出列表。
@@ -499,7 +562,7 @@ npm run test:decisions -- --web-only
 
 #### 通知按级别统一展示 · 2026-12-31
 
-[桌面预算提醒](acceptance/v2-03/automation-budget-1440.png) · [手机预算提醒](acceptance/v2-03/automation-budget-390.png) · [级别与原因用例](../admin/src/pages/notificationContent.test.ts)
+[桌面预算提醒](acceptance/v2-03/automation-budget-1440.png) · [手机预算提醒](acceptance/v2-03/automation-budget-390.png) · [当前通知分类用例](../admin/src/workspace/taskNotices.test.ts)
 
 在本地账号把每日预算设为 1，发送「核对预算」。旧版将请求、对话名和英文报错分成三行。现在每条通知只有一个级别标签，事件名称为标题，正文显示「核对预算 · 今日用量已达上限。」。任务失败和预算不足分别保留「查看任务」与「核对用量预算」。恢复额度并再次执行后移除预算提醒，保留任务失败记录。
 
@@ -689,3 +752,19 @@ node ../eval/run.mjs --stability 2
 | 相机和软键盘 | 开放拍照权限。在手机上输入文字、修订、拍照，再试撤销权限和切回前台。执行中展开附件菜单再点停止 | 原稿可改，附件可单独移除。触屏可发、可停，权限变化后仍可输入文字 | 待实测 |
 | 实际文档服务 | 用部署指定的测试目录接入一个只读账号和一个可投递账号。两者分别读入示例文本，核对只读账号无投递入口。由可投递账号保存草稿并确认写入 | 保存草稿时目录保持原样。确认后独立下载该版，核对正文和每个附件。切断回执时先核对目录，同一投递只生成一份文件 | 待实测 |
 | 模型、执行器和账单 | 在目标操作系统用单独的测试仓库、测试模型与账号，继续一次 CLI 会话。在隔离工作树确认一处更改。由乙接手项目，调用本人助手 | 目录、分支、会话和提交一致。个人用量、项目额度、外部 CLI 计费来源能与实际服务对照。撤权后新动作按最新权限处理 | 待实测 |
+
+### 本地 Agent 改造中的推理网关与共享群
+
+在隔离 SQLite 数据目录使用单实例网关和两个测试账号。浏览器为 Chromium，两个窗口的视口均为 1366 × 768。网页端使用真实共享群 API，桌面端用模拟桥提供原个人群和本机助手。测试未启动签名桌面应用，未使用外部付费模型。见[共享群收发截图](acceptance/v2-03/shared-groups.png)。
+
+| 检查 | 结果 |
+| --- | --- |
+| 在 `backend-rs/` 运行 `cargo +1.100.1 test --locked --offline --test inference -j 4` | 6 项通过。模拟上游和自定义计量适配器覆盖空工具零服务器回合、结构化工具、断线结算、请求去重、设备隔离、取消、待核对调整与重启恢复。启用非零费率与每日余额后，同一测试程序再次通过 6 项 |
+| 在 `admin/` 运行 `npm test -- src/workspace/sharedTeams.test.ts src/workspace/teamTimeline.test.ts` | 8 项通过。覆盖独立公开标识、路由选择、发件箱的顺序与隔离、跨页补收、撤权和重新加入 |
+| 在 `backend-rs/` 运行 `cargo +1.100.1 build --locked --offline --bin api --bin admin`，再从 `admin/` 运行 `node scripts/check-shared-teams.mjs`。使用独立构建目录时将 `WENCY_TEST_BIN` 设为其中的 `debug` 目录 | 通过。覆盖首次邀请取消与焦点恢复、确认发布与接受、中文选词、换行、点名真人、附件预览、离线待发、丢失回执重发和刷新后只有一条记录。点名助手后群主批准、解绑和重新绑定，再降为观察者并移除。撤权后增量读取返回 404，原消息退出页面 |
+| 重新绑定后立即打开设置 | 首次复验发现旧版本可能暂时锁住控件。绑定成功后先应用服务器返回的版本和设备状态，再刷新详情。按原操作重跑通过 |
+| 类型、文案和样式 | `npm run typecheck`、受影响文件 ESLint、`node scripts/check-copy.mjs` 和 `node scripts/check-style.mjs` 通过 |
+
+## 本机执行的后续验收
+
+本机 Host、模拟上游和隔离网关联调覆盖命令审批、文件写回、重开、迁移中断保护、模型查单、群主离线和恢复后单次作答。个人迁移 11 项，群迁移 5 项，部署脚本 8 项通过。范围、复验方法和限制见[本机试点记录](tauri-local-agent-rollout.md)。

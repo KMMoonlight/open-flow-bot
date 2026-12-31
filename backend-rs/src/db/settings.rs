@@ -78,6 +78,62 @@ mod tests {
     use crate::db;
 
     #[tokio::test]
+    async fn smart_default_upgrades_only_the_legacy_default() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut config = Config::build(dir.path().to_owned()).unwrap();
+        assert_eq!(config.approval_mode, "smart");
+        config.approval_mode = "dangerous".into();
+        let pool = db::connect(&config).await.unwrap();
+        assert_eq!(
+            global_value(&pool, "approval_mode")
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("dangerous")
+        );
+        set(&pool, "default", "approval_mode", "dangerous")
+            .await
+            .unwrap();
+        pool.close().await;
+        config.approval_mode = "smart".into();
+        let pool = db::connect(&config).await.unwrap();
+        assert_eq!(
+            global_value(&pool, "approval_mode")
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("smart")
+        );
+        assert_eq!(
+            value(&pool, "default", "approval_mode")
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("dangerous")
+        );
+        pool.close().await;
+        config.approval_mode = "strict".into();
+        let pool = db::connect(&config).await.unwrap();
+        assert_eq!(
+            global_value(&pool, "approval_mode")
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("strict")
+        );
+        pool.close().await;
+        config.approval_mode = "smart".into();
+        let pool = db::connect(&config).await.unwrap();
+        assert_eq!(
+            global_value(&pool, "approval_mode")
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("strict")
+        );
+    }
+
+    #[tokio::test]
     async fn values_are_scoped_and_upserted() {
         let dir = tempfile::TempDir::new().unwrap();
         let config = Config::build(dir.path().to_path_buf()).unwrap();

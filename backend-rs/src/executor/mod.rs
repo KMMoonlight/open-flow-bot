@@ -114,7 +114,7 @@ impl ExecutorConfig {
     }
 
     pub fn files_for(&self, scope: &str) -> PathBuf {
-        self.files_dir.join(scope_root(scope))
+        self.files_dir.join(files_scope(scope))
     }
 
     pub fn snapshots_for(&self, scope: &str) -> PathBuf {
@@ -235,6 +235,12 @@ fn scope_components(value: &str) -> Vec<String> {
 
 fn safe_scope(value: &str) -> String {
     scope_components(value).join("/")
+}
+
+fn files_scope(value: &str) -> String {
+    crate::desktop::grants::file_owner(value)
+        .map(str::to_owned)
+        .unwrap_or_else(|| scope_root(value))
 }
 
 fn scope_root(value: &str) -> String {

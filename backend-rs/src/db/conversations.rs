@@ -3,7 +3,8 @@ use sqlx::{SqliteConnection, SqlitePool};
 use super::models::{ConversationListRow, ConversationRow};
 use crate::db::now_iso;
 
-pub const COLUMNS: &str = "id, user_id, bot_id, title, created_at, updated_at, archived_at";
+pub const COLUMNS: &str =
+    "id, user_id, bot_id, title, created_at, updated_at, archived_at, pinned_at";
 
 pub async fn find(
     pool: &SqlitePool,
@@ -89,25 +90,30 @@ pub async fn create_in(
     Ok(())
 }
 
-pub async fn set_title_and_archive(
+pub async fn update(
     pool: &SqlitePool,
     conversation_id: &str,
     user_id: &str,
-    title: &str,
-    archived_at: Option<&str>,
-    updated_at: &str,
-) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "UPDATE conversations SET title = ?, archived_at = ?, updated_at = ? WHERE id = ? AND user_id = ?",
-    )
+    title: Option<&str>,
+    archived: Option<bool>,
+    pinned: Option<bool>,
+) -> Result<Option<ConversationRow>, sqlx::Error> {
+    sqlx::query_as(&format!(
+        "UPDATE conversations SET
+            title = COALESCE(?1, title),
+            archived_at = CASE ?2 WHEN 1 THEN ?4 WHEN 0 THEN NULL ELSE archived_at END,
+            pinned_at = CASE ?3 WHEN 1 THEN COALESCE(pinned_at, ?4) WHEN 0 THEN NULL ELSE pinned_at END,
+            updated_at = CASE WHEN ?1 IS NOT NULL OR ?2 IS NOT NULL THEN ?4 ELSE updated_at END
+         WHERE id = ?5 AND user_id = ?6 RETURNING {COLUMNS}"
+    ))
     .bind(title)
-    .bind(archived_at)
-    .bind(updated_at)
+    .bind(archived)
+    .bind(pinned)
+    .bind(now_iso())
     .bind(conversation_id)
     .bind(user_id)
-    .execute(pool)
-    .await?;
-    Ok(())
+    .fetch_optional(pool)
+    .await
 }
 
 pub async fn delete_cascade(
@@ -155,11 +161,12 @@ pub async fn list(
     pool: &SqlitePool,
     user_id: &str,
     include_archived: bool,
+    pinned_first: bool,
     bot_id: Option<&str>,
     limit: i64,
     offset: i64,
 ) -> Result<Vec<ConversationListRow>, sqlx::Error> {
-    const BASE: &str = "SELECT c.id, c.title, c.bot_id, c.created_at, c.updated_at, \
+    const BASE: &str = "SELECT c.id, c.title, c.bot_id, c.created_at, c.updated_at, c.pinned_at, \
          (SELECT m.content FROM messages m \
           WHERE m.conversation_id = c.id AND m.role IN ('user', 'assistant') \
           ORDER BY m.seq DESC LIMIT 1) AS last_message, \
@@ -174,7 +181,11 @@ pub async fn list(
          FROM conversations c WHERE c.user_id = ?";
     let archived = " AND c.archived_at IS NULL";
     let by_bot = " AND c.bot_id = ?";
-    let tail = " ORDER BY c.updated_at DESC LIMIT ? OFFSET ?";
+    let tail = if pinned_first {
+        " ORDER BY c.pinned_at DESC, c.updated_at DESC, c.id LIMIT ? OFFSET ?"
+    } else {
+        " ORDER BY c.updated_at DESC, c.id LIMIT ? OFFSET ?"
+    };
     match (include_archived, bot_id) {
         (true, Some(bot_id)) => {
             sqlx::query_as(&format!("{BASE}{by_bot}{tail}"))
@@ -258,7 +269,7 @@ pub async fn recent_unarchived(
     limit: i64,
 ) -> Result<Vec<super::models::SyncConversationRow>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT id, bot_id, title, created_at, updated_at, archived_at FROM conversations \
+        "SELECT id, bot_id, title, created_at, updated_at, archived_at, pinned_at FROM conversations \
          WHERE user_id = ? AND archived_at IS NULL ORDER BY updated_at DESC LIMIT ?",
     )
     .bind(user_id)
@@ -276,7 +287,7 @@ pub async fn by_ids(
     for chunk in ids.chunks(400) {
         let placeholders = vec!["?"; chunk.len()].join(",");
         let sql = format!(
-            "SELECT id, bot_id, title, created_at, updated_at, archived_at FROM conversations \
+            "SELECT id, bot_id, title, created_at, updated_at, archived_at, pinned_at FROM conversations \
              WHERE id IN ({placeholders}) AND user_id = ?"
         );
         let mut request = sqlx::query_as::<_, super::models::SyncConversationRow>(&sql);

@@ -109,6 +109,24 @@ class Deployment(unittest.TestCase):
             deploy.check_entry(":80")
         sleep.assert_called_once()
 
+    @patch("deploy.GATEWAY", True)
+    @patch("deploy.subprocess.check_output")
+    @patch("deploy.subprocess.run")
+    def test_gateway_checks_published_port_and_mode(self, run, output):
+        compose = ["docker", "compose", "-f", "docker-compose.gateway.yml"]
+        output.return_value = "127.0.0.1:18080\n"
+        run.return_value = subprocess.CompletedProcess([], 0, b'{"status":"ready","executor":true}\n200', b'')
+        with self.assertRaisesRegex(SystemExit, "模式"):
+            deploy.check_entry(":80", compose)
+        output.assert_called_once_with([*compose, "port", "caddy", "80"], text=True)
+        self.assertEqual(run.call_args.args[0][-1], "http://127.0.0.1:18080/v1/ready")
+        run.return_value = subprocess.CompletedProcess([], 0, b'{"status":"ready","gateway_only":true,"executor":null}\n200', b'')
+        deploy.check_entry(":80", compose)
+        output.return_value = "0.0.0.0:18443\n"
+        deploy.check_entry("bot.example.org", compose)
+        self.assertIn("bot.example.org:18443:127.0.0.1", run.call_args.args[0])
+        self.assertEqual(run.call_args.args[0][-1], "https://bot.example.org:18443/v1/ready")
+
     @patch("deploy.subprocess.check_output")
     def test_failed_setup_stops_before_public_start(self, output):
         args = SimpleNamespace(password_stdin=False, install_docker=False)

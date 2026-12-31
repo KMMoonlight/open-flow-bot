@@ -91,7 +91,7 @@ impl MemoryService {
                 source
             },
             conv,
-            !explicit || previous.is_some(),
+            previous.is_some() || (!explicit && source != "auto"),
         );
         item.expires_at = end;
         if let Some(old) = previous {
@@ -126,7 +126,7 @@ impl MemoryService {
         }
         let b = m.row.bot_id.clone();
         if e.action == "remove" {
-            store::suppress(&mut tx, &m.row, &fingerprint(&m.row.content)).await?;
+            store::suppress(&mut tx, &m.row).await?;
             if !m.pending
                 && (self.provider.enabled()
                     || store::has_mirror(&mut tx, id).await?
@@ -190,7 +190,7 @@ impl MemoryService {
         let changed = m.row.content != input;
         let old = m.row.clone();
         if changed {
-            store::suppress(&mut tx, &old, &fingerprint(&old.content)).await?;
+            store::suppress(&mut tx, &old).await?;
             m.row.embedding_json = None;
             m.row.embedding_model = None;
         }

@@ -47,7 +47,7 @@ fn store(state: &AppState, device: &Device) -> SkillStore {
 
 pub async fn list(State(state): State<AppState>, device: Device) -> ApiResult<Json<SkillMarket>> {
     Ok(Json(SkillMarket {
-        catalog: packages::market()?,
+        catalog: vec![],
         installed: store(&state, &device).installations()?,
     }))
 }
@@ -122,8 +122,7 @@ pub async fn install(
         && !(request.digest.is_none()
             && request.revision.is_none()
             && request.path.is_none()
-            && (package.source.starts_with("market:")
-                || package.source.starts_with("https://skills.sh/")))
+            && package.source.starts_with("https://skills.sh/"))
     {
         return Err(ApiError::Conflict("技能内容已变化，请重新预览".into()));
     }

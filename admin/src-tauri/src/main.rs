@@ -1,15 +1,19 @@
+mod host;
+
+use security_framework::os::macos::code_signing::{Flags, SecCode, SecRequirement};
 use security_framework::passwords::{
     delete_generic_password, get_generic_password, set_generic_password,
 };
-use std::time::Duration;
+use sha2::{Digest, Sha256};
+use std::{sync::OnceLock, time::Duration};
 use tauri::{
+    AppHandle, Manager, RunEvent, Url, WebviewWindowBuilder, WindowEvent,
     ipc::CapabilityBuilder,
     menu::{Menu, MenuItem},
     tray::TrayIconBuilder,
     webview::NewWindowResponse,
-    AppHandle, Manager, RunEvent, Url, WebviewWindowBuilder, WindowEvent,
 };
-use tauri_plugin_http::reqwest::{redirect::Policy, Client};
+use tauri_plugin_http::reqwest::{Client, redirect::Policy};
 
 const ADDRESS_ERROR: &str = "请填写 HTTPS 服务器地址，本机可用 http://127.0.0.1 加端口";
 const CONNECTION_ERROR: &str = "连接失败，请检查服务器地址、网络和 HTTPS 证书后重试";
@@ -75,12 +79,50 @@ async fn prepare_server(app: AppHandle, server: String, verify: bool) -> Result<
     .map_err(|_| "服务器连接配置失败，请重新打开 Wency")
 }
 
+fn keychain_service(identifier: &str, local_binary: Option<&[u8]>) -> String {
+    match local_binary {
+        Some(bytes) => {
+            let digest: String = Sha256::digest(bytes)
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            format!("{identifier}.local.{digest}")
+        }
+        None => identifier.to_owned(),
+    }
+}
+
+fn session_service(app: &AppHandle) -> Result<&'static str, &'static str> {
+    static SERVICE: OnceLock<Result<String, &'static str>> = OnceLock::new();
+    SERVICE
+        .get_or_init(|| {
+            let identifier = &app.config().identifier;
+            let signed = SecCode::for_self(Flags::NONE).and_then(|code| {
+                let requirement = "anchor apple generic".parse::<SecRequirement>()?;
+                code.check_validity(Flags::NONE, &requirement)
+            });
+            if signed.is_ok() {
+                return Ok(keychain_service(identifier, None));
+            }
+            let binary = std::env::current_exe()
+                .and_then(std::fs::read)
+                .map_err(|_| "无法识别本机应用版本，请重新打开 Wency")?;
+            Ok(keychain_service(identifier, Some(&binary)))
+        })
+        .as_deref()
+        .map_err(|error| *error)
+}
+
 #[tauri::command]
 async fn read_session(app: AppHandle, server: String) -> Result<Option<String>, &'static str> {
     check_server(&server)?;
-    Ok(get_generic_password(&app.config().identifier, &server)
-        .ok()
-        .and_then(|bytes| String::from_utf8(bytes).ok()))
+    tauri::async_runtime::spawn_blocking(move || {
+        Ok(get_generic_password(session_service(&app)?, &server)
+            .ok()
+            .and_then(|bytes| String::from_utf8(bytes).ok()))
+    })
+    .await
+    .map_err(|_| "钥匙串读取失败")?
 }
 
 #[tauri::command]
@@ -90,12 +132,16 @@ async fn write_session(
     token: Option<String>,
 ) -> Result<(), &'static str> {
     check_server(&server)?;
-    let service = &app.config().identifier;
-    match token {
-        Some(value) => set_generic_password(service, &server, value.as_bytes()),
-        None => delete_generic_password(service, &server),
-    }
-    .map_err(|_| "钥匙串更新失败")
+    tauri::async_runtime::spawn_blocking(move || {
+        let service = session_service(&app)?;
+        match token {
+            Some(value) => set_generic_password(service, &server, value.as_bytes()),
+            None => delete_generic_password(service, &server),
+        }
+        .map_err(|_| "钥匙串更新失败")
+    })
+    .await
+    .map_err(|_| "钥匙串更新失败")?
 }
 
 #[tauri::command]
@@ -112,7 +158,16 @@ fn show(app: &AppHandle) {
 }
 
 fn main() {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--check-local-runtime"))
+    {
+        if let Err(error) = host::check() {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     tauri::Builder::default()
+        .manage(host::Session::default())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_http::init())
@@ -123,6 +178,10 @@ fn main() {
         )
         .plugin(tauri_plugin_notification::init())
         .invoke_handler(tauri::generate_handler![
+            host::workspace_open,
+            host::workspace_close,
+            host::workspace_project,
+            host::workspace_request,
             prepare_server,
             read_session,
             show_workspace,
@@ -161,6 +220,9 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("Wency 启动失败")
         .run(|app, event| {
+            if let RunEvent::Exit = event {
+                app.state::<host::Session>().close(None);
+            }
             if let RunEvent::Reopen { .. } = event {
                 show(app);
             }
@@ -170,6 +232,20 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn session_service_isolates_local_rebuilds() {
+        let id = "app.wency.desktop";
+        let local = keychain_service(id, Some(b"build-one"));
+        assert_eq!(keychain_service(id, None), id);
+        assert_eq!(local, keychain_service(id, Some(b"build-one")));
+        assert_ne!(local, keychain_service(id, Some(b"build-two")));
+        assert_ne!(
+            local,
+            keychain_service("app.wency.desktop.pilot", Some(b"build-one"))
+        );
+        assert_ne!(local, id);
+    }
 
     #[test]
     fn restrict_server_scope() {

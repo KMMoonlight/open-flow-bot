@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+import { join } from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { fixture, until, button, capture, complete, options, rounds, visible } from './upgrade-fixture.mjs';
 const path='/skill-library';
@@ -22,15 +24,49 @@ const engine={
   return true;
  },
 };
-async function suite({request,dev,conversation,bob,restart,upload}){
- const list=await request(path);
- assert.deepEqual(list.templates.map(t=>t.kind),['csv','project','records']);
- assert.ok(list.templates.every(t=>t.input&&t.check&&t.example&&t.description&&t.tools.length));
+async function legacy(ctx,kind,bot=ctx.dev,account=ctx.alice) {
+ const id=randomUUID(),created_at=new Date().toISOString(),save=kind==='csv';
+ const name='wency-'+kind, title='历史技能 '+kind;
+ const tools=['skill_view','read_file',...(save?['write_file']:[])];
+ const description='核验我的文件',check='按原件核对',input='选择文件',example='核验结果';
+ const content=`---
+name: ${name}
+description: ${description}
+metadata:
+  version: "1"
+---
+# ${title}
+
+## 步骤
+按用户指定的步骤处理。
+${save?'按本次任务指定的文件名保存副本，附上核验结果。':'在对话中展示结果与核验依据。'}
+
+## 核验
+${check}。
+
+## 所需工具
+${tools.join(', ')}
+`;
+ const manifest={kind,name,title,tools,save,description,check,input,example,content,created_at,
+   target:null,origin:'可信目录',digest:createHash('sha256').update(content).digest('hex')};
+ const db=new DatabaseSync(join(ctx.root,'data/db/agent.db'));
+ try {
+   db.exec('BEGIN IMMEDIATE');
+   db.prepare('INSERT INTO skill_installations(id,user_id,bot_id,changed_at) VALUES(?,?,?,?)').run(id,account.user_id,bot.id,created_at);
+   db.prepare('INSERT INTO skill_releases(skill_id,version,document) VALUES(?,1,?)').run(id,JSON.stringify(manifest));
+   db.exec('COMMIT');
+ } finally {db.close();}
+ return (await ctx.request(path,undefined,account)).entries.find(e=>e.id===id);
+}
+
+async function suite(ctx){
+ const {request,dev,conversation,bob,restart,upload}=ctx;
+ assert.deepEqual(await request(path),{templates:[],entries:[],enabled:true});
  const beta=(await request('/bots',undefined,bob)).find(b=>b.name==='乙的助手');
  const base={kind:'project',save:false,bot_id:dev.id};
- await request(path,{...base,bot_id:beta.id},{status:404});
+ for(const kind of ['csv','project','records','weekly'])await request(path,{...base,kind},{status:400});
  await request(path,{...base,script:'synthetic'},{status:422});
- let item=await request(path,base);
+ let item=await legacy(ctx,'project');
  const uri=path+'/'+item.id;
  const get=async()=>(await request(path)).entries.find(e=>e.id===item.id);
  const doAction=(action,other={},opts)=>request(uri,{action,revision:item.revision,version:item.versions[0].version,...other},opts);
@@ -58,6 +94,9 @@ async function suite({request,dev,conversation,bob,restart,upload}){
  assert.equal(item.history[0]?.version,1);
  await apply('update',{save:true});
  assert.equal(item.pinned,1);
+ assert.match(item.versions[0].manifest.content,/按用户指定的步骤处理/);
+ assert.match(item.versions[0].manifest.content,/version: "2"/);
+ assert.doesNotMatch(item.versions[0].manifest.content,/在对话中展示结果/);
  assert.notEqual(item.versions[0].manifest.digest,item.versions[1].manifest.digest);
  await doAction('test',{},{status:403});
  await apply('repair',{grant:['write_file']});
@@ -79,9 +118,8 @@ async function suite({request,dev,conversation,bob,restart,upload}){
  assert.equal((await get()).history.length,2);
  assert.deepEqual((await request(path,undefined,bob)).entries,[]);
  console.log('PASS E1.1 tool discovery and load, dependency repair, extra consent, pin, rollback, disable, cache and durable provenance');
- const catalog=await request(path,undefined,bob);
- const draft=catalog.templates.find(t=>t.kind==='csv');
- let b=await request(path,{bot_id:beta.id,kind:draft.kind,save:draft.save},bob);
+ let b=await legacy(ctx,'csv',beta,bob);
+ const draft=b.versions[0].manifest;
  const other=path+'/'+b.id;
  b=await request(other,{revision:b.revision,version:1,action:'test'},bob);
  assert.match(b.versions[0].test_result,/实得 5 行/);
@@ -102,7 +140,7 @@ async function suite({request,dev,conversation,bob,restart,upload}){
  const escaped=await request(other+'/run',{files:[a1,formula],version:1},bob);
  assert.match(escaped.body,/'=1\+2/);
  console.log('PASS E1.2 second account, five records, quoted fields, formula as text, inconsistent headers and foreign input');
- item=await request(path,{...base,kind:'weekly'});
+ item=await legacy(ctx,'weekly');
  const weekly=path+'/'+item.id;
  for(const action of ['test','activate'])item=await request(weekly,{version:1,revision:item.revision,action,grant:tools()});
  const csv=await upload('工作.csv','日期,标题,链接\n2026-02-01,记录,https://example.org/1\n2026-02-01,记录,https://example.org/1\n');
@@ -118,30 +156,31 @@ async function suite({request,dev,conversation,bob,restart,upload}){
 }
 
 async function ui(ctx){
- const pc=await ctx.page('/skills',false,false);
- await pc.getByRole('link',{name:'模板与版本',exact:true}).click();
- await visible(pc,'工作记录汇总');
+ const csv=await legacy(ctx,'csv');
+ const pc=await ctx.page('/skills?tab=templates',false,false,ctx.alice,{width:1366,height:768});
+ const selected=pc.locator('a[href$="'+csv.id+'"]');
+ await selected.waitFor();
+ assert.equal(await pc.getByText('使用模板').count(),0);
  await capture(ctx,pc,'skills-library');
- await button(pc,'复制工作记录汇总为个人技能').click();
+ await selected.click();
+ await button(pc,'复制为个人技能').click();
  const copy=pc.getByRole('dialog',{name:'新建技能'});
- assert.equal(await copy.getByPlaceholder('research-digest').inputValue(),'wency-records');
+ assert.equal(await copy.getByPlaceholder('research-digest').inputValue(),'wency-csv');
  const text=copy.locator('textarea');
- assert.match(await text.inputValue(),/以链接为依据去重/);
+ assert.match(await text.inputValue(),/按用户指定的步骤处理/);
  await text.fill((await text.inputValue())+'\n按项目分组。');
  await button(copy,'创建技能').click();
  await copy.waitFor({state:'hidden'});
- const savedSkill=await ctx.request('/skills/wency-records');
+ const savedSkill=await ctx.request('/skills/wency-csv');
  assert.match(savedSkill.content,/按项目分组/);
  assert.doesNotMatch(savedSkill.content,/metadata:|^---/);
- await pc.getByRole('link',{name:'模板与版本',exact:true}).click();
- await button(pc,'复制工作记录汇总为个人技能').click();
+ await pc.getByRole('link',{name:'技能版本',exact:true}).click();
+ await selected.click();
+ await button(pc,'复制为个人技能').click();
  await button(copy,'创建技能').click();
  await visible(copy,'该名称已有技能，请换个名称');
- assert.equal((await ctx.request('/skills/wency-records')).content,savedSkill.content);
+ assert.equal((await ctx.request('/skills/wency-csv')).content,savedSkill.content);
  await button(copy,'取消').click();
- await pc.getByRole('link',{name:'使用合并 CSV模板'}).click();
- await pc.getByLabel('适用助手').selectOption(ctx.dev.id);
- await button(pc,'生成草稿').click();
  await visible(pc,'草稿');
  const repair=pc.getByRole('button',{name:/为 开发 的全部任务/});
  if(await repair.count())await repair.click();
@@ -157,18 +196,18 @@ async function ui(ctx){
  await saved.waitFor().catch(async e=>{console.warn(await pc.locator('.up-page').innerText());throw e;});
  const [dl]=await Promise.all([pc.waitForEvent('download'),saved.click()]);
  assert.equal(await readFile(await dl.path(),'utf8'),one+'4,four\n5,five\n');
- const phone=await ctx.page(new URL(pc.url()).pathname+new URL(pc.url()).search,true,false);
- await phone.getByText('创建新版本',{exact:true}).click();
- await phone.getByRole('checkbox',{name:'助手在工作区保存副本'}).uncheck();
- await button(phone,'保存新版本').click();
- await visible(phone,'与 v1 的差异');
- await capture(ctx,phone,'skills-mobile');
- await button(phone,'停用技能').click();
- await visible(phone,'已停用');
- await phone.getByText('使用记录',{exact:true}).click();
- await visible(phone,'merged.csv');
- await pc.close();await phone.close();
- console.log('PASS E1.4 desktop catalog, consent, five-row file download, mobile diff, disable and retained usage');
+ await pc.reload();
+ await pc.getByText('创建新版本',{exact:true}).click();
+ await pc.getByRole('checkbox',{name:'助手在工作区保存副本'}).uncheck();
+ await button(pc,'保存新版本').click();
+ await visible(pc,'与 v1 的差异');
+ await capture(ctx,pc,'skills-diff');
+ await button(pc,'停用技能').click();
+ await visible(pc,'已停用');
+ await pc.getByText('使用记录',{exact:true}).click();
+ await visible(pc,'merged.csv');
+ await pc.close();
+ console.log('PASS E1.4 desktop saved versions, consent, five-row file download, reload and diff, disable and retained usage');
 }
 for(let n=0;n<rounds;n++){
  await fixture(async ctx=>{

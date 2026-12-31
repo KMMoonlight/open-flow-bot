@@ -9,6 +9,8 @@ pub(crate) const DEFAULT_MAX_STEPS: i64 = 200;
 
 #[derive(Clone, Debug)]
 pub struct Config {
+    pub gateway_only: bool,
+    pub desktop_users: Vec<String>,
     pub data_dir: PathBuf,
     pub files_dir: PathBuf,
     pub plugins_dir: PathBuf,
@@ -144,6 +146,10 @@ pub struct Config {
 }
 
 impl Config {
+    pub fn runs_on_desktop(&self, user: &str) -> bool {
+        self.gateway_only || self.desktop_users.iter().any(|id| id == user)
+    }
+
     pub fn permits(&self, name: &str, user: &str) -> bool {
         self.capabilities
             .get(name)
@@ -282,6 +288,12 @@ impl Config {
         let secrets_key = load_or_create_secrets_key(&data_dir)?;
 
         Ok(Self {
+            desktop_users: env_list("WENCY_DESKTOP_USERS"),
+            gateway_only: match std::env::var("WENCY_SERVER_MODE").as_deref() {
+                Ok("gateway") => true,
+                Ok("full") | Err(std::env::VarError::NotPresent) => false,
+                _ => anyhow::bail!("WENCY_SERVER_MODE 必须为 full 或 gateway"),
+            },
             data_dir,
             files_dir,
             plugins_dir,
@@ -378,7 +390,7 @@ impl Config {
                 .filter(|value| !value.trim().is_empty()),
             embedding_model: env_or("EMBEDDING_MODEL", "text-embedding-3-small"),
             message_embeddings_enabled: env_bool_default("MESSAGE_EMBEDDINGS_ENABLED", false),
-            auto_memory: env_bool_default("AUTO_MEMORY", false),
+            auto_memory: env_bool_default("AUTO_MEMORY", true),
             memory_provider: env_or("MEMORY_PROVIDER", "builtin")
                 .trim()
                 .to_ascii_lowercase(),
@@ -397,7 +409,10 @@ impl Config {
             scheduler_enabled: env_bool_default("SCHEDULER_ENABLED", true),
             scheduler_interval_seconds: env_u64("SCHEDULER_INTERVAL_SECONDS", 15),
             max_concurrent_jobs: env_u64("MAX_CONCURRENT_JOBS", 2).clamp(1, 16) as usize,
-            approval_mode: env_or("APPROVAL_MODE", "dangerous"),
+            approval_mode: env_or(
+                "APPROVAL_MODE",
+                crate::services::settings::ApprovalMode::default().as_str(),
+            ),
             approval_enabled: env_bool_default("APPROVAL_ENABLED", true),
             approve_all_shell: env_bool("APPROVE_ALL_SHELL"),
             rate_limit_enabled: env_bool_default("RATE_LIMIT_ENABLED", true),
@@ -425,7 +440,7 @@ impl Config {
             execution_records_user_ids: env_list("EXECUTION_RECORDS_USER_IDS"),
             turn_pause_enabled: env_bool_default("TURN_PAUSE_ENABLED", chat_standard),
             turn_pause_user_ids: env_list("TURN_PAUSE_USER_IDS"),
-            side_questions_enabled: env_bool_default("SIDE_QUESTIONS_ENABLED", chat_standard),
+            side_questions_enabled: env_bool("SIDE_QUESTIONS_ENABLED"),
             side_questions_user_ids: env_list("SIDE_QUESTIONS_USER_IDS"),
             task_review_enabled: env_bool_default("TASK_REVIEW_ENABLED", chat_standard),
             task_review_user_ids: env_list("TASK_REVIEW_USER_IDS"),

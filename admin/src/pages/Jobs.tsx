@@ -1,9 +1,8 @@
 import { animateList } from "@/components/listMotion";
-import { lazy } from "react";
 import { useProgressRefresh } from "@/workspace/useProgressRefresh";
 import { useBotNames } from "@/workspace/useBotNames";
-import { HubTabs } from "@/workspace/HubTabs";
-import { outputText } from "@/workspace/messageText";
+import { JobHistory, JobRunList } from "./JobHistory";
+import { JobsHeader } from "@/workspace/HubTabs";
 import { JobScheduleFields, type ScheduleError } from "./JobScheduleFields";
 import { jobSchedule, jobScheduleLabel, localMinute, savedSchedule, type JobSchedule } from "./jobSchedule";
 import { JobGaps } from "./JobGaps";
@@ -11,9 +10,8 @@ import { JobIssue, JobRunStatus } from "./JobRunStatus";
 import { usePhoneLayout } from "@/usePhoneLayout";
 import "./jobs.css";
 import { useMemo, useState, type FormEvent } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useSearchParams } from "react-router-dom";
 import {
-  ChevronDown,
   Clock3,
   Ellipsis,
   History,
@@ -28,7 +26,7 @@ import {
   Zap,
 } from "lucide-react";
 import { useAuth } from "@/auth";
-import { api, errorMessage, formatDate, formatRelative } from "@/api";
+import { api, errorMessage, formatRelative } from "@/api";
 import { useAsync, useDocumentTitle } from "@/hooks";
 import {
   Button,
@@ -40,7 +38,6 @@ import {
   Input,
   LoadingRows,
   Modal,
-  PageHeader,
   Select,
   Textarea,
   Toggle,
@@ -81,66 +78,37 @@ function RunsModal({
   token,
   onClose,
 }: {
-  job: Job | null;
+  job: Job;
   token: string;
   onClose: () => void;
 }) {
   const runs = useAsync(
-    signal =>
-      job
-        ? api.get<JobRun[]>(`/v1/jobs/${job.id}/runs`, token, undefined, signal)
-        : Promise.resolve([]),
-    [job?.id, token],
+    signal => api.get<JobRun[]>(`/v1/jobs/${job.id}/runs`, token, undefined, signal),
+    [job.id, token],
   );
-  useProgressRefresh(runs.reload, runs.loading, runs.data?.some(run => run.status === "running") ? 2000 : 0);
+  useProgressRefresh(runs.reload, runs.loading, runs.data?.some(run => !run.finished_at) ? 2000 : 0);
 
   return (
     <Modal
-      open={Boolean(job)}
+      open
       onClose={onClose}
-      title={job ? `运行记录 · ${job.name}` : "运行记录"}
+      title={`运行记录 · ${job.name}`}
       width="max-w-2xl"
     >
-      {job?.conversation_id && <JobGaps key={job.id} job={job} conversation={job.conversation_id} />}
+      {job.conversation_id && <JobGaps job={job} conversation={job.conversation_id} />}
       {runs.loading && !runs.data ? (
         <LoadingRows rows={4} columns={3} />
       ) : runs.error ? (
         <ErrorBanner message={runs.error} onRetry={runs.reload} />
       ) : runs.data?.length ? (
-        <div className="divide-y divide-hairline rounded-lg border border-hairline">
-          {runs.data.map((run) => (
-            <div key={run.id} className="flex items-start gap-3 px-3 py-3">
-              <span className="shrink-0 text-[13px]">
-                <JobRunStatus status={run.status} />
-              </span>
-              <div className="min-w-0 flex-1">
-                <div className="text-[12px] text-ink-secondary">
-                  {formatDate(run.started_at)}
-                  {run.finished_at
-                    ? ` → ${formatDate(run.finished_at)}`
-                    : " → 进行中"}
-                </div>
-                {run.error ? (
-                  <div className="mt-1 break-words text-[12px] text-danger">
-                    {outputText(run.error)}
-                  </div>
-                ) : run.output ? (
-                  <details className="mt-1">
-                    <summary className="cursor-pointer text-[12px] text-ink-muted">
-                      查看输出
-                    </summary>
-                    <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap rounded bg-canvas p-2 text-[12px] text-ink-secondary">
-                      {outputText(run.output)}
-                    </pre>
-                  </details>
-                ) : null}
-              </div>
-              {run.turn_id ? (
-                <span className="code shrink-0">{run.turn_id.slice(0, 8)}</span>
-              ) : null}
-            </div>
-          ))}
-        </div>
+        <>
+          <JobRunList items={runs.data.map(run => ({ job_name: job.name, run }))} single />
+          {runs.data.length === 20 && (
+            <Link className="app-link mt-3 inline-block" to={"/jobs/runs?job_id=" + encodeURIComponent(job.id)}>
+              查看全部执行记录
+            </Link>
+          )}
+        </>
       ) : (
         <EmptyState icon={History} title="运行记录为空" />
       )}
@@ -148,36 +116,15 @@ function RunsModal({
   );
 }
 
-const WebhooksPage = lazy(() => import("@/pages/Webhooks").then(m => ({ default: m.WebhooksPage })));
-
-function TriggerPicker() {
-  const [params, change] = useSearchParams();
-  const event = params.get("trigger") === "event";
-  return (
-    <span className="job-trigger text-[13px] text-ink-secondary">
-      <span aria-hidden="true" className="flex items-center gap-1 sm:hidden">
-        {event ? "按事件" : "按时间"}<ChevronDown size={16} strokeWidth={1.5} />
-      </span>
-      <select className="min-h-11 cursor-pointer" aria-label="触发条件"
-        value={event ? "event" : "time"}
-        onChange={e => change(e.target.value === "event" ? { trigger: "event" } : {})}>
-        <option value="time">按时间</option>
-        <option value="event">按事件</option>
-      </select>
-    </span>
-  );
-}
-
-export function JobsPage() {
+export function JobsPage({ history = false }: { history?: boolean }) {
   const [params] = useSearchParams();
-  if (params.get("trigger") !== "event") return <ScheduledJobs />;
-  return <>
-    <div className="job-heading flex items-center justify-between gap-2">
-      <HubTabs group="automation" />
-      <TriggerPicker />
+  const [query, setQuery] = useState("");
+  if (params.get("trigger") === "event") return <Navigate replace to="/webhooks" />;
+  return (
+    <div className="animate-fade-up">
+      {history ? <JobHistory /> : <ScheduledJobs query={query} setQuery={setQuery} />}
     </div>
-    <WebhooksPage />
-  </>;
+  );
 }
 
 function nextRun(job: Job) {
@@ -193,14 +140,13 @@ function JobSummary({ job, compact }: { job: Job; compact?: boolean }) {
     : <div className="mt-1 line-clamp-1 text-[12px] text-ink-faint">{text}</div>;
 }
 
-function ScheduledJobs() {
+function ScheduledJobs({ query, setQuery }: { query: string; setQuery: (value: string) => void }) {
   const phone = usePhoneLayout();
   const workspace = document.documentElement.dataset.app === "workspace";
   const compact = phone && workspace;
   const auth = useAuth();
   const token = auth.token!;
   const toast = useToast();
-  const [query, setQuery] = useState("");
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<Job | null>(null);
   const [form, setForm] = useState<JobForm>(emptyForm);
@@ -211,7 +157,6 @@ function ScheduledJobs() {
   const [moreJob, setMoreJob] = useState<Job | null>(null);
   const [params, setParams] = useSearchParams();
   const [start, setStart] = useState<{ job: Job; once: boolean } | null>(null);
-  const [runsJob, setRunsJob] = useState<Job | null>(null);
   useDocumentTitle("定时任务");
 
   const jobs = useAsync(signal => api.get<Job[]>("/v1/jobs", token, undefined, signal), [token]);
@@ -229,13 +174,11 @@ function ScheduledJobs() {
   const botNames = useBotNames(bots.data);
   const target = params.get("runs");
   const linked = jobs.data?.find(job => job.id === target);
-  function closeRuns() {
-    setRunsJob(null);
-    if (target) {
-      const next = new URLSearchParams(params);
-      next.delete("runs");
-      setParams(next, {replace:true});
-    }
+  function showRuns(job?: Job) {
+    const next = new URLSearchParams(params);
+    if (job) next.set("runs", job.id);
+    else next.delete("runs");
+    setParams(next, { replace: true });
   }
   async function confirmStart() {
     if (!start || busy) return;
@@ -451,25 +394,13 @@ function ScheduledJobs() {
   const missing = target && jobs.data && !jobs.loading && !jobs.error && !linked && (
     <div className="job-missing flex items-center" role="status">
       <JobIssue name="运行记录" label="记录未找到" inline={compact}>原计划已移除或访问权限已变化</JobIssue>
-      <Button type="button" variant="ghost" icon={X} aria-label="关闭运行记录提示" onClick={closeRuns} />
+      <Button type="button" variant="ghost" icon={X} aria-label="关闭运行记录提示" onClick={() => showRuns()} />
     </div>
   );
-  const executions = auth.me?.execution_records_enabled && workspace && (
-    <Link className="ws-jobs-executions" to="/executions" aria-label="查看执行记录">
-      {compact ? "执行记录" : "查看执行记录"}
-    </Link>
-  );
-
   return (
-    <div className="animate-fade-up">
-      <div className="job-heading flex items-center justify-between gap-2">
-        <HubTabs group="automation" currentAsHeading={compact} />
-        {compact && enabledCount > 0 && count}
-        <TriggerPicker />
-      </div>
-      {!compact && <PageHeader title="定时任务" actions={create} />}
+    <>
+      <JobsHeader title="定时任务" actions={compact ? count : create} />
       <div className="job-toolbar mb-2 flex flex-wrap items-center gap-2">
-        {!compact && executions}
         <div className="job-search relative min-w-[220px] flex-1 sm:max-w-xs">
           <Search
             size={16} strokeWidth={1.5}
@@ -483,7 +414,7 @@ function ScheduledJobs() {
             className="pl-9"
           />
         </div>
-        {compact ? <>{executions}{create}</> : <>{missing}{count}</>}
+        {compact ? create : <>{missing}{count}</>}
       </div>
       {compact && missing}
 
@@ -531,7 +462,7 @@ function ScheduledJobs() {
                       <span className="mr-1">上次</span>}
                     {job.last_status ? <JobRunStatus status={job.last_status} job={job} inline /> : <span className="sr-only">未运行</span>}
                     {executionButton(job)}
-                    <Button variant="ghost" icon={History} aria-label="运行记录" title="运行记录" onClick={() => setRunsJob(job)}><span>记录</span></Button>
+                    <Button variant="ghost" icon={History} aria-label="运行记录" title="运行记录" onClick={() => showRuns(job)}><span>记录</span></Button>
                     <Button variant="ghost" icon={Ellipsis} aria-label={`${job.name}的更多操作`} aria-haspopup="dialog" onClick={() => setMoreJob(job)} />
                   </div>
                 </li>
@@ -547,7 +478,7 @@ function ScheduledJobs() {
                     <th className="hidden lg:table-cell">助手</th>
                     <th>下次运行</th>
                     <th>最近运行</th>
-                    <th className="w-[210px]">操作</th>
+                    <th className="w-[232px]">操作</th>
                   </tr>
                 </thead>
                 <tbody ref={animateList}>
@@ -586,14 +517,8 @@ function ScheduledJobs() {
                           >
                             {job.enabled ? <Pause size={16} strokeWidth={1.5} /> : <Zap size={16} strokeWidth={1.5} />}
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => setRunsJob(job)}
-                            className="btn btn-ghost h-8 w-8 p-0"
-                            title="运行记录"
-                          >
-                            <History size={16} strokeWidth={1.5} />
-                          </button>
+                          <Button type="button" variant="ghost" icon={History} onClick={() => showRuns(job)}
+                            className="h-8 shrink-0 px-2 text-[13px]" title="运行记录">运行记录</Button>
                           <button
                             type="button"
                             onClick={() => setDeleteTarget(job)}
@@ -654,7 +579,7 @@ function ScheduledJobs() {
               onChange={(event) => setForm({ ...form, name: event.target.value })}
               placeholder="每日摘要"
               maxLength={80}
-              autoFocus
+              data-autofocus
               required
             />
           </Field>
@@ -766,7 +691,7 @@ function ScheduledJobs() {
         </form>
       </Modal>
 
-      <RunsModal job={runsJob ?? linked ?? null} token={token} onClose={closeRuns} />
+      {linked && <RunsModal key={linked.id} job={linked} token={token} onClose={() => showRuns()} />}
       <ConfirmDialog
         open={!!start}
         loading={busy}
@@ -790,6 +715,6 @@ function ScheduledJobs() {
         danger
         loading={busy}
       />
-    </div>
+    </>
   );
 }

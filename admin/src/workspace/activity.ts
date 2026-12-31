@@ -1,5 +1,6 @@
 import { desktop, notificationKey } from "@/desktop/bridge";
-import { useEffect, useState } from "react";
+import { taskNoticeTracker, isTaskNotice, useTaskPopups, type TaskNotice } from "./taskNotices";
+import { useCallback, useEffect, useState } from "react";
 import { api, request } from "@/api";
 import { invalidate } from "@/hooks";
 import type { ActivityFeed } from "@/api-types/ActivityFeed";
@@ -7,22 +8,6 @@ import type { ActivityItem } from "@/api-types/ActivityItem";
 
 export const activityPath = "/v1/notifications/activity";
 export const activityChanged = () => window.dispatchEvent(new Event("wency:activity"));
-
-export function resultPath(conversation: string, turn: string, history: boolean, seq?: unknown) {
-  const path = "/conversations/" + encodeURIComponent(conversation);
-  if (history) return path + "?turn=" + encodeURIComponent(turn);
-  return typeof seq === "number" && Number.isSafeInteger(seq) && seq > 0 ? path + "?message=" + seq : path;
-}
-
-export function noticePath(item: ActivityItem | null, history: boolean) {
-  if (!item) return "/notifications";
-  const { conversation, turn, approval, kind } = item;
-  if (kind === "approval.requested") return approval ? "/approvals/" + encodeURIComponent(approval) : "/notifications";
-  if (!conversation) return "/notifications";
-  if (kind.startsWith("subagent.")) return "/conversations/" + encodeURIComponent(conversation);
-  if (!turn || !["turn.completed", "turn.failed"].includes(kind)) return "/notifications";
-  return resultPath(conversation, turn, history, item.message_seq);
-}
 
 const foreground = () => !document.hidden && document.hasFocus();
 function visibleActivity(items: ActivityItem[], root: ParentNode = document) {
@@ -69,17 +54,21 @@ export function visibleNotices(items: ActivityItem[], root: ParentNode = documen
   return visibleActivity(items, root).seen;
 }
 
-export function useActivity(token: string, push: boolean, decisions: boolean, user?: string) {
+export function useActivity(token: string, push: boolean, history: boolean, user: string) {
+  const { enabled } = useTaskPopups(user);
+  const [popups, setPopups] = useState<TaskNotice[]>([]);
+  const dismiss = useCallback((id: string) => setPopups(list => list.filter(item => item.id !== id)), []);
+  if (!enabled && popups.length) setPopups([]);
   const [feed, setFeed] = useState<ActivityFeed | null>(null);
   useEffect(() => {
+    if (!token) return;
     const tab = crypto.randomUUID();
     const alerts = () => desktop && user && localStorage.getItem(notificationKey(user)) === "on";
-    let received = false;
+    const incoming = taskNoticeTracker(history);
     let stopped = false,
       loading = false,
       pending = false,
-      lease = 0,
-      lastDecision = 0;
+      lease = 0;
     let stable = "",
       lastView = "",
       items: ActivityItem[] = [];
@@ -100,7 +89,6 @@ export function useActivity(token: string, push: boolean, decisions: boolean, us
       loading = true;
       const now = Date.now();
       const beacon = push && foreground() && now - lease > 15000;
-      const count = decisions && now - lastDecision > 12000;
       const current = visibleActivity(items);
       try {
         const next = await api.post<ActivityFeed>(
@@ -110,7 +98,6 @@ export function useActivity(token: string, push: boolean, decisions: boolean, us
             ...(beacon ? { tab, visible: true } : {}),
             seen: current.seen,
             ...(current.viewing.length ? { viewing: current.viewing } : {}),
-            decisions: count,
           },
           controller.signal
         );
@@ -118,27 +105,30 @@ export function useActivity(token: string, push: boolean, decisions: boolean, us
           if (!foreground() || stopped) release();
           else lease = now;
         }
-        if (count) lastDecision = now;
         if (stopped) return;
         lastView = current.viewing.join(",");
-        if (received && !foreground() && alerts()) {
-          const fresh = next.items.filter(item => !items.some(old => old.id === item.id));
-          const newest = fresh.find(item => item.kind === "approval.requested") ?? fresh[0];
-          if (newest) desktop?.notify(newest.kind === "approval.requested", noticePath(newest, decisions));
+        const fresh = incoming(next.items);
+        if (foreground() && enabled) {
+          const visible = new Set(visibleNotices(next.items));
+          const active = new Set(next.items.filter(isTaskNotice).map(item => item.id));
+          setPopups(list => {
+            const kept = list.filter(item => active.has(item.id) && !visible.has(item.id));
+            const added = fresh.filter(item => !visible.has(item.id));
+            if (!added.length && kept.length === list.length) return list;
+            return [...kept, ...added];
+          });
+        } else if (!foreground() && alerts()) {
+          const newest = fresh.find(item => item.kind === "approval" || item.kind === "question") ?? fresh[0];
+          if (newest) desktop?.notify(newest.title, newest.path);
         }
-        received = true;
         const key = next.items.map((v) => v.id).join(",");
         if (key !== stable) {
           const added = next.items.some((it) => it.conversation && !items.some((i) => i.id === it.id));
           if (added) invalidate("conversations");
-          if (stable || next.items.length) invalidate("notifications");
           stable = key;
         }
         items = next.items;
-        setFeed((old) => {
-          const value = { ...next, decisions: next.decisions ?? old?.decisions ?? 0 };
-          return old && JSON.stringify(old) === JSON.stringify(value) ? old : value;
-        });
+        setFeed(old => old && JSON.stringify(old) === JSON.stringify(next) ? old : next);
         window.clearTimeout(check);
         if (items.length) check = seen();
       } catch {
@@ -159,7 +149,6 @@ export function useActivity(token: string, push: boolean, decisions: boolean, us
         );
     };
     const wake = () => {
-      lastDecision = 0;
       void sync();
     };
     const visible = () => {
@@ -203,6 +192,6 @@ export function useActivity(token: string, push: boolean, decisions: boolean, us
       window.removeEventListener("wency:invalidate:executions", changed);
       release();
     };
-  }, [token, push, decisions, user]);
-  return feed;
+  }, [token, push, history, user, enabled]);
+  return { feed, popups, dismiss };
 }

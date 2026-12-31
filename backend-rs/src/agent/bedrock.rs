@@ -292,14 +292,11 @@ impl BedrockProvider {
                     }
                 }
                 if let Some(call) = part.get("toolUse") {
-                    let Some(name) = call.get("name").and_then(Value::as_str) else {
-                        continue;
-                    };
-                    let arguments = call
-                        .get("input")
-                        .cloned()
-                        .filter(Value::is_object)
-                        .unwrap_or_else(|| json!({}));
+                    let name = call
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| anyhow::anyhow!("missing tool name"))?;
+                    let arguments = call["input"].clone();
                     calls.push(ToolCall {
                         id: call
                             .get("toolUseId")
@@ -314,6 +311,11 @@ impl BedrockProvider {
             }
         }
         if !calls.is_empty() {
+            anyhow::ensure!(
+                value.get("stopReason").is_none_or(|r| r == "tool_use")
+                    && super::sse::valid_calls(&calls),
+                "incomplete or invalid tool calls"
+            );
             let _ = tx.send(ProviderEvent::ToolCalls(calls)).await;
         }
         let _ = tx.send(ProviderEvent::Done).await;

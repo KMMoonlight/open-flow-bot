@@ -105,7 +105,7 @@ impl ToolRegistry {
         }
         let id = item["id"]
             .as_str()
-            .ok_or("请提供技能名、skills.sh 或 GitHub 链接、附件编号")?;
+            .ok_or("请提供 skills.sh 详情链接、GitHub 链接或附件编号")?;
         let mut files = vec![];
         let source = if let Some(fid) = id.strip_prefix("file:") {
             let row = crate::db::files::find_for_user(&self.context.db, fid, &ctx.user_id)
@@ -133,15 +133,14 @@ impl ToolRegistry {
                 return Err("附件已变化，请重新上传".into());
             }
             files.push((row.name, bytes));
-            "local".to_string()
+            "local"
         } else {
-            packages::market()?
-                .into_iter()
-                .find(|m| m.name == id)
-                .map(|m| m.source)
-                .unwrap_or_else(|| id.to_owned())
+            if !id.starts_with("https://") {
+                return Err("请提供 skills.sh 详情链接、GitHub 链接或当前对话的技能附件".into());
+            }
+            id
         };
-        packages::prepare(&source, item["path"].as_str().map(str::to_string), files).await
+        packages::prepare(source, item["path"].as_str().map(str::to_string), files).await
     }
 
     pub(super) async fn catalog_effect(&self, args: &Value, ctx: &ToolCallContext) -> Value {
@@ -152,7 +151,7 @@ impl ToolRegistry {
             .and_then(|p| p.selected().map_err(|e| e.to_string()))
         {
             Ok(m) => {
-                json!({"kind":if m.source.starts_with("market:"){"builtin"}else{"external"},"name":m.name,"source":m.source,"path":m.path,"version":m.version,"digest":m.digest,"tools":m.tools,"scripts":m.scripts,"dependencies":m.dependencies,"files":m.files.len()})
+                json!({"kind":"external","name":m.name,"source":m.source,"path":m.path,"version":m.version,"digest":m.digest,"tools":m.tools,"scripts":m.scripts,"dependencies":m.dependencies,"files":m.files.len()})
             }
             Err(error) => json!({"kind":"unavailable","error":error}),
         }
@@ -181,7 +180,9 @@ impl ToolRegistry {
                     .unwrap_or("all");
                 let mut entries = Vec::new();
                 if kind == "skills.sh" {
-                    let page = packages::directory(&query, 0).await.map_err(|e| e.to_string())?;
+                    let page = packages::directory(&query, 0)
+                        .await
+                        .map_err(|e| e.to_string())?;
                     for m in page.skills.into_iter().take(20) {
                         entries.push(json!({"kind":"skill","id":m.source,"title":m.name,"installs":m.installs}));
                     }
@@ -204,14 +205,6 @@ impl ToolRegistry {
                     }
                 }
                 if kind == "all" || kind == "skill" {
-                    for m in packages::market().map_err(|e| e.to_string())? {
-                        if [&m.name, &m.title, &m.description, &m.category]
-                            .iter()
-                            .any(|s| s.to_ascii_lowercase().contains(&query))
-                        {
-                            entries.push(json!({"kind":"skill","id":m.name,"title":m.title,"source":m.source,"description":m.description}));
-                        }
-                    }
                     let skills =
                         SkillStore::new(self.context.config.skills_dir_for_user(&context.user_id))
                             .list();

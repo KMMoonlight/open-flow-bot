@@ -283,6 +283,7 @@ impl OpenAIResponsesProvider {
         .await?;
 
         let mut buffer = SseBuffer::new();
+        let mut complete = false;
         let mut stream = response.bytes_stream();
         let mut calls: Vec<PendingCall> = vec![];
         let mut reasoning: Vec<Value> = vec![];
@@ -296,9 +297,8 @@ impl OpenAIResponsesProvider {
                 if data.is_empty() || data == "[DONE]" {
                     continue;
                 }
-                let Ok(value) = serde_json::from_str::<Value>(data) else {
-                    continue;
-                };
+                let value = serde_json::from_str::<Value>(data)?;
+                anyhow::ensure!(!complete, "data after response.completed");
                 match value
                     .get("type")
                     .and_then(Value::as_str)
@@ -338,11 +338,36 @@ impl OpenAIResponsesProvider {
                             upsert_call(&mut calls, item);
                         }
                     }
+                    "response.incomplete" => anyhow::bail!("incomplete model response"),
                     "response.completed" => {
+                        complete = true;
+                        anyhow::ensure!(
+                            value
+                                .pointer("/response/status")
+                                .is_none_or(|s| s == "completed"),
+                            "incomplete response"
+                        );
                         if let Some(items) =
                             value.pointer("/response/output").and_then(Value::as_array)
                         {
+                            calls.clear();
+                            let mut ids = std::collections::HashSet::new();
                             for item in items {
+                                if item["type"] == "function_call" {
+                                    anyhow::ensure!(
+                                        item.get("status").is_none_or(|s| s == "completed")
+                                            && item["arguments"].is_string(),
+                                        "incomplete function call"
+                                    );
+                                    for field in ["id", "call_id"] {
+                                        if let Some(id) = item[field].as_str() {
+                                            anyhow::ensure!(
+                                                ids.insert((field, id)),
+                                                "duplicate function call"
+                                            );
+                                        }
+                                    }
+                                }
                                 upsert_reasoning(&mut reasoning, item);
                                 upsert_call(&mut calls, item);
                             }
@@ -386,16 +411,8 @@ impl OpenAIResponsesProvider {
 
         let mut tool_calls = vec![];
         for call in calls {
-            if call.name.is_empty() {
-                continue;
-            }
-            let raw = if call.arguments.trim().is_empty() {
-                "{}".to_string()
-            } else {
-                call.arguments
-            };
-            let arguments =
-                serde_json::from_str(&raw).unwrap_or_else(|_| json!({"_raw": raw.clone()}));
+            let raw = call.arguments;
+            let arguments = serde_json::from_str(&raw)?;
             tool_calls.push(ToolCall {
                 id: if call.call_id.is_empty() {
                     call.item_id
@@ -413,6 +430,10 @@ impl OpenAIResponsesProvider {
             }
         }
         if !tool_calls.is_empty() {
+            anyhow::ensure!(
+                complete && super::sse::valid_calls(&tool_calls),
+                "incomplete or invalid tool calls"
+            );
             let _ = tx.send(ProviderEvent::ToolCalls(tool_calls)).await;
         }
         let _ = tx.send(ProviderEvent::Done).await;

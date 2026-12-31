@@ -8,13 +8,14 @@
 
 | 相对 `backend-rs/src/` 的路径 | 调用数 |
 | --- | ---: |
-| `routes/` | 0 |
-| `services/` | 17 |
+| `routes/` | 75 |
+| `services/` | 18 |
 | `agent/` | 31 |
 | `bin/admin.rs` | 16 |
-| `db/` | 773 |
+| `db/` | 802 |
 | `auth.rs` 和 `config_center.rs` | 0 |
 
+- 迁移中的[独立共享群协议](../backend-rs/src/routes/shared_teams.rs)在路由模块内维护成员关系、消息和指派的事务。[网关概览](../backend-rs/src/routes/gateway.rs)统计推理用量和群消息数量。现有群聊的[群文件](../backend-rs/src/db/teams/files.rs)查询在数据库层。
 - [服务层](../backend-rs/src/services/)仍有保留期清理、用户删除、备份校验等查询。[回合处理](../backend-rs/src/agent/turn/)中可以找到消息持久化、状态变更和模型路由有关的调用。
 - 工具对[目标](../backend-rs/src/db/goals.rs)、[待办](../backend-rs/src/db/todos.rs)、[文件和附件](../backend-rs/src/db/files.rs)、[MCP 服务](../backend-rs/src/db/mcp.rs)的读写分别由对应模块实现。排查权限时，从[工具入口](../backend-rs/src/agent/tools/)跟到具体查询，核对用户和会话范围。
 - [运维 CLI](../backend-rs/src/bin/admin.rs) 的 `export_user` 只选择可导出的列。[账户导出](../backend-rs/src/db/account_export.rs)在同一事务中读取记忆、版本和授权记录。[列检查](../backend-rs/tests/columns.rs)校验导出列，[升级测试](../backend-rs/tests/project_upgrade.rs)核对旧数据与新记录的对应关系。

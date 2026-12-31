@@ -14,7 +14,6 @@
   ],
   "shortcuts": [
     {"name": "新对话", "url": "/"},
-    {"name": "待我确认", "url": "/approvals"},
-    {"name": "查看任务", "url": "/executions"}
+    {"name": "定时任务", "url": "/jobs"}
   ]
 }

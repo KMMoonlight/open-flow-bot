@@ -1,11 +1,26 @@
+export type LocalFolder = {
+  scope: string;
+  name: string;
+  path: string;
+  temporary: boolean;
+  access: "read" | "write" | "direct";
+};
+
+export type FolderStatus = Partial<LocalFolder> & { folders?: LocalFolder[]; cancelled?: boolean; saved?: number };
+export type FolderOptions = { scope?: string; temporary?: boolean };
+
 export interface Desktop {
+  readonly local?: boolean;
+  project?: (bot: string, action: string, access: string, options?: FolderOptions) => Promise<FolderStatus>;
+  onFrame?: (callback: (message: string) => void) => () => void;
   server: string;
   token: string | null;
   changeServer: () => void;
+  disconnect?: () => void;
   storeToken: (token: string | null) => void;
   fetch: (url: string, init: RequestInit) => Promise<Response>;
   save: (blob: Blob, name: string) => Promise<void>;
-  notify: (approval: boolean, path: string) => void;
+  notify: (title: string, path: string) => void;
   listen: (navigate: (path: string) => void) => () => void;
   enableNotifications: () => Promise<boolean>;
 }
@@ -13,6 +28,7 @@ export interface Desktop {
 export let desktop: Desktop | undefined;
 
 export function setDesktop(value: Desktop) {
+  if (desktop !== value) desktop?.disconnect?.();
   desktop = value;
 }
 

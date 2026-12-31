@@ -1,6 +1,6 @@
 {
   "function": {
-    "description": "Fetch a public web page and return its readable text.",
+    "description": "Read the text of a public web page, such as a news article. Call this tool directly once per URL. Send independent URLs together as separate tool calls in one response.",
     "name": "web_extract",
     "parameters": {
       "additionalProperties": false,

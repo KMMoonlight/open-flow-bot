@@ -197,6 +197,55 @@ async fn mcp_discovery_distinguishes_empty_failed_and_repaired_servers() {
 }
 
 #[tokio::test]
+async fn streamable_http_negotiates_and_skips_notifications() {
+    let (_dir, state, token) = setup().await;
+    async fn serve(headers: HeaderMap, Json(body): Json<Value>) -> axum::response::Response {
+        assert_eq!(headers["accept"], "application/json, text/event-stream");
+        if body["method"] == "initialize" {
+            return ([("mcp-session-id","example")],Json(json!({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}}}}))).into_response();
+        }
+        assert_eq!(headers["mcp-session-id"], "example");
+        assert_eq!(headers["mcp-protocol-version"], "2025-06-18");
+        if body["method"] == "notifications/initialized" {
+            return StatusCode::ACCEPTED.into_response();
+        }
+        let mut response = mcp_result(&body);
+        response["id"] = body["id"].clone();
+        let events = format!(
+            ": ping\r\n\r\ndata: {{\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\"}}\n\nevent: message\r\ndata: {response}\r\n\r\n"
+        );
+        (
+            [("content-type", "text/event-stream; charset=utf-8")],
+            events,
+        )
+            .into_response()
+    }
+    let app = Router::new().route("/", post(serve));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let (_, server) = call(
+        &state,
+        &token,
+        "POST",
+        "/v1/mcp/servers",
+        Some(json!({"name":"stream","url":url})),
+    )
+    .await;
+    assert_eq!(server["tool_count"], 1);
+    let (_, tools) = call(&state, &token, "GET", "/v1/mcp/tools", None).await;
+    let (_, response) = call(
+        &state,
+        &token,
+        "POST",
+        "/v1/mcp/call",
+        Some(json!({"name":tools[0]["exposed_name"],"arguments":{"text":"中文"}})),
+    )
+    .await;
+    assert_eq!(response["content"], "mcp-echo:中文");
+}
+
+#[tokio::test]
 async fn mcp_server_discovery_and_call() {
     let (_dir, state, token) = setup().await;
     let url = fake_mcp().await;

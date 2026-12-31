@@ -1,6 +1,6 @@
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { FolderOpen, GitBranch, Package, Search, Upload } from "lucide-react";
+import { FolderOpen, GitBranch, Search, Upload } from "lucide-react";
 import { useAuth } from "@/auth";
 import { api, errorMessage, formatBytes, formatDate } from "@/api";
 import { useAsync, useDebounced } from "@/hooks";
@@ -18,7 +18,6 @@ import {
 } from "@/components/ui";
 import type { DirectoryPage } from "@/api-types/DirectoryPage";
 import type { DirectorySkill } from "@/api-types/DirectorySkill";
-import type { MarketSkill } from "@/api-types/MarketSkill";
 import type { SkillMarket } from "@/api-types/SkillMarket";
 import type { InstalledSkill } from "@/api-types/InstalledSkill";
 import type { SkillPackage } from "@/api-types/SkillPackage";
@@ -28,13 +27,13 @@ import type { PackageChange } from "@/api-types/PackageChange";
 import "./skillMarket.css";
 
 const base = "/v1/skill-packages";
-const builtin = (source: string) => source.startsWith("market:");
+const retiredSource = (source: string) => source.startsWith("market:");
 const publisher = (source: string) =>
-  builtin(source) ? "Wency" : source === "local" ? "本地文件" : source.split("/").slice(3, 5).join("/");
+  retiredSource(source) ? "Wency" : source === "local" ? "本地文件" : source.split("/").slice(3, 5).join("/");
 const matches = (query: string, ...fields: string[]) =>
   fields.join(" ").toLowerCase().includes(query.trim().toLowerCase());
 
-export type ImportTarget = { source: string; item?: InstalledSkill; path?: string; title?: string };
+export type ImportTarget = { source: string; item?: InstalledSkill; path?: string };
 type Run = (task: () => Promise<void>) => void;
 
 function PackageInfo({ m, content }: { m: SkillPackage; content: string }) {
@@ -203,8 +202,6 @@ export function ImportDialog({
     ? "更新 " + current.name
     : local
     ? "从本地安装"
-    : target.title
-    ? "安装 " + target.title
     : "从 GitHub 安装";
   return (
     <Modal
@@ -325,7 +322,7 @@ export function ImportDialog({
           </>
         ) : target.source ? (
           <p>
-            {publisher(source)} · {target.path || target.title || current?.name}
+            {publisher(source)} · {target.path || current?.name}
           </p>
         ) : (
           <Field label="GitHub 公开仓库或技能目录">
@@ -396,12 +393,14 @@ function InstalledRow({
         <Button disabled={busy} onClick={toggle}>
           {action}
         </Button>
-        <Button
-          disabled={busy}
-          onClick={() => open({ item, source: m.source, path: m.source === "local" ? undefined : m.path })}
-        >
-          更新
-        </Button>
+        {!retiredSource(m.source) && (
+          <Button
+            disabled={busy}
+            onClick={() => open({ item, source: m.source, path: m.source === "local" ? undefined : m.path })}
+          >
+            更新
+          </Button>
+        )}
         <Button variant="ghost" disabled={busy} onClick={remove}>
           卸载
         </Button>
@@ -429,11 +428,9 @@ const batchSize = 20;
 
 function DirectoryResults({
   query,
-  hasLocal,
   render,
 }: {
   query: string;
-  hasLocal: boolean;
   render: (skill: DirectorySkill) => ReactNode;
 }) {
   const token = useAuth().token!;
@@ -449,19 +446,16 @@ function DirectoryResults({
   const skills = Array.from(
     new Map([...previous.skills, ...(remote.data?.skills ?? [])].map((m) => [m.source, m])).values()
   );
-  if (!skills.length && remote.data && !remote.data.has_more) {
-    return hasLocal ? null : <div className="skill-empty" role="status">没有匹配的技能</div>;
-  }
   return (
     <section className="skill-directory" aria-label="skills.sh">
-      <h2>skills.sh</h2>
-      {skills.length > 0 && <ul>{skills.slice(0, limit).map(render)}</ul>}
-      {remote.error && <ErrorBanner message={remote.error} onRetry={remote.reload} />}
-      {remote.loading && (
-        <div role="status" aria-label="正在加载 skills.sh">
-          <LoadingRows rows={3} />
+      {!skills.length && remote.data && !remote.data.has_more && (
+        <div className="skill-empty" role="status">
+          {query ? "没有匹配的技能" : "skills.sh 暂无技能"}
         </div>
       )}
+      {skills.length > 0 && <ul>{skills.slice(0, limit).map(render)}</ul>}
+      {remote.error && <ErrorBanner message={remote.error} onRetry={remote.reload} />}
+      {remote.loading && <p className="skill-empty" role="status">正在加载 skills.sh…</p>}
       {(skills.length > limit || remote.data?.has_more) && (
         <Button
           variant="ghost"
@@ -482,11 +476,9 @@ export function SkillMarketPanel({ installed }: { installed: boolean }) {
   const toast = useToast();
   const data = useAsync((signal) => api.get<SkillMarket>(base, token, undefined, signal), [token, installed]);
   const [query, setQuery] = useState("");
-  const [category, setCategory] = useState("");
   const [composing, setComposing] = useState(false);
   const term = query.trim();
   const debounced = useDebounced(term, 300);
-  const directory = !installed && (!category || category === "skills.sh");
   const short = Array.from(term).length === 1;
   const [installing, setInstalling] = useState("");
   const [failed, setFailed] = useState("");
@@ -496,12 +488,6 @@ export function SkillMarketPanel({ installed }: { installed: boolean }) {
   const [error, setError] = useState("");
   const lock = useRef(false);
   const items = data.data?.installed ?? [];
-  const catalog = data.data?.catalog ?? [];
-  const filtered = catalog.filter(
-    (m) =>
-      (!category || category === m.category || category === publisher(m.source)) &&
-      matches(query, m.name, m.title, m.description, publisher(m.source))
-  );
   const found = items.filter(({ package: m }) => matches(query, m.name, m.description, publisher(m.source)));
   const run = async (task: () => Promise<void>, source = "") => {
     if (lock.current) return;
@@ -530,42 +516,27 @@ export function SkillMarketPanel({ installed }: { installed: boolean }) {
     setError("");
     data.reload();
   }
-  function row(m: MarketSkill | DirectorySkill) {
-    const remote = "installs" in m;
-    const title = remote ? m.name : m.title;
+  function row(m: DirectorySkill) {
     const current = items.find((i) => i.package.name === m.name);
     const sameSource = current?.package.source === m.source;
-    const internal = builtin(m.source);
-    const Icon = internal ? Package : GitBranch;
     const install = () =>
-      internal || remote
-        ? run(async () => {
-            const item = await send<InstalledSkill>(token, "install", m.source, []);
-            toast.push("已安装 " + item.package.name);
-          }, m.source)
-        : setTarget({ source: m.source, title });
+      run(async () => {
+        const item = await send<InstalledSkill>(token, "install", m.source, []);
+        toast.push("已安装 " + item.package.name);
+      }, m.source);
     return (
       <li key={m.source} className="skill-row">
         <div className="skill-copy">
-          {remote ? (
-            <h3>
-              <a href={m.source} target="_blank" rel="noreferrer">
-                {title}
-              </a>
-            </h3>
-          ) : (
-            <>
-              <h2>{title}</h2>
-              <p>{m.description}</p>
-            </>
-          )}
+          <h2>
+            <a href={m.source} target="_blank" rel="noreferrer">
+              {m.name}
+            </a>
+          </h2>
           <small>
-            <Icon size={16} strokeWidth={1.5} aria-hidden="true" />
+            <GitBranch size={16} strokeWidth={1.5} aria-hidden="true" />
             <span>
               {publisher(m.source)}{" "}
-              <span className="skill-stat">
-                · {remote ? m.installs.toLocaleString("zh-CN") + " 次安装" : m.name}
-              </span>
+              <span className="skill-stat">· {m.installs.toLocaleString("zh-CN")} 次安装</span>
             </span>
           </small>
           {error && failed === m.source && !current && <ErrorBanner message={error} />}
@@ -576,9 +547,9 @@ export function SkillMarketPanel({ installed }: { installed: boolean }) {
           </Link>
         ) : (
           <Button
-            disabled={busy}
+            disabled={busy || !data.data || data.loading}
             loading={installing === m.source}
-            aria-label={"安装" + title + (remote ? "，来源 " + publisher(m.source) : "")}
+            aria-label={"安装" + m.name + "，来源 " + publisher(m.source)}
             onClick={install}
           >
             安装
@@ -587,40 +558,20 @@ export function SkillMarketPanel({ installed }: { installed: boolean }) {
       </li>
     );
   }
-  const browsing = directory && !term;
-  const first = browsing ? filtered.filter((m) => builtin(m.source)) : filtered;
-  const last = browsing ? filtered.filter((m) => !builtin(m.source)) : [];
   return (
     <section className="skill-market">
-      <div className="skill-toolbar">
-        <div className="skill-search">
-          <Search size={16} strokeWidth={1.5} aria-hidden="true" />
-          <Input
-            type="search"
-            aria-label="搜索技能"
-            placeholder="搜索技能"
-            maxLength={128}
-            value={query}
-            onCompositionStart={() => setComposing(true)}
-            onCompositionEnd={() => setComposing(false)}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-        </div>
-        {!installed && (
-          <Select aria-label="技能分类" value={category} onChange={(e) => setCategory(e.target.value)}>
-            <option value="">全部技能</option>
-            <optgroup label="来源">
-              <option value="skills.sh">skills.sh</option>
-              <option value="Wency">Wency</option>
-              <option value="openai/skills">OpenAI</option>
-            </optgroup>
-            <optgroup label="精选分类">
-              {Array.from(new Set(catalog.map((m) => m.category))).map((c) => (
-                <option key={c}>{c}</option>
-              ))}
-            </optgroup>
-          </Select>
-        )}
+      <div className="skill-search">
+        <Search size={16} strokeWidth={1.5} aria-hidden="true" />
+        <Input
+          type="search"
+          aria-label="搜索技能"
+          placeholder={installed ? "搜索已安装技能" : "搜索 skills.sh"}
+          maxLength={128}
+          value={query}
+          onCompositionStart={() => setComposing(true)}
+          onCompositionEnd={() => setComposing(false)}
+          onChange={(e) => setQuery(e.target.value)}
+        />
       </div>
       {data.error && <ErrorBanner message={data.error} onRetry={data.reload} />}
       {error && !failed && (
@@ -632,7 +583,7 @@ export function SkillMarketPanel({ installed }: { installed: boolean }) {
           }}
         />
       )}
-      {data.loading && !data.data && <LoadingRows rows={4} />}
+      {installed && data.loading && !data.data && <LoadingRows rows={4} />}
       {data.data && installed && (
         <ul>
           {found.map((item) => (
@@ -647,32 +598,26 @@ export function SkillMarketPanel({ installed }: { installed: boolean }) {
           ))}
         </ul>
       )}
-      {data.data && !installed && (
-        <>
-          {!!first.length && <ul>{first.map(row)}</ul>}
-          {directory && !short && !composing && (
-            term === debounced ? (
-              <DirectoryResults key={term} query={term} hasLocal={!!filtered.length} render={row} />
-            ) : (
-              <LoadingRows rows={2} />
-            )
-          )}
-          {!!last.length && <ul>{last.map(row)}</ul>}
-        </>
+      {!installed && !composing && (
+        short ? (
+          <div className="skill-empty" role="status">输入至少 2 个字符搜索 skills.sh</div>
+        ) : term === debounced ? (
+          <DirectoryResults key={term} query={term} render={row} />
+        ) : (
+          <p className="skill-empty" role="status">正在搜索 skills.sh…</p>
+        )
       )}
-      {data.data && (installed ? !found.length : (!directory || short) && !filtered.length) && (
-        <div className="skill-empty">
-          {installed && !items.length ? (
+      {installed && data.data && !found.length && (
+        <div className="skill-empty" role="status">
+          {!items.length ? (
             <>
               还没有安装技能{" "}
               <Link className="up-link" to="/skills">
                 浏览技能市场
               </Link>
             </>
-          ) : directory && short ? (
-            "输入至少 2 个字符搜索 skills.sh"
           ) : (
-            "没有匹配的技能，请调整搜索条件"
+            "没有匹配的已安装技能"
           )}
         </div>
       )}

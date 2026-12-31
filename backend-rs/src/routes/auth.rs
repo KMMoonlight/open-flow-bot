@@ -346,6 +346,12 @@ pub async fn me(State(state): State<AppState>, device: Device) -> ApiResult<Json
     if documents {
         capabilities.push("document_history".into());
     }
+    if state.config.gateway_only {
+        capabilities.push("gateway_only".into());
+    }
+    if state.config.runs_on_desktop(&user_id) {
+        capabilities.push("desktop_gateway".into());
+    }
     Ok(Json(MeResponse {
         capabilities,
         busy_send_mode: crate::services::settings::types::busy_send_mode(mode.as_deref())

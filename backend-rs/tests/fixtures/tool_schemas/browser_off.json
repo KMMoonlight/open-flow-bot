@@ -75,7 +75,7 @@
   },
   {
     "function": {
-      "description": "Run a Python 3 script that can call tools programmatically. Use it for workflows with three or more tool calls, filtering large results, loops or conditional branching. Only what the script prints is returned to the model. Import tools with `from wency_tools import read_file, write_file, ...`, or call `wency_tools.call_tool(name, arguments)`. Available: read_file, write_file, patch, list_dir, grep, glob, web_search, web_extract, session_search, view_image, shell (foreground). Limits: 300s, 50 tool calls, 50KB stdout, 10KB stderr.",
+      "description": "Run Python 3 only for explicit code execution requests or for computation and data processing that direct tools cannot handle. Each script requires approval by default. Prefer direct tool calls regardless of count. Send independent reads together in one response. Never use Python just to batch web_search, web_extract, file reads or other tool calls. Only printed output is returned. Import helpers from `wency_tools` or use `from wency_tools import call_tool` and `call_tool(name, arguments)`. Available: read_file, write_file, patch, list_dir, grep, glob, web_search, web_extract, session_search, view_image, shell (foreground). Limits: 300s, 50 tool calls, 50KB stdout, 10KB stderr.",
       "name": "execute_code",
       "parameters": {
         "additionalProperties": false,
@@ -527,7 +527,7 @@
   },
   {
     "function": {
-      "description": "Search the web through the configured SearXNG instance.",
+      "description": "Search the web for news, current events and other public information through SearXNG. Call this tool directly once per query. Send independent queries together as separate tool calls in one response.",
       "name": "web_search",
       "parameters": {
         "additionalProperties": false,
@@ -550,7 +550,7 @@
   },
   {
     "function": {
-      "description": "Fetch a public web page and return its readable text.",
+      "description": "Read the text of a public web page, such as a news article. Call this tool directly once per URL. Send independent URLs together as separate tool calls in one response.",
       "name": "web_extract",
       "parameters": {
         "additionalProperties": false,
@@ -679,7 +679,7 @@
   },
   {
     "function": {
-      "description": "Search local skills, plugins and the skill market. For public skills.sh discovery use kind skills.sh with a short public query or omit the query to browse. When the user asks to install a skill, use install with one skill item. Accept a market id, skills.sh skill URL from search or the user, public GitHub repository/tree/SKILL.md URL, or file:<file_id> from an attached SKILL.md or ZIP. If several directories match, ask which to install then supply path. Never run bundled scripts or install dependencies as part of installation. Report the actual outcome.",
+      "description": "Search personal skills, enabled installations and plugins locally. For public skills.sh discovery use kind skills.sh with a short public query or omit the query to browse. When the user asks to install a skill, use install with one skill item. Use a skills.sh skill URL from search or the user, a public GitHub repository/tree/SKILL.md URL, or file:<file_id> from an attached SKILL.md or ZIP. Local skill names are not install sources. If several directories match, ask which to install then supply path. Never run bundled scripts or install dependencies as part of installation. Report the actual outcome.",
       "name": "manage_catalog",
       "parameters": {
         "additionalProperties": false,

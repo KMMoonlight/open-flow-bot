@@ -4,6 +4,7 @@ import { save } from "@tauri-apps/plugin-dialog";
 import { writeFile } from "@tauri-apps/plugin-fs";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { onAction, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
+import { LocalWorkspace } from "./local";
 import { desktop, type Desktop } from "./bridge";
 
 export const addressKey = "wency.desktop.server";
@@ -38,11 +39,17 @@ export async function serverSession(server: string, verify: boolean): Promise<De
   localStorage.setItem(addressKey, server);
   let pending = Promise.resolve();
   let session = crypto.randomUUID();
+  const workspace = new LocalWorkspace();
   const client: Desktop = {
+    get local() { return workspace.active; },
+    onFrame: workspace.listen,
+    project: workspace.project,
     server,
     token,
+    disconnect: () => workspace.close(),
     changeServer: () => window.dispatchEvent(new Event("wency:change-server")),
     storeToken(value) {
+      workspace.close(value);
       client.token = value;
       session = crypto.randomUUID();
       localStorage.removeItem(sessionKey);
@@ -60,12 +67,20 @@ export async function serverSession(server: string, verify: boolean): Promise<De
       if (target.origin !== server || !target.pathname.startsWith("/v1/")) {
         throw new Error("请检查服务器地址");
       }
+      if (workspace.routes(target, init)) return workspace.fetch(target, init);
+      const profile = target.pathname === "/v1/me" ? workspace.beginProfile() : undefined;
+      let response: Response;
       try {
-        return await nativeFetch(target, { ...init, maxRedirections: 0, connectTimeout: 10000 });
+        response = await nativeFetch(target, { ...init, maxRedirections: 0, connectTimeout: 10000 });
       } catch (error) {
         if (init.signal?.aborted) throw error;
         throw new Error("连接服务器失败，请检查网络后重试", { cause: error });
       }
+      if (response.ok && profile !== undefined) {
+        const bearer = new Headers(init.headers).get("authorization")?.slice(7);
+        if (bearer) return workspace.profile(server, bearer, response, profile, init.signal);
+      }
+      return response;
     },
     async save(blob, name) {
       try {
@@ -75,15 +90,15 @@ export async function serverSession(server: string, verify: boolean): Promise<De
         throw new Error("文件保存失败，请重新选择保存位置");
       }
     },
-    notify(approval, path) {
-      sendNotification({ title: "Wency", body: approval ? "有新的请求待你确认" : "有新的任务动态", extra: { session, path } });
+    notify(title, path) {
+      sendNotification({ title: "Wency", body: title, extra: { session, path } });
     },
     listen(navigate) {
       let active = true;
       const listener = onAction(({ notification }) => {
         const extra = notification?.extra;
         if (active && client.token && extra?.session === session && typeof extra.path === "string"
-          && /^\/(conversations\/|approvals\/|notifications$)/.test(extra.path)) {
+          && /^\/(conversations\/|approvals\/)/.test(extra.path)) {
           void invoke("show_workspace");
           navigate(extra.path);
         }

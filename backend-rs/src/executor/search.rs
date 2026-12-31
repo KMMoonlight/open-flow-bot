@@ -169,7 +169,7 @@ pub fn search(
         if metadata.len() > MAX_FILE_BYTES {
             return true;
         }
-        let Ok(bytes) = std::fs::read(path) else {
+        let Ok(bytes) = super::guard::read(path) else {
             return true;
         };
         if bytes.iter().take(8192).any(|byte| *byte == 0) {

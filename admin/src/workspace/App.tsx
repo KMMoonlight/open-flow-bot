@@ -15,21 +15,19 @@ import "./progress.css";
 import { WorkspaceConnections } from "./Connections";
 import { ConversationsPage } from "@/pages/Conversations";
 import { FilesPage } from "@/pages/Files";
-import { ApprovalsPage } from "@/pages/Approvals";
-import { NotificationsPage } from "@/pages/Notifications";
 
 const BotsPage = lazy(() => import("@/pages/Bots").then(m => ({ default: m.BotsPage })));
 const JobsPage = lazy(() => import("@/pages/Jobs").then(m => ({ default: m.JobsPage })));
 const MemoriesPage = lazy(() => import("@/pages/Memories").then(m => ({ default: m.MemoriesPage })));
+const McpPage = lazy(() => import("@/pages/Mcp").then(m => ({ default: m.McpPage })));
 const SkillsPage = lazy(() => import("@/pages/Skills").then(m => ({ default: m.SkillsPage })));
-const GoalsPage = lazy(() => import("@/pages/Goals").then(m => ({ default: m.GoalsPage })));
+const WebhooksPage = lazy(() => import("@/pages/Webhooks").then(m => ({ default: m.WebhooksPage })));
 const SnapshotsPage = lazy(() => import("@/pages/Snapshots").then(m => ({ default: m.SnapshotsPage })));
 const HooksPage = lazy(() => import("@/pages/Hooks").then(m => ({ default: m.HooksPage })));
 const AccountPage = lazy(() => import("@/pages/Account").then(m => ({ default: m.AccountPage })));
 const DevicesPage = lazy(() => import("@/pages/Devices").then(m => ({ default: m.DevicesPage })));
 const SettingsPage = lazy(() => import("@/pages/Settings").then(m => ({ default: m.SettingsPage })));
 const Reports = lazy(() => import("./Reports").then(m => ({ default: m.Reports })));
-const ExecutionsPage = lazy(() => import("./Executions").then(m => ({ default: m.ExecutionsPage })));
 const TeamRoom = lazy(() => import("./Teams").then(m => ({ default: m.TeamRoom })));
 const Teams = lazy(() => import("./Teams").then(m => ({ default: m.Teams })));
 const Projects = lazy(() => import("./Projects").then(m => ({ default: m.Projects })));
@@ -64,27 +62,26 @@ export function WorkspaceApp() {
       <Route path="teams/:id" element={<TeamRoom />} />
       <Route path="jobs/reports" element={<LegacyReportRoute />} />
       <Route path="jobs" element={<JobsPage />} />
-      <Route path="executions" element={<ExecutionsPage />} />
+      <Route path="jobs/runs" element={<JobsPage history />} />
+      {["executions", "subagents", "approvals", "notifications"].map(path =>
+        <Route key={path} path={path} element={<Navigate to="/conversations" replace />} />)}
       <Route path="files/check/:id" element={<Alias to="/files" field="preview" value="" />} />
       <Route path="files/deliveries" element={<Reports />} />
       <Route path="files" element={<FilesPage />} />
       <Route path="connections" element={<WorkspaceConnections />} />
       <Route path="connections/:section" element={<Alias to="/connections" field="type" />} />
-      <Route path="mcp" element={<Navigate to="/connections?type=services" replace />} />
+      <Route path="mcp" element={<McpPage />} />
       <Route path="secrets" element={<Navigate to="/connections?type=credentials" replace />} />
       <Route path="approvals/:id" element={<ApprovalRoute />} />
-      <Route path="approvals" element={<ApprovalsPage />} />
-      <Route path="notifications" element={<NotificationsPage />} />
       <Route path="notifications/open/:at" element={<OpenActivity />} />
       <Route path="memories" element={<MemoriesPage />} />
       <Route path="skills/library" element={<Alias to="/skills" field="tab" value="templates" />} />
       <Route path="skills" element={<SkillsPage />} />
-      <Route path="goals" element={<GoalsPage />} />
-      <Route path="subagents" element={<Alias to="/executions" field="filter" value="children" />} />
+      <Route path="goals" element={<Navigate to="/jobs" replace />} />
       <Route path="snapshots" element={<SnapshotsPage />} />
       <Route path="search" element={<Discovery />} />
       <Route path="search/messages" element={<Alias to="/search" field="scope" value="messages" />} />
-      <Route path="webhooks" element={<Alias to="/jobs" field="trigger" value="event" />} />
+      <Route path="webhooks" element={<WebhooksPage />} />
       <Route path="hooks" element={<Navigate to="/settings/hooks" replace />} />
       <Route path="account" element={<AccountPage workspace />} />
       <Route path="devices" element={<DevicesPage />} />

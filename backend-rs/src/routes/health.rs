@@ -6,8 +6,12 @@ use crate::state::AppState;
 
 pub async fn health(State(state): State<AppState>) -> Json<Value> {
     let database = crate::db::metrics::ping(&state.db).await;
-    let details = state.executor.health_details().await;
-    let executor = details.is_some();
+    let details = if state.config.gateway_only {
+        None
+    } else {
+        state.executor.health_details().await
+    };
+    let executor = state.config.gateway_only || details.is_some();
     let browser = details
         .as_ref()
         .and_then(|value| value.get("browser").cloned())
@@ -17,15 +21,20 @@ pub async fn health(State(state): State<AppState>) -> Json<Value> {
         "status": if database && executor && browser_ok { "ok" } else { "degraded" },
         "version": state.version,
         "database": database,
-        "executor": executor,
+        "executor": (!state.config.gateway_only).then_some(executor),
+            "gateway_only":state.config.gateway_only,
         "browser": browser,
     }))
 }
 
 pub async fn ready(State(state): State<AppState>) -> (axum::http::StatusCode, Json<Value>) {
     let database = crate::db::metrics::ping(&state.db).await;
-    let details = state.executor.health_details().await;
-    let executor = details.is_some();
+    let details = if state.config.gateway_only {
+        None
+    } else {
+        state.executor.health_details().await
+    };
+    let executor = state.config.gateway_only || details.is_some();
     let browser = details
         .as_ref()
         .and_then(|value| value.get("browser").cloned())
@@ -42,7 +51,8 @@ pub async fn ready(State(state): State<AppState>) -> (axum::http::StatusCode, Js
             "status": if ready { "ready" } else { "not_ready" },
             "version": state.version,
             "database": database,
-            "executor": executor,
+            "executor": (!state.config.gateway_only).then_some(executor),
+            "gateway_only":state.config.gateway_only,
             "browser": browser,
         })),
     )

@@ -7,7 +7,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ResultActions } from "./ResultActions";
-import { ChevronDown, MoreHorizontal, Copy, Download, FileText, Loader2, PencilLine, Wrench } from "lucide-react";
+import { ChevronDown, MoreHorizontal, ListTree, Copy, Download, FileText, Loader2, PencilLine, Wrench } from "lucide-react";
 import { ExecutionDialog, useExecution } from "./ExecutionCard";
 import { decisionNames, taskLink } from "./reviewText";
 import { statusNames, toolName } from "./executionText";
@@ -102,7 +102,7 @@ function ToolRecord({ call, result, active }: { call:ToolCall; result?:Message; 
     {question && <QuestionRecord id={receipt.id} status={receipt.status} action={args} output={result.content} />}
     <details className="ws-tool-result ws-call" data-operations={receipt && result?.turn_id}
       data-write={mayWrite(call) ? result ? "recorded" : "pending" : undefined}>
-      <summary><Wrench size={16} strokeWidth={1.5}/><span>{question ? "查看提问原始记录" : toolName(name)}</span>
+      <summary><Wrench size={16} strokeWidth={1.5}/><span title={name.startsWith("mcp__") ? name : undefined}>{question ? "查看提问原始记录" : toolName(name)}</span>
         {!question && <span className="ws-call-state">{receipt ? approvalLabel(receipt.status,false) :
           result ? "已返回结果" : active ? "等待回执" : "回执待核对"}</span>}<ChevronDown size={16} strokeWidth={1.5}/></summary>
       {receipt && !question && <Link className="up-link" to={"/approvals/"+encodeURIComponent(receipt.id)}>查看处理记录</Link>}
@@ -241,7 +241,7 @@ export function MessageView({ message:original, bot, botName, token, results, ac
   const exportable = !!sourceKey && !active && !message.is_draft;
   const share = exportable && !!content && !!me?.capabilities?.includes("project_sharing");
   const documents = exportable && !!turn && !!me?.capabilities?.includes("report_delivery") && me.capabilities.includes("webdav_documents");
-  const hasOptions = inspect || share || documents;
+  const hasOptions = share || documents;
   const actionKey = sourceKey ?? message.id;
   const close = () => {
     setActions(undefined);
@@ -317,12 +317,13 @@ export function MessageView({ message:original, bot, botName, token, results, ac
           {onReply && picking && selected !== current && content && !inline && !fileDetails && <button type="button" onClick={() => onReply(message)} aria-label="继续修改" title="继续修改">
             <PencilLine size={16} strokeWidth={1.5} />修改</button>}
           {review && (fileDetails || showChanges) && <Link to={review} aria-label="文件详情" title="文件详情"><FileText size={16} strokeWidth={1.5} />详情</Link>}
+          {inspect && <button type="button" onClick={inspect}><ListTree size={16} strokeWidth={1.5} />执行详情</button>}
           {content && <Speak text={content}/>}
           {hasOptions && <button ref={more} type="button" aria-label="更多成果操作" aria-expanded={actions === actionKey}
             onClick={() => setActions(actions === actionKey ? undefined : actionKey)}><MoreHorizontal size={16} strokeWidth={1.5} />更多</button>}
         </div>
         {hasOptions && actions === actionKey && <ResultActions key={actionKey}
-          message={message} edition={index + 1} inspect={inspect} share={share} documents={documents} close={close} />}
+          message={message} edition={picking ? index + 1 : undefined} share={share} documents={documents} close={close} />}
         {inline}
         {details && message.turn_id && <ReplyDetail turn={message.turn_id} id={message.conversation_id} token={token} close={() => setDetails(false)} />}
       </>}

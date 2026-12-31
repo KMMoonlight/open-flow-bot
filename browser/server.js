@@ -9,7 +9,8 @@ const { chromium } = require('playwright');
 const { inspectEffect } = require('./effects');
 
 const PORT = Number(process.env.PORT || 8091);
-const TOKEN = process.env.BROWSER_TOKEN || '';
+const desktop = process.env.WENCY_DESKTOP_BROWSER === '1';
+const TOKEN = desktop ? crypto.randomBytes(32).toString('hex') : process.env.BROWSER_TOKEN || '';
 const MAX_SESSIONS = Math.max(1, Number(process.env.BROWSER_MAX_SESSIONS || 8));
 const IDLE_MS = Math.max(60_000, Number(process.env.BROWSER_IDLE_MS || 30 * 60 * 1000));
 const ACTION_TIMEOUT_MS = Math.max(1_000, Number(process.env.BROWSER_ACTION_TIMEOUT_MS || 30_000));
@@ -307,8 +308,9 @@ async function launchLocal() {
   const proxyPort = await ensureEgressProxy();
   return chromium.launch({
     headless: true,
+    ...(desktop ? { channel: 'chrome', chromiumSandbox: true } : {}),
     args: [
-      '--no-sandbox',
+      ...(desktop ? [] : ['--no-sandbox']),
       '--disable-dev-shm-usage',
       '--disable-gpu',
       '--disable-background-networking',
@@ -1379,6 +1381,32 @@ async function shutdown() {
 process.on('SIGTERM', shutdown);
 process.on('SIGINT', shutdown);
 
-server.listen(PORT, process.env.BROWSER_BIND || '0.0.0.0', () => {
-  console.log(`browser sidecar listening on :${PORT}`);
-});
+async function checkDesktopBrowser() {
+  const session = await createSession("check");
+  const page = activePage(session);
+  await page.setContent("<main><button>检查本机浏览器</button></main>");
+  await page.getByRole("button", { name: "检查本机浏览器" }).click();
+  const text = await page.locator("main").innerText();
+  if (text !== "检查本机浏览器") throw Error("页面内容异常");
+  console.log("本机浏览器独立会话检查通过");
+  await shutdown();
+}
+
+if (desktop && process.argv.includes("--check-desktop")) {
+  checkDesktopBrowser().catch(error => {
+    console.error(error.message);
+    process.exit(1);
+  });
+} else {
+  if (desktop) {
+    process.stdin.once('end', shutdown);
+    process.stdin.resume();
+  }
+  server.listen(desktop ? 0 : PORT, desktop ? '127.0.0.1' : process.env.BROWSER_BIND || '0.0.0.0', () => {
+    if (desktop) {
+      console.log(JSON.stringify({ port: server.address().port, token: TOKEN }));
+      return;
+    }
+    console.log(`browser sidecar listening on :${PORT}`);
+  });
+}

@@ -15,7 +15,7 @@ interface AsyncState<T> {
   setData: (value: T | null) => void;
 }
 
-type Resource = "bots" | "conversations" | "instructions" | "executions" | "notifications" | "browser";
+type Resource = "folders" | "bots" | "conversations" | "instructions" | "executions" | "browser";
 
 export function invalidate(resource: Resource) {
   window.dispatchEvent(new Event(`wency:invalidate:${resource}`));

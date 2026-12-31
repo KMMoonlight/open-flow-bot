@@ -7,7 +7,8 @@ import { fixture, until } from './queue-fixture.mjs';
 
 const { values: options } = parseArgs({ options: {
   'api-only': { type: 'boolean' }, 'web-only': { type: 'boolean' },
-  'process-only': { type: 'boolean' },
+  'question-only': { type: 'boolean' },
+  'process-only': { type: 'boolean' }, 'archive-only': { type: 'boolean' },
   'instructions-only': {type:'boolean'}, rounds: { type: 'string', default: '1' },
 } });
 const rounds = Number(options.rounds);
@@ -474,12 +475,11 @@ async function executions(env,engine) {
 
 const button=(page,name)=>page.getByRole('button',{name,exact:true});
 const textbox=page=>page.getByRole('textbox',{name:'消息内容'});
-const record=(page,turn)=>page.locator('.ws-exec-card[data-turn-id="'+turn.id+'"]');
 const dialog=page=>page.getByRole('dialog');
 const pendingRows=page=>page.getByRole('region',{name:'待处理补充'});
 const receiptList=page=>page.getByRole('dialog',{name:'补充记录'});
 async function openHistory(page) {
-  await page.getByLabel('对话选项',{exact:true}).click();
+  await button(page,'添加与工具').click();
   await button(page,'补充记录').click();
   await receiptList(page).waitFor();
 }
@@ -498,14 +498,14 @@ async function capture(env,page,name) {
       .filter(a=>a.effect?.target?.checkVisibility() && a.effect.getComputedTiming().endTime<1000).map(a=>a.finished));
   });
   const layout=await page.evaluate(()=>{
-    const nodes=[...document.querySelectorAll('.ws-turn-progress,.ws-progress-facts,.ws-exec-card,.ws-exec-tabs,.ws-instructions,.ws-composer,.dialog-panel,.ws-exec-detail,.ws-receipts')];
+    const nodes=[...document.querySelectorAll('.ws-turn-progress,.ws-progress-facts,.ws-exec-card,.ws-instructions,.ws-composer,.dialog-panel,.ws-exec-detail,.ws-receipts')];
     return {
       overflow:document.documentElement.scrollWidth>innerWidth+1,
       outside:nodes.filter(el=>{
         const rect=el.getBoundingClientRect();
         return rect.left < -1 || rect.right>innerWidth+1 || el.scrollWidth>el.clientWidth+1;
       }).map(el=>el.className),
-      small:innerWidth>680?[]:[...document.querySelectorAll('.ws-progress-button,.ws-exec-card button,.ws-exec-tabs button,.ws-instructions button,.ws-exec-card a,.ws-receipt-actions button,.ws-send')]
+      small:innerWidth>680?[]:[...document.querySelectorAll('.ws-progress-button,.ws-exec-card button,.ws-instructions button,.ws-exec-card a,.ws-receipt-actions button,.ws-send')]
         .filter(el=>el.getBoundingClientRect().height<44).map(el=>[el.innerText,el.getBoundingClientRect().height]),
     };
   });
@@ -530,26 +530,25 @@ async function uiInstructions(env,engine) {
   };
   await read.wait();
   const pc=await page(path),phone=await page(path,true);
-  const details=tab=>button(tab.locator('.ws-turn-progress'),'详情');
-  const checkDetails=async(tab,expanded)=>{
-    const progress=tab.locator('.ws-turn-progress');
-    await details(tab).locator(expanded?'.lucide-chevron-up':'.lucide-chevron-down').waitFor();
-    assert.equal(await details(tab).getAttribute('aria-expanded'),String(expanded));
-    assert.equal(await progress.locator('.ws-progress-facts').count(),Number(expanded));
-    assert.ok(await tab.locator('.ws-turn-progress,.ws-progress-facts').evaluateAll(nodes=>nodes.every(node=>{
-      const style=getComputedStyle(node);
-      return style.backgroundColor==='rgba(0, 0, 0, 0)' && style.borderWidth==='0px' && style.boxShadow==='none';
-    })));
+  const checkHistory=async tab=>{
+    const history=tab.locator('.ws-tool-history');
+    const summary=history.locator('summary').first();
+    await summary.waitFor();
+    assert.equal(await tab.locator('.ws-turn-progress').count(),0);
+    await summary.click();
+    await history.locator('.ws-call').filter({hasText:'读取文件'}).waitFor();
+    await summary.press('Space');
+    assert.equal(await history.getAttribute('open'),null);
   };
   await pc.locator('.ws-progress-line').getByText('正在读取文件').waitFor();
   assert.equal(await pc.locator('.ws-exec-card,.ws-typing,.ws-working').count(),0);
-  await checkDetails(pc,false);
-  await details(pc).click();
-  await checkDetails(pc,true);
-  await pc.locator('.ws-progress-facts').getByText('下一步').waitFor();
-  assert.equal(await pc.getByText('正在读取文件',{exact:true}).count(),1);
-  await pc.keyboard.press('Space');
-  await checkDetails(pc,false);
+  const progress=pc.locator('.ws-turn-progress');
+  assert.equal(await progress.innerText(),'正在读取文件');
+  assert.equal(await progress.locator('button,.ws-progress-facts').count(),0);
+  assert.ok(await progress.evaluate(node=>{
+    const style=getComputedStyle(node);
+    return style.backgroundColor==='rgba(0, 0, 0, 0)' && style.borderWidth==='0px' && style.boxShadow==='none';
+  }));
   await action(pc,'暂停当前任务');
   await textbox(pc).fill('只列三点');
   await action(pc,'排到后面');
@@ -597,22 +596,11 @@ async function uiInstructions(env,engine) {
   await pc.locator('.ws-message-bot .transcript-md').getByText('已完成核对',{exact:true}).first().waitFor();
   await checkSupplement(pc);
   assert.equal(await pc.locator('.ws-exec-card,.ws-typing,.ws-working,.ws-progress-line').count(),0);
-  await details(pc).click();
-  await checkDetails(pc,true);
-  await pc.locator('.ws-progress-facts').getByText('读取文件',{exact:true}).waitFor();
-  await capture(env,pc,'summary-desktop');
-  await details(pc).click();
-  await checkDetails(pc,false);
+  await checkHistory(pc);
   await capture(env,pc,'stream-desktop');
   await pendingRows(phone).waitFor({state:'hidden'});
   await checkSupplement(phone);
-  await checkDetails(phone,false);
-  await details(phone).tap();
-  await checkDetails(phone,true);
-  await phone.locator('.ws-progress-facts').getByText('读取文件',{exact:true}).waitFor();
-  await capture(env,phone,'summary-mobile');
-  await details(phone).tap();
-  await checkDetails(phone,false);
+  await checkHistory(phone);
   await capture(env,phone,'applied-mobile');
   await textbox(phone).fill('另外列出待确认事项');
   await action(phone,'排到后面');
@@ -757,36 +745,23 @@ async function uiExecutions(env,engine) {
   engine.plan([{delta:calls('read_file')},{delta:calls('ask_user')},{stream:finish}],read);
   const {path,turn}=await start('核对本周进展，整理待确认的问题',[file.id]);
   await read.wait();
-  const pc=await page(path),phone=await page(path,true);
-  await phone.locator('.ws-progress-line').getByText('正在读取文件').waitFor();
-  const drawer=pc.getByRole('link',{name:/^待办与动态/});
-  await drawer.click();
-  await button(pc,'进行中').click();
-  await record(pc,turn).getByText('已开始读取文件').waitFor();
+  const viewport={width:1366,height:768};
+  const pc=await page(path,false,true,env.alice,viewport);
+  await pc.locator('.ws-progress-line').getByText('正在读取文件').waitFor();
   await capture(env,pc,'active-desktop');
-  await button(record(pc,turn),'执行详情').click();
+  await pc.getByLabel('对话选项').click();
+  await button(pc.locator('.ws-chat-menu[open]'),'执行详情').click();
   await dialog(pc).getByText(/阅读材料\.txt/).waitFor();
   await dialog(pc).locator("dd").filter({hasText:/^待结算$/}).first().waitFor();
   assert.ok(!(await dialog(pc).innerText()).includes('input.txt'));
   await pc.keyboard.press('Escape');
-  await phone.context().setOffline(true);
+  await pc.getByRole('navigation',{name:'常用功能'}).getByRole('link',{name:'技能'}).click();
+  await pc.waitForURL('**/skills');
   read.release();
   await waitStatus(turn,'waiting_approval');
-  await button(pc,'待我处理').click();
-  await record(pc,turn).getByText('补充信息',{exact:true}).waitFor();
-  await record(pc,turn).getByRole('link',{name:'去回答'}).waitFor();
-  assert.equal(await record(pc,turn).locator('.ws-exec-action').count(),0);
-  assert.equal(await record(pc,turn).count(),1);
-  await phone.context().setOffline(false);
-  await phone.evaluate(()=>window.dispatchEvent(new Event('online')));
+  await pc.evaluate(()=>window.dispatchEvent(new Event('wency:activity')));
   const question=tab=>tab.getByRole('textbox',{name:'要继续核对吗？',exact:true});
-  await question(phone).waitFor();
-  assert.equal(await phone.getByText('查看待确认操作 →').count(),0);
-  await textbox(phone).fill('稍后补充');
-  await phone.getByText('处理当前提问或审批后即可补充本轮').waitFor();
-  assert.ok(await button(phone,'补充本轮').isDisabled());
-  await capture(env,phone,'question-mobile');
-  await record(pc,turn).getByRole('link',{name:'去回答'}).click();
+  await pc.getByRole('region',{name:'任务通知'}).getByRole('link',{name:/助手追问/}).click();
   await question(pc).waitFor();
   assert.equal(new URL(pc.url()).searchParams.get('turn'),turn.id);
   await until(()=>question(pc).evaluate(el=>el===document.activeElement),'direct question focus');
@@ -795,39 +770,17 @@ async function uiExecutions(env,engine) {
   await finish.wait();
   await pc.locator('.ws-message-bot .transcript-md').getByText('已完成核对',{exact:true}).first().waitFor();
   assert.equal(await pc.locator('.ws-progress-line').count(),0);
-  await phone.getByRole('button',{name:'打开菜单'}).click();
-  await phone.getByRole('dialog').getByRole('link',{name:/^待办与动态/}).click();
-  await record(phone,turn).getByText('正在生成回复').waitFor();
-  await button(record(phone,turn),'执行详情').click();
-  await dialog(phone).getByText('已回答').waitFor();
-  await dialog(phone).getByText(/成功 ·/).first().waitFor();
-  await capture(env,phone,'details-mobile');
   finish.release();
   await waitStatus(turn,'completed');
-  await dialog(phone).getByText('已完成',{exact:true}).first().waitFor();
-  await pc.locator('[data-reply-turn="'+turn.id+'"]').waitFor();
-  await record(pc,turn).waitFor({state:'detached'});
-  assert.equal(await pc.getByText('待验收').count(),0);
-  await button(dialog(phone),'关闭').click();
-  await button(phone,'待验收').click();
-  await phone.getByText('暂无匹配记录').waitFor();
-  assert.equal(await record(phone,turn).count(),0);
-  await button(phone,'已结束').click();
-  await record(phone,turn).getByRole('link',{name:'查看结果'}).waitFor();
-  assert.equal(await record(phone,turn).locator('.ws-exec-action').count(),0);
-  await button(phone,'进行中').click();
-  await phone.getByText('暂无匹配记录').waitFor();
-  await button(phone,'全部').click();
-  await record(phone,turn).getByRole('link',{name:'查看结果'}).waitFor();
-  assert.equal(await record(phone,turn).locator('.ws-exec-action').count(),0);
-  await capture(env,phone,'list-mobile');
-  await phone.setViewportSize({width:320,height:620});
-  await capture(env,phone,'list-narrow');
+  const reply=pc.locator('[data-reply-turn="'+turn.id+'"]').last();
+  await button(reply,'执行详情').click();
+  await dialog(pc).getByText('已回答').waitFor();
+  await dialog(pc).getByText(/成功 ·/).first().waitFor();
+  await dialog(pc).getByText('已完成',{exact:true}).first().waitFor();
   await capture(env,pc,'completed-desktop');
   await pc.close();
-  await phone.close();
   await env.request('/settings',{values:{busy_send_mode:'queue'}},{method:'PUT'});
-  console.log('PASS UI02: list/chat, offline reconnect, approval focus, in-flight detail, all filters and final state agree');
+  console.log('PASS UI02: live detail, question popup, inline answer and result details agree');
 }
 
 
@@ -928,33 +881,32 @@ async function archiveAndRollback(env,engine) {
   assert.ok(summaries.every(item=>item.last_message===''));
   assert.ok(!JSON.stringify(summaries).includes('PRIVATE_'));
   const title = summaries.find(item => '/conversations/' + item.id === path).title;
-  const tab=await page(path);
+  const viewport={width:1366,height:768};
+  const tab=await page(path,false,true,env.alice,viewport);
   await tab.locator('.ws-message-flow').getByText('存档摘要 104',{exact:true}).waitFor();
   assert.equal(await tab.getByText('最早的文档整理任务',{exact:true}).count(),0);
-  await tab.getByRole('link',{name:/^待办与动态/}).click();
-  await record(tab,{id:run.turn_id}).getByText('每周摘要',{exact:true}).waitFor();
-  assert.match((await tab.getByRole('navigation', { name: '助手列表' }).getByRole('button').first().getAttribute('title')) ?? '', /继续 · /);
-  assert.ok(!(await tab.locator('body').innerText()).includes('PRIVATE_'));
   await tab.getByRole('navigation', {name:'常用功能'}).getByRole('link',{name:'定时任务',exact:true}).click();
-  await tab.getByRole('heading',{name:'定时任务'}).waitFor();
-  await tab.getByRole('link',{name:'查看执行记录'}).click();
-  assert.match((await tab.getByRole('navigation', { name: '助手列表' }).getByRole('button').first().getAttribute('title')) ?? '', /继续 · /);
-  await record(tab,{id:run.turn_id}).locator('time').waitFor();
+  await tab.getByRole('heading',{level:1,name:'任务管理'}).waitFor();
+  await tab.getByRole('navigation',{name:'定时任务分类'}).getByRole('link',{name:'执行记录'}).click();
+  await tab.getByRole('combobox',{name:'按任务筛选执行记录'}).selectOption(run.job_id);
+  await tab.waitForURL(url=>url.searchParams.get('job_id')===run.job_id);
+  const list=tab.getByRole('list',{name:'定时任务执行记录'});
+  await list.getByText('每周摘要',{exact:true}).waitFor();
+  assert.equal(await list.getByRole('listitem').count(),1);
+  await list.locator('time').first().waitFor();
   assert.ok(!(await tab.locator('body').innerText()).includes('PRIVATE_'));
   assert.ok(title.length > 0);
   await capture(env,tab,'history-desktop');
-  const more=button(tab,'更早记录');
-  for(let i=0;i<rounds+30;i++){
-    await tab.locator('.ws-exec-card').first().waitFor();
-    if(await record(tab,turn).count()) break;
-    const url=tab.url();
-    const first=await tab.locator('.ws-exec-card').first().getAttribute('data-turn-id');
-    await more.click();
-    await tab.waitForURL(next=>next.href!==url);
-    await record(tab,{id:first}).waitFor({state:'detached'});
-  }
-  await record(tab,turn).getByText('部分记录',{exact:true}).waitFor();
-  await record(tab,turn).getByRole('link',{name:'查看结果'}).click();
+  await button(list,'执行详情').click();
+  const result=dialog(tab).getByRole('link',{name:'查看结果'});
+  assert.ok((await result.getAttribute('href')).endsWith('?turn='+run.turn_id));
+  await result.click();
+  await tab.waitForURL(url=>url.searchParams.get('turn')===run.turn_id);
+  await tab.goto(new URL(path+'?turn='+turn.id,tab.url()).href);
+  await button(tab.locator('.ws-exec-dock'),'执行详情').click();
+  await dialog(tab).getByText('部分记录',{exact:true}).waitFor();
+  await tab.keyboard.press('Escape');
+  await dialog(tab).waitFor({state:'hidden'});
   await tab.getByRole('region',{name:'历史任务原消息'}).getByText('存档摘要 0',{exact:true}).waitFor();
   assert.equal(await tab.getByText('存档摘要 104',{exact:true}).count(),0);
   assert.ok(!(await tab.locator('body').innerText()).includes('PRIVATE_'));
@@ -964,22 +916,22 @@ async function archiveAndRollback(env,engine) {
   await tab.getByRole('link',{name:'返回最新对话'}).click();
   await tab.locator('.ws-message-flow').getByText('存档摘要 104',{exact:true}).waitFor();
   await tab.close();
-  console.log('PASS UI04: existing Jobs page, mixed execution list, incomplete old task and exact original conversation beyond 200 messages');
+  console.log('PASS UI04: scheduled job history and run link, incomplete old task and exact original conversation beyond 200 messages');
 
   const sendLater=send('保留的补充内容');
   await request(receipts(turn),sendLater);
   await restart(true,{instructions:false,executions:false});
-  const phone=await page(path,true);
-  await phone.locator('.ws-message-flow').getByText('存档摘要 104',{exact:true}).waitFor();
-  await openHistory(phone);
-  await receiptList(phone).getByText(sendLater.text).waitFor();
-  await button(receiptList(phone),'编辑').click();
-  assert.equal(await textbox(phone).inputValue(),sendLater.text);
-  assert.equal(await phone.locator('.ws-exec-card').count(),0);
-  await phone.goto(new URL('/executions',phone.url()).href);
-  await phone.waitForURL('**/jobs');
-  await phone.getByRole('heading',{name:'定时任务'}).waitFor();
-  await phone.close();
+  const limited=await page(path,false,true,env.alice,viewport);
+  await limited.locator('.ws-message-flow').getByText('存档摘要 104',{exact:true}).waitFor();
+  await openHistory(limited);
+  await receiptList(limited).getByText(sendLater.text).waitFor();
+  await button(receiptList(limited),'编辑').click();
+  assert.equal(await textbox(limited).inputValue(),sendLater.text);
+  assert.equal(await limited.locator('.ws-exec-card').count(),0);
+  await limited.goto(new URL('/jobs/runs?job_id='+run.job_id,limited.url()).href);
+  await limited.getByRole('list',{name:'定时任务执行记录'}).getByText('每周摘要',{exact:true}).waitFor();
+  assert.equal(await button(limited,'执行详情').count(),0);
+  await limited.close();
   await restart();
   console.log('PASS UI05: disabled entries hidden, original messages and residual receipts readable');
 }
@@ -1214,7 +1166,7 @@ async function compactQueue(env,engine) {
     await check(tab,texts);
     await action(tab,'暂停当前任务');
     await until(()=>panel(tab).locator('.ws-queue-preview img').evaluateAll(img=>img.length===2 && img.every(i=>i.naturalWidth>0)),'two loaded thumbnails');
-    assert.equal(await button(panel(tab),'引导').count(),5);
+    assert.equal(await button(panel(tab),'补充本轮').count(),5);
     await shot(tab,name);
     const dimensions=await panel(tab).evaluate(el=>{
       const rows=[...el.querySelectorAll('li')];
@@ -1272,7 +1224,9 @@ async function compactQueue(env,engine) {
 const engine=model();
 engine.apiEnv=()=>({TURN_PAUSE_ENABLED:'1'});
 await fixture(async env=>{
+  if (options['question-only']) return uiExecutions(env,engine);
   if (options['process-only']) return uiProcessOrder(env,engine);
+  if (options['archive-only']) return archiveAndRollback(env,engine);
   if (!options['web-only']) {
     await instructions(env,engine);
     if(!options['instructions-only']) await executions(env,engine);

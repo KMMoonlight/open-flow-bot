@@ -3,10 +3,12 @@ pub(crate) mod core;
 pub(crate) mod execute;
 pub(crate) mod finish;
 pub(crate) mod hooks;
+mod learning;
 pub(crate) mod lifecycle;
 pub(crate) mod persist;
 pub(crate) mod plan;
 mod schedule;
+mod smart;
 pub(crate) mod step;
 pub(crate) mod stream;
 
@@ -23,6 +25,10 @@ struct TurnProgress {
     chat_timezone: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     requested_job_call: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    direct_reads_after: Option<usize>,
+    memory_handled: bool,
+    observed_tools: Vec<String>,
     steps_used: usize,
     edited_paths: Vec<String>,
     verify_rounds: usize,

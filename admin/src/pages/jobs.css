@@ -3,7 +3,6 @@
 .job-more .btn:last-child { margin-top: 8px; }
 
 @media (max-width: 639px) {
-  .job-heading,
   .job-main,
   .job-next,
   .job-actions {
@@ -11,41 +10,6 @@
     align-items: center;
   }
 
-  .job-heading {
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 0 4px;
-    border-bottom: 1px solid var(--color-hairline);
-  }
-  .job-heading .ui-tabs-underline {
-    flex-wrap: nowrap;
-    flex: 1 0 auto;
-    max-width: 100%;
-    min-width: 0;
-    overflow-x: auto;
-    scrollbar-width: none;
-    margin-bottom: 0;
-    border: 0;
-  }
-  .job-heading .ui-tabs-underline a {
-    flex: none;
-    min-width: 44px;
-    min-height: 44px;
-    justify-content: center;
-    margin: 0;
-    padding-inline: 6px;
-  }
-  .job-heading h1 { font: inherit; }
-  .job-heading .job-count { flex: none; margin-right: 12px; }
-  .job-trigger {
-    position: relative;
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    min-height: 44px;
-  }
-  .job-trigger select { position: absolute; inset: 0; width: 100%; opacity: 0; }
-  .job-trigger:has(:focus-visible) { outline: 2px solid var(--color-primary); outline-offset: 2px; }
   .job-missing { flex-wrap: wrap; justify-content: space-between; }
   .job-missing .btn { padding-inline: 4px; }
   .job-reason {
@@ -76,13 +40,6 @@
     border-color: transparent;
   }
   .job-search .input::placeholder { font-size: 14px; }
-  .job-toolbar .ws-jobs-executions {
-    min-height: 44px;
-    padding-inline: 4px;
-    color: var(--color-ink-secondary);
-    font-size: 14px;
-    white-space: nowrap;
-  }
   .job-toolbar .job-create {
     padding-inline: 12px;
     font-size: 14px;

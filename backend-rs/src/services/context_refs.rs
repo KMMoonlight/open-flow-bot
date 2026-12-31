@@ -16,22 +16,36 @@ static MENTION_RE: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 pub fn mentions(text: &str) -> Vec<String> {
+    references(text, &[])
+}
+
+pub(super) fn references(text: &str, bots: &[String]) -> Vec<String> {
     let mut found = vec![];
-    for capture in text
+    for (line, capture) in text
         .lines()
         .filter(|line| !line.trim_start().starts_with('>'))
-        .flat_map(|line| MENTION_RE.captures_iter(line))
+        .flat_map(|line| {
+            MENTION_RE
+                .captures_iter(line)
+                .map(move |capture| (line, capture))
+        })
     {
-        let raw = capture
-            .get(1)
-            .or_else(|| capture.get(2))
-            .map(|value| value.as_str())
-            .unwrap_or_default()
-            .trim();
-        let bare = if capture.get(1).is_none() {
-            raw.trim_end_matches(['.', ',', ';', ':', '!', '?'])
+        let bare = if let Some(token) = capture.get(2) {
+            let suffix = &line[token.start()..];
+            if bots.iter().any(|name| {
+                suffix.strip_prefix(name.as_str()).is_some_and(|rest| {
+                    rest.chars()
+                        .next()
+                        .is_none_or(|ch| ch.is_whitespace() || "，、：；。！？,;:!?".contains(ch))
+                })
+            }) {
+                continue;
+            }
+            token
+                .as_str()
+                .trim_end_matches(['.', ',', ';', ':', '!', '?'])
         } else {
-            raw
+            capture[1].trim()
         };
         if bare.is_empty() || bare.len() > 2_000 {
             continue;
@@ -221,7 +235,16 @@ pub(crate) fn original(text: &str) -> &str {
 }
 
 pub async fn expand(text: &str, scope: &str, executor: &ExecutorClient, config: &Config) -> String {
-    let targets = mentions(text);
+    expand_targets(text, scope, executor, config, mentions(text)).await
+}
+
+pub(super) async fn expand_targets(
+    text: &str,
+    scope: &str,
+    executor: &ExecutorClient,
+    config: &Config,
+    targets: Vec<String>,
+) -> String {
     if targets.is_empty() {
         return text.to_string();
     }
@@ -294,6 +317,21 @@ mod tests {
             mentions("> @one.txt\n > @https://example.org/file\n\n请再对比 @two.txt"),
             vec!["two.txt"]
         );
+    }
+
+    #[test]
+    fn assistant_names_stay_literal_while_selected_files_with_the_same_name_expand() {
+        let bots = [
+            "开发".to_string(),
+            "审查".to_string(),
+            "Dev Team".to_string(),
+        ];
+        assert!(references("@开发 评估成本， @审查：核对时效 @Dev Team", &bots).is_empty());
+        assert_eq!(
+            references(r#"@开发 对照 @"开发" @开发.txt @审查/记录 @其他"#, &bots),
+            vec!["开发", "开发.txt", "审查/记录", "其他"]
+        );
+        assert_eq!(mentions("@开发"), vec!["开发"]);
     }
 
     #[test]

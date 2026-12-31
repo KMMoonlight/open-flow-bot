@@ -203,21 +203,20 @@ impl AnthropicProvider {
             .collect()
     }
 
-    fn calls_from_buffers(mut buffers: HashMap<usize, (String, String, String)>) -> Vec<ToolCall> {
+    fn calls_from_buffers(
+        mut buffers: HashMap<usize, (String, String, String)>,
+    ) -> anyhow::Result<Vec<ToolCall>> {
         let mut indexes: Vec<usize> = buffers.keys().copied().collect();
         indexes.sort_unstable();
         let mut calls = vec![];
         for index in indexes {
             let (id, name, raw) = buffers.remove(&index).unwrap_or_default();
-            if name.is_empty() {
-                continue;
-            }
             let raw = if raw.trim().is_empty() {
                 "{}".into()
             } else {
                 raw
             };
-            let arguments = serde_json::from_str(&raw).unwrap_or_else(|_| json!({"_raw": raw}));
+            let arguments = serde_json::from_str(&raw)?;
             calls.push(ToolCall {
                 id: if id.is_empty() {
                     format!("call_{index}")
@@ -229,7 +228,7 @@ impl AnthropicProvider {
                 raw_arguments: raw,
             });
         }
-        calls
+        Ok(calls)
     }
 }
 
@@ -373,6 +372,7 @@ impl AnthropicProvider {
         let mut buffers: HashMap<usize, (String, String, String)> = HashMap::new();
         let mut thinking: HashMap<usize, (String, String)> = HashMap::new();
         let mut buffer = SseBuffer::new();
+        let mut complete = false;
         let mut stream = response.bytes_stream();
         while let Some(chunk) = stream.next().await {
             let chunk = chunk?;
@@ -384,9 +384,11 @@ impl AnthropicProvider {
                 if data.is_empty() || data == "[DONE]" {
                     continue;
                 }
-                let Ok(value) = serde_json::from_str::<Value>(data) else {
-                    continue;
-                };
+                let value = serde_json::from_str::<Value>(data)?;
+                anyhow::ensure!(
+                    !complete || value["type"] == "ping",
+                    "data after message_stop"
+                );
                 match value
                     .get("type")
                     .and_then(Value::as_str)
@@ -407,7 +409,17 @@ impl AnthropicProvider {
                                 .unwrap_or_default()
                             {
                                 "tool_use" => {
+                                    anyhow::ensure!(
+                                        !buffers.contains_key(&index),
+                                        "duplicate tool block"
+                                    );
                                     let entry = buffers.entry(index).or_default();
+                                    if let Some(input) = block.get("input") {
+                                        anyhow::ensure!(input.is_object(), "invalid tool input");
+                                        if input.as_object().is_some_and(|v| !v.is_empty()) {
+                                            entry.2 = input.to_string();
+                                        }
+                                    }
                                     entry.0 = block
                                         .get("id")
                                         .and_then(Value::as_str)
@@ -492,7 +504,16 @@ impl AnthropicProvider {
                             }
                         }
                     }
+                    "message_stop" => complete = true,
                     "message_delta" => {
+                        if let Some(reason) =
+                            value.pointer("/delta/stop_reason").and_then(Value::as_str)
+                        {
+                            anyhow::ensure!(
+                                buffers.is_empty() || reason == "tool_use",
+                                "model stopped before completing tools"
+                            );
+                        }
                         output_tokens = value
                             .pointer("/usage/output_tokens")
                             .and_then(Value::as_i64)
@@ -518,8 +539,12 @@ impl AnthropicProvider {
                 })
                 .await;
         }
-        let calls = Self::calls_from_buffers(buffers);
+        let calls = Self::calls_from_buffers(buffers)?;
         if !calls.is_empty() {
+            anyhow::ensure!(
+                complete && super::sse::valid_calls(&calls),
+                "incomplete or invalid tool calls"
+            );
             let _ = tx.send(ProviderEvent::ToolCalls(calls)).await;
         }
         let _ = tx.send(ProviderEvent::Done).await;

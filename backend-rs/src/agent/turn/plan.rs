@@ -115,7 +115,11 @@ impl TurnPlan {
             crate::db::messages::last_user_content(&runtime.db, &turn.conversation_id)
                 .await?
                 .unwrap_or_default();
-        if crate::services::memories::temporary_request(&user_message) {
+        if !settings.auto_memory
+            || crate::services::memories::temporary_request(
+                crate::services::memories::user_request(&user_message),
+            )
+        {
             settings.disabled_tools.push("memory".into());
         }
         let approval = ApprovalPolicy {

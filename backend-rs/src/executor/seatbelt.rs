@@ -58,6 +58,12 @@ pub fn probe() -> anyhow::Result<()> {
 
 pub fn args(c: &ExecutorConfig, scope: &str, network: bool) -> Vec<String> {
     let mut rules = profile(network);
+    if crate::desktop::grants::enabled() {
+        rules.push_str("\n(deny file-write* (subpath (param \"USER_FILES\")))\n");
+    }
+    if !crate::desktop::grants::access(scope).unwrap_or(false) {
+        rules.push_str("\n(deny file-write* (subpath (param \"RUN_ROOT\")))\n");
+    }
     for ancestor in c.workspace_for(scope).ancestors().skip(1) {
         if let Ok(name) = serde_json::to_string(&ancestor.to_string_lossy()) {
             rules.push_str(&format!("\n(allow file-read-metadata (literal {name}))"));

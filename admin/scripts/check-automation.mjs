@@ -58,7 +58,7 @@ const engine={
 await fixture(async ctx=>{
   const {request,dev,bob,page,root,conversation}=ctx;
   const me=await request("/me");
-  for(const key of switches) assert.equal(me[key.toLowerCase()+"_enabled"],true,key);
+  for(const key of switches) assert.equal(me[key.toLowerCase()+"_enabled"],key!=="SIDE_QUESTIONS",key);
   assert.equal(me.busy_send_mode,"queue");
   const settings=patch=>request("/bots/"+dev.id+"/settings",{allowed_tools:["cronjob","subagent","shell"],approval_mode:"dangerous",approval_enabled:true,model_provider:"openai",model:"queue-fixture",...patch},{method:"PUT"});
   await settings({});
@@ -174,163 +174,41 @@ await fixture(async ctx=>{
   assert.equal((await alerts()).length,1);
   assert.equal((await alerts())[0].data.subject.title,"检查失败");
   assert.equal((await alerts(bob)).length,0);
-  const checkUnreadDots=async tab=>{
-    const dots=tab.locator(".notice-unread:visible, .ws-unread-dot:visible");
-    const colors=await dots.evaluateAll(items=>items.map(el=>getComputedStyle(el).backgroundColor));
-    assert.equal(new Set(colors).size,1,"列表和导航的未读圆点颜色一致");
-    const [red,green,blue]=colors[0].match(/\d+/g).map(Number);
-    assert.ok(red>green && red>blue,"未读使用红色圆点");
-  };
-  for(const [width,height] of [[390,844],[320,620],[320,395],[1280,900],[1440,1000]]){
-    const mobile=width<640;
-    const tab=await page("/notifications",mobile,false,ctx.alice,{width,height});
-    const link=tab.getByRole("link",{name:"查看运行记录",exact:true});
-    await link.waitFor();
-    const read=tab.getByTitle("标记已读",{exact:true}).first();
-    const remove=tab.getByTitle("删除",{exact:true}).first();
-    const positions=await Promise.all([link,read,remove].map(el=>el.boundingBox()));
-    const centers=positions.map(box=>box.y+box.height/2);
-    assert.ok(Math.max(...centers)-Math.min(...centers)<=1,"通知入口、已读、删除在同一行");
-    assert.ok(positions[0].x+positions[0].width<=positions[1].x);
-    assert.ok(positions[1].x+positions[1].width<=positions[2].x);
-    if(mobile)assert.ok(positions.every(box=>box.width>=44 && box.height>=44));
-    const states=[];
-    assert.equal(await tab.getByRole("article",{name:"任务已完成"}).count(),0);
-    for(const [label,level] of [["计划连续运行失败","错误"],["已批准","成功"],["已拒绝","警告"]]){
-      const row=tab.getByRole("article",{name:label,exact:true}).first();
-      await row.getByRole("heading",{name:label,exact:true}).waitFor();
-      const status=row.locator(".notice-state");
-      assert.equal(await status.innerText(),level);
-      assert.equal(await status.evaluate(el=>getComputedStyle(el).justifyContent),"center","状态标签中的图标和文字整体居中");
-      states.push(await status.evaluate(el=>{
-        const icon=el.querySelector("svg");
-        return [getComputedStyle(icon).color,icon.innerHTML];
-      }));
-    }
-    for(const index of [0,1])assert.equal(new Set(states.map(s=>s[index])).size,3);
-    const suffix=width===320&&height===620?"320-620":width;
-    await capture(ctx,tab,"automation-notice-"+suffix,".notice-heading,.notice-header,.notice-row,.notice-filters");
-    const controls=await tab.locator(".notice-filters").evaluate(el=>Array.from(el.children,c=>({
-      height:c.offsetHeight, radius:getComputedStyle(c).borderRadius, font:getComputedStyle(c).fontSize,
-    })));
-    assert.deepEqual(controls[0],controls[1]);
-    assert.equal(await tab.getByRole("heading",{level:1,name:"通知",exact:true}).count(),1);
-    if(mobile){
-      assert.equal(controls[0].font,"14px");
-      const tabs=await tab.locator(".notice-heading").boundingBox();
-      const first=await tab.locator(".notice-row").first().boundingBox();
-      assert.ok(first.y-tabs.y-tabs.height<=60,"分类和第一条通知之间仅保留一行操作");
-      const actions=await tab.locator(".notice-filters > *, .notice-header button").evaluateAll(
-        elements=>elements.map(el=>el.getBoundingClientRect().toJSON())
-      );
-      assert.ok(actions.every(b=>b.height>=44&&b.width>=44&&b.y===actions[0].y));
-      const select=tab.getByLabel("按助手筛选通知");
-      assert.equal(await select.evaluate(el=>getComputedStyle(el).fontSize),"16px");
-      await select.focus();
-      await tab.keyboard.press("Tab");
-      const unread=tab.getByLabel("只看未读");
-      assert.ok(await unread.evaluate(el=>el===document.activeElement));
-      await tab.locator(".notice-filter").tap();
-      await tab.waitForURL(url=>url.searchParams.get("unread")==="true");
-      assert.ok(await unread.isChecked());
-      await unread.press("Space");
-      await tab.waitForURL(url=>!url.searchParams.has("unread"));
-      assert.ok(!await unread.isChecked());
-      await link.waitFor();
-    }
-    const jobAlert=tab.getByRole("article",{name:"计划连续运行失败"});
-    if(!mobile)await tab.locator(".ws-hub-link .ws-unread-dot").waitFor();
-    await checkUnreadDots(tab);
-    const mark=button(jobAlert,"标记已读");
-    const reset=button(jobAlert,"标记未读");
-    if(width===390){
-      await button(tab,"打开菜单").tap();
-      await button(tab,"主题：跟随系统").tap();
-      await tab.locator('html[data-theme="dark"]').waitFor();
-      await button(tab,"关闭菜单").tap();
-      await tab.locator(".ws-drawer").waitFor({state:"detached"});
-      await capture(ctx,tab,"automation-notice-dark",".notice-row,.notice-filters");
-      await checkUnreadDots(tab);
-    }
-    if(width===390 || width===1280){
-      const path="/v1/notifications/"+(await alerts())[0].id;
-      const click=el=>mobile?el.tap():el.press("Enter");
-      const writes=[];
-      tab.on("request",req=>{if(req.url().includes(path))writes.push(new URL(req.url()).pathname);});
-      await tab.route("**"+path+"/read",route=>route.fulfill({status:503,json:{detail:"本次标记失败，请重试"}}),{times:1});
-      await click(mark);
-      await tab.getByText("本次标记失败，请重试",{exact:true}).waitFor();
-      assert.equal((await alerts())[0].read_at,null);
-      await click(mark);
-      await reset.waitFor();
-      assert.ok((await alerts())[0].read_at);
-      assert.equal(await jobAlert.locator(".notice-unread").count(),0);
-      assert.equal(await jobAlert.locator(".badge-red").count(),1);
-      await click(reset);
-      await mark.waitFor();
-      await jobAlert.locator(".notice-unread").waitFor();
-      await checkUnreadDots(tab);
-      assert.equal((await alerts())[0].read_at,null);
-      assert.deepEqual(writes,[path+"/read",path+"/read",path+"/unread"]);
-    }
-    if(mobile)await link.tap();else await link.click();
-    const history=tab.getByRole("dialog",{name:"运行记录 · 检查失败"});
-    await history.getByText("失败",{exact:true}).first().waitFor();
-    if(width===390 || width===1440){
-      await tab.keyboard.press("Escape");
-      await history.waitFor({state:"hidden"});
-      await tab.waitForURL(url=>!url.searchParams.has("runs"));
-      const row=tab.locator(mobile?".job-item":"tr").filter({hasText:broken.name});
-      const issue=row.getByRole("button",{name:"检查失败 · 失败，查看原因"});
-      const hint=tab.getByRole("tooltip");
-      assert.equal(await row.getByText("已暂停",{exact:true}).count(),1);
-      assert.equal(await row.locator(".badge").count(),0);
-      if(mobile)await issue.tap();else await issue.hover();
-      await hint.getByText(/错误 .*凭证「local」/).waitFor();
-      assert.ok(!(await hint.innerText()).includes(secret));
-      if(mobile){
-        await issue.evaluate(el=>el.closest("main").scrollBy(0,2));
-        await issue.tap();
-      }else await tab.keyboard.press("Escape");
-      await hint.waitFor({state:"hidden"});
-    }
-    await tab.close();
-  }
+  const alertPath="/notifications/"+(await alerts())[0].id;
+  await request(alertPath+"/read",{});
+  assert.ok((await alerts())[0].read_at);
+  await request(alertPath+"/unread",{});
+  assert.equal((await alerts())[0].read_at,null);
+  const failedJobs=await page("/jobs",false,false,ctx.alice,{width:1366,height:768});
+  const failedRow=failedJobs.getByRole("row").filter({hasText:broken.name});
+  await button(failedRow,"运行记录").click();
+  const history=failedJobs.getByRole("dialog",{name:"运行记录 · 检查失败"});
+  await history.getByText("失败",{exact:true}).first().waitFor();
+  await failedJobs.waitForURL(url=>url.searchParams.get("runs")===broken.id);
+  await failedJobs.reload();
+  await history.getByText("失败",{exact:true}).first().waitFor();
+  await failedJobs.keyboard.press("Escape");
+  await history.waitFor({state:"hidden"});
+  await failedJobs.waitForURL(url=>!url.searchParams.has("runs"));
+  const issue=failedRow.getByRole("button",{name:"检查失败 · 失败，查看原因"});
+  const hint=failedJobs.getByRole("tooltip");
+  assert.equal(await failedRow.getByText("已暂停",{exact:true}).count(),1);
+  assert.equal(await failedRow.locator(".badge").count(),0);
+  await issue.hover();
+  await hint.getByText(/错误 .*凭证「local」/).waitFor();
+  assert.ok(!(await hint.innerText()).includes(secret));
+  await failedJobs.keyboard.press("Escape");
+  await hint.waitFor({state:"hidden"});
+  await failedJobs.close();
   await request("/jobs/"+broken.id,{command:"echo fixture"},{method:"PATCH"});
   await run("completed");
   assert.deepEqual(await alerts(),[]);
-  const longName="开发与交付质量检查助手（每周报告与发布计划）";
-  const rename=name=>request("/bots/"+dev.id,{name},{method:"PATCH"});
-  await rename(longName);
-  const clear=await page("/notifications",true,false,ctx.alice,{width:320,height:620});
-  const closed=clear.getByRole("article",{name:/已解除/});
-  const deniedRow=clear.getByRole("article",{name:"已拒绝"});
-  await deniedRow.getByText(longName,{exact:true}).waitFor();
-  const badge=deniedRow.locator(".notice-state");
-  const lines=await badge.evaluate(el=>{
-    const style=getComputedStyle(el);
-    return (el.clientHeight-parseFloat(style.paddingTop)-parseFloat(style.paddingBottom))/parseFloat(style.lineHeight);
-  });
-  assert.equal(lines,1,"长助手名旁的任务状态保持单行");
-  await clear.getByLabel("按助手筛选通知").selectOption(dev.id);
-  await button(clear,"全账号标为已读").waitFor();
-  assert.equal(await closed.count(),0);
-  await deniedRow.getByText(longName,{exact:true}).waitFor();
-  await capture(ctx,clear,"automation-notice-filter",".notice-header,.notice-row,.notice-filters");
-  await clear.getByLabel("按助手筛选通知").selectOption("");
-  await button(clear,"全部已读").waitFor();
-  assert.equal(await closed.count(),0);
-  await rename(dev.name);
   const removedNotice=await request("/notifications");
   const id=removedNotice.entries.find(n=>n.data?.approval_id===denied.id).id;
-  await button(deniedRow,"删除通知").tap();
-  await deniedRow.waitFor({state:"detached"});
+  await request("/notifications/"+id,null,{method:"DELETE"});
   assert.ok(!(await request("/notifications")).entries.some(n=>n.id===id));
-  await button(clear,"全部已读").tap();
-  await clear.getByText("0 条未读",{exact:true}).waitFor();
+  await request("/notifications/read-all",{});
   assert.equal((await request("/notifications")).unread_count,0);
-  await clear.close();
-  console.log("PASS notification states, aligned controls, read failure and retry, unread, removal and read-all");
   assert.ok(!JSON.stringify(await request("/jobs/"+broken.id+"/runs")).includes(secret));
   console.log("PASS two failures, one scoped alert, history links and recovery, disabled trigger");
   for(const [width,height] of [[1440,1000],[320,620]]){
@@ -352,7 +230,7 @@ await fixture(async ctx=>{
     await issue.waitFor({state:"hidden"});
     const dialog=tab.getByRole("dialog");
     if(mobile){
-      assert.equal(await tab.getByRole("heading",{level:1,name:"定时任务"}).count(),1);
+      assert.equal(await tab.getByRole("heading",{level:1,name:"任务管理"}).count(),1);
       const search=tab.getByRole("textbox",{name:"搜索定时任务"});
       await search.fill(broken.name);
       assert.equal(await items.count(),1);
@@ -501,19 +379,12 @@ await fixture(async ctx=>{
   await request(testChat+"/turns",{text:"核对预算",client_msg_id:randomUUID(),model_choice:choices.follow},{status:429});
   assert.equal((await budget()).length,1);
   assert.ok((await budget())[0].data.active);
-  for(const [width,height] of [[1440,1000],[390,844]]){
-    const tab=await page("/notifications",width<640,false,ctx.alice,{width,height});
-    const failure=tab.getByRole("article",{name:"任务执行失败"}).first();
-    const warning=tab.getByRole("article",{name:"当前任务的可用预算不足"});
-    await failure.getByRole("link",{name:"查看任务"}).waitFor();
-    await warning.getByRole("link",{name:"核对用量预算"}).waitFor();
-    assert.equal(await failure.locator(".notice-state").innerText(),"错误");
-    assert.equal(await warning.locator(".notice-state").innerText(),"警告");
-    assert.deepEqual(await failure.locator(".notice-reason").allInnerTexts(),["核对预算 · 今日用量已达上限。"]);
-    assert.doesNotMatch(await failure.innerText(),/daily token budget exceeded|预算检查/);
-    await capture(ctx,tab,"automation-budget-"+width,".notice-meta,.notice-row,.notice-actions");
-    await tab.close();
-  }
+  const budgetChat=await page(testChat,false,false,ctx.alice,{width:1366,height:768});
+  const failure=budgetChat.locator('[data-read-turn="'+limited.id+'"] .ws-turn-ended');
+  await failure.waitFor();
+  assert.match(await failure.innerText(),/预算|用量/);
+  assert.doesNotMatch(await failure.innerText(),/daily token budget exceeded/);
+  await budgetChat.close();
   await limit(0);
   await wait((await send()).id);
   assert.deepEqual(await budget(),[]);
@@ -525,7 +396,7 @@ await fixture(async ctx=>{
   await ctx.restart();
   const previous=await request("/me");
   for(const key of switches)assert.equal(previous[key.toLowerCase()+"_enabled"],false,key);
-  engine.apiEnv=()=>({...standard(),TURN_PAUSE_ENABLED:"0",SIDE_QUESTIONS_USER_IDS:ctx.alice.user_id});
+  engine.apiEnv=()=>({...standard(),TURN_PAUSE_ENABLED:"0",SIDE_QUESTIONS_ENABLED:"1",SIDE_QUESTIONS_USER_IDS:ctx.alice.user_id});
   await ctx.restart();
   const restored=await request("/me");
   assert.equal(restored.busy_send_mode,"direct");

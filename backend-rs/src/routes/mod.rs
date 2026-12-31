@@ -10,11 +10,13 @@ pub mod config;
 pub mod conversations;
 pub mod executions;
 pub mod files;
+mod gateway;
 pub mod goals;
 pub mod handoff;
 pub mod health;
 pub mod heartbeats;
 pub mod hooks;
+pub mod inference;
 pub mod inspections;
 pub mod instructions;
 pub mod jobs;
@@ -40,6 +42,7 @@ pub mod routines;
 pub mod search;
 pub mod secrets;
 pub mod settings;
+pub mod shared_teams;
 pub mod side;
 pub mod skill_packages;
 pub mod skills;
@@ -63,7 +66,13 @@ use tower_http::trace::TraceLayer;
 use crate::state::AppState;
 
 pub fn app(state: AppState) -> Router {
+    if state.config.gateway_only {
+        return gateway::app(state);
+    }
     Router::new()
+        .route("/v1/capabilities", get(gateway::capabilities))
+        .merge(inference::router())
+        .merge(shared_teams::router())
         .route("/v1/projects", get(projects::list).post(projects::create))
         .route(
             "/v1/projects/{id}",
@@ -173,6 +182,13 @@ pub fn app(state: AppState) -> Router {
         .route("/v1/teams", get(teams::list).post(teams::create))
         .route("/v1/teams/{team_id}", get(teams::get).put(teams::update))
         .route("/v1/teams/{team_id}/messages", post(teams::send))
+        .route("/v1/teams/{team_id}/files", get(teams::files))
+        .route(
+            "/v1/teams/{team_id}/files/{file_id}",
+            get(teams::download)
+                .patch(teams::pin)
+                .delete(teams::withdraw),
+        )
         .route("/v1/teams/{team_id}/people", post(teams::people))
         .route("/v1/teams/{team_id}/approvals", post(teams::approve))
         .route("/v1/goals", get(goals::list).post(goals::create))
@@ -261,6 +277,7 @@ pub fn app(state: AppState) -> Router {
         .route("/v1/routines/preview", post(routines::preview))
         .route("/v1/jobs/{job_id}/gaps", post(routines::acknowledge))
         .route("/v1/jobs", get(jobs::list).post(jobs::create))
+        .route("/v1/job-runs", get(jobs::history))
         .route(
             "/v1/jobs/{job_id}",
             get(jobs::get).patch(jobs::update).delete(jobs::delete),

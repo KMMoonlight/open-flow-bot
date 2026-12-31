@@ -6,17 +6,36 @@ import { Badge, Button, ErrorBanner } from "@/components/ui";
 import { jobScheduleLabel } from "@/pages/jobSchedule";
 import { invalidate, useAsync } from "@/hooks";
 import { approvalLabel, approvalStatus, canSubmitApproval, operationFields } from "./approvalText";
-import { toolName } from "./executionText";
+import { mcpIdentity, toolName } from "./executionText";
+import { desktop } from "@/desktop/bridge";
 import { QuestionForm } from "./QuestionForm";
 import { AnsweredQuestion } from "./QuestionRecord";
-import type { Approval } from "@/types";
+import type { Approval, McpServer } from "@/types";
 
-export function Operation({ item }: { item: Approval }) {
+function McpDestination({ item, token, serverId }: { item: Approval; token: string; serverId: string }) {
+  const servers = useAsync(signal => api.get<McpServer[]>("/v1/mcp/servers", token, undefined, signal), [token, serverId]);
+  const server = servers.data?.find(s => s.id === serverId);
+  const bundled = item.reason === "将向 MCP 服务发送参数，服务端可能更改外部数据。" &&
+    desktop?.local && server?.transport === "stdio" && server.command === "wency-mcp" &&
+    server.args.length === 1 && ["csv", "time"].includes(server.args[0]);
+  return <>
+    {server ? <p>服务「{server.name}」 · {server.transport === "http" ? "远程 HTTP" : desktop?.local ? "本机" : "服务器"}</p>
+      : <p>{servers.loading ? "正在核对服务…" : "服务标识 " + serverId}</p>}
+    {bundled ? <p>以下参数将交给本机内置工具处理。</p> : <p>{item.reason}</p>}
+    <details><summary>工具标识与审批依据</summary><pre>{item.tool}</pre><p>{item.reason}</p></details>
+  </>;
+}
+
+export function Operation({ item, token }: { item: Approval; token?: string }) {
+  const mcp = mcpIdentity(item.tool);
   const fields = operationFields(item.action, item.tool);
   const technical = item.reason === item.tool + " changes workspace files";
   const raw = <pre>{JSON.stringify(item.action, null, 2)}</pre>;
   return <>
-    {item.reason && !technical && <p>{item.reason}</p>}
+    {mcp && token ? <McpDestination item={item} token={token} serverId={mcp.server} /> : <>
+      {mcp && <p title={item.tool}>{toolName(item.tool)}</p>}
+      {item.reason && !technical && <p>{item.reason}</p>}
+    </>}
     {fields.length ? <dl className="ws-operation">
       {fields.map(field => <div key={field.key}><dt>{field.name}</dt><dd>{field.text}</dd></div>)}
     </dl> : raw}
@@ -84,7 +103,7 @@ export function PendingAction({ item, token, onDone, disabled, allowRule, onJobR
           <pre>{JSON.stringify(item.action, null, 2)}</pre>
         </details>
         <p>{item.reason || "删除后将停止执行，任务和运行记录都会移除。"}</p>
-      </> : <Operation item={item} />}
+      </> : <Operation item={item} token={token} />}
       {error && <ErrorBanner message={error} />}
       <div className="ws-pending-buttons">
         <Button loading={busy} variant={risk === "high" ? "danger" : "primary"} onClick={() => void decide("allow_once")}>{removal ? "确认删除" : "允许一次"}</Button>

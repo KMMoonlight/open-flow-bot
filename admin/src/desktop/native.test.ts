@@ -99,7 +99,7 @@ describe("desktop workspace", () => {
     const navigate = vi.fn();
     vi.mocked(onAction).mockResolvedValue({ unregister: vi.fn() } as unknown as Awaited<ReturnType<typeof onAction>>);
     const stop = client.listen(navigate);
-    client.notify(true, "/approvals/a1");
+    client.notify("任务需要审批", "/approvals/a1");
     const click = vi.mocked(onAction).mock.calls[0][0];
     const event = { actionId: "tap", notification: vi.mocked(sendNotification).mock.calls[0][0] } as ActionPerformed;
     click(event);

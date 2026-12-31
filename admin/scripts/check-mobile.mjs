@@ -59,6 +59,7 @@ async function api(ctx){
  const {a,t,c}=await ask(ctx,'双设备');
  const notification=(await request('/notifications')).entries.find(n=>n.data.approval_id===a.id);
  assert.equal(notification.data.conversation_id,c.split('/').at(-1));
+ assert.equal(notification.data.deep_link,'/approvals/'+a.id);
  await until(()=>deliveries.length>start&&hooks.length,'private push signal and independent webhook');
  checkSignal(deliveries.at(-1),status.application_key);
  await request(url(a),{...decide(a,'旧版本'),version:'stale'},{status:409});
@@ -116,12 +117,12 @@ for(let n=0;n<rounds;n++){
 
 async function ui(ctx){
  const {page,request,restart}=ctx;
- const task=await ask(ctx,'手机');
- const phone=await page('/notifications',true,false);
+ const phone=await page('/settings',false,false,ctx.alice,{width:1366,height:768});
  const browser=phone.context();
  const base=new URL(phone.url()).origin;
- await button(phone,'通知设置').click();
- assert.equal(await button(phone,'通知设置').getAttribute("aria-expanded"),"true");
+ const popups=phone.getByRole('switch',{name:'任务通知'});
+ await popups.waitFor();
+ assert.equal(await popups.getAttribute('aria-checked'),'true');
  const manifest=await phone.evaluate(async()=>{
   const registration=await navigator.serviceWorker.ready;
   return {url:registration.active.scriptURL,description:await (await fetch(document.querySelector('link[rel=manifest]').href)).json()};
@@ -139,8 +140,8 @@ async function ui(ctx){
    }});
  });
  await button(phone,'开启浏览器推送').click();
- await phone.locator('#device-notifications button:disabled').waitFor();
- assert.equal((await phone.locator('#device-notifications').innerText()).replace(/\s/g,''),'站内通知开启浏览器推送');
+ await until(()=>button(phone,'开启浏览器推送').isDisabled(),'push permission denied');
+ assert.equal(await popups.getAttribute('aria-checked'),'true');
  assert.equal((await info(request)).subscription,null);
  await phone.evaluate(url=>{
    Object.defineProperty(Notification,'requestPermission',{configurable:true,value:async()=>'granted'});
@@ -152,8 +153,7 @@ async function ui(ctx){
      return sub={endpoint:url,unsubscribe:async()=>{sub=null;return true;}};
    };
  },mock+'/push-test/'+randomUUID());
- await button(phone,'通知设置').tap();
- await button(phone,'通知设置').tap();
+ await phone.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
  await button(phone,'开启浏览器推送').click();
  await visible(phone,'已订阅浏览器推送');
  await phone.getByRole('checkbox',{name:/本机免打扰/}).check();
@@ -161,7 +161,7 @@ async function ui(ctx){
  await until(async()=>(await info(request)).subscription?.quiet_from==='22:00','quiet window saved');
  await capture(ctx,phone,'mobile-push');
  await button(phone,'取消订阅').click();
- await visible(phone,'站内通知');
+ await visible(phone,'浏览器推送');
  const worker=browser.serviceWorkers()[0];
  const preview=await worker.evaluate(async()=>{
     let shown;
@@ -172,14 +172,12 @@ async function ui(ctx){
  });
  assert.equal(preview.body,'有新的任务动态');
  assert.ok(!JSON.stringify(preview).includes('test-private'));
- await button(phone,'通知设置').click();
- assert.equal(await button(phone,'通知设置').getAttribute("aria-expanded"),"false");
- const link=phone.getByRole('link',{name:'回答问题',exact:true});
+ const task=await ask(ctx,'原对话');
+ await phone.evaluate(()=>window.dispatchEvent(new Event('wency:activity')));
+ const link=phone.getByRole('region',{name:'任务通知'}).getByRole('link',{name:/助手追问/});
  const anchor=task.c+'?turn='+task.t.id+'&approval='+task.a.id;
- assert.equal(await link.first().getAttribute('href'),anchor);
- const notice=phone.getByRole('article',{name:'待回答'});
- const heading=await notice.getByRole('heading').boundingBox();
- await phone.touchscreen.tap(heading.x+heading.width/2,heading.y+heading.height/2);
+ assert.equal(await link.getAttribute('href'),anchor);
+ await link.click();
  await phone.waitForURL(base+anchor);
  const card=phone.getByLabel('对话消息').locator('[data-approval-id="'+task.a.id+'"]');
  await card.waitFor();

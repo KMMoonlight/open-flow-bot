@@ -1,3 +1,17 @@
+.ws-folder-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  margin-bottom: 6px;
+  padding: 5px 9px;
+  border-radius: 8px;
+  color: var(--color-ink-secondary);
+  background: var(--ws-sidebar);
+  font-size: 12px;
+}
+.ws-folder-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-folder-chip:hover { color: var(--color-primary); }
 .ws-input-tools { display: contents; }
 .ws-extra-input[data-open=false] { display: none; }
 .ws-composer-row:has(.ws-extra-input[data-open=true]) { flex-wrap: wrap; }
@@ -106,7 +120,6 @@
 .ws-composer-row:has(.ws-model-picker) { flex-wrap: wrap; align-items: center; }
 .ws-composer-row:has(.ws-model-picker) textarea { order: -1; flex: 1 0 100%; }
 .ws-composer-end:has(.ws-model-picker) { flex: 1 1 0; min-width: 0; justify-content: flex-end; }
-.ws-composer-row:has(.ws-model-picker) .ws-composer-hint { white-space: nowrap; }
 .ws-model-picker { min-width: 0; max-width: 280px; }
 .ws-model-chip {
   display: flex; align-items: center; gap: 4px; max-width: 100%; min-height: 36px; padding: 0 8px;

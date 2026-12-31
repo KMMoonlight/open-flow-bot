@@ -35,6 +35,13 @@ pub async fn get_bot<'e>(
     .await
 }
 
+pub async fn active_names(db: &SqlitePool, user_id: &str) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT name FROM bots WHERE user_id = ? AND archived_at IS NULL")
+        .bind(user_id)
+        .fetch_all(db)
+        .await
+}
+
 pub async fn list_bots(
     db: &SqlitePool,
     user_id: &str,

@@ -16,7 +16,7 @@ if [[ ${1:-} == --remote ]]; then
   done
   echo "正在上传部署文件到 $host 的 ~/wency-bot"
   COPYFILE_DISABLE=1 tar -czf - --exclude='.env' --exclude='*/.env*' --exclude='.DS_Store' \
-    .env.example docker-compose.yml Caddyfile searxng/settings.yml \
+    .env.example .env.gateway.example docker-compose.yml docker-compose.gateway.yml Caddyfile searxng/settings.yml \
     scripts/{deploy.sh,deploy.py,verify-sandbox.sh} \
     backend-rs/{.dockerignore,Dockerfile.api,Dockerfile.executor,Cargo.toml,Cargo.lock,openapi.json,src,migrations} \
     admin/{.dockerignore,Dockerfile,nginx.conf,package.json,package-lock.json,index.html,admin/index.html,tsconfig.json,vite.config.ts,src,public} \

@@ -4,7 +4,8 @@ import { api, formatDate } from "@/api";
 import { useAuth } from "@/auth";
 import type { WebPushView } from "@/api-types/WebPushView";
 import { useAsync } from "@/hooks";
-import { Button, ErrorBanner, Input } from "@/components/ui";
+import { Button, ErrorBanner, Input, Toggle } from "@/components/ui";
+import { useTaskPopups } from "./taskNotices";
 import { useAction } from "./useAction";
 import { useProgressRefresh } from "./useProgressRefresh";
 
@@ -53,9 +54,9 @@ function Settings({data,token,reload}:{data:WebPushView;token:string;reload:()=>
   }
   return <div className="up-stack">
     <div className="up-row up-spread">
-      <strong>{sub&&permitted?"已订阅浏览器推送":"站内通知"}</strong>
-      {sub?<Button disabled={busy} onClick={()=>run(disable)}>取消订阅</Button>:
-        supported&&data.application_key&&<Button disabled={busy||Notification.permission==="denied"} onClick={()=>run(enable)}>开启浏览器推送</Button>}
+      <strong>{sub&&permitted?"已订阅浏览器推送":"浏览器推送"}</strong>
+      {sub?<Button type="button" disabled={busy} onClick={()=>run(disable)}>取消订阅</Button>:
+        supported&&data.application_key&&<Button type="button" disabled={busy||Notification.permission==="denied"} onClick={()=>run(enable)}>开启浏览器推送</Button>}
     </div>
     {note&&<p role="status">{note}</p>}
     {error&&<ErrorBanner message={error}/>}
@@ -66,7 +67,7 @@ function Settings({data,token,reload}:{data:WebPushView;token:string;reload:()=>
         <label className="up-field">结束时间<Input type="time" value={to} onChange={e=>setTo(e.target.value)}/></label>
       </div>}
       <div className="up-row">
-        <Button disabled={busy||(quiet&&(!from||!to||from===to))} onClick={()=>run(()=>save("quiet"))}>保存免打扰设置</Button>
+        <Button type="button" disabled={busy||(quiet&&(!from||!to||from===to))} onClick={()=>run(()=>save("quiet"))}>保存免打扰设置</Button>
         {sub.last_attempt && <small>{formatDate(sub.last_attempt)} · {sub.last_status==="accepted"?"推送服务已接收":"待重连"}</small>}
       </div>
     </>}
@@ -76,7 +77,7 @@ function Panel(){
   const {token}=useAuth();
   const info=useAsync(signal=>api.get<WebPushView>(url,token!,undefined,signal),[token]);
   useProgressRefresh(info.reload,info.loading,0);
-  return <div className="up-page card mb-3 px-3 py-2 sm:px-4">
+  return <div className="up-page py-2">
     {info.loading&&!info.data&&<p role="status">正在读取通知设置…</p>}
     {info.error&&<ErrorBanner message={info.error} onRetry={info.reload}/>}
     {info.data&&<Settings key={info.data.subscription?.revision??"off"} token={token!} data={info.data} reload={info.reload}/>}
@@ -94,24 +95,49 @@ function DesktopAlerts() {
     localStorage.setItem(key, enabled ? "off" : "on");
     setEnabled(!enabled);
   }
-  return <div className="up-page card mb-3 px-3 py-2 sm:px-4">
+  return <div className="up-page py-2">
     <div className="up-row up-spread">
-      <span>{enabled ? "Wency 在后台运行时提醒我" : "站内通知"}</span>
-      <Button loading={busy} onClick={() => run(toggle)}>{enabled ? "关闭桌面通知" : "开启桌面通知"}</Button>
+      <span>Wency 在后台运行时提醒我</span>
+      <Button type="button" loading={busy} onClick={() => run(toggle)}>{enabled ? "关闭桌面通知" : "开启桌面通知"}</Button>
     </div>
     {error && <ErrorBanner message={error} />}
   </div>;
 }
 
-export function WebPush({expanded}:{expanded:boolean}){
+function WebPush(){
   const [online,setOnline]=useState(navigator.onLine);
   useEffect(()=>{
     const update=()=>setOnline(navigator.onLine);
     window.addEventListener("online",update);window.addEventListener("offline",update);
     return ()=>{window.removeEventListener("online",update);window.removeEventListener("offline",update);};
   },[]);
-  if(document.documentElement.dataset.app!=="workspace")return null;
-  if(desktop)return <div id="device-notifications" hidden={!expanded}>{expanded && <DesktopAlerts />}</div>;
+  if(desktop)return <DesktopAlerts />;
   if(!online)return <p className="up-meta" role="status">设备离线，联网后将更新通知。</p>;
-  return <div id="device-notifications" hidden={!expanded}>{expanded&&<Panel/>}</div>;
+  return <Panel/>;
+}
+
+export function NotificationSettings() {
+  const { me } = useAuth();
+  const { enabled, setEnabled } = useTaskPopups(me!.user.id);
+  const [error, setError] = useState(false);
+  const canPush = desktop || me?.capabilities.some(c => c === "web_push" || c === "push_history");
+  function toggle(next: boolean) {
+    try {
+      setEnabled(next);
+      setError(false);
+    } catch {
+      setError(true);
+    }
+  }
+  return <section aria-labelledby="popup-title" className="border-b border-hairline px-4 py-3">
+    <div className="flex items-center justify-between gap-4">
+      <div>
+        <h2 id="popup-title" className="text-base font-semibold text-ink">任务通知</h2>
+        <p className="mt-1 text-[13px] text-ink-muted">任务成功、失败、需要审批或助手追问时，在本机工作空间右上角提醒。</p>
+      </div>
+      <Toggle checked={enabled} onChange={toggle} ariaLabel="任务通知" />
+    </div>
+    {error && <ErrorBanner message="本机未能保存通知设置，请重试。" />}
+    {canPush && <WebPush />}
+  </section>;
 }

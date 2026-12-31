@@ -289,3 +289,44 @@ async fn avatar_upgrade_preserves_the_previous_selection() {
         assert_eq!(count, 0);
     }
 }
+
+#[tokio::test]
+async fn team_files_upgrade_keeps_existing_access_and_private_attachments() {
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await
+        .unwrap();
+    let mut previous = sqlx::migrate!("./migrations");
+    previous.migrations.to_mut().retain(|m| m.version < 85);
+    previous.run(&pool).await.unwrap();
+    sqlx::raw_sql(r#"
+        INSERT INTO users(id,name,role,created_at) VALUES('other','Beta','user','t');
+        INSERT INTO bot_teams(id,user_id,name,coordinator_id,created_at,updated_at)
+            VALUES('team','default','Team','default','t','t');
+        INSERT INTO team_people(id,team_id,user_id,name,role,status,joined_at,created_at)
+            VALUES('member','team','other','Beta','observer','active','t','t');
+        INSERT INTO team_messages(id,team_id,role,author_id,display_name,content,files_json,created_at)
+            VALUES('before','team','user','default','Alpha','legacy','[{"id":"private","name":"personal.txt","size":10}]','t');
+    "#).execute(&pool).await.unwrap();
+    for _ in 0..2 {
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+    }
+    let page = db::teams::page(&pool, "other", "team", i64::MAX, 50)
+        .await
+        .unwrap();
+    assert!(page.team.shared);
+    assert_eq!(page.messages.len(), 1);
+    assert_eq!(page.messages[0].files[0].name, "personal.txt");
+    assert!(
+        db::teams::files::list(&pool, "other", "team", Default::default())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        db::teams::files::read(&pool, "other", "team", "private")
+            .await
+            .is_err()
+    );
+}

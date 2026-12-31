@@ -305,8 +305,9 @@ export async function checkChat({ context, base, api, output, errors }) {
   const options = page.locator('summary[aria-label="对话选项"]');
   for (const format of ['Markdown', 'JSON']) {
     await options.click();
+    await page.getByRole('button', { name: '导出对话', exact: true }).click();
     const exported = page.waitForEvent('download');
-    await page.getByRole('button', { name: `导出 ${format}`, exact: true }).click();
+    await page.getByRole('dialog', { name: '导出对话' }).getByRole('button', { name: new RegExp('^' + format) }).click();
     const download = await exported;
     const body = await readFile(await download.path(), 'utf8');
     assert.ok(body.includes('history-answer-0') && body.includes('history-latest'), 'Exports must contain all history, including unloaded messages');

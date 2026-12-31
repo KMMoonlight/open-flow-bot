@@ -212,7 +212,7 @@ export function ConversationQueuePanel({ queue, token, models, target }: {
             </button>
             {guide && <button className="ws-queue-guide" type="button" disabled={saving}
               onClick={() => void run(() => queue.redirect(item.id, revision, target))}>
-              <CornerDownRight size={15} strokeWidth={1.75} />引导
+              <CornerDownRight size={15} strokeWidth={1.75} />补充本轮
             </button>}
             <button className="ws-queue-withdraw" type="button" title="撤回" aria-label={`撤回第 ${index + 1} 条`} disabled={saving}
               onClick={() => void run(() => queue.withdraw(item.id, revision))}><Trash2 size={15} strokeWidth={1.6} /></button>

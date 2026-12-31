@@ -29,21 +29,30 @@ function time(value: string) {
   return new Date(value).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" });
 }
 
-export function InstructionPanel({ token, id, active, append, latestTurn, open, setOpen, showTasks, sendRetained }: {
-  token: string; id: string; active: boolean;
+export function useInstructionRecords(id: string, token: string, enabled: boolean, active: boolean) {
+  const url = `/v1/conversations/${id}/instructions`;
+  const recent = useAsync(signal => enabled ? api.get<InstructionPage>(url, token, undefined, signal) :
+    Promise.resolve(null), [url, token, enabled], "instructions");
+  const latest = recent.data?.items.at(-1);
+  useProgressRefresh(recent.reload, recent.loading, !enabled ? 0 :
+    active || latest?.status === "pending" || latest?.status === "sending" ? 4500 : 15000);
+  const hasIssue = !!recent.error || recent.data?.has_older_issues || recent.data?.items.some(item =>
+    item.status === "not_applied" || item.status === "unconfirmed");
+  return { id, url, recent, hasIssue };
+}
+
+export function InstructionPanel({ token, records, active, append, latestTurn, open, setOpen, showTasks, sendRetained }: {
+  token: string; records: ReturnType<typeof useInstructionRecords>; active: boolean;
   latestTurn?: string; open: boolean; setOpen: (open: boolean) => void; showTasks?: boolean;
   append: (text: string) => void;
   sendRetained?: (item: TurnInstruction) => void;
 }) {
   const [hidden, setHidden] = useState<string[]>([]);
   const [before, setBefore] = useState<number | null>(null);
-  const url = `/v1/conversations/${id}/instructions`;
-  const recent = useAsync(signal => api.get<InstructionPage>(url, token, undefined, signal), [url, token], "instructions");
+  const { id, url, recent } = records;
   const history = useAsync(signal => before === null ? Promise.resolve(null) :
     api.get<InstructionPage>(url, token, { before_seq: before }, signal), [url, token, before], "instructions");
-  const latest = recent.data?.items.at(-1);
   const current = before === null ? recent : history;
-  useProgressRefresh(recent.reload, recent.loading, active || latest?.status === "pending" || latest?.status === "sending" ? 4500 : 15000);
 
   function close() {
     setOpen(false);

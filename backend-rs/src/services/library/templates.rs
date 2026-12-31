@@ -2,140 +2,149 @@ use super::*;
 use crate::services::boards::evidence;
 use std::{collections::BTreeSet, fs};
 
-const PACKAGES: &[&str] = &[
-    include_str!("catalog/csv/SKILL.md"),
-    include_str!("catalog/project/SKILL.md"),
-    include_str!("catalog/records/SKILL.md"),
-];
-
-#[derive(Deserialize, PartialEq)]
-#[serde(rename_all = "snake_case")]
+#[derive(PartialEq)]
 enum Operation {
     MergeRows,
     Headings,
     DatedLinks,
 }
 
-#[derive(Deserialize)]
 pub(super) struct Recipe {
     operation: Operation,
-    pub accept: String,
-    pub output: String,
-    #[serde(default)]
-    headings: Vec<(String, Vec<String>)>,
-    #[serde(default)]
-    columns: Vec<String>,
-    #[serde(default)]
-    sample: String,
-    #[serde(default)]
-    expected: String,
+    pub accept: &'static str,
+    pub output: &'static str,
 }
+
 impl Recipe {
     pub fn multiple(&self) -> bool {
         self.operation == Operation::MergeRows
     }
 }
 
-fn field<'a>(document: &'a str, key: &str) -> ApiResult<&'a str> {
-    document
-        .split_once(key)
-        .and_then(|(_, v)| v.lines().next())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| bad("请检查技能说明"))
-}
-
-fn package(kind: &str) -> ApiResult<&'static str> {
-    PACKAGES
-        .iter()
-        .copied()
-        .find(|s| {
-            field(s, "name: wency-").ok() == Some(kind) || field(s, "legacy: ").ok() == Some(kind)
-        })
-        .ok_or_else(|| bad("请选择目录中的技能"))
-}
-
 pub(super) fn recipe(kind: &str) -> ApiResult<Recipe> {
-    serde_json::from_str(field(package(kind)?, "metadata: ")?).map_err(ApiError::internal)
+    let (operation, accept, output) = match kind {
+        "csv" => (Operation::MergeRows, ".csv", "merged.csv"),
+        "project" => (Operation::Headings, ".md", "inspection.md"),
+        "records" | "weekly" => (Operation::DatedLinks, ".csv", "records.md"),
+        _ => return Err(bad("请检查技能的文件处理方式")),
+    };
+    Ok(Recipe {
+        operation,
+        accept,
+        output,
+    })
 }
 
-pub(crate) fn catalog() -> ApiResult<Vec<SkillManifest>> {
-    PACKAGES
-        .iter()
-        .map(|doc| {
-            let kind = field(doc, "name: wency-")?;
-            compile(kind, recipe(kind)?.multiple(), None, "可信目录".into(), 1)
-        })
-        .collect()
-}
-
-pub(super) fn compile(
+pub(super) fn draft(
     kind: &str,
     save: bool,
     target: Option<usize>,
     origin: String,
-    version: i64,
 ) -> ApiResult<SkillManifest> {
-    let mut tools = vec!["skill_view".into(), "read_file".into()];
-    let doc = package(kind)?;
     let spec = recipe(kind)?;
-    let title = field(doc, "\n# ")?;
-    let description = field(doc, "description: ")?;
-    let input = field(doc, "## 输入\n")?;
-    let example = field(doc, "## 示例\n")?;
-    let check = field(doc, "## 核验\n")?;
-    let steps = doc
-        .split_once("## 步骤\n")
-        .and_then(|(_, section)| section.split_once("\n## "))
-        .map(|(steps, _)| steps.trim())
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| bad("请补充技能步骤"))?;
-    if target.is_some_and(|v| !spec.multiple() || !(1..=5000).contains(&v)) {
-        return Err(bad("请为表格填写 1 至 5000 的目标行数"));
-    }
-    if save {
-        tools.push("write_file".into());
-    }
-    let destination = if save {
-        "按本次任务指定的文件名保存副本，附上核验结果。"
-    } else {
-        "在对话中展示结果与核验依据。"
+    let (input, action, check) = match spec.operation {
+        Operation::MergeRows => (
+            "2 至 8 份同表头 CSV",
+            "按完整行合并去重",
+            "核对表头、行数和首次出现顺序",
+        ),
+        Operation::Headings => (
+            "一份 Markdown 文档",
+            "定位标题、安装、运行和测试章节",
+            "列出命中行号和缺失章节",
+        ),
+        Operation::DatedLinks => (
+            "一份含日期、标题、链接的 CSV",
+            "按日期整理记录并按链接去重",
+            "核对日期范围、记录数和来源",
+        ),
     };
-    let condition = target
-        .map(|n| format!("，目标 {n} 条数据"))
-        .unwrap_or_default();
-    let name = format!("wency-{kind}");
-    let workflow = if origin.starts_with("已验收任务板") {
-        "\n## 交付流程\n先交付副本，再独立对照原始输入逐项复核。记录差异并修正后复验。\n"
-    } else if origin.starts_with("已验收任务") {
-        "\n## 交付流程\n保留原件，汇总本次产物、版本与检查结果，交给用户确认。\n"
-    } else {
-        ""
-    };
+    let title = format!("{origin} · {action}");
+    let name = format!("delivery-{kind}-{}", &uuid()[..8]);
     let content = format!(
-        "---\nname: {name}\ndescription: {description}\nmetadata:\n  version: \"{version}\"\n  maintainer: Wency\n---\n\n# {title}\n\n## 输入\n{input}\n\n## 步骤\n{steps}\n{destination}\n\n## 示例\n{example}\n\n## 核验\n{check}{condition}。\n{workflow}\n## 所需工具\n{}\n",
-        tools.join(", ")
+        "---\nname: {name}\ndescription: {title}\nmetadata:\n  version: \"1\"\n---\n\n# {title}\n\n## 输入\n{input}\n\n## 步骤\n{action}。保留原件，逐项复核交付结果。\n{DISPLAY}\n\n## 示例\n{}\n\n## 核验\n{check}。\n",
+        spec.output
     );
-    Ok(SkillManifest {
+    let mut manifest = SkillManifest {
         kind: kind.into(),
         multiple: spec.multiple(),
-        accept: spec.accept,
-        output: spec.output,
-        title: title.into(),
+        accept: spec.accept.into(),
+        output: spec.output.into(),
         name,
-        description: description.into(),
+        description: title.clone(),
+        title,
         input: input.into(),
-        example: example.into(),
-        check: format!("{check}{condition}"),
-        tools,
-        save,
-        target,
+        example: spec.output.into(),
+        check: check.into(),
+        tools: vec!["skill_view".into(), "read_file".into()],
+        save: false,
+        target: None,
         origin,
-        digest: digest(&content),
+        digest: String::new(),
         content,
         created_at: db::now_iso(),
-    })
+    };
+    render(&mut manifest, save, target, 1)?;
+    Ok(manifest)
 }
+
+pub(super) fn revise(
+    previous: &SkillManifest,
+    save: bool,
+    target: Option<usize>,
+    version: i64,
+) -> ApiResult<SkillManifest> {
+    let spec = recipe(&previous.kind)?;
+    let mut m = previous.clone();
+    m.multiple = spec.multiple();
+    m.accept = spec.accept.into();
+    m.output = spec.output.into();
+    render(&mut m, save, target, version)?;
+    Ok(m)
+}
+
+const DISPLAY: &str = "在对话中展示结果与核验依据。";
+const SAVE: &str = "按本次任务指定的文件名保存副本，附上核验结果。";
+
+fn render(m: &mut SkillManifest, save: bool, target: Option<usize>, version: i64) -> ApiResult<()> {
+    if target.is_some_and(|v| !m.multiple || !(1..=5000).contains(&v)) {
+        return Err(bad("请为表格填写 1 至 5000 的目标行数"));
+    }
+    m.save = save;
+    m.tools.retain(|t| t != "write_file");
+    if save {
+        m.tools.push("write_file".into());
+    }
+    let prior_check = format!("{}。", m.check);
+    if let Some(n) = m.target
+        && let Some(check) = m.check.strip_suffix(&format!("，目标 {n} 条数据"))
+    {
+        m.check = check.to_string();
+    }
+    m.target = target;
+    if let Some(n) = target {
+        m.check.push_str(&format!("，目标 {n} 条数据"));
+    }
+    let mut content = String::new();
+    for line in m.content.lines().take_while(|line| *line != "## 所需工具") {
+        match line {
+            DISPLAY | SAVE => content.push_str(if save { SAVE } else { DISPLAY }),
+            line if line.starts_with("  version:") => {
+                content.push_str(&format!("  version: \"{version}\""))
+            }
+            line if line == prior_check => content.push_str(&format!("{}。", m.check)),
+            _ => content.push_str(line),
+        }
+        content.push('\n');
+    }
+    content.truncate(content.trim_end().len());
+    content.push_str(&format!("\n\n## 所需工具\n{}\n", m.tools.join(", ")));
+    m.content = content;
+    m.digest = digest(&m.content);
+    m.created_at = db::now_iso();
+    Ok(())
+}
+
 fn plain(cell: &str) -> String {
     if cell
         .trim_start_matches(|ch: char| ch.is_whitespace() || ch.is_control() || ch == '\u{feff}')
@@ -186,13 +195,18 @@ fn merge(files: &[String], target: Option<usize>) -> ApiResult<(String, String)>
     let check = evidence::compare(&normalized, &output, target).map_err(|e| bad(&e))?;
     Ok((output, check))
 }
-fn headings(input: &str, title: &str, spec: &Recipe) -> (String, String) {
+fn headings(input: &str, title: &str) -> (String, String) {
+    let sections: [(&str, &[&str]); 4] = [
+        ("项目标题", &["# "]),
+        ("安装", &["安装", "install", "setup"]),
+        ("运行", &["运行", "启动", "start", "run"]),
+        ("测试", &["测试", "test"]),
+    ];
     let mut body = format!("# {title}\n\n");
     let mut n = 0;
-    for (label, keys) in &spec.headings {
+    for (label, keys) in &sections {
         let line = input.lines().position(|l| {
-            l.trim_start().starts_with('#')
-                && keys.iter().any(|k| l.to_lowercase().contains(k.as_str()))
+            l.trim_start().starts_with('#') && keys.iter().any(|k| l.to_lowercase().contains(*k))
         });
         if let Some(i) = line {
             n += 1;
@@ -201,12 +215,13 @@ fn headings(input: &str, title: &str, spec: &Recipe) -> (String, String) {
             body += &format!("- 待补充{label}章节\n");
         }
     }
-    (body, format!("已定位 {n} / {} 项说明", spec.headings.len()))
+    (body, format!("已定位 {n} / {} 项说明", sections.len()))
 }
-fn dated_links(input: &str, title: &str, spec: &Recipe) -> ApiResult<(String, String)> {
+fn dated_links(input: &str, title: &str) -> ApiResult<(String, String)> {
+    let columns = ["日期", "标题", "链接"];
     let rows = evidence::records(input).map_err(|e| bad(&e))?;
-    if rows[0] != spec.columns || rows[0].len() != 3 {
-        return Err(bad(&format!("请按 {} 整理表头", spec.columns.join(","))));
+    if rows[0] != columns {
+        return Err(bad(&format!("请按 {} 整理表头", columns.join(","))));
     }
     let mut seen = BTreeSet::new();
     let mut entries = vec![];
@@ -246,15 +261,15 @@ pub(super) fn run(m: &SkillManifest, files: &[String]) -> ApiResult<SkillOutput>
     let spec = recipe(&m.kind)?;
     let (body, result) = match (&spec.operation, files) {
         (Operation::MergeRows, _) => merge(files, m.target)?,
-        (Operation::Headings, [input]) => headings(input, &m.title, &spec),
-        (Operation::DatedLinks, [input]) => dated_links(input, &m.title, &spec)?,
-        _ => return Err(bad("请根据模板的输入说明选择文件")),
+        (Operation::Headings, [input]) => headings(input, &m.title),
+        (Operation::DatedLinks, [input]) => dated_links(input, &m.title)?,
+        _ => return Err(bad("请根据技能的输入说明选择文件")),
     };
     if body.len() > 1024 * 1024 {
         return Err(bad("请分批处理，每批输出至多 1 MB"));
     }
     Ok(SkillOutput {
-        name: spec.output,
+        name: spec.output.into(),
         digest: digest(&body),
         body,
         result,
@@ -267,21 +282,23 @@ pub(super) fn trial(m: &SkillManifest) -> ApiResult<String> {
         .map_err(ApiError::internal)?;
     let target = m.target.unwrap_or(5);
     let spec = recipe(&m.kind)?;
-    let data = if spec.multiple() {
-        let mut a = String::from("id,名称\n");
-        let mut b = a.clone();
-        for i in 1..=target {
-            let line = format!("{i},\"项目,{i}\"\n");
-            if i <= (target / 2 + 1) {
-                a += &line;
+    let data = match spec.operation {
+        Operation::MergeRows => {
+            let mut a = String::from("id,名称\n");
+            let mut b = a.clone();
+            for i in 1..=target {
+                let line = format!("{i},\"项目,{i}\"\n");
+                if i <= (target / 2 + 1) {
+                    a += &line;
+                }
+                if i > target / 2 {
+                    b += &line;
+                }
             }
-            if i > target / 2 {
-                b += &line;
-            }
+            vec![a, b]
         }
-        vec![a, b]
-    } else {
-        vec![spec.sample.clone()]
+        Operation::Headings => vec!["# 示例\n## 安装\n## 运行\n## 测试".into()],
+        Operation::DatedLinks => vec!["日期,标题,链接\n2026-01-01,记录,https://example.org/1\n2026-01-01,记录,https://example.org/1".into()],
     };
     let mut files = vec![];
     for (i, body) in data.into_iter().enumerate() {
@@ -290,10 +307,12 @@ pub(super) fn trial(m: &SkillManifest) -> ApiResult<String> {
         files.push(fs::read_to_string(path).map_err(ApiError::internal)?);
     }
     let output = run(m, &files)?;
-    let ok = if spec.multiple() {
-        evidence::records(&output.body).is_ok_and(|rows| rows.len() == target + 1)
-    } else {
-        output.result.contains(&spec.expected) || output.body.matches(&spec.expected).count() == 1
+    let ok = match spec.operation {
+        Operation::MergeRows => {
+            evidence::records(&output.body).is_ok_and(|rows| rows.len() == target + 1)
+        }
+        Operation::Headings => output.result.contains("4 / 4"),
+        Operation::DatedLinks => output.body.matches("https://example.org/1").count() == 1,
     };
     if m.save {
         let path = tmp.path().join(&output.name);
@@ -306,4 +325,32 @@ pub(super) fn trial(m: &SkillManifest) -> ApiResult<String> {
         return Err(store::stale());
     }
     Ok(output.result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn skill_versions_keep_source_and_replace_checks() {
+        let first = draft("csv", true, Some(5), "已验收任务板 · 2 步".into()).unwrap();
+        assert!(first.content.contains(&first.origin));
+        assert!(first.content.contains(SAVE));
+        assert!(first.content.contains("目标 5 条数据"));
+        assert!(first.tools.iter().any(|t| t == "write_file"));
+        let second = revise(&first, false, Some(2), 2).unwrap();
+        assert_eq!(first.name, second.name);
+        assert!(!second.content.contains("目标 5 条数据"));
+        assert!(second.content.contains("目标 2 条数据"));
+        assert!(!second.content.contains(SAVE));
+        assert!(!second.content.contains("write_file"));
+        assert!(second.content.contains(DISPLAY));
+        assert_eq!(second.digest, digest(&second.content));
+        let third = revise(&second, true, None, 3).unwrap();
+        assert_eq!(third.content.matches("## 所需工具").count(), 1);
+        assert!(!third.content.contains("条数据"));
+        assert!(third.content.contains("version: \"3\""));
+        assert!(revise(&third, true, Some(5001), 4).is_err());
+        assert!(draft("project", false, Some(2), "已验收任务".into()).is_err());
+    }
 }

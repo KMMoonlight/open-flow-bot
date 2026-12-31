@@ -123,6 +123,7 @@ pub async fn tokens_since<'e>(
           + (SELECT COALESCE(SUM(i.tokens),0) FROM project_items i JOIN projects p ON i.project=p.id WHERE p.owner=?1 AND i.updated_at>=?2)
           + (SELECT COALESCE(SUM(tokens),0) FROM project_session_log WHERE actor=?1 AND created_at>=?2)
           + (SELECT COALESCE(SUM(tokens),0) FROM board_runs WHERE user_id=?1 AND created_at>=?2)
+          + (SELECT COALESCE(SUM(input_tokens+output_tokens+token_hold),0) FROM inference_requests WHERE user_id=?1 AND created_at>=?2)
          FROM turns WHERE user_id = ?1 AND created_at >= ?2",
     )
     .bind(user_id)
@@ -139,7 +140,8 @@ pub async fn totals_for_user(db: &SqlitePool, user_id: &str) -> Result<(i64, f64
           SELECT input_tokens+output_tokens,cost_usd FROM team_assignments WHERE user_id=?1 UNION ALL
           SELECT i.tokens,i.cost_usd FROM project_items i JOIN projects p ON i.project=p.id WHERE p.owner=?1 UNION ALL
           SELECT tokens,cost_usd FROM project_session_log WHERE actor=?1 UNION ALL
-          SELECT tokens,cost_usd FROM board_runs WHERE user_id=?1)",
+          SELECT tokens,cost_usd FROM board_runs WHERE user_id=?1 UNION ALL
+          SELECT input_tokens+output_tokens,amount_micros/1000000.0 FROM inference_requests WHERE user_id=?1 AND status != 'running')",
     )
     .bind(user_id)
     .fetch_one(db)
@@ -153,7 +155,8 @@ pub async fn totals_all(db: &SqlitePool) -> Result<(i64, f64), sqlx::Error> {
           SELECT input_tokens+output_tokens,cost_usd FROM side_questions UNION ALL
           SELECT input_tokens+output_tokens,cost_usd FROM team_assignments UNION ALL
           SELECT tokens,cost_usd FROM project_items UNION ALL
-          SELECT tokens,cost_usd FROM board_runs)",
+          SELECT tokens,cost_usd FROM board_runs UNION ALL
+          SELECT input_tokens+output_tokens,amount_micros/1000000.0 FROM inference_requests WHERE status != 'running')",
     )
     .fetch_one(db)
     .await

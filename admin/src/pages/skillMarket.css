@@ -8,7 +8,6 @@
   font-size: 14px;
   line-height: 1.65;
 }
-.skill-toolbar,
 .skill-buttons,
 .skill-row,
 .skill-copy small {
@@ -17,12 +16,8 @@
   gap: 8px;
   min-width: 0;
 }
-.skill-toolbar select {
-  width: auto;
-}
 .skill-search {
   position: relative;
-  flex: 1;
   min-width: 0;
 }
 .skill-search svg {
@@ -54,7 +49,6 @@
   font-size: 13px;
 }
 .skill-copy h2,
-.skill-copy h3,
 .skill-info h3 {
   color: var(--color-ink);
   font-size: 16px;
@@ -96,16 +90,10 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
 }
-.skill-directory > h2 {
-  margin-bottom: 4px;
-  color: var(--color-ink-secondary);
-  font-size: 14px;
-  font-weight: 600;
-}
 .skill-directory .skill-stat {
   display: inline-block;
 }
-.skill-directory h3 a:hover {
+.skill-directory h2 a:hover {
   text-decoration: underline;
 }
 .skill-directory > .btn {
@@ -145,16 +133,13 @@
   .skill-row > .skill-buttons .btn {
     padding-inline: 8px;
   }
-  .skill-toolbar select {
-    max-width: 112px;
-  }
   .skill-market .input,
   .skill-info .input {
     font-size: 16px;
   }
 }
 @media (pointer: coarse) {
-  .skill-directory h3 a {
+  .skill-directory h2 a {
     display: inline-flex;
     align-items: center;
     min-height: 44px;

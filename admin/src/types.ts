@@ -16,13 +16,10 @@ import type { JobResponse } from "./api-types/JobResponse";
 import type { MemoryHit } from "./api-types/MemoryHit";
 import type { MemoryList } from "./api-types/MemoryList";
 import type { MemorySearch } from "./api-types/MemorySearch";
-import type { NotificationResponse } from "./api-types/NotificationResponse";
 import type { TurnResponse } from "./api-types/TurnResponse";
 import type { HookResponse } from "./api-types/HookResponse";
 import type { McpServerResponse } from "./api-types/McpServerResponse";
 import type { WebhookResponse } from "./api-types/WebhookResponse";
-import type { GoalResponse } from "./api-types/GoalResponse";
-import type { SubagentRunResponse } from "./api-types/SubagentRunResponse";
 import type { ConversationListItem } from "./api-types/ConversationListItem";
 import type { ConversationResponse } from "./api-types/ConversationResponse";
 
@@ -135,18 +132,7 @@ export interface MessagesPage {
 
 export type Job = JobResponse;
 
-export interface JobRun {
-  id: string;
-  job_id: string;
-  status: string;
-  turn_id: string | null;
-  trigger?: string;
-  attempt?: number;
-  started_at: string;
-  finished_at: string | null;
-  output: string | null;
-  error: string | null;
-}
+export type JobRun = import("./api-types/JobRunResponse").JobRunResponse;
 
 export interface JobRunResult {
   status: string;
@@ -159,21 +145,7 @@ export type MemoriesResponse = MemoryList;
 
 export type MemorySearchResponse = MemorySearch;
 
-export interface MemoryAddResult {
-  content: string;
-  source: string;
-  updated_at: string;
-  deduplicated?: boolean;
-}
-
 export type Approval = ApprovalResponse;
-
-export type Notification = NotificationResponse;
-
-export interface NotificationsResponse {
-  entries: Notification[];
-  unread_count: number;
-}
 
 export interface AuditEntry {
   id: number;
@@ -402,10 +374,6 @@ export interface PluginInfo {
 export interface PluginsResponse {
   plugins: PluginInfo[];
 }
-
-export type Goal = GoalResponse;
-
-export type SubagentRun = SubagentRunResponse;
 
 export interface SearchHit {
   seq: number;

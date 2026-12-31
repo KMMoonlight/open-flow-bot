@@ -11,11 +11,15 @@ pub struct ActivityItem {
     pub message_seq: Option<i64>,
     pub approval: Option<String>,
     pub kind: String,
+    pub created_at: String,
+    pub pending_request: Option<String>,
 }
 
 fn columns() -> String {
     let answer = super::notifications::ANSWER_SEQ;
-    format!("SELECT n.id,n.type AS kind,c.id AS conversation,t.id AS turn,a.id AS approval,
+    format!("SELECT n.id,n.type AS kind,n.created_at,c.id AS conversation,t.id AS turn,a.id AS approval,
+ CASE WHEN n.type='approval.requested' AND a.status='pending'
+ THEN CASE WHEN a.tool_name='ask_user' THEN 'question' ELSE 'approval' END END AS pending_request,
  CASE WHEN n.type='turn.completed' AND t.id IS NOT NULL AND json_valid(n.data_json)
  THEN {answer} END AS message_seq
  FROM notifications n

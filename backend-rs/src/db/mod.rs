@@ -132,7 +132,6 @@ async fn seed_settings(pool: &SqlitePool, config: &Config) -> Result<()> {
     let defaults = [
         ("model_provider", model_provider),
         ("model", model),
-        ("approval_mode", config.approval_mode.clone()),
         (
             "approval_enabled",
             if config.approval_enabled {
@@ -144,7 +143,6 @@ async fn seed_settings(pool: &SqlitePool, config: &Config) -> Result<()> {
         ("max_steps", config.max_steps.clamp(1, 1_000).to_string()),
         ("max_context_tokens", "12000".to_string()),
         ("daily_token_budget", "0".to_string()),
-        ("auto_memory", if config.auto_memory { "true".to_string() } else { "false".to_string() }),
         ("input_cost_per_million", "0".to_string()),
         ("output_cost_per_million", "0".to_string()),
         (
@@ -159,6 +157,23 @@ async fn seed_settings(pool: &SqlitePool, config: &Config) -> Result<()> {
             .execute(pool)
             .await?;
     }
+    sqlx::query(
+        "INSERT INTO settings(key, value) VALUES('approval_mode', ?)
+         ON CONFLICT(key) DO UPDATE SET value=excluded.value
+         WHERE settings.value IN ('dangerous', 'smart')
+           AND excluded.value IN ('dangerous', 'smart', 'strict')
+           AND settings.value<>excluded.value",
+    )
+    .bind(&config.approval_mode)
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO settings(key, value) VALUES('auto_memory', ?)
+         ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE settings.value<>excluded.value",
+    )
+    .bind(config.auto_memory.to_string())
+    .execute(pool)
+    .await?;
     Ok(())
 }
 

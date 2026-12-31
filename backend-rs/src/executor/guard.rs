@@ -72,13 +72,43 @@ pub fn resolve_path(
         raw.trim()
     };
     let workspace_root = scoped_root(&config.workspace_dir, scope)?;
-    let files_root = scoped_root(&config.files_dir, &super::scope_root(scope))?;
+    let files_root = scoped_root(&config.files_dir, &super::files_scope(scope))?;
     let candidate = if Path::new(raw).is_absolute() {
         PathBuf::from(raw)
     } else {
         workspace_root.join(raw)
     };
 
+    if crate::desktop::grants::enabled() {
+        let root = if candidate.starts_with(&workspace_root) {
+            &workspace_root
+        } else if allow_files && candidate.starts_with(&files_root) {
+            &files_root
+        } else {
+            return Err(GuardError::Escape);
+        };
+        let mut current = root.clone();
+        for part in candidate
+            .strip_prefix(root)
+            .map_err(|_| GuardError::Escape)?
+            .components()
+        {
+            match part {
+                std::path::Component::Normal(name) => current.push(name),
+                std::path::Component::CurDir => continue,
+                _ => return Err(GuardError::Escape),
+            }
+            if let Ok(metadata) = current.symlink_metadata() {
+                if metadata.is_symlink() {
+                    return Err(GuardError::Escape);
+                }
+                #[cfg(unix)]
+                if metadata.is_file() && std::os::unix::fs::MetadataExt::nlink(&metadata) > 1 {
+                    return Err(GuardError::Escape);
+                }
+            }
+        }
+    }
     let resolved = if candidate.exists() {
         std::fs::canonicalize(&candidate)?
     } else {
@@ -87,7 +117,11 @@ pub fn resolve_path(
         }
         let parent = candidate.parent().unwrap_or(&workspace_root);
         let parent = if let Ok(relative) = parent.strip_prefix(&workspace_root) {
-            ensure_directory(&workspace_root, relative, true)?
+            ensure_directory(
+                &workspace_root,
+                relative,
+                !crate::desktop::grants::enabled(),
+            )?
         } else if allow_files && parent.starts_with(&files_root) {
             ensure_directory(
                 &files_root,
@@ -118,6 +152,78 @@ pub fn resolve_path(
         return Err(GuardError::Escape);
     }
     Ok(resolved)
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn regular(
+    path: &Path,
+    options: &mut std::fs::OpenOptions,
+) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let file = options
+        .custom_flags(libc::O_NOFOLLOW_ANY | libc::O_NONBLOCK)
+        .open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.nlink() != 1 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "请使用独立的普通文件",
+        ));
+    }
+    Ok(file)
+}
+
+pub(crate) fn read(path: &Path) -> std::io::Result<Vec<u8>> {
+    #[cfg(target_os = "macos")]
+    if crate::desktop::grants::enabled() {
+        use std::io::Read;
+        let mut bytes = Vec::new();
+        regular(path, std::fs::File::options().read(true))?.read_to_end(&mut bytes)?;
+        return Ok(bytes);
+    }
+    std::fs::read(path)
+}
+
+pub(super) async fn read_bytes(path: &Path) -> std::io::Result<Vec<u8>> {
+    if crate::desktop::grants::enabled() {
+        return read(path);
+    }
+    tokio::fs::read(path).await
+}
+
+pub(super) async fn read_text(path: &Path) -> std::io::Result<String> {
+    if crate::desktop::grants::enabled() {
+        return String::from_utf8(read(path)?)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e));
+    }
+    tokio::fs::read_to_string(path).await
+}
+
+pub(crate) async fn write(path: &Path, data: &[u8], exclusive: bool) -> std::io::Result<()> {
+    use std::io::Write;
+    #[cfg(target_os = "macos")]
+    if crate::desktop::grants::enabled() {
+        let mut file = regular(
+            path,
+            std::fs::File::options()
+                .write(true)
+                .create(true)
+                .create_new(exclusive),
+        )?;
+        file.set_len(0)?;
+        return file.write_all(data);
+    }
+    if exclusive {
+        return std::fs::File::create_new(path)?.write_all(data);
+    }
+    tokio::fs::write(path, data).await
+}
+
+pub(super) async fn copy(source: &Path, target: &Path) -> std::io::Result<()> {
+    if crate::desktop::grants::enabled() {
+        return write(target, &read(source)?, true).await;
+    }
+    tokio::fs::copy(source, target).await.map(|_| ())
 }
 
 #[cfg(test)]

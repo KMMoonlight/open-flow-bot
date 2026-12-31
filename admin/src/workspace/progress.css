@@ -5,25 +5,18 @@
   color: var(--color-ink-secondary);
   font-size: 13px;
 }
-.ws-executions {
-  width: 100%;
-  color: var(--color-ink-secondary);
-  font-size: 13px;
-}
-.ws-receipt-actions, .ws-receipt-title, .ws-exec-heading,
-.ws-exec-tabs, .ws-exec-actions, .ws-exec-meta, .ws-time-taken, .ws-exec-primary, .ws-exec-more,
-.ws-exec-heading > :is(a, button), .ws-exec-dock nav, .ws-jobs-executions {
+.ws-receipt-actions, .ws-receipt-title, .ws-exec-actions, .ws-exec-meta, .ws-time-taken,
+.ws-exec-primary, .ws-exec-more, .ws-exec-dock nav {
   display: flex;
   align-items: center;
   gap: 8px;
 }
-.ws-jobs-executions, .ws-exec-heading > :is(a, button), .ws-exec-more,
+.ws-exec-more,
 .ws-exec-dock nav a { min-height: 40px; color: var(--color-primary-active); text-decoration: none; }
-.ws-receipt-meta, .ws-receipt-title time, .ws-exec-help,
+.ws-receipt-meta, .ws-receipt-title time,
 .ws-exec-meta, .ws-exec-usage, .ws-exec-detail time { color: var(--color-ink-muted); font-size: 12px; }
 .ws-receipt-task { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; color: var(--color-primary-active); }
-.ws-exec-heading > a:hover, .ws-exec-more:hover,
-.ws-jobs-executions:hover, .ws-exec-dock nav a:hover { text-decoration: underline; }
+.ws-exec-more:hover, .ws-exec-dock nav a:hover { text-decoration: underline; }
 .ws-receipts, .ws-exec-detail {
   color: var(--color-ink-secondary);
   font-size: 13px;
@@ -45,35 +38,7 @@
 }
 .ws-receipt-actions:not(:empty) { flex-wrap: wrap; margin-top: 12px; }
 
-.ws-exec-heading { gap: 8px; }
-.ws-exec-heading h1 { font-size: 22px; line-height: 1.35; font-weight: 600; color: var(--color-ink); letter-spacing: 0; }
-.ws-exec-heading button { justify-content: center; width: 36px; border-radius: 8px; color: var(--color-ink-muted); }
-.ws-exec-heading button:hover { background: var(--ws-hover); }
-.ws-exec-heading a { margin-left: auto; font-size: 13px; }
-.ws-exec-tabs {
-  display: inline-flex;
-  border-radius: 12px;
-  background: var(--ws-sidebar);
-  padding: 4px;
-  gap: 2px;
-  margin: 16px 0 8px;
-}
-.ws-exec-tabs button { font-weight: 500; min-height: 36px; padding: 0 16px; border-radius: 8px; color: var(--color-ink-muted); }
-.ws-exec-tabs button:hover { color: var(--color-ink); }
-.ws-exec-tabs button[aria-pressed="true"] {
-  color: var(--color-primary-active);
-  box-shadow: var(--ws-shadow);
-  background: var(--color-surface);
-}
-.ws-exec-help { line-height: 1.6; margin: 4px 0 16px; }
-.ws-exec-list { display: grid; grid-template-columns: minmax(0, 1fr); margin-top: 12px; }
-.ws-exec-list:not(:empty) { border: 1px solid var(--ws-border); border-radius: 12px; background: var(--color-surface); }
-.ws-exec-list > article { border: 0; border-radius: 0; background: transparent; padding: 12px 16px; }
-.ws-exec-list > article + article { border-top: 1px solid var(--ws-border); }
 .ws-exec-usage summary { cursor: pointer; padding-block: 8px; }
-.ws-exec-empty, .ws-exec-pages { display: flex; align-items: center; justify-content: center; }
-.ws-exec-pages { margin: 16px auto; }
-.ws-exec-empty { flex-direction: column; gap: 12px; padding: 80px 0; color: var(--color-ink-muted); }
 .ws-exec-card {
   display: flex;
   justify-content: space-between;
@@ -86,9 +51,8 @@
 }
 .ws-exec-copy { flex: 1; min-width: 0; }
 .ws-exec-card h3, .ws-exec-detail h3 { color: var(--color-ink); font-size: 15px; font-weight: 600; margin: 8px 0 4px; line-height: 1.5; }
-.ws-exec-card h3, .ws-exec-source { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ws-exec-card h3 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ws-exec-meta { gap: 8px 12px; font-size: 12px; flex-wrap: wrap; }
-.ws-exec-source { max-width: 40%; }
 .ws-exec-status { font-weight: 500; display: inline-flex; align-items: center; gap: 8px; }
 .ws-exec-status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .ws-exec-status:is([data-status="running"], [data-status="queued"]) { color: var(--color-primary-active); }
@@ -127,21 +91,14 @@
 
 @media (max-width: 639px) {
   .ws-exec-dock { width: calc(100% - 24px); }
-  .ws-exec-card:not(.is-chat) { display: block; padding: 12px; }
-  .ws-exec-card:not(.is-chat) .ws-exec-actions { margin-top: 4px; justify-content: flex-end; }
   .ws-exec-meta { gap: 4px 8px; font-size: var(--text-meta); }
-  .ws-exec-source { max-width: 34%; }
   .ws-exec-card.is-chat { padding: 8px 12px; }
   .ws-exec-card.is-chat .ws-exec-actions { flex-direction: column; gap: 0; }
   .ws-exec-card.is-chat .ws-exec-primary { padding-inline: 8px; }
-  .ws-exec-tabs { width: 100%; justify-content: space-between; gap: 0; }
-  .ws-exec-tabs button { flex: 1 0 auto; padding: 0 4px; font-size: 12px; }
-  .ws-exec-heading button { width: 44px; }
-  .ws-exec-tabs { margin-top: 4px; }
 }
 @media (pointer: coarse) {
-  .ws-receipt-actions button, .ws-jobs-executions, .ws-exec-heading > :is(a, button),
-  .ws-exec-dock nav a, .ws-exec-primary, .ws-exec-more, .ws-exec-tabs button { min-height: 44px; }
+  .ws-receipt-actions button,
+  .ws-exec-dock nav a, .ws-exec-primary, .ws-exec-more { min-height: 44px; }
 }
 @media (max-height: 500px) {
   .ws-exec-dock { max-height: 24dvh; overflow: auto; }

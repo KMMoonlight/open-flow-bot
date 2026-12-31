@@ -291,6 +291,14 @@ pub(super) async fn spawn(
     Ok((child, Lease { key, pid, watcher }))
 }
 
+pub(super) fn running_in(c: &ExecutorConfig, scope: &str) -> bool {
+    ACTIVE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&c.workspace_for(&scope_root(scope)))
+        .is_some_and(|jobs| !jobs.is_empty())
+}
+
 pub(super) async fn control(
     c: &ExecutorConfig,
     scope: &str,
@@ -300,6 +308,15 @@ pub(super) async fn control(
         return Err(ApiError::BadRequest("请使用账号范围。".into()));
     }
     let roots = Roots::of(c, scope).map_err(ApiError::internal)?;
+    let in_scope = |root: &PathBuf| {
+        root == &roots.workspace
+            || (scope == "default"
+                && root.parent() == Some(c.workspace_dir.as_path())
+                && root
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(crate::desktop::grants::managed))
+    };
     let mut stopped = 0;
     {
         let mut live = ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
@@ -309,7 +326,10 @@ pub(super) async fn control(
                 if action == "suspend" {
                     std::fs::write(&roots.marker, b"1").map_err(ApiError::internal)?;
                 }
-                if let Some(jobs) = live.get_mut(&roots.workspace) {
+                for (root, jobs) in live.iter_mut() {
+                    if !in_scope(root) {
+                        continue;
+                    }
                     for (pid, reason) in jobs {
                         *reason = "cancelled".into();
                         kill_group(*pid);
@@ -330,8 +350,10 @@ pub(super) async fn control(
         ACTIVE
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .get(&roots.workspace)
-            .map_or(0, HashMap::len)
+            .iter()
+            .filter(|(path, _)| in_scope(path))
+            .map(|(_, jobs)| jobs.len())
+            .sum::<usize>()
     };
     if stopped > 0 {
         for _ in 0..80 {

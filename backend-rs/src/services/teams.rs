@@ -14,7 +14,16 @@ use crate::{
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 
-fn writable(state: &AppState, user: &str) -> ApiResult<()> {
+pub(crate) fn writable(state: &AppState, user: &str) -> ApiResult<()> {
+    if state.config.runs_on_desktop(user) {
+        return Err(ApiError::Forbidden(
+            "群主已切换到本机工作区，请使用共享群聊".into(),
+        ));
+    }
+    shared_writable(state, user)
+}
+
+pub(crate) fn shared_writable(state: &AppState, user: &str) -> ApiResult<()> {
     if state.config.teams_for(user) {
         Ok(())
     } else {
@@ -65,22 +74,34 @@ pub async fn post(
     if matches!(post.text.split_whitespace().next(), Some("/side" | "/btw")) {
         return Err(ApiError::BadRequest("侧问仅限单聊".into()));
     }
-    if post.text.trim().is_empty()
+    if (post.text.trim().is_empty() && post.attachments.is_empty())
         || post.text.chars().count() > 8000
         || post.client_msg_id.trim().is_empty()
         || post.client_msg_id.len() > 128
         || post.mentions.len() > 8
         || post.quote_ids.len() > 4
-        || post.file_ids.len() > 4
+        || post.file_ids.len() + post.attachments.len() > 4
         || [&post.mentions, &post.quote_ids, &post.file_ids]
             .iter()
             .any(|ids| !unique(ids.iter().map(String::as_str)))
     {
         return Err(ApiError::BadRequest(
-            "请输入 1 至 8000 字的消息，最多选择 8 位成员、4 条引用和 4 份资料".into(),
+            "请填写消息或添加群文件，最多 8000 字、8 位助手、4 条引用和 4 个文件".into(),
         ));
     }
-    let (receipt, owner_id, should_drain) = store::enqueue(&state.db, user, tid, post).await?;
+    let _guard = if post.attachments.is_empty() {
+        None
+    } else {
+        Some(super::file_admission::lock(user).await)
+    };
+    let (receipt, owner_id, should_drain) = store::enqueue(
+        &state.db,
+        user,
+        tid,
+        post,
+        state.config.user_storage_quota_bytes,
+    )
+    .await?;
     if should_drain {
         let state = state.clone();
         tokio::spawn(async move {
@@ -140,6 +161,17 @@ async fn materials(state: &AppState, user: &str, job: &Job) -> Option<Vec<serde_
     let file_owner = job.post.author_id.as_deref().unwrap_or(user);
     let mut files = vec![];
     for file in &job.post.files {
+        if file.id.starts_with("tf-") {
+            let (name, bytes) = store::files::read(&state.db, user, &job.team_id, &file.id)
+                .await
+                .ok()?;
+            if name != file.name || bytes.len() as i64 != file.size {
+                return None;
+            }
+            let text = std::str::from_utf8(&bytes).ok()?;
+            files.push(serde_json::json!({"name":redact(&name),"text":redact(text)}));
+            continue;
+        }
         let row = db::files::find_for_user(&state.db, &file.id, file_owner)
             .await
             .ok()??;
@@ -177,7 +209,7 @@ async fn drain(state: &AppState, user: &str) -> ApiResult<()> {
 }
 
 async fn run(state: &AppState, user: &str, job: &mut Job) -> Result<Option<String>, &'static str> {
-    if !state.config.teams_for(user) {
+    if writable(state, user).is_err() {
         return Err("owner");
     }
     let layers = settings::load_layers(&state.db, user, &job.task.bot_id)
@@ -305,4 +337,22 @@ async fn run(state: &AppState, user: &str, job: &mut Job) -> Result<Option<Strin
         }
     }
     Ok(reply.text.map(|s| s.chars().take(12000).collect()))
+}
+
+#[cfg(test)]
+mod transition_tests {
+    use super::*;
+    use crate::{config::Config, state::build_state};
+
+    #[tokio::test]
+    async fn migrated_owner_only_accepts_shared_traffic() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = Config::build(dir.path().into()).unwrap();
+        config.desktop_users = vec!["owner".into()];
+        config.bot_teams_enabled = true;
+        let state = build_state(config).await.unwrap();
+        assert!(writable(&state, "other").is_ok());
+        assert!(writable(&state, "owner").is_err());
+        assert!(shared_writable(&state, "owner").is_ok());
+    }
 }

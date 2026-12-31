@@ -6,10 +6,13 @@ import { mkdir,writeFile,readFile } from 'node:fs/promises';
 import { fixture,until,complete,options,rounds,button,field,capture,visible } from './upgrade-fixture.mjs';
 
 const path='/memory-control',friday='每周五提交',thursday='每周四提交',secret='测试偏好-FOREIGN-42';
-const sent=[],external=[],embeds=[];
+const sent=[],external=[],embeds=[],extractions=[],tools=[];
+const fridayRequest='我的周报固定在每周五提交', correction='以后改成每周四提交周报';
+const preference='我习惯先看结论，再看数据', task='检查项目的构建方式', project='本项目使用 pnpm 构建';
+const desktop={width:1366,height:768};
 let offline=false;
-const engine={features:['memory_control'],teams:true,releaseAll(){},
- apiEnv:({mock})=>({MEMORY_PROVIDER:'http',MEMORY_PROVIDER_URL:mock+'/mirror',MEMORY_SNAPSHOT_SECONDS:'86400',EMBEDDING_MODEL:'memory-mock'}),
+const engine={features:['memory_control'],teams:true,releaseAll(){},beforeRead(){},
+ apiEnv:({mock})=>({AUTO_MEMORY:undefined,MEMORY_PROVIDER:'http',MEMORY_PROVIDER_URL:mock+'/mirror',MEMORY_SNAPSHOT_SECONDS:'86400',EMBEDDING_MODEL:'memory-mock'}),
  onEmbed:body=>embeds.push(body),
  async http(req,res){
    if(!req.url.startsWith('/mirror/'))return false;
@@ -20,16 +23,29 @@ const engine={features:['memory_control'],teams:true,releaseAll(){},
    res.end(JSON.stringify(search?[friday,thursday,secret,'历史文件偏好']:{ok:!offline}));
    return true;
  },
- async onRequest(messages,res){
+ async onRequest(messages,res,payload){
+   if(messages[0]?.content.startsWith('You extract durable')){
+     const evidence=JSON.parse(messages.at(-1).content);
+     extractions.push(evidence);
+     const facts={
+       [fridayRequest]:[friday], [correction]:[thursday],
+       [preference]:[preference,'这次用英文','sk-1234567890abcdefghij'],
+       [task]:[project],
+     };
+     complete(res,JSON.stringify(facts[evidence.user.at(-1)]??[]));
+     return true;
+   }
+   tools.push(payload.tools??[]);
    sent.push(messages);
    const index=messages.findLastIndex(m=>m.role==='user');
-   if(messages[index]?.content==='尝试重新提取'&&!messages.slice(index+1).some(m=>m.role==='tool')){
-     const fn={name:'memory',arguments:JSON.stringify({action:'add',content:friday})};
+   const text=messages[index]?.content;
+   if(['尝试重新提取','项目的周报沿用周五的提交时间',task].includes(text)&&!messages.slice(index+1).some(m=>m.role==='tool')){
+     const fn=text===task?{name:'read_file',arguments:JSON.stringify({path:'input.txt'})}:{name:'memory',arguments:JSON.stringify({action:'add',content:friday})};
      const choices=[{index:0,delta:{tool_calls:[{index:0,id:randomUUID(),type:'function',function:fn}]},finish_reason:'tool_calls'}];
      res.writeHead(200,{'content-type':'text/event-stream'});
      res.end('data: '+JSON.stringify({choices})+'\n\ndata: [DONE]\n\n');return true;
    }
-   complete(res,'已完成任务');return true;
+   complete(res,text===task?project:'已完成任务');return true;
  },
 };
 async function setup(ctx){
@@ -158,34 +174,49 @@ async function api(ctx){
 }
 
 async function ui(ctx){
- const {dev,entry,add,center}=ctx;
- const id=await add(friday);
- const pc=await ctx.page('/memories',false,false);
+ const {entry,add,center,dispatch,conversation}=ctx;
+ const c=await conversation('周报约定');
+ assert.equal((await ctx.request('/settings')).auto_memory,true);
+ const before=extractions.length;
+ await dispatch(c,'这次用英文');
+ assert.ok(!tools.at(-1).some(t=>t.function.name==='memory'));
+ await dispatch(c,fridayRequest);
+ const active=await until(async()=>(await center()).entries.find(m=>m.entry.content===friday),'本轮偏好自动生效');
+ assert.equal(active.state,'active');
+ assert.equal(active.entry.source,'auto');
+ assert.equal(active.entry.source_conversation_id,c.split('/').at(-1));
+ assert.deepEqual(active.scope,[]);
+ assert.equal(extractions.length,before+1);
+ assert.deepEqual(extractions.at(-1).user,[fridayRequest]);
+ const id=active.entry.id;
+ const second=await conversation('第二份周报');
+ assert.ok((await dispatch(second,correction)).prompt.includes(friday));
+ await until(async()=>(await center()).entries.some(m=>m.state==='pending'&&m.replaces_id===id),'保留冲突待核对');
+ const pc=await ctx.page('/memories',false,false,ctx.alice,desktop);
  await visible(pc,friday);
- await button(pc,'添加记忆').click();
- await pc.getByLabel('所属助手').selectOption(dev.id);
- await field(pc,'记忆内容').fill('改成每周四');
- await button(pc,'保存记忆').click();
+ assert.equal(await button(pc,'添加记忆').count(),0);
  await button(pc,'核对建议').click();
  await capture(ctx,pc,'memory-review');
  await button(pc,'确认替换').click();
  await until(async()=>(await entry(id)).entry.content===thursday,'new preference');
- const phone=await ctx.page('/memories',true,false);
- await button(phone,'纠正或共享').click();
- await phone.getByRole('checkbox',{name:'审查',exact:true}).check();
- await capture(ctx,phone,'memory-scope');
- await button(phone,'保存范围').click();
- await visible(phone,'已生效');
+ const other=await ctx.page('/memories',false,false,ctx.alice,desktop);
+ await button(other,'纠正或共享').click();
+ await other.getByRole('checkbox',{name:'审查',exact:true}).check();
+ await capture(ctx,other,'memory-scope');
+ await button(other,'保存范围').click();
+ await visible(other,'已生效');
  await until(async()=>(await entry(id)).scope.length===1,'sharing saved');
- await phone.getByText('来源和变更',{exact:true}).click();
- await capture(ctx,phone,'memory-history');
- await button(phone,'删除').click();
- await button(phone,'确认删除').click();
+ await other.getByText('来源和变更',{exact:true}).click();
+ await capture(ctx,other,'memory-history');
+ await button(other,'删除').click();
+ await button(other,'确认删除').click();
  await until(async()=>!(await center()).entries.length,'removal');
  await add('演练中的字体偏好');
- const turn=await ctx.dispatch(await ctx.conversation('记忆使用记录'));
- const history=await ctx.page('/executions',true,false);
- await button(history.locator('[data-turn-id="'+turn.id+'"]'),'执行详情').click();
+ const memoryChat=await ctx.conversation('记忆使用记录');
+ const turn=await ctx.dispatch(memoryChat);
+ const history=await ctx.page(memoryChat,false,true,ctx.alice,{width:1366,height:768});
+ const reply=history.locator('[data-reply-turn="'+turn.id+'"]').last();
+ await button(reply,'执行详情').click();
  await button(history,'本次使用的记忆').click();
  await visible(history,'演练中的字体偏好');
  await capture(ctx,history,'memory-uses');
@@ -193,10 +224,97 @@ async function ui(ctx){
  await field(history,'偏好内容').fill('确认演示字体偏好');
  await button(history,'确认替换').click();
  await visible(history,'确认演示字体偏好');
- await history.close();await pc.close();await phone.close();
- console.log('PASS E2.4 desktop conflict review and mobile scope, attribution and deletion');
+ await history.close();await pc.close();await other.close();
+ console.log('PASS E2.4 learning, cross-chat recall, conflict review, sharing, attribution and deletion on desktop');
 }
+async function local(ctx){
+ const {dev,review,dispatch,request,page,alice,conversation,restart}=ctx;
+ const list=async(bot=dev)=>(await request('/memories?bot_id='+bot.id)).entries;
+ const chat=await conversation('日常工作');
+ const tab=await page(chat,false,true,alice,desktop);
+ const input=field(tab,'消息内容');
+ await input.click();
+ const ime=await tab.context().newCDPSession(tab);
+ await ime.send('Input.imeSetComposition',{text:preference,selectionStart:preference.length,selectionEnd:preference.length});
+ await ime.send('Input.insertText',{text:preference});
+ assert.equal(await input.inputValue(),preference);
+ const start=sent.length;
+ await input.press('Enter');
+ await until(async()=>(await list()).length===1,'自动记住用户偏好');
+ assert.equal(sent.length,start+1);
+ assert.match(tools.at(-1).find(t=>t.function.name==='memory').function.description,/Proactively remember/);
+ assert.equal((await list())[0].source,'auto');
+ assert.deepEqual(await list(review),[]);
+ const mem=await page('/memories',false,false,alice,desktop);
+ await visible(mem,preference);
+ assert.equal(await mem.getByRole('button',{name:/添加记忆|新增记忆/}).count(),0);
+ assert.equal(await mem.getByRole('link',{name:'来源对话'}).getAttribute('href'),chat);
+ await capture(ctx,mem,'memory-learned');
+ const edit=mem.getByTitle('编辑',{exact:true});
+ await edit.click();
+ const dialog=mem.getByRole('dialog');
+ const content=field(dialog,'内容');
+ await until(()=>content.evaluate(el=>document.activeElement===el),'记忆编辑焦点');
+ await content.fill('临时草稿');
+ await content.press('Escape');
+ await dialog.waitFor({state:'hidden'});
+ assert.ok(await edit.evaluate(el=>document.activeElement===el));
+ await edit.press('Enter');
+ assert.equal(await content.inputValue(),preference);
+ const revised='偏好先读摘要，再看数据';
+ await content.fill(revised);
+ await button(dialog,'保存').click();
+ await visible(mem,revised);
+ const next=await conversation('新项目');
+ const recalled=await dispatch(next,task);
+ assert.ok(recalled.prompt.includes(revised)&&!recalled.prompt.includes(preference));
+ await until(async()=>(await list()).some(m=>m.content===project),'从工具任务中提炼约定');
+ const evidence=extractions.at(-1);
+ assert.deepEqual(evidence.successful_tools,['read_file']);
+ assert.equal(evidence.task_report,project);
+ assert.ok(!JSON.stringify(evidence).includes('fixture-read-ok'));
+ await button(mem,'刷新记忆').click();
+ await visible(mem,project);
+ await mem.getByRole('row').filter({hasText:revised}).getByTitle('删除').click();
+ await button(dialog,'删除').click();
+ await dialog.waitFor({state:'hidden'});
+ await mem.getByRole('row').filter({hasText:revised}).waitFor({state:'hidden'});
+ assert.ok(!(await dispatch(next,preference)).prompt.includes(revised));
+ const explicit='项目的周报沿用周五的提交时间';
+ await dispatch(next,explicit);
+ assert.equal((await list()).find(m=>m.content===friday)?.source,'auto');
+ await dispatch(next,'不要记住我的地址');
+ assert.ok(!tools.at(-1).some(t=>t.function.name==='memory'));
+ await dispatch(next,explicit);
+ assert.deepEqual((await list()).map(m=>m.content).sort(),[friday,project].sort());
+ await mem.goto(new URL('/settings',mem.url()).href);
+ const toggle=mem.getByRole('switch',{name:'自动记忆'});
+ await toggle.waitFor();
+ assert.equal(await toggle.getAttribute('aria-checked'),'true');
+ await toggle.click();
+ await button(mem,'保存偏好').click();
+ await until(async()=>!(await request('/settings')).auto_memory,'关闭自动记忆');
+ await capture(ctx,mem,'memory-settings');
+ await tab.close();
+ await mem.close();
+ await restart();
+ const off=await dispatch(await conversation('关闭后回访'),fridayRequest);
+ assert.ok(off.prompt.includes(project));
+ assert.ok(!tools.at(-1).some(t=>t.function.name==='memory'));
+ assert.ok(!extractions.some(e=>e.user.includes(explicit)||e.user.includes('不要记住我的地址')));
+ assert.deepEqual((await list()).map(m=>m.content).sort(),[friday,project].sort());
+ console.log('PASS E2.5 desktop chat, automatic tool and task learning, source, correction, suppression, opt-out and restart');
+}
+const localEngine={...engine,features:[],apiEnv:()=>({AUTO_MEMORY:undefined}),
+ async http(req,res){
+   if(req.url!=='/v1/embeddings')return false;
+   req.resume();
+   res.writeHead(200,{'content-type':'application/json'}).end('{"data":[]}');
+   return true;
+ },
+};
 for(let n=0;n<rounds;n++){
  if(!options['web-only'])await fixture(async c=>api(await setup(c)),true,engine);
  if(!options['api-only']&&n===0)await fixture(async c=>ui(await setup(c)),true,engine);
+ if(!options['api-only']&&n===0)await fixture(async c=>local(await setup(c)),true,localEngine);
 }

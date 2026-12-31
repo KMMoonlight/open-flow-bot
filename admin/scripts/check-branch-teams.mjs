@@ -635,7 +635,7 @@ async function teamWeb(ctx) {
   await field(pc,'群名').fill('交付组');
   const label=bot=>bot.name;
   const box=(name)=>pc.getByRole('checkbox',{name,exact:true});
-  await box('允许成员阅读随消息选择的文件').check();
+  await box('允许群助手阅读随消息选择的文件').check();
   for(const bot of [dev,review]){
     await box('加入 '+label(bot)).check();
     await field(pc,'分工 '+label(bot)).fill(bot===dev?'整理开发方案':'核对交付清单');

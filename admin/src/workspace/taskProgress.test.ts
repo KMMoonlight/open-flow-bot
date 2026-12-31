@@ -31,14 +31,13 @@ describe("in-chat progress",()=>{
       info.steps.push({kind:"tool.finished",tool,result,created_at:"",duration_ms:2});
     expect(show(info).completed).toBe("读取文件");
     expect(show(info,[],{...running,pause_requested:true}).current).toMatch(/收尾/);
-    expect(show(info,[],{...running,status:"paused",can_resume:true})).toMatchObject({current:"已暂停",next:""});
+    expect(show(info,[],{...running,status:"paused",can_resume:true})).toMatchObject({current:"已暂停"});
     expect(show(info,[],{...running,status:"paused",can_resume:false}).current).toBe("进度待核对");
     expect(show(info,[],{...running,status:"cancelled"}).current).toBe("已停止生成");
     expect(show(info,[],{...running,status:"interrupted",can_resume:true})).toMatchObject({
-      current:"回复已中断",next:"",receipt:"",
+      current:"回复已中断",receipt:"",
     });
-    for (const status of ["failed","cancelled","interrupted"])
-      expect(show(info,[],{...running,status}).next).toBe("");
+    expect(show(info)).not.toHaveProperty("next");
   });
   it("summarizes model server errors and preserves other reasons",()=>{
     const failed = {...running,status:"failed"};

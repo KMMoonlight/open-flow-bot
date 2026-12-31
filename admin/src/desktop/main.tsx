@@ -88,6 +88,12 @@ function Connect({ initialError }: { initialError: string }) {
 }
 
 async function start() {
+  const root = document.getElementById("root")!;
+  const status = document.createElement("main");
+  status.className = "grid min-h-dvh place-items-center bg-canvas text-sm text-ink-muted";
+  status.setAttribute("role", "status");
+  status.textContent = "正在恢复工作空间…";
+  root.replaceChildren(status);
   let error = "";
   try {
     const server = localStorage.getItem(addressKey);

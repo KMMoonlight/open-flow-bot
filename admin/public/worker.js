@@ -9,12 +9,6 @@ self.addEventListener("notificationclick", event => {
   event.notification.close();
   event.waitUntil((async () => {
     const destination="/notifications/open/"+Math.floor(event.notification.timestamp/1000);
-    const list = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
-    const inbox = list.find(client => new URL(client.url).pathname === "/notifications");
-    if (inbox) {
-      const refreshed = await inbox.navigate(destination);
-      if (refreshed) return refreshed.focus();
-    }
     return self.clients.openWindow(destination);
   })());
 });

@@ -1,6 +1,6 @@
 {
   "function": {
-    "description": "Run a Python 3 script that can call tools programmatically. Use it for workflows with three or more tool calls, filtering large results, loops or conditional branching. Only what the script prints is returned to the model. Import tools with `from wency_tools import read_file, write_file, ...`, or call `wency_tools.call_tool(name, arguments)`. Available: read_file, write_file, patch, list_dir, grep, glob, web_search, web_extract, session_search, view_image, shell (foreground). Limits: 300s, 50 tool calls, 50KB stdout, 10KB stderr.",
+    "description": "Run Python 3 only for explicit code execution requests or for computation and data processing that direct tools cannot handle. Each script requires approval by default. Prefer direct tool calls regardless of count. Send independent reads together in one response. Never use Python just to batch web_search, web_extract, file reads or other tool calls. Only printed output is returned. Import helpers from `wency_tools` or use `from wency_tools import call_tool` and `call_tool(name, arguments)`. Available: read_file, write_file, patch, list_dir, grep, glob, web_search, web_extract, session_search, view_image, shell (foreground). Limits: 300s, 50 tool calls, 50KB stdout, 10KB stderr.",
     "name": "execute_code",
     "parameters": {
       "additionalProperties": false,

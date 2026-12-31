@@ -215,7 +215,15 @@ pub async fn update(
         } else if users::enable_user(&state.db, &user_id).await? {
             changes.disabled = Some(false);
         }
-        let stopped = users::sync_execution(&state.db, &state.executor, &user_id).await;
+        let stopped = if state.config.gateway_only {
+            sqlx::query("DELETE FROM execution_sync WHERE user_id=?")
+                .bind(&user_id)
+                .execute(&state.db)
+                .await?;
+            Some(0)
+        } else {
+            users::sync_execution(&state.db, &state.executor, &user_id).await
+        };
         changes.execution_pending = Some(stopped.is_none());
         changes.stopped_processes = stopped;
     }
@@ -339,7 +347,7 @@ pub async fn resources(
     let policy = crate::services::model_budget::Policy::read().map_err(ApiError::internal)?;
     Ok(Json(UserResources {
         execution,
-        execution_pending: pending,
+        execution_pending: pending && !state.config.gateway_only,
         files_bytes: crate::db::files::used_bytes(&state.db, &user_id).await?,
         files_limit: state.config.user_storage_quota_bytes,
         daily_micros: policy.daily,

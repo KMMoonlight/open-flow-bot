@@ -43,7 +43,7 @@ await fixture(
         { method: "PUT" }
       );
     const c = await conversation("方案比较");
-    const t = await page(c);
+    const t = await page(c, false, true, ctx.alice, { width: 1366, height: 768 });
     const composer = field(t, "消息内容");
     const first = gate();
     await t.route(
@@ -85,10 +85,19 @@ await fixture(
     );
     console.log("UX13.0 PASS Enter during startup, Escape and editing cancel, exactly one unchanged submission");
     assert.equal(await button(t, "安排协作").count(), 0);
+    const ordinary = "@开发 独立复核这段文字，@审查 核对措辞";
+    await composer.fill(ordinary);
+    await button(t, "安排协作").waitFor();
+    assert.equal(await button(t, "改为普通消息").count(), 0);
+    await composer.press("Enter");
+    await t.locator(".ws-message-bot").getByText("完成 " + ordinary, { exact: true }).waitFor();
+    assert.deepEqual(
+      (await request(c + "/messages")).messages.filter((m) => m.role === "user").map((m) => m.content),
+      ["今天周几", ordinary]
+    );
     const goal = "@开发 评估成本，@审查 核对时效";
     await composer.fill(goal);
-    await button(t, "安排协作").waitFor();
-    await composer.press("Enter");
+    await button(t, "安排协作").click();
     const planner = t.getByRole("region", { name: "安排协作" });
     await planner.waitFor();
     assert.equal(await planner.getByLabel("负责人 1").inputValue(), dev.id);
@@ -161,6 +170,7 @@ await fixture(
     console.log(
       "UX13.2 PASS targeted in-flight and post-completion redo, unaffected version retained, single summary, no review debt, team saved explicitly"
     );
+    if (process.env.WENCY_TEST_DELEGATION === "chat") return;
     const next = await conversation("独立复核");
     const mobile = await page(next, true, true, ctx.alice, { width: 320, height: 680 });
     await field(mobile, "消息内容").fill("分析计划并独立复核");

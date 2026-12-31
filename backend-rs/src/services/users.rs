@@ -93,7 +93,14 @@ pub async fn purge_user(
             .await?;
     }
     tx.commit().await?;
-    sync_execution(db, &ExecutorClient::new(config), user_id).await;
+    if !config.gateway_only {
+        sync_execution(db, &ExecutorClient::new(config), user_id).await;
+    } else {
+        sqlx::query("DELETE FROM execution_sync WHERE user_id=?")
+            .bind(user_id)
+            .execute(db)
+            .await?;
+    }
 
     let _ = std::fs::remove_dir_all(config.files_dir_for_user(user_id));
     let _ = std::fs::remove_dir_all(config.workspace_dir_for_user(user_id));
@@ -101,16 +108,17 @@ pub async fn purge_user(
     for bot_id in &bot_ids {
         let _ = std::fs::remove_dir_all(config.data_dir.join("memory").join(safe_scope(bot_id)));
     }
-    let snapshots_purged = match ExecutorClient::new(config).snapshot_purge(user_id).await {
-        Ok(value) => value
-            .get("removed")
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(false),
-        Err(error) => {
-            eprintln!("warning: executor snapshot purge failed: {error}");
-            false
-        }
-    };
+    let snapshots_purged = config.gateway_only
+        || match ExecutorClient::new(config).snapshot_purge(user_id).await {
+            Ok(value) => value
+                .get("removed")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false),
+            Err(error) => {
+                eprintln!("warning: executor snapshot purge failed: {error}");
+                false
+            }
+        };
     if !snapshots_purged {
         let _ = std::fs::remove_dir_all(snapshots_dir().join(safe_scope(user_id)));
     }

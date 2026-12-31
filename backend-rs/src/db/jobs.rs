@@ -177,39 +177,13 @@ pub async fn runs(
     job_id: &str,
     limit: i64,
 ) -> Result<Vec<crate::services::jobs::JobRunResponse>, sqlx::Error> {
-    #[derive(sqlx::FromRow)]
-    struct RunRow {
-        id: String,
-        job_id: String,
-        status: String,
-        turn_id: Option<String>,
-        trigger: String,
-        started_at: String,
-        finished_at: Option<String>,
-        output: Option<String>,
-        error: Option<String>,
-    }
-    let rows: Vec<RunRow> = sqlx::query_as(
-        "SELECT id, job_id, status, turn_id, trigger, started_at, finished_at, output, error FROM job_runs WHERE job_id = ? ORDER BY started_at DESC LIMIT ?",
+    sqlx::query_as(
+        "SELECT id, job_id, status, turn_id, trigger, started_at, finished_at, output, error FROM job_runs WHERE job_id = ? ORDER BY started_at DESC, id DESC LIMIT ?",
     )
     .bind(job_id)
     .bind(limit.clamp(1, 100))
     .fetch_all(pool)
-    .await?;
-    Ok(rows
-        .into_iter()
-        .map(|row| crate::services::jobs::JobRunResponse {
-            id: row.id,
-            job_id: row.job_id,
-            status: row.status,
-            turn_id: row.turn_id,
-            trigger: row.trigger,
-            started_at: row.started_at,
-            finished_at: row.finished_at,
-            output: row.output,
-            error: row.error,
-        })
-        .collect())
+    .await
 }
 pub async fn mark_running(
     pool: &SqlitePool,

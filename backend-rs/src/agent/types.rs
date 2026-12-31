@@ -10,13 +10,15 @@ pub struct ToolCall {
     pub raw_arguments: String,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ImageInput {
     pub mime: String,
     pub data_base64: String,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct Message {
     pub role: String,
     pub content: String,

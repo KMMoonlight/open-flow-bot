@@ -3,6 +3,45 @@ use sqlx::SqlitePool;
 
 use crate::db::now_iso;
 
+#[derive(serde::Serialize, ts_rs::TS, sqlx::FromRow)]
+pub struct JobRunItem {
+    pub job_name: String,
+    #[sqlx(flatten)]
+    pub run: crate::services::jobs::JobRunResponse,
+}
+
+pub async fn history(
+    pool: &SqlitePool,
+    user_id: &str,
+    job_id: Option<&str>,
+    before: Option<&str>,
+    limit: i64,
+) -> Result<Vec<JobRunItem>, sqlx::Error> {
+    sqlx::query_as(
+        "WITH page AS MATERIALIZED (
+            SELECT r.id, r.started_at, j.name AS job_name
+            FROM jobs j JOIN job_runs r ON r.job_id = j.id
+            WHERE j.user_id = ?1 AND (?2 IS NULL OR j.id = ?2)
+              AND (?3 IS NULL OR (r.started_at, r.id) < (
+                SELECT b.started_at, b.id FROM job_runs b JOIN jobs owner ON b.job_id = owner.id
+                WHERE b.id = ?3 AND owner.user_id = ?1 AND (?2 IS NULL OR owner.id = ?2)
+              ))
+            ORDER BY r.started_at DESC, r.id DESC LIMIT ?4
+        )
+        SELECT p.job_name, r.id, r.job_id, r.status, t.id AS turn_id, r.trigger,
+               r.started_at, r.finished_at, r.output, r.error
+        FROM page p JOIN job_runs r ON r.id = p.id
+        LEFT JOIN turns t ON t.id = r.turn_id AND t.user_id = ?1 AND t.origin IN ('job','heartbeat')
+        ORDER BY p.started_at DESC, p.id DESC",
+    )
+    .bind(user_id)
+    .bind(job_id)
+    .bind(before)
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+}
+
 pub async fn insert_running(
     db: &SqlitePool,
     id: &str,

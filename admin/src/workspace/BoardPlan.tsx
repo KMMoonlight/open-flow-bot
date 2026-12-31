@@ -34,12 +34,16 @@ export function BoardPlan({ token, group, features, save, close }: {
   const [clientId] = useState(() => crypto.randomUUID());
   const serial = useRef(2);
   const { busy, run, error } = useAction();
-  const enabled = features.includes("skill_versions");
-  const templates = useAsync(signal => enabled
+  const enabled = features.includes("skill_versions") && features.includes("skill_history");
+  const library = useAsync(signal => enabled
     ? api.get<SkillLibrary>("/v1/skill-library",token,undefined,signal)
     : Promise.resolve(null), [token,enabled]);
-  function applySkill(kind:string) {
-    const m = templates.data?.templates.find(s => s.kind === kind);
+  const versions = library.data?.enabled ? library.data.entries.flatMap(entry => {
+    const pinned = entry.versions.find(v => v.version === entry.pinned);
+    return entry.enabled && pinned && !pinned.missing.length ? [{ id: entry.id, manifest: pinned.manifest }] : [];
+  }) : [];
+  function applySkill(id:string) {
+    const m = versions.find(v => v.id === id)?.manifest;
     if (!m) return;
     const extension = m.output.split(".").pop();
     const steps = m.content.match(/## 步骤\n([^\n]+)/)?.[1] ?? m.description;
@@ -47,7 +51,7 @@ export function BoardPlan({ token, group, features, save, close }: {
     setTasks([
       { ...task(first,"T1"),kind:"write",goal:steps,
         condition:m.check,path:"交付."+extension },
-      { ...task(team.coordinator_id,"T2"),kind:"verify",goal:"核验交付文件",
+      { ...task(team.coordinator_id,"T2"),kind:"verify",goal:"核验交付文件",rows:extension==="csv"?m.target:null,
         condition:extension==="csv"?m.check:"核对原件和文件版本，检查格式，交由用户确认内容",depends:["T1"] },
     ]);
     serial.current = 3;
@@ -75,12 +79,12 @@ export function BoardPlan({ token, group, features, save, close }: {
   return <form className="up-stack" onSubmit={e => { e.preventDefault(); void create(); }}>
     <fieldset className="up-stack" disabled={busy}>
       <div className="up-row up-spread"><h2>新建任务</h2>
-        {!!templates.data?.templates.length && !goal && tasks.length===1 && !tasks[0].goal && !tasks[0].files.length &&
-          <Select aria-label="从技能模板创建" value="" onChange={e=>applySkill(e.target.value)}>
-            <option value="" disabled>从技能模板创建</option>
-            {templates.data.templates.map(m=><option key={m.kind} value={m.kind}>{m.title}</option>)}
+        {versions.length > 0 && !goal && tasks.length===1 && !tasks[0].goal && !tasks[0].files.length &&
+          <Select aria-label="从已启用的技能版本创建" value="" onChange={e=>applySkill(e.target.value)}>
+            <option value="" disabled>从已启用的技能版本创建</option>
+            {versions.map(v=><option key={v.id} value={v.id}>{v.manifest.title}</option>)}
           </Select>}
-        {templates.error && <ErrorBanner message={templates.error} onRetry={templates.reload}/>}
+        {library.error && <ErrorBanner message={library.error} onRetry={library.reload}/>}
       </div>
       <label className="up-field">目标<Input required value={goal} maxLength={300} placeholder="这次要交付什么？" onChange={e => setGoal(e.target.value)} /></label>
       <div className="up-grid">

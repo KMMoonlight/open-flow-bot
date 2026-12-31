@@ -20,6 +20,9 @@ fn encode_query(value: &str) -> String {
 
 #[derive(Clone)]
 pub struct ExecutorClient {
+    local: Option<axum::Router>,
+    desktop_catalog: bool,
+    disabled: bool,
     base_url: String,
     token: String,
     client: Client,
@@ -27,13 +30,74 @@ pub struct ExecutorClient {
 }
 
 impl ExecutorClient {
+    pub(crate) fn has_desktop_catalog(&self) -> bool {
+        self.desktop_catalog && crate::desktop::grants::enabled()
+    }
+
     pub fn new(config: &Config) -> Self {
         Self {
+            local: None,
+            desktop_catalog: false,
+            disabled: config.gateway_only,
             base_url: config.executor_url.trim_end_matches('/').to_string(),
             token: config.executor_token.clone(),
             client: Client::new(),
             timeout: Duration::from_secs(130),
         }
+    }
+
+    pub(crate) fn local(config: crate::executor::ExecutorConfig) -> Self {
+        let token = config.token.clone();
+        let desktop_catalog = config.sandbox_mode == crate::executor::SandboxMode::Seatbelt
+            && !config.sandbox_network;
+        let router = crate::executor::routes::app(crate::executor::ExecutorState {
+            config: std::sync::Arc::new(config),
+            processes: Default::default(),
+        });
+        Self {
+            local: Some(router),
+            desktop_catalog,
+            disabled: false,
+            base_url: "http://executor.invalid".into(),
+            token,
+            client: Client::new(),
+            timeout: Duration::from_secs(130),
+        }
+    }
+
+    async fn dispatch(
+        &self,
+        builder: reqwest::RequestBuilder,
+    ) -> Result<reqwest::Response, String> {
+        use axum::body::{Body, to_bytes};
+        use tower::ServiceExt;
+        if self.disabled {
+            return Err("网关未启用执行器".into());
+        }
+        let Some(router) = &self.local else {
+            return builder.send().await.map_err(|e| e.to_string());
+        };
+        let req = builder.build().map_err(|e| e.to_string())?;
+        let timeout = req.timeout().copied().unwrap_or(self.timeout);
+        let mut request = axum::http::Request::builder()
+            .method(req.method())
+            .uri(&req.url().as_str()[self.base_url.len()..]);
+        *request.headers_mut().unwrap() = req.headers().clone();
+        let data = req
+            .body()
+            .and_then(|b| b.as_bytes())
+            .unwrap_or_default()
+            .to_vec();
+        let request = request.body(Body::from(data)).map_err(|e| e.to_string())?;
+        let response = tokio::time::timeout(timeout, router.clone().oneshot(request))
+            .await
+            .map_err(|_| "本机执行超时".to_owned())?
+            .unwrap();
+        let (parts, body) = response.into_parts();
+        let bytes = to_bytes(body, 64 * 1024 * 1024)
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(axum::http::Response::from_parts(parts, bytes).into())
     }
 
     async fn post(&self, path: &str, body: Value) -> Result<Value, String> {
@@ -47,12 +111,13 @@ impl ExecutorClient {
         timeout: Duration,
     ) -> Result<Value, String> {
         let response = self
-            .client
-            .post(format!("{}{}", self.base_url, path))
-            .header("x-executor-token", &self.token)
-            .timeout(timeout)
-            .json(&body)
-            .send()
+            .dispatch(
+                self.client
+                    .post(format!("{}{}", self.base_url, path))
+                    .header("x-executor-token", &self.token)
+                    .timeout(timeout)
+                    .json(&body),
+            )
             .await
             .map_err(|error| format!("executor is unreachable: {error}"))?;
         let status = response.status();
@@ -74,12 +139,13 @@ impl ExecutorClient {
         let unavailable =
             || ApiError::ServiceUnavailable("正在等待工作区执行器，请稍后刷新。".into());
         let res = self
-            .client
-            .post(format!("{}/workbench", self.base_url))
-            .header("x-executor-token", &self.token)
-            .timeout(Duration::from_secs(120))
-            .json(op)
-            .send()
+            .dispatch(
+                self.client
+                    .post(format!("{}/workbench", self.base_url))
+                    .header("x-executor-token", &self.token)
+                    .timeout(Duration::from_secs(120))
+                    .json(op),
+            )
             .await
             .map_err(|_| unavailable())?;
         let status = res.status().as_u16();
@@ -391,11 +457,12 @@ impl ExecutorClient {
 
     async fn get(&self, path: &str) -> Result<Value, String> {
         let response = self
-            .client
-            .get(format!("{}{}", self.base_url, path))
-            .header("x-executor-token", &self.token)
-            .timeout(self.timeout)
-            .send()
+            .dispatch(
+                self.client
+                    .get(format!("{}{}", self.base_url, path))
+                    .header("x-executor-token", &self.token)
+                    .timeout(self.timeout),
+            )
             .await
             .map_err(|error| format!("executor is unreachable: {error}"))?;
         let status = response.status();
@@ -499,10 +566,11 @@ impl ExecutorClient {
 
     pub async fn health_details(&self) -> Option<Value> {
         let response = self
-            .client
-            .get(format!("{}/health", self.base_url))
-            .timeout(Duration::from_secs(5))
-            .send()
+            .dispatch(
+                self.client
+                    .get(format!("{}/health", self.base_url))
+                    .timeout(Duration::from_secs(5)),
+            )
             .await
             .ok()?;
         if !response.status().is_success() {

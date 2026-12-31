@@ -3,7 +3,8 @@ import { useAuth } from "@/auth";
 import { api } from "@/api";
 import { useAsync } from "@/hooks";
 import type { ActivityFeed } from "@/api-types/ActivityFeed";
-import { activityPath, noticePath } from "./activity";
+import { activityPath } from "./activity";
+import { noticePath } from "./taskNotices";
 
 export function OpenActivity() {
   const { token, me } = useAuth();

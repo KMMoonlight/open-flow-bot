@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Approval, Message } from "@/types";
 import { approvalLabel, approvalStatus, clarification, operationFields } from "./approvalText";
-import { deliveryDraft, resumeCommandPattern, versionDraft, turnPayload } from "./delivery";
+import { resumeCommandPattern, versionDraft, turnPayload } from "./delivery";
 import { callsOf, toolHistory } from "./toolHistory";
 
 describe("delivery choices", () => {
@@ -14,32 +14,31 @@ describe("delivery choices", () => {
 
   it("keeps protected copy locations tied to the selected attachment as files are removed", () => {
     const copy = {id:"copy",copyLabel:"第 2 版副本 · B2"};
-    expect(turnPayload("/review 调整", [{id:"a"}, copy], true)).toEqual({
-      text:"附件 2 · 第 2 版副本 · B2\n调整", attachments:["a","copy"],require_review:true,
+    expect(turnPayload("/review 调整", [{id:"a"}, copy])).toEqual({
+      text:"附件 2 · 第 2 版副本 · B2\n/review 调整", attachments:["a","copy"],
     });
     expect(turnPayload("调整", [copy]).text).toBe("附件 1 · 第 2 版副本 · B2\n调整");
     expect(turnPayload("调整", [{id:"a"}]).text).toBe("调整");
   });
   it("keeps ordinary work, references and quoted examples out of review", () => {
     for (const text of ["帮我检查一下", "做完给我看看", "发出去之前问我", "示例 /review 会议纪要",
-                        "/reviews abc", "> /review 请改写", "/reviewer", "/review.md"]) {
-      expect(turnPayload(text, [], true)).toEqual({ text, attachments:[] });
+                        "/review", "/review 写邀请语", "/review\n整理一下", "/reviews abc",
+                        "> /review 请改写", "/reviewer", "/review.md"]) {
+      expect(turnPayload(text, [])).toEqual({ text, attachments:[] });
     }
-    expect(turnPayload("/review 写邀请语", [], false)).toEqual({ text:"/review 写邀请语", attachments:[] });
   });
-  it("uses one explicit request per message and keeps attachment IDs", () => {
-    expect(deliveryDraft(" /review  ", true)).toEqual({ text:"", require_review:true });
+  it("preserves the request body for a retry of an older pending sign-off", () => {
     expect(turnPayload("/review\n  整理一下  ", [{id:"source"}], true))
       .toEqual({ text:"整理一下", require_review:true, attachments:["source"] });
     expect(turnPayload("/review", [{id:"source"}], true))
       .toEqual({ text:"请查看这些附件。", require_review:true, attachments:["source"] });
-    expect(turnPayload("下一条",[],true)).not.toHaveProperty("require_review");
+    expect(turnPayload("下一条",[])).not.toHaveProperty("require_review");
   });
   it("quotes every line and selects the right reply for edits", () => {
     const source="/review 示例\n\n@图表.csv";
     const quote="> /review 示例\n> \n> @图表.csv\n\n";
     expect(versionDraft(source)).toBe(quote+"请修改这段内容，");
-    expect(deliveryDraft(quote,true).require_review).toBe(false);
+    expect(turnPayload(quote,[]).text).toBe(quote.trim());
   });
 });
 

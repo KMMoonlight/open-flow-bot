@@ -14,9 +14,11 @@ use super::runner::{run_command, run_command_with_env};
 use super::snapshots;
 use super::worktrees;
 use super::{ExecutorConfig, ExecutorState};
+use crate::desktop::grants;
 
 pub fn app(state: ExecutorState) -> Router {
-    Router::new()
+    let config = state.config.clone();
+    let app = Router::new()
         .route("/health", get(health))
         .route("/exec", post(exec))
         .route("/resources", post(resources))
@@ -54,7 +56,107 @@ pub fn app(state: ExecutorState) -> Router {
         .route("/worktree", post(worktree))
         .route("/mcp/action", post(mcp_action))
         .route("/browser/action", post(browser_action))
-        .with_state(state)
+        .with_state(state);
+    if grants::enabled() {
+        app.layer(axum::middleware::from_fn_with_state(config, project_access))
+    } else {
+        app
+    }
+}
+
+async fn project_access(
+    State(config): State<std::sync::Arc<ExecutorConfig>>,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> ApiResult<axum::response::Response> {
+    if req.uri().path() == "/resources" {
+        return Ok(next.run(req).await);
+    }
+    if req.method() != axum::http::Method::POST {
+        let _access = grants::ACCESS.write().await;
+        return Ok(next.run(req).await);
+    }
+    #[derive(Deserialize)]
+    struct ProjectScope {
+        #[serde(default = "default_scope")]
+        scope: String,
+    }
+    let (parts, body) = req.into_parts();
+    let data = axum::body::to_bytes(body, 150 * 1024 * 1024)
+        .await
+        .map_err(|_| ApiError::PayloadTooLarge("本机请求过大".into()))?;
+    let ProjectScope { scope } = serde_json::from_slice(&data)
+        .map_err(|_| ApiError::BadRequest("请检查本机请求格式".into()))?;
+    let process_control = matches!(
+        parts.uri.path(),
+        "/process/status" | "/process/list" | "/process/kill" | "/process/wait" | "/process/write"
+    );
+    let workbench_control = parts.uri.path() == "/workbench"
+        && serde_json::from_slice::<super::workbench::Operation>(&data).is_ok_and(|op| {
+            !op.id.is_empty() && matches!(op.action.as_str(), "status" | "input" | "stop")
+        });
+    let _access = if process_control || workbench_control {
+        None
+    } else {
+        Some(grants::ACCESS.write().await)
+    };
+    let writable = grants::access(&scope).map_err(|e| ApiError::Forbidden(e.to_string()))?;
+    if _access.is_some() && super::limits::running_in(&config, &scope) {
+        return Err(ApiError::Conflict(
+            "项目中有后台进程，请先等待完成或停止进程".into(),
+        ));
+    }
+    if !writable
+        && !process_control
+        && !workbench_control
+        && !matches!(
+            parts.uri.path(),
+            "/exec"
+                | "/read"
+                | "/resolve"
+                | "/file-state"
+                | "/read_image"
+                | "/list"
+                | "/search"
+                | "/glob"
+                | "/export"
+                | "/snapshots"
+                | "/snapshots/review"
+        )
+    {
+        return Err(ApiError::Forbidden("项目当前为只读".into()));
+    }
+    #[cfg(target_os = "macos")]
+    let publish = if _access.is_some()
+        && writable
+        && grants::direct(&scope, false)
+            .await
+            .map_err(|e| ApiError::Conflict(e.to_string()))?
+    {
+        match parts.uri.path() {
+            "/write" | "/write_base64" | "/patch" | "/mkdir" => true,
+            "/exec" | "/execute-code" => false,
+            "/read" | "/read_image" | "/resolve" | "/file-state" | "/search" | "/glob"
+            | "/list" | "/export" | "/snapshots" | "/snapshots/review" => false,
+            _ => {
+                return Err(ApiError::Forbidden(
+                    "直接读写仅支持前台命令和文件读写，请使用可修改副本执行其他操作".into(),
+                ));
+            }
+        }
+    } else {
+        false
+    };
+    let response = next
+        .run(axum::extract::Request::from_parts(parts, data.into()))
+        .await;
+    #[cfg(target_os = "macos")]
+    if publish && response.status().is_success() {
+        grants::direct(&scope, true)
+            .await
+            .map_err(|e| ApiError::Conflict(format!("{e:#}")))?;
+    }
+    Ok(response)
 }
 
 #[derive(Deserialize)]
@@ -187,6 +289,12 @@ async fn exec(
     )
     .await
     .map_err(ApiError::internal)?;
+    #[cfg(target_os = "macos")]
+    if result.exit_code == Some(0) && !result.timed_out && result.limit.is_none() {
+        grants::direct(&body.scope, true)
+            .await
+            .map_err(|e| ApiError::Conflict(format!("{e:#}")))?;
+    }
     Ok(Json(json!({
         "exit_code": result.exit_code,
         "stdout": result.stdout,
@@ -267,6 +375,12 @@ async fn execute_code(
     )
     .await
     .map_err(ApiError::internal)?;
+    #[cfg(target_os = "macos")]
+    if result.exit_code == Some(0) && !result.timed_out && result.limit.is_none() {
+        grants::direct(&body.scope, true)
+            .await
+            .map_err(|e| ApiError::Conflict(format!("{e:#}")))?;
+    }
     Ok(Json(json!({
         "exit_code": result.exit_code,
         "stdout": result.stdout,
@@ -314,7 +428,7 @@ fn file_snapshot(path: &std::path::Path) -> ApiResult<Value> {
         return Err(ApiError::BadRequest("请重新核对目标路径。".into()));
     }
     let digest = if metadata.is_file() && metadata.len() <= 500_000 {
-        let data = std::fs::read(path).map_err(|e| ApiError::BadRequest(e.to_string()))?;
+        let data = super::guard::read(path).map_err(|e| ApiError::BadRequest(e.to_string()))?;
         Some(format!("{:x}", Sha256::digest(data)))
     } else {
         None
@@ -385,7 +499,7 @@ async fn read_file(
     if !path.is_file() {
         return Err(ApiError::BadRequest("not a file".into()));
     }
-    let text = tokio::fs::read_to_string(&path)
+    let text = super::guard::read_text(&path)
         .await
         .map_err(|error| ApiError::BadRequest(error.to_string()))?;
     let lines: Vec<&str> = text.lines().collect();
@@ -442,7 +556,7 @@ async fn read_image(
             MAX_IMAGE_BYTES / 1024 / 1024
         )));
     }
-    let bytes = tokio::fs::read(&path)
+    let bytes = super::guard::read_bytes(&path)
         .await
         .map_err(|error| ApiError::BadRequest(error.to_string()))?;
     Ok(Json(json!({
@@ -469,8 +583,14 @@ async fn write_file(
 ) -> ApiResult<Json<Value>> {
     check_token(&headers, &state)?;
     let _writer = snapshots::recovery::writer(&state.config, &body.scope)?;
-    let path =
-        resolve_path(&state.config, &body.scope, &body.path, true, false).map_err(map_guard)?;
+    let path = resolve_path(
+        &state.config,
+        &body.scope,
+        &body.path,
+        !grants::enabled(),
+        false,
+    )
+    .map_err(map_guard)?;
     if path.is_dir() {
         return Err(ApiError::BadRequest("path is a directory".into()));
     }
@@ -485,15 +605,13 @@ async fn write_file(
         .await
         .map_err(ApiError::internal)?;
     verify_file(&path, body.expected.as_deref())?;
-    if body.expected.as_deref() == Some("missing") {
-        use std::io::Write;
-        std::fs::File::create_new(&path)
-            .and_then(|mut f| f.write_all(body.content.as_bytes()))
-            .map_err(|error| ApiError::BadRequest(error.to_string()))?;
-    } else {
-        std::fs::write(&path, body.content.as_bytes())
-            .map_err(|e| ApiError::BadRequest(e.to_string()))?;
-    }
+    super::guard::write(
+        &path,
+        body.content.as_bytes(),
+        body.expected.as_deref() == Some("missing"),
+    )
+    .await
+    .map_err(|e| ApiError::BadRequest(e.to_string()))?;
     Ok(Json(json!({"path": path, "bytes": body.content.len()})))
 }
 
@@ -514,8 +632,14 @@ async fn write_base64(
 ) -> ApiResult<Json<Value>> {
     check_token(&headers, &state)?;
     let _writer = snapshots::recovery::writer(&state.config, &body.scope)?;
-    let path =
-        resolve_path(&state.config, &body.scope, &body.path, true, false).map_err(map_guard)?;
+    let path = resolve_path(
+        &state.config,
+        &body.scope,
+        &body.path,
+        !grants::enabled(),
+        false,
+    )
+    .map_err(map_guard)?;
     if path.is_dir() {
         return Err(ApiError::BadRequest("path is a directory".into()));
     }
@@ -537,7 +661,7 @@ async fn write_base64(
     snapshots::auto_snapshot(&state.config, &body.scope, "before binary write")
         .await
         .map_err(ApiError::internal)?;
-    tokio::fs::write(&path, &data)
+    super::guard::write(&path, &data, false)
         .await
         .map_err(|error| ApiError::BadRequest(error.to_string()))?;
     Ok(Json(json!({"path": path, "bytes": data.len()})))
@@ -562,12 +686,18 @@ async fn patch_file(
     if body.old.is_empty() {
         return Err(ApiError::BadRequest("old must not be empty".into()));
     }
-    let path =
-        resolve_path(&state.config, &body.scope, &body.path, true, true).map_err(map_guard)?;
+    let path = resolve_path(
+        &state.config,
+        &body.scope,
+        &body.path,
+        !grants::enabled(),
+        true,
+    )
+    .map_err(map_guard)?;
     if !path.is_file() {
         return Err(ApiError::BadRequest("not a file".into()));
     }
-    let text = tokio::fs::read_to_string(&path)
+    let text = super::guard::read_text(&path)
         .await
         .map_err(|error| ApiError::BadRequest(error.to_string()))?;
     let matches = text.match_indices(&body.old).count();
@@ -587,7 +717,7 @@ async fn patch_file(
         .await
         .map_err(ApiError::internal)?;
     let replaced = text.replacen(&body.old, &body.new, 1);
-    tokio::fs::write(&path, replaced)
+    super::guard::write(&path, replaced.as_bytes(), false)
         .await
         .map_err(|error| ApiError::BadRequest(error.to_string()))?;
     Ok(Json(json!({"path": path, "replaced": 1})))
@@ -614,8 +744,14 @@ async fn delete_path(
 ) -> ApiResult<Json<Value>> {
     check_token(&headers, &state)?;
     let _writer = snapshots::recovery::writer(&state.config, &body.scope)?;
-    let path =
-        resolve_path(&state.config, &body.scope, &body.path, true, true).map_err(map_guard)?;
+    let path = resolve_path(
+        &state.config,
+        &body.scope,
+        &body.path,
+        !grants::enabled(),
+        true,
+    )
+    .map_err(map_guard)?;
     if is_scope_root(&state.config, &body.scope, &path) {
         return Err(ApiError::BadRequest(
             "refusing to delete a workspace root".into(),
@@ -690,14 +826,27 @@ async fn move_path(
 ) -> ApiResult<Json<Value>> {
     check_token(&headers, &state)?;
     let _writer = snapshots::recovery::writer(&state.config, &body.scope)?;
-    let from =
-        resolve_path(&state.config, &body.scope, &body.from, true, true).map_err(map_guard)?;
+    let from = resolve_path(
+        &state.config,
+        &body.scope,
+        &body.from,
+        !grants::enabled(),
+        true,
+    )
+    .map_err(map_guard)?;
     if is_scope_root(&state.config, &body.scope, &from) {
         return Err(ApiError::BadRequest(
             "refusing to move a workspace root".into(),
         ));
     }
-    let to = resolve_path(&state.config, &body.scope, &body.to, true, false).map_err(map_guard)?;
+    let to = resolve_path(
+        &state.config,
+        &body.scope,
+        &body.to,
+        !grants::enabled(),
+        false,
+    )
+    .map_err(map_guard)?;
     if is_scope_root(&state.config, &body.scope, &to) {
         return Err(ApiError::BadRequest(
             "refusing to overwrite a workspace root".into(),
@@ -744,8 +893,14 @@ async fn make_dir(
 ) -> ApiResult<Json<Value>> {
     check_token(&headers, &state)?;
     let _writer = snapshots::recovery::writer(&state.config, &body.scope)?;
-    let path =
-        resolve_path(&state.config, &body.scope, &body.path, true, false).map_err(map_guard)?;
+    let path = resolve_path(
+        &state.config,
+        &body.scope,
+        &body.path,
+        !grants::enabled(),
+        false,
+    )
+    .map_err(map_guard)?;
     snapshots::auto_snapshot(&state.config, &body.scope, "before mkdir")
         .await
         .map_err(ApiError::internal)?;
@@ -1141,7 +1296,7 @@ async fn export_file(
     let _quota =
         super::limits::reserve_write(&state.config, &body.scope, &destination, size as usize)
             .await?;
-    tokio::fs::copy(&source, &destination)
+    super::guard::copy(&source, &destination)
         .await
         .map_err(ApiError::internal)?;
     Ok(Json(json!({

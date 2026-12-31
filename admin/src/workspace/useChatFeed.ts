@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { desktop } from "@/desktop/bridge";
 import { errorMessage, request, streamUrl } from "@/api";
 import { invalidate as invalidateResource } from "@/hooks";
 import type { Message, MessagesPage, Turn } from "@/types";
@@ -121,15 +122,13 @@ export function useChatFeed(id: string, token: string, initialTurn: Turn | null,
         }
       }
     }
+    let stopLocal: (() => void) | undefined;
     function connect() {
       if (disposed) return;
-      const connected = new WebSocket(streamUrl());
-      socket = connected;
-      connected.onopen = () => connected.send(JSON.stringify({ type: "hello", token, since_seq: 0 }));
-      connected.onmessage = (event) => {
-        if (disposed || connected !== socket) return;
+      const receive = (data: string) => {
+        if (disposed) return;
         let frame;
-        try { frame = JSON.parse(event.data); } catch { return; }
+        try { frame = JSON.parse(data); } catch { return; }
         if (frame.type === "hello") { cutoff = frame.server_seq; attempts = 0; setReconnecting(false); syncQueue?.(); progress(true); schedule(); return; }
         if (currentTurn.current?.id === frame.turn_id && turnFinished(currentTurn.current)
             && (frame.type === "delta" || frame.event === "message.draft")) return;
@@ -163,6 +162,15 @@ export function useChatFeed(id: string, token: string, initialTurn: Turn | null,
         }
         schedule();
       };
+      if (desktop?.local && desktop.onFrame) {
+        stopLocal = desktop.onFrame(receive);
+        receive(JSON.stringify({ type: "hello", server_seq: 0 }));
+        return;
+      }
+      const connected = new WebSocket(streamUrl());
+      socket = connected;
+      connected.onopen = () => connected.send(JSON.stringify({ type: "hello", token, since_seq: 0 }));
+      connected.onmessage = (event) => { if (connected === socket) receive(event.data); };
       connected.onerror = () => connected.close();
       connected.onclose = () => {
         if (disposed || connected !== socket) return;
@@ -188,6 +196,7 @@ export function useChatFeed(id: string, token: string, initialTurn: Turn | null,
       controller.abort();
       reload.current = () => {};
       window.clearTimeout(socketTimer); window.clearTimeout(syncTimer); window.clearTimeout(progressTimer); window.clearInterval(timer);
+      stopLocal?.();
       if (socket) {
         socket.onopen = null; socket.onmessage = null; socket.onclose = null; socket.onerror = null;
         socket.close();

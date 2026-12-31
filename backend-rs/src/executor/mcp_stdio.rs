@@ -73,13 +73,54 @@ pub async fn action(config: &ExecutorConfig, body: Value) -> Result<Value, Strin
         .unwrap_or_default();
 
     let mut process = if config.sandbox_mode != SandboxMode::None {
-        let command_line = std::iter::once(command)
+        let local =
+            config.sandbox_mode == SandboxMode::Seatbelt && crate::desktop::grants::enabled();
+        let executable = if local && command == "wency-mcp" {
+            if !matches!(args.as_slice(), [id] if matches!(id.as_str(), "csv" | "time"))
+                || !env_pairs.is_empty()
+            {
+                return Err("请检查内置服务名称和参数".into());
+            }
+            Some(std::env::current_exe().map_err(|e| e.to_string())?)
+        } else if local
+            && matches!(
+                command,
+                "node" | "/usr/local/bin/node" | "/opt/homebrew/bin/node"
+            )
+        {
+            Some(
+                ["/usr/local/bin/node", "/opt/homebrew/bin/node"]
+                    .into_iter()
+                    .filter(|path| command == "node" || *path == command)
+                    .find_map(|path| std::fs::canonicalize(path).ok())
+                    .ok_or("未找到 Node.js")?,
+            )
+        } else {
+            None
+        };
+        let program = executable
+            .as_ref()
+            .and_then(|p| p.to_str())
+            .unwrap_or(command);
+        let command_line = std::iter::once(program)
+            .chain((local && command == "wency-mcp").then_some("--mcp"))
             .chain(args.iter().map(String::as_str))
             .map(shell_quote)
             .collect::<Vec<_>>()
             .join(" ");
-        let sandbox = sandbox_args(config, scope, &command_line, &cwd, &env_pairs)
+        let mut sandbox = sandbox_args(config, scope, &command_line, &cwd, &env_pairs)
             .ok_or("bubblewrap sandbox is unavailable")?;
+        if let Some(program) = executable {
+            let profile = sandbox
+                .iter()
+                .position(|v| v == "-p")
+                .ok_or("沙箱策略缺失")?
+                + 1;
+            let literal = serde_json::to_string(&program).map_err(|e| e.to_string())?;
+            sandbox[profile].push_str(&format!(
+                "\n(allow file-read* file-map-executable (literal {literal}))"
+            ));
+        }
         let mut process = Command::new(&config.bwrap_bin);
         super::runner::local_child_env(&mut process);
         process.args(sandbox);

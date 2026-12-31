@@ -72,7 +72,7 @@ export function TeamEditor({ token, page, save, cancel }: {
       <label>群名<Input required maxLength={64} value={name} placeholder="例如，交付组"
         onChange={e => setName(e.target.value)} /></label>
       <label className="ws-team-toggle"><input type="checkbox" checked={files}
-        onChange={e => setFiles(e.target.checked)} />允许成员阅读随消息选择的文件</label>
+        onChange={e => setFiles(e.target.checked)} />允许群助手阅读随消息选择的文件</label>
       <label className="ws-team-toggle"><input type="checkbox" checked={autoApprove}
         onChange={e => setAutoApprove(e.target.checked)} />允许执行者直接 @ 助手回复（免群主批准）</label>
       <div className="ws-team-edit-caption"><strong>群成员 · {members.length}/8</strong></div>

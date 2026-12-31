@@ -378,7 +378,7 @@ pub(crate) async fn update_checked_job(
     get_job(db, id).await
 }
 
-#[derive(Debug, serde::Serialize, ts_rs::TS)]
+#[derive(Debug, serde::Serialize, ts_rs::TS, sqlx::FromRow)]
 pub struct JobRunResponse {
     pub id: String,
     pub job_id: String,

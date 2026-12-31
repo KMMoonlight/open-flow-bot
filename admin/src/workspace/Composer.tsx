@@ -1,13 +1,15 @@
 import { animateList } from "@/components/listMotion";
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Camera, ArrowUp, Cloud, Files, Loader2, MessageCircleQuestion, Paperclip, Plus, X } from "lucide-react";
+import { FolderOpen, Camera, ArrowUp, Cloud, Files, History, Loader2, Paperclip, Plus, X } from "lucide-react";
+import { invalidate } from "@/hooks";
+import { DesktopProject, FolderChip } from "./DesktopProject";
+import { desktop } from "@/desktop/bridge";
 import { AttachmentChip } from "./AttachmentChip";
 import { ModelSelection, type Selection } from "./ModelSelection";
 import { ErrorBanner } from "@/components/ui";
 import { enterTools } from "@/components/motion";
 import { ComposerMentions, detectTrigger, useMentionCandidates, type MentionCandidate } from "./ComposerMentions";
 import { useAuth } from "@/auth";
-import { deliveryDraft } from "./delivery";
 import type { Caret, DraftFile } from "./drafts";
 import { distinctFileLabel, preparingFile, type AddFiles } from "./materials";
 import "./composer.css";
@@ -15,18 +17,18 @@ import "./composer.css";
 const DocumentImport=lazy(()=>import("./Documents").then(m=>({default:m.DocumentImport})));
 const SavedFiles=lazy(()=>import("./SavedFiles").then(m=>({default:m.SavedFiles})));
 
-export function Composer({ starting, botId, models, text, onChange, onSubmit, placeholder, label, submitting, blocked, working, taskAction, uploading, attachments = [], onAttach, onRemove, queueing, queueNote, allowTyping, direct, onAlternateSubmit, sideCommand, resumeCommand, caret, onCaret, missing = [], context, separateAction }: {
+export function Composer({ starting, botId, models, text, onChange, onSubmit, placeholder, label, submitting, blocked, working, taskAction, uploading, attachments = [], onAttach, onRemove, queueing, queueNote, allowTyping, direct, onAlternateSubmit, resumeCommand, caret, onCaret, missing = [], context, separateAction, showInstructions }: {
   models?: Selection;
   starting?:boolean;
   botId?: string;
   text: string; onChange: (value: string) => void; onSubmit: (event: FormEvent) => void;
   placeholder: string; label: string; submitting?: boolean; working?: boolean;
   queueing?: boolean; queueNote?: string; allowTyping?: boolean;
-  direct?: boolean; onAlternateSubmit?: () => void; sideCommand?: boolean; resumeCommand?: boolean;
+  direct?: boolean; onAlternateSubmit?: () => void; resumeCommand?: boolean;
   taskAction?: ReactNode; uploading?: boolean; blocked?: boolean; attachments?: DraftFile[];
   onAttach: AddFiles; onRemove: (ids: string[]) => void;
   caret?: Caret; onCaret?: (caret: Caret) => void; missing?: string[];
-  context?: ReactNode; separateAction?: string;
+  context?: ReactNode; separateAction?: string; showInstructions?: () => void;
 }) {
   const field = useRef<HTMLTextAreaElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -52,27 +54,37 @@ export function Composer({ starting, botId, models, text, onChange, onSubmit, pl
       el.selectionDirection !== caret.direction)) el.setSelectionRange(caret.start, caret.end, caret.direction);
   }, [caret]);
   const { me } = useAuth();
-  const offer = !separateAction && me?.task_review_enabled && (!working || queueing || !!onAlternateSubmit);
-  const draft = deliveryDraft(text, !separateAction && me?.task_review_enabled);
-  const followUp = queueing || direct || sideCommand || resumeCommand || !!separateAction;
-  const submitLabel = separateAction ?? (sideCommand ? "打开侧问" : resumeCommand ? "发送" : direct ? "补充本轮" : queueing ? "排到后面" : label === "任务内容" ? "开始对话" : "发送");
+  const hasText = !!text.trim();
+  const followUp = queueing || direct || resumeCommand || !!separateAction;
+  const submitLabel = separateAction ?? (resumeCommand ? "发送" : direct ? "补充本轮" : queueing ? "排到后面" : label === "任务内容" ? "开始对话" : "发送");
   const opening=!!(starting || (!resumeCommand && models?.starting));
   const disabled = !!((!resumeCommand && (models?.saving || models?.paused || (models?.error && !models.data))) ||
-    submitting || uploading || blocked || missing.length || (!draft.text && !attachments.length) ||
+    submitting || uploading || blocked || missing.length || (!hasText && !attachments.length) ||
     (opening&&(working||followUp||attachments.length)));
   const locked = (submitting && !allowTyping);
+  const [folderBot,setFolderBot] = useState<string>();
+  const localFolders = !!(botId && desktop?.local && desktop.project && !separateAction);
+  const showFolders = () => {
+    trigger.current?.focus();
+    setFolderBot(botId);
+  };
+  const wasWorking = useRef(working);
+  useEffect(() => {
+    if (localFolders && wasWorking.current && !working) invalidate("folders");
+    wasWorking.current = working;
+  }, [localFolders, working]);
   const [library,setLibrary]=useState(false);
   const [documents,showDocuments]=useState(false);
   const [cursorPos, setCursorPos] = useState(0);
   const [mentionIndex, setMentionIndex] = useState(0);
   const [mentionDismissed, setMentionDismissed] = useState<string | null>(null);
   const activeCursor = caret ? caret.end : Math.min(cursorPos, text.length);
-  const rawTrigger = !separateAction && !locked && !library && !documents && !draft.require_review
+  const rawTrigger = !separateAction && !locked && !library && !documents
     ? detectTrigger(text, activeCursor)
     : null;
   const triggerKey = rawTrigger ? `${rawTrigger.mode}:${rawTrigger.start}:${rawTrigger.query}` : null;
   const mentionTrigger = triggerKey && mentionDismissed === triggerKey ? null : rawTrigger;
-  const mentionCandidates = useMentionCandidates(mentionTrigger, !!offer, botId);
+  const mentionCandidates = useMentionCandidates(mentionTrigger, botId);
   const selectMention = (item: MentionCandidate) => {
     if (!mentionTrigger) return;
     const next = text.slice(0, mentionTrigger.start) + item.insert + text.slice(activeCursor);
@@ -171,6 +183,7 @@ export function Composer({ starting, botId, models, text, onChange, onSubmit, pl
   };
   const closeLibrary=()=>{setLibrary(false);field.current?.focus();};
   return <div className="ws-composer-wrap">
+    {localFolders && botId && folderBot === botId && <DesktopProject key={botId} bot={botId} close={()=>setFolderBot(undefined)} />}
     <ComposerMentions
       trigger={mentionTrigger}
       candidates={mentionCandidates}
@@ -196,12 +209,6 @@ export function Composer({ starting, botId, models, text, onChange, onSubmit, pl
       {over&&<div className="ws-drop-hint" role="status">松开以添加文件</div>}
       {models?.error && !models.open && <ErrorBanner message={models.error} onRetry={models.retry} />}
       {context}
-      {draft.require_review && <div className="ws-attachments"><span className="ws-attachment">
-        完成后由我验收
-        <button type="button" disabled={locked} aria-label="取消本次验收要求" onClick={() => {
-          onChange(draft.text); field.current?.focus();
-        }}><X size={16} strokeWidth={1.5} /></button>
-      </span></div>}
       {attachments.length > 0 && <div ref={animateList} className="ws-attachments ws-materials" role="group" aria-label="本次附件" aria-live="polite">{attachments.map((file,i) => {
         const loading=preparingFile(file.id), failed=missing.includes(file.id);
         const detail=distinctFileLabel(file,i,attachments);
@@ -216,6 +223,7 @@ export function Composer({ starting, botId, models, text, onChange, onSubmit, pl
           }} />;
       })}</div>}
       {limit&&<p className="ws-material-note" role="status">{limit}</p>}
+      {localFolders && botId && <FolderChip key={botId} bot={botId} open={showFolders} />}
       <div className="ws-composer-row">
         {!separateAction && <><input ref={input} type="file" multiple hidden aria-label="上传对话附件" onChange={(event) => {
           const files = Array.from(event.target.files ?? []);
@@ -232,10 +240,11 @@ export function Composer({ starting, botId, models, text, onChange, onSubmit, pl
             {expanded ? <X size={16} strokeWidth={1.5} /> : <Plus size={18} strokeWidth={1.5} />}
           </button>
           <div className="ws-extra-input" data-open={expanded} role="group" ref={toolsMenu}
-            aria-label="文件来源" onClick={event => {
+            aria-label={showInstructions ? "文件与补充记录" : "文件来源"} onClick={event => {
               if (event.target instanceof Element && event.target.closest("button")) close();
             }}>
               <button type="button" disabled={locked || full} onClick={() => pick()} aria-label="选择本机文件"><Paperclip size={18} strokeWidth={1.5} />本机</button>
+              {localFolders && <button type="button" disabled={locked} onClick={showFolders}><FolderOpen size={18} strokeWidth={1.5} />工作文件夹</button>}
               <button type="button" disabled={locked || full} onClick={() => setLibrary(true)}><Files size={18} strokeWidth={1.5} />我的文件</button>
               {me?.capabilities.includes("webdav_documents") && <button type="button" disabled={full} onClick={() => showDocuments(true)}><Cloud size={18} strokeWidth={1.5} />云端文档</button>}
               {me?.capabilities.includes("camera_capture") && <>
@@ -248,6 +257,10 @@ export function Composer({ starting, botId, models, text, onChange, onSubmit, pl
                   <Camera size={18} strokeWidth={1.5} />拍照
                 </button>
               </>}
+              {showInstructions && <button type="button" onClick={() => {
+                trigger.current?.focus();
+                showInstructions();
+              }}><History size={16} strokeWidth={1.5} />补充记录</button>}
           </div>
         </div></>}
         <textarea ref={field} rows={1} onFocus={close} aria-label={label} value={text} readOnly={locked}
@@ -297,26 +310,17 @@ export function Composer({ starting, botId, models, text, onChange, onSubmit, pl
           event.preventDefault();
           if (event.repeat || library || documents) return;
           if (working && alternate && !resumeCommand) {
-            if (!opening && !submitting && !uploading && !missing.length && draft.text) onAlternateSubmit?.();
+            if (!opening && !submitting && !uploading && !missing.length && hasText) onAlternateSubmit?.();
             return;
           }
           if (!disabled && (!working || followUp)) event.currentTarget.form?.requestSubmit();
         }} />
-        {!working && !separateAction && (
-          <button
-            type="button"
-            className="ws-composer-hint"
-            onClick={() => window.dispatchEvent(new CustomEvent("wency:search"))}
-          >
-            @ 引用文件 · / 技能 · 搜索工作空间
-          </button>
-        )}
         <div className="ws-composer-end">
           {models && <ModelSelection value={models} disabled={locked} />}
           {taskAction ?? <button className="ws-send" type="submit" disabled={disabled || starting || intent !== null}
             aria-label={submitLabel} title={submitLabel}>
             {submitting ? <Loader2 size={16} strokeWidth={1.5} className="animate-spin" /> :
-              sideCommand ? <MessageCircleQuestion size={18} strokeWidth={1.5} /> : <ArrowUp size={18} strokeWidth={1.75} />}
+              <ArrowUp size={18} strokeWidth={1.75} />}
           </button>}
         </div>
       </div>

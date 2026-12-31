@@ -203,6 +203,98 @@ async fn conversations_and_sync_are_isolated_between_users() {
 }
 
 #[tokio::test]
+async fn conversation_receipts_keep_older_failures_reachable() {
+    let (_dir, state, alice, bob) = setup().await;
+    let (_, chat) = call(&state, &alice, "POST", "/v1/conversations", Some(json!({}))).await;
+    let path = format!("/v1/conversations/{}", chat["id"].as_str().unwrap());
+    let (_, turn) = call(
+        &state,
+        &alice,
+        "POST",
+        &format!("{path}/turns"),
+        Some(json!({"text": "/echo hello", "client_msg_id": "start"})),
+    )
+    .await;
+    sqlx::query(
+        "WITH RECURSIVE n(v) AS (VALUES(1) UNION ALL SELECT v+1 FROM n WHERE v<41)
+         INSERT INTO turn_instructions(id,turn_id,client_msg_id,request_hash,status,created_at,applied_at)
+         SELECT v,?,v,v,'applied','t','t' FROM n",
+    )
+    .bind(turn["id"].as_str().unwrap())
+    .execute(&state.db)
+    .await
+    .unwrap();
+    let url = format!("{path}/instructions");
+    let (_, ok) = call(&state, &alice, "GET", &url, None).await;
+    assert_eq!(ok["has_older_issues"], false);
+    sqlx::query("UPDATE turn_instructions SET status='unconfirmed',text='check',applied_at=NULL WHERE id='1'")
+        .execute(&state.db).await.unwrap();
+    let (_, recent) = call(&state, &alice, "GET", &url, None).await;
+    assert_eq!(recent["has_older_issues"], true);
+    let earlier = format!("{url}?before_seq={}", recent["next_before_seq"]);
+    let (_, page) = call(&state, &alice, "GET", &earlier, None).await;
+    assert_eq!(page["items"][0]["text"], "check");
+    assert_eq!(page["has_older_issues"], false);
+    assert_eq!(
+        call(&state, &bob, "GET", &url, None).await.0,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn conversation_pinning_is_private_idempotent_and_precedes_pagination() {
+    let (_dir, state, alice, bob) = setup().await;
+    let path = "/v1/conversations";
+    let (_, old) = call(&state, &alice, "POST", path, Some(json!({"title": "你好"}))).await;
+    let id = old["id"].as_str().unwrap();
+    let chat = format!("{path}/{id}");
+    let patch = |pinned| Some(json!({"pinned": pinned}));
+    let (status, _) = call(&state, &bob, "PATCH", &chat, patch(true)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (_, original) = call(&state, &alice, "GET", &chat, None).await;
+    assert_eq!(original["pinned_at"], Value::Null);
+    let (renamed, pinned) = tokio::join!(
+        call(
+            &state,
+            &alice,
+            "PATCH",
+            &chat,
+            Some(json!({"title": "  今日行情  "}))
+        ),
+        call(&state, &alice, "PATCH", &chat, patch(true))
+    );
+    assert_eq!(renamed.0, StatusCode::OK);
+    assert_eq!(pinned.0, StatusCode::OK);
+    let (_, saved) = call(&state, &alice, "GET", &chat, None).await;
+    assert_eq!(saved["title"], "今日行情");
+    assert!(saved["pinned_at"].is_string());
+    let (_, sync) = call(&state, &alice, "GET", "/v1/sync", None).await;
+    assert_eq!(sync["conversations"][0]["pinned_at"], saved["pinned_at"]);
+    let (_, newer) = call(&state, &alice, "POST", path, Some(json!({}))).await;
+    sqlx::query("UPDATE conversations SET updated_at='2099-01-01T00:00:00.000Z' WHERE id=?")
+        .bind(newer["id"].as_str().unwrap())
+        .execute(&state.db)
+        .await
+        .unwrap();
+    let (_, recent) = call(&state, &alice, "GET", path, None).await;
+    assert_eq!(recent[0]["id"], newer["id"]);
+    let (_, again) = call(&state, &alice, "PATCH", &chat, patch(true)).await;
+    assert_eq!(again["pinned_at"], saved["pinned_at"]);
+    assert_eq!(again["updated_at"], saved["updated_at"]);
+    let first = "/v1/conversations?pinned_first=true&limit=1";
+    let (_, rows) = call(&state, &alice, "GET", first, None).await;
+    assert_eq!(rows[0]["id"], id);
+    assert_eq!(rows[0]["pinned_at"], saved["pinned_at"]);
+    let (_, next) = call(&state, &alice, "GET", &format!("{first}&offset=1"), None).await;
+    assert_eq!(next[0]["id"], newer["id"]);
+    let (_, unpinned) = call(&state, &alice, "PATCH", &chat, patch(false)).await;
+    assert!(unpinned["pinned_at"].is_null());
+    assert_eq!(unpinned["updated_at"], saved["updated_at"]);
+    let (_, rows) = call(&state, &alice, "GET", first, None).await;
+    assert_eq!(rows[0]["id"], newer["id"]);
+}
+
+#[tokio::test]
 async fn files_are_scoped_to_their_owner() {
     let (_dir, state, alice, bob) = setup().await;
     let boundary = "BOUNDARY";

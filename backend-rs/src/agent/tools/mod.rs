@@ -103,6 +103,7 @@ pub struct ToolCallContext {
 
 impl ToolCallContext {
     pub fn executor_scope(&self) -> String {
+        let base = crate::desktop::grants::base_scope(&self.user_id, &self.bot_id);
         match self
             .workspace_subdir
             .as_deref()
@@ -110,8 +111,8 @@ impl ToolCallContext {
             .map(|value| value.trim_matches('/'))
             .filter(|value| !value.is_empty())
         {
-            Some(subdir) => format!("{}/{}", self.user_id, subdir),
-            None => self.user_id.clone(),
+            Some(subdir) => format!("{base}/{subdir}"),
+            None => base,
         }
     }
 }

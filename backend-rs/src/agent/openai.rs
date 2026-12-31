@@ -275,6 +275,7 @@ impl OpenAIProvider {
 
         let mut buffers: HashMap<usize, (String, String, String)> = HashMap::new();
         let mut buffer = SseBuffer::new();
+        let mut complete = false;
         let mut stream = response.bytes_stream();
         while let Some(chunk) = stream.next().await {
             let chunk = chunk?;
@@ -283,12 +284,14 @@ impl OpenAIProvider {
                     continue;
                 };
                 let data = data.trim();
-                if data.is_empty() || data == "[DONE]" {
+                if data == "[DONE]" {
+                    complete = true;
                     continue;
                 }
-                let Ok(value) = serde_json::from_str::<Value>(data) else {
+                if data.is_empty() {
                     continue;
-                };
+                }
+                let value = serde_json::from_str::<Value>(data)?;
                 if let Some(usage) = value.get("usage") {
                     let input = usage
                         .get("prompt_tokens")
@@ -311,12 +314,29 @@ impl OpenAIProvider {
                         }
                     }
                 }
-                let Some(delta) = value
+                anyhow::ensure!(
+                    value.get("error").is_none_or(Value::is_null),
+                    "model provider stream failed"
+                );
+                let terminal = value
+                    .pointer("/choices/0/finish_reason")
+                    .and_then(Value::as_str);
+                let delta = value
                     .get("choices")
                     .and_then(Value::as_array)
                     .and_then(|choices| choices.first())
-                    .and_then(|choice| choice.get("delta"))
-                else {
+                    .and_then(|choice| choice.get("delta"));
+                if let Some(reason) = terminal {
+                    if !matches!(reason, "stop" | "tool_calls" | "function_call") {
+                        anyhow::ensure!(
+                            buffers.is_empty() && delta.and_then(|v| v.get("tool_calls")).is_none(),
+                            "model stopped before completing tools"
+                        );
+                    }
+                }
+                let was_complete = complete;
+                complete |= terminal.is_some();
+                let Some(delta) = delta else {
                     continue;
                 };
                 if let Some(text) = delta.get("content").and_then(Value::as_str) {
@@ -342,6 +362,10 @@ impl OpenAIProvider {
                     }
                 }
                 if let Some(calls) = delta.get("tool_calls").and_then(Value::as_array) {
+                    anyhow::ensure!(
+                        !was_complete || calls.is_empty(),
+                        "tool data after completion"
+                    );
                     for call in calls {
                         let index = call.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
                         let entry = buffers.entry(index).or_default();
@@ -366,7 +390,7 @@ impl OpenAIProvider {
         indexes.sort_unstable();
         for index in indexes {
             let (id, name, raw) = buffers.remove(&index).unwrap();
-            let arguments = serde_json::from_str(&raw).unwrap_or_else(|_| json!({"_raw": raw}));
+            let arguments = serde_json::from_str(&raw)?;
             calls.push(ToolCall {
                 id: if id.is_empty() {
                     format!("call_{index}")
@@ -379,6 +403,10 @@ impl OpenAIProvider {
             });
         }
         if !calls.is_empty() {
+            anyhow::ensure!(
+                complete && super::sse::valid_calls(&calls),
+                "incomplete or invalid tool calls"
+            );
             let _ = tx.send(ProviderEvent::ToolCalls(calls)).await;
         }
         let _ = tx.send(ProviderEvent::Done).await;

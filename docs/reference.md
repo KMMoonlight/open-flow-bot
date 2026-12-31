@@ -203,7 +203,9 @@ Compose 默认只在容器网络中提供浏览器侧车端口。使用 Compose 
 | GET/POST | `/v1/bots` | 当前用户的 Bot 列表/新建 |
 | GET/POST | `/v1/teams` | [群聊](#bot-teams)列表和创建 |
 | GET/PUT | `/v1/teams/{team_id}` | 时间线、成员、指派及群设置 |
-| POST | `/v1/teams/{team_id}/messages` | 用户发言、选择成员、引用及投递资料 |
+| POST | `/v1/teams/{team_id}/messages` | 用户发言、选择成员、引用及发送附件 |
+| GET | `/v1/teams/{team_id}/files` | 按成员权限筛选群文件 |
+| GET/PATCH/DELETE | `/v1/teams/{team_id}/files/{file_id}` | 下载、固定或撤回群内副本 |
 | GET/POST | `/v1/goals` | 目标列表/新建；`?bot_id=&status=` |
 | GET/POST | `/v1/memories` | Bot 记忆列表/新增；`?bot_id=` |
 | GET | `/v1/memories/search?q=` | 语义/子串记忆检索 |
@@ -211,11 +213,11 @@ Compose 默认只在容器网络中提供浏览器侧车端口。使用 Compose 
 | PATCH/DELETE | `/v1/goals/{id}` | 更新状态/目标、删除 |
 | GET/PATCH/DELETE | `/v1/bots/{id}` | Bot 详情/更新/归档；`POST /v1/bots/{id}/restore` 恢复 |
 | GET/PUT | `/v1/bots/{id}/settings` | Bot 级设置与工具 allowlist（覆盖用户级设置） |
-| GET/POST | `/v1/conversations` | 会话列表或新建。查询支持 `bot_id`、`limit`、`offset` 和 `summary_only=true`（简短脱敏标题，消息预览为空） |
+| GET/POST | `/v1/conversations` | 会话列表或新建。查询支持 `bot_id`、`limit`、`offset` 和 `summary_only=true`（简短脱敏标题，消息预览为空）。默认按更新时间倒序。`pinned_first=true` 时先按 `pinned_at` 倒序列出置顶对话，再按更新时间倒序列出其余对话，最后分页 |
 | GET | `/v1/conversations/{id}/messages` | 消息分页；`?limit=&after_seq=&before_seq=`，返回 `first_seq`/`last_seq`/`has_more` |
 | POST | `/v1/drafts/resolve` | 按设备所属账号只读查询[发送回执和可用附件](#draft-recovery) |
 | GET | `/v1/conversations/{id}/export?format=markdown\|json` | 导出会话 |
-| PATCH/DELETE | `/v1/conversations/{id}` | 重命名/归档/删除会话 |
+| PATCH/DELETE | `/v1/conversations/{id}` | 用 `title`（去除两端空白后 1 至 200 个字符）、`pinned` 或 `archived` 分别改名、置顶或归档。重复置顶保留原 `pinned_at`，取消置顶传 `false`。单独切换置顶保留 `updated_at`。DELETE 删除会话 |
 | GET | `/v1/conversations/{id}/branch-preview` | [分支预览](#branch-redo)，必填 `message_seq` |
 | POST | `/v1/conversations/{id}/branch` | 复制普通历史或用 `redo` 创建分支草稿 |
 | DELETE | `/v1/conversations/{id}/messages/{seq}` | 删除单条非 tool 消息 |
@@ -232,7 +234,7 @@ Compose 默认只在容器网络中提供浏览器侧车端口。使用 Compose 
 | POST | `/v1/turns/{id}/pause`、`…/resume` | 请求[主动暂停](#turn-pause)，或继续暂停及可恢复的中断任务 |
 | GET/POST | `/v1/turns/{id}/side` | 读取本地进度与[侧问](#turn-pause)记录，独立提问或转达指令 |
 | GET/POST | `/v1/turns/{id}/instructions` | 查询或提交[本回合补充](#turn-instructions) |
-| GET | `/v1/conversations/{id}/instructions` | 按 `before_seq` 翻页查询本会话补充记录 |
+| GET | `/v1/conversations/{id}/instructions` | 按 `before_seq` 翻页查询本会话补充记录。`has_older_issues` 表示更早的记录里有未加入本轮或送达状态未知的补充 |
 | GET | `/v1/executions` | 按状态、会话和游标筛选[执行记录](#execution-records) |
 | GET | `/v1/executions/decisions?review_only=false&offset=0` | 当前用户、当前设备可处理的决定与总数。每页 30 项 |
 | GET | `/v1/turns/{id}/execution` | 查询单次任务的进度、步骤、文件、参与者和用量 |
@@ -246,12 +248,12 @@ Compose 默认只在容器网络中提供浏览器侧车端口。使用 Compose 
 | POST | `/v1/snapshots/{id}/restore` | 传入保护回执和明确确认，返回核对结果 |
 | GET | `/v1/snapshots/recoveries` | 最近 30 条保护和恢复记录 |
 | GET | `/v1/snapshots/{id}/diff` | 查看快照与当前工作区的差异（stat、diff、未跟踪文件） |
-| GET | `/v1/notifications` | 通知收件箱；`?unread=true&bot_id=&limit=&offset=` |
+| GET | `/v1/notifications` | 服务端通知记录，支持 `?unread=true&bot_id=&limit=&offset=` |
 | POST | `/v1/notifications/{id}/read` | 标记已读 |
 | POST | `/v1/notifications/{id}/unread` | 标记未读 |
 | DELETE | `/v1/notifications/{id}` | 删除通知 |
 | POST | `/v1/notifications/read-all` | 将当前账号的通知标为已读，对话未读数保持不变 |
-| GET | `/v1/notifications/unread-count` | 通知中心的未读数 |
+| GET | `/v1/notifications/unread-count` | 服务端未读通知数 |
 | POST | `/v1/notifications/activity` | 同步可见内容的阅读记录，返回通知未读数、按对话汇总的 `conversation_unread` 和待处理事项 |
 | GET/POST | `/v1/web-push` | 查询或更新当前设备的浏览器推送设置 |
 | GET | `/v1/approvals?status=pending&turn_id=&limit=&offset=` | 当前有效的提问与审批。`turn_id` 可选，`status=all` 含历史记录 |
@@ -276,7 +278,7 @@ Compose 默认只在容器网络中提供浏览器侧车端口。使用 Compose 
 | GET/POST | `/v1/backups` | 列出/立即创建备份（`VACUUM INTO` + 工作区/文件目录 + `manifest.json`，可 AES-256-GCM 加密，按保留数清理） |
 | GET | `/v1/backups/{name}/verify` | 校验备份文件的 `PRAGMA integrity_check`；恢复仍只走 CLI（`admin restore`） |
 | GET/POST | `/v1/jobs` | 定时任务，prompt 中的 `@` 引用会在每次运行时展开。用 `PATCH/DELETE /v1/jobs/{id}` 修改或删除，`POST /v1/jobs/{id}/run` 立即运行，`POST /v1/jobs/{id}/runs/{run_id}/stop` 停止本次执行 |
-| GET | `/v1/skill-packages` | 本地市场清单及本账号安装记录 |
+| GET | `/v1/skill-packages` | 本账号安装记录，兼容字段 `catalog` 为空数组 |
 | GET | `/v1/skill-packages/search` | skills.sh 榜单（page 从 0 起）或关键词搜索（q 为 2 至 128 个字符） |
 | POST | `/v1/skill-packages/preview`、`/v1/skill-packages/install` | 预览、安装和更新技能包，手动导入及更新时核对内容摘要 |
 | GET/POST | `/v1/skill-packages/installed/{name}` | 查看技能包，按当前 revision 启用、停用或卸载 |
@@ -343,7 +345,7 @@ WebSocket 首帧：
 
 启用方法见[部署说明](../DEPLOY.md#conversation-queue)。空闲且待发列表为空时使用 `POST …/turns`。忙时选择排队或队列仍有待发项时使用 `POST …/queue`。选择直接执行时使用[当前回合补充接口](#turn-instructions)。队列提交成功表示服务端已受理。服务端独立派发，领取前的正文保存在待发列表中。
 
-两种新回合入口都支持可选布尔值 `require_review`，默认 `false`。对话选项中的「完成后由我验收」和原输入框的 `/review ` 前缀由 Web 客户端转换为该字段。正文、附件和该字段一起参与请求去重。发送后只绑定这一次交付，已有排队和直接执行偏好保持原值。输入框中以 `> ` 开头的引用行按原文保留，引用外的 `@` 仍可加载资料。
+两种新回合入口都支持可选布尔值 `require_review`，默认 `false`。Web 客户端发送普通消息时省略该字段，`/review` 保留为正文。重试旧版已提交的签收请求时沿用原请求内容。正文、附件和该字段一起参与请求去重。发送后只绑定这一次交付，已有排队和直接执行偏好保持原值。输入框中以 `> ` 开头的引用行按原文保留，引用外的 `@` 仍可加载资料。
 
 下表的相对路径均以 `/v1/conversations/{id}/queue` 为起点，认证使用设备令牌。成功响应为 `200` 和当前[队列快照](../admin/src/api-types/QueueResponse.ts)。所有操作都以当前账号和会话限定可见范围。
 
@@ -466,9 +468,9 @@ WebSocket 首帧：
 
 筛选可以重叠。`status` 取自回合，`action` 取自已观察到的状态、提问与工具活动，完成后的延迟事件保留原终态。普通完成回合的 `review_status` 为 `null`。阅读、下载、批注和点击通知各自保留本身的含义。`first_message_seq` 用于跨越最近 200 条消息的窗口定位原始任务，`/conversations/{conversation_id}?turn={id}` 可以直接打开。
 
-**按决定查询**　Web 端「待我处理」和「待验收」使用 `GET /v1/executions/decisions`，返回 [DecisionPage](../admin/src/api-types/DecisionPage.ts)。`items` 按更新时间倒序，`total` 是匹配的决定数量。同一回合里一个提问和一次写入分别计算。任务板只按最终交付签收一次，独立写入、预算和人工恢复各有入口。该列表也涵盖需要本人处理的待发队列、协作指令、已请求的投递及待核对回执。`review_only=true` 筛选个人签收与任务板最终验收。内容、版本和权限以打开后的原资源为准。
+**按决定查询**　`GET /v1/executions/decisions` 返回 [DecisionPage](../admin/src/api-types/DecisionPage.ts)。`items` 按更新时间倒序，`total` 是匹配的决定数量。同一回合里一个提问和一次写入分别计算。任务板只按最终交付签收一次，独立写入、预算和人工恢复各有入口。该列表也涵盖需要本人处理的待发队列、协作指令、已请求的投递及待核对回执。`review_only=true` 筛选个人签收与任务板最终验收。内容、版本和权限以打开后的原资源为准。
 
-**原处与历史**　消息的可选 `delivery` 标记关联交付状态，工具回复的 `approval` 指向对应的处理记录。通知列表读取时核对 `approval_status` 与 `review_status`。原审批、审批页、管理概览和列表按同一有效期与处理状态计算。Web 端提交审批时携带 `version`，过期或已有结果返回 `409`。历史客户端仍可按原有审批 ID 提交。详见[第二轮验收](product-upgrade-v2-acceptance.md)。
+**原处与历史**　消息的可选 `delivery` 标记关联交付状态，工具回复的 `approval` 指向对应的处理记录。读取通知记录时核对 `approval_status` 与 `review_status`。对话内审批、单项详情和管理概览按同一有效期与处理状态计算。Web 端提交审批时携带 `version`，过期或已有结果返回 `409`。历史客户端仍可按原有审批 ID 提交。详见[第二轮验收](product-upgrade-v2-acceptance.md)。
 
 **消息中的下载入口**　开启审阅后，`GET /v1/conversations/{id}/messages` 的最终回复可带 `outputs`，最多三个 [ChatOutput](../admin/src/api-types/ChatOutput.ts)。每项包含 `key`、展示用 `path` 和字节数 `size`。使用这条消息的 `turn_id` 和该 `key` 调用 `GET /v1/turns/{turn_id}/review/files/{key}/download`。服务端核对归属和快照，读取这一回合结束时的文件。文件名相同的后续写入保留各自的版本。即使最后的工具调用之后只有文件，入口也会跟随对应消息。
 
@@ -476,7 +478,7 @@ WebSocket 首帧：
 
 `GET /v1/turns/{id}/execution` 返回 [ExecutionDetail](../admin/src/api-types/ExecutionDetail.ts)。同一个读取事务获取摘要、最近 200 条重要事件和最多各 100 条审批、子代理及消息关联文件。`incomplete=true` 表示部分记录，例如事件过期、相关行截断或字段缺失。步骤按发生顺序显示，工具结果包含工具名、结果状态和耗时。输入、输出和总用量使用回合已记录值。`cost_usd` 返回已保存的正数费用，缺少可靠价格时返回 `null`，页面显示“价格待配置”。
 
-**可见范围**　入口按账号开放。列表、详情、游标和关联资源都检查用户归属，管理员查询也遵守同一范围。关闭入口返回 `403`，其他用户的回合或游标返回 `404`。目标使用交互请求首行、定时任务名称或来源标签。可疑凭证与结构化参数使用简短替代名。步骤使用预选字段，原始工具输入输出、审批回答、密钥和自动化提示词留在各自来源中。执行记录页与历史定位页的导航使用 `summary_only=true`。见[验收与回退](progress-acceptance.md#b1)。
+**可见范围**　入口按账号开放。列表、详情、游标和关联资源都检查用户归属，管理员查询也遵守同一范围。关闭入口返回 `403`，其他用户的回合或游标返回 `404`。目标使用交互请求首行、定时任务名称或来源标签。可疑凭证与结构化参数使用简短替代名。步骤使用预选字段，原始工具输入输出、审批回答、密钥和自动化提示词留在各自来源中。定时任务执行记录与历史定位页的导航使用 `summary_only=true`。见[验收与回退](progress-acceptance.md#b1)。
 
 <a id="task-review"></a>
 
@@ -536,7 +538,7 @@ Content-Type: application/json
 
 <a id="bot-teams"></a>
 
-### 个人 Bot 群聊
+### 个人群聊与协作群文件
 
 群聊默认开启。设置 `BOT_TEAMS_USER_IDS` 可限定账号，`BOT_TEAMS_ENABLED=0` 关闭写入。群详情的 `members[].avatar` 和 `people[].avatar` 分别提供助手和已加入账号的内置头像，空值时按原有规则自动生成。
 
@@ -577,9 +579,15 @@ Content-Type: application/json
 }
 ```
 
-**派发规则**　正文 1–8000 字。`mentions` 省略或为空时投给协调者，选择多人时按选择顺序各建一个独立子会话和一条指派。只有用户的结构化 `mentions` 参与分派。文本、网页、引用和回复中的 `@` 均作为内容。返回 `202` 和 `message_id`、`assignments`。重试使用相同请求 ID 和相同载荷，变更内容使用新 ID。版本过期或复用标识提交不同内容返回 `409`。
+**派发规则**　正文最多 8000 字，发送群文件时可以留空。`mentions` 省略或为空时，个人群投给协调者，协作群仅发送消息。选择多人时按选择顺序各建一个独立子会话和一条指派。只有用户的结构化 `mentions` 参与分派。文本、网页、引用和回复中的 `@` 均作为内容。返回 `202` 和 `message_id`、`assignments`。重试使用相同请求 ID 和相同载荷，变更内容使用新 ID。版本过期或复用标识提交不同内容返回 `409`。
 
-**资料与权限**　可选本群最多 4 条消息，每条取前 2000 字的正文。最多选择 4 个通过 `POST /v1/files` 上传的 UTF-8 文本文件，每个上限 128 KiB，扩展名为 TXT、MD、CSV、JSON。读取时校验所属账号、存储目录、大小和摘要，核对用户与 Bot 两层 `read_file` 授权、群开关、成员开关及本次选择。成员模型收到当前正文、明确选择的资料、自己的 Bot 身份和群内分工。私聊历史、私有提示、记忆、凭证和其他群材料保持独立。本阶段给模型的工具列表为空。
+**资料与权限**　可选本群最多 4 条消息，每条取前 2000 字的正文。个人群最多选择 4 个通过 `POST /v1/files` 上传的 UTF-8 文本文件，每个上限 128 KiB，扩展名为 TXT、MD、CSV、JSON。读取时校验所属账号、存储目录、大小和摘要，核对用户与 Bot 两层 `read_file` 授权、群开关、成员开关及本次选择。成员模型收到当前正文、明确选择的资料、自己的 Bot 身份和群内分工。私聊历史、私有提示、记忆、凭证和其他群材料保持独立。本阶段给模型的工具列表为空。
+
+**协作群文件**　旧部署使用 `/v1/teams/{team_id}`，首次邀请同事后 `shared=true`，即使同事都退出也保持协作模式。新客户端按[迁移方案](../design/tauri-local-agent.md)用 `/v1/shared-teams/{id}` 访问独立共享群。两种群均使用以下文件操作，群文件 ID 只在所属群里有效。已有个人附件仍按原权限保存，分享时由本人重新选择。
+
+- 向群的 `/messages` 发送 `attachments` 数组，每项为 `{"name":"记录.md","base64":"..."}` 或本群文件 `{"id":"tf-..."}`。界面在点击发送时才上传，随消息原子发布，每条最多 4 个文件，单个上限 128 KiB，支持 UTF-8 的 TXT、MD、CSV、JSON。上传副本占发送者的文件配额。新增成员从接受邀请后的下一条消息开始可见。再次使用的附件和引用消息须对当前全体成员可见。
+- `GET /files` 可传 `q`、`mine`、`pinned` 和 `offset`。按原始消息倒序，每页展示 20 条，第 21 条表示还有下一页。`GET /files/{file_id}` 供预览和下载。观察者仅可读。群主与执行者用 `PATCH /files/{file_id}` 提交 `{"pinned":true}` 或 `{"pinned":false}`，固定状态对有权访问该文件的成员生效。
+- 群主或有发送权限的原发送者可用 `DELETE /files/{file_id}` 撤回群文件。历史消息保留附件名称，下载和复用链接失效。撤回仅处理群内副本。退群、移除和重新入群后按当前成员关系重新校验。
 
 **运行与用量**　每个账号的群指派串行执行，排队和运行合计最多 32 项。按被点名 Bot 的配置解析模型，核对上下文和当日额度，单次输出上限 2048 tokens，超时 90 秒。指派回执包含 `provider`、`model`、`session_id`、`response_id` 和用量，计入账号当日与累计用量。模型未回传用量时可用 `estimated` 识别估算。状态依次为 `queued`、`running`，终态为 `completed`、`blocked`、`failed` 或 `interrupted`。服务重启将待处理和执行中的指派标记为 `interrupted`，后续由用户重新发起。停用后保留只读历史。
 
@@ -599,7 +607,7 @@ Content-Type: application/json
 | `/reports/drafts/{id}` | POST `DraftChange` | 文档支持 `edit`、`confirm`、`send`、`reconcile`、`cancel`。旧周报仅在投递结果未知时允许 `reconcile`，核对已有回执。 |
 | `/file-checks`、`/file-checks/download` | POST `CheckFile`，GET 同名查询字段 | `kind=upload` 对应本人上传 ID，`turn` 对应交付回合和文件键，`board` 对应任务板和运行 ID。下载携带检查返回的 `sha256`。 |
 | `/turns/{turn_id}/workbench` | GET 面板，POST `DevAction` | `read`、`fork`、`save`、`check`、`commit`、`merge`、`terminal`、`cli`、`preview`、`status`、`input`、`stop`。写入带版本，提交与合并还需 `confirm` 匹配版本。运行位置由执行器决定。 |
-| `/skill-library` | GET 列表、POST `SkillDraft` | `POST /skill-library/{skill_id}` 支持 `repair`、`update`、`test`、`activate`、`disable`。试跑和授权后选择版本，`POST /skill-library/{skill_id}/run` 校验锁定版本和输入范围。 |
+| `/skill-library` | GET 本账号版本记录，兼容字段 `templates` 为空数组。POST `SkillDraft` 需指定已验收的 `turn_id` 或 `board_id` | `POST /skill-library/{skill_id}` 支持 `repair`、`update`、`test`、`activate`、`disable`。试跑和授权后选择版本，`POST /skill-library/{skill_id}/run` 校验锁定版本和输入范围。 |
 | `/memory-control` | GET 中心，POST `MemoryEdit` | `create`、`edit`、`confirm`、`remove`、`inject`、`sync`、`reindex`。`GET /memory-control/uses/{task_id}` 查询实际使用的版本与作用范围。 |
 | `/web-push` | GET 设备状态，POST `WebPushChange` | `enable`、`quiet`、`disable`。服务端只向允许的浏览器推送端点发送空载荷。设备登录后获取站内内容。 |
 | `/users/{user_id}/resources` | GET | 本人或管理员查看账号执行器和模型配额。 |
@@ -784,18 +792,24 @@ curl -sS -X PUT https://agent.example.com/v1/settings \
 | 浏览器 | 页面浏览、检查、导航键、同站点普通链接、可核实的同站点 GET 搜索 | 普通编辑、关闭页面、同站点常规文件下载、调整显示、管理普通对话框 | 输入密码、验证码或支付信息，提交表单、付款、发送、授权、删除，跨站或可执行文件下载，用途不明的操作控件，自动接受确认框、执行脚本、CDP 输入、删除凭证 |
 | 目标、待办、记忆 | 列表、对话搜索、清空空列表 | 新增、更新、移除单项目标或待办，清空仅有一条的待办 | 清空两条及以上待办，删除匹配的长期记忆 |
 | 检索和媒体 | 搜索、网页提取 | 图片和视频的生成与分析 | 分析敏感路径下的文件 |
-| 技能与连接 | 查询技能、市场和连接状态 | 安装 Wency 内置技能，或在新目录创建 `SKILL.md` | 安装外部技能，更新或删除已有技能、写入或删除附属文件、启用新工具连接 |
+| 技能与连接 | 查询技能、市场和连接状态 | 在新目录创建 `SKILL.md` | 安装外部技能，更新或删除已有技能、写入或删除附属文件、启用新工具连接 |
 | 外部工具 | 查询工具、经核实的只读调用 | 经核实的可逆操作 | 发送、发布、付款、删除、提权、运行命令、传入敏感参数，以及没有可信范围声明的调用 |
 
 **定时任务与预算**　普通文字计划可以直接创建、改期和恢复。执行频率、重试和补跑次数本身不触发审批。计划运行时，每项工具调用仍按实际后果判断风险。无人值守时，系统会阻止需本人审批的操作。用户设置的每日令牌预算和最大执行步数继续生效。达到每日预算后，新一轮模型任务会停止执行，批准计划也不会增加额度。详见[限流、审计与预算](#限流审计与预算)。
 
 **生效范围**　同名创建技能会保留原技能并返回重名提示，更新要单独发起。创建技能不运行脚本，也不授予连接权限。文件写入前比较目标内容，移动前检查源和目标，待办清空前在事务中核对条目。浏览器根据实际控件、表单、按键和来源判断，下载入口也检查它会点击的控件。执行前复查目标，发生变化时停止使用旧授权。工具参数里伪造的分级和快照会被替换。
 
-**外部工具**　部署方可在可信插件清单的工具条目设置 `effect` 为 `read_only` 或 `reversible`。HTTP MCP 服务由 API 进程的环境变量 `WENCY_MCP_TOOL_EFFECTS` 指定，格式为 JSON 数组，例如 `[{"user_id":"u1","server_id":"s1","url":"https://example.org/mcp","tool":"lookup","effect":"read_only"}]`。修改环境变量后重启 API。账号、已启用的服务、地址和原始工具名需要全部匹配。仅有服务自报的 `readOnlyHint` 不会降低风险，明确的破坏性标记、风险参数或插件高风险命令优先。未配置、声明冲突和未识别的工具保留高风险。`tool_call` 展开后逐项检查。
+**外部工具**　桌面沙箱内置的 CSV 统计和时区换算按只读处理。系统核对本机执行环境、服务命令、启动参数和工具身份。同名外部服务仍按其可信声明分级，敏感参数优先触发审批。部署方可在可信插件清单的工具条目设置 `effect` 为 `read_only` 或 `reversible`。HTTP MCP 服务由 API 进程的环境变量 `WENCY_MCP_TOOL_EFFECTS` 指定，格式为 JSON 数组，例如 `[{"user_id":"u1","server_id":"s1","url":"https://example.org/mcp","tool":"lookup","effect":"read_only"}]`。修改环境变量后重启 API。账号、已启用的服务、地址和原始工具名需要全部匹配。仅有服务自报的 `readOnlyHint` 不会降低风险，明确的破坏性标记、风险参数或插件高风险命令优先。未配置、声明冲突和未识别的工具保留高风险。`tool_call` 展开后逐项检查。
 
 **识别边界**　文件规则覆盖显式凭证路径，例如 `.env`、私钥、`.ssh`、`.aws`，示例配置 `.env.example` 等除外。命令判断依据已识别的命令和参数，页面判断依据当前控件及表单，二者都不能完整推断任意脚本或网站内部行为。对普通文档、提示词或技能正文中提到的操作，在实际调用时再分级。
 
-**审批模式**　默认 `dangerous` 允许使用已保存的匹配授权。`strict` 只对高风险操作逐次请求授权。`APPROVE_ALL_SHELL` 只对高风险 Shell 命令和启动进程的高风险命令逐次请求授权。钩子可阻止调用或说明高风险操作的审批原因。智能模式 `smart` 对可交由辅助模型评估的高风险命令进行分流，超时或判断不明时交给用户。关闭审批的设置继续生效。已存在的待处理请求保留原处理流程。
+**审批模式**　默认「帮我批准」（`APPROVAL_MODE=smart`）。账号可在「偏好设置 → 审批与自主性」切换。助手单独指定的模式优先于账号设置。启动时，沿用旧全局默认值 `dangerous` 的工作区会采用新的默认值。部署仍指定 `dangerous`、已有严格或关闭设置、账号及助手单独保存的选择均保留。已有待审批请求继续原流程。
+
+**自动审查**　普通搜索、网页正文提取和工作区内普通文件读取直接执行。交互对话遇到需要审查的命令时，系统会额外向当前模型发送一次独立请求，提供本轮用户原话、已生效的补充和具体操作参数。审查调用没有工具权限，会产生模型用量。只有符合只读命令范围且与任务相关的操作才能凭明确同意执行一次。明确拒绝时助手收到阻止原因，可以改用安全的做法。超时 20 秒、回复不完整或结论不明确时，转交本人决定。凭证、授权、删除、覆盖和实际运行脚本等操作保留原审批规则。
+
+**批量读取**　助手应直接调用可用的搜索、网页提取和文件工具。遇到仅包装此类读取的 `execute_code`，审查可以建议改用原工具。系统跳过脚本，把建议返回助手，下一步暂时隐藏命令、进程和代码执行工具。每轮最多引导一次，需要有足够的剩余步数。重新提出的工具调用逐项检查权限和风险。
+
+**其他选择**　`dangerous` 对高风险操作请求本人审批，和 `smart` 一样可使用已保存的匹配授权。`strict` 对高风险操作逐次请求授权。开启 `APPROVE_ALL_SHELL` 后，高风险 Shell 命令和启动进程的高风险命令逐次交给用户确认。钩子可阻止调用或指定审批原因。关闭审批的设置继续生效。
 
 **执行与恢复**　审批时回合进入 `waiting_approval`，服务端写入 `approvals` 表并推送 `approval.requested`。用户通过 `/v1/approvals/{id}/decision` 决定。只有提供长期授权规则的操作可选择 `allow_always`，规则保存在当前用户的 `always_allow_commands`。动态网页控件只接受本次授权。系统硬性限制和账号 `deny_commands` 继续直接阻止命令。无人值守时遇到需要本人决定的操作会停止该调用。`execute_code` 内的高风险工具调用须在外层单独发起。用户在管理页面直接操作仍遵循该入口的权限和确认规则。
 
@@ -853,6 +867,10 @@ POST   /v1/conversations/{id}/messages/{seq}/regenerate
 
 ### Job 可靠性
 
+「定时任务」默认打开「任务管理」。每行的「运行记录」通过 `GET /v1/jobs/{id}/runs` 查看最近 20 次运行。切换到「执行记录」可查看当前账号全部定时任务的运行记录，包括手动运行、按计划运行和事件触发的已有任务。独立事件投递和普通对话不进入该列表。
+
+`GET /v1/job-runs` 按开始时间和运行 ID 倒序返回 `{items, next_before}`，每页最多 20 条。每条包含当前任务名 `job_name` 和运行记录 `run`。可用 `job_id` 筛选任务。查询下一页时保持筛选条件，把 `next_before` 作为 `before` 传入。末页游标为空。任务和游标限定在当前账号与筛选范围内，失效或范围外的查询返回空列表。启用执行详情且有关联回合时，可以从记录打开详情。
+
 通过 `POST /v1/jobs`、`POST /v1/webhooks` 或 `cronjob.create` 新建时，省略 `enabled` 表示暂停。启用可显式传入 `enabled: true` 或对对应对象发起 PATCH。更新时省略该字段保留已有状态。暂停的计划没有下次运行时间，Webhook 也不能代为启动。用户仍可手动运行一次，结束后保持暂停。
 
 用户在对话中直接指定时间和执行内容，例如「以后每周五上午 9 点核对项目进度」，助手在有 `cronjob` 权限时创建一条已启用的任务并回复下次执行时间。网页发送消息或排队时传入 `timezone`（IANA 时区），指令中明确指定的北京时间、上海时间或 UTC 优先。任务沿用当前助手和对话。重试同一次发送应复用 `client_msg_id`。缺少执行时间或内容时先澄清。
@@ -896,8 +914,10 @@ GET    /v1/memories/search?q=...
 DELETE /v1/memories/{id}
 ```
 
-- 手动记忆来自 `memory` 工具或 API
-- `AUTO_MEMORY=1` 时，每个成功 turn 后会调用模型提取 0-3 条长期事实
+- `AUTO_MEMORY=1` 为默认值，API 启动时同步实例默认值，账号「偏好设置 → 自动记忆」和 Bot 的单独设置继续生效。关闭后停止自动积累，已有记忆仍可使用。记忆管理中的「自动使用有效记忆」单独控制上下文注入。
+- 助手在个人对话和任务执行中主动调用 `memory`，记住稳定偏好、项目约定和已核实的环境事实。临时要求、明确要求跳过记录的当轮消息，以及禁用记忆工具的助手均跳过自动学习。旧版写入接口保留供集成使用。
+- 成功的个人对话未调用记忆写入工具时，服务端可额外请求一次当前模型，从本轮用户输入、成功使用的工具名称和最终任务报告中提取 0 至 3 条事实。提取使用最近有效记忆辅助去重，跳过附件预览、工具原始输出和过往对话。只处理新交互，不回填历史。提取会产生模型用量，失败时保留原回复。
+- 每条自动记忆最多 320 字，按账号和助手隔离，并保留来源对话。普通模式在新对话或会话快照刷新后读取新记忆，纠正和删除使该助手的本机快照失效。启用记忆管理时，新事实直接生效，识别为替换的建议仍需确认。纠正和删除保留旧内容的指纹以拦截相同内容再次自动写入。
 - 配置 `EMBEDDING_MODEL` 且 `OPENAI_API_KEY` 可用时，记忆会生成 embedding，搜索走余弦相似度；新记忆与已有条目的 cosine ≥ 0.98 时视为同一条事实，更新来源/时间而不再重复写入；写入前拒绝含凭证/密钥或指令注入、外泄模式的文本
 - 上下文注入时按最近一条用户消息的 embedding 对记忆做相关性排序（最多 50 条），而不是只按创建时间取前 100 条；没有 embedding 时回退到最近记忆
 - 没有 embedding 时回退到 LIKE 子串检索
@@ -1294,19 +1314,22 @@ PUT /v1/devices/{device_id}/push
 {"token":"https://notify.example.com/wency","provider":"webhook"}
 ```
 
-普通回复和任务完成（`turn.completed`）、子任务完成（`subagent.completed`）计入对应对话的未读数。活动接口的 `conversation_unread` 按对话返回 `conversation` 和 `count`，只列出有未读结果的对话。普通完成事件不进入通知中心，也不触发浏览器推送。设备 Webhook 沿用原订阅设置。
+普通回复和任务完成（`turn.completed`）、子任务完成（`subagent.completed`）计入对应对话的未读数。活动接口的 `conversation_unread` 按对话返回 `conversation` 和 `count`，只列出有未读结果的对话。普通对话完成时保留应用内弹窗和对话未读，浏览器推送继续跳过普通对话完成事件。设备 Webhook 沿用原订阅设置。
 
 活动明细 `items` 每次最多返回 500 条。客户端可用 `viewing` 提交当前可见的回合或子任务对话 ID，最多 100 个。这些记录优先返回，只有在 `seen` 提交对应记录 ID 后才会标为已读。
 
-应用内通知收件箱保留以下事件及其入口。
+工作空间使用活动接口中的 `created_at` 和记录 ID 识别新事件。首次同步建立起点，后续只在右上角提示以下四类事件。已在当前窗口可见的结果和卡片跳过提示。
 
-- 审批请求：`approval.requested`
-- 明确约定验收的交付 `turn.completed`、失败 `turn.failed`、子任务中断 `subagent.failed` 和运行异常提醒
-- 通知数据的 `deep_link` 包含 Web 控制台路径：
-  - `/approvals`，审批 ID 在 `approval_id` 字段中
-  - `/conversations/{conversation_id}`
+| 通知 | 活动类型 | 定位 |
+| --- | --- | --- |
+| 任务执行成功 | `turn.completed` | 对应回合或回复 |
+| 任务执行失败 | `turn.failed` | 对应回合或原对话 |
+| 任务需要审批 | `approval.requested` 且 `pending_request=approval` | 原审批卡片 |
+| 助手追问 | `approval.requested` 且 `pending_request=question` | 原追问卡片 |
 
-`/v1/notifications` 和 `/v1/sync` 都会返回未读通知。
+有效的 `ask_user` 请求标为 `question`，其他有效授权请求标为 `approval`。其余事件的 `pending_request` 为 `null`。单项审批链接为 `/approvals/{approval_id}`，已处理时保留结果。关闭弹窗不会提交阅读回执或审批决定。
+
+`/v1/notifications` 和 `/v1/sync` 继续返回服务端未读记录，包含子任务或运行异常等不触发弹窗的事件。
 
 后端直接向已注册的设备 Webhook 发送通知。配置 `PUSH_WEBHOOK_URL` 后，审批和 turn 事件也会 POST 到该地址，可接入 ntfy、Slack relay 或自建服务；载荷的 `targets` 保留为空数组。`/v1/devices/{device_id}/push` 的 `provider` 只接受 `webhook`。
 
@@ -1331,7 +1354,7 @@ docker compose logs -f executor
 - `EXECUTOR_TOKEN` 是 api 与 executor 之间的共享密钥，必须改。
 - `BROWSER_TOKEN` 是 executor 与 browser 之间的共享密钥，必须改，且不能与 `EXECUTOR_TOKEN` 相同。
 - 设备 token 只存 SHA-256，可随时撤销。
-- 无人值守时阻止需要本人审批的高风险操作。高风险操作逐次审批可用 `APPROVAL_MODE=strict`，辅助模型分流可用 `APPROVAL_MODE=smart`。
+- 无人值守时阻止需要本人审批的高风险操作。默认使用 `APPROVAL_MODE=smart`，高风险操作逐次审批可用 `APPROVAL_MODE=strict`。
 - Compose 给执行器挂载 `/workspace`、`/files` 和 `/snapshots`。执行器负责保存快照，默认命令沙箱只能访问当前作用域的工作区和文件库。
 - browser 容器无持久卷、无端口映射；浏览器进程即使被页面逃逸，也只能看到容器内部。
 - `web_extract` 与 `browser open` 默认阻止 localhost、私网、link-local 和云 metadata 地址；`web_extract` 手动跟随重定向并逐跳校验。需要在局域网/本机调试时设 `ALLOW_PRIVATE_URLS=1`；`WEB_BLOCKLIST=example.com,...` 可按域名（含子域）屏蔽站点。
@@ -1360,7 +1383,7 @@ docker compose logs -f executor
 - mock / OpenAI 兼容 / OpenAI Responses / Anthropic Messages / 原生 Gemini / AWS Bedrock Converse / Azure OpenAI 模型，流式输出（Bedrock 当前为非流式），多级 provider fallback（fallback 使用目标 provider 的默认模型；未配置的 provider 跳过，不静默降级到 mock）
 - 工具：shell、process（后台进程，支持 status/wait/write/kill）、read_file、write_file、patch、delete_file、move_file、make_dir、list_dir、send_file、view_image、grep、glob、session_search、todo、web_search、web_extract、browser、memory、skills、subagent、插件工具（`plugin__<plugin>__<tool>`，shell/webhook，按后果分级）、MCP（`tool_search` / `tool_describe` / `tool_call` 按需发现）、`execute_code`（Python 脚本通过回环/内网工具桥调用 allowlist 内的工具，嵌套调用同样受 Bot 工具 allow/deny 约束）、`vision_analyze`、`image_generate`、`video_analyze`、`video_generate`、`manage_connections`、`manage_catalog`
 - 浏览器侧车：打开页面、前进/后退、文本/DOM 快照、点击、输入、按键、滚动、控制台日志、图片列表、截图、下载、多标签页、页面内 JS `exec`、CDP allowlist、对话框处理、加密凭证库自动填表
-- 按操作后果分级、高风险操作审批、`allow_always`、可选推送 webhook；`execute_code` 始终审批且不能 always-allow，脚本内无法中途弹审批的高风险调用直接拒绝
+- 按操作后果分级、高风险操作审批、`allow_always`、可选推送 webhook；审批开启时实际运行 `execute_code` 需要单次批准，脚本内无法中途弹审批的高风险调用直接拒绝
 - WebSocket 事件、`/v1/sync`
 - 文件上传/下载/Range、消息附件；工作区快照与回滚
 - 定时任务、会话心跳（按会话持久化周期 prompt，最短 60 秒，仅空闲时触发，遗漏 tick 合并为一次，支持暂停/恢复/清除，受 `scheduler_paused` 约束；两者的 prompt 都在运行时展开 `@` 文件/URL 引用）、SKILL.md 技能（`skill_view(name, path)` 可读 `references/` 补充文件，`skill_manage` 可写入/删除这些文件，路径规范化防逃逸）、按 token 预算滚动摘要 + 旧工具结果微压缩、FTS5（CJK trigram）全文检索
@@ -1433,11 +1456,11 @@ cargo llvm-cov --all-targets --summary-only
 <a id="skill-market"></a>
 ## 技能市场和安装包
 
-技能按账号共享。「资料库 → 技能」默认显示 Wency 内置技能、[skills.sh](https://skills.sh) 榜单和 OpenAI 精选项。搜索词达到两个字符时，默认同时搜索本地清单和 skills.sh。选择 Wency、OpenAI 或精选分类时仅在本地过滤。外部服务中断时可在原处重试，内置清单、已安装技能和本地导入仍可用。市场安装和个人技能默认可用，`SKILL_VERSIONS_ENABLED` 只控制原有的版本模板。
+侧栏「技能」的市场只显示 [skills.sh](https://skills.sh) 榜单。输入至少两个字符搜索，清空后回到榜单。外部服务中断时可在原处重试，也可使用已安装的技能、个人技能和本地导入。账号有版本记录时显示「技能版本」。`SKILL_VERSIONS_ENABLED` 控制已验收交付生成草稿和版本试跑、启用、更新。
 
 - 点击 skills.sh 结果标题查看原页面，点击「安装」直接添加。服务端读取 skills.sh 公开网页使用的榜单和搜索接口，首页缓存 5 分钟。榜单逐页加载，关键词搜索取前 100 条，保留来源为公开 GitHub 仓库且标识符合 Wency 命名规则的条目。安装从 `codeload.github.com` 读取默认分支，在仓库中按 SKILL.md 的 name 精确匹配。遇到同名目录时，改用 GitHub 目录链接指定目标。
 - 从 GitHub 安装可粘贴 `https://github.com/openai/skills`，在目录中选择 `skills/.curated/pdf`，或直接粘贴 [技能目录](https://github.com/openai/skills/tree/main/skills/.curated/pdf) 或对应的 SKILL.md 文件页。仓库根地址取默认分支，目录和文件链接使用地址中的单段分支、标签或提交号。私有仓库、名称含斜杠的分支或压缩后超过 32 MB 的仓库可改选本地技能文件夹。
 - 本地接受 UTF-8 的 SKILL.md、ZIP 和保留相对路径的文件夹。说明遵循 [Agent Skills 格式](https://agentskills.io/specification)，以 YAML 头部提供 name 和 description，正文最多 10 万字。单个技能限 256 个文件、解压后合计 12 MB，每个账号最多 128 个安装包。附带脚本和依赖清单按文件保存，安装仅写入技能文件，执行脚本、安装依赖和授权工具需另行操作。声明的工具是作者写明的要求。运行时仍需对应的环境、工具和审批，`skill_view` 可按相对路径读取 200 KB 以内的 UTF-8 附属文本。
-- 在对话里发送“从 skills.sh 搜索 find-skills”、技能详情链接、GitHub 链接或附上已上传的 SKILL.md 或 ZIP。助手经 `manage_catalog` 搜索或安装，搜索时仅 `kind=skills.sh` 查询外部目录，写入同时检查 `skill_manage` 权限。安装请求的 `items` 只含一项，kind 为 skill，id 取市场标识、skills.sh 详情链接、GitHub 链接或当前对话附件的 `file:<file_id>`，多技能包用 path 指定目录。外部安装按高风险操作处理，实际决策取决于账号审批设置。批准后复查权限和包内容，变更后重新发起。
-- 安装完成后，当前账号的助手在下一步看到新索引。输入 `/` 选择技能。「已安装」显示版本、来源和启用状态，点击「详情」查看正文、文件、脚本和声明的工具。更新从原来源检查，本地包重新选择同名文件或文件夹。停用后从索引、技能调用和定时任务挂载中移除，重新启用即可恢复。定时任务已有引用时先解除引用再卸载。卸载删除已安装副本，原始附件仍遵循文件管理规则。
-- 预览和安装使用 multipart/form-data。request 字段为序列化的 PackageRequest，source 为 `market:技能名`、`https://skills.sh/作者/仓库/技能名`、GitHub 链接或 `local`。本地上传用重复的 file 字段，filename 为相对路径。若响应包含 choices，则选定 path 再预览。首次安装内置或 skills.sh 技能可仅提交 source。其余导入带回预览的 digest 和 path，更新还需原 revision。启停和卸载分别提交 action 为 `enable`、`disable` 或 `uninstall` 及当前 revision。安装包独立存放在账号技能目录的 `.installed` 下，旧版个人技能目录保持原样。默认 `GET /v1/skills` 包含已启用安装包，加 `?personal=true` 只列出自编技能。
+- 在对话里发送“从 skills.sh 搜索 find-skills”、技能详情链接、GitHub 链接或附上已上传的 SKILL.md 或 ZIP。助手经 `manage_catalog` 搜索或安装，本地技能搜索只返回个人技能和已启用的安装包，`kind=skills.sh` 查询外部目录。写入同时检查 `skill_manage` 权限。安装请求的 `items` 只含一项，kind 为 skill，id 取 skills.sh 详情链接、GitHub 链接或当前对话附件的 `file:<file_id>`，多技能包用 path 指定目录。外部安装按高风险操作处理，实际决策取决于账号审批设置。批准后复查权限和包内容，变更后重新发起。
+- 安装完成后，当前账号的助手在下一步看到新索引。输入 `/` 选择技能。「已安装」显示版本、来源和启用状态，点击「详情」查看正文、文件、脚本和声明的工具。更新从原来源检查，本地包重新选择同名文件或文件夹。原来从 Wency 安装的 `market:` 副本可查看、启停和卸载，已下架的来源不提供更新或重装。停用后从索引、技能调用和定时任务挂载中移除，重新启用即可恢复。定时任务已有引用时先解除引用再卸载。卸载删除已安装副本，原始附件仍遵循文件管理规则。
+- 预览和安装使用 multipart/form-data。request 字段为序列化的 PackageRequest，source 为 `https://skills.sh/作者/仓库/技能名`、GitHub 链接或 `local`。本地上传用重复的 file 字段，filename 为相对路径。若响应包含 choices，则选定 path 再预览。首次安装 skills.sh 技能可仅提交 source。其余导入带回预览的 digest 和 path，更新还需原 revision。启停和卸载分别提交 action 为 `enable`、`disable` 或 `uninstall` 及当前 revision。安装包独立存放在账号技能目录的 `.installed` 下，旧版个人技能目录保持原样。默认 `GET /v1/skills` 包含已启用安装包，加 `?personal=true` 只列出自编技能。

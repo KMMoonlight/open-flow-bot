@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { api, errorMessage } from "@/api";
+import { desktop } from "@/desktop/bridge";
 import { useAuth } from "@/auth";
 import { Tabs } from "@/components/primitives";
 import { Button, ErrorBanner, Field, Input, Modal, Select, Textarea } from "@/components/ui";
@@ -22,7 +23,7 @@ export function McpDialog({ server, onClose, onSaved }: {
   onSaved: (server: McpServer) => void;
 }) {
   const auth = useAuth();
-  const admin = auth.me?.user.role === "admin";
+  const allowCommand = !!desktop?.local || auth.me?.user.role === "admin";
   const token = auth.token!;
   const formId = useId();
   const formRef = useRef<HTMLFormElement>(null);
@@ -39,7 +40,7 @@ export function McpDialog({ server, onClose, onSaved }: {
   const options = names.map(name => <option key={name} value={name}>{name}</option>);
   const pending = method === "paste" && !entries.length;
   const stdio = form.transport === "stdio";
-  const blocked = stdio && !admin;
+  const blocked = stdio && !allowCommand;
   const usesSecrets = stdio ? Object.keys(form.env).length > 0 : form.auth !== "none";
   const written = useRef(new Map<string, string>());
 
@@ -94,7 +95,7 @@ export function McpDialog({ server, onClose, onSaved }: {
     setError("");
     setBusy(true);
     try {
-      const { body, secrets } = requestFor(form, admin, written.current);
+      const { body, secrets } = requestFor(form, allowCommand, written.current);
       for (const secret of secrets) {
         await api.put("/v1/secrets/" + secret.name, token, { value: secret.value });
         written.current.set(secret.value, secret.name);
@@ -178,7 +179,7 @@ export function McpDialog({ server, onClose, onSaved }: {
               </div>
             )}
             {!invalid && <>
-              {method === "manual" && !server && admin && (
+              {method === "manual" && !server && allowCommand && (
                 <Field label="连接方式">
                   <Select value={form.transport} onChange={e => update({ transport: e.target.value as McpDraft["transport"] })}>
                     <option value="http">远程地址（HTTP）</option>
@@ -193,10 +194,10 @@ export function McpDialog({ server, onClose, onSaved }: {
               </Field>
               {blocked ? <ErrorBanner message="仅管理员能启动 stdio 服务。可切换到「通过链接」连接远程服务。" /> : stdio ? <>
                 <Field label="启动命令">
-                  <Input placeholder="npx" value={form.command} onChange={e => update({ command: e.target.value })} required />
+                  <Input placeholder={desktop?.local ? "例如 node" : "npx"} value={form.command} onChange={e => update({ command: e.target.value })} required />
                 </Field>
                 <Field label="启动参数">
-                  <Textarea rows={2} className="min-h-16 font-mono" value={form.args} placeholder='["-y", "server"]'
+                  <Textarea rows={2} className="min-h-16 font-mono" value={form.args} placeholder={desktop?.local ? '["server.js"]' : '["-y", "server"]'}
                     onChange={e => update({ args: e.target.value })} />
                 </Field>
                 {(form.cwd || method === "manual") && (
@@ -211,7 +212,7 @@ export function McpDialog({ server, onClose, onSaved }: {
                 {!!server?.env_keys.length && (
                   <p className="text-meta text-ink-muted [overflow-wrap:anywhere]">沿用环境变量 {server.env_keys.join("、")}</p>
                 )}
-                <p className="text-meta text-ink-muted">启用后，Wency 将在你的工作空间执行上述命令并读取工具列表。</p>
+                <p className="text-meta text-ink-muted">{desktop?.local ? "命令在本机离线沙箱内运行，请先准备好命令和依赖。" : "启用后，Wency 将在你的工作空间执行上述命令并读取工具列表。"}</p>
               </> : <>
                 {!link && urlField}
                 <Field label="认证方式">

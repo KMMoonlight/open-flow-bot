@@ -246,7 +246,10 @@ impl Scheduler {
             vec![]
         } else {
             due.into_iter()
-                .filter(|job| !paused_users.contains(&job.user_id))
+                .filter(|job| {
+                    !paused_users.contains(&job.user_id)
+                        && !self.config.runs_on_desktop(&job.user_id)
+                })
                 .collect()
         };
         let results: Vec<anyhow::Result<Vec<serde_json::Value>>> = futures_util::stream::iter(
@@ -408,7 +411,9 @@ impl Scheduler {
         payload: Option<&serde_json::Value>,
     ) -> anyhow::Result<Option<serde_json::Value>> {
         let job_id = job.id.as_str();
-        if !crate::db::account_limits::active(&self.db, &job.user_id).await? {
+        if self.config.runs_on_desktop(&job.user_id)
+            || !crate::db::account_limits::active(&self.db, &job.user_id).await?
+        {
             return Ok(None);
         }
         if matches!(trigger, "schedule" | "webhook") && job.enabled == 0 {

@@ -1,33 +1,43 @@
-import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft,
+  Bot,
   ChevronRight,
   Columns3,
+  FolderOpen,
   Paperclip,
   Plus,
   Quote,
   RefreshCw,
   Settings2,
   UserPlus,
+  UserRound,
   Users,
+  X,
 } from "lucide-react";
 import { api, errorMessage, formatDate } from "@/api";
 import { useAuth } from "@/auth";
 import { useAsync, useDocumentTitle } from "@/hooks";
 import { Badge, Button, ErrorBanner, Input, Select } from "@/components/ui";
-import type { BotTeam } from "@/api-types/BotTeam";
 import type { TeamPage } from "@/api-types/TeamPage";
 import type { TeamMessage } from "@/api-types/TeamMessage";
 import type { TeamAssignment } from "@/api-types/TeamAssignment";
 import type { TeamPerson } from "@/api-types/TeamPerson";
 import { MemoryUse } from "./MemoryCenter";
 import { useProgressRefresh } from "./useProgressRefresh";
+import { useTeamEvents } from "./useTeamEvents";
 import { Markdown } from "./MessageView";
 import { BotAvatar, GroupAvatar, UserAvatar } from "./BotAvatar";
+import { usePresence } from "./usePresence";
 import { TeamEditor } from "./TeamEditor";
-import { memberLabeler, mergeTimeline } from "./teamTimeline";
-import { TeamComposer } from "./TeamComposer";
+import { memberLabeler } from "./teamTimeline";
+import { PublishTeam, SharedTeamEditor } from "./SharedTeamEditor";
+import { UnreadCount } from "./UnreadCount";
+import { isSharedRoom, mergeRoom, onDesktop, readRoom, teamBase, teamSources, type ListedTeam, type RoomPage, type PostedMessage } from "./sharedTeams";
+import { TeamComposer, type TeamComposerHandle } from "./TeamComposer";
+import { TeamFiles } from "./TeamFiles";
+import type { TeamFile } from "@/api-types/TeamFile";
 import { useWorkspace } from "./WorkspaceContext";
 import "./teams.css";
 
@@ -42,21 +52,25 @@ export function Teams() {
   const { refresh: refreshWorkspace } = useWorkspace();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
-  const creating = params.get("new") === "1" && !!me?.bot_teams_enabled;
+  const gateway = !!me?.capabilities?.includes("desktop_gateway");
+  const canCreate = !!me?.bot_teams_enabled && (!gateway || onDesktop());
+  const creating = params.get("new") === "1" && canCreate;
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   useDocumentTitle(creating ? "新建群聊" : "群聊");
-  const groups = useAsync(signal => api.get<BotTeam[]>("/v1/teams", token!, undefined, signal), [token]);
-  useProgressRefresh(groups.reload, groups.loading, 0);
+  const groups = useAsync(signal => teamSources(token!, signal, gateway), [token, gateway]);
+  useTeamEvents(gateway, token!, groups.reload);
+  useProgressRefresh(groups.reload, groups.loading, gateway ? 15000 : 0);
 
-  const invited = groups.data?.filter(t => t.my_status === "invited") ?? [];
-  const active = groups.data?.filter(t => t.my_status !== "invited") ?? [];
+  const invited = groups.data?.groups.filter(t => t.my_status === "invited") ?? [];
+  const active = groups.data?.groups.filter(t => t.my_status !== "invited") ?? [];
 
-  async function respond(team: BotTeam, action: "accept" | "decline") {
+  async function respond(team: ListedTeam, action: "accept" | "decline") {
     setBusyId(team.id);
     setActionError(null);
     try {
-      await api.post(`/v1/teams/${encodeURIComponent(team.id)}/people`, token!, { action });
+      const decision = isSharedRoom(team.id) ? { action, person_id: team.membership_id, role: team.my_role } : { action };
+      await api.post(`${teamBase(team.id)}/people`, token!, decision);
       void refresh().catch(() => {});
       refreshWorkspace();
       if (action === "accept") {
@@ -66,6 +80,7 @@ export function Teams() {
       }
     } catch (error) {
       setActionError(errorMessage(error));
+      groups.reload();
     } finally {
       setBusyId(null);
     }
@@ -76,9 +91,9 @@ export function Teams() {
       save={team => { void refresh().catch(() => {}); refreshWorkspace(); navigate(`/teams/${team.id}`, { replace: true }); }} /> : <>
       <header>
         <h1>群聊</h1>
-        {me?.bot_teams_enabled && <Button icon={Plus} variant="primary" onClick={() => setParams({ new: "1" })}>新建群聊</Button>}
+        {canCreate && <Button icon={Plus} variant="primary" onClick={() => setParams({ new: "1" })}>新建群聊</Button>}
       </header>
-      {(actionError || groups.error) && <ErrorBanner message={(actionError || groups.error)!} onRetry={groups.reload} />}
+      {(actionError || groups.error || groups.data?.error) && <ErrorBanner message={(actionError || groups.error || groups.data?.error)!} onRetry={groups.reload} />}
       {groups.loading && !groups.data && <p role="status">正在读取群聊…</p>}
       {invited.length > 0 && <section className="ws-team-invites" aria-label="群聊邀请">
         <h2>待处理邀请</h2>
@@ -97,14 +112,16 @@ export function Teams() {
         </div>)}
       </section>}
       {groups.data && active.length === 0 && invited.length === 0 && <div className="ws-teams-empty">
-        <Users size={28} strokeWidth={1.5} /><p>{me?.bot_teams_enabled ? "选择常用助手组建群聊，也可邀请同事一起协作。" : "群聊记录会显示在这里。"}</p>
+        <Users size={28} strokeWidth={1.5} /><p>{canCreate ? "选择常用助手组建群聊，也可邀请同事一起协作。" : "群聊记录会显示在这里。"}</p>
       </div>}
       {active.map(team => <Link key={team.id} className="ws-team-item" to={`/teams/${team.id}`}>
         <GroupAvatar group={team} size="md" />
         <span className="ws-team-item-copy">
           <strong>{team.name}</strong>
+          {gateway && <small>{isSharedRoom(team.id) ? "共享群" : "本机群"}</small>}
           {team.people_count > 1 && <small>{team.people_count} 位成员 · {team.owner_name} 负责</small>}
         </span>
+        <UnreadCount count={team.unread_count} />
         {team.pending_approvals > 0 && <Badge tone="orange">{team.pending_approvals} 待批准</Badge>}
         <time>{formatDate(team.updated_at)}</time>
         <ChevronRight size={16} strokeWidth={1.5} />
@@ -127,6 +144,89 @@ function deliveryName(task: TeamAssignment) {
   return task.status === "blocked" ? reasons[task.reason ?? ""] ?? "已暂停" : stages[task.status];
 }
 
+function MemberDrawer({ people, members, currentUserId, memberName }: {
+  people: TeamPerson[];
+  members: TeamPage["members"];
+  currentUserId?: string;
+  memberName: ReturnType<typeof memberLabeler>;
+}) {
+  const id = useId();
+  const root = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const [kind, setKind] = useState<"同事" | "助手">("同事");
+  const [open, setOpen] = useState(false);
+  const { present, panel } = usePresence(open, "right");
+  const count = kind === "同事" ? people.length : members.length;
+
+  useLayoutEffect(() => {
+    if (open) closeButton.current?.focus({ preventScroll: true });
+  }, [open, kind]);
+
+  useEffect(() => {
+    if (!open) return;
+    function outside(event: Event) {
+      if (event.target instanceof Node && !root.current?.contains(event.target)) setOpen(false);
+    }
+    document.addEventListener("click", outside, true);
+    document.addEventListener("focusin", outside);
+    return () => {
+      document.removeEventListener("click", outside, true);
+      document.removeEventListener("focusin", outside);
+    };
+  }, [open]);
+
+  function close() {
+    setOpen(false);
+    trigger.current?.focus({ preventScroll: true });
+  }
+
+  return <div className="ws-team-member-counts" ref={root} onKeyDown={event => {
+    if (!open || event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopPropagation();
+    close();
+  }}>
+    {(["同事", "助手"] as const).map(label => {
+      const Icon = label === "同事" ? UserRound : Bot;
+      const size = label === "同事" ? people.length : members.length;
+      const expanded = open && kind === label;
+      return <button key={label} type="button" className="ws-icon" title={`查看群内${label}`}
+        aria-label={`查看群内${label}，共 ${size} 位`} aria-expanded={expanded} aria-controls={expanded ? id : undefined}
+        onClick={event => {
+          trigger.current = event.currentTarget;
+          setKind(label);
+          setOpen(!expanded);
+        }}>
+        <Icon size={16} strokeWidth={1.5} aria-hidden="true" />{size}
+      </button>;
+    })}
+    {present && <aside id={id} ref={panel} className="ws-team-member-drawer" aria-label={`群内${kind}`} inert={!open}>
+      <div className="ws-details-top">
+        <h2>群内{kind} <span>{count}</span></h2>
+        <button type="button" className="ws-icon" ref={closeButton} aria-label="关闭成员名单" onClick={close}>
+          <X size={16} strokeWidth={1.5} />
+        </button>
+      </div>
+      {count ? <ul key={kind} aria-label={`群内${kind}`} tabIndex={0}>
+        {kind === "同事" ? people.map(person => <li key={person.id}>
+          <UserAvatar id={person.user_id ?? person.id} user={person} size="sm" />
+          <div className="ws-team-person-copy">
+            <strong>{person.name}{person.user_id === currentUserId && "（我）"}</strong>
+            <span>{personRoles[person.role] ?? person.role}</span>
+          </div>
+        </li>) : members.map(member => <li key={member.bot_id}>
+          <BotAvatar bot={{ id: member.bot_id, name: member.display_name, avatar: member.avatar }} size="sm" />
+          <div className="ws-team-person-copy">
+            <strong>{memberName(member.display_name, member.bot_id)}</strong>
+            {member.role && member.role !== member.display_name && <span>{member.role}</span>}
+          </div>
+        </li>)}
+      </ul> : <p>暂无可用{kind}</p>}
+    </aside>}
+  </div>;
+}
+
 function PeoplePanel({
   data,
   token,
@@ -144,7 +244,7 @@ function PeoplePanel({
   const [role, setRole] = useState("executor");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const base = `/v1/teams/${encodeURIComponent(data.team.id)}/people`;
+  const base = `${teamBase(data.team.id)}/people`;
 
   async function act(body: Record<string, unknown>, isLeave = false) {
     setBusy(true);
@@ -216,7 +316,9 @@ function PeoplePanel({
                 variant="utility"
                 size="sm"
                 disabled={busy}
-                onClick={() => void act({ action: "leave" }, true)}
+                onClick={() => void act(isSharedRoom(data.team.id)
+                  ? { action: "leave", person_id: person.id, role: person.role }
+                  : { action: "leave" }, true)}
               >
                 退出群聊
               </Button>
@@ -225,6 +327,7 @@ function PeoplePanel({
         </div>;
       })}
     </div>
+    {data.can_manage && <p className="text-meta text-ink-muted">新成员可以查看加入后的消息和群文件。协作群中的助手仅在被点名时回复。</p>}
     {data.can_manage && <form className="ws-team-invite-form" onSubmit={invite}>
       <Input
         aria-label="同事账号名"
@@ -246,11 +349,14 @@ function PeoplePanel({
 
 function Message({
   message,
+  names,
+  remote,
   avatar,
   tasks,
   reply,
   canQuote,
   quote,
+  preview,
   memberName,
   currentUserId,
   canManage,
@@ -258,12 +364,15 @@ function Message({
   deciding,
 }: {
   memberName: ReturnType<typeof memberLabeler>;
-  message: TeamMessage;
+  message: PostedMessage;
+  names: Map<string | null, string>;
+  remote: boolean;
   avatar?: string | null;
   tasks: TeamAssignment[];
   reply?: TeamAssignment;
   canQuote: boolean;
   quote: () => void;
+  preview: (file: TeamFile) => void;
   currentUserId?: string;
   canManage: boolean;
   onDecide: (messageId: string, decision: "approve" | "reject") => void;
@@ -289,7 +398,7 @@ function Message({
       {!mine && <header>
         <strong title={author.id}>{colleague ? author.name : memberName(author.name, author.id)}</strong>
         {colleague && <span>同事</span>}
-        {reply && <details className="ws-team-usage">
+        {reply && (!remote || canManage) && <details className="ws-team-usage">
           <summary>用量</summary>
           {reply.model && <span>{reply.model} · </span>}{reply.estimated ? "约 " : ""}{reply.input_tokens + reply.output_tokens} tokens
         </details>}
@@ -298,19 +407,25 @@ function Message({
         {message.quotes.map(q => <blockquote key={q.id}>
           {quoteAuthor(q)} · {q.excerpt}
         </blockquote>)}
+        {isHuman && !!message.person_mentions?.length && <div className="ws-team-mentions">
+          {message.person_mentions.map(id => <span key={id}>@{names.get(id) ?? "群成员"}</span>)}
+        </div>}
         {isHuman && !!message.mentions.length && <div className="ws-team-mentions">{tasks.map(task =>
           <span key={task.id}>@{memberName(task.display_name, task.bot_id)}</span>)}</div>}
         {isHuman ? <p className="ws-user-text">{message.content}</p> : <Markdown>{message.content}</Markdown>}
-        {message.files.map(f => <span className="ws-team-file" key={f.id}><Paperclip size={16} strokeWidth={1.5} />{f.name}</span>)}
+        {message.files.map(f => f.id.startsWith("tf-")
+          ? <button key={f.id} type="button" className="ws-team-file" aria-label={`预览 ${f.name}`} onClick={() => preview(f)}>
+            <Paperclip size={16} strokeWidth={1.5} />{f.name}</button>
+          : <span className="ws-team-file" key={f.id}><Paperclip size={16} strokeWidth={1.5} />{f.name}</span>)}
       </div>
       <footer>
         <time>{formatDate(message.created_at)}</time>
         {canQuote && <button type="button" onClick={quote}><Quote size={16} strokeWidth={1.5} />引用</button>}
       </footer>
-      {reply && <MemoryUse task={reply.id} />}
+      {reply && !remote && <MemoryUse task={reply.id} />}
       {isHuman && pendingApproval.length > 0 && <div className="ws-team-approval" role="region" aria-label="助手执行审批">
         <span>
-          待群主批准执行：{pendingApproval.map(t => `@${memberName(t.display_name, t.bot_id)}`).join(" ")}
+          {remote ? "待群主批准回复，模型用量计入群主账号 " : "待群主批准执行："}{pendingApproval.map(t => `@${memberName(t.display_name, t.bot_id)}`).join(" ")}
         </span>
         {canManage && <div className="ws-team-approval-actions">
           <Button variant="primary" size="sm" loading={deciding} onClick={() => onDecide(message.id, "approve")}>
@@ -323,7 +438,7 @@ function Message({
       </div>}
       {isHuman && !!pending.length && <div className="ws-team-tasks" aria-live="polite">
         {pending.map(task => <span key={task.id} data-status={task.status} title={task.role}>
-          {memberName(task.display_name, task.bot_id)} · {deliveryName(task)}
+          {memberName(task.display_name, task.bot_id)} · {remote && task.status === "queued" && task.approval !== "rejected" ? "等待助手设备上线" : deliveryName(task)}
         </span>)}
       </div>}
     </div>
@@ -335,29 +450,68 @@ function Room({ id, token }: { id: string; token: string }) {
   const { me, refresh } = useAuth();
   const { refresh: refreshWorkspace } = useWorkspace();
   const navigate = useNavigate();
-  const base = `/v1/teams/${encodeURIComponent(id)}`;
+  const remote = isSharedRoom(id);
+  const gateway = !!me?.capabilities?.includes("desktop_gateway");
+  const base = teamBase(id);
   const [panel, setPanel] = useState<"none" | "settings" | "people">("none");
+  const composer = useRef<TeamComposerHandle>(null);
+  const [files, setFiles] = useState<{ initial: TeamFile | null } | null>(null);
   const [quotes, setQuotes] = useState<TeamMessage[]>([]);
-  const history = useRef<TeamPage | null>(null);
+  const history = useRef<RoomPage | null>(null);
   const [loading, setLoading] = useState(false);
   const [deciding, setDeciding] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const scroll = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
   const previousHeight = useRef<number | null>(null);
-  const info = useAsync(async signal => {
-    const fresh = await api.get<TeamPage>(base, token, undefined, signal);
-    const old = history.current;
-    if (!old?.messages.length || !fresh.messages.length || fresh.messages[0].seq > old.messages.at(-1)!.seq) return fresh;
-    return mergeTimeline(old, fresh);
-  }, [base, token]);
+  const info = useAsync(signal => readRoom(id, token, signal, history.current, me?.user.id), [id, token]);
   const data = info.data;
   useLayoutEffect(() => { history.current = data; }, [data]);
   useDocumentTitle(data?.team.name ?? "群聊");
-  const multiHuman = (data?.team.people_count ?? 1) > 1;
-  useProgressRefresh(info.reload, info.loading, data?.active ? 900 : multiHuman ? 4000 : 0);
+  const multiHuman = data?.team.shared;
+  const membershipId = data?.membership_id ?? data?.people.find(person => person.user_id === me?.user.id)?.id;
+  useTeamEvents(remote, token, info.reload, id);
+  useProgressRefresh(info.reload, info.loading, remote ? 12000 : data?.active ? 900 : multiHuman ? 4000 : 0);
   const first = data?.messages[0]?.id;
   const last = data?.messages.at(-1)?.id;
+  const lastSeq = data?.messages.at(-1)?.seq;
+  const read = useRef("");
+  useEffect(() => {
+    const membership = data?.membership_id;
+    if (!membership || !lastSeq || !last || panel !== "none" || files || (data?.read_seq ?? 0) >= lastSeq) return;
+    const article = document.getElementById("group-" + last);
+    if (!article) return;
+    const key = membership + ":" + lastSeq;
+    const mark = () => {
+      const box = article.getBoundingClientRect();
+      const pane = scroll.current?.getBoundingClientRect();
+      if (!pane || document.hidden || !document.hasFocus() || box.bottom <= pane.top || box.bottom > pane.bottom + 1 || read.current === key) return;
+      read.current = key;
+      void api.post(base + "/read", token, { seq: lastSeq, membership_id: membership })
+        .then(() => refreshWorkspace()).catch(() => { if (read.current === key) read.current = ""; });
+    };
+    const region = scroll.current;
+    mark();
+    region?.addEventListener("scroll", mark);
+    document.addEventListener("visibilitychange", mark);
+    window.addEventListener("online", mark);
+    window.addEventListener("focus", mark);
+    return () => {
+      region?.removeEventListener("scroll", mark);
+      document.removeEventListener("visibilitychange", mark);
+      window.removeEventListener("online", mark);
+      window.removeEventListener("focus", mark);
+    };
+  }, [base, token, last, lastSeq, data?.membership_id, data?.read_seq, panel, files, refreshWorkspace]);
+  useLayoutEffect(() => {
+    const region = scroll.current;
+    if (!region || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (pinned.current) region.scrollTop = region.scrollHeight;
+    });
+    observer.observe(region);
+    return () => observer.disconnect();
+  }, []);
   useLayoutEffect(() => {
     const region = scroll.current;
     if (!region) return;
@@ -373,9 +527,14 @@ function Room({ id, token }: { id: string; token: string }) {
     setProblem(null);
     setLoading(true);
     try {
-      const page = await api.get<TeamPage>(base, token, { before_seq: head.messages[0].seq });
+      const page = await api.get<RoomPage>(base, token, { before_seq: head.messages[0].seq });
+      if (!history.current || page.membership_id !== history.current.membership_id ||
+        (remote && history.current.team.revision !== page.team.revision)) {
+        info.reload();
+        return;
+      }
       previousHeight.current = scroll.current?.scrollHeight ?? null;
-      info.setData(mergeTimeline(page, history.current ?? head));
+      info.setData(mergeRoom(page, history.current));
     } catch (error) {
       setProblem(errorMessage(error));
     } finally {
@@ -405,6 +564,7 @@ function Room({ id, token }: { id: string; token: string }) {
 
   const memberName = memberLabeler(data?.members ?? [], data?.assignments);
   const avatars = new Map(data?.members.map(member => [member.bot_id, member.avatar]));
+  const names = new Map(data?.people.map(person => [person.user_id, person.name]));
   const peopleAvatars = new Map(data?.people.map(person => [person.user_id, person.avatar]));
   const tasks = new Map<string, TeamAssignment[]>();
   const replies = new Map<string, TeamAssignment>();
@@ -418,23 +578,22 @@ function Room({ id, token }: { id: string; token: string }) {
   const ownerWritable = !!me?.bot_teams_enabled;
   const canSend = !!data?.can_send && (data.can_manage ? ownerWritable : true);
   const canManage = !!data?.can_manage && ownerWritable;
-  const activePeople = data?.people.filter(p => p.status === "active").length ?? 1;
+  const activePeople = data?.people.filter(p => p.status === "active") ?? [];
 
   return <div className="ws-chat workspace-chat ws-team-room">
     <header>
       <Link to="/teams" className="ws-icon" aria-label="返回群聊列表"><ArrowLeft size={18} strokeWidth={1.5} /></Link>
       {data && <GroupAvatar group={data.team} size="sm" />}
-      <div>
+      <div className="ws-team-title">
         <h1>{data?.team.name ?? "群聊"}</h1>
-        {data && <p>
-          {activePeople > 1
-            ? `${activePeople} 位同事 · ${members.length} 位助手`
-            : `${members.length} 位助手`}
-        </p>}
+        {data && <MemberDrawer key={membershipId} people={activePeople} members={members}
+          currentUserId={me?.user.id} memberName={memberName} />}
       </div>
-      {canManage && (data?.has_boards || me?.capabilities?.includes("team_boards")) &&
+      {data?.team.shared && <Button icon={FolderOpen} size="sm" variant="ghost" aria-haspopup="dialog"
+        onClick={() => setFiles({ initial: null })}>群文件</Button>}
+      {canManage && !remote && (data?.has_boards || me?.capabilities?.includes("team_boards")) &&
         <Link className="ws-icon" aria-label="任务板" title="任务板" to={`/teams/${id}/boards`}><Columns3 size={16} strokeWidth={1.5} /></Link>}
-      {data && <button
+      {data && (!gateway || remote || canManage) && <button
         className="ws-icon"
         aria-expanded={panel === "people"}
         aria-label="群内同事"
@@ -455,13 +614,28 @@ function Room({ id, token }: { id: string; token: string }) {
       </button>}
     </header>
     {info.error && <ErrorBanner message={info.error} onRetry={update} />}
+    {!data && !info.loading && !info.error && <ErrorBanner message="群聊访问权限已变更，请返回群聊列表查看。" onRetry={update} />}
+    {files && data?.team.shared && <TeamFiles
+      key={membershipId} base={base} token={token} initial={files.initial} canSend={canSend} canManage={canManage}
+      close={() => setFiles(null)}
+      attach={file => {
+        if (!composer.current) return "请重新打开群聊。";
+        const reason = composer.current.attach(file);
+        if (!reason) setPanel("none");
+        return reason;
+      }}
+      withdrawn={id => { composer.current?.remove(id); info.reload(); }}
+    />}
     {data && panel === "settings" && canManage && <div className="ws-team-editor">
-      <TeamEditor token={token} page={data} cancel={() => { setPanel("none"); info.reload(); }}
-        save={() => { setPanel("none"); update(); }} />
+      {remote ? <SharedTeamEditor data={data} token={token} close={() => setPanel("none")} update={snapshot => { info.setData(snapshot); update(); }} />
+        : <TeamEditor token={token} page={data} cancel={() => { setPanel("none"); info.reload(); }}
+        save={() => { setPanel("none"); update(); }} />}
     </div>}
     {data && panel === "people" && <div className="ws-team-editor">
+      {gateway && !remote ? canManage && <PublishTeam key={data.team.revision} data={data} token={token} user={me!.user.id}
+        done={team => { refreshWorkspace(); navigate("/teams/" + team.id); }} /> :
       <PeoplePanel
-        data={data}
+        data={{ ...data, can_manage: canManage }}
         token={token}
         currentUserId={me?.user.id}
         onChanged={update}
@@ -470,7 +644,7 @@ function Room({ id, token }: { id: string; token: string }) {
           refreshWorkspace();
           navigate("/teams");
         }}
-      />
+      />}
     </div>}
     <div ref={scroll} className="ws-chat-scroll" hidden={panel !== "none"} onScroll={e => {
       const box = e.currentTarget;
@@ -483,12 +657,16 @@ function Room({ id, token }: { id: string; token: string }) {
           {loading ? "正在读取…" : "更早的消息"}</button>}
         {data && !data.messages.length && <div className="ws-teams-empty">
           <Users size={24} strokeWidth={1.5} />
-          <p>{canSend ? "给群里发一条消息，或点名几位助手分别回复。" : "群消息会显示在这里。"}</p>
+          <p>{!canSend ? "群消息会显示在这里。" : data.team.shared
+            ? "消息发送给群成员，点名助手时才会生成回复。"
+            : "默认由协调者回复，也可以点名其他助手。"}</p>
           {members.map(m => <span key={m.bot_id}>{memberName(m.display_name, m.bot_id)}{m.role && m.role !== m.display_name && ` · ${m.role}`}</span>)}
         </div>}
         {data?.messages.map(message => <Message
           key={message.id}
           message={message}
+          names={names}
+          remote={remote}
           avatar={message.role === "user"
             ? peopleAvatars.get(message.author_id ?? me?.user.id ?? "")
             : avatars.get(message.author_id ?? "")}
@@ -500,18 +678,23 @@ function Room({ id, token }: { id: string; token: string }) {
           deciding={deciding === message.id}
           onDecide={(mid, decision) => void decide(mid, decision)}
           canQuote={canSend && quotes.length < 4 && !quotes.some(q => q.id === message.id)}
+          preview={file => setFiles({ initial: file })}
           quote={() => setQuotes([...quotes, message])}
         />)}
       </div>
     </div>
     {data && (canSend ? <div className="ws-team-entry" hidden={panel !== "none"}>
       <TeamComposer
+        key={membershipId}
+        ref={composer}
         data={data}
         token={token}
         memberName={memberName}
-        quotes={quotes}
+        quotes={quotes.filter(q => data.messages.some(m => m.id === q.id))}
+        restoreQuotes={ids => setQuotes(ids.flatMap(id => data.messages.filter(m => m.id === id)))}
         unquote={qid => setQuotes(quotes.filter(q => q.id !== qid))}
         refresh={update}
+        delivered={info.reload}
         sent={() => { setQuotes([]); pinned.current = true; info.reload(); }}
       />
     </div> : <p className="ws-team-hint">{data.team.my_role === "observer" ? "你是本群观察者 · 仅可查看群聊记录" : "群聊历史 · 只读"}</p>)}

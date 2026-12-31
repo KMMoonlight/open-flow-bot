@@ -6,6 +6,20 @@ const chat = (id: string, revision_of?: string, bot_id="bot") => ({
 });
 
 describe("recent conversation navigation",()=>{
+  it("keeps pinned revisions reachable without changing which conversation the assistant resumes",()=>{
+    const all = [
+      {...chat("second","first"), pinned_at:"2026-12-31", updated_at:"2026-12-27"},
+      {...chat("new"), updated_at:"2026-12-30"},
+      {...chat("first"), updated_at:"2026-12-26"},
+    ];
+    const unread = new Map([["first",1],["second",2]]);
+    const recent = recentConversations(all, "second", unread, "recent");
+    expect(recent.current).toBe("second");
+    expect(recent.items.map(item=>item.id)).toEqual(["new","second","first"]);
+    expect(recentConversations(all, undefined, unread).items.map(item=>[item.id,item.unreadCount])).toEqual([
+      ["second",2],["new",undefined],["first",1],
+    ]);
+  });
   it("adds unread replies to the source once and keeps identical titles separate",()=>{
     const all = [chat("third","second"),chat("another"),chat("second","first"),chat("first")];
     const unread = new Map([["first",1],["second",2],["third",3],["another",4]]);

@@ -18,6 +18,7 @@ use super::turn::lifecycle::MemorySnapshot;
 use super::types::ToolCall;
 
 pub(crate) fn turn_scope(turn: &TurnRow) -> String {
+    let base = crate::desktop::grants::base_scope(&turn.user_id, &turn.bot_id);
     match turn
         .workspace_subdir
         .as_deref()
@@ -25,8 +26,8 @@ pub(crate) fn turn_scope(turn: &TurnRow) -> String {
         .map(|value| value.trim_matches('/'))
         .filter(|value| !value.is_empty())
     {
-        Some(subdir) => format!("{}/{}", turn.user_id, subdir),
-        None => turn.user_id.clone(),
+        Some(subdir) => format!("{base}/{subdir}"),
+        None => base,
     }
 }
 
@@ -339,8 +340,7 @@ mod tests {
     use super::*;
     use crate::agent::policy::tool_permitted;
     use crate::agent::turn::lifecycle::{
-        SmartVerdict, compression_split, model_for_provider, parse_pending_state,
-        parse_smart_verdict, strip_images,
+        compression_split, model_for_provider, parse_pending_state, strip_images,
     };
     use crate::agent::types::ImageInput;
     use crate::agent::types::Message;
@@ -524,15 +524,6 @@ mod tests {
         assert!(is_unattended_origin("openai_api"));
         assert!(!is_unattended_origin("interactive"));
         assert!(!is_unattended_origin("subagent"));
-    }
-
-    #[test]
-    fn smart_verdict_parsing_fails_closed() {
-        assert_eq!(parse_smart_verdict("ALLOW"), SmartVerdict::Allow);
-        assert_eq!(parse_smart_verdict("allow."), SmartVerdict::Allow);
-        assert_eq!(parse_smart_verdict("DENY\n"), SmartVerdict::Deny);
-        assert_eq!(parse_smart_verdict("I think allow"), SmartVerdict::Ask);
-        assert_eq!(parse_smart_verdict(""), SmartVerdict::Ask);
     }
 
     #[tokio::test]

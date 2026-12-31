@@ -41,10 +41,9 @@ export function useDelegation({ id, bot, store, text, files, available, refresh 
   const named = eligible ? namedAssignments(text, list) : [];
   const command = /^\s*\/team(?:\s|$)/.test(text);
   const discussion = /什么是|是什么意思|如何使用|怎么用|怎么理解|讲解|解释|介绍一下|无需|不用|不要|取消协作/.test(text);
-  const explicit =
-    command ||
-    (!discussion && (/独立复核|独立审查|分别负责|并行分析|分工协作|多位助手|协作完成/.test(text) || named.length > 0));
-  const show = eligible && (explicit || (!discussion && /分别分析|分头|同时检查|交叉验证|多角度|分工/.test(text)));
+  const suggest = !discussion && (named.length > 0 ||
+    /独立复核|独立审查|分别负责|并行分析|分工|多位助手|协作完成|分别分析|分头|同时检查|交叉验证|多角度/.test(text));
+  const show = eligible && (command || suggest);
   const open = show && mode?.source === source && mode.open;
   const choose = (open: boolean) => {
     set({ source, open });
@@ -53,7 +52,7 @@ export function useDelegation({ id, bot, store, text, files, available, refresh 
   };
   const intercept = () => {
     if (open) return true;
-    if (!show || !explicit || mode?.source === source) return false;
+    if (!show || !command || mode?.source === source) return false;
     choose(true);
     return true;
   };
@@ -92,7 +91,7 @@ export function useDelegation({ id, bot, store, text, files, available, refresh 
       <button type="button" onClick={() => choose(true)}>
         安排协作
       </button>
-      {explicit && mode?.source !== source && (
+      {command && mode?.source !== source && (
         <button type="button" onClick={() => choose(false)}>
           改为普通消息
         </button>

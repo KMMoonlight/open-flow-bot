@@ -62,8 +62,14 @@ impl Alert {
             Ok(Some(id)) => {
                 if let Some(config) = config {
                     let (config, pool, user) = (config.clone(), pool.clone(), user.to_string());
+                    let deep_link = match self {
+                        Self::Job => format!("/jobs?runs={target}"),
+                        Self::Connection | Self::Mcp => "/connections".to_owned(),
+                        Self::Delivery => "/files/deliveries".to_owned(),
+                        Self::Tokens | Self::Cost => "/settings".to_owned(),
+                    };
                     tokio::spawn(async move {
-                        let data = json!({"notification_id":id,"title":title,"body":body,"deep_link":"/notifications"});
+                        let data = json!({"notification_id":id,"title":title,"body":body,"deep_link":deep_link});
                         super::push::notify_event_if_allowed(&config, &pool, &user, kind, data)
                             .await;
                     });

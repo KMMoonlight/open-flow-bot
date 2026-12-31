@@ -497,11 +497,11 @@ async function pauseUi(env,engine,{start,workspace,configure}){
   wait.release();
   await second.status('paused');
   await field(tab).fill('/side 进度如何？');
-  await button(tab,'打开侧问').waitFor();
-  assert.equal(await button(tab,'排到后面').count(),0);
-  await field(tab).press('Enter');
-  await field(tab,'侧问内容').waitFor();
-  assert.equal(await field(tab,'侧问内容').inputValue(),'进度如何？');
+  assert.equal(await button(tab,'打开侧问').count(),0);
+  await button(tab,'侧问').click();
+  assert.equal(await field(tab,'侧问内容').inputValue(),'');
+  assert.equal(await field(tab).inputValue(),'/side 进度如何？');
+  await field(tab,'侧问内容').fill('进度如何？');
   await field(tab,'侧问内容').dispatchEvent('keydown',{key:'Enter',code:'Enter',isComposing:true});
   await field(tab,'侧问内容').press('End');
   await field(tab,'侧问内容').press('Shift+Enter');
@@ -515,9 +515,10 @@ async function pauseUi(env,engine,{start,workspace,configure}){
   await tab.reload();
   await button(tab,'侧问').waitFor();
   await field(tab).fill('/btw 目前的进展');
-  await button(tab,'打开侧问').click();
-  await field(tab,'侧问内容').waitFor();
-  assert.equal(await field(tab,'侧问内容').inputValue(),'目前的进展');
+  assert.equal(await button(tab,'打开侧问').count(),0);
+  await button(tab,'侧问').click();
+  assert.equal(await field(tab,'侧问内容').inputValue(),'');
+  assert.equal(await field(tab).inputValue(),'/btw 目前的进展');
   assert.equal(engine.side.length,before+1);
   assert.equal(await tab.getByRole('dialog').count(),0);
   await button(tab,'关闭侧问').click();
@@ -541,7 +542,7 @@ async function pauseUi(env,engine,{start,workspace,configure}){
   assert.equal(calls.length,1);
   await tab.close();
   await restart();
-  console.log('PASS U02: /side, standalone /btw, IME, newline, length, no auto-send or dialog, resume after controls disabled');
+  console.log('PASS U02: explicit side panel separate from literal /side and /btw, IME, newline, length, no auto-send or dialog, resume after controls disabled');
 
   const replyGate=engine.gate();
   const writes=()=>engine.tools.filter(t=>t.url==='/write').length;
@@ -1018,7 +1019,6 @@ async function deliveryUi(env,engine,helpers) {
   const bad=await report(engine,helpers,{bad:true});
   await bad.status('completed');
   const edit=await page(bad.path);
-  await edit.goto(new URL('/executions?filter=ended',edit.url()).href);
   await openReview(edit);
   await visible(edit,'验证失败');
   await visible(edit,'退出码 1');

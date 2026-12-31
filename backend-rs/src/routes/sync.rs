@@ -36,6 +36,7 @@ pub struct SyncConversation {
     pub created_at: String,
     pub updated_at: String,
     pub archived_at: Option<String>,
+    pub pinned_at: Option<String>,
 }
 
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
@@ -124,6 +125,7 @@ pub async fn sync(
                 created_at: row.created_at,
                 updated_at: row.updated_at,
                 archived_at: row.archived_at,
+                pinned_at: row.pinned_at,
             })
             .collect()
     } else {
@@ -139,6 +141,7 @@ pub async fn sync(
                     created_at: row.created_at,
                     updated_at: row.updated_at,
                     archived_at: row.archived_at,
+                    pinned_at: row.pinned_at,
                 });
             }
         }

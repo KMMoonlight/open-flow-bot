@@ -47,11 +47,32 @@
 .ws-team-toggle { min-height: 32px; overflow-wrap: anywhere; cursor: pointer; }
 .ws-team-toggle > span:last-child { min-width: 0; }
 .ws-team-edit footer { margin-top: 16px; justify-content: flex-end; }
-.ws-team-room > header { max-width: 960px; width: 100%; margin: 0 auto; padding: 0 20px 12px; border-bottom: 1px solid var(--ws-border); }
-.ws-team-room > header > div { flex: 1; min-width: 0; }
-.ws-team-room > header h1, .ws-team-room > header p, .ws-team-chip span, .ws-team-picker small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.ws-team-room > header h1 { font-size: 16px; color: var(--color-ink); font-weight: 600; }
-.ws-team-room > header p { font-size: 12px; color: var(--color-ink-muted); margin-top: 2px; }
+.ws-team-room { --team-drawer-width: 336px; position: relative; overflow: clip; }
+.ws-team-room:has(.ws-team-member-drawer) { padding-inline-end: var(--team-drawer-width); }
+.ws-team-room > header { max-width: 960px; width: 100%; margin: 0 auto; padding: 12px 20px; border-bottom: 1px solid var(--ws-border); }
+.ws-team-title { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
+.ws-team-title h1, .ws-team-chip span, .ws-team-picker small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ws-team-title h1 { font-size: 16px; line-height: 24px; color: var(--color-ink); font-weight: 600; }
+.ws-team-member-counts { display: flex; gap: 4px; flex: none; margin-inline: -4px; }
+.ws-team-member-counts > button { width: auto; gap: 4px; padding-inline: 4px; font-size: 13px; line-height: 16px; font-variant-numeric: tabular-nums; }
+.ws-team-member-counts > button[aria-expanded=true] { background: var(--ws-selected); color: var(--color-ink); }
+.ws-team-member-drawer {
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: var(--z-drawer);
+  width: var(--team-drawer-width);
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  border-left: 1px solid var(--ws-border);
+  background: var(--color-canvas);
+}
+.ws-team-member-drawer .ws-details-top { padding: 0 16px 0 20px; border-bottom: 1px solid var(--ws-border); }
+.ws-team-member-drawer h2 { display: flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 600; color: var(--color-ink); }
+.ws-team-member-drawer h2 span, .ws-team-member-drawer p { font-size: 13px; font-weight: 400; color: var(--color-ink-muted); }
+.ws-team-member-drawer p { padding: 20px; }
+.ws-team-member-drawer ul { overflow-y: auto; overscroll-behavior: contain; outline-offset: -2px; padding: 8px 20px; }
+.ws-team-member-drawer li { display: flex; align-items: flex-start; gap: 12px; padding: 8px 0; overflow-wrap: anywhere; }
+.ws-team-member-drawer strong { line-height: 24px; font-size: 14px; }
 .ws-team-message { display: flex; gap: 12px; margin: 16px 0; overflow-wrap: anywhere; }
 .ws-team-message > div { min-width: 0; max-width: 82%; }
 .ws-team-message[data-user=true], .ws-team-message[data-user=true] footer, .ws-team-tasks { justify-content: flex-end; }
@@ -69,7 +90,9 @@
 .ws-team-bubble .transcript-md { font-size: 15px; line-height: 1.8; overflow-x: auto; }
 .ws-team-bubble blockquote { border-left: 2px solid currentColor; padding-left: 8px; margin: 0 0 8px; font-size: 12px; opacity: .83; max-height: 92px; overflow: auto; }
 .ws-team-mentions { color: var(--color-primary-active); font-weight: 500; margin-bottom: 4px; font-size: 12px; }
-.ws-team-file { margin-top: 8px; font-size: 12px; }
+.ws-team-file { margin-top: 8px; font-size: 12px; max-width: 100%; text-align: left; overflow-wrap: anywhere; }
+button.ws-team-file { text-decoration: underline; text-underline-offset: 3px; }
+.ws-team-file svg { flex-shrink: 0; }
 .ws-team-tasks { gap: 4px 16px; }
 .ws-team-tasks span[data-status=running] { color: var(--color-primary-active); }
 .ws-team-entry { flex-shrink: 0; min-height: 0; max-height: 66%; overflow: auto; }
@@ -103,3 +126,13 @@
   .ws-team-message footer button { padding: 8px; }
   .ws-team-message { margin: 16px 0; }
 }
+.ws-team-pending {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  font-size: 13px;
+  color: var(--color-ink-secondary);
+}
+.ws-team-pending button { color: var(--color-primary-active); }
+.ws-team-pending button:disabled { color: var(--color-ink-muted); }

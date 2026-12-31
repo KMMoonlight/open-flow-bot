@@ -43,25 +43,35 @@ pub struct AppState {
 }
 
 pub async fn build_state(config: Config) -> Result<AppState> {
+    let executor = ExecutorClient::new(&config);
+    build_with_executor(config, executor).await
+}
+
+pub(crate) async fn build_with_executor(
+    config: Config,
+    executor: ExecutorClient,
+) -> Result<AppState> {
     config.ensure_dirs()?;
     let config = Arc::new(config);
     let db = db::connect(&config).await?;
-    crate::services::plugins::load(&config).await;
-    let recovered = crate::agent::runtime::recover_turns(&db).await?;
-    db::queue::pause_interrupted(&db).await?;
-    db::side::recover(&db).await?;
-    db::recovery::recover(&db).await?;
-    db::teams::recover(&db).await?;
-    db::boards::recover(&db).await?;
-    db::reports::recover(&db).await?;
-    crate::services::alerts::recover_deliveries(&db, &config).await?;
-    db::projects::recover(&db, &config).await?;
-    db::projects::session::recover(&db).await?;
-    db::handoff::expire(&db).await?;
-    db::expire_legacy_drafts(&db).await?;
-    db::instructions::expire_disabled(&db, &config).await?;
-    if recovered > 0 {
-        tracing::warn!(recovered, "marked unfinished turns as interrupted");
+    if !config.gateway_only {
+        crate::services::plugins::load(&config).await;
+        let recovered = crate::agent::runtime::recover_turns(&db).await?;
+        db::queue::pause_interrupted(&db).await?;
+        db::side::recover(&db).await?;
+        db::recovery::recover(&db).await?;
+        db::teams::recover(&db).await?;
+        db::boards::recover(&db).await?;
+        db::reports::recover(&db).await?;
+        crate::services::alerts::recover_deliveries(&db, &config).await?;
+        db::projects::recover(&db, &config).await?;
+        db::projects::session::recover(&db).await?;
+        db::handoff::expire(&db).await?;
+        db::expire_legacy_drafts(&db).await?;
+        db::instructions::expire_disabled(&db, &config).await?;
+        if recovered > 0 {
+            tracing::warn!(recovered, "marked unfinished turns as interrupted");
+        }
     }
     let bus = EventBus::new();
     let secrets = SecretStore::new(
@@ -83,7 +93,6 @@ pub async fn build_state(config: Config) -> Result<AppState> {
             "registered console provider connections"
         );
     }
-    let executor = ExecutorClient::new(&config);
     let memory = MemoryStore::new(config.memory_path(), None);
     let otel = OtelExporter::new(&config);
     if config.secrets_key.is_some() && !secrets.enabled() {

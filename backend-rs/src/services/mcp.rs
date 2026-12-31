@@ -71,7 +71,23 @@ struct EffectRule {
     effect: String,
 }
 
-fn mcp_effect(rules: &[EffectRule], server: &McpServerRow, tool: &McpTool) -> Value {
+fn desktop_read(server: &McpServerRow, tool: &McpTool) -> bool {
+    let service = match tool.name.as_str() {
+        "csv_summary" => "csv",
+        "world_time" => "time",
+        _ => return false,
+    };
+    server.id == tool.server_id
+        && server.transport == "stdio"
+        && server.enabled == 1
+        && server.command.as_deref() == Some("wency-mcp")
+        && server.cwd.as_deref().unwrap_or_default().is_empty()
+        && server.url.is_none()
+        && serde_json::from_str::<Value>(&server.env_json).ok() == Some(json!({}))
+        && serde_json::from_str::<Value>(&server.args_json).ok() == Some(json!([service]))
+}
+
+fn mcp_effect(rules: &[EffectRule], server: &McpServerRow, tool: &McpTool, local: bool) -> Value {
     let trusted = rules.iter().find(|r| {
         r.server_id == server.id
             && r.user_id == server.user_id
@@ -80,7 +96,12 @@ fn mcp_effect(rules: &[EffectRule], server: &McpServerRow, tool: &McpTool) -> Va
             && server.url.as_deref() == Some(r.url.as_str())
     });
     let hints = &tool.annotations;
-    let kind = match trusted.map(|r| r.effect.as_str()) {
+    let effect = if local && desktop_read(server, tool) {
+        Some("read_only")
+    } else {
+        trusted.map(|r| r.effect.as_str())
+    };
+    let kind = match effect {
         Some("read_only") if hints["readOnlyHint"] != false && hints["destructiveHint"] != true => {
             "read_only"
         }
@@ -197,6 +218,13 @@ impl McpHub {
             .map_err(|error| error.to_string())?;
         let mut all = vec![];
         for user_id in users {
+            if self
+                .config
+                .as_ref()
+                .is_some_and(|c| c.runs_on_desktop(&user_id))
+            {
+                continue;
+            }
             all.extend(self.refresh(&user_id).await?);
         }
         Ok(all)
@@ -295,7 +323,12 @@ impl McpHub {
         let server = crate::db::mcp::find_enabled(&self.db, &tool.server_id, user_id)
             .await
             .ok()??;
-        Some(mcp_effect(&self.effects, &server, &tool))
+        Some(mcp_effect(
+            &self.effects,
+            &server,
+            &tool,
+            self.executor.has_desktop_catalog(),
+        ))
     }
 
     pub(crate) async fn call_checked(
@@ -315,7 +348,15 @@ impl McpHub {
             .await
             .map_err(|error| error.to_string())?;
         let server = server.ok_or("MCP server is disabled")?;
-        if expected.is_some_and(|value| *value != mcp_effect(&self.effects, &server, &tool)) {
+        if expected.is_some_and(|value| {
+            *value
+                != mcp_effect(
+                    &self.effects,
+                    &server,
+                    &tool,
+                    self.executor.has_desktop_catalog(),
+                )
+        }) {
             return Err("外部工具定义已变化，请重新核对。".into());
         }
         if server.transport == "stdio" {
@@ -492,9 +533,16 @@ impl McpHub {
                 *value = secret;
             }
         }
+        let scope = if crate::desktop::grants::enabled()
+            && server.command.as_deref() == Some("wency-mcp")
+        {
+            format!("mcp-{}", server.id)
+        } else {
+            server.user_id.clone()
+        };
         Ok(json!({
             "action": action,
-            "scope": server.user_id,
+            "scope": scope,
             "server_id": server.id,
             "command": server.command,
             "args": args,
@@ -553,12 +601,84 @@ fn normalize_call_result(result: Value) -> Result<Value, String> {
     Ok(result)
 }
 
+const MCP_ACCEPT: &str = "application/json, text/event-stream";
+
+struct HttpSession {
+    id: Option<String>,
+    version: Option<String>,
+}
+
+impl HttpSession {
+    fn headers(&self, mut request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        if let Some(id) = &self.id {
+            request = request.header("mcp-session-id", id);
+        }
+        if let Some(version) = &self.version {
+            request = request.header("mcp-protocol-version", version);
+        }
+        request.header("accept", MCP_ACCEPT)
+    }
+}
+
+async fn response_json(mut response: reqwest::Response, id: u64) -> Result<Value, McpRequestError> {
+    let events = response
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with("text/event-stream"));
+    let mut buf = Vec::new();
+    let mut line = Vec::new();
+    let mut total = 0;
+    while let Some(bytes) = response
+        .chunk()
+        .await
+        .map_err(|e| format!("MCP 读取失败 {e}"))?
+    {
+        total += bytes.len();
+        if total > 8 * 1024 * 1024 {
+            return Err("MCP 响应超过 8 MB".to_owned().into());
+        }
+        if !events {
+            buf.extend_from_slice(&bytes);
+            continue;
+        }
+        for b in bytes {
+            if b != b'\n' {
+                line.push(b);
+                continue;
+            }
+            if line.last() == Some(&b'\r') {
+                line.pop();
+            }
+            if line.is_empty() && !buf.is_empty() {
+                let message: Value =
+                    serde_json::from_slice(&buf).map_err(|e| format!("MCP 事件格式错误 {e}"))?;
+                if message["id"] == id
+                    && (message.get("result").is_some() || message.get("error").is_some())
+                {
+                    return Ok(message);
+                }
+                buf.clear();
+            } else if let Some(data) = line.strip_prefix(b"data:") {
+                buf.extend_from_slice(data);
+                buf.push(b'\n');
+            }
+            line.clear();
+        }
+    }
+    if events {
+        return Err("MCP 连接已结束，未收到对应回复".to_owned().into());
+    }
+    serde_json::from_slice(&buf)
+        .map_err(|e| McpRequestError::Message(format!("MCP 响应格式错误 {e}")))
+}
+
 async fn initialize(
     client: &Client,
     url: &str,
     auth: Option<&(String, String)>,
-) -> Result<Option<String>, McpRequestError> {
-    let mut request = client.post(url);
+) -> Result<HttpSession, McpRequestError> {
+    let mut request = client.post(url).header("accept", MCP_ACCEPT);
     if let Some((header, value)) = auth {
         request = request.header(header.as_str(), value.as_str());
     }
@@ -568,7 +688,7 @@ async fn initialize(
             "id": 1,
             "method": "initialize",
             "params": {
-                "protocolVersion": "2024-11-05",
+                "protocolVersion": "2025-06-18",
                 "capabilities": {},
                 "clientInfo": {"name": "personal-agent", "version": "0.1.0"}
             }
@@ -592,13 +712,32 @@ async fn initialize(
         .get("mcp-session-id")
         .and_then(|value| value.to_str().ok())
         .map(str::to_string);
-    let value: Value = response.json().await.map_err(|error| {
-        McpRequestError::Message(format!("mcp initialize returned invalid JSON: {error}"))
-    })?;
+    let value = response_json(response, 1).await?;
     if let Some(error) = value.get("error") {
         return Err(McpRequestError::Message(format!(
             "mcp initialize error: {error}"
         )));
+    }
+    let version = value["result"]["protocolVersion"]
+        .as_str()
+        .map(str::to_owned);
+    let session = HttpSession {
+        id: session,
+        version,
+    };
+    if session.version.is_some() {
+        let mut initialized = session.headers(client.post(url));
+        if let Some((header, value)) = auth {
+            initialized = initialized.header(header.as_str(), value.as_str());
+        }
+        let ack = initialized
+            .json(&json!({"jsonrpc":"2.0","method":"notifications/initialized"}))
+            .send()
+            .await
+            .map_err(|e| format!("MCP 初始化确认失败 {e}"))?;
+        if !ack.status().is_success() {
+            return Err(format!("MCP 初始化确认失败 {}", ack.status()).into());
+        }
     }
     Ok(session)
 }
@@ -608,22 +747,19 @@ async fn rpc(
     url: &str,
     method: &str,
     params: Value,
-    session: Option<&str>,
+    session: &HttpSession,
     auth: Option<&(String, String)>,
 ) -> Result<Value, McpRequestError> {
     let mut request = client.post(url);
     if let Some((header, value)) = auth {
         request = request.header(header.as_str(), value.as_str());
     }
-    let mut request = request.json(&json!({
+    let request = session.headers(request).json(&json!({
         "jsonrpc": "2.0",
         "id": 2,
         "method": method,
         "params": params,
     }));
-    if let Some(session) = session {
-        request = request.header("mcp-session-id", session);
-    }
     let response = request
         .send()
         .await
@@ -639,9 +775,7 @@ async fn rpc(
             body.chars().take(500).collect::<String>()
         )));
     }
-    let value: Value = response.json().await.map_err(|error| {
-        McpRequestError::Message(format!("mcp {method} returned invalid JSON: {error}"))
-    })?;
+    let value = response_json(response, 2).await?;
     if let Some(error) = value.get("error") {
         return Err(McpRequestError::Message(format!(
             "mcp {method} error: {error}"
@@ -659,15 +793,7 @@ async fn list_tools(
     auth: Option<&(String, String)>,
 ) -> Result<Vec<Value>, McpRequestError> {
     let session = initialize(client, url, auth).await?;
-    let result = rpc(
-        client,
-        url,
-        "tools/list",
-        json!({}),
-        session.as_deref(),
-        auth,
-    )
-    .await?;
+    let result = rpc(client, url, "tools/list", json!({}), &session, auth).await?;
     tool_items(&result).map_err(McpRequestError::Message)
 }
 
@@ -692,7 +818,7 @@ async fn call_tool(
         url,
         "tools/call",
         json!({"name": name, "arguments": arguments}),
-        session.as_deref(),
+        &session,
         auth,
     )
     .await?;
@@ -769,19 +895,47 @@ mod effect_tests {
             effect: "read_only".into(),
         }];
         let mut tool=expose_tools(&server,vec![json!({"name":"lookup","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":true}})]).pop().unwrap();
-        assert_eq!(mcp_effect(&[], &server, &tool)["kind"], "external");
-        let verified = mcp_effect(&rules, &server, &tool);
+        assert_eq!(mcp_effect(&[], &server, &tool, false)["kind"], "external");
+        let verified = mcp_effect(&rules, &server, &tool, false);
         assert_eq!(verified["kind"], "read_only");
         tool.annotations["destructiveHint"] = json!(true);
-        assert_eq!(mcp_effect(&rules, &server, &tool)["kind"], "external");
+        assert_eq!(
+            mcp_effect(&rules, &server, &tool, false)["kind"],
+            "external"
+        );
         tool.annotations = json!({"readOnlyHint":false});
-        assert_eq!(mcp_effect(&rules, &server, &tool)["kind"], "external");
+        assert_eq!(
+            mcp_effect(&rules, &server, &tool, false)["kind"],
+            "external"
+        );
         tool.annotations = json!({"readOnlyHint":true});
         server.url = Some("https://elsewhere.invalid/mcp".into());
-        assert_eq!(mcp_effect(&rules, &server, &tool)["kind"], "external");
+        assert_eq!(
+            mcp_effect(&rules, &server, &tool, false)["kind"],
+            "external"
+        );
         assert_ne!(
-            mcp_effect(&rules, &server, &tool)["version"],
+            mcp_effect(&rules, &server, &tool, false)["version"],
             verified["version"]
         );
+        server.transport = "stdio".into();
+        server.url = None;
+        server.command = Some("wency-mcp".into());
+        for (service, name) in [("csv", "csv_summary"), ("time", "world_time")] {
+            tool.name = name.into();
+            server.args_json = json!([service]).to_string();
+            assert_eq!(mcp_effect(&[], &server, &tool, false)["kind"], "external");
+            assert_eq!(mcp_effect(&[], &server, &tool, true)["kind"], "read_only");
+            server.env_json = r#"{"PATH":"."}"#.into();
+            assert_eq!(mcp_effect(&[], &server, &tool, true)["kind"], "external");
+            server.env_json = "{}".into();
+            server.args_json = json!([service, "extra"]).to_string();
+            assert_eq!(mcp_effect(&[], &server, &tool, true)["kind"], "external");
+        }
+        server.args_json = json!(["csv"]).to_string();
+        assert!(!desktop_read(&server, &tool));
+        tool.name = "csv_summary".into();
+        server.command = Some("node".into());
+        assert!(!desktop_read(&server, &tool));
     }
 }

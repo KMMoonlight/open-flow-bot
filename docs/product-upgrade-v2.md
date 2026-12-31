@@ -38,7 +38,7 @@
 | --- | --- | --- |
 | “帮我检查一下” | 执行获准的检查，返回结论、证据和未覆盖范围 | 检查完成即可结束 |
 | “做完给我看看” | 把结果放回对话，保留后续修改入口 | 阅览即可，继续修改由用户决定 |
-| “做完等我验收” | 将指定版本交给本人复核 | 产生一次签收决定，可以就地处理 |
+| “做完等我验收” | 在普通对话中按原文发送 | 用户可直接查看结果并继续提出修改 |
 | “发出去之前问我” | 呈现发送对象、正文和附件，请求本次操作授权 | 只处理发送授权，除非另有独立签收约定 |
 
 ### 1.2 谁来处理，在哪里处理
@@ -199,7 +199,7 @@
 
 **完成条件**　用户可以直接读完或拿走结果后关闭页面，回来继续追问。普通回复新增的必点操作、待验收数和待办数均为 0。明确交给指定人员复核的一版结果只产生一项有效验收。
 
-**本地验收通过**　普通问答和文件交付直接留在原对话。点文件名下载这一版，「文件详情」查看差异。「执行详情」可查过程，「对话选项」保留开发工作台。已开通审阅的账号可选「完成后由我验收」或输入 `/review`，本条约定随排队保留。签收、修改和撤回在相应交付下完成。[复验步骤和截图](product-upgrade-v2-acceptance.md)
+**本地验收通过**　普通问答和文件交付直接留在原对话。点文件名下载这一版，「文件详情」查看差异。「执行详情」可查过程，「对话选项」保留开发工作台。普通对话输入框的 `/` 只联想技能。已有签收约定随排队保留，可在相应交付下通过、要求修改或撤回验收。[复验步骤和截图](product-upgrade-v2-acceptance.md)
 
 <a id="ux02"></a>
 ### UX02 · 发消息时保留用户的意图和草稿　优化
@@ -229,7 +229,7 @@
 
 **完成条件**　主界面同一时刻只用一个主要状态说明当前工作。用户无需读日志就知道是在等、要决定，还是已结束。停止、暂停、重试和恢复各有明确结果，滚动位置与新草稿保持稳定。
 
-**本地验收通过**　流式输出直接呈现内容，等待时说明当前动作。点「详情」可看已完成部分和下一步。暂停收尾、从检查点继续、侧问及核对写入分开处理。停止后可取回已留存的阶段文件，队列等用户安排。[复验步骤和截图](product-upgrade-v2-02-acceptance.md#ux03)
+**本地验收通过**　流式输出直接呈现内容，等待时说明当前动作。展开「执行过程」查看工具回执，完整记录在「对话选项 → 执行详情」。暂停收尾、从检查点继续、侧问及核对写入分开处理。停止后可取回已留存的阶段文件，队列等用户安排。[复验步骤和截图](product-upgrade-v2-02-acceptance.md#ux03)
 
 <a id="ux04"></a>
 ### UX04 · 结果出现在提问处，用户可以直接改　优化与补齐
@@ -249,7 +249,7 @@
 <a id="ux05"></a>
 ### UX05 · 只把真正的决定交给用户　精简与优化
 
-**升级前**　对话内已有问题和审批组件，也有单独的确认页、审阅页及项目操作。用户可能在多处看见同一件事。沿用原有操作权限，保留独立入口供集中处理。[原处操作](../admin/src/workspace/PendingActions.tsx) · [确认页](../admin/src/pages/Approvals.tsx)
+**升级前**　对话内已有问题和审批组件，也有单独的确认页、审阅页及项目操作。用户可能在多处看见同一件事。沿用原有操作权限，保留独立入口供集中处理。[原处操作](../admin/src/workspace/PendingActions.tsx) · [审批详情](../admin/src/workspace/ApprovalDetail.tsx)
 
 | 决定 | 直接展示 | 解决方式 |
 | --- | --- | --- |
@@ -270,7 +270,7 @@
 <a id="ux06"></a>
 ### UX06 · 留在当前工作里，离开后也能接上　优化与补齐
 
-**升级前**　站内消息已能跳到审批、周报或回合。系统推送点击后先打开通知页。手机支持审批、推送和语音，仍需处理定位、重复提醒与多端状态的关系。[系统通知](../admin/public/worker.js) · [站内通知](../admin/src/pages/Notifications.tsx) · [移动端](upgrade-acceptance.md#e3)
+**升级前**　站内消息已能跳到审批、周报或回合。系统推送点击后先打开通知页。手机支持审批、推送和语音，仍需处理定位、重复提醒与多端状态的关系。[系统通知](../admin/public/worker.js) · [站内通知](../admin/src/workspace/TaskPopups.tsx) · [移动端](upgrade-acceptance.md#e3)
 
 - [x] 原消息在前台可见时，常规更新就在消息位置呈现。用户向上翻阅时保留视口，只提供“查看新消息”。切到其他工作时给原会话未读标记，保持当前焦点。
 - [x] 已离开且通知开启时，按用户选择提示结果、问题或异常。同一工作产生的普通步骤合并为一次更新。免打扰、紧急授权、到期和用户主动订阅各沿用适用策略，避免同一事件反复催促。
@@ -320,7 +320,7 @@ P1 按现有能力复用和前置关系排序。每项都以用户能独立完�
 **升级前**　侧栏搜索助手和近期对话标题，历史消息、文件和执行记录分别查找。已有历史定位、版本、分支重做、快照恢复和区域反馈。
 
 - [x] 将侧栏搜索、常用快捷键和手机搜索指向同一入口。默认按相关性列出有权访问的对话、任务、成果和助手，显示来源、日期和匹配摘要。数据量大时再按类型、项目和时间收窄。
-- [x] 复用现有文件页，增加“我收到的成果”和“我提供的资料”视图。支持固定常用结果、打开来源、当前可用版、历史版及按该版本继续。
+- [x] 个人文件和文字回复从原对话或全局搜索找回。群聊中的「群文件」支持搜索、固定、下载、回看来源和添加到消息。
 - [x] 清楚区分“继续修改”“从这里另开对话”“恢复工作区”。前两项保留原历史，恢复实际文件时预览受影响范围并保留保护副本。
 - [x] 当版本已被清理、权限改变或项目结束时，按当前访问权限提供仍可使用的内容。搜索摘要、预览、附件和旧链接同步遵守授权。
 
@@ -531,10 +531,10 @@ P1 按现有能力复用和前置关系排序。每项都以用户能独立完�
 
 | 涉及条目 | 已有基础与边界 | 当前项目入口 |
 | --- | --- | --- |
-| UX01、05 | 执行、签收与操作授权分开管理，记录按回合查，待办按决定计 | [本批验收](product-upgrade-v2-acceptance.md) · [决定查询](../backend-rs/src/db/decisions.sql) · [执行记录](../backend-rs/src/services/executions.rs) · [待办入口](../admin/src/workspace/DecisionList.tsx) · [原回复](../admin/src/workspace/MessageView.tsx) |
+| UX01、05 | 执行、签收与操作授权分开管理，记录按回合查，待办按决定计 | [本批验收](product-upgrade-v2-acceptance.md) · [决定查询](../backend-rs/src/db/decisions.sql) · [执行记录](../backend-rs/src/services/executions.rs) · [原处处理](../admin/src/workspace/PendingActions.tsx) · [原回复](../admin/src/workspace/MessageView.tsx) |
 | UX02、03 | 队列、跟进、暂停、侧问、恢复和分支 | [草稿](product-upgrade-v2-02-acceptance.md#ux02) · [进展和恢复](product-upgrade-v2-02-acceptance.md#ux03) · [排队](queue-acceptance.md) · [发送](progress-acceptance.md#a4) · [暂停](review-acceptance.md#a5) · [跟进选择](../admin/src/workspace/followUp.ts) · [输入框](../admin/src/workspace/Composer.tsx) |
 | UX04、09 | 交付快照、文件、搜索、反馈和恢复 | [原处修改和版本](product-upgrade-v2-02-acceptance.md#ux04) · [审阅](../admin/src/workspace/TaskReview.tsx) · [文件](../admin/src/pages/Files.tsx) · [历史搜索](../admin/src/pages/Search.tsx) · [分支与恢复](branch-team-acceptance.md#b3) |
-| UX05、06 | 站内通知、设备推送、授权与回到原位置 | [通知入口](../admin/src/pages/Notifications.tsx) · [系统推送](../admin/public/worker.js) · [通知分发](../backend-rs/src/services/push.rs) · [移动端](upgrade-acceptance.md#e3) |
+| UX05、06 | 站内通知、设备推送、授权与回到原位置 | [通知入口](../admin/src/workspace/TaskPopups.tsx) · [系统推送](../admin/public/worker.js) · [通知分发](../backend-rs/src/services/push.rs) · [移动端](upgrade-acceptance.md#e3) |
 | UX07、08、10 | 账号、助手、首页、配置、预算和附件 | [首页](../admin/src/workspace/Home.tsx) · [侧栏](../admin/src/workspace/WorkspaceShell.tsx) · [设置](../admin/src/pages/Settings.tsx) · [部署开关](../DEPLOY.md#upgrade-trials) |
 | UX11、12、16 | WebDAV 独立读写与模拟群分列。个人方法和受控模板分开 | [投递](../backend-rs/src/services/reports/delivery.rs) · [接管](upgrade-acceptance.md#d2) · [受控技能](upgrade-acceptance.md#e1) · [记忆](upgrade-acceptance.md#e2) |
 | UX13、14、18 | 只读群聊、并行子代理、受控任务板和真人项目有不同权限 | [群聊](branch-team-acceptance.md#c1) · [子代理](../backend-rs/src/services/subagents.rs) · [任务板](upgrade-acceptance.md#c2) · [项目](upgrade-acceptance.md#e5) |

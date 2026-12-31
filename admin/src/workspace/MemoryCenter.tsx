@@ -1,12 +1,11 @@
 import { useBotNames } from "./useBotNames";
-import { HubTabs, useHubHeading } from "./HubTabs";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { ChevronDown, Plus, RefreshCw } from "lucide-react";
+import { Brain, ChevronDown, RefreshCw } from "lucide-react";
 import { api, formatDate } from "@/api";
 import { useAuth } from "@/auth";
 import { useAsync, useDocumentTitle } from "@/hooks";
-import { Button, ErrorBanner, Input, Select, Textarea } from "@/components/ui";
+import { PageHeader, Button, EmptyState, ErrorBanner, Input, Select, Textarea } from "@/components/ui";
 import type { Bot } from "@/types";
 import type { MemoryCenter } from "@/api-types/MemoryCenter";
 import type { MemoryEdit } from "@/api-types/MemoryEdit";
@@ -19,7 +18,7 @@ import { useProgressRefresh } from "./useProgressRefresh";
 import "./upgrade.css";
 
 const path="/v1/memory-control";
-const sources:Record<string,string>={manual:"手动添加",auto:"自动提取",conversation:"对话建议",confirmed:"确认偏好",correction:"手动纠正",scope:"调整范围"};
+const sources:Record<string,string>={manual:"手动添加",auto:"自动记忆",conversation:"对话建议",confirmed:"确认偏好",correction:"手动纠正",scope:"调整范围"};
 const states:Record<string,string>={pending:"待确认",active:"已生效",scheduled:"待生效",expired:"已到期"};
 const source=(s:string)=>sources[s]??"来源未知";
 const local=(s:string|null)=>{
@@ -66,7 +65,7 @@ function Entry({m,data,bots,botName,reload,focus}:{
      {m.expires_at&&" · "+formatDate(m.expires_at)+" 到期"}</small>
    <details className="up-detail"><summary>来源和变更</summary>
      <div className="up-stack">
-       <small>v{m.revision} · 添加于 {formatDate(m.entry.created_at)}{m.last_used_at&&<> · 上次使用 {formatDate(m.last_used_at)}</>}{m.confirmed_at?" · 确认于 "+formatDate(m.confirmed_at):" · 确认时间待记录"}</small>
+       <small>v{m.revision} · 添加于 {formatDate(m.entry.created_at)}{m.last_used_at&&<> · 上次使用 {formatDate(m.last_used_at)}</>}{m.confirmed_at&&" · 确认于 "+formatDate(m.confirmed_at)}</small>
        {m.history.map(h=><div className="up-row" key={h.revision}>
          <span>v{h.revision} · {source(h.source)} · {formatDate(h.changed_at)}</span>
          {h.conversation_id&&<Link className="up-link" to={"/conversations/"+encodeURIComponent(h.conversation_id)}>来源对话</Link>}
@@ -102,16 +101,22 @@ function Entry({m,data,bots,botName,reload,focus}:{
  </article>;
 }
 
+export function MemoryEmpty() {
+  return (
+    <EmptyState
+      icon={Brain}
+      title="暂无长期记忆"
+      description={<>启用<Link className="text-primary hover:underline" to="/settings">自动记忆</Link>时，助手会从对话和任务中记住你的偏好、项目约定和常用环境。</>}
+    />
+  );
+}
+
 export function MemoryCenterPage(){
-  const compact = useHubHeading();
   const {token}=useAuth();
   const [params,setParams]=useSearchParams();
   const [handled,markHandled]=useState("");
   const focus=params.get("id");
   const [filter,choose]=useState("");
-  const [draft,setDraft]=useState("");
-  const [newBot,setBot]=useState("");
-  const [adding,setAdding]=useState(false);
   const [q,search]=useState("");
   const [note,notice]=useState("");
   useDocumentTitle("记忆");
@@ -123,25 +128,17 @@ export function MemoryCenterPage(){
   const options=bots.data??[];
   const botNames=useBotNames(bots.data);
   const botName=(id:string)=>botNames.get(id)??"已归档助手";
-  const owner=newBot||filter||options[0]?.id;
   const shown=data?.entries.filter(m=>(!focus||m.entry.id===focus)&&(!filter||m.bot_id===filter)&&m.entry.content.toLowerCase().includes(q.toLowerCase().trim()))??[];
   const apply=(body:Partial<MemoryEdit>)=>run(async()=>{
     notice("");
     const result=await api.post<MemoryReceipt>(path,token!,body);
-    if(body.action==="create"){
-      setDraft("");setAdding(false);search("");choose("");setParams({});
-      notice(result.pending?"请核对待确认的偏好":"已保存偏好");
-    }else if(body.action==="sync")notice("已同步 "+result.changed+" 项");
+    if(body.action==="sync")notice("已同步 "+result.changed+" 项");
     else if(body.action==="reindex")notice("已核对 "+result.changed+" 条有效记忆");
   });
   return <div className="up-page animate-fade-up">
-    <HubTabs group="library" currentAsHeading={compact} />
-    <div className="up-row justify-end sm:justify-between">
-      {!compact && <h1>记忆</h1>}<div className="up-row">
-        <button className="ws-icon" aria-label="刷新记忆" onClick={list.reload}><RefreshCw size={16} strokeWidth={1.5}/></button>
-        {!adding&&<Button variant="primary" icon={Plus} onClick={()=>{setBot(filter);setAdding(true);notice("");}}>添加记忆</Button>}
-      </div>
-    </div>
+    <PageHeader title="记忆" actions={
+      <button className="ws-icon" aria-label="刷新记忆" onClick={list.reload}><RefreshCw size={16} strokeWidth={1.5}/></button>
+    }/>
     {(error||list.error||bots.error)&&<ErrorBanner message={(error||list.error||bots.error)!} onRetry={list.reload}/>}
     {data&&<>
       <div className="up-row up-spread">
@@ -154,20 +151,15 @@ export function MemoryCenterPage(){
         </div>
       </div>
       {note&&<p className="up-meta" role="status">{note}</p>}
-      {adding&&<form className="up-card" onSubmit={e=>{e.preventDefault();void apply({action:"create",bot_id:owner,content:draft});}}>
-        {owner?<><label className="up-field">所属助手<Select value={owner} onChange={e=>setBot(e.target.value)}>
-          {options.map(b=><option key={b.id} value={b.id}>{botName(b.id)}</option>)}</Select></label>
-        <label className="up-field">记忆内容<Textarea value={draft} onChange={e=>setDraft(e.target.value)} required maxLength={4000} placeholder="例如，每周五提交周报"/></label>
-        <div className="up-row"><Button variant="primary" loading={busy} type="submit" disabled={!draft.trim()}>保存记忆</Button>
-          <Button type="button" onClick={()=>setAdding(false)}>取消</Button></div></>:<Link to="/bots" className="up-link">创建助手</Link>}
-      </form>}
       {focus?<button className="up-link" onClick={()=>setParams({})}>查看全部记忆</button>:<div className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-2 sm:max-w-lg">
         <Select value={filter} aria-label="按助手筛选" onChange={e=>choose(e.target.value)}><option value="">全部助手</option>
           {options.map(b=><option key={b.id} value={b.id}>{botName(b.id)}</option>)}</Select>
         <Input aria-label="搜索记忆" placeholder="搜索记忆" value={q} onChange={e=>search(e.target.value)}/>
       </div>}
       {shown.map(m=><Entry key={m.entry.id+"-"+m.revision} m={m} data={data} bots={options} botName={botName} reload={()=>{markHandled(m.entry.id);list.reload();}} focus={!!focus&&focus!==handled}/>)}
-      {!shown.length&&<p className="up-meta">{focus?"这条记忆已更新，可查看全部记忆。":q||filter?"没有匹配的记忆":"暂无记忆"}</p>}
+      {!shown.length&&(focus||q||filter||!data.available
+        ? <p className="up-meta">{focus?"这条记忆已更新，可查看全部记忆。":q||filter?"没有匹配的记忆":"暂无记忆"}</p>
+        : <MemoryEmpty/>)}
     </>}
   </div>;
 }

@@ -48,46 +48,33 @@ export function taskProgress(turn: Context, messages: Message[], history: Histor
   const receipt = uncertain ? (file ? file+" · " : "")+"操作结果待核对" : "";
   const risk = effects || !!actual?.summary.incomplete;
   let current = "等待服务响应";
-  let next = "准备生成";
   if (turn.status === "paused") {
     current = turn.can_resume ? "已暂停" : "进度待核对";
-    next = turn.can_resume ? "" : "查看已有步骤，停止后可重新安排";
   } else if (turn.status === "interrupted") {
     current = "回复已中断";
-    next = "";
   } else if (turn.status === "cancelled") {
     current = "已停止生成";
-    next = "";
   } else if (turn.status === "failed") {
     const error = turn.error?.trim();
     const gateway = error?.match(/^provider error: model provider returned (5\d\d)\b/);
     current = gateway ? `模型服务异常（${gateway[1]}）` : error || "执行失败";
-    next = "";
   } else if (turn.status === "completed") {
     current = "已完成";
-    next = "在原对话查看结果";
   } else if (turn.status === "waiting_approval") {
     current = summary?.action === "question" ? "等你回答" : "等你确认";
-    next = "处理后继续";
   } else if (turn.pause_requested || summary?.action === "pausing") {
     current = "正在收尾，等待当前操作结束";
-    next = "保存进度后可继续";
   } else if (turn.status === "queued") {
     current = "已排队，等待开始";
-    next = "前序任务完成后开始";
   } else if (streaming) {
     current = "正在回复";
-    next = "持续输出中";
   } else if (active === "subagent") {
     current = runningHelpers.length === 1 ? `等待${runningHelpers[0].bot}返回结果` : "等待协作助手返回";
-    next = "收到后继续";
   } else if (active) {
     current = "正在" + operation(active);
-    next = "完成后继续";
   } else if (summary?.action === "tool_finished") {
     current = "正在整理结果";
-    next = "整理中";
   }
-  return { completed, current, next, receipt, effects, risk, uncertain, streaming };
+  return { completed, current, receipt, effects, risk, uncertain, streaming };
 }
 export type ProgressFacts = ReturnType<typeof taskProgress>;

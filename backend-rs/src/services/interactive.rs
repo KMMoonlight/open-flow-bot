@@ -45,8 +45,23 @@ pub(crate) async fn prepare(
         .await?
         .map(|tree| format!("{user}/{tree}"))
         .unwrap_or_else(|| user.to_owned());
-    let mut text =
-        super::context_refs::expand(&input.text, &scope, &state.executor, &state.config).await;
+    let targets = if input.text.contains('@')
+        && state.config.teams_for(user)
+        && state.config.permits("team_boards", user)
+    {
+        let bots = db::bots::active_names(&state.db, user).await?;
+        super::context_refs::references(&input.text, &bots)
+    } else {
+        super::context_refs::mentions(&input.text)
+    };
+    let mut text = super::context_refs::expand_targets(
+        &input.text,
+        &scope,
+        &state.executor,
+        &state.config,
+        targets,
+    )
+    .await;
     if !files.is_empty() {
         text.push_str("\n\nAttached files:\n");
         let mut preview_budget = 24_000usize;

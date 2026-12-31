@@ -58,6 +58,9 @@
               "null"
             ]
           },
+          "created_at": {
+            "type": "string"
+          },
           "id": {
             "type": "string"
           },
@@ -67,6 +70,12 @@
           "message_seq": {
             "type": [
               "number",
+              "null"
+            ]
+          },
+          "pending_request": {
+            "type": [
+              "string",
               "null"
             ]
           },
@@ -83,7 +92,9 @@
           "turn",
           "message_seq",
           "approval",
-          "kind"
+          "kind",
+          "created_at",
+          "pending_request"
         ],
         "type": "object"
       },
@@ -874,6 +885,9 @@
           "revision": {
             "type": "number"
           },
+          "shared": {
+            "type": "boolean"
+          },
           "updated_at": {
             "type": "string"
           }
@@ -890,6 +904,7 @@
           "my_role",
           "my_status",
           "owner_name",
+          "shared",
           "people_count",
           "pending_approvals"
         ],
@@ -2043,6 +2058,12 @@
           "last_message": {
             "type": "string"
           },
+          "pinned_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "revision_of": {
             "type": [
               "string",
@@ -2093,6 +2114,12 @@
           "id": {
             "type": "string"
           },
+          "pinned_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "title": {
             "type": "string"
           },
@@ -2105,6 +2132,7 @@
         },
         "required": [
           "branch",
+          "pinned_at",
           "id",
           "user_id",
           "bot_id",
@@ -3752,6 +3780,439 @@
         ],
         "type": "object"
       },
+      "InferenceAdjustment": {
+        "additionalProperties": false,
+        "properties": {
+          "input_tokens": {
+            "maximum": 100000000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "output_tokens": {
+            "maximum": 100000000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "request_id": {
+            "pattern": "^[A-Za-z0-9_-]{1,128}$",
+            "type": "string"
+          },
+          "user_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "request_id",
+          "input_tokens",
+          "output_tokens"
+        ],
+        "type": "object"
+      },
+      "InferenceCall": {
+        "properties": {
+          "arguments": {},
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "raw_arguments": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "arguments"
+        ],
+        "type": "object"
+      },
+      "InferenceEvent": {
+        "properties": {
+          "calls": {
+            "items": {
+              "$ref": "#/components/schemas/InferenceCall"
+            },
+            "type": "array"
+          },
+          "code": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "estimated": {
+            "type": "boolean"
+          },
+          "input_tokens": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "model_id": {
+            "type": "string"
+          },
+          "output_tokens": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "request_id": {
+            "pattern": "^[A-Za-z0-9_-]{1,128}$",
+            "type": "string"
+          },
+          "seq": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "text": {
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "accepted",
+              "text_delta",
+              "reasoning",
+              "tool_calls",
+              "usage",
+              "done",
+              "error"
+            ],
+            "type": "string"
+          },
+          "value": {}
+        },
+        "required": [
+          "type",
+          "request_id",
+          "seq"
+        ],
+        "type": "object"
+      },
+      "InferenceMessage": {
+        "additionalProperties": false,
+        "properties": {
+          "content": {
+            "type": "string"
+          },
+          "images": {
+            "items": {
+              "properties": {
+                "data_base64": {
+                  "contentEncoding": "base64",
+                  "type": "string"
+                },
+                "mime": {
+                  "enum": [
+                    "image/png",
+                    "image/jpeg",
+                    "image/webp",
+                    "image/gif"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "mime",
+                "data_base64"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "reasoning": {
+            "items": {},
+            "type": "array"
+          },
+          "role": {
+            "enum": [
+              "system",
+              "user",
+              "assistant",
+              "tool"
+            ],
+            "type": "string"
+          },
+          "tool_call_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tool_calls": {
+            "items": {
+              "$ref": "#/components/schemas/InferenceCall"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "role"
+        ],
+        "type": "object"
+      },
+      "InferenceModels": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ModelMenu"
+          },
+          {
+            "properties": {
+              "input_micros_per_ktok": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "options": {
+                "items": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ModelOption"
+                    },
+                    {
+                      "properties": {
+                        "model_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "model_id"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              "output_micros_per_ktok": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "price_version": {
+                "type": "string"
+              },
+              "protocol": {
+                "const": 1
+              }
+            },
+            "required": [
+              "protocol",
+              "price_version",
+              "input_micros_per_ktok",
+              "output_micros_per_ktok",
+              "options"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "InferenceOptions": {
+        "additionalProperties": false,
+        "properties": {
+          "adaptive": {
+            "type": "boolean"
+          },
+          "disable_thinking": {
+            "type": "boolean"
+          },
+          "max_output_tokens": {
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "reasoning_effort": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "validated_effort": {
+            "type": "boolean"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "InferenceReceipt": {
+        "properties": {
+          "adjusted_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "adjusted_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "amount_micros": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "cancel_requested": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "estimated": {
+            "type": "boolean"
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "input_tokens": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "model_id": {
+            "type": "string"
+          },
+          "output_tokens": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "request_id": {
+            "pattern": "^[A-Za-z0-9_-]{1,128}$",
+            "type": "string"
+          },
+          "review_due_at": {
+            "description": "管理员待核对列表中的核对期限，按请求创建时间加 24 小时",
+            "type": "string"
+          },
+          "settlement": {
+            "enum": [
+              "reserved",
+              "settled",
+              "unresolved",
+              "adjusted"
+            ],
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "running",
+              "completed",
+              "cancelled",
+              "failed",
+              "interrupted"
+            ],
+            "type": "string"
+          },
+          "user_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "request_id",
+          "model_id",
+          "status",
+          "settlement",
+          "cancel_requested",
+          "input_tokens",
+          "output_tokens",
+          "estimated",
+          "amount_micros",
+          "created_at",
+          "finished_at",
+          "adjusted_at",
+          "adjusted_by"
+        ],
+        "type": "object"
+      },
+      "InferenceRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "assignment_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lease_version": {
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/InferenceMessage"
+            },
+            "maxItems": 2048,
+            "minItems": 1,
+            "type": "array"
+          },
+          "model_id": {
+            "type": "string"
+          },
+          "options": {
+            "$ref": "#/components/schemas/InferenceOptions"
+          },
+          "protocol": {
+            "const": 1
+          },
+          "purpose": {
+            "default": "interactive",
+            "enum": [
+              "interactive",
+              "group"
+            ],
+            "type": "string"
+          },
+          "request_id": {
+            "pattern": "^[A-Za-z0-9_-]{1,128}$",
+            "type": "string"
+          },
+          "tools": {
+            "items": {
+              "properties": {
+                "function": {
+                  "properties": {
+                    "name": {
+                      "pattern": "^[A-Za-z0-9_-]{1,128}$",
+                      "type": "string"
+                    },
+                    "parameters": {
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "parameters"
+                  ],
+                  "type": "object"
+                },
+                "type": {
+                  "const": "function"
+                }
+              },
+              "required": [
+                "type",
+                "function"
+              ],
+              "type": "object"
+            },
+            "maxItems": 256,
+            "type": "array"
+          }
+        },
+        "required": [
+          "protocol",
+          "request_id",
+          "model_id",
+          "messages"
+        ],
+        "type": "object"
+      },
       "InstalledSkill": {
         "properties": {
           "enabled": {
@@ -3780,6 +4241,9 @@
           "enabled": {
             "type": "boolean"
           },
+          "has_older_issues": {
+            "type": "boolean"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/TurnInstruction"
@@ -3796,7 +4260,8 @@
         "required": [
           "enabled",
           "items",
-          "next_before_seq"
+          "next_before_seq",
+          "has_older_issues"
         ],
         "type": "object"
       },
@@ -3939,6 +4404,42 @@
           "last_status",
           "created_at",
           "updated_at"
+        ],
+        "type": "object"
+      },
+      "JobRunItem": {
+        "properties": {
+          "job_name": {
+            "type": "string"
+          },
+          "run": {
+            "$ref": "#/components/schemas/JobRunResponse"
+          }
+        },
+        "required": [
+          "job_name",
+          "run"
+        ],
+        "type": "object"
+      },
+      "JobRunPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/JobRunItem"
+            },
+            "type": "array"
+          },
+          "next_before": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next_before"
         ],
         "type": "object"
       },
@@ -7520,6 +8021,49 @@
         ],
         "type": "object"
       },
+      "SharedFile": {
+        "properties": {
+          "author": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "message_id": {
+            "type": "string"
+          },
+          "mine": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "pinned": {
+            "type": "boolean"
+          },
+          "seq": {
+            "type": "number"
+          },
+          "size": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "size",
+          "pinned",
+          "mine",
+          "author",
+          "message_id",
+          "seq",
+          "created_at"
+        ],
+        "type": "object"
+      },
       "SharedWorkspace": {
         "properties": {
           "body": {
@@ -8572,6 +9116,12 @@
           "id": {
             "type": "string"
           },
+          "pinned_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "title": {
             "type": "string"
           },
@@ -8585,7 +9135,8 @@
           "title",
           "created_at",
           "updated_at",
-          "archived_at"
+          "archived_at",
+          "pinned_at"
         ],
         "type": "object"
       },
@@ -12005,6 +12556,55 @@
         ]
       }
     },
+    "/v1/capabilities": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "device_id": {
+                      "type": "string"
+                    },
+                    "inference": {
+                      "type": "integer"
+                    },
+                    "local_agent": {
+                      "type": "boolean"
+                    },
+                    "mode": {
+                      "type": "string"
+                    },
+                    "protocol": {
+                      "type": "integer"
+                    },
+                    "shared_teams": {
+                      "type": "integer"
+                    },
+                    "user_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "mode",
+                    "protocol",
+                    "inference",
+                    "shared_teams",
+                    "user_id",
+                    "device_id",
+                    "local_agent"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "当前版本和账号"
+          }
+        },
+        "summary": "桌面协议与当前设备"
+      }
+    },
     "/v1/chat/completions": {
       "post": {
         "description": "省略 tools 时执行一轮 Agent 回合。提供工具列表时直连 Provider 单次调用，工具由客户端执行。",
@@ -12352,6 +12952,16 @@
         "description": "支持按 bot_id 过滤并用 limit/offset 分页。",
         "parameters": [
           {
+            "description": "先按置顶时间倒序排列置顶对话，再按最近更新排序，排序后分页。",
+            "in": "query",
+            "name": "pinned_first",
+            "required": false,
+            "schema": {
+              "default": false,
+              "type": "boolean"
+            }
+          },
+          {
             "description": "设为 true 时返回简短脱敏标题，last_message 为空字符串。",
             "in": "query",
             "name": "summary_only",
@@ -12589,6 +13199,10 @@
                     "description": "是否归档该会话",
                     "type": "boolean"
                   },
+                  "pinned": {
+                    "description": "是否置顶该会话",
+                    "type": "boolean"
+                  },
                   "title": {
                     "description": "会话标题，1-200 字符",
                     "type": "string"
@@ -12630,7 +13244,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "重命名或归档会话",
+        "summary": "重命名、置顶或归档会话",
         "tags": [
           "conversations"
         ]
@@ -15886,6 +16500,16 @@
         ]
       }
     },
+    "/v1/gateway/summary": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "操作成功"
+          }
+        },
+        "summary": "管理员查看网关推理、计费和共享群用量"
+      }
+    },
     "/v1/goals": {
       "get": {
         "description": "支持按 Bot 和状态筛选。",
@@ -16251,6 +16875,325 @@
         "summary": "触发 Webhook",
         "tags": [
           "webhooks"
+        ]
+      }
+    },
+    "/v1/inference/models": {
+      "get": {
+        "description": "仅返回已授权的模型能力、当前价格和输出上限。",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InferenceModels"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "请求失败"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "查询可用模型与额度",
+        "tags": [
+          "inference"
+        ]
+      }
+    },
+    "/v1/inference/requests": {
+      "post": {
+        "description": "首次返回 SSE，按 seq 递增，以 done 或 error 结束。相同设备、编号和内容重复提交返回 JSON 回执。群用途必须携带 assignment_id 和 lease_version，工具列表必须为空。",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InferenceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InferenceReceipt"
+                }
+              },
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/InferenceEvent"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "请求失败"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "发起一次推理",
+        "tags": [
+          "inference"
+        ]
+      }
+    },
+    "/v1/inference/requests/{id}": {
+      "get": {
+        "description": "仅限原设备，回执不包含推理正文。",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9_-]{1,128}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InferenceReceipt"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "请求失败"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "查询推理回执",
+        "tags": [
+          "inference"
+        ]
+      }
+    },
+    "/v1/inference/requests/{id}/cancel": {
+      "post": {
+        "description": "仅限原设备，重复取消返回当前状态。用量未知时保留预留金额。",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9_-]{1,128}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InferenceReceipt"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "请求失败"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "请求取消推理",
+        "tags": [
+          "inference"
+        ]
+      }
+    },
+    "/v1/inference/settle": {
+      "post": {
+        "description": "仅管理员可用。按请求发起时的价格调整一次并记录操作人和调整时间。",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InferenceAdjustment"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InferenceReceipt"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "请求失败"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "确认上游实际用量",
+        "tags": [
+          "inference"
+        ]
+      }
+    },
+    "/v1/inference/unresolved": {
+      "get": {
+        "description": "仅管理员可用，按请求时间返回最早的 100 条记录。",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/InferenceReceipt"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "请求失败"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "查询待核对用量",
+        "tags": [
+          "inference"
+        ]
+      }
+    },
+    "/v1/job-runs": {
+      "get": {
+        "parameters": [
+          {
+            "description": "仅查询该定时任务的执行记录",
+            "in": "query",
+            "name": "job_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "上一页的 next_before，查询更早的记录",
+            "in": "query",
+            "name": "before",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobRunPage"
+                }
+              }
+            },
+            "description": "按开始时间倒序，每页最多 20 条"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "缺少或无效的 Bearer token"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "当前账号的定时任务执行记录",
+        "tags": [
+          "jobs"
         ]
       }
     },
@@ -21361,6 +22304,449 @@
         ]
       }
     },
+    "/v1/shared-teams": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "操作成功"
+          }
+        },
+        "summary": "共享群列表与幂等发布，公开助手 ID 和邀请名单"
+      },
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "操作成功"
+          },
+          "201": {
+            "description": "已创建共享群"
+          }
+        },
+        "summary": "共享群列表与幂等发布，公开助手 ID 和邀请名单"
+      }
+    },
+    "/v1/shared-teams/inbox/ready": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "操作成功"
+          }
+        },
+        "summary": "本设备可领取的群任务"
+      }
+    },
+    "/v1/shared-teams/{id}": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作成功"
+          }
+        },
+        "summary": "共享群和当前成员可见的消息"
+      },
+      "put": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作成功"
+          }
+        },
+        "summary": "共享群和当前成员可见的消息"
+      }
+    },
+    "/v1/shared-teams/{id}/approvals": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "操作成功"
+          }
+        },
+        "summary": "按消息批准或拒绝指派"
+      }
+    },
+    "/v1/shared-teams/{id}/assignments": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作成功"
+          }
+        },
+        "summary": "群内可领取指派"
+      }
+    },
+    "/v1/shared-teams/{id}/assignments/{aid}/{action}": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "aid",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "action",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "操作成功"
+          }
+        },
+        "summary": "claim、renew、complete、fail、cancel，回写核对租期、推理编号及回复摘要"
+      }
+    },
+    "/v1/shared-teams/{id}/bindings": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "操作成功"
+          }
+        },
+        "summary": "授权或解绑助手设备"
+      }
+    },
+    "/v1/shared-teams/{id}/events": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作成功"
+          }
+        },
+        "summary": "按成员关系与游标补收变更"
+      }
+    },
+    "/v1/shared-teams/{id}/files": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作成功"
+          }
+        },
+        "summary": "共享文字文件"
+      },
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "操作成功"
+          }
+        },
+        "summary": "共享文字文件"
+      }
+    },
+    "/v1/shared-teams/{id}/files/{file}": {
+      "delete": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "file",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作成功"
+          }
+        },
+        "summary": "读取、撤回或置顶群文件"
+      },
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "file",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作成功"
+          }
+        },
+        "summary": "读取、撤回或置顶群文件"
+      },
+      "patch": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "file",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作成功"
+          }
+        },
+        "summary": "读取、撤回或置顶群文件"
+      }
+    },
+    "/v1/shared-teams/{id}/messages": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "已入库，返回消息与指派"
+          }
+        },
+        "summary": "以 client_msg_id 幂等发送消息和文字附件"
+      }
+    },
+    "/v1/shared-teams/{id}/people": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "操作成功"
+          }
+        },
+        "summary": "邀请、角色和成员操作，接受、拒绝或退出需携带 person_id 和 role"
+      }
+    },
+    "/v1/shared-teams/{id}/read": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "操作成功"
+          }
+        },
+        "summary": "推进当前成员的已读序号"
+      }
+    },
     "/v1/skill-library": {
       "get": {
         "responses": {
@@ -21420,7 +22806,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "查看模板、版本和使用记录",
+        "summary": "查看本账号的技能版本和使用记录",
         "tags": [
           "skills"
         ]
@@ -21493,7 +22879,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "生成脱敏技能草稿",
+        "summary": "从已验收的任务或任务板生成脱敏技能草稿",
         "tags": [
           "skills"
         ]
@@ -21700,7 +23086,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "技能市场和当前账号安装记录",
+        "summary": "当前账号安装记录，兼容字段 catalog 为空数组",
         "tags": [
           "skills"
         ]
@@ -21722,7 +23108,7 @@
                     "type": "array"
                   },
                   "request": {
-                    "description": "PackageRequest 的 JSON 字符串。source 接受 market:技能名、GitHub 链接或 local。path 选择子目录，digest 对照预览，更新时带 revision。",
+                    "description": "PackageRequest 的 JSON 字符串。source 接受 skills.sh 详情链接、GitHub 链接或 local。path 选择子目录，digest 对照预览，更新时带 revision。",
                     "type": "string"
                   }
                 },
@@ -21768,7 +23154,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "一键安装内置和 skills.sh 技能，或凭预览摘要导入与更新技能包",
+        "summary": "一键安装 skills.sh 技能，或凭预览摘要导入与更新技能包",
         "tags": [
           "skills"
         ]
@@ -21889,7 +23275,7 @@
                     "type": "array"
                   },
                   "request": {
-                    "description": "PackageRequest 的 JSON 字符串。source 接受 market:技能名、GitHub 链接或 local。path 选择子目录，digest 对照预览，更新时带 revision。",
+                    "description": "PackageRequest 的 JSON 字符串。source 接受 skills.sh 详情链接、GitHub 链接或 local。path 选择子目录，digest 对照预览，更新时带 revision。",
                     "type": "string"
                   }
                 },
@@ -23846,9 +25232,410 @@
         ]
       }
     },
+    "/v1/teams/{team_id}/files": {
+      "get": {
+        "parameters": [
+          {
+            "description": "群聊 ID",
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "mine",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pinned",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SharedFile"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "按发送顺序倒序，最多返回 21 项，第 21 项表示还有下一页"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "请按字段说明填写"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "请先登录"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "请使用已开启此功能的账号"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "请重新选择记录"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "请核对请求字段"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "按文件名、本人发送或已固定筛选群文件",
+        "tags": [
+          "teams"
+        ]
+      }
+    },
+    "/v1/teams/{team_id}/files/{file_id}": {
+      "delete": {
+        "parameters": [
+          {
+            "description": "群聊 ID",
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "已撤回群内副本"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "请按字段说明填写"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "请先登录"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "请使用已开启此功能的账号"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "请重新选择记录"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "请核对请求字段"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "发送者或群主撤回群文件",
+        "tags": [
+          "teams"
+        ]
+      },
+      "get": {
+        "parameters": [
+          {
+            "description": "群聊 ID",
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "文件内容"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "请按字段说明填写"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "请先登录"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "请使用已开启此功能的账号"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "请重新选择记录"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "请核对请求字段"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "下载可见群文件",
+        "tags": [
+          "teams"
+        ]
+      },
+      "patch": {
+        "parameters": [
+          {
+            "description": "群聊 ID",
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "pinned": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "pinned"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "固定状态已更新"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "请按字段说明填写"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "请先登录"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "请使用已开启此功能的账号"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "请重新选择记录"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "请核对请求字段"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "固定或取消固定群文件",
+        "tags": [
+          "teams"
+        ]
+      }
+    },
     "/v1/teams/{team_id}/messages": {
       "post": {
-        "description": "以结构化提及选择成员，默认由协调者回复。每位成员单独处理这条消息和所选资料。",
+        "description": "个人群默认由协调者回复，协作群仅点名时请求助手。群文件随消息一次发布。",
         "parameters": [
           {
             "description": "群聊 ID",
@@ -23866,6 +25653,45 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
+                  "attachments": {
+                    "description": "协作群专用。每项为本次发送的 UTF-8 文本（TXT、MD、CSV 或 JSON，每份最多 128 KiB），或全体群成员可见的本群文件 ID。",
+                    "items": {
+                      "oneOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "base64": {
+                              "maxLength": 174764,
+                              "type": "string"
+                            },
+                            "name": {
+                              "maxLength": 200,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "name",
+                            "base64"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    },
+                    "maxItems": 4,
+                    "type": "array"
+                  },
                   "client_msg_id": {
                     "description": "幂等请求标识，同一次重试使用相同标识",
                     "maxLength": 128,
@@ -23873,7 +25699,7 @@
                     "type": "string"
                   },
                   "file_ids": {
-                    "description": "当前账号选中的文本资料，每份最多 128 KiB",
+                    "description": "个人群专用，当前账号选中的文本资料，每份最多 128 KiB",
                     "items": {
                       "type": "string"
                     },
@@ -23905,9 +25731,8 @@
                     "type": "integer"
                   },
                   "text": {
-                    "description": "群消息",
+                    "description": "正文可在发送群文件时留空",
                     "maxLength": 8000,
-                    "minLength": 1,
                     "type": "string"
                   }
                 },

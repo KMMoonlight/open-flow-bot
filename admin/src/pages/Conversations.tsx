@@ -10,6 +10,7 @@ import {
   ArrowRight,
   MessageSquarePlus,
   MessagesSquare,
+  Pin,
   Search,
 } from "lucide-react";
 import { useAuth } from "@/auth";
@@ -40,6 +41,7 @@ export function ConversationsPage() {
     (signal) =>
       api.get<ConversationSummary[]>("/v1/conversations", token, {
         limit: 200,
+        pinned_first: true,
         bot_id: botFilter || undefined,
         include_archived: includeArchived ? "true" : undefined,
       }, signal),
@@ -148,7 +150,9 @@ export function ConversationsPage() {
           ) : (
             <div ref={animateList} className="ws-conversation-list">
               {visible.map((item) => <Link key={item.id} to={`/conversations/${item.id}`} className="ws-conversation-item">
-                <span className="ws-conversation-icon"><MessagesSquare size={18} strokeWidth={1.5} /></span>
+                <span className="ws-conversation-icon">{item.pinned_at
+                  ? <><Pin size={16} strokeWidth={1.5} /><span className="sr-only">已置顶</span></>
+                  : <MessagesSquare size={18} strokeWidth={1.5} />}</span>
                 <span className="ws-conversation-copy"><strong>{item.title}</strong><span>{item.last_message || "开始你的第一条消息"}</span><small>{botNames.get(item.bot_id) ?? "助手"}</small></span>
                 <span className="ws-conversation-time">{formatRelative(item.updated_at)}</span>
                 {item.unreadCount ? <UnreadCount count={item.unreadCount} /> : <ArrowRight size={16} strokeWidth={1.5} className="text-ink-faint" />}

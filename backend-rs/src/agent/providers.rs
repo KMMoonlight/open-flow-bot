@@ -9,7 +9,8 @@ use tokio::time::{Duration, sleep};
 use super::model_catalog::{Catalog, Model, Snapshot};
 use super::types::{Message, ProviderEvent, ToolCall};
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct RequestOptions {
     pub reasoning_effort: Option<String>,
     pub max_output_tokens: Option<u32>,
@@ -80,14 +81,7 @@ impl Provider for MockProvider {
 
             let prompt = message.content.trim();
             if prompt.starts_with("[smart-approval]") {
-                let verdict = if prompt.contains("smart-approval:allow") {
-                    "ALLOW"
-                } else if prompt.contains("smart-approval:deny") {
-                    "DENY"
-                } else {
-                    "ASK"
-                };
-                send_text(&tx, verdict).await;
+                send_text(&tx, "ASK").await;
                 let _ = tx.send(ProviderEvent::Done).await;
                 return Ok(());
             }
@@ -581,6 +575,14 @@ impl ProviderRouter {
             .read()
             .unwrap_or_else(|error| error.into_inner())
             .contains_key(name)
+    }
+
+    pub(crate) fn exact(&self, name: &str) -> Option<Arc<dyn Provider>> {
+        self.providers
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .get(name)
+            .map(|entry| entry.provider.clone())
     }
 
     pub fn get(&self, name: &str) -> Arc<dyn Provider> {

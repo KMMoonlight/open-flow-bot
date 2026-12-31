@@ -43,6 +43,7 @@ pub struct RegenerateResponse {
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct ConversationResponse {
     pub branch: Option<crate::services::branches::BranchDraft>,
+    pub pinned_at: Option<String>,
     pub id: String,
     pub user_id: String,
     pub bot_id: String,
@@ -56,6 +57,7 @@ impl From<crate::db::models::ConversationRow> for ConversationResponse {
     fn from(row: crate::db::models::ConversationRow) -> Self {
         Self {
             branch: None,
+            pinned_at: row.pinned_at,
             id: row.id,
             user_id: row.user_id,
             bot_id: row.bot_id,
@@ -78,6 +80,9 @@ pub struct ConversationListItem {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub revision_of: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub pinned_at: Option<String>,
 }
 
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
@@ -106,6 +111,8 @@ pub struct ListQuery {
     pub include_archived: bool,
     #[serde(default)]
     pub summary_only: bool,
+    #[serde(default)]
+    pub pinned_first: bool,
     #[serde(default = "default_conversation_limit")]
     pub limit: i64,
     #[serde(default)]
@@ -120,6 +127,7 @@ fn default_conversation_limit() -> i64 {
 pub struct UpdateConversation {
     pub title: Option<String>,
     pub archived: Option<bool>,
+    pub pinned: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -285,6 +293,7 @@ pub async fn list(
         &state.db,
         &device.user_id,
         query.include_archived,
+        query.pinned_first,
         query.bot_id.as_deref(),
         query.limit.clamp(1, 200),
         query.offset.max(0),
@@ -304,6 +313,7 @@ pub async fn list(
             created_at: row.created_at,
             updated_at: row.updated_at,
             revision_of: row.revision_of.filter(|_| review),
+            pinned_at: row.pinned_at,
             last_message: row
                 .last_message
                 .filter(|_| !query.summary_only)
@@ -576,48 +586,30 @@ pub async fn update(
     device: Device,
     Json(body): Json<UpdateConversation>,
 ) -> ApiResult<Json<ConversationRow>> {
-    let row = crate::db::conversations::find(&state.db, &conversation_id, &device.user_id).await?;
-    let Some(row) = row else {
-        return Err(ApiError::NotFound("conversation not found".into()));
-    };
-    let title = match body.title {
-        Some(title) => {
-            let title = title.trim();
-            if title.is_empty() || title.chars().count() > 200 {
-                return Err(ApiError::BadRequest(
-                    "title must be 1-200 characters".into(),
-                ));
-            }
-            title.to_string()
-        }
-        None => row.title,
-    };
-    let archived_at = match body.archived {
-        Some(true) => Some(crate::db::now_iso()),
-        Some(false) => None,
-        None => row.archived_at,
-    };
-    let updated = crate::db::now_iso();
-    crate::db::conversations::set_title_and_archive(
+    let title = body.title.as_deref().map(str::trim);
+    if title.is_some_and(|title| title.is_empty() || title.chars().count() > 200) {
+        return Err(ApiError::BadRequest(
+            "title must be 1-200 characters".into(),
+        ));
+    }
+    let row = crate::db::conversations::update(
         &state.db,
         &conversation_id,
         &device.user_id,
-        &title,
-        archived_at.as_deref(),
-        &updated,
+        title,
+        body.archived,
+        body.pinned,
     )
-    .await?;
+    .await?
+    .ok_or_else(|| ApiError::NotFound("conversation not found".into()))?;
     let _ = audit::record(
         &state.db,
         Some(&device.id),
         "conversation.updated",
         Some(&conversation_id),
-        json!({"title": title, "archived": archived_at.is_some()}),
+        json!({"title": row.title, "archived": row.archived_at.is_some(), "pinned": row.pinned_at.is_some()}),
     )
     .await;
-    let row = crate::db::conversations::find(&state.db, &conversation_id, &device.user_id)
-        .await?
-        .ok_or_else(|| ApiError::NotFound("conversation not found".into()))?;
     Ok(Json(row))
 }
 

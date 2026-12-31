@@ -279,6 +279,7 @@ impl GeminiProvider {
 
         let mut calls: Vec<ToolCall> = Vec::new();
         let mut buffer = SseBuffer::new();
+        let mut complete = false;
         let mut stream = response.bytes_stream();
         while let Some(chunk) = stream.next().await {
             let chunk = chunk?;
@@ -290,9 +291,7 @@ impl GeminiProvider {
                 if data.is_empty() || data == "[DONE]" {
                     continue;
                 }
-                let Ok(value) = serde_json::from_str::<Value>(data) else {
-                    continue;
-                };
+                let value = serde_json::from_str::<Value>(data)?;
                 if let Some(usage) = value.get("usageMetadata") {
                     let input = usage.get("promptTokenCount").and_then(Value::as_i64);
                     let output = usage
@@ -311,6 +310,17 @@ impl GeminiProvider {
                             return Ok(());
                         }
                     }
+                }
+                anyhow::ensure!(
+                    value.get("error").is_none_or(Value::is_null),
+                    "model provider stream failed"
+                );
+                let was_complete = complete;
+                if let Some(reason) = value
+                    .pointer("/candidates/0/finishReason")
+                    .and_then(Value::as_str)
+                {
+                    complete = reason == "STOP";
                 }
                 let parts = value
                     .get("candidates")
@@ -334,14 +344,12 @@ impl GeminiProvider {
                         }
                     }
                     if let Some(function) = part.get("functionCall") {
-                        let Some(name) = function.get("name").and_then(Value::as_str) else {
-                            continue;
-                        };
-                        let arguments = function
-                            .get("args")
-                            .cloned()
-                            .filter(Value::is_object)
-                            .unwrap_or_else(|| json!({}));
+                        anyhow::ensure!(!was_complete, "tool data after completion");
+                        let name = function
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .ok_or_else(|| anyhow::anyhow!("missing tool name"))?;
+                        let arguments = function.get("args").cloned().unwrap_or_else(|| json!({}));
                         calls.push(ToolCall {
                             id: format!("call_{}", uuid::Uuid::new_v4().simple()),
                             name: name.to_string(),
@@ -353,6 +361,10 @@ impl GeminiProvider {
             }
         }
         if !calls.is_empty() {
+            anyhow::ensure!(
+                complete && super::sse::valid_calls(&calls),
+                "incomplete or invalid tool calls"
+            );
             let _ = tx.send(ProviderEvent::ToolCalls(calls)).await;
         }
         let _ = tx.send(ProviderEvent::Done).await;

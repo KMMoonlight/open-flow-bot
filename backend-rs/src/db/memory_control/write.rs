@@ -40,7 +40,11 @@ pub async fn suppressed(
     Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM memory_suppressions WHERE user_id=? AND bot_id=? AND digest=?)")
         .bind(u).bind(b).bind(digest).fetch_one(db).await?)
 }
-pub async fn suppress(db: &mut SqliteConnection, row: &MemoryRow, digest: &str) -> ApiResult<()> {
+pub async fn suppress(db: &mut SqliteConnection, row: &MemoryRow) -> Result<(), sqlx::Error> {
+    if row.user_id.is_empty() {
+        return Ok(());
+    }
+    let digest = crate::services::memory_control::fingerprint(&row.content);
     sqlx::query("INSERT OR IGNORE INTO memory_suppressions(user_id,bot_id,digest) VALUES(?,?,?)")
         .bind(&row.user_id)
         .bind(&row.bot_id)

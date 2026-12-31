@@ -47,12 +47,12 @@ export function ConversationExecution({ token, id, turn, bot, archive = false, c
   };
   return <>
     <div className="ws-exec-dock">
-      {archive && <nav><Link to="/executions">执行记录</Link>
+      {archive && <nav>
         {item?.status === "completed" ? <button className="ws-exec-more" type="button" onClick={() => setOpen(true)}>执行详情</button> : <span>历史任务</span>}
         <Link to={`/conversations/${id}`} replace>返回最新对话</Link></nav>}
       {info.error && <ErrorBanner message={info.error} onRetry={info.reload} />}
-      {archive && !item && info.loading && <p role="status">正在定位执行记录…</p>}
-      {item && item.status !== "completed" ? <ExecutionCard item={item} inChat expand={() => setOpen(true)} onPending={archive ? undefined : pending} controls={controls} /> : controls}
+      {archive && !item && info.loading && <p role="status">正在定位原对话…</p>}
+      {item && item.status !== "completed" ? <ExecutionCard item={item} expand={() => setOpen(true)} onPending={archive ? undefined : pending} controls={controls} /> : controls}
     </div>
     {archive && item && <OriginalMessages key={item.id} item={item} token={token} bot={bot} onReply={onReply} />}
     {open && <ExecutionDialog info={info} close={() => setOpen(false)} inChat />}

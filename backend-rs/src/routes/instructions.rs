@@ -13,6 +13,7 @@ pub struct InstructionPage {
     pub enabled: bool,
     pub items: Vec<TurnInstruction>,
     pub next_before_seq: Option<i64>,
+    pub has_older_issues: bool,
 }
 
 #[derive(serde::Deserialize)]
@@ -45,6 +46,7 @@ pub async fn for_turn(
         enabled: state.config.instructions_for(user),
         items,
         next_before_seq: None,
+        has_older_issues: false,
     }))
 }
 
@@ -68,11 +70,16 @@ pub async fn for_conversation(
     )
     .await?;
     let next_before_seq = (items.len() > PAGE).then(|| items[PAGE - 1].seq);
+    let has_older_issues = match next_before_seq {
+        Some(before) => db::instructions::has_older_issues(&state.db, user, &id, before).await?,
+        None => false,
+    };
     items.truncate(PAGE);
     items.reverse();
     Ok(Json(InstructionPage {
         enabled: state.config.instructions_for(user),
         items,
         next_before_seq,
+        has_older_issues,
     }))
 }

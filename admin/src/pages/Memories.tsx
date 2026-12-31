@@ -1,19 +1,21 @@
 import { useWorkspace } from "@/workspace/WorkspaceContext";
-import { HubTabs } from "@/workspace/HubTabs";
 import { useState, type FormEvent } from "react";
 import {
   Brain,
   Pencil,
-  Plus,
+  RefreshCw,
   Search,
   Trash2,
   X,
 } from "lucide-react";
-import { MemoryCenterPage } from "@/workspace/MemoryCenter";
+import { Link } from "react-router-dom";
+import { useProgressRefresh } from "@/workspace/useProgressRefresh";
+import { MemoryCenterPage, MemoryEmpty } from "@/workspace/MemoryCenter";
 import { useAuth } from "@/auth";
 import { api, errorMessage, formatDate } from "@/api";
 import { useAsync, useDebounced, useDocumentTitle } from "@/hooks";
 import {
+  PageHeader,
   Badge,
   Button,
   Card,
@@ -24,20 +26,18 @@ import {
   Input,
   LoadingRows,
   Modal,
-  PageHeader,
   Select,
   Textarea,
   useToast,
 } from "@/components/ui";
 import type {
   MemoriesResponse,
-  MemoryAddResult,
   MemoryEntry,
   MemorySearchResponse,
 } from "@/types";
 
 const SOURCE_LABELS: Record<string, string> = {
-  auto: "自动",
+  auto: "自动记忆",
   manual: "手动",
   external: "外部",
 };
@@ -55,7 +55,6 @@ function LocalMemories() {
   const botId = bots.find(bot => bot.id === selectedBotId)?.id;
   const [query, setQuery] = useState("");
   const debouncedQuery = useDebounced(query, 350);
-  const [adding, setAdding] = useState(false);
   const [content, setContent] = useState("");
   const [editing, setEditing] = useState<MemoryEntry | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<MemoryEntry | null>(null);
@@ -89,6 +88,8 @@ function LocalMemories() {
   const loading = searching ? search.loading : list.loading;
   const error = searching ? search.error : list.error;
 
+  useProgressRefresh(list.reload, list.loading, searching ? 0 : 30000);
+
   function refresh() {
     list.reload();
     if (searching) search.reload();
@@ -98,32 +99,6 @@ function LocalMemories() {
     setContent(entry.content);
     setFormError(null);
     setEditing(entry);
-  }
-
-  async function add(event: FormEvent) {
-    event.preventDefault();
-    setFormError(null);
-    if (!content.trim()) {
-      setFormError("请输入内容");
-      return;
-    }
-    setBusy(true);
-    try {
-      const result = await api.post<MemoryAddResult>("/v1/memories", token, {
-        bot_id: effectiveBotId || undefined,
-        content: content.trim(),
-      });
-      toast.push(
-        result.deduplicated ? "与已有记忆语义重复，已合并来源" : "记忆已添加",
-      );
-      setAdding(false);
-      setContent("");
-      refresh();
-    } catch (caught) {
-      setFormError(errorMessage(caught));
-    } finally {
-      setBusy(false);
-    }
   }
 
   async function update(event: FormEvent) {
@@ -165,21 +140,14 @@ function LocalMemories() {
     }
   }
 
-  function openAdd() {
-    setContent("");
-    setFormError(null);
-    setAdding(true);
-  }
-
   return (
     <div className="animate-fade-up">
-      <HubTabs group="library" />
       <PageHeader
         title="长期记忆"
         actions={
-          <Button variant="primary" icon={Plus} onClick={openAdd}>
-            新增记忆
-          </Button>
+          <button className="ws-icon" aria-label="刷新记忆" onClick={refresh}>
+            <RefreshCw size={16} strokeWidth={1.5} />
+          </button>
         }
       />
 
@@ -234,23 +202,13 @@ function LocalMemories() {
 
       {error ? (
         <ErrorBanner message={error} onRetry={refresh} />
-      ) : loading ? (
+      ) : loading && !entries.length ? (
         <Card>
           <LoadingRows rows={6} columns={3} />
         </Card>
       ) : entries.length === 0 ? (
         <Card>
-          <EmptyState
-            icon={Brain}
-            title={searching ? "换个关键词查找记忆" : "添加第一条记忆"}
-            action={
-              !searching ? (
-                <Button variant="primary" icon={Plus} onClick={openAdd}>
-                  新增记忆
-                </Button>
-              ) : undefined
-            }
-          />
+          {searching ? <EmptyState icon={Brain} title="换个关键词查找记忆" /> : <MemoryEmpty />}
         </Card>
       ) : (
         <Card className="overflow-hidden">
@@ -285,6 +243,11 @@ function LocalMemories() {
                         >
                           {SOURCE_LABELS[entry.source] ?? entry.source}
                         </Badge>
+                        {entry.source_conversation_id && (
+                          <Link className="up-link" to={`/conversations/${encodeURIComponent(entry.source_conversation_id)}`}>
+                            来源对话
+                          </Link>
+                        )}
                         {entry.score !== null && entry.score !== undefined ? (
                           <Badge tone="blue">{entry.score.toFixed(3)}</Badge>
                         ) : null}
@@ -324,37 +287,33 @@ function LocalMemories() {
       )}
 
       <Modal
-        open={adding || Boolean(editing)}
+        open={Boolean(editing)}
         onClose={() => {
-          setAdding(false);
           setEditing(null);
           setFormError(null);
         }}
-        title={editing ? "编辑记忆" : "新增记忆"}
+        title="编辑记忆"
         footer={
           <>
             <Button
               variant="ghost"
-              onClick={() => {
-                setAdding(false);
-                setEditing(null);
-              }}
+              onClick={() => setEditing(null)}
               disabled={busy}
             >
               取消
             </Button>
             <Button
               variant="primary"
-              onClick={editing ? update : add}
+              onClick={update}
               loading={busy}
               type="submit"
             >
-              {editing ? "保存" : "添加"}
+              保存
             </Button>
           </>
         }
       >
-        <form onSubmit={editing ? update : add} className="space-y-3">
+        <form onSubmit={update} className="space-y-3">
           <Field label="内容">
             <Textarea
               value={content}
@@ -362,7 +321,7 @@ function LocalMemories() {
               placeholder="例如：回答先给结论，再列依据"
               maxLength={4000}
               className="min-h-40"
-              autoFocus
+              data-autofocus
             />
           </Field>
           {formError ? <ErrorBanner message={formError} /> : null}

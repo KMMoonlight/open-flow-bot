@@ -20,21 +20,20 @@ await fixture(
     const content = "这次对比 私人客户甲.csv 和乙，列三点，注明来源";
     await request(
       "/bots/" + dev.id + "/settings",
-      { model_provider: "openai", model: "memory-demo", allowed_tools: ["memory", "read_file"] },
+      { model_provider: "openai", model: "memory-demo", auto_memory: true, allowed_tools: ["memory", "read_file"] },
       { method: "PUT" }
     );
     await ask(content);
     assert.ok(!requests.at(-1).tools?.some((t) => t.function?.name === "memory"));
-    const t = await page(chat),
-      more = button(t, "更多成果操作").last();
-    await more.click();
-    for (const name of ["记住偏好", "保存为技能", "再做一次"]) assert.equal(await button(t, name).count(), 0);
+    const t = await page(chat, false, true, ctx.alice, {width:1366,height:768});
+    await button(t, "复制回复").last().waitFor();
+    for (const name of ["更多成果操作", "记住偏好", "保存为技能", "再做一次"]) assert.equal(await button(t, name).count(), 0);
     await request("/routines/skill", {}, {status:404});
-    const memory = await page("/memories", false, false);
-    await button(memory, "添加记忆").click();
-    await memory.getByLabel("所属助手").selectOption(dev.id);
-    await field(memory, "记忆内容").fill("今后优先给结论再列出处");
-    await button(memory, "保存记忆").click();
+    await ask("我习惯先看结论再核对出处");
+    await until(async () => (await request("/memory-control")).entries.some(m => m.entry.source === "auto" && m.state === "active"), "自动记忆生效");
+    const memory = await page("/memories", false, false, ctx.alice, {width:1366,height:768});
+    await memory.getByText("今后优先给结论再列出处", {exact:true}).waitFor();
+    assert.equal(await button(memory, "添加记忆").count(), 0);
     await button(memory, "纠正或共享").click();
     await memory.getByLabel("到期时间").fill("2099-01-01T01:02");
     await button(memory, "保存范围").click();
@@ -59,6 +58,7 @@ await fixture(
     await ask("给个新摘要", other);
     assert.doesNotMatch(recalled(), /今后优先给结论再列出处/);
     console.log("UX12.1 PASS one-off turn tool scope, personal preference with expiration, removal effective next turn");
+    if (process.env.WENCY_TEST_MEMORY_ONLY === "1") return;
     const composer = field(t, "消息内容");
     await composer.fill("保留已有草稿");
     await button(t, "收起").click();
@@ -386,6 +386,11 @@ await fixture(
     apiEnv: () => ({ SCHEDULER_ENABLED: "1", SCHEDULER_INTERVAL_SECONDS: "1" }),
     releaseAll() { pendingRun?.release(); },
     async onRequest(messages, res, payload) {
+      if (messages[0]?.content.startsWith("You extract durable")) {
+        const input = JSON.parse(messages.at(-1).content);
+        complete(res, JSON.stringify(input.user.includes("我习惯先看结论再核对出处") ? ["今后优先给结论再列出处"] : []));
+        return true;
+      }
       requests.push({ ...payload, messages });
       if (pendingRun) {
         pendingRun.stream = res;

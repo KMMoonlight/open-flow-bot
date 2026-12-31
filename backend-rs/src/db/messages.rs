@@ -186,6 +186,23 @@ pub async fn slices_after(
     .await
 }
 
+pub(crate) async fn turn_user_inputs(
+    db: &SqlitePool,
+    turn_id: &str,
+) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT m.content FROM messages m
+         WHERE m.turn_id=?1 AND m.role='user' AND m.draft_content IS NULL
+         AND (m.seq=(SELECT min(seq) FROM messages WHERE turn_id=?1 AND role='user')
+              OR EXISTS(SELECT 1 FROM turn_instructions i
+                  WHERE i.turn_id=?1 AND i.message_seq=m.seq AND i.status='applied'))
+         ORDER BY m.seq",
+    )
+    .bind(turn_id)
+    .fetch_all(db)
+    .await
+}
+
 pub async fn recent_pairs(
     db: &SqlitePool,
     conversation_id: &str,

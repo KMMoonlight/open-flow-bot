@@ -80,7 +80,7 @@ await fixture(
     await field(session, "消息内容").waitFor();
     const push = await page("/notifications/open/1", true, false, { token: null });
     await loginThroughForm(push);
-    await push.waitForURL(home + "notifications");
+    await push.waitForURL(home + "conversations");
     assert.equal(requests.length, 1);
     console.log("PASS UX17.3 login ignores retired share links and preserves chat and notification links");
   },

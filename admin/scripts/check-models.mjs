@@ -341,7 +341,7 @@ await fixture(
         const path = q + "/" + more.receipt.id + "/redirect";
         const screen = await page(c + "?queue=1", touch, true, ctx.alice, touch ? { width: 390, height: 844 } : undefined);
         const panel = screen.getByRole("region", { name: "待发消息", exact: true });
-        const guide = button(panel, "引导");
+        const guide = button(panel, "补充本轮");
         const submissions = [];
         screen.on("request", r => {
           if (r.method() === "POST" && r.url().endsWith("/redirect")) submissions.push(new URL(r.url()).pathname);

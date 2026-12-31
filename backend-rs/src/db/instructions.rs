@@ -23,6 +23,24 @@ pub async fn has_any(pool: &SqlitePool, user: &str) -> Result<bool, sqlx::Error>
         .bind(user).fetch_one(pool).await
 }
 
+pub async fn has_older_issues(
+    pool: &SqlitePool,
+    user: &str,
+    conversation: &str,
+    before: i64,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM turns t JOIN turn_instructions i ON i.turn_id=t.id
+         WHERE t.user_id=? AND t.conversation_id=? AND i.seq < ?
+           AND i.status IN ('not_applied','unconfirmed'))",
+    )
+    .bind(user)
+    .bind(conversation)
+    .bind(before)
+    .fetch_one(pool)
+    .await
+}
+
 pub async fn for_export(
     pool: &SqlitePool,
     user: &str,

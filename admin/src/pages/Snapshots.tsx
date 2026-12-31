@@ -1,5 +1,4 @@
 import { useSearchParams } from "react-router-dom";
-import { HubHeader } from "@/workspace/HubTabs";
 import { Recovery, RecoveryLog } from "./Recovery";
 import type { RecoveryHistory } from "@/api-types/RecoveryHistory";
 import { useState } from "react";
@@ -8,6 +7,7 @@ import { useAuth } from "@/auth";
 import { api, errorMessage, formatDate } from "@/api";
 import { useAsync, useDocumentTitle } from "@/hooks";
 import {
+  PageHeader,
   Badge,
   Button,
   Card,
@@ -93,8 +93,7 @@ export function SnapshotsPage() {
 
   return (
     <div className="animate-fade-up">
-      <HubHeader
-        group="library"
+      <PageHeader
         title="工作区快照"
         actions={
           <>

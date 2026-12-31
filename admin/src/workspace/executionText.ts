@@ -1,9 +1,5 @@
 import type { ExecutionSummary } from "@/api-types/ExecutionSummary";
 
-export const executionFilters = [
-  ["all", "全部"], ["active", "进行中"], ["attention", "待我处理"], ["review", "待验收"], ["ended", "已结束"], ["children", "子任务"],
-] as const;
-
 export const originNames: Record<string, string> = {
   interactive: "对话", job: "定时任务", webhook: "外部触发", heartbeat: "定期检查",
   subagent: "子代理", openai_api: "接口调用",
@@ -37,7 +33,14 @@ const toolNames: Record<string, string> = {
   tool_search: "搜索工具", tool_describe: "查看工具信息", tool_call: "调用工具",
 };
 
+export function mcpIdentity(tool: string) {
+  const match = /^mcp__([a-f0-9]{32})__([a-zA-Z0-9_]+)$/.exec(tool);
+  return match ? { server: match[1], name: match[2] } : null;
+}
+
 export function toolName(tool: string | null) {
+  const mcp = tool && mcpIdentity(tool);
+  if (mcp) return `调用 MCP 工具「${mcp.name}」`;
   return tool ? (Object.hasOwn(toolNames, tool) ? toolNames[tool] : tool) : "工具";
 }
 

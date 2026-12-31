@@ -255,7 +255,7 @@ export function TaskReview({ id, turn, token }: { id: string; turn: string; toke
     if (!summary) return null;
     try {
       const value = await api.get<Review>(base, token, undefined, signal);
-      if (value.turn_id !== turn) throw new Error("请从执行记录打开对应的任务。");
+      if (value.turn_id !== turn) throw new Error("请从原对话重新打开交付。");
       return value;
     } catch (error) {
       if (error instanceof ApiError && error.status === 403) void auth.refresh().catch(() => {});
@@ -273,7 +273,6 @@ export function TaskReview({ id, turn, token }: { id: string; turn: string; toke
     <article aria-label="交付审阅">
       <nav>
         <Link to={summary ? back : `/conversations/${id}`} replace><ArrowLeft size={16} strokeWidth={1.5} />返回对话</Link>
-        <Link to="/executions">执行记录</Link>
         <button type="button" aria-label="刷新交付记录" onClick={() => { info.reload(); result.reload(); }}><RefreshCw size={16} strokeWidth={1.5} /></button>
       </nav>
       {info.error && <ErrorBanner message={info.error} onRetry={info.reload} />}

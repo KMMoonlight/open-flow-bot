@@ -3,6 +3,7 @@ import { Link, useOutlet } from "react-router-dom";
 import { ChevronRight, Save } from "lucide-react";
 import { useAuth } from "@/auth";
 import { useDevMode } from "@/devMode";
+import { NotificationSettings } from "@/workspace/WebPush";
 import { api, errorMessage } from "@/api";
 import { useAsync, useDocumentTitle } from "@/hooks";
 import {
@@ -94,9 +95,9 @@ function toEdit(settings: Settings): EditState {
 }
 
 const policies: Record<string, string> = {
+  smart: "帮我批准",
   dangerous: "高风险操作审批",
   strict: "高风险操作逐次审批",
-  smart: "智能审批",
   off: "关闭审批",
 };
 
@@ -285,6 +286,7 @@ export function SettingsPage() {
               <Field label="审批模式" className="sm:grid sm:flex-1 sm:grid-cols-[auto_minmax(0,1fr)] sm:items-center sm:gap-4 sm:[&>.label]:mb-0">
                 <Select
                   value={form.approval_mode}
+                  aria-describedby={form.approval_mode === "smart" ? "smart-review-help" : undefined}
                   onChange={(event) => set("approval_mode", event.target.value)}
                 >
                   {Object.entries(policies).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
@@ -303,8 +305,17 @@ export function SettingsPage() {
                 />
               </div>
             </div>
+            {form.approval_mode === "smart" && (
+              <p id="smart-review-help" className="mt-2 text-[13px] text-ink-muted">
+                普通搜索和读取直接执行。部分操作会额外调用当前模型，结合你的请求判断。涉及敏感权限或判断不明确时，由你确认。
+              </p>
+            )}
+            <p className="mt-2 text-[13px] text-ink-muted">
+              自动记忆会从对话和任务中提炼长期偏好与项目约定，可能额外调用模型。关闭后仍可使用已有记忆。
+            </p>
           </section>
 
+          <NotificationSettings />
           <section ref={developerOptions} aria-labelledby="developer-options" className="border-b border-hairline px-4 py-2 sm:flex sm:items-center sm:justify-between sm:gap-4">
             <div className="flex items-center justify-between gap-4">
               <h2 id="developer-options" className="text-base font-semibold text-ink">开发者选项</h2>

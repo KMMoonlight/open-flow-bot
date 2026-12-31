@@ -166,6 +166,19 @@ impl ToolRegistry {
             .get("action")
             .and_then(Value::as_str)
             .unwrap_or_default();
+        let learning = matches!(action, "add" | "patch")
+            && !context.turn_id.is_empty()
+            && crate::db::turns::get_for_user(&self.context.db, &context.turn_id, &context.user_id)
+                .await
+                .map_err(|e| e.to_string())?
+                .is_some_and(|t| t.origin == "interactive");
+        if learning
+            && !crate::services::memories::learnable(
+                arguments["content"].as_str().unwrap_or_default(),
+            )
+        {
+            return Err("请用 320 字以内概括长期有效的偏好或事实".into());
+        }
         match action {
             "add" => {
                 let content = arguments
@@ -177,7 +190,7 @@ impl ToolRegistry {
                         &context.user_id,
                         &context.bot_id,
                         content,
-                        "manual",
+                        if learning { "auto" } else { "manual" },
                         Some(&context.conversation_id),
                     )
                     .await?;

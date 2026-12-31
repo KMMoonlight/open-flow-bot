@@ -215,7 +215,7 @@
 
 - [x] **A5** 在安全点暂停、明确继续，并可独立询问当前进度。[暂停和侧问验收](review-acceptance.md#a5)
 
-**已交付**　在原对话暂停、发送“继续”恢复，或单独侧问。暂停保留会话和 1 个用户并发名额。原输入框支持 `/side` 和 `/btw`，先打开侧问并填入问题，普通提问单独计费。明确要求转达时直接走 A4。详见[状态与接口](reference.md#turn-pause)。
+**已交付**　在原对话暂停、发送“继续”恢复，或单独侧问。暂停保留会话和 1 个用户并发名额。侧问默认关闭，启用后点「侧问」单独提问并计费。明确要求转达时直接走 A4。详见[状态与接口](reference.md#turn-pause)。
 
 **前置**　A4。分两次交付，先暂停，再侧问。队列暂停、主动暂停、故障中断各有独立状态和按钮。
 
@@ -295,7 +295,7 @@
 
 - [x] **C2** 能看到负责人、依赖、预算、审批、阻塞、交付与失败处理。[技术验收](upgrade-acceptance.md#c2)
 
-**前置**　C1、B2。复用 [子任务页面](../admin/src/pages/Subagents.tsx)、[目标](../admin/src/pages/Goals.tsx) 和 [worktree 管理](../backend-rs/src/executor/worktrees.rs)。
+**前置**　C1、B2。复用 [子任务详情](../admin/src/workspace/ExecutionCard.tsx)、[目标](../admin/src/pages/Goals.tsx) 和 [worktree 管理](../backend-rs/src/executor/worktrees.rs)。
 
 1. 每条任务保存目标、负责人、依赖、验收条件、预算、重试次数和关联运行 ID。起步用“待分派 → 进行中 → 待验收 → 已通过”，另设阻塞、失败、取消和返工原因。拒绝循环依赖。
 2. 无依赖的只读任务可并行。写同一范围必须串行或分配隔离 worktree，隔离创建失败就暂停写入。合并时发现冲突交给用户。禁止多个成员直接覆盖同一文件。
@@ -450,7 +450,7 @@
 
 - [x] **E3** 用户离开电脑后可以在手机上核对任务、处理审批和查看结果。[技术验收](upgrade-acceptance.md#e3)
 
-**前置**　B1、B2。复用 [响应式布局](../admin/src/workspace/WorkspaceShell.tsx)、[前台状态](../admin/src/workspace/usePresence.ts)、[通知](../admin/src/pages/Notifications.tsx) 和 [现有推送服务](../backend-rs/src/services/push.rs)。
+**前置**　B1、B2。复用 [响应式布局](../admin/src/workspace/WorkspaceShell.tsx)、[前台状态](../admin/src/workspace/usePresence.ts)、[任务通知](../admin/src/workspace/TaskPopups.tsx) 和 [现有推送服务](../backend-rs/src/services/push.rs)。
 
 1. 先完成站内通知直达任务，手机能查看来源、影响范围和版本。设备重新上线先获取最新状态。已经处理或过期的审批不可再次提交。
 2. 再做可安装 Web 应用和自愿开启的浏览器推送。通知默认隐藏正文，打开后校验身份。支持免打扰、取消订阅和权限被拒绝时回到站内通知。已有设备 Webhook 继续独立工作。

@@ -108,6 +108,7 @@ function SidebarContent({
             </div>
             <div className="space-y-1">
               {group.items
+                .filter(item => !me?.capabilities?.includes("gateway_only") || !["/backups", "/plugins"].includes(item.to))
                 .filter((item) => !item.adminOnly || me?.user.role === "admin")
                 .map((item) => (
                   <NavLink

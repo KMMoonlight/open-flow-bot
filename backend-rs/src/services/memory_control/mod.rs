@@ -26,7 +26,7 @@ use ts_rs::TS;
 fn id() -> String {
     uuid::Uuid::new_v4().simple().to_string()
 }
-fn fingerprint(text: &str) -> String {
+pub(crate) fn fingerprint(text: &str) -> String {
     let text: String = text
         .to_lowercase()
         .chars()

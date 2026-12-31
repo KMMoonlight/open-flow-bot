@@ -2,6 +2,29 @@
 
 在一台 Linux 服务器上用 [Docker Compose](docker-compose.yml) 运行 Caddy、Web 前端、API、执行器、浏览器和 SearXNG。Caddy 提供 HTTPS 入口，用户访问 `/`，管理员访问 `/admin/`。
 
+### 桌面本机执行与精简部署
+
+新建独立的模型和群聊服务时，使用 [网关 Compose](docker-compose.gateway.yml)。它只启用 Caddy、管理前端与 API，单独使用 `.env.gateway` 和 `data-gateway/`。在目标服务器的仓库根目录执行以下命令，先替换域名。
+
+```sh
+bash scripts/deploy.sh --gateway --domain bot.example.org --init-only
+bash scripts/deploy.sh --gateway --domain bot.example.org
+docker compose --env-file .env.gateway -f docker-compose.gateway.yml ps
+```
+
+第二条命令会构建、启动并核对入口。首次按提示初始化管理员，随后在管理后台配置模型服务与默认模型。已有完整部署默认沿用原设置。要按账号试点，可先升级完整部署，在它的 `.env` 内添加 `WENCY_DESKTOP_USERS=账号ID1,账号ID2`，按[切换和回退步骤](docs/tauri-local-agent-rollout.md)冻结旧任务、备份和迁移。网关和旧实例需要独立数据目录和可用入口端口。
+
+**本机并行部署**　新建本机试点时先运行 `bash scripts/deploy.sh --gateway --domain :80 --init-only`。在 `.env.gateway` 中设置以下四项，保留其他配置，再运行 `bash scripts/deploy.sh --gateway`。脚本根据 Compose 发布的端口核对运行模式。此配置仅供本机访问，Tauri 中填写 `http://127.0.0.1:18080`。
+
+```dotenv
+DOMAIN=:80
+PUBLIC_BASE_URL=http://127.0.0.1:18080
+WENCY_HTTP_PORT=127.0.0.1:18080
+WENCY_HTTPS_PORT=127.0.0.1:18443
+```
+
+以下资源、执行器和备份说明面向原完整部署。
+
 ## 0. 最低要求
 
 - Linux（amd64 或 arm64），2 vCPU，4 GB 内存，20 GB 磁盘。
@@ -169,6 +192,7 @@ EXECUTION_RECORDS_USER_IDS=
 
 # 暂停、侧问和交付审阅。交付审阅同时使用执行记录开关。
 TURN_PAUSE_USER_IDS=
+SIDE_QUESTIONS_ENABLED=0
 SIDE_QUESTIONS_USER_IDS=
 TASK_REVIEW_USER_IDS=
 BRANCH_REDO_ENABLED=0
@@ -191,7 +215,7 @@ SNAPSHOT_RETENTION_DAYS=0
 
 `SECRETS_KEY` 留空时，服务首次启动会生成并复用 `data-rs/secrets.key`。如果需要自行管理密钥，首次启动前可用 `openssl rand -base64 32` 生成。升级已有实例时保留原密钥，并在备份数据库时单独保存对应密钥。
 
-**聊天预设**　[配置模板](.env.example)使用 `WENCY_CHAT_PRESET=standard`，默认开启排队、执行中补充、执行记录、暂停、侧问和交付审阅。保留旧配置升级时，未设置预设或使用 `individual` 的实例仍按单项开关开放。显式的 `*_ENABLED=0` 或 `1` 优先于预设，切换预设时保留账号的发送偏好。开放前核对各项的 `*_USER_IDS`，启用时空名单覆盖全部账号。交付审阅还需要该账号能查看执行记录。
+**聊天预设**　[配置模板](.env.example)使用 `WENCY_CHAT_PRESET=standard`，默认开启排队、执行中补充、执行记录、暂停和交付审阅。侧问默认关闭。升级前仅靠预设使用侧问的实例，需配置 `SIDE_QUESTIONS_ENABLED=1` 才继续开放。保留旧配置升级时，未设置预设或使用 `individual` 的实例仍按单项开关开放。显式的 `*_ENABLED=0` 或 `1` 优先于预设，切换预设时保留账号的发送偏好。开放前核对各项的 `*_USER_IDS`，启用时空名单覆盖全部账号。交付审阅还需要该账号能查看执行记录。
 
 ## 3. 数据目录
 
@@ -453,11 +477,11 @@ EXECUTION_RECORDS_USER_IDS=TEST_USER_ID
 
 ### 试用暂停、侧问与交付审阅
 
-第二轮第一批沿用下列账号开关。同步更新 API 和 Web 客户端，服务启动应用 [0064 签收与待办](backend-rs/migrations/0064_explicit_signoff.sql)和 [0065 对话文件来源](backend-rs/migrations/0065_chat_outputs.sql)。历史回合和已作出的决定保持原值。原有文件继续在附件或交付详情查看，新记录可在消息下直接下载对应版本。执行记录里的「待我处理」按当前用户和设备上的有效决定计数。「待验收」收录明确要求本人签收的版本，以及已启用任务板的最终交付。
+第二轮第一批沿用下列账号开关。同步更新 API 和 Web 客户端，服务启动应用 [0064 签收与待办](backend-rs/migrations/0064_explicit_signoff.sql)和 [0065 对话文件来源](backend-rs/migrations/0065_chat_outputs.sql)。历史回合和已作出的决定保持原值。原有文件继续在附件或交付详情查看，新记录可在消息下直接下载对应版本。提问和审批在原对话处理。明确要求本人签收的版本及任务板最终交付保留各自的验收入口。工作空间弹窗依赖活动接口的 `created_at` 和 `pending_request`，发布时同步更新 API 与客户端。
 
-先用普通消息和 `/review 请写一句邀请语` 各走一次[试用路径](docs/product-upgrade-v2-acceptance.md#trial)。暂停个人签收入口可关闭 `TASK_REVIEW_ENABLED`，同步更新账号名单后重新创建 API 容器。已完成的签收记录保留。此前排队、在停用期间完成的请求保留原文及附件引用，重新启用后可继续处理。停用期间的工作区快照按实际采集情况展示。回退时保留兼容 0064、0065 迁移的程序和数据，按开关调整试用范围。
+按[试用路径](docs/product-upgrade-v2-acceptance.md#trial)核对普通消息、已有的待验收交付和任务板。在普通对话输入框输入 `/` 只列出可用技能。暂停交付审阅可关闭 `TASK_REVIEW_ENABLED`，同步更新账号名单后重新创建 API 容器。已完成的签收记录保留。此前排队、在停用期间完成的请求保留原文及附件引用，重新启用后可继续处理。停用期间的工作区快照按实际采集情况展示。回退时保留兼容 0064、0065 迁移的程序和数据，按开关调整试用范围。
 
-同一账号先完成[发送偏好和执行记录试用](#task-progress)。这三个入口随标准预设开启，各自使用独立名单。B2 要求该账号同时开通执行记录。侧问摘要使用本地数据，发送问题会调用该 Bot 的模型，价格来自输入与输出单价。侧问的「加入当前任务」沿用回合补充开关。
+同一账号先完成[发送偏好和执行记录试用](#task-progress)。标准预设开启暂停和交付审阅，侧问单独启用。三项各自使用独立名单。B2 要求该账号同时开通执行记录。侧问摘要使用本地数据，发送问题会调用该 Bot 的模型，价格来自输入与输出单价。侧问的「加入当前任务」沿用回合补充开关。
 
 1. 在空闲时段[备份](#10-备份)数据库、用户文件和影子快照。先在副本验证迁移 [0049 暂停](backend-rs/migrations/0049_turn_pause.sql)、[0050 侧问](backend-rs/migrations/0050_side_questions.sql)和 [0051 审阅](backend-rs/migrations/0051_task_review.sql)。升级 API、执行器与 Web 到配套版本。在执行器上确认 Git 可用和快照目录可写。
 2. 用 `docker compose exec api admin user list` 取得测试账号 ID，替换下列每一处 `TEST_USER_ID` 后写入 `.env`。名单接受英文逗号分隔的 ID，开启时空名单表示全体账号。前两组开关与上节共用，在已有配置处修改即可。
@@ -510,7 +534,7 @@ BOT_TEAMS_USER_IDS=TEST_USER_ID
 
 先完成[单实例检查](#只跑一个-api-实例)、[备份](#10-备份)与隔离副本恢复，核对 [0054–0063 迁移](backend-rs/migrations/)。数据库、工作区、快照、加密密钥及执行器配置按同一版本保存。API、执行器、浏览器侧车和两个 Web 入口使用同一份代码。独立周报已停用。旧计划保留在账号导出中，不会执行或自动转成定时任务。已有草稿通过旧链接只读查看，结果未知的投递保留回执核对入口。需要继续按周执行时，在「定时任务」新建计划并确认启用。旧仓库凭证可在「服务与凭证 → 投递连接」断开。已有 C1 数据的迁移验证见[专项用例](backend-rs/tests/project_upgrade.rs)。
 
-**技能市场。** 市场和安装包管理默认开放，无需启用下表中的版本模板。API 服务通过 HTTPS 访问 `skills.sh` 获取榜单与搜索结果，访问 `codeload.github.com` 下载 GitHub 公开仓库。内置清单、本地导入和已安装管理可在隔离网络使用。代理需允许上传 12 MB 文件及表单字段。保留数据卷中各用户技能目录下的 `.installed` 隐藏目录。个人技能索引沿用 `SKILL_SNAPSHOT_SECONDS`，安装包的启停状态在助手下一步生效。[安装与管理](docs/reference.md#skill-market)
+**技能市场。** 市场和安装包管理默认开放。市场列表仅来自 skills.sh。API 服务通过 HTTPS 访问 `skills.sh` 获取榜单与搜索结果，访问 `codeload.github.com` 下载 GitHub 公开仓库。在隔离网络中可从本地导入、管理已安装的技能或编写个人技能。代理需允许上传 12 MB 文件及表单字段。保留数据卷中各用户技能目录下的 `.installed` 隐藏目录。个人技能索引沿用 `SKILL_SNAPSHOT_SECONDS`，安装包的启停状态在助手下一步生效。[安装与管理](docs/reference.md#skill-market)
 
 **按账号试用。** 新能力默认关闭。表内每个大写前缀都对应 `_ENABLED` 和 `_USER_IDS`。服务端启动时读取，名单是用英文逗号分隔的账号 ID。启用后空名单表示所有账号。先从 `docker compose exec api admin user list` 取测试账号 ID。以下例子只给两个账号开放项目，由负责人发邀请，对方接受后才可参与。
 
@@ -526,8 +550,8 @@ PROJECT_SHARING_USER_IDS=OWNER_ID,MEMBER_ID
 | D3、D4 | `REPORT_DELIVERY` | 允许已授权的文档或项目结果在用户确认后投递。`GITHUB_REPORTS` 已停用。 |
 | D5 | `FILE_REVIEW` | 启用文件检查前安装下述依赖。原件来自我的文件、已授权的任务板，或同时开通 `EXECUTION_RECORDS`、`TASK_REVIEW` 的交付记录。 |
 | D6 | `WORKBENCH`、`WORKBENCH_WRITE`、`DEV_PREVIEW`、`DEV_TERMINAL`、`DEV_CLI` | 先开查看，再选择静态预览和写入。测试、终端和编程 CLI 需要写入与 shell 权限，终端和 CLI 各有独立开关。每次提交和合并都由用户核对版本。 |
-| E1 | `SKILL_VERSIONS` | 在技能页选模板、目标 Bot 和权限，试跑后锁定版本。接受过的交付物可作为草稿来源。 |
-| E2 | `MEMORY_CONTROL` | 在记忆页逐条核对来源、期限与共享对象。`AUTO_MEMORY`、外部提供方和已有定时任务仍各自配置。群内共享依赖 `BOT_TEAMS`。 |
+| E1 | `SKILL_VERSIONS` | 从已验收的任务或任务板生成草稿。已有技能版本可试跑、授权、锁定和回退。 |
+| E2 | `MEMORY_CONTROL` | 在记忆页核对来源、期限与共享对象。自动学习独立配置，默认 `AUTO_MEMORY=1`，可能额外调用模型。已有部署保留环境变量中的显式值，重启 API 后按新默认值和账号、助手各自的设置生效。群内共享依赖 `BOT_TEAMS`。 |
 | E3 | `WEB_PUSH`、`VOICE_PLAYBACK`、`CAMERA_CAPTURE` | HTTPS 下由用户在自己的浏览器授权。设置 `WEB_PUSH_SUBJECT=mailto:ops@example.com` 或使用本站 HTTPS `PUBLIC_BASE_URL`。推送订阅与设备 Webhook 分开。回复播报和相机支持按终端实际能力验证。 |
 | E5 | `PROJECT_SHARING` | 先按下节配置 E4。一个负责人和一个受邀账号开始验证。核对文件预览、队列审批、复核和交接。 |
 
@@ -540,7 +564,7 @@ PROJECT_SHARING_USER_IDS=OWNER_ID,MEMBER_ID
 
 这些改动适用于[个人与可信小团队](#trusted-limits)。先在隔离副本试用。备份数据库、原件、工作区、快照和对应密钥，保留原有用户名单、浏览器配置、工作树及 CLI 账号目录。用同一版本更新 API、执行器、浏览器侧车和两个 Web 入口。运行一次 API 会依次应用 [0066–0076](backend-rs/migrations/) 的增量迁移。已有 0065 实例的复验见[数据库兼容测试](backend-rs/tests/upgrade_v2.rs)。
 
-**先开日常对话。** 选择 [基础预设](.env.example) 或保留原有单项设置。`WENCY_CHAT_PRESET=standard` 作为排队、直接执行、记录、暂停、侧问和审阅六项的默认值，逐项显式值优先。新装按模板采用 `standard`。回退时可改为 `individual`，核对显式开关后重建 API 容器。普通回复沿用原对话，只有明确约定的交付才请求验收。首页、已有资料选择、多附件、搜索与固定、原处模型选择、站内未读按可用权限呈现。外送、协作执行和长期登录均单独授权。
+**先开日常对话。** 选择 [基础预设](.env.example) 或保留原有单项设置。`WENCY_CHAT_PRESET=standard` 作为排队、直接执行、记录、暂停和审阅五项的默认值，逐项显式值优先。侧问按单项配置开放。新装按模板采用 `standard`。回退时可改为 `individual`，核对显式开关后重建 API 容器。普通回复沿用原对话，只有明确约定的交付才请求验收。首页、已有资料选择、多附件、搜索与固定、原处模型选择、站内未读按可用权限呈现。外送、协作执行和长期登录均单独授权。
 
 下表沿用上文的开关前缀规则。以 `WEB_PUSH` 为例，`WEB_PUSH_ENABLED=1` 搭配 `WEB_PUSH_USER_IDS=TEST_USER_ID` 只开放给指定用户。启用后空名单覆盖全部账号。各前置能力也要包含同一试用用户。
 
@@ -549,7 +573,7 @@ PROJECT_SHARING_USER_IDS=OWNER_ID,MEMBER_ID
 | 有人离开后才提示普通结果 | `WEB_PUSH`、HTTPS、`WEB_PUSH_SUBJECT` 或 HTTPS `PUBLIC_BASE_URL`，逐台设备订阅 | 在另一对话编辑时，原对话出现未读。离开后用已订阅设备验收通知直达和合并。切后台、失焦时释放前台标记，异常掉线时标记最多保留 32 秒 |
 | 文档读入和外送 | `WEBDAV_DOCUMENTS`、`WENCY_WEBDAV_ROOT`。创建投递草稿和向外写入另开 `REPORT_DELIVERY` | 从输入框读取一份文件。用结果菜单确认写入，核对目标文件、接收目录与回执 |
 | 偏好、技能、日程 | 个人偏好沿用记忆权限与 `MEMORY_CONTROL`，个人技能沿用原权限。`SCHEDULER_ENABLED=1` 运行定时计划。事件计划由签名 Webhook 触发 | 先预览，保存为已暂停。在原会话启用一个测试计划，确认下一次运行并暂停。重复事件携带相同的 `id` 和匹配的 `event` |
-| 在会话内分工 | `BOT_TEAMS`、`TEAM_BOARDS`，并行另开 `BOARD_PARALLEL`。为同一账号配置多个可用助手。受限文件任务沿用工作区权限和审批 | 从首页点名分工或输入 `/team`，核对成员与依赖，确认一次。主对话里看到一份汇总 |
+| 在会话内分工 | `BOT_TEAMS`、`TEAM_BOARDS`，并行另开 `BOARD_PARALLEL`。为同一账号配置多个可用助手。受限文件任务沿用工作区权限和审批 | 从首页点名后选择「安排协作」或提交 `/team`，核对成员与依赖，确认一次。主对话里看到一份汇总 |
 | 交接给同事、共用正文 | 项目双方开 `PROJECT_SHARING`。轮流操作另为双方开 `PROJECT_SESSIONS`。邀请同事为执行者，接收后可接手。观察者按只读范围查看 | 从一条回复交出指定版本。再在项目中轮流接手共享工作区，核对账号、项目额度和操作记录 |
 | 让项目复用本人站点登录 | `BROWSER_ENABLED=1`、`BROWSER_PROVIDER=local`、`TURN_PAUSE`、`BROWSER_HANDOFF`、`BROWSER_PLACES` 和 `PROJECT_SHARING`，允许助手使用浏览器。项目负责人也需开启项目共享 | 本人接管登录，按项目、站点和助手指定时限。新对话手动选择该登录。撤销后再核对其他打开的对话 |
 | 继续编程代理会话 | `WORKBENCH`、`WORKBENCH_WRITE`、`DEV_CLI` 和 `DEV_CODEX`，以及下方执行器配置 | 在桌面工作台用 Codex 连续提问，核对分支、目录、CLI 回执和费用说明。切换工作树后分别查看对应记录 |
