@@ -30,7 +30,7 @@ async function baseline({ output, request, bob, hold, page, conversation, upload
   await request('/files/' + file.id, null, { token: bob.token, status: 404 });
   t1.release();
   await until(async () => (await request('/turns/' + retry.id)).status === 'completed', 'T1 completion');
-  console.log('PASS S0: desktop + mobile stop only, 409 busy, 202 same request same turn, owner isolation');
+  console.log('PASS S0: desktop stop only, 409 busy, 202 same request same turn, owner isolation');
 }
 
 const { values: options } = parseArgs({ options: {
@@ -744,7 +744,7 @@ async function browserAcceptance({ conversation, page, request, hold, controlled
     await button(phone,'确认继续').click();
     await done(path,[t.body.text,'写摘要','列出前三个风险'],2);
     await phone.close();
-    console.log('PASS Q03: manual pause, mobile reorder, withdraw, edit, reload and explicit resume');
+    console.log('PASS Q03: manual pause, desktop reorder, withdraw, edit, reload and explicit resume');
   }
   {
     const path = await conversation();
@@ -829,7 +829,7 @@ async function browserAcceptance({ conversation, page, request, hold, controlled
     assert.match(rows[1].content,/手机验收\.txt/);
     await phone.close();
   }
-  console.log('PASS Q02/Q05/Q10: independent mobile conversations, IME, newline, file, ambiguous receipt, typing, cancel/resume ×',rounds);
+  console.log('PASS Q02/Q05/Q10: independent desktop conversations, IME, newline, file, ambiguous receipt, typing, cancel/resume ×',rounds);
   {
     const path = await conversation();
     const t = await hold(path,'tombstone');
@@ -880,7 +880,7 @@ async function browserAcceptance({ conversation, page, request, hold, controlled
     const rows = await done(path,[t.body.text,'确认附件']);
     assert.match(rows[1].content,/新文件\.txt/);
     await phone.close();
-    console.log('PASS Q07: edit and replace a missing attachment on mobile');
+    console.log('PASS Q07: edit and replace a missing attachment on desktop');
   }
   {
     const path = await conversation();

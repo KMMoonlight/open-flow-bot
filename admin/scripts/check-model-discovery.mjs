@@ -173,10 +173,10 @@ await fixture(async ctx => {
     return;
   }
   for (const [width, height] of [[1440, 1000], [1366, 768]]) {
+    const initialCount = sent.length;
     const chat = await conversation("自动发现" + width);
-    const touch = width < 640;
-    const tab = await page(chat, touch, true, alice, { width, height });
-    const click = control => touch ? control.click() : control.click();
+    const tab = await page(chat, false, true, alice, { width, height });
+    const click = control => control.click();
     await click(button(tab, "选择模型"));
     const picker = tab.getByRole("region", { name: "选择模型" });
     await button(picker, "deepseek-v4-pro").waitFor();
@@ -190,12 +190,10 @@ await fixture(async ctx => {
     await capture(ctx, tab, "ux10-discovered-" + width + "-" + height, ".ws-model-options,.ws-model-effort");
     await click(button(group, "高"));
     await picker.waitFor({ state: "hidden" });
-    if (!touch) {
-      await field(tab, "消息内容").fill("目录中的模型");
-      await click(button(tab, "发送"));
-      await tab.getByText("已收到", { exact: true }).waitFor();
-      assert.deepEqual(sent, [["lab/chat", "high"]]);
-    }
+    await field(tab, "消息内容").fill("目录中的模型");
+    await click(button(tab, "发送"));
+    await tab.getByText("已收到", { exact: true }).waitFor();
+    assert.deepEqual(sent.slice(initialCount), [["lab/chat", "high"]]);
     await tab.reload();
     await tab.locator('.ws-model-chip[aria-busy="false"]').filter({ hasText: "lab/chat" }).waitFor();
     await click(button(tab, "选择模型"));
@@ -211,15 +209,13 @@ await fixture(async ctx => {
     await chip.waitFor();
     const savedChoice = await request("/model-choices?conversation_id=" + chat.split("/").at(-1));
     assert.deepEqual(savedChoice.selected, { provider: "auto-demo", model: "deepseek-flash", effort: "max" });
-    if (!touch) {
-      await field(tab, "消息内容").fill("用选中的模型发送");
-      await click(button(tab, "发送"));
-      await until(() => sent.length === 2, "named model completion");
-      assert.deepEqual(sent[1], ["deepseek-flash", "max"]);
-    }
+    await field(tab, "消息内容").fill("用选中的模型发送");
+    await click(button(tab, "发送"));
+    await until(() => sent.length === initialCount + 2, "named model completion");
+    assert.deepEqual(sent.slice(initialCount), [["lab/chat", "high"], ["deepseek-flash", "max"]]);
     await tab.close();
   }
-  console.log("PASS desktop and mobile select discovered model, validated reasoning and completion payload");
+  console.log("PASS desktop select discovered model, validated reasoning and completion payload");
   online = false;
   const stale = await request("/models?refresh=true", null, owner);
   assert.equal(rows(stale, "auto-demo").length, 3);

@@ -715,8 +715,8 @@ curl -sS https://agent.example.com/v1/chat/completions \
 
 [实例配置](../backend-rs/src/config.rs)先从环境读取，通过 `/v1/config` 保存的 `config_overrides` 优先于环境值。[账号与 Bot 设置](../backend-rs/src/services/settings/)和[回合计划](../backend-rs/src/agent/turn/plan.rs)分别处理用户偏好、Bot 设置及允许逐轮覆盖的参数。下表列出服务端配置接口支持的键。「后台显示」标明可在哪种部署中编辑，横线表示通过配置接口或部署环境维护。部署开关与账号名单见[部署指南](../DEPLOY.md#2-配置-env)。
 
-- [config_center.rs](../backend-rs/src/config_center.rs) 中，`apply_one` 应用配置，`field_value` 读取展示值。104 个键在这两处各有一个分支。
-- [管理后台](../admin/src/components/AdminSections.tsx)的「用户 → 请求限流」提供 5 个键。用户列表的「配额」写入个人设置，实例默认值由部署环境或配置接口维护。「模型」页提供 30 个预置连接键，「模型路由」在完整部署提供 8 个键，在网关提供 7 个键。两种部署分别合计 43 和 42 个键，含高级选项。
+- [config_center.rs](../backend-rs/src/config_center.rs) 中，`apply_one` 应用配置，`field_value` 读取展示值。104 个键在这两处各有一个分支。104 个键由配置接口返回字段说明，管理后台按部署模式选择展示范围。
+- [管理后台](../admin/src/components/AdminSections.tsx)的「用户 → 请求限流」提供 5 个键。用户列表的「配额」写入个人设置，实例默认值由部署环境或配置接口维护。「模型」页提供 30 个预置连接键，「模型路由」在完整部署提供 8 个键，在网关提供 7 个键。合计 43 个键可在完整部署的管理后台编辑，网关部署为 42 个，均含高级选项。
 - 工具、执行器和调度等运行参数通过部署环境维护。旧的覆盖值继续生效。若需某项恢复环境值，先核对 `GET /v1/config` 中的 `overridden` 和目标环境值，再由管理员向 `PUT /v1/config` 提交仅含该键的请求，例如 `{"values":{"SCHEDULER_ENABLED":null}}`。按响应的 `restart_pending` 提示重启 API。
 
 - `refresh_derived` 只处理 4 组派生（responses API 继承 openai 的 key / base_url /

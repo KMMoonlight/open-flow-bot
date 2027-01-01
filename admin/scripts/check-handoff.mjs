@@ -157,7 +157,7 @@ async function web(ctx){
  await type(code);
  await maskedFields();
  await button(pc,'适应宽度').click();
- await until(async()=> (await live.boundingBox())?.width<375,'fit width');
+ await until(()=>viewport.evaluate(el=>el.clientWidth>0 && el.querySelector('.up-live').offsetWidth===el.clientWidth && el.scrollWidth===el.clientWidth),'fit width');
  await click(100,220);
  await button(pc,'准备交还').click();
  await button(pc,'交还给助手').waitFor();
@@ -179,5 +179,5 @@ async function web(ctx){
  await button(pc,'清除登录').click();
  await until(async()=>!(await ctx.request('/browser/logins')).length,'login cleared');
  await pc.close();
- console.log('PASS H03 desktop preview, mobile control, original and fit, scrolled clicks, password and OTP masks, refreshed handback, explicit resume and clear');
+ console.log('PASS H03 desktop preview, desktop control, original and fit, scrolled clicks, password and OTP masks, refreshed handback, explicit resume and clear');
 }

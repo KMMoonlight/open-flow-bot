@@ -582,13 +582,14 @@ async fn file_state(
     match resolve_path(&state.config, &body.scope, &body.path, true, true) {
         Ok(path) => {
             let mut state = file_snapshot(&path)?;
-            if body.copy && state["sensitive"] == false && state["digest"].is_string() {
-                if let Ok(data) = super::guard::read(&path)
-                    && let Ok(text) = String::from_utf8(data)
-                {
-                    verify_file(&path, state["version"].as_str())?;
-                    state["original"] = json!(text);
-                }
+            if body.copy
+                && state["sensitive"] == false
+                && state["digest"].is_string()
+                && let Ok(data) = super::guard::read(&path)
+                && let Ok(text) = String::from_utf8(data)
+            {
+                verify_file(&path, state["version"].as_str())?;
+                state["original"] = json!(text);
             }
             Ok(Json(state))
         }

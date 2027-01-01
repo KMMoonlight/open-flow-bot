@@ -347,7 +347,7 @@ async fn complete(
 #[serde(untagged)]
 pub(super) enum AssignmentResponse {
     Claim(Box<Claim>),
-    Status(TeamAssignment),
+    Status(Box<TeamAssignment>),
 }
 
 pub(super) async fn act(
@@ -378,14 +378,16 @@ pub(super) async fn act(
             if sqlx::query("UPDATE shared_assignments SET lease_until=unixepoch()+90 WHERE id=? AND lease_until>unixepoch()")
                 .bind(&aid).execute(&mut *tx).await?.rows_affected()!=1{return Err(expired());}
             tx.commit().await?;
-            return Ok(Json(AssignmentResponse::Status(result.assignment)));
+            return Ok(Json(AssignmentResponse::Status(Box::new(
+                result.assignment,
+            ))));
         }
         "complete" => {
             response = complete(&mut tx, &d, &room, &aid, action).await?;
             let Some(mid) = response.as_deref() else {
-                return Ok(Json(AssignmentResponse::Status(
+                return Ok(Json(AssignmentResponse::Status(Box::new(
                     task(&mut tx, &d, &room, &aid).await?,
-                )));
+                ))));
             };
             acc.require_send(&state)?;
             change.kind = "message";
@@ -409,5 +411,5 @@ pub(super) async fn act(
     let result = task(&mut tx, &d, &room, &aid).await?;
     change.message_id.get_or_insert(&result.message_id);
     commit(&state, tx, &room, change).await?;
-    Ok(Json(AssignmentResponse::Status(result)))
+    Ok(Json(AssignmentResponse::Status(Box::new(result))))
 }

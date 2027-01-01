@@ -92,8 +92,8 @@ async fn snapshot_covers_every_declared_tool() {
     let with_browser = names(&with_browser);
     let without_browser = names(&without_browser);
 
-    assert_eq!(without_browser.len(), 33, "静态工具数量变了");
-    assert_eq!(with_browser.len(), 34, "开启 browser 后工具数量变了");
+    assert_eq!(without_browser.len(), 34, "静态工具数量变了");
+    assert_eq!(with_browser.len(), 35, "开启 browser 后工具数量变了");
     assert!(
         with_browser.contains(&"browser".to_string()),
         "browser 开启时应当暴露 browser 工具"

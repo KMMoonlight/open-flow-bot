@@ -151,6 +151,7 @@ const BODY_LESS_ACTIONS: &[&str] = &[
     "/v1/notifications/read-all",
     "/v1/notifications/{notification_id}/read",
     "/v1/notifications/{notification_id}/unread",
+    "/v1/inference/requests/{id}/cancel",
     "/v1/jobs/{job_id}/run",
     "/v1/jobs/{job_id}/cancel",
     "/v1/jobs/{job_id}/runs/{run_id}/stop",

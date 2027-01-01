@@ -698,7 +698,7 @@ mod tests {
                 .await
                 .unwrap();
         }
-        replay::invalidate(&mut *db.acquire().await.unwrap(), "conv-1", Some("deleted"))
+        replay::invalidate(&mut db.acquire().await.unwrap(), "conv-1", Some("deleted"))
             .await
             .unwrap();
         replay::capture(&db, 3, 2, &[], &[], &guard).await.unwrap();

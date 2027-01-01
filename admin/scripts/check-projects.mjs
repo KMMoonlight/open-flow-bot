@@ -279,6 +279,6 @@ async function web(ctx){
  await mobile.goto(new URL(path,mobile.url()).href);
  await mobile.getByText(/请在项目列表选择/).first().waitFor();
  assert.equal(await mobile.getByText(/发布清单|第一批邀请/).count(),0);
- console.log('PASS E5.6 desktop + 375px invitation, observer download, file preview, referenced task, live edits, file sharing, old page cleared on removal');
+ console.log('PASS E5.6 two desktop sessions invitation, observer download, file preview, referenced task, live edits, file sharing, old page cleared on removal');
 }
 if(!options['api-only'])await fixture(web,true,engine);

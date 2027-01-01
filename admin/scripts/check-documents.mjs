@@ -268,7 +268,7 @@ DocumentRoot "${storage}"
       assert.equal(fresh.target_revision, again.revision);
       assert.equal(fresh.state, "draft");
       assert.equal((await readdir(folder)).filter((n) => n.startsWith("open-flow-bot-")).length, 3);
-      console.log("PASS UX11.4 definite failure → 320px retry, revoke, renew and fresh version-bound consent");
+      console.log("PASS UX11.4 definite failure → 1366px retry, revoke, renew and fresh version-bound consent");
       await ctx.restart(true, { features: ["webdav_documents"] });
       const before = writes;
       const restricted = await page(await conversation("先整理文字"), false, true, alice, { width: 1366, height: 768 });

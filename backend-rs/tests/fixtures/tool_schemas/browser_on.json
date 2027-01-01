@@ -99,6 +99,39 @@
   },
   {
     "function": {
+      "description": "Read a saved tool result from this conversation without rerunning the tool. Use the ref from a tool result header. Positions are zero-based Unicode characters. Use keyword to locate a literal match at or after offset.",
+      "name": "read_tool_result",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "keyword": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "limit": {
+            "maximum": 8000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "offset": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "ref": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ref"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
       "description": "Read a text file from the workspace.",
       "name": "read_file",
       "parameters": {

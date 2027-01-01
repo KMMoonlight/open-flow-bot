@@ -61,7 +61,9 @@ await fixture(
     if (process.env.WENCY_TEST_MEMORY_ONLY === "1") return;
     const composer = field(t, "消息内容");
     await composer.fill("保留已有草稿");
-    await button(t, "收起").click();
+    await button(t, "添加与工具").click();
+    await button(t, "我的文件").waitFor();
+    await t.keyboard.press("Escape");
     assert.equal(await composer.inputValue(), "保留已有草稿");
     const settings = (allowed_tools, approval_mode = "dangerous") => request(
       "/bots/" + dev.id + "/settings",
@@ -129,8 +131,7 @@ await fixture(
     await settings(["cronjob", "read_file"]);
     console.log("UX12.2 PASS direct weekly and monthly jobs, replay, timezone, pause, edit, disabled tool and ambiguous requests");
     await phone.evaluate(() => localStorage.setItem("wency.devMode", "1"));
-    await phone.goto(new URL("/jobs", phone.url()).href);
-    await phone.getByLabel("触发条件").selectOption("event");
+    await phone.goto(new URL("/webhooks", phone.url()).href);
     await button(phone, "新建事件任务").first().click();
     const p = phone.getByRole("dialog");
     await p.getByPlaceholder(/GitHub 推送/).fill("文档更新");
@@ -177,7 +178,7 @@ await fixture(
     await pause.click();
     await phone.getByRole("switch", { name: "启用 文档更新" }).waitFor();
     console.log(
-      "UX12.3 PASS 320px event plan, scoped signed conditions, concurrent and subsequent duplicate delivery returns same turn"
+      "UX12.3 PASS 1366px event plan, scoped signed conditions, concurrent and subsequent duplicate delivery returns same turn"
     );
     const db = new DatabaseSync(join(root, "data/db/agent.db"));
     try {
@@ -233,10 +234,10 @@ await fixture(
     const readJob = () => request("/jobs/" + target.id);
     const beforeChanges = requests.length;
     const desktop = await page(followUp);
-    const say = async (tab, text, mobile = false) => {
+    const say = async (tab, text, useButton = false) => {
       const box = field(tab, "消息内容");
       await box.fill(text);
-      if (mobile) await button(tab, "发送").click();
+      if (useButton) await button(tab, "发送").click();
       else await box.press("Enter");
     };
     await say(desktop, "把刚才的任务改成每周一上午9点");
@@ -282,12 +283,17 @@ await fixture(
     assert.deepEqual(await request(targetPath + "/runs"), runsBefore);
     assert.equal(new URL(mobile.url()).pathname, followUp);
     await capture(ctx, mobile, "ux12-chat-cancel");
-    await capture(ctx, mobile, "ux12-chat-short");
     await ask("以后不执行了", followUp);
     assert.equal((await findInChat()).length, 2);
     assert.ok((await request("/jobs/" + otherJob.id)).enabled);
     await mobile.goto(new URL("/jobs?runs=" + target.id, mobile.url()).href);
-    await mobile.getByRole("dialog").getByText(runsBefore[0].turn_id.slice(0, 8), { exact: true }).waitFor();
+    const historyDialog = mobile.getByRole("dialog", { name: "运行记录 · " + target.name });
+    const historyRow = historyDialog.getByRole("listitem");
+    await historyRow.getByText("已完成", {exact:true}).waitFor();
+    const details = mobile.waitForRequest("**/turns/" + runsBefore[0].turn_id + "/execution");
+    await button(historyRow, "执行详情").click();
+    await details;
+    await mobile.getByRole("dialog", {name:"执行详情"}).waitFor();
     await capture(ctx, mobile, "ux12-chat-history");
     await mobile.goto(new URL(followUp, mobile.url()).href);
     await say(mobile, "恢复这个任务", true);

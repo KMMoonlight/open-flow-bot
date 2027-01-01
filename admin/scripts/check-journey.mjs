@@ -101,8 +101,10 @@ await fixture(
     await field(pc, "消息内容").fill(local);
     await pc.getByRole("navigation", { name: "常用功能" }).getByRole("link", { name: "技能", exact: true }).click();
     await pc.waitForURL((u) => u.pathname === "/skills");
+    await pc.getByRole("link", {name:"技能市场",exact:true}).waitFor();
     await pc.keyboard.press("Control+k");
     const find = field(pc, "搜索工作空间");
+    await find.and(pc.locator(":focus")).waitFor();
     await find.fill(intro);
     const results = pc.getByRole("listbox", { name: "搜索结果" });
     await results.getByRole("option").filter({ hasText: intro }).click();
@@ -139,7 +141,7 @@ await fixture(
     assert.equal(received.length, 1);
     assert.equal((await request(chat + "/messages")).messages.filter((m) => m.role === "user").length, 1);
     console.log(
-      "PASS Journey 3 mobile result actions scoped by account, return from collaboration, original input and single model call"
+      "PASS Journey 3 desktop result actions scoped by account, return from collaboration, original input and single model call"
     );
     const requestBox = field(mobile, "消息内容");
     await requestBox.fill("帮我整理交期");
@@ -156,22 +158,23 @@ await fixture(
       await capture(ctx, mobile, "ux08-stop", ".ws-composer,.ws-composer-row");
       for (const name of ["选择本机文件", "我的文件", "选择模型"]) await withinScreen(button(mobile, name), false);
       await withinScreen(mobile.locator(".ws-progress-line"), false);
-      await withinScreen(mobile.locator(".ws-short-request").filter({ hasText: "帮我整理交期" }), false);
-      await hidden(button(mobile, "暂停当前任务"));
+      await withinScreen(mobile.locator(".ws-message-user").getByText("帮我整理交期", {exact:true}), false);
+      await withinScreen(button(mobile, "暂停当前任务"), false);
       await withinScreen(button(mobile, "侧问"), false);
       await withinScreen(submit, false);
       await withinScreen(requestBox, false);
-      const response = mobile.waitForResponse((r) => r.url().endsWith("/cancel") && r.request().method() === "POST");
-      await button(mobile, "添加与工具").click();
       const stop = button(mobile, "停止任务");
       await withinScreen(stop, false);
-      await stop.click();
-      assert.equal((await (await response).json()).status, "cancelled");
+      const [response] = await Promise.all([
+        mobile.waitForResponse((r) => r.url().endsWith("/cancel") && r.request().method() === "POST"),
+        stop.click(),
+      ]);
+      assert.equal((await response.json()).status, "cancelled");
       await stop.waitFor({ state: "hidden" });
       assert.equal(await requestBox.inputValue(), "按时间排序");
       assert.equal(received.length, 2);
       console.log(
-        "PASS Journey 4 active request on a short phone, single submit action, stop from conversation menu, follow-up draft retained"
+        "PASS Journey 4 active request on desktop, single submit action, stop in composer, follow-up draft retained"
       );
     } finally {
       waiting.release();

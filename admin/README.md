@@ -187,9 +187,9 @@ WEB_TEST_PREVIEW=1 npm run test:web
 - 使用 `WEB_TEST_PREVIEW=1 WENCY_TEST_SETTINGS_ONLY=1 npm run test:interface` 可单独检查设置分类、外观、头像、设备、历史对话、退出登录、开发者选项和执行步数。
 - 偏好与密码分别保存，旧审批配置按实际策略回显。等待保存时可以继续编辑，清空预算会停在原字段，明确输入 0 才取消每日上限。
 - 运行 `WEB_TEST_PREVIEW=1 WENCY_TEST_ADMIN_ONLY=1 npm run test:interface` 可单独复验管理端。将变量改为 `WENCY_TEST_ADMIN_ONLY=navigation` 可只检查双模式导航、图表与表单。1366 × 768 下检查两种部署的三个入口、旧书签、趋势与排行、模型路由、个人配额保存与恢复、账号隔离、限流说明、失败重试和保存期间编辑，以及本人修改密码、角色变更、撤权与用量隔离。
-- 用键盘和触屏切换同名助手与对话，回到原草稿。分别在开启与关闭执行详情时检查导航、提问和审批定位及任务弹窗。
+- 用键盘和鼠标切换同名助手与对话，回到原草稿。分别在开启与关闭执行详情时检查导航、提问和审批定位及任务弹窗。
 
-`test:web` 使用手机和平板浏览器标识检查两个入口的访问提示，另用电脑浏览器检查用户工作空间和三个后台页面的主标题和整页宽度。下文专项中的手机场景沿用电脑浏览器标识，模拟窄屏和触摸操作。`WENCY_TEST_SEARCH_ONLY=1 npm run test:lookup` 验证搜索框位置、三类结果、快捷键、焦点恢复和旧搜索页移除。`npm run test:lookup` 还检查文件名筛选、分页、文件详情、项目权限和原消息定位。弹窗按会话标题请求 `/v1/lookup`，限定 `kind=chat`。文件列表使用 `/v1/files` 的 `q` 与 `id`，见[接口约定](../docs/reference.md)。
+`test:web` 在开发服务器和生产预览中检查工作空间和管理后台的主标题与整页宽度。GitHub Actions 的界面验收只使用 1366 × 768 或更大的电脑视口。浏览器检查按导航、对话、文件交付、外部集成和工作空间分组，共用同一批前后端构建产物。`WENCY_TEST_SEARCH_ONLY=1 npm run test:lookup` 验证搜索框位置、三类结果、快捷键、焦点恢复和旧搜索页移除。`npm run test:lookup` 还检查文件名筛选、分页、文件详情、项目权限和原消息定位。弹窗按会话标题请求 `/v1/lookup`，限定 `kind=chat`。文件列表使用 `/v1/files` 的 `q` 与 `id`，见[接口约定](../docs/reference.md)。
 
 用 `WEB_TEST_PREVIEW=1 WENCY_TEST_ADMIN_ONLY=1 npm run test:models` 可单独验证管理后台供应商操作、自动发现和手动填写模型、设置账号默认模型、调整与清除模型参数。再按影响范围选择 `test:models`、`test:materials`、`test:journey` 和以下专项。参见[当前界面验收记录](../docs/product-upgrade-v2-03-07-acceptance.md#interface)。
 
@@ -286,7 +286,7 @@ npm run test:mobile -- --rounds 2
 npm run test:projects -- --rounds 2
 ```
 
-- D2 使用本机浏览器侧车和合成站点。`test:reports` 用临时账号验证普通计划照常执行、旧周报停用、旧链接跳转和回执核对。E3 使用真实 Service Worker 和模拟设备权限，E5 验证两个独立账号的桌面与手机浏览器。
+- D2 使用本机浏览器侧车和合成站点。`test:reports` 用临时账号验证普通计划照常执行、旧周报停用、旧链接跳转和回执核对。E3 使用真实 Service Worker 和模拟设备权限，E5 验证两个独立账号的电脑浏览器会话。
 - D5 用 `FILE_REVIEW_PYTHON` 指向带 `python-docx`、`python-pptx`、`openpyxl`、`reportlab`、`Pillow`、`pdfminer.six` 的 Python 3。路径中提供 LibreOffice 的 `soffice` 和 Poppler 的 `pdfinfo`、`pdftoppm`。Linux 另装 libseccomp2 与 DejaVu 字体。运行 `npm run test:files`，再用 `WEB_TEST_INSPECT=1 npm run test:review -- --web-only --delivery-only` 复验交付入口。安装 Tesseract 的英文和简体中文语言包后，`WEB_TEST_OCR=1 npm run test:files` 额外验证两页图像型 PDF 的文本和置信度。
 - E4 和 D6 分别运行 `npm run test:isolation`、`npm run test:workbench`。使用临时账号、Git 工作区和隔离子进程，macOS 需要系统 sandbox-exec，Linux 需要 Bubblewrap 和可用的用户命名空间。命令行生命周期默认使用本地 Git 和标准输入。macOS 可用 `WENCY_TEST_CLI` 指定已安装的 Codex CLI 绝对路径，执行断网版本检查。
 - [逐项说明与证据](../docs/upgrade-acceptance.md)和[回退步骤](../DEPLOY.md#upgrade-trials)列出适用范围。共享项目和文件授权均由 API 核验，页面按 `/v1/me` 的能力清单呈现对应入口。
@@ -312,7 +312,7 @@ do
 done
 ```
 
-- `journey` 同时启用多个日常入口，贯穿手机起草与发送、电脑查看结果、搜索、复用、返回手机与停止。验证真实点击和请求次数。
+- `journey` 同时启用多个日常入口，贯穿电脑端起草与发送、查看结果、搜索、复用、切换会话与停止。验证真实点击和请求次数。
 - `documents` 使用独立 Apache、`htpasswd` 和 `unzip`。macOS 使用系统 httpd。Ubuntu 安装 `apache2-bin apache2-utils unzip`。脚本在临时目录内启动专用 WebDAV 服务。
 - `places` 和 `handoff` 使用浏览器侧车、隔离 Chromium 和合成站点。`receive` 验证本机草稿、手动添加文件、旧链接与登录返回。
 - `code-threads` 单独运行。macOS 的 `WENCY_TEST_CLI` 指向已安装在 `/Applications` 内的实际 Codex 二进制。使用 `WEB_TEST_PREVIEW=1 TEST_CODE_SANDBOX=seatbelt npm run test:code-threads` 检查跨回合恢复、受限更改提议和工作树提交。使用临时 CLI 目录和本地模拟端点，核对 CLI 和 Git 的真实输出。

@@ -69,7 +69,12 @@ await fixture(
     await tab.getByLabel("保留时间").selectOption("1");
     assert.equal(await tab.getByRole("checkbox", { name: /记住页面位置/ }).count(), 0);
     await capture(ctx, tab, "ux16-consent", ".ws-browser-grant");
+    const released = tab.waitForResponse(response => response.url().endsWith(first.base + "/browser") &&
+      response.request().postDataJSON()?.operation === "release", { timeout: 16000 });
     await button(tab, "交还给助手").click();
+    const result = await released;
+    assert.ok(result.ok(), "Handback status " + result.status());
+    assert.equal((await result.json()).role, "released");
     await button(tab, "继续当前任务").click();
     await first.state("completed");
     await tab.close();
@@ -118,7 +123,7 @@ await fixture(
     assert.equal(operations.length, n);
     engine.url = null;
     console.log(
-      "PASS UX16.2 320px opt-in, unchanged composer, actual restored cookie after restart, independent context and different origin"
+      "PASS UX16.2 1366px opt-in, unchanged composer, actual restored cookie after restart, independent context and different origin"
     );
     const manage = await page("/connections/browser", false, false);
     await manage.getByText("工作账号 · " + site).waitFor();

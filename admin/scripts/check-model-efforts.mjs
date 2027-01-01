@@ -63,27 +63,23 @@ await fixture(async ctx => {
   const chosen = () => request("/model-choices?conversation_id=" + id);
   async function checkAdmin(sizes) {
     for (const [width, height] of sizes) {
-      const admin = await page("/admin/models", width < 1024, false, owner, { width, height });
-      if (width < 1024) {
-        await admin.getByText("在桌面端打开管理后台", { exact: true }).waitFor();
+      const admin = await page("/admin/models", false, false, owner, { width, height });
+      await button(admin, "查看 " + provider + " 的模型").click();
+      await button(admin, "配置模型 " + model).click();
+      const dialog = admin.getByRole("dialog", { name: "模型设置" });
+      const input = dialog.getByLabel("思考程度");
+      assert.deepEqual(await input.locator("option").allTextContents(), ["默认", ...labels]);
+      if (width === 1440) {
+        await input.selectOption("low");
+        await button(dialog, "保存").click();
+        await dialog.waitFor({ state: "hidden" });
+        assert.deepEqual(active(await menu()), { ...active(first), effort: "low" });
+        assert.equal((await chosen()).selected.effort, "max");
       } else {
-        await button(admin, "查看 " + provider + " 的模型").click();
-        await button(admin, "配置模型 " + model).click();
-        const dialog = admin.getByRole("dialog", { name: "模型设置" });
-        const input = dialog.getByLabel("思考程度");
-        assert.deepEqual(await input.locator("option").allTextContents(), ["默认", ...labels]);
-        if (width === 1440) {
-          await input.selectOption("low");
-          await button(dialog, "保存").click();
-          await dialog.waitFor({ state: "hidden" });
-          assert.deepEqual(active(await menu()), { ...active(first), effort: "low" });
-          assert.equal((await chosen()).selected.effort, "max");
-        } else {
-          assert.equal(await input.inputValue(), "low");
-          await button(dialog, "清除").click();
-          await dialog.waitFor({ state: "hidden" });
-          assert.deepEqual(active(await menu()), active(first));
-        }
+        assert.equal(await input.inputValue(), "low");
+        await button(dialog, "清除").click();
+        await dialog.waitFor({ state: "hidden" });
+        assert.deepEqual(active(await menu()), active(first));
       }
       await admin.close();
     }
@@ -100,9 +96,8 @@ await fixture(async ctx => {
     .filter({ hasText: new RegExp("^" + label + "$") }).waitFor();
   for (const [index, size] of [[1440, 1000], [1366, 768], [1536, 864], [1600, 900]].entries()) {
     const [width, height] = size;
-    const touch = width < 640;
-    const tab = await page(c, touch, true, alice, { width, height });
-    const click = control => touch ? control.click() : control.click();
+    const tab = await page(c, false, true, alice, { width, height });
+    const click = control => control.click();
     const chip = button(tab, "选择模型");
     const group = levelGroup(tab);
     await saved(tab, labels[index - 1] ?? "高");
@@ -110,18 +105,16 @@ await fixture(async ctx => {
     await group.waitFor();
     assert.deepEqual(await group.locator("button").allTextContents(), labels);
     assert.equal(await button(group, labels[index - 1] ?? "高").getAttribute("aria-pressed"), "true");
-    assert.ok(await group.locator("button").evaluateAll((buttons, touch) => buttons.every(b => {
+    assert.ok(await group.locator("button").evaluateAll(buttons => buttons.every(b => {
       const r = b.getBoundingClientRect();
-      return r.width >= 44 && r.height >= (touch ? 44 : 36) && r.x >= 0 && r.right <= innerWidth && r.y >= 0 && r.bottom <= innerHeight;
-    }), touch));
+      return r.width >= 44 && r.height >= 36 && r.x >= 0 && r.right <= innerWidth && r.y >= 0 && r.bottom <= innerHeight;
+    })));
     await capture(ctx, tab, "ux10-deepseek-" + width + "-" + height, ".ws-model-options,.ws-model-effort,.ws-composer-row");
-    if (!touch) {
-      await tab.keyboard.press("End");
-      assert.ok(await button(group, "最高").evaluate(b => document.activeElement === b));
-      await tab.keyboard.press("Escape");
-      assert.ok(await chip.evaluate(b => document.activeElement === b));
-      await click(chip);
-    }
+    await tab.keyboard.press("End");
+    assert.ok(await button(group, "最高").evaluate(b => document.activeElement === b));
+    await tab.keyboard.press("Escape");
+    assert.ok(await chip.evaluate(b => document.activeElement === b));
+    await click(chip);
     await click(button(group, labels[index]));
     await saved(tab, labels[index]);
     assert.equal((await chosen()).selected.effort, levels[index]);
@@ -142,7 +135,7 @@ await fixture(async ctx => {
     }
     await tab.close();
   }
-  console.log("PASS DeepSeek choices without profile, legacy selection, keyboard, touch, refresh and four provider payloads");
+  console.log("PASS DeepSeek choices without profile, legacy selection, keyboard, desktop, refresh and four provider payloads");
   const home = await page("/?bot=" + dev.id, false, false, alice, { width: 1366, height: 768 });
   await saved(home, "高");
   await field(home, "任务内容").fill("保留正文");
@@ -162,7 +155,7 @@ await fixture(async ctx => {
   await saved(home, "高");
   await home.close();
   await checkAdmin([[1440, 1000], [1366, 768]]);
-  console.log("PASS changing and clearing admin default, scoped choices, unsupported models, mobile drafts and reset");
+  console.log("PASS changing and clearing admin default, scoped choices, unsupported models, desktop drafts and reset");
   const fallback = await conversation("默认思考");
   for (const effort of ["none", "max"]) {
     await request("/model-profiles", { ...route, reasoning_effort: effort }, { ...owner, method: "PUT" });

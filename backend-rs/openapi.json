@@ -7060,6 +7060,30 @@
         ],
         "type": "object"
       },
+      "PublishedBot": {
+        "properties": {
+          "allow_files": {
+            "type": "boolean"
+          },
+          "avatar": {
+            "type": "string"
+          },
+          "bot_id": {
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "bot_id",
+          "display_name"
+        ],
+        "type": "object"
+      },
       "PullSource": {
         "properties": {
           "merged_at": {
@@ -13035,9 +13059,27 @@
               }
             },
             "description": "当前版本和账号"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "缺少或无效的 Bearer token"
           }
         },
-        "summary": "桌面协议与当前设备"
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "桌面协议与当前设备",
+        "tags": [
+          "system"
+        ]
       }
     },
     "/v1/chat/completions": {
@@ -16940,9 +16982,27 @@
         "responses": {
           "200": {
             "description": "操作成功"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "缺少或无效的 Bearer token"
           }
         },
-        "summary": "管理员查看网关推理、计费和共享群用量"
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "管理员查看网关推理、计费和共享群用量",
+        "tags": [
+          "system"
+        ]
       }
     },
     "/v1/goals": {
@@ -17327,6 +17387,16 @@
             },
             "description": "成功"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "缺少或无效的 Bearer token"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -17345,7 +17415,7 @@
         ],
         "summary": "查询可用模型与额度",
         "tags": [
-          "inference"
+          "models"
         ]
       }
     },
@@ -17378,6 +17448,16 @@
             },
             "description": "成功"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "缺少或无效的 Bearer token"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -17396,7 +17476,7 @@
         ],
         "summary": "发起一次推理",
         "tags": [
-          "inference"
+          "models"
         ]
       }
     },
@@ -17405,6 +17485,7 @@
         "description": "仅限原设备，回执不包含推理正文。",
         "parameters": [
           {
+            "description": "推理请求 ID",
             "in": "path",
             "name": "id",
             "required": true,
@@ -17424,6 +17505,16 @@
               }
             },
             "description": "成功"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "缺少或无效的 Bearer token"
           },
           "default": {
             "content": {
@@ -17443,7 +17534,7 @@
         ],
         "summary": "查询推理回执",
         "tags": [
-          "inference"
+          "models"
         ]
       }
     },
@@ -17452,6 +17543,7 @@
         "description": "仅限原设备，重复取消返回当前状态。用量未知时保留预留金额。",
         "parameters": [
           {
+            "description": "推理请求 ID",
             "in": "path",
             "name": "id",
             "required": true,
@@ -17472,6 +17564,16 @@
             },
             "description": "成功"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "缺少或无效的 Bearer token"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -17490,7 +17592,7 @@
         ],
         "summary": "请求取消推理",
         "tags": [
-          "inference"
+          "models"
         ]
       }
     },
@@ -17518,6 +17620,16 @@
             },
             "description": "成功"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "缺少或无效的 Bearer token"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -17536,7 +17648,7 @@
         ],
         "summary": "确认上游实际用量",
         "tags": [
-          "inference"
+          "models"
         ]
       }
     },
@@ -17557,6 +17669,16 @@
             },
             "description": "成功"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "缺少或无效的 Bearer token"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -17575,7 +17697,7 @@
         ],
         "summary": "查询待核对用量",
         "tags": [
-          "inference"
+          "models"
         ]
       }
     },
@@ -22744,19 +22866,81 @@
         "responses": {
           "200": {
             "description": "操作成功"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "缺少或无效的 Bearer token"
           }
         },
-        "summary": "共享群列表与幂等发布，公开助手 ID 和邀请名单"
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "列出当前账号可见的共享群",
+        "tags": [
+          "teams"
+        ]
       },
       "post": {
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
+                "properties": {
+                  "allow_files": {
+                    "type": "boolean"
+                  },
+                  "auto_approve_executors": {
+                    "type": "boolean"
+                  },
+                  "client_team_id": {
+                    "type": "string"
+                  },
+                  "coordinator_id": {
+                    "type": "string"
+                  },
+                  "invite": {
+                    "properties": {
+                      "role": {
+                        "type": "string"
+                      },
+                      "username": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "username"
+                    ],
+                    "type": "object"
+                  },
+                  "members": {
+                    "items": {
+                      "$ref": "#/components/schemas/PublishedBot"
+                    },
+                    "type": "array"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "members",
+                  "coordinator_id",
+                  "client_team_id"
+                ],
                 "type": "object"
               }
             }
-          }
+          },
+          "required": true
         },
         "responses": {
           "200": {
@@ -22764,9 +22948,27 @@
           },
           "201": {
             "description": "已创建共享群"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "缺少或无效的 Bearer token"
           }
         },
-        "summary": "共享群列表与幂等发布，公开助手 ID 和邀请名单"
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "共享群列表与幂等发布，公开助手 ID 和邀请名单",
+        "tags": [
+          "teams"
+        ]
       }
     },
     "/v1/shared-teams/inbox/ready": {
@@ -22774,15 +22976,34 @@
         "responses": {
           "200": {
             "description": "操作成功"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "缺少或无效的 Bearer token"
           }
         },
-        "summary": "本设备可领取的群任务"
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "本设备可领取的群任务",
+        "tags": [
+          "teams"
+        ]
       }
     },
     "/v1/shared-teams/{id}": {
       "get": {
         "parameters": [
           {
+            "description": "共享群 ID",
             "in": "path",
             "name": "id",
             "required": true,
@@ -22794,33 +23015,32 @@
         "responses": {
           "200": {
             "description": "操作成功"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "缺少或无效的 Bearer token"
           }
         },
-        "summary": "共享群和当前成员可见的消息"
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "查看共享群和当前成员可见的消息",
+        "tags": [
+          "teams"
+        ]
       },
       "put": {
         "parameters": [
           {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "操作成功"
-          }
-        },
-        "summary": "共享群和当前成员可见的消息"
-      }
-    },
-    "/v1/shared-teams/{id}/approvals": {
-      "post": {
-        "parameters": [
-          {
+            "description": "共享群 ID",
             "in": "path",
             "name": "id",
             "required": true,
@@ -22833,23 +23053,134 @@
           "content": {
             "application/json": {
               "schema": {
+                "properties": {
+                  "allow_files": {
+                    "type": "boolean"
+                  },
+                  "auto_approve_executors": {
+                    "type": "boolean"
+                  },
+                  "coordinator_id": {
+                    "type": "string"
+                  },
+                  "members": {
+                    "items": {
+                      "$ref": "#/components/schemas/PublishedBot"
+                    },
+                    "type": "array"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "revision": {
+                    "format": "int64",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "name",
+                  "members",
+                  "coordinator_id",
+                  "revision"
+                ],
                 "type": "object"
               }
             }
-          }
+          },
+          "required": true
         },
         "responses": {
           "200": {
             "description": "操作成功"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "缺少或无效的 Bearer token"
           }
         },
-        "summary": "按消息批准或拒绝指派"
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "按当前版本更新共享群设置和公开助手",
+        "tags": [
+          "teams"
+        ]
+      }
+    },
+    "/v1/shared-teams/{id}/approvals": {
+      "post": {
+        "parameters": [
+          {
+            "description": "共享群 ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "decision": {
+                    "type": "string"
+                  },
+                  "message_id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "message_id",
+                  "decision"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "操作成功"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "缺少或无效的 Bearer token"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "按消息批准或拒绝指派",
+        "tags": [
+          "teams"
+        ]
       }
     },
     "/v1/shared-teams/{id}/assignments": {
       "get": {
         "parameters": [
           {
+            "description": "共享群 ID",
             "in": "path",
             "name": "id",
             "required": true,
@@ -22861,15 +23192,34 @@
         "responses": {
           "200": {
             "description": "操作成功"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "缺少或无效的 Bearer token"
           }
         },
-        "summary": "群内可领取指派"
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "群内可领取指派",
+        "tags": [
+          "teams"
+        ]
       }
     },
     "/v1/shared-teams/{id}/assignments/{aid}/{action}": {
       "post": {
         "parameters": [
           {
+            "description": "共享群 ID",
             "in": "path",
             "name": "id",
             "required": true,
@@ -22878,6 +23228,7 @@
             }
           },
           {
+            "description": "指派 ID",
             "in": "path",
             "name": "aid",
             "required": true,
@@ -22886,6 +23237,7 @@
             }
           },
           {
+            "description": "指派操作",
             "in": "path",
             "name": "action",
             "required": true,
@@ -22898,23 +23250,55 @@
           "content": {
             "application/json": {
               "schema": {
+                "properties": {
+                  "lease_version": {
+                    "format": "int64",
+                    "type": "integer"
+                  },
+                  "request_id": {
+                    "type": "string"
+                  },
+                  "text": {
+                    "type": "string"
+                  }
+                },
                 "type": "object"
               }
             }
-          }
+          },
+          "required": true
         },
         "responses": {
           "200": {
             "description": "操作成功"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "缺少或无效的 Bearer token"
           }
         },
-        "summary": "claim、renew、complete、fail、cancel，回写核对租期、推理编号及回复摘要"
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "claim、renew、complete、fail、cancel，回写核对租期、推理编号及回复摘要",
+        "tags": [
+          "teams"
+        ]
       }
     },
     "/v1/shared-teams/{id}/bindings": {
       "post": {
         "parameters": [
           {
+            "description": "共享群 ID",
             "in": "path",
             "name": "id",
             "required": true,
@@ -22927,23 +23311,58 @@
           "content": {
             "application/json": {
               "schema": {
+                "properties": {
+                  "bot_id": {
+                    "type": "string"
+                  },
+                  "device_id": {
+                    "type": "string"
+                  },
+                  "revision": {
+                    "format": "int64",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "bot_id"
+                ],
                 "type": "object"
               }
             }
-          }
+          },
+          "required": true
         },
         "responses": {
           "200": {
             "description": "操作成功"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "缺少或无效的 Bearer token"
           }
         },
-        "summary": "授权或解绑助手设备"
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "授权或解绑助手设备",
+        "tags": [
+          "teams"
+        ]
       }
     },
     "/v1/shared-teams/{id}/events": {
       "get": {
         "parameters": [
           {
+            "description": "共享群 ID",
             "in": "path",
             "name": "id",
             "required": true,
@@ -22952,6 +23371,7 @@
             }
           },
           {
+            "description": "上次已收到的事件序号",
             "in": "query",
             "name": "after",
             "schema": {
@@ -22963,15 +23383,34 @@
         "responses": {
           "200": {
             "description": "操作成功"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "缺少或无效的 Bearer token"
           }
         },
-        "summary": "按成员关系与游标补收变更"
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "按成员关系与游标补收变更",
+        "tags": [
+          "teams"
+        ]
       }
     },
     "/v1/shared-teams/{id}/files": {
       "get": {
         "parameters": [
           {
+            "description": "共享群 ID",
             "in": "path",
             "name": "id",
             "required": true,
@@ -22983,13 +23422,32 @@
         "responses": {
           "200": {
             "description": "操作成功"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "缺少或无效的 Bearer token"
           }
         },
-        "summary": "共享文字文件"
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "共享文字文件",
+        "tags": [
+          "teams"
+        ]
       },
       "post": {
         "parameters": [
           {
+            "description": "共享群 ID",
             "in": "path",
             "name": "id",
             "required": true,
@@ -23002,23 +23460,69 @@
           "content": {
             "application/json": {
               "schema": {
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "text": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "text"
+                ],
+                "type": "object"
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "properties": {
+                  "file": {
+                    "format": "binary",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "file"
+                ],
                 "type": "object"
               }
             }
-          }
+          },
+          "required": true
         },
         "responses": {
           "200": {
             "description": "操作成功"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "缺少或无效的 Bearer token"
           }
         },
-        "summary": "共享文字文件"
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "共享文字文件",
+        "tags": [
+          "teams"
+        ]
       }
     },
     "/v1/shared-teams/{id}/files/{file}": {
       "delete": {
         "parameters": [
           {
+            "description": "共享群 ID",
             "in": "path",
             "name": "id",
             "required": true,
@@ -23027,6 +23531,7 @@
             }
           },
           {
+            "description": "共享文件 ID",
             "in": "path",
             "name": "file",
             "required": true,
@@ -23038,13 +23543,32 @@
         "responses": {
           "200": {
             "description": "操作成功"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "缺少或无效的 Bearer token"
           }
         },
-        "summary": "读取、撤回或置顶群文件"
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "读取、撤回或置顶群文件",
+        "tags": [
+          "teams"
+        ]
       },
       "get": {
         "parameters": [
           {
+            "description": "共享群 ID",
             "in": "path",
             "name": "id",
             "required": true,
@@ -23053,6 +23577,7 @@
             }
           },
           {
+            "description": "共享文件 ID",
             "in": "path",
             "name": "file",
             "required": true,
@@ -23064,13 +23589,32 @@
         "responses": {
           "200": {
             "description": "操作成功"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "缺少或无效的 Bearer token"
           }
         },
-        "summary": "读取、撤回或置顶群文件"
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "读取、撤回或置顶群文件",
+        "tags": [
+          "teams"
+        ]
       },
       "patch": {
         "parameters": [
           {
+            "description": "共享群 ID",
             "in": "path",
             "name": "id",
             "required": true,
@@ -23079,6 +23623,7 @@
             }
           },
           {
+            "description": "共享文件 ID",
             "in": "path",
             "name": "file",
             "required": true,
@@ -23087,18 +23632,55 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "pinned": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "pinned"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "操作成功"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "缺少或无效的 Bearer token"
           }
         },
-        "summary": "读取、撤回或置顶群文件"
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "读取、撤回或置顶群文件",
+        "tags": [
+          "teams"
+        ]
       }
     },
     "/v1/shared-teams/{id}/messages": {
       "post": {
         "parameters": [
           {
+            "description": "共享群 ID",
             "in": "path",
             "name": "id",
             "required": true,
@@ -23111,23 +23693,118 @@
           "content": {
             "application/json": {
               "schema": {
+                "properties": {
+                  "attachments": {
+                    "items": {
+                      "oneOf": [
+                        {
+                          "properties": {
+                            "base64": {
+                              "format": "byte",
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "name",
+                            "base64"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    },
+                    "type": "array"
+                  },
+                  "client_msg_id": {
+                    "type": "string"
+                  },
+                  "file_ids": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "mentions": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "person_mentions": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "quote_ids": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "revision": {
+                    "format": "int64",
+                    "type": "integer"
+                  },
+                  "text": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "client_msg_id",
+                  "revision",
+                  "text"
+                ],
                 "type": "object"
               }
             }
-          }
+          },
+          "required": true
         },
         "responses": {
           "202": {
             "description": "已入库，返回消息与指派"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "缺少或无效的 Bearer token"
           }
         },
-        "summary": "以 client_msg_id 幂等发送消息和文字附件"
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "以 client_msg_id 幂等发送消息和文字附件",
+        "tags": [
+          "teams"
+        ]
       }
     },
     "/v1/shared-teams/{id}/people": {
       "post": {
         "parameters": [
           {
+            "description": "共享群 ID",
             "in": "path",
             "name": "id",
             "required": true,
@@ -23140,23 +23817,60 @@
           "content": {
             "application/json": {
               "schema": {
+                "properties": {
+                  "action": {
+                    "type": "string"
+                  },
+                  "person_id": {
+                    "type": "string"
+                  },
+                  "role": {
+                    "type": "string"
+                  },
+                  "username": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "action"
+                ],
                 "type": "object"
               }
             }
-          }
+          },
+          "required": true
         },
         "responses": {
           "200": {
             "description": "操作成功"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "缺少或无效的 Bearer token"
           }
         },
-        "summary": "邀请、角色和成员操作，接受、拒绝或退出需携带 person_id 和 role"
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "邀请、角色和成员操作，接受、拒绝或退出需携带 person_id 和 role",
+        "tags": [
+          "teams"
+        ]
       }
     },
     "/v1/shared-teams/{id}/read": {
       "post": {
         "parameters": [
           {
+            "description": "共享群 ID",
             "in": "path",
             "name": "id",
             "required": true,
@@ -23169,17 +23883,48 @@
           "content": {
             "application/json": {
               "schema": {
+                "properties": {
+                  "membership_id": {
+                    "type": "string"
+                  },
+                  "seq": {
+                    "format": "int64",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "seq"
+                ],
                 "type": "object"
               }
             }
-          }
+          },
+          "required": true
         },
         "responses": {
           "200": {
             "description": "操作成功"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "缺少或无效的 Bearer token"
           }
         },
-        "summary": "推进当前成员的已读序号"
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "推进当前成员的已读序号",
+        "tags": [
+          "teams"
+        ]
       }
     },
     "/v1/skill-library": {
@@ -25687,6 +26432,7 @@
             }
           },
           {
+            "description": "文件名关键词",
             "in": "query",
             "name": "q",
             "schema": {
@@ -25694,6 +26440,7 @@
             }
           },
           {
+            "description": "仅显示自己上传的文件",
             "in": "query",
             "name": "mine",
             "schema": {
@@ -25701,6 +26448,7 @@
             }
           },
           {
+            "description": "仅显示置顶文件",
             "in": "query",
             "name": "pinned",
             "schema": {
@@ -25708,6 +26456,7 @@
             }
           },
           {
+            "description": "跳过的文件数",
             "in": "query",
             "name": "offset",
             "schema": {
@@ -25804,6 +26553,7 @@
             }
           },
           {
+            "description": "群文件 ID",
             "in": "path",
             "name": "file_id",
             "required": true,
@@ -25889,6 +26639,7 @@
             }
           },
           {
+            "description": "群文件 ID",
             "in": "path",
             "name": "file_id",
             "required": true,
@@ -25982,6 +26733,7 @@
             }
           },
           {
+            "description": "群文件 ID",
             "in": "path",
             "name": "file_id",
             "required": true,

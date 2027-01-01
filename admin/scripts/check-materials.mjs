@@ -142,8 +142,8 @@ await fixture(
     await button(mobile, "移除 粘贴.png").waitFor();
     await mobile.getByLabel("上传对话附件").setInputFiles(text("备注.txt", "fail-phone"));
     await checkFiles(mobile, ["ready", "retry"]);
+    await capture(ctx, mobile, "ux08-partial-desktop", ".ws-composer");
     assert.ok(await mobile.locator(".ws-materials").evaluate((el) => el.scrollHeight <= el.clientHeight + 1));
-    await capture(ctx, mobile, "ux08-partial-mobile", ".ws-composer");
     await button(mobile, "移除 备注.txt").click();
     await checkFiles(mobile, ["ready"]);
     assert.equal(await msg.inputValue(), "按图片补充");

@@ -488,7 +488,7 @@
 
 以下命令从仓库根目录运行，使用独立测试环境。以 [当前 CI](../.github/workflows/ci.yml) 和 [评测说明](../eval/README.md) 为准。建议使用支持 Rust 2024 的近期稳定工具链、rustfmt、Clippy 与 Node.js 22 或兼容版本。代码块按用途选择，任一命令失败先记录退出码和首个可复现错误。
 
-**先检查本机工具链。** [Cargo.toml](../backend-rs/Cargo.toml) 声明最低 Rust 1.85，锁定的依赖还可能要求更高版本。若遇到 `feature edition2024 is required`，先运行 `rustup toolchain list`。本次工作区默认 Cargo 为 1.75.0，已安装 1.100.1。可在当前终端执行 `export RUSTUP_TOOLCHAIN=1.100.1` 后用 `cargo --version` 核对。其他机器选已安装的兼容版本即可，无需更改全局默认值。
+**先检查本机工具链。** [Cargo.toml](../backend-rs/Cargo.toml) 声明最低 Rust 1.89，锁定的依赖还可能要求更高版本。若遇到 `feature edition2024 is required`，先运行 `rustup toolchain list`。本次工作区默认 Cargo 为 1.75.0，已安装 1.100.1。可在当前终端执行 `export RUSTUP_TOOLCHAIN=1.100.1` 后用 `cargo --version` 核对。其他机器选已安装的兼容版本即可，无需更改全局默认值。
 
 ### 1 · 建立基线与快速回归
 

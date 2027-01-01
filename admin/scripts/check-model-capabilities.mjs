@@ -189,5 +189,5 @@ await fixture(async ctx => {
   assert.deepEqual(changed.efforts, []);
   assert.equal(changed.effort, null);
   await admin.close();
-  console.log("PASS missing-field configuration, mobile effort menu and service capability changes");
+  console.log("PASS missing-field configuration, desktop effort menu and service capability changes");
 }, true, engine);

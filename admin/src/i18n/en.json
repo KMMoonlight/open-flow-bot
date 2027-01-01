@@ -812,6 +812,7 @@
   " 上账号": " with account ",
   "的自动登录凭据。": ".",
   "最大执行步数": "Max steps",
+  "今日预算已用完，可调整预算或次日继续": "Daily token budget reached. Adjust your budget or continue tomorrow.",
   "每日 token 预算": "Daily token budget",
   "输入单价": "Input price",
   "输出单价": "Output price",

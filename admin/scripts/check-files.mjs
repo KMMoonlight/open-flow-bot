@@ -141,5 +141,5 @@ async function web(ctx){
  await visible(tab,'文本框超出页面边界');
  await capture(ctx,tab,'files-overflow');
  await tab.close();
- console.log('PASS F05 mobile pagination, pinned download, isolated native HTML interaction with no external requests or session access, overflow');
+ console.log('PASS F05 desktop pagination, pinned download, isolated native HTML interaction with no external requests or session access, overflow');
 }

@@ -128,9 +128,8 @@ await fixture(
         if (new URL(r.url()).pathname === "/v1/model-choices/effects") previews.push(r.url());
       });
       const edit = button(tab, "编辑 开发");
-      if (tab === mobile) await edit.click();
-      else {
-        await edit.click();
+      await edit.click();
+      if (tab === scoped) {
         await until(() => field(tab, "名称").evaluate(el => document.activeElement === el), "assistant name focus");
         await tab.keyboard.press("Escape");
         await until(() => edit.evaluate(el => document.activeElement === el), "return to assistant edit");
@@ -173,7 +172,7 @@ await fixture(
     }
     assert.deepEqual((await request(api + "/effects", null, bob)).items, []);
     console.log(
-      "PASS UX10.5 desktop and touch model edits, cancel and reset, preserved tools, no queue preview requests, account isolation"
+      "PASS UX10.5 desktop model edits, cancel and reset, preserved tools, no queue preview requests, account isolation"
     );
     await request(
       "/bots/" + dev.id + "/settings",
@@ -245,7 +244,7 @@ await fixture(
     await request(q + "/resume", { revision: (await queue()).revision });
     await until(() => received.some((v) => v.input.startsWith("原文也保留")), "resume saved entry");
     await t.close();
-    console.log("PASS UX10.2 withdrawn model and budget hold, mobile edit retaining file, explicit resume");
+    console.log("PASS UX10.2 withdrawn model and budget hold, desktop edit retaining file, explicit resume");
     await config();
     const tab = await page(c);
     const picker = (screen) => screen.getByRole("region", { name: "选择模型" });
@@ -288,25 +287,21 @@ await fixture(
     assert.equal(received.filter(v => v.input === "帮我列一份上线前的检查清单" && v.effort === "high").length, 1);
     await start.close();
     for (const [width, height] of [[1440, 1000], [1366, 768]]) {
-      const touch = width < 640;
-      const screen = await page(path, touch, true, ctx.alice, { width, height });
-      const activate = (item) => touch ? item.click() : item.click();
+      const screen = await page(path, false, true, ctx.alice, { width, height });
+      const activate = (item) => item.click();
       const chip = button(screen, "选择模型");
       const menu = picker(screen);
       await saved(screen, "高");
       await screen.getByLabel("对话消息").getByText("发布前", { exact: true }).waitFor();
-      if (!touch) await screen.locator(`nav[aria-label="助手列表"] a[href="${path}"]`).waitFor({ state: "hidden" });
+      await screen.locator(`nav[aria-label="助手列表"] a[href="${path}"]`).waitFor({ state: "hidden" });
       await capture(ctx, screen, "ux10-model-" + width + "-" + height, ".ws-composer-row");
       await activate(chip);
       await menu.waitFor();
       assert.equal(await button(menu, "o3-mini").getAttribute("aria-pressed"), "true");
       assert.equal(await button(menu, "高").getAttribute("aria-pressed"), "true");
       const rect = await menu.boundingBox();
-      const anchor = await chip.boundingBox();
       const input = await screen.locator(".ws-composer").boundingBox();
       assert.ok(rect.x >= 0 && rect.x + rect.width <= width && rect.y >= 8 && rect.y + rect.height <= input.y);
-      if (touch) assert.ok(anchor.height >= 44 && await menu.locator("button").evaluateAll(bs =>
-        bs.every(b => b.offsetHeight >= 44 && b.offsetWidth >= 44)));
       await capture(ctx, screen, "ux10-model-open-" + width + "-" + height, ".ws-model-options,.ws-composer-row");
       await activate(chip);
       await menu.waitFor({ state: "hidden" });
@@ -340,7 +335,7 @@ await fixture(
       await saved(screen, "高");
       await screen.close();
     }
-    console.log("PASS UX10.3 composer model and effort, new chat, desktop and touch, failed update, retry, reset and wire parameters");
+    console.log("PASS UX10.3 composer model and effort, new chat, desktop, failed update, retry, reset and wire parameters");
     const work = await ctx.hold(c, "direct");
     try {
       const item = await request(q, message("只列三点"));

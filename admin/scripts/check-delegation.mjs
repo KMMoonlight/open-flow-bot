@@ -85,7 +85,7 @@ await fixture(
     );
     console.log("UX13.0 PASS Enter during startup, Escape and editing cancel, exactly one unchanged submission");
     assert.equal(await button(t, "安排协作").count(), 0);
-    const ordinary = "@开发 独立复核这段文字，@审查 核对措辞";
+    const ordinary = "@开发 整理这段文字，@审查 标出错字";
     await composer.fill(ordinary);
     await button(t, "安排协作").waitFor();
     assert.equal(await button(t, "改为普通消息").count(), 0);
@@ -191,7 +191,7 @@ await fixture(
     assert.deepEqual(final.tasks[1].runs[0].versions, [final.tasks[0].runs[0].id]);
     await row.getByText(/文件已生成 · /).waitFor();
     assert.equal((await request("/executions/decisions")).items.length, 0);
-    console.log("UX13.3 PASS touch, scoped file approval routed to chat, dependent review bound to actual file version");
+    console.log("UX13.3 PASS desktop, scoped file approval routed to chat, dependent review bound to actual file version");
     const file = await ctx.upload("证据.txt", "只供本次读取");
     const body = {
       client_id: randomUUID(),

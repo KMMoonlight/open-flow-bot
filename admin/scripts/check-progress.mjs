@@ -720,7 +720,9 @@ async function uiProcessOrder(env,engine) {
   engine.plan([
     {delta:{reasoning_content:'查找材料',...calls('read_file')}},
     {delta:calls('read_file')},
-    {delta:{reasoning_content:'复核材料',...calls('read_file')}},
+    {delta:{reasoning_content:'复核材料',tool_calls:[{
+      index:0,id:randomUUID(),type:'function',function:{name:'read_file',arguments:JSON.stringify({path:'input.txt',limit:10})},
+    }]}},
     {delta:{reasoning_content:'整理结果',content:'材料核对完毕'}}
   ]);
   const {path,turn}=await start('核对材料并整理结果');
@@ -946,7 +948,7 @@ async function preferences(env,engine) {
   await phone.getByText('执行中发送已改为排队',{exact:true}).waitFor();
   assert.equal((await request('/me')).busy_send_mode,'queue');
   await phone.close();
-  console.log('PASS UI03: account default, restart, mobile, one-message override, direct draft stays bound across automatic handoff');
+  console.log('PASS UI03: account default, restart, desktop, one-message override, direct draft stays bound across automatic handoff');
 }
 
 async function archiveAndRollback(env,engine) {

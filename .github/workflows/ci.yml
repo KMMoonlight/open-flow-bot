@@ -131,18 +131,22 @@ jobs:
           cache: npm
           cache-dependency-path: admin/package-lock.json
       - run: npm ci && npx playwright install --with-deps chromium
-      - if: matrix.group == 'integrations'
+      - if: matrix.group == 'integrations' || matrix.group == 'workspace'
         run: npm ci --ignore-scripts --no-audit --no-fund
         working-directory: browser
-      - if: matrix.group == 'review' || matrix.group == 'workspace'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends python3-docx python3-pptx python3-openpyxl python3-reportlab python3-pdfminer python3-pil libreoffice-impress libreoffice-writer poppler-utils fonts-dejavu-core libseccomp2 tesseract-ocr tesseract-ocr-eng tesseract-ocr-chi-sim apache2-bin apache2-utils unzip
+      - if: matrix.group == 'review'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-venv python3-docx python3-openpyxl python3-reportlab python3-pdfminer python3-pil libreoffice-impress libreoffice-writer poppler-utils fonts-dejavu-core libseccomp2 tesseract-ocr tesseract-ocr-eng tesseract-ocr-chi-sim apache2-bin apache2-utils unzip
+          /usr/bin/python3 -m venv --system-site-packages "$RUNNER_TEMP/file-review"
+          "$RUNNER_TEMP/file-review/bin/python" -m pip install python-pptx==1.0.2
+          echo "FILE_REVIEW_PYTHON=$RUNNER_TEMP/file-review/bin/python" >> "$GITHUB_ENV"
       - name: Development server
         if: matrix.group == 'navigation'
         run: npm run test:web
       - name: Desktop flows
         env:
           WEB_TEST_PREVIEW: "1"
-          FILE_REVIEW_PYTHON: /usr/bin/python3
           WEB_TEST_OCR: "1"
           SUITES: ${{ matrix.suites }}
         run: |
@@ -160,7 +164,6 @@ jobs:
       - name: Delivery inspection
         if: matrix.group == 'review' && !cancelled()
         env:
-          FILE_REVIEW_PYTHON: /usr/bin/python3
           WEB_TEST_INSPECT: "1"
           WEB_TEST_PREVIEW: "1"
         run: npm run test:review -- --web-only --delivery-only

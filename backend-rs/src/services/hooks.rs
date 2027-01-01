@@ -1154,7 +1154,7 @@ pub async fn deliver_webhook(
                 }
             }
             Err(error) => {
-                last_error = Some(format!("webhook request failed: {error}"));
+                last_error = Some(format!("webhook request failed: {}", error.without_url()));
                 if attempt == 1 {
                     break;
                 }

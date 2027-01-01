@@ -58,7 +58,8 @@ export function taskProgress(turn: Context, messages: Message[], history: Histor
   } else if (turn.status === "failed") {
     const error = turn.error?.trim();
     const gateway = error?.match(/^provider error: model provider returned (5\d\d)\b/);
-    current = gateway ? tr("模型服务异常（{0}）", gateway[1]) : error || tr("执行失败");
+    current = error === "daily token budget exceeded" ? tr("今日预算已用完，可调整预算或次日继续")
+      : gateway ? tr("模型服务异常（{0}）", gateway[1]) : error || tr("执行失败");
   } else if (turn.status === "completed") {
     current = tr("已完成");
   } else if (turn.status === "waiting_approval") {

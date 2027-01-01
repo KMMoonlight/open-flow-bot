@@ -44,6 +44,7 @@ describe("in-chat progress",()=>{
     const failed = {...running,status:"failed"};
     const reason = (error:string) => taskProgress({...failed,error},[],toolHistory([])).current;
     expect(reason("provider error: model provider returned 502 Bad Gateway: gateway error")).toBe("模型服务异常（502）");
+    expect(reason("daily token budget exceeded")).toBe("今日预算已用完，可调整预算或次日继续");
     expect(reason("模型未配置")).toBe("模型未配置");
     expect(reason("")).toBe("执行失败");
   });

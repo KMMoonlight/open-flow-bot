@@ -119,7 +119,7 @@ await fixture(
     assert.equal(seen.length, 1);
     await update(alice, "budget", { budget: 20000 });
     console.log(
-      "UX18.2 PASS 320px pickup, permitted Bot only, no tools, named actor usage and project cap, manual adoption"
+      "UX18.2 PASS 1366px pickup, permitted Bot only, no tools, named actor usage and project cap, manual adoption"
     );
     await update(bob, "ask", { body: "等撤权", bot: who.id });
     await until(() => seen.length === 2, "请求已开始");

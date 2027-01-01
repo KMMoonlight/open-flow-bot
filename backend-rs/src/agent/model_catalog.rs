@@ -184,7 +184,7 @@ pub(crate) async fn discover(
                 .or_else(|| page["models"].as_array())
                 .or_else(|| page.as_array())?;
             for mut model in items.iter().filter_map(|v| parse_model(protocol, v)) {
-                if keys.configured().iter().any(|key| model.id == *key) {
+                if keys.configured().contains(&model.id) {
                     continue;
                 }
                 model.name = model.name.filter(|name| {

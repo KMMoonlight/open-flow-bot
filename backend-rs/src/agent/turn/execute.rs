@@ -86,18 +86,18 @@ pub(crate) fn receipt(call: &ToolCall, result: &str) -> (bool, Option<String>) {
             target(call),
             Sha256::digest(content)
         ))
-    } else if let Some(id) = v["receipt_id"]
-        .as_str()
-        .or(v["request_id"].as_str())
-        .or(v["version"].as_str())
-    {
-        Some(format!(
-            "{} · {}",
-            target(call),
-            id.chars().take(120).collect::<String>()
-        ))
     } else {
-        None
+        v["receipt_id"]
+            .as_str()
+            .or(v["request_id"].as_str())
+            .or(v["version"].as_str())
+            .map(|id| {
+                format!(
+                    "{} · {}",
+                    target(call),
+                    id.chars().take(120).collect::<String>()
+                )
+            })
     };
     (failed, evidence)
 }

@@ -587,7 +587,7 @@ async function web(ctx) {
   const original=await request(next+"/messages");
   assert.equal(original.messages.find(m=>m.approval?.id===auth.id)?.approval.status,"expired");
   await stale.close();
-  console.log("PASS UX05.2 expired authorization retires on its open phone page and reload, independent question and original tool receipts remain");
+  console.log("PASS UX05.2 expired authorization retires on its open desktop page and reload, independent question and original tool receipts remain");
 }
 
 if (!options["web-only"]) await legacy();

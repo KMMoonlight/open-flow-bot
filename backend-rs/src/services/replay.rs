@@ -367,7 +367,7 @@ async fn run_comparison(
     })
     .await;
     let generated = super::tokens::estimate(&prediction.output) + tool_tokens;
-    let (i, o) = usage.unwrap_or_else(|| {
+    let (i, o) = usage.unwrap_or({
         if generated > 0 || matches!(response, Ok(Ok(_))) {
             (input, generated)
         } else {

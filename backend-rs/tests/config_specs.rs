@@ -182,7 +182,7 @@ fn reference_doc_key_counts_match_the_code() {
         false,
         false,
     );
-    let console: usize = description
+    let described: usize = description
         .sections
         .iter()
         .flat_map(|section| &section.groups)
@@ -210,7 +210,7 @@ fn reference_doc_key_counts_match_the_code() {
             .unwrap_or_else(|_| panic!("`{marker}` 前面的不是数字"))
     };
     let claimed_total = number_before(" 个键在这两处各有一个分支");
-    let claimed_console = number_before(" 个键都出现在控制台");
+    let claimed_described = number_before(" 个键由配置接口返回字段说明");
 
     assert_eq!(
         total.len(),
@@ -219,7 +219,7 @@ fn reference_doc_key_counts_match_the_code() {
         total.len()
     );
     assert_eq!(
-        console, claimed_console,
-        "reference.md 说控制台有 {claimed_console} 个键，实际 {console} 个"
+        described, claimed_described,
+        "reference.md 说配置接口描述了 {claimed_described} 个键，实际 {described} 个"
     );
 }

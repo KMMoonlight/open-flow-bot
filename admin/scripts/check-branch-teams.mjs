@@ -447,7 +447,8 @@ async function rollback(ctx,fork,snapshots,path) {
   await restart(true,{redo:false,restore:false,teams:false});
   const profile=await request('/me');
   assert.ok(!profile.bot_teams_enabled && !profile.branch_redo_enabled && !profile.snapshot_restore_enabled && profile.has_bot_teams);
-  assert.deepEqual(await request(path),before);
+  assert.equal(before.can_send,true);
+  assert.deepEqual(await request(path),{...before,can_send:false});
   await request('/teams',group,{status:403});
   await request(path,{...group,revision:before.team.revision},{...put,status:403});
   await request(path+'/messages',post('验证回退',before.team.revision),{status:403});
@@ -594,7 +595,7 @@ async function web(ctx){
   await button(phone,'刷新预览').waitFor();
   await phone.getByRole('link',{name:/保护副本/}).first().click();
   await button(phone,'保存保护副本').waitFor();
-  console.log('B3 UI target download, stale confirm, mobile recovery and backup link');
+  console.log('B3 UI target download, stale confirm, desktop recovery and backup link');
 
   await restart(true,{redo:false,restore:false});
   await pc.goto(link);
@@ -725,7 +726,7 @@ async function teamWeb(ctx) {
   await button(phone,'保存设置').click();
   await field(phone,'群消息').waitFor();
   await until(async()=>!(await request(room)).members.find(m=>m.bot_id===review.id).enabled,'member disabled');
-  console.log('C1 UI creation, explicit mentions, reference, attachment, mobile send, member edit');
+  console.log('C1 UI creation, explicit mentions, reference, attachment, desktop send, member edit');
   for (let i=1;i<=25;i++) await request(room+'/messages',post('进度 '+i,2));
   const latest=await settled(request,room);
   assert.ok(latest.has_more && latest.messages.length===50);

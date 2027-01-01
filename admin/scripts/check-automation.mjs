@@ -212,49 +212,22 @@ await fixture(async ctx=>{
   assert.ok(!JSON.stringify(await request("/jobs/"+broken.id+"/runs")).includes(secret));
   console.log("PASS two failures, one scoped alert, history links and recovery, disabled trigger");
   for(const [width,height] of [[1440, 1000], [1366, 768]]){
-    const mobile=width<640;
-    const act=el=>mobile?el.click():el.click();
-    const tab=await page("/jobs?runs=removed&src=inbox",mobile,false,ctx.alice,{width,height});
+    const act=el=>el.click();
+    const tab=await page("/jobs?runs=removed&src=inbox",false,false,ctx.alice,{width,height});
     const issue=tab.getByRole("button",{name:"运行记录 · 记录未找到，查看原因"});
     await issue.waitFor();
-    const items=tab.locator(mobile?".job-item":"tbody tr");
+    const items=tab.locator("tbody tr");
     const recovered=items.filter({hasText:broken.name});
     await recovered.getByText("已完成",{exact:true}).waitFor();
     assert.equal(await recovered.getByText("已暂停",{exact:true}).count(),1);
     assert.equal(await recovered.getByRole("button",{name:/查看原因/}).count(),0);
     assert.equal(await tab.getByRole("button",{name:"重试"}).count(),0);
-    if(mobile)await issue.click();else await issue.hover();
+    await issue.hover();
     await tab.getByRole("tooltip").getByText("原计划已移除或访问权限已变化",{exact:true}).waitFor();
     await act(button(tab,"关闭运行记录提示"));
     await tab.waitForURL("**/jobs?src=inbox");
     await issue.waitFor({state:"hidden"});
     const dialog=tab.getByRole("dialog");
-    if(mobile){
-      assert.equal(await tab.getByRole("heading",{level:1,name:"任务管理"}).count(),1);
-      const search=tab.getByRole("textbox",{name:"搜索定时任务"});
-      await search.fill(broken.name);
-      assert.equal(await items.count(),1);
-      const toolbar=await tab.locator(".job-toolbar").boundingBox();
-      assert.ok(toolbar.height<=48);
-      const box=await recovered.boundingBox();
-      assert.ok(box.height<=160);
-      const sizes=await recovered.locator("button").evaluateAll(buttons=>buttons.map(el=>{
-        const {width,height}=el.getBoundingClientRect();
-        return [width,height];
-      }));
-      assert.ok(sizes.every(([width,height])=>width>=44 && height>=44));
-      await recovered.getByRole("button",{name:/更多操作/}).click();
-      await button(dialog,"删除任务").click();
-      await button(dialog,"删除").waitFor();
-      await button(dialog,"取消").click();
-      await dialog.waitFor({state:"hidden"});
-      await recovered.getByTitle("运行记录").click();
-      await dialog.getByText("已完成",{exact:true}).first().waitFor();
-      await tab.keyboard.press("Escape");
-      await dialog.waitFor({state:"hidden"});
-      assert.equal(await search.inputValue(),broken.name);
-      await search.fill("");
-    }
     const name="页面计划"+width;
     await act(button(tab,"新建任务").first());
     await dialog.getByPlaceholder("每日摘要").fill(name);
@@ -274,17 +247,7 @@ await fixture(async ctx=>{
     await dialog.getByPlaceholder(/总结过去/).fill("整理本周的计划");
     await act(button(dialog,"创建为已暂停"));
     const row=items.filter({hasText:name});
-    const enable=mobile?row.getByRole("switch",{checked:false}):row.getByTitle("启用",{exact:true});
-    if(mobile){
-      await enable.waitFor();
-      assert.equal(await row.getByText("已暂停",{exact:true}).count(),1);
-      const meta=await row.locator(".job-meta").boundingBox();
-      const actions=await row.locator(".job-actions").boundingBox();
-      assert.ok(Math.abs(meta.y+meta.height/2-actions.y-actions.height/2)<=1,"未运行的任务将周期、助手和操作放在同一行");
-      assert.ok((await row.boundingBox()).height<=120,"未运行的任务仅占三行");
-      assert.ok(await row.locator(".job-summary").evaluate(el=>el.scrollWidth===el.clientWidth));
-      await capture(ctx,tab,"automation-paused-"+width,".job-heading,.job-toolbar,.job-item,.job-actions");
-    }
+    const enable=row.getByTitle("启用",{exact:true});
     await act(row.getByText(name,{exact:true}));
     assert.equal(await dialog.getByLabel("间隔时长").inputValue(),"3");
     assert.equal(await dialog.getByLabel("时间单位").inputValue(),"h");
@@ -296,12 +259,12 @@ await fixture(async ctx=>{
     await dialog.getByRole("heading",{name:"启用「"+name+"」？"}).waitFor();
     assert.equal((await dialog.innerText()).replace(/\s/g,""),"启用「"+name+"」？取消启用计划");
     assert.equal(await dialog.getAttribute("aria-describedby"),null);
-    if(mobile)await act(button(dialog,"取消"));else await tab.keyboard.press("Escape");
+    await tab.keyboard.press("Escape");
     await dialog.waitFor({state:"hidden"});
     assert.equal((await request("/jobs")).find(j=>j.name===name).enabled,false);
     await act(enable);
     await act(button(dialog,"启用计划"));
-    const pause=mobile?row.getByRole("switch",{checked:true}):row.getByTitle("暂停",{exact:true});
+    const pause=row.getByTitle("暂停",{exact:true});
     await pause.waitFor();
     const run=row.getByTitle("立即运行");
     await act(run);
@@ -312,18 +275,16 @@ await fixture(async ctx=>{
     await capture(ctx,tab,"automation-once-"+width,'[role="dialog"]');
     const panel=await dialog.boundingBox();
     assert.ok(panel.width<=360 && Math.abs(panel.y+panel.height/2-height/2)<=1);
-    if(!mobile){
-      await tab.keyboard.press("Shift+Tab");
-      assert.ok(await button(dialog,"运行一次").evaluate(el=>el===document.activeElement));
-      await tab.keyboard.press("Tab");
-      assert.ok(await cancel.evaluate(el=>el===document.activeElement));
-    }
+    await tab.keyboard.press("Shift+Tab");
+    assert.ok(await button(dialog,"运行一次").evaluate(el=>el===document.activeElement));
+    await tab.keyboard.press("Tab");
+    assert.ok(await cancel.evaluate(el=>el===document.activeElement));
     await act(button(dialog,"取消"));
     await dialog.waitFor({state:"hidden"});
-    if(!mobile)assert.ok(await run.evaluate(el=>el===document.activeElement));
+    assert.ok(await run.evaluate(el=>el===document.activeElement));
     await tab.close();
 
-    const hooks=await page("/webhooks",mobile,false,ctx.alice,{width,height});
+    const hooks=await page("/webhooks",false,false,ctx.alice,{width,height});
     const modal=hooks.getByRole("dialog");
     const event="页面触发"+width;
     await act(button(hooks,"新建事件任务"));
@@ -336,7 +297,7 @@ await fixture(async ctx=>{
     await act(button(modal,"创建为已暂停"));
     const control=hooks.getByRole("switch",{name:"启用 "+event});
     await control.waitFor();
-    const item=hooks.locator(mobile?".webhook-item":"tbody tr").filter({has:control});
+    const item=hooks.locator("tbody tr").filter({has:control});
     const actions=item.locator(".webhook-actions button");
     assert.deepEqual(await actions.allInnerTexts(),["编辑","记录","轮换","删除"]);
     const boxes=await actions.evaluateAll(buttons=>buttons.map(b=>b.getBoundingClientRect().toJSON()));
@@ -346,14 +307,6 @@ await fixture(async ctx=>{
     await modal.getByText("触发记录为空",{exact:true}).waitFor();
     await act(button(modal,"关闭").last());
     await modal.waitFor({state:"hidden"});
-    if(mobile){
-      assert.ok(boxes.every(b=>b.width>=44 && b.height>=44));
-      assert.ok((await item.boundingBox()).height<=168,"普通事件任务保持紧凑");
-      await act(button(item,"删除"));
-      await act(button(modal,"取消"));
-      await modal.waitFor({state:"hidden"});
-      await control.waitFor();
-    }
     await act(control);
     await capture(ctx,hooks,"automation-hook-"+width,'[role="dialog"]');
     await modal.getByRole("heading",{name:"启用「"+event+"」？"}).waitFor();
@@ -367,7 +320,7 @@ await fixture(async ctx=>{
     await hooks.getByRole("switch",{name:"暂停 "+event}).waitFor();
     await hooks.close();
   }
-  console.log("PASS job and webhook creation, cancellation and activation with keyboard and touch");
+  console.log("PASS job and webhook creation, cancellation and activation with keyboard and desktop");
   const limit=value=>request("/settings",{values:{daily_token_budget:value}},{method:"PUT"});
   const budget=async ()=>(await request("/notifications")).entries.filter(n=>n.type==="alert.budget");
   const testChat=await conversation("预算检查");

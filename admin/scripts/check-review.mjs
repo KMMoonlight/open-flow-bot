@@ -100,7 +100,7 @@ async function setup(env) {
     },state+' task',25000);
     return {path,base,turn,status};
   }
-  return {workspace,start,configure};
+  return {workspace,start,configure,request};
 }
 const ask=(info,question)=>({question,through_seq:info.through_seq,quote:info.quote,client_msg_id:randomUUID()});
 async function pauseApi(env,engine,helpers) {
@@ -1331,7 +1331,7 @@ async function pauseUi(env,engine,{start,workspace,configure}){
   await field(tab,'侧问内容').press('Shift+Enter');
   assert.equal(await field(tab,'侧问内容').inputValue(),'进度如何？\n');
   await field(tab,'侧问内容').fill('字'.repeat(2001));
-  assert.ok(await button(tab,'发送侧问').isDisabled());
+  assert.ok(await button(tab.getByRole('complementary',{name:'侧问'}),'发送侧问').isDisabled());
   assert.equal(engine.side.length,before+1);
   assert.equal((await request(second.path+'/queue')).items.length,0);
   await button(tab,'关闭侧问').click();
@@ -1409,7 +1409,7 @@ async function pauseUi(env,engine,{start,workspace,configure}){
   assert.equal(await readFile(join(workspace,'阶段进展.txt'),'utf8'),'进度已保存');
   await desktop.close();
   await returning.close();
-  console.log('PASS UX03.1 resume by Enter after restart, one real write, no duplicate prompt, independent mobile draft untouched');
+  console.log('PASS UX03.1 resume by Enter after restart, one real write, no duplicate prompt, independent desktop draft untouched');
 
   await request('/settings',{values:{busy_send_mode:'direct'}},{method:'PUT'});
   for(const retry of [true,false]){
@@ -1442,7 +1442,7 @@ async function pauseUi(env,engine,{start,workspace,configure}){
     await narrow.close();
   }
   await request('/settings',{values:{busy_send_mode:'queue'}},{method:'PUT'});
-  console.log('PASS UX03.1 mobile tap resumes or sends a specific follow-up from the same field after interruption');
+  console.log('PASS UX03.1 desktop click resumes or sends a specific follow-up from the same field after interruption');
 
   const receipt=engine.gate();
   engine.next([{calls:[write('核对记录.txt','已有结果')]}],{url:'/write',gate:receipt});
@@ -1492,7 +1492,24 @@ class Report(unittest.TestCase):
             self.assertEqual(f.read(),"id,name\n1,A\n2,B\n3,C\n")
             self.assertEqual(g.read(),"id,name\n3,C\n4,D\n5,E\n")
 `;
-async function report(engine,{workspace,start}, {bad=false,attachment=false,extra=[],gate}={}) {
+async function inspectFailedCheck(engine,{start,request},plan,goal,reason) {
+  const gate=engine.gate();
+  const instruction='不要再运行测试，保留当前版本和实际检查结果供我查看';
+  engine.next([...plan,pass,{...pass,gate},messages=>{
+    assert.equal(messages.at(-1).content,instruction);
+    return {text:'已保留当前文件，验证未通过。'};
+  }]);
+  const task=await start(goal);
+  await gate.wait();
+  try {
+    assert.match(engine.main.at(-1)[0].content,/Completion was withheld/);
+    assert.match(engine.main.at(-1)[0].content,reason);
+    await request(task.base+'/instructions',send(instruction));
+  } finally {gate.release();}
+  return task;
+}
+
+async function report(engine,{workspace,start,request}, {bad=false,attachment=false,extra=[],gate}={}) {
   for(const [name,content] of Object.entries({
     'first.csv':originals[0],'second.csv':originals[1],'test_report.py':testScript,'merge.py':python,
   })) await writeFile(join(workspace,name),content);
@@ -1505,8 +1522,14 @@ async function report(engine,{workspace,start}, {bad=false,attachment=false,extr
     ...extra,
   ];
   if(attachment) plan.push({calls:[call('send_file',{path:'report.csv'})]});
-  engine.next([...plan,pass],gate);
-  const task=await start('合并两份客户清单，按编号去重并验证原件');
+  const goal='合并两份客户清单，按编号去重并验证原件';
+  let task;
+  if(bad || extra.length) {
+    task=await inspectFailedCheck(engine,{start,request},plan,goal,bad?/退出码 1/:/受检版本已变化/);
+  } else {
+    engine.next([...plan,pass],gate);
+    task=await start(goal);
+  }
   return {...task,url:task.base+'/review'};
 }
 const changed=(data,name='report.csv')=>data.files.find(f=>f.path===name && f.kind!=='attachment');
@@ -1599,11 +1622,13 @@ async function deliveryApi(env,engine,helpers){
   assert.equal(failed.verification,'failed');
   assert.equal(failed.checks[0].exit_code,1);
   assert.ok(!JSON.stringify(failed).includes('untrusted-output-sentinel'));
-  assert.ok((await request(bad.path+'/messages')).messages.some(m=>m.content===pass.text));
+  const transcript=(await request(bad.path+'/messages')).messages;
+  assert.ok(!transcript.some(m=>m.content===pass.text));
+  assert.equal(transcript.at(-1).content,'已保留当前文件，验证未通过。');
   assert.equal((await request(bad.base+'/execution')).summary.verification,'failed');
   const badPath=bad.url+'/files/'+changed(failed).key;
   assert.equal(await request(badPath+'/download'),wrong);
-  console.log('PASS D04: 6 rows despite model success, command exit 1 prevails, no raw console output in review');
+  console.log('PASS D04: 6 rows, false completion withheld, command exit 1 prevails, no raw console output in review');
 
   const stale=await report(engine,helpers,{extra:[{calls:[write('report.csv',wrong)]}]});
   await stale.status('completed');
@@ -1722,8 +1747,7 @@ async function deliveryApi(env,engine,helpers){
   assert.ok(!JSON.stringify(engine.main.at(-1)).includes(sideText));
   console.log('PASS D09: original review baseline survives pause, side and restart, capacity protects concurrent revisions');
   await writeFile(join(workspace,'test_report.py'),'');
-  engine.next([{calls:[shell('python3 -B -m unittest')]},pass]);
-  const zero=await start('检查空测试集');
+  const zero=await inspectFailedCheck(engine,helpers,[{calls:[shell('python3 -B -m unittest')]}],'检查空测试集',/0 项测试|退出码 5/);
   await zero.status('completed');
   const record=await request(zero.base+'/review');
   assert.equal(record.verification,'not_run');
@@ -2140,8 +2164,9 @@ async function conversationUi(env,engine,helpers) {
   await visible(atOrigin(pc),'两地的报价均已更新。');
   const choices=atOrigin(pc).getByLabel('结果版本');
   const list=await env.page('/conversations',false,false,env.alice,desktopSize);
-  await list.locator('a[href="'+origin.path+'"]').waitFor();
-  assert.equal(await list.locator('a[href="/conversations/'+revision.conversation_id+'"]').count(),0);
+  const historyList=list.getByRole('main');
+  await historyList.locator('a[href="'+origin.path+'"]').waitFor();
+  assert.equal(await historyList.locator('a[href="/conversations/'+revision.conversation_id+'"]').count(),0);
   await list.close();
   assert.equal(await choices.locator('option').count(),3);
   assert.equal(await bytes(pc,'地区报价.csv'),final);
@@ -2184,7 +2209,7 @@ async function conversationUi(env,engine,helpers) {
   const list2=await env.page('/conversations',false,false,env.alice,desktopSize);
   for(const [i,child] of chain.entries()){
     assert.equal(all.find(c=>c.id===child)?.revision_of,i ? chain[i-1] : origin.turn.conversation_id);
-    assert.equal(await list2.locator('a[href="/conversations/'+child+'"]').count(),0);
+    assert.equal(await list2.getByRole('main').locator('a[href="/conversations/'+child+'"]').count(),0);
   }
   await list2.close();
   await capture(env,pc,'ux04-protected-copy');
@@ -2203,8 +2228,8 @@ async function conversationUi(env,engine,helpers) {
   await until(async()=> (await request('/turns/'+follow.id)).status==='completed','independent follow-up');
   await pc.reload();
   const list3=await env.page('/conversations',false,false,env.alice,desktopSize);
-  await list3.locator('a[href="/conversations/'+revision.conversation_id+'"]').waitFor();
-  await list3.locator('a[href="'+origin.path+'"]').waitFor();
+  await list3.getByRole('main').locator('a[href="/conversations/'+revision.conversation_id+'"]').waitFor();
+  await list3.getByRole('main').locator('a[href="'+origin.path+'"]').waitFor();
   await list3.close();
   await visible(atOrigin(pc),'两地的报价均已更新。');
   await pc.close();await secondTab.close();
