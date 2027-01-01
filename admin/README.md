@@ -282,7 +282,6 @@ npm run test:skills
 npm run test:skill-market
 npm run test:memory -- --rounds 2
 WENCY_TEST_MEMORY_ONLY=1 npm run test:routines
-npm run test:mobile -- --rounds 2
 npm run test:projects -- --rounds 2
 ```
 
@@ -316,4 +315,4 @@ done
 - `documents` 使用独立 Apache、`htpasswd` 和 `unzip`。macOS 使用系统 httpd。Ubuntu 安装 `apache2-bin apache2-utils unzip`。脚本在临时目录内启动专用 WebDAV 服务。
 - `places` 和 `handoff` 使用浏览器侧车、隔离 Chromium 和合成站点。`receive` 验证本机草稿、手动添加文件、旧链接与登录返回。
 - `code-threads` 单独运行。macOS 的 `WENCY_TEST_CLI` 指向已安装在 `/Applications` 内的实际 Codex 二进制。使用 `WEB_TEST_PREVIEW=1 TEST_CODE_SANDBOX=seatbelt npm run test:code-threads` 检查跨回合恢复、受限更改提议和工作树提交。使用临时 CLI 目录和本地模拟端点，核对 CLI 和 Git 的真实输出。
-- 旧版入口继续使用 `web`、`queue`、`progress`、`decisions`、`review`、`boards`、`reports`、`files`、`handoff`、`skills`、`memory`、`mobile`、`isolation`、`workbench`、`projects`、`branch-teams` 回归。文件检查与本机沙箱依赖见上节。
+- 旧版入口继续使用 `web`、`queue`、`progress`、`decisions`、`review`、`boards`、`reports`、`files`、`handoff`、`skills`、`memory`、`isolation`、`workbench`、`projects`、`branch-teams` 回归。文件检查与本机沙箱依赖见上节。

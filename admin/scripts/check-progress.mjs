@@ -582,8 +582,7 @@ async function uiInstructions(env,engine) {
   await button(pc,'移除 草稿.txt').waitFor();
   await action(pc,'排到后面');
   await pendingRows(phone).getByText('待加入').waitFor();
-  await capture(env,phone,'pending-mobile');
-  await capture(env,phone,'pending-narrow');
+  await capture(env,phone,'pending-1366');
   read.release();
   await receive.wait();
   assert.equal(log[1].filter(m=>m.content==='只列三点').length,1);
@@ -600,7 +599,7 @@ async function uiInstructions(env,engine) {
   await pendingRows(phone).waitFor({state:'hidden'});
   await checkSupplement(phone);
   await checkHistory(phone);
-  await capture(env,phone,'applied-mobile');
+  await capture(env,phone,'applied-1366');
   await textbox(phone).fill('另外列出待确认事项');
   await action(phone,'排到后面');
   await textbox(phone).press('Meta+Enter');
@@ -609,12 +608,12 @@ async function uiInstructions(env,engine) {
   await waitStatus(turn,'completed');
   await button(pendingRows(phone),'发送').waitFor();
   assert.deepEqual(await pendingRows(phone).locator('.ws-queue-content').allTextContents(),['另外列出待确认事项']);
-  await capture(env,phone,'receipts-mobile');
+  await capture(env,phone,'receipts-1366');
   await openHistory(phone);
   await receiptList(phone).getByText('第 2 步').waitFor();
   await receiptList(phone).getByText('本轮已接收',{exact:true}).waitFor();
   await receiptList(phone).getByText('未加入本轮',{exact:true}).waitFor();
-  await capture(env,phone,'history-receipts-mobile');
+  await capture(env,phone,'history-receipts-1366');
   await button(pendingRows(pc),'编辑补充 另外列出待确认事项').click();
   await until(()=>textbox(pc).evaluate(el=>el===document.activeElement),'edit returns focus to input');
   assert.equal(await dialog(pc).count(),0);
@@ -786,6 +785,7 @@ async function uiProcessOrder(env,engine) {
   const checkMixed=async tab=>{
     await tab.getByRole('region',{name:'提问记录'}).getByText('已回答').waitFor();
     const parts=tab.locator('.ws-message-bot .ws-message-content').filter({hasText:'按顺序核对'});
+    await parts.getByText('执行过程 · 1 项',{exact:true}).nth(1).waitFor();
     assert.deepEqual(await parts.locator(':scope > .ws-message-bubble,:scope > details > summary,:scope > .ws-approval-record > [role=status]').allTextContents(),
       ['按顺序核对','执行过程 · 1 项','已回答','查看提问原始记录','执行过程 · 1 项']);
   };
@@ -893,10 +893,10 @@ async function preferences(env,engine) {
   await read.wait();
   const phone=await page(path,false);
   await action(phone,'暂停当前任务');
-  await capture(env,phone,'pause-mobile');
+  await capture(env,phone,'pause-1366');
   await textbox(phone).fill('用表格展示');
   await action(phone,'补充本轮');
-  await capture(env,phone,'direct-mobile');
+  await capture(env,phone,'direct-1366');
   await button(phone.locator('.ws-composer'),'补充本轮').click();
   await pendingRows(phone).getByText('待加入').waitFor();
   await action(phone,'暂停当前任务');
@@ -942,7 +942,7 @@ async function preferences(env,engine) {
   await button(phone,'发送').waitFor();
   await phone.goto(new URL('/settings',phone.url()).href);
   assert.ok(await phone.getByRole('radio',{name:'补充本轮'}).isChecked());
-  await capture(env,phone,'settings-mobile');
+  await capture(env,phone,'settings-1366');
   await phone.getByRole('radio',{name:'排队'}).check();
   await button(phone,'保存偏好').click();
   await phone.getByText('执行中发送已改为排队',{exact:true}).waitFor();
@@ -1077,7 +1077,7 @@ async function directOnly(env,engine) {
   assert.equal(await dialog(phone).count(),0);
   assert.equal(await receiptList(phone).count(),0);
   await textbox(phone).fill('稍后再写英文稿');
-  await capture(env,phone,'retained-narrow');
+  await capture(env,phone,'retained-1366');
   const submitted=[];
   await phone.route('**/v1'+last.path+'/turns',async route=>{
     if(route.request().method()!=='POST') return route.continue();
@@ -1199,8 +1199,7 @@ async function resendSupplement(env,engine) {
       assert.deepEqual(q.items.map(v=>v.text),[input.text]);
       stream.release();
     }else{
-      await capture(env,tab,'resend-phone');
-      await capture(env,tab,'resend-short');
+      await capture(env,tab,'resend-1366');
       await resend.click();
     }
     await tab.getByLabel('对话消息').getByText('已列出待确认事项',{exact:true}).waitFor();
@@ -1216,7 +1215,7 @@ async function resendSupplement(env,engine) {
     assert.equal((await request(path+'/queue')).items.length,0);
     assert.equal((await request(receipts(turn))).items[0].forward_status,'dispatched');
     await tab.close();
-    console.log('PASS one explicit resend after a lost model response, independent draft retained',busy?'queued from history':'inline touch');
+    console.log('PASS one explicit resend after a lost model response, independent draft retained',busy?'queued from history':'inline click');
   }
 }
 

@@ -136,7 +136,7 @@ await fixture(
         await edit.press("Enter");
       }
       await editor(tab).selectOption("openai/o3-mini");
-      await capture(ctx, tab, tab === mobile ? "ux10-assistant-mobile" : "ux10-impact");
+      await capture(ctx, tab, tab === mobile ? "ux10-assistant-1366" : "ux10-impact");
       await checkForm(tab);
     }
     await button(mobile, "取消").click();

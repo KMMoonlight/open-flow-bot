@@ -1217,7 +1217,7 @@ async function pauseUi(env,engine,{start,workspace,configure}){
   await button(pc,'暂停当前任务').click();
   await visible(phone,'正在收尾，等待当前操作结束');
   assert.equal(await button(phone,'继续任务').count(),0);
-  await capture(env,phone,'pausing-mobile');
+  await capture(env,phone,'pausing-1366');
   gate.release();
   await status('paused');
   for(const screen of [pc,phone]){
@@ -1231,7 +1231,7 @@ async function pauseUi(env,engine,{start,workspace,configure}){
   }
   await field(pc).click();
   await capture(env,pc,'paused-desktop');
-  await capture(env,phone,'paused-narrow');
+  await capture(env,phone,'paused-1366');
   await button(pc,'侧问').click();
   await field(pc,'侧问内容').waitFor();
   assert.equal(engine.side.length,before);
@@ -1249,8 +1249,7 @@ async function pauseUi(env,engine,{start,workspace,configure}){
   await phone.reload();
   await button(phone,'侧问').click();
   await visible(phone,sideText);
-  await capture(env,phone,'side-mobile');
-  await capture(env,phone,'side-narrow');
+  await capture(env,phone,'side-1366');
   assert.equal(await button(phone,'加入当前任务').count(),0);
   const relay='把你刚才的回答告诉主任务';
   const snapshot=await request(base+'/side');
@@ -1388,7 +1387,7 @@ async function pauseUi(env,engine,{start,workspace,configure}){
     assert.equal(await progress.getByRole('button').count(),0);
   }
   assert.equal(await field(returning).inputValue(),'再核对一次时间');
-  await capture(env,returning,'ux03-resume-mobile');
+  await capture(env,returning,'ux03-resume-1366');
   await field(desktop).fill('继续');
   await capture(env,desktop,'ux03-resume-desktop');
   const actions=[];
@@ -1463,7 +1462,7 @@ async function pauseUi(env,engine,{start,workspace,configure}){
   await check.click();
   await inspect.locator('details[data-operations][open]').waitFor();
   await inspect.locator('details[data-write="pending"][open] pre').filter({hasText:'核对记录.txt'}).waitFor();
-  await capture(env,inspect,'ux03-inspect-narrow');
+  await capture(env,inspect,'ux03-inspect-1366');
   assert.equal(writes()-initial,2);
   await inspect.close();
   console.log('PASS UX03.2 missing write acknowledgement after restart opens actual operation with no automatic replay or retry shortcut');

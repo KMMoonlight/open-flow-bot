@@ -112,14 +112,14 @@ await fixture(
     await field(phone, "消息内容").fill("以后每月十五号早上九点半盘点库存");
     await button(phone, "发送").click();
     await phone.getByText(/下次执行时间为/).nth(1).waitFor();
-    await capture(ctx, phone, "ux12-plan-mobile");
+    await capture(ctx, phone, "ux12-plan-1366");
     const monthly = (await request("/jobs")).find(j => j.prompt === "盘点库存");
     assert.equal(monthly.schedule, "0 30 9 15 * *");
     assert.ok(monthly.enabled && monthly.next_run_at);
     await phone.goto(new URL("/jobs", phone.url()).href);
     const toggle = button(phone.getByRole("row").filter({hasText:"盘点库存"}), "暂停");
     await toggle.waitFor();
-    await capture(ctx, phone, "ux12-jobs-mobile");
+    await capture(ctx, phone, "ux12-jobs-1366");
     await toggle.click();
     await until(async () => !(await request("/jobs/" + monthly.id)).enabled, "手机暂停计划");
     await ask("如果每周五上午9点核对更新会怎样？");

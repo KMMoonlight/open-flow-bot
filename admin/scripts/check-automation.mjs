@@ -320,7 +320,7 @@ await fixture(async ctx=>{
     await hooks.getByRole("switch",{name:"暂停 "+event}).waitFor();
     await hooks.close();
   }
-  console.log("PASS job and webhook creation, cancellation and activation with keyboard and desktop");
+  console.log("PASS job and webhook creation, cancellation and activation with keyboard and mouse");
   const limit=value=>request("/settings",{values:{daily_token_budget:value}},{method:"PUT"});
   const budget=async ()=>(await request("/notifications")).entries.filter(n=>n.type==="alert.budget");
   const testChat=await conversation("预算检查");

@@ -513,7 +513,7 @@ async function web(ctx){
     await button(tab,'创建分支').waitFor();
     await visible(tab,'草稿附件');
     await visible(tab,'历史附件');
-    await capture(ctx,tab,tab===pc?'preview-desktop':'preview-mobile');
+    await capture(ctx,tab,tab===pc?'preview-desktop':'preview-1366');
   }
   await button(pc,'创建分支').click();
   await pc.getByRole('link',{name:'查看原对话'}).waitFor();
@@ -560,7 +560,7 @@ async function web(ctx){
   await visible(phone,'任务开始前');
   const bounds=await open.boundingBox();
   assert.ok(bounds.x>=0 && bounds.x+bounds.width<=phone.viewportSize().width && bounds.y>=0 && bounds.y+bounds.height<=phone.viewportSize().height);
-  await capture(ctx,phone,'snapshots-mobile');
+  await capture(ctx,phone,'snapshots-1366');
   await open.click();
   await phone.waitForURL(link);
   try {
@@ -587,7 +587,7 @@ async function web(ctx){
   await visible(phone,'其他.txt');
   await button(phone,'保存保护副本').click();
   await button(phone,'确认恢复完整工作区').waitFor();
-  await capture(ctx,phone,'confirm-mobile');
+  await capture(ctx,phone,'confirm-1366');
   await button(phone,'确认恢复完整工作区').click();
   await phone.getByText(/已恢复并核对/).first().waitFor();
   assert.equal(await read('说明.txt'),'原始说明');
@@ -707,10 +707,10 @@ async function teamWeb(ctx) {
   phone.setDefaultTimeout(18000);
   await phone.locator('.ws-team-usage').filter({hasText:'review-fixture'}).first().locator('summary').waitFor();
   assert.equal(await phone.locator('.ws-team-usage[open]').count(),0);
-  await capture(ctx,phone,'team-mobile');
+  await capture(ctx,phone,'team-1366');
   await button(phone,'点名成员').click();
   await phone.getByRole('group',{name:'选择成员'}).waitFor();
-  await capture(ctx,phone,'picker-320');
+  await capture(ctx,phone,'picker-1366');
   await phone.getByRole('group',{name:'选择成员'}).getByRole('button',{name:/开发/}).click();
   await checkGroupSide(phone,'/btw 让主任务补上风险分析');
   assert.ok(await button(phone,'移除点名 开发').isVisible());
@@ -721,7 +721,7 @@ async function teamWeb(ctx) {
   await settled(request,room);
   await button(phone,'群设置').click();
   await button(phone,'保存设置').waitFor();
-  await capture(ctx,phone,'editor-320');
+  await capture(ctx,phone,'editor-1366');
   await phone.getByRole('checkbox',{name:'加入 '+label(review),exact:true}).uncheck();
   await button(phone,'保存设置').click();
   await field(phone,'群消息').waitFor();

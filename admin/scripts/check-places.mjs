@@ -108,7 +108,7 @@ await fixture(
     await until(async () => (await list(id)).selected === v.id, "opt-in binding");
     assert.equal(await other.getByRole("button", { name: /带入页面地址/ }).count(), 0);
     assert.equal(await field(other, "消息内容").inputValue(), "");
-    await capture(ctx, other, "ux16-mobile", ".ws-browser-picker");
+    await capture(ctx, other, "ux16-1366", ".ws-browser-picker");
     await other.close();
     async function browse(path, caption = "读取页面") {
       const task = await request(path + "/turns", { text: caption, client_msg_id: randomUUID() });

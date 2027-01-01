@@ -576,7 +576,7 @@ async function web(ctx) {
   assert.equal(await button(stale,"允许一次").count(),0);
   assert.equal(await button(stale,"拒绝").count(),0);
   await visible(stale,"本周安排.txt");
-  await capture(ctx,stale,"ux05-expired-mobile",".ws-approval-record");
+  await capture(ctx,stale,"ux05-expired-1366",".ws-approval-record");
   assert.deepEqual((await current(ctx)).items.map(i=>i.id),[question.id]);
   assert.equal((await request("/metrics")).approvals_pending,1);
   await request(decide(question),{decision:"allow_once",version:question.version,answer:"早上"});

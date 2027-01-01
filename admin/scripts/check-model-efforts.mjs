@@ -135,7 +135,7 @@ await fixture(async ctx => {
     }
     await tab.close();
   }
-  console.log("PASS DeepSeek choices without profile, legacy selection, keyboard, desktop, refresh and four provider payloads");
+  console.log("PASS DeepSeek choices without profile, legacy selection, keyboard, refresh and four provider payloads");
   const home = await page("/?bot=" + dev.id, false, false, alice, { width: 1366, height: 768 });
   await saved(home, "高");
   await field(home, "任务内容").fill("保留正文");

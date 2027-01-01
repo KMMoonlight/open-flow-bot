@@ -178,7 +178,7 @@ await fixture(
     const plan = mobile.getByRole("region", { name: "安排协作" });
     await plan.getByLabel("方式 1").selectOption("write");
     await plan.getByLabel(/隔离文件/).fill("分析.md");
-    await capture(ctx, mobile, "ux13-mobile", ".ws-delegation");
+    await capture(ctx, mobile, "ux13-1366", ".ws-delegation");
     await button(plan, "开始协作").click();
     const row = mobile.getByRole("region", { name: "协作进度" });
     await button(row, "允许生成").waitFor();

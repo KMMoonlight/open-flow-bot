@@ -157,7 +157,7 @@ await fixture(
     await msg.focus();
     await checkFiles(mobile, ["ready", "ready"]);
     assert.ok(await mobile.locator(".ws-materials").evaluate((el) => el.scrollWidth <= el.clientWidth));
-    await capture(ctx, mobile, "ux08-touch", ".ws-composer");
+    await capture(ctx, mobile, "ux08-1366", ".ws-composer");
     const r = await button(mobile, "发送").boundingBox();
     assert.ok(r && r.y >= 0 && r.y + r.height <= mobile.viewportSize().height);
     assert.equal(await msg.inputValue(), "按图片补充");
