@@ -152,10 +152,12 @@ await fixture(async ctx => {
   await button("移除 draft.txt").click();
   await settings.getByRole("button", { name: "English" }).click();
   await settings.close();
+  await page.close();
+  await ctx.restart(true, { gateway: true });
   const admin = await ctx.page("/admin/", false, false, ctx.owner, viewport);
   const picker = admin.getByRole("combobox", { name: /界面语言|Language/ });
   await picker.selectOption("en-US");
-  await admin.getByRole("heading", { name: "Overview", exact: true }).waitFor();
+  await admin.getByRole("heading", { name: "Gateway overview", exact: true }).waitFor();
   await admin.getByRole("group", { name: "Trend metric" }).waitFor();
   await inspect(admin, ctx, "overview");
   await admin.getByRole("link", { name: "Users", exact: true }).click();

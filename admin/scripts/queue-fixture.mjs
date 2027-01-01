@@ -202,10 +202,10 @@ export async function fixture(run, enabled = true, progress = null) {
         SANDBOX_MODE: 'none', RUST_LOG: 'warn', ...(typeof progress.executorEnv==='function'?progress.executorEnv({root,mock}):progress.executorEnv),
       }, realExecutor + '/health');
     }
-    const launch = async (on, { dispatch = true, userIds = [], instructions = !!progress, executions = !!progress,
+    const launch = async (on, { gateway = progress?.gateway?.(), dispatch = true, userIds = [], instructions = !!progress, executions = !!progress,
       pause = !!progress?.realExecutor, side = !!progress?.realExecutor, review = !!progress?.review,
       redo = !!progress?.redo, restore = !!progress?.restore, teams = !!progress?.teams, features = progress?.features ?? [] } = {}) => {
-      backend = await start(join(admin, '../backend-rs/target/debug', progress?.gateway?.() ? 'api' : 'examples/workspace-fixture'), [], root, {
+      backend = await start(join(admin, '../backend-rs/target/debug', gateway ? 'api' : 'examples/workspace-fixture'), [], root, {
         ADDR: address + ':' + apiPort, DATA_DIR: join(root, 'data'),
         TEST_SANDBOX_URL: mock, EXECUTOR_TOKEN: secret, MODEL_PROVIDER: 'openai',
         OPENAI_BASE_URL: mock + '/v1', OPENAI_API_KEY: randomUUID(), OPENAI_MODEL: model,
