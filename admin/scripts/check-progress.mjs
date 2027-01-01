@@ -1071,6 +1071,8 @@ async function directOnly(env,engine) {
   await waitStatus(last.turn,'completed');
   const quick=button(pendingRows(phone),'发送');
   await quick.waitFor();
+  await action(phone,'发送');
+  await until(()=>quick.isEnabled(),'retained supplement is ready for a new message');
   const pending=(await request(receipts(last.turn))).items[0];
   assert.equal(pending.status,'not_applied');
   assert.equal(requests.length,1);
@@ -1118,7 +1120,7 @@ async function busyKeys(env,engine) {
     const phone=await page(path,false,true,undefined,{ width: 1366, height: 768 });
     for (const screen of [pc,phone]) {
       const input=textbox(screen);
-      const device=screen===pc?'desktop':'phone';
+      const device=screen===pc?'desktop':'minimum';
       await screen.locator('.ws-progress-line').getByText('正在读取文件').waitFor();
       await action(screen,'暂停当前任务');
       const slot=await screen.locator('.ws-send').boundingBox();

@@ -90,6 +90,7 @@ await fixture(
     await request(endpoint, { action: "revoke", id: v.id, revision: v.revision }, { ...bob, status: 404 });
     await request(endpoint, { action: "renew", id: v.id, revision: "stale" }, { status: 409 });
     const db = new DatabaseSync(join(ctx.root, "data/db/agent.db"));
+    db.exec("PRAGMA busy_timeout=5000");
     const secrets = () => db.prepare("SELECT * FROM secrets WHERE user_id=?").all("browser-place:" + alice.user_id);
     assert.equal(secrets().length, 1);
     const history = JSON.stringify([requests, state, secrets(), ctx.logs.map((r) => r())]);
