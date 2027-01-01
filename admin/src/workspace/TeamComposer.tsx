@@ -56,7 +56,7 @@ export function TeamComposer({ ref, token, data, quotes, unquote, refresh, sent,
   const allowFiles = ready && (targets.length ? data.team.allow_files && targets.every(m => m?.allow_files) : shared);
   const privateSelection = shared && files.some(file => file.base64 === undefined && !file.id.startsWith("tf-"));
   const filePermission = data.can_manage
-    ? tr("可在「群设置」中允许助手阅读群文件，并勾选该助手的「阅读资料」。")
+    ? tr("在「群设置」开启文件阅读，并勾选该助手的「阅读资料」。")
     : tr("请群主在「群设置」中为该助手开启文件阅读。");
   const canMentionWithFiles = data.team.allow_files && members.some(m => m.allow_files);
   const issue = !ready ? tr("请选择当前群成员，或在群设置中指定协调者。") :
@@ -258,8 +258,8 @@ export function TeamComposer({ ref, token, data, quotes, unquote, refresh, sent,
       </form>
       {shared && ready && !issue && mentions.length > 0 && !allowFiles && <p className="ws-team-hint">{filePermission}</p>}
       {shared && files.length > 0 && !issue && <p className="ws-team-hint">
-        {mentions.length ? tr("发送后群成员可见，点名的助手可读取所选文件。")
-          : canMentionWithFiles ? tr("发送后群成员可见。点名已授权的助手可让它处理所选文件。")
+        {mentions.length ? tr("群成员可见，点名的助手可读取所选文件。")
+          : canMentionWithFiles ? tr("群成员可见。点名已授权的助手后，它可读取文件。")
           : tr("本次文件仅群成员可读。")}
       </p>}
       {commandHint ? <p className="ws-team-hint" role="status">{commandHint}</p> :

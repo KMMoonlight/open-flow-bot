@@ -1,94 +1,31 @@
 import { tr } from "@/i18n";
 import { Link } from "react-router-dom";
 import { useAuth } from "@/auth";
-import { checkable, checkLink } from "./FileCheck";
 import { BranchAction } from "./BranchAction";
 import { BotAvatar, UserAvatar } from "./BotAvatar";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ResultActions } from "./ResultActions";
-import { ChevronDown, MoreHorizontal, Copy, Download, FileText, Loader2, PencilLine, Wrench } from "lucide-react";
+import { ChevronDown, MoreHorizontal, Copy, FileText, PencilLine, Wrench } from "lucide-react";
 import { decisionNames, taskLink } from "./reviewText";
 import { DiscussionRecord } from "./DiscussionRecord";
 import { statusNames, toolName } from "./executionText";
 import { mayWrite } from "./taskProgress";
 import { ResultFiles, WorkspaceChanges } from "./ResultFiles";
-import { feedbackSummary, replyFiles, versionMessage, type EditChoice } from "./reviewTargets";
+import { feedbackSummary, replyFiles, versionMessage } from "./reviewTargets";
 import "./chatResults.css";
 import { approvalLabel } from "./approvalText";
 import { QuestionRecord } from "./QuestionRecord";
 import { callsOf, type ToolCall, type toolHistory } from "./toolHistory";
-import { api, downloadFile, errorMessage, fileBlob, formatBytes } from "@/api";
-import { Modal, useToast } from "@/components/ui";
+import { useToast } from "@/components/ui";
 import { enterItem, enterMessage } from "@/components/motion";
-import type { Attachment, Bot, FileText as ExtractedText, Message } from "@/types";
+import type { Bot, Message } from "@/types";
 
 export function Markdown({ children }: { children: string }) {
   return <div className="transcript-md"><ReactMarkdown remarkPlugins={[remarkGfm]} components={{
     a: ({ node: _node, ...props }) => <a {...props} target="_blank" rel="noreferrer" />,
   }}>{children}</ReactMarkdown></div>;
-}
-
-function FileDownload({ path, name, token, size }: { path:string; name:string; token:string; size:number }) {
-  const toast = useToast();
-  const [downloading, setDownloading] = useState(false);
-  async function download() {
-    setDownloading(true);
-    try { await downloadFile(path, token, name.split("/").at(-1) || "result"); }
-    catch (caught) { toast.push(errorMessage(caught), "error"); }
-    finally { setDownloading(false); }
-  }
-  return <div className="ws-file-info">
-    <button type="button" onClick={() => void download()} className="ws-file" disabled={downloading}
-      aria-label={name} title={tr("下载 {0}", name)}>
-      {downloading ? <Loader2 size={16} strokeWidth={1.5} className="animate-spin" /> : <Download size={16} strokeWidth={1.5} />}<span>{name}</span>
-    </button>
-    <span>{formatBytes(size)}</span>
-  </div>;
-}
-
-function FileAttachment({ file, token }: { file: Attachment; token: string }) {
-  const { me } = useAuth();
-  const toast = useToast();
-  const image = /^image\/(png|jpeg|gif|webp|avif|bmp)$/.test(file.mime);
-  const media = /^(audio|video)\//.test(file.mime);
-  const [requested, setRequested] = useState(image);
-  const [attempt, setAttempt] = useState(0);
-  const [url, setUrl] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [previewing, setPreviewing] = useState(false);
-  const [text, setText] = useState<ExtractedText | null>(null);
-  const [expanded, setExpanded] = useState(false);
-  useEffect(() => {
-    if (!requested) return;
-    const controller = new AbortController();
-    let objectUrl: string | undefined;
-    void fileBlob(`/v1/files/${file.id}`, token, controller.signal).then((blob) => {
-      if (controller.signal.aborted) return;
-      objectUrl = URL.createObjectURL(blob); setUrl(objectUrl);
-    }).catch((caught) => { if (!controller.signal.aborted) setError(errorMessage(caught)); });
-    return () => { controller.abort(); if (objectUrl) URL.revokeObjectURL(objectUrl); };
-  }, [file.id, token, requested, attempt]);
-  async function previewText() {
-    setPreviewing(true);
-    try { setText(await api.get<ExtractedText>(`/v1/files/${file.id}/text`, token, { limit: 20000 })); }
-    catch (caught) { toast.push(errorMessage(caught), "error"); }
-    finally { setPreviewing(false); }
-  }
-  return <div className="ws-file-card">
-    {requested && !url && !error && <div className="ws-media-loading" role="status"><Loader2 size={16} strokeWidth={1.5} className="animate-spin" />{tr("正在读取预览…")}</div>}
-    {url && image && <button type="button" className="ws-image-preview" onClick={() => setExpanded(true)} aria-label={tr("放大 {0}", file.name)}><img src={url} alt={file.name} onError={() => setError(tr("下载查看原图"))} /></button>}
-    {url && media && (file.mime.startsWith("video/") ? <video controls preload="metadata" src={url} aria-label={file.name} onError={() => setError(tr("下载后即可播放"))} /> : <audio controls preload="metadata" src={url} aria-label={file.name} onError={() => setError(tr("下载后即可播放"))} />)}
-    {error && <div className="ws-file-error" role="status">{error}<button type="button" onClick={() => { setError(null); setUrl(null); setAttempt((value) => value + 1); }}>{tr("重试预览")}</button></div>}
-    <FileDownload path={`/v1/files/${file.id}`} name={file.name} token={token} size={file.size} />
-    {me?.capabilities?.includes("file_review") && checkable(file.name) &&
-      <Link className="ws-file-preview" to={checkLink(file.id,file.sha256)}>{tr("检查文件")}</Link>}
-    {media && !requested && <button className="ws-file-preview" type="button" onClick={() => setRequested(true)}>{tr("播放预览")}</button>}
-    {!image && !media && <button className="ws-file-preview" type="button" disabled={previewing} onClick={() => void previewText()}>{previewing ? tr("正在读取…") : tr("预览文本")}</button>}
-    <Modal open={expanded} onClose={() => setExpanded(false)} title={file.name}>{url && <img className="ws-image-expanded" src={url} alt={file.name} />}</Modal>
-    <Modal open={text !== null} onClose={() => setText(null)} title={file.name}>{text?.truncated && <p className="ws-connection-note">{tr("下载查看完整文件。")}</p>}<pre className="ws-document-preview">{text?.text || tr("下载查看文件内容。")}</pre></Modal>
-  </div>;
 }
 
 function ProcessDetails({ name, label, latest, size, children, ...props }: React.ComponentPropsWithoutRef<"details"> & {
@@ -111,15 +48,15 @@ function ToolRecord({ call, result, active }: { call:ToolCall; result?:Message; 
   const question = receipt && name === "ask_user";
   const raw = <>
     <pre>{typeof args==="string" ? args : JSON.stringify(args,null,2)}</pre>
-    {result && <pre>{outputText(result.content) || tr("工具已执行完毕。")}</pre>}
+    {result && <pre>{outputText(result.content) || tr("无文本输出")}</pre>}
   </>;
   return <>
     {question && <QuestionRecord id={receipt.id} status={receipt.status} action={args} output={result.content} />}
     <details className="ws-tool-result ws-call" data-operations={receipt && result?.turn_id}
       data-write={mayWrite(call) ? result ? "recorded" : "pending" : undefined}>
       <summary><Wrench size={16} strokeWidth={1.5}/><span title={name.startsWith("mcp__") ? name : undefined}>{question ? tr("查看提问原始记录") : toolName(name)}</span>
-        {!question && <span className="ws-call-state">{receipt ? approvalLabel(receipt.status,false) :
-          result ? tr("已返回结果") : active ? tr("等待回执") : tr("回执待核对")}</span>}<ChevronDown size={16} strokeWidth={1.5}/></summary>
+        {!question && (receipt || !result) && <span className="ws-call-state">{receipt ? approvalLabel(receipt.status,false) :
+          active ? tr("等待回执") : tr("回执待核对")}</span>}<ChevronDown size={16} strokeWidth={1.5}/></summary>
       {receipt && !question && <Link className="up-link" to={"/approvals/"+encodeURIComponent(receipt.id)}>{tr("查看处理记录")}</Link>}
       {name === "bot_message" && result ? <>
         <DiscussionRecord content={result.content} />
@@ -131,7 +68,7 @@ function ToolRecord({ call, result, active }: { call:ToolCall; result?:Message; 
 import { messageBody, outputText, reasoningText, userText } from "./messageText";
 import { Speak } from "./Voice";
 
-export type ReplyAction = (message: Message, target?: EditChoice) => void;
+export type ReplyAction = (message: Message) => void;
 
 export function MessageView({ message:original, bot, botName, token, results, active, animate = false, branch = false, onReply, renderReview }: {
   branch?: boolean; message: Message; bot?: Bot; botName: string; token: string; results: ReturnType<typeof toolHistory>;
@@ -157,19 +94,17 @@ export function MessageView({ message:original, bot, botName, token, results, ac
     try { await navigator.clipboard.writeText(content); toast.push(tr("已复制")); }
     catch { toast.push(tr("可选中文字手动复制"), "error"); }
   }
-  if (message.role === "tool" && results.matched.has(message.seq)) {
-    return message.attachments?.length ? <div className="ws-message-files">{message.attachments.map(file =>
-      <FileAttachment file={file} key={file.id} token={token} />)}</div> : null;
-  }
+  const attachments = message.attachments?.length ? <ResultFiles message={message} token={token} review={null} /> : null;
+  if (message.role === "tool" && results.matched.has(message.seq)) return attachments;
   if (message.role === "tool") return <div ref={animate ? enterItem : undefined}><details className="ws-tool-result">
     <summary><Wrench size={16} strokeWidth={1.5} /><span>{tr("查看执行结果")}</span><ChevronDown size={16} strokeWidth={1.5} /></summary>
-    <pre>{content || tr("工具已执行完毕。")}</pre>
-  </details>{message.attachments?.length ? <div className="ws-message-files">{message.attachments.map((file) => <FileAttachment key={file.id} file={file} token={token} />)}</div> : null}</div>;
+    <pre>{content || tr("无文本输出")}</pre>
+  </details>{attachments}</div>;
   if (!["user", "assistant"].includes(message.role)) return <div className="ws-system-message" role="note"><FileText size={16} strokeWidth={1.5} /><span>{content}</span></div>;
   const completed = message.role === "assistant" && !active && !inline && !message.is_draft;
   const outputs = completed ? replyFiles(me?.task_review_enabled ? message : { ...message, outputs: undefined }) : [];
-  const media = completed || inline ? undefined : message.attachments;
-  const showBubble = Boolean(content || media?.length);
+  const attached = completed || inline ? null : attachments;
+  const showBubble = Boolean(content || attached);
   const supplement = message.role === "user" && message.id.startsWith("instruction-");
   const record = (call: ToolCall, index: number) =>
     <ToolRecord key={index} call={call} result={results.pairs.get(call)} active={active} />;
@@ -202,8 +137,6 @@ export function MessageView({ message:original, bot, botName, token, results, ac
     more.current?.focus({ preventScroll: true });
   };
   const picking=!!versions.length;
-  const replyToVersion: ReplyAction | undefined = onReply && ((item, choice) =>
-    onReply(item, choice && { ...choice, edition:index+1 }));
   const link = last?.status==="completed" && selected ? selected : last;
   const feedback = feedbackSummary(last?.status!=="completed" ? last?.feedback : selected?.feedback);
   return <article id={message.role === "user" && message.turn_id && !supplement ? `turn-${message.turn_id}` : undefined}
@@ -232,7 +165,7 @@ export function MessageView({ message:original, bot, botName, token, results, ac
               last.status==="waiting_approval" ? tr("修改等你处理") : last.status==="paused" ? tr("修改已暂停") :
               last.status==="queued" ? tr("修改已排队") : tr("正在修改")}
           </span>}
-          {last.status==="completed" && last!==current && <span>{tr("已保留上一版，可查看修改记录")}</span>}
+          {last.status==="completed" && last!==current && <span>{tr("已保留上一版")}</span>}
           <Link to={taskLink(link)}>{last.status==="waiting_approval"?tr("去处理"):tr("查看修改过程")}</Link>
         </div>
         {feedback && <div className="ws-feedback-text">
@@ -249,17 +182,17 @@ export function MessageView({ message:original, bot, botName, token, results, ac
       </ProcessDetails>}
       {showBubble && <div className="ws-message-bubble">
         {content ? message.role === "assistant" ? <Markdown>{content}</Markdown> : <p className="ws-user-text">{content}</p> : null}
-        {media?.length ? <div className="ws-message-files">{media.map((file) => <FileAttachment key={file.id} file={file} token={token} />)}</div> : null}
+        {attached}
       </div>}
       {selected?.truncated && <Link className="ws-delivery-link" to={taskLink(selected)}>{tr("阅读完整回复")}</Link>}
       {operations}
       {branch && message.role === "user" && !supplement && !message.is_draft && message.seq > 0 &&
         <BranchAction compact token={token} id={message.conversation_id} seq={message.seq} />}
       {reply && <>
-        {fileDetails && <ResultFiles message={message} key={review ?? turn} token={token} files={outputs} review={review} onReply={replyToVersion} />}
-        {showChanges && <WorkspaceChanges key={turn} message={message} token={token} review={review} onReply={replyToVersion} />}
+        {fileDetails && <ResultFiles message={message} key={review ?? turn} token={token} files={outputs} review={review} />}
+        {showChanges && <WorkspaceChanges key={turn} message={message} token={token} review={review} />}
         {last && last.status !== "completed" && last.outputs?.length && me?.task_review_enabled ?
-          <ResultFiles key={last.turn_id} token={token} files={last.outputs} review={taskLink(last, true)} onReply={onReply}
+          <ResultFiles key={last.turn_id} token={token} files={last.outputs} review={taskLink(last, true)}
             message={{ ...message, turn_id:last.turn_id, conversation_id:last.conversation_id, delivery:"partial", outputs:last.outputs }} /> : null}
         {review && message.delivery && !showChanges && (!fileDetails || message.delivery==="accepted" || message.delivery==="withdrawn") &&
           !(last && (message.delivery==="revision" || message.delivery==="changes_requested")) &&

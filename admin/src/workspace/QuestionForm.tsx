@@ -84,7 +84,7 @@ export function QuestionForm({ item, busy, disabled, error, onAnswer, onSkip }: 
       </div>}
       {custom && <textarea key={"answer-" + step} aria-label={question} value={text}
         autoFocus={!!options.length} rows={2} onChange={event => update({ text: event.target.value })}
-        placeholder={multiple && options.length ? tr("填写补充内容") : tr("填写回答")} />}
+        placeholder={multiple && options.length ? tr("填写补充内容") : undefined} />}
       {error && <ErrorBanner message={error} />}
       <footer>
         {!!options.length && <Button type="button" size="sm" variant="ghost" className="ws-answer-toggle"

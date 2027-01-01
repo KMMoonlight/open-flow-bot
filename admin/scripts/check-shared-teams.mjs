@@ -171,7 +171,7 @@ try {
   await owner.locator(".ws-team-item").filter({ hasText: "项目协作" }).click();
   await owner.getByText("保密历史", { exact: true }).waitFor();
   await button(owner, "群内同事").click();
-  await owner.getByText("新群默认仅成员可读群文件。", { exact: false }).waitFor();
+  await owner.getByText("群文件默认仅成员可读，助手需另行授权。", { exact: false }).waitFor();
   await owner.getByLabel("同事账号名").fill(me.user.name);
   await button(owner, "邀请成员").click();
   await button(owner, "建群并邀请").click();
@@ -281,7 +281,7 @@ try {
   await owner.getByRole("dialog").waitFor({ state: "hidden" });
   await button(owner, "群内同事").click();
   await button(owner, "设为观察者").click();
-  await guest.getByText("你是本群观察者", { exact: false }).waitFor();
+  await guest.getByText("观察者 · 只读", { exact: false }).waitFor();
   await button(owner, "移除").click();
   await guest.getByText("群聊访问权限已变更", { exact: false }).waitFor();
   assert.equal(await guest.locator(".ws-user-text").count(), 0);

@@ -230,7 +230,10 @@ await fixture(
     const working = await ctx.page(c.link, false, false);
     await button(working, "Codex").click();
     await working.getByRole("checkbox", { name: "起草文件改动" }).check();
-    await working.getByLabel("本次参考文件").selectOption("README.md");
+    const reference = working.getByLabel("发送给 Codex 的文件");
+    await reference.selectOption("README.md");
+    assert.equal(await reference.getAttribute("title"), "README.md");
+    assert.equal(await working.getByText(/发送给 Codex 的文件为/).count(), 0);
     await field(working, "编程要求").fill(change.text);
     await button(working, "启动 Codex").click();
     await working.getByRole("region", { name: "文件修改建议" }).waitFor({ timeout: 25000 });

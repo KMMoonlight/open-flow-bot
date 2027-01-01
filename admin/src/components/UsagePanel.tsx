@@ -113,8 +113,8 @@ function Ranking({ data, total }: { data: AdminUsage; total: number }) {
   return (
     <div className="min-w-0 border-l border-hairline px-5 py-4">
       <div className="mb-3 flex items-center justify-between">
-        <h3 className="text-[14px] font-medium">{tr("用户 Token 排行")}</h3>
-        <span className="text-meta text-ink-muted">{tr("前 5 名 · 全站占比")}</span>
+        <h3 className="text-[14px] font-medium">{tr("Token 用量前 5 名")}</h3>
+        {data.top_users.length > 0 && <span className="text-meta text-ink-muted">{tr("全站占比")}</span>}
       </div>
       {data.top_users.length ? (
         <ol className="space-y-2.5">

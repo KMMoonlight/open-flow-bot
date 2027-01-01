@@ -127,7 +127,7 @@ function LoginForm({ admin }: { admin: boolean }) {
                 type="password"
                 value={password}
                 onChange={(event) => setPassword(event.target.value)}
-                placeholder={needsPassword ? tr("至少 8 位") : tr("输入密码")}
+                placeholder={needsPassword ? tr("至少 8 位") : undefined}
                 autoComplete={needsPassword ? "new-password" : "current-password"}
                 autoFocus={needsPassword}
                 required

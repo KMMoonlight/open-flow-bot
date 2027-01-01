@@ -173,6 +173,10 @@ function ScheduledJobs({ query, setQuery }: { query: string; setQuery: (value: s
     ? api.get<Array<{ id: string; title: string; bot_id: string }>>("/v1/conversations?limit=50", token, undefined, signal)
     : Promise.resolve([]), [token, creating, editing]);
   const botNames = useBotNames(bots.data);
+  const assistantName = (id: string) => botNames.get(id) ?? (bots.loading ? tr("加载中…") :
+    <details className="text-meta text-ink-muted">
+      <summary>{tr("未找到助手信息")}</summary><code className="break-all">{id}</code>
+    </details>);
   const target = params.get("runs");
   const linked = jobs.data?.find(job => job.id === target);
   function showRuns(job?: Job) {
@@ -428,7 +432,7 @@ function ScheduledJobs({ query, setQuery }: { query: string; setQuery: (value: s
           ) : visible.length === 0 ? (
             <EmptyState
               icon={Clock3}
-              title={jobs.data?.length ? tr("换个关键词查找任务") : tr("创建第一个定时任务")}
+              title={jobs.data?.length ? tr("换个关键词查找任务") : tr("暂无定时任务")}
               action={
                 !compact && !jobs.data?.length ? (
                   <Button variant="primary" icon={Plus} onClick={openCreate}>
@@ -456,7 +460,7 @@ function ScheduledJobs({ query, setQuery }: { query: string; setQuery: (value: s
                     <Clock3 size={16} strokeWidth={1.5} aria-hidden="true" />
                     <span>{jobScheduleLabel(job.schedule, job.timezone).replaceAll("、周", "、")}{job.idle_only && tr(" · 仅空闲时")}</span>
                     <span aria-hidden="true">·</span>
-                    <span className="truncate">{botNames.get(job.bot_id) ?? job.bot_id.slice(0, 8)}</span>
+                    <div className="min-w-0">{assistantName(job.bot_id)}</div>
                   </div>
                   <div className={job.last_status ? "job-actions has-result" : "job-actions"}>
                     {job.last_status && !["queued", "running", "waiting_approval"].includes(job.last_status) &&
@@ -499,7 +503,7 @@ function ScheduledJobs({ query, setQuery }: { query: string; setQuery: (value: s
                         {jobScheduleLabel(job.schedule, job.timezone)}{job.idle_only && tr(" · 仅空闲时")}
                       </td>
                       <td data-label={tr("助手")} className="hidden lg:table-cell">
-                        {botNames.get(job.bot_id) ?? job.bot_id.slice(0, 8)}
+                        {assistantName(job.bot_id)}
                       </td>
                       <td data-label={tr("下次运行")} className="whitespace-nowrap text-[12px] text-ink-muted">
                         {nextRun(job)}
@@ -671,7 +675,7 @@ function ScheduledJobs({ query, setQuery }: { query: string; setQuery: (value: s
           </Field>}
           {form.conversation_id && !form.command.trim() && <label className="up-check sm:col-span-2">
             <input type="checkbox" checked={form.idle_only} disabled={editing?.id.startsWith("heartbeat:")}
-              onChange={e => setForm({ ...form, idle_only:e.target.checked })} />{tr("仅在对话空闲时运行，错过多次只执行一次")}
+              onChange={e => setForm({ ...form, idle_only:e.target.checked })} />{tr("仅在对话空闲时运行，多次错过只补跑一次")}
           </label>}
           {!form.idle_only && <Field label={tr("补跑上限")}>
             <Input

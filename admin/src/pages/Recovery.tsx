@@ -19,7 +19,7 @@ const notes: Record<string, string> = localizedLabels({
   busy: "工作区有任务在进行，结束后可刷新预览。",
   protected: "本次涉及受保护的路径，可查看差异和下载文件。",
   coverage: "此快照提供文件核对和下载，完整快照支持恢复。",
-  limits: "本次范围提供文件核对和下载。",
+  limits: "本次仅可核对和下载。",
   capacity: "调高快照保留数量或存储额度后，可继续保存保护副本。",
   identical: "工作区与目标快照一致。",
   unavailable: "已列出快照内容，工作区就绪后可刷新预览。",
@@ -55,7 +55,7 @@ function DiffContent({ base, token }: { base: string; token: string }) {
   const diff = useAsync(signal => api.get<SnapshotDiff>(base + "/diff", token, undefined, signal), [base, token]);
   if (diff.error) return <ErrorBanner message={diff.error} onRetry={diff.reload} />;
   return <pre className="max-h-80 overflow-auto rounded-lg bg-canvas p-3 text-[12px] leading-relaxed whitespace-pre-wrap break-all">
-    {diff.data ? diff.data.diff || diff.data.stat || tr("已核对已跟踪文件") : tr("正在读取差异…")}
+    {diff.data ? diff.data.diff || diff.data.stat || tr("未返回跟踪文件的差异。") : tr("正在读取差异…")}
     {diff.data?.truncated && tr("\n已显示部分差异")}
   </pre>;
 }
@@ -101,7 +101,7 @@ function Changes({ data, base, token }: { data: RecoveryPlan; base: string; toke
       <summary className="cursor-pointer py-2 text-xs">{tr("内容一致 · {0} 项", unchanged.length)}</summary>
       {expanded && list(unchanged)}
     </details>}
-    {data.files.length < data.total && <p className="text-xs">{tr("已列出 {0} 项，可继续查看差异。", data.files.length)}</p>}
+    {data.files.length < data.total && <p className="text-xs">{tr("仅列出 {0} 项", data.files.length)}</p>}
   </>;
 }
 
@@ -190,7 +190,7 @@ export function Recovery({ target, label, token, onChange }: {
         {prepared ? <div role="status" className="space-y-2">
           <p>{tr("已保存并核对 ")}<Backup item={receipt} /></p>
           <p>{tr("本次恢复 {0} 项 · 确认有效至 {1}", receipt.changes, formatDate(receipt.expires_at))}</p>
-        </div> : !data.can_prepare && <p>{notes[data.blocked ?? ""] ?? tr("可查看差异和下载快照文件。")}</p>}
+        </div> : !data.can_prepare && <p>{notes[data.blocked ?? ""] ?? tr("当前仅可查看差异和下载。")}</p>}
         {data.can_prepare && <Button icon={prepared ? RotateCcw : Save} variant="primary"
           loading={pending} onClick={() => void submit()}>
           {prepared ? tr("确认恢复完整工作区") : tr("保存保护副本")}

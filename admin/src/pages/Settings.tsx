@@ -127,10 +127,7 @@ function ThemeSettings() {
   const { preference, setPreference } = useTheme();
   return (
     <section className="flex flex-wrap items-center justify-between gap-3 border-b border-hairline p-4">
-      <div>
-        <h2 className="text-base font-semibold text-ink">{tr("外观主题")}</h2>
-        <p className="text-meta text-ink-muted">{tr("在本机立即生效")}</p>
-      </div>
+      <h2 className="text-base font-semibold text-ink">{tr("外观主题")}</h2>
       <Tabs
         ariaLabel={tr("外观主题")}
         className="[&_button>span]:inline-flex [&_button>span]:items-center [&_button>span]:gap-2"
@@ -249,15 +246,15 @@ export function SettingsPage() {
           <PageHeader
             title={tr("偏好设置")}
             actions={
-              <Button variant="primary" icon={Save} loading={busy} disabled={!dirty} type="submit">
-                {tr("保存偏好")}
-              </Button>
+              <>
+                {dirty && !busy && <span role="status" className="text-meta text-ink-muted">{tr("有未保存的修改")}</span>}
+                <Button variant="primary" icon={Save} loading={busy} disabled={!dirty} type="submit">
+                  {tr("保存偏好")}
+                </Button>
+              </>
             }
           />
           {error && <ErrorBanner message={error} />}
-        </div>
-        <div className="mb-4 break-all text-[13px] text-ink-muted">
-          {tr("当前账号 · ")}{me?.user.name}{dirty && !busy && tr(" · 有未保存的修改")}
         </div>
         <Card className="overflow-hidden">
           <ThemeSettings />
@@ -320,11 +317,11 @@ export function SettingsPage() {
             </div>
             {form.approval_mode === "smart" && (
               <p id="smart-review-help" className="mt-2 text-[13px] text-ink-muted">
-                {tr("普通搜索和读取直接执行。部分操作会额外调用当前模型，结合你的请求判断。涉及敏感权限或判断不明确时，由你确认。")}
+                {tr("普通搜索和读取直接执行。部分操作会额外调用模型，涉及敏感权限或判断不明确时请你确认。")}
               </p>
             )}
             <p className="mt-2 text-[13px] text-ink-muted">
-              {tr("自动记忆会从对话和任务中提炼长期偏好与项目约定，可能额外调用模型。关闭后仍可使用已有记忆。")}
+              {tr("自动记忆可能额外调用模型。关闭后仍可使用已有记忆。")}
             </p>
           </section>
 
@@ -351,7 +348,6 @@ export function SettingsPage() {
                 <Textarea
                   value={form.system_prompt}
                   onChange={(event) => set("system_prompt", event.target.value)}
-                  placeholder={tr("例如，先给出结论，再列出依据。")}
                   className="min-h-24"
                 />
               </Field>

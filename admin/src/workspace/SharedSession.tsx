@@ -246,7 +246,10 @@ function Workspace({ room, reload: refresh }: Props) {
               </strong>
               <small>{last.prompt}</small>
               {last.output && <pre className="up-body">{last.output}</pre>}
-              {last.state === "interrupted" && <span>{tr("请核对助手配置和可用额度后继续。")}</span>}
+              {last.state === "interrupted" && w.mine && writable && w.enabled && <span>
+                {w.budget - w.used < 128 ? tr("继续分析至少需要 128 个可用 tokens。") :
+                  !options.length ? tr("启用助手后可继续分析。") : tr("请核对助手配置和可用额度后继续。")}
+              </span>}
             </div>
           )}
           <div className="up-row">

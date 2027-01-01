@@ -70,7 +70,10 @@ function Settings({data,token,reload}:{data:WebPushView;token:string;reload:()=>
       </div>}
       <div className="up-row">
         <Button type="button" disabled={busy||(quiet&&(!from||!to||from===to))} onClick={()=>run(()=>save("quiet"))}>{tr("保存免打扰设置")}</Button>
-        {sub.last_attempt && <small>{formatDate(sub.last_attempt)} · {sub.last_status==="accepted"?tr("推送服务已接收"):tr("待重连")}</small>}
+        {sub.last_attempt && (sub.last_status === "accepted" ?
+          <details className="up-meta"><summary>{tr("通知详情")}</summary>
+            {tr("推送服务已接收")} · {formatDate(sub.last_attempt)}
+          </details> : <small>{tr("待重连")} · {formatDate(sub.last_attempt)}</small>)}
       </div>
     </>}
   </div>;
@@ -135,7 +138,7 @@ export function NotificationSettings() {
     <div className="flex items-center justify-between gap-4">
       <div>
         <h2 id="popup-title" className="text-base font-semibold text-ink">{tr("任务通知")}</h2>
-        <p className="mt-1 text-[13px] text-ink-muted">{tr("任务成功、失败、需要审批或助手追问时，在本机工作空间右上角提醒。")}</p>
+        <p className="mt-1 text-[13px] text-ink-muted">{tr("本机右上角提醒任务结果、审批和追问。")}</p>
       </div>
       <Toggle checked={enabled} onChange={toggle} ariaLabel={tr("任务通知")} />
     </div>

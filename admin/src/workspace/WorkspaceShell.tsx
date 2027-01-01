@@ -545,10 +545,10 @@ function Shell() {
               <span>{tr("模型")}</span>
               <div className="ws-detail-value" title={detailModel?.title}>{detailModel?.name ?? tr("加载中…")}</div>
             </div>
-            <div className="ws-detail-section">
+            {activeBot?.system_prompt?.trim() && <div className="ws-detail-section">
               <span>{tr("职责与提示词")}</span>
-              <p>{activeBot?.system_prompt || tr("未填写职责")}</p>
-            </div>
+              <p>{activeBot.system_prompt}</p>
+            </div>}
             {onDesktop() && activeBot && <DesktopProject key={activeBot.id} bot={activeBot.id} />}
             <nav className="ws-detail-links">
               <Link to="/memories" onClick={() => setDetails(false)}>
@@ -573,7 +573,10 @@ function SharedShell() {
       <div className="flex h-full flex-col items-start gap-4 p-4">
         <Brand />
         <Link to="/teams" className="btn btn-ghost">{tr("共享群聊")}</Link>
-        <p className="up-meta">{tr("在 {0} 桌面端使用个人助手和本机项目。", PRODUCT_NAME)}</p>
+        <details className="up-meta">
+          <summary>{tr("{0} 桌面端", PRODUCT_NAME)}</summary>
+          <p>{tr("个人助手和本机项目在桌面端使用。")}</p>
+        </details>
         <span className="mt-auto">{me?.user.name}</span>
         <LogoutButton className="btn btn-ghost" />
       </div>

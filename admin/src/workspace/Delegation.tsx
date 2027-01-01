@@ -112,7 +112,7 @@ export function Plan({ bots, named, bot, source, files, close, chat, create }: I
         {tr("共同目标")}
         <Textarea rows={2} value={goal} onChange={(e) => setGoal(e.target.value)} />
       </label>
-      {goal.length > 300 && <small>{tr("用 300 字以内概括目标，细节可填在各项分工中。")}</small>}
+      {goal.length > 300 && <small>{tr("目标最多 300 字，细节可写入各项分工。")}</small>}
       {parts.map((p, i) => (
         <div className="up-stack ws-delegate-part" key={p.key}>
           <div className="up-row">
@@ -436,7 +436,7 @@ export function Progress({ chat, board, refresh }: { chat: string; board: string
         const r = t.runs.at(-1)!;
         return (
           <button key={r.id} type="button" className="up-link" onClick={() => download(r.id, r.output!)}>
-            {tr("下载 ")}{r.output}{tr(" · 第 {0} 版", t.runs.length)}
+            {tr("下载 ")}{r.output}{t.runs.length > 1 && tr(" · 第 {0} 版", t.runs.length)}
           </button>
         );
       })}
@@ -452,7 +452,7 @@ export function Progress({ chat, board, refresh }: { chat: string; board: string
             ) : (
               <details>
                 <summary>{tr("保存为常用团队")}</summary>
-                <span>{tr("保存成员和分工，资料权限在群内另行选择。")}</span>
+                <span>{tr("仅保存成员和分工，资料权限需另选。")}</span>
                 <div className="up-row">
                   <Input aria-label={tr("团队名称")} maxLength={64} value={name} onChange={(e) => setName(e.target.value)} />
                   <Button type="button" disabled={busy || !name.trim()} onClick={save}>

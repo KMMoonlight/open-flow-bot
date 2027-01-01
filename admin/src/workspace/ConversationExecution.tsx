@@ -26,7 +26,7 @@ function OriginalMessages({ item, token, bot, onReply }: { item: ExecutionSummar
       {messages.map(message => <MessageView key={message.id} message={message} results={results} bot={bot} botName={item.bot} token={token} active={false} onReply={onReply} />)}
       {page.loading && <p role="status">{tr("正在定位原消息…")}</p>}
       {page.error && <ErrorBanner message={page.error} onRetry={page.reload} />}
-      {!messages.length && !page.loading && !page.error && <p>{tr("已保留任务摘要，可展开查看执行详情。")}</p>}
+      {!messages.length && !page.loading && !page.error && <p>{tr("仅保留任务摘要")}</p>}
       {page.data?.has_more && matches.length > 0 && loaded.at(-1)?.turn_id === item.id &&
         <Button onClick={() => setEarlier(messages)}>{tr("继续读取本次消息")}</Button>}
     </div>

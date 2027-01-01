@@ -278,8 +278,7 @@ export function HooksPage() {
           ) : !rows.length ? (
             <EmptyState
               icon={Activity}
-              title={tr("添加自动化钩子")}
-              description={tr("监听助手执行事件（工具调用前后、会话起止、后台协作等），执行命令或回调 HTTP 接口")}
+              title={tr("暂无钩子")}
             />
           ) : (
             <div className="overflow-x-auto">

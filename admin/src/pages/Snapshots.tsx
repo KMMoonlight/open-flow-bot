@@ -147,7 +147,7 @@ export function SnapshotsPage() {
                           {snapshotLabel(snapshot.label)}
                         </div>
                         <details className="text-[12px] text-ink-muted">
-                          <summary className="cursor-pointer font-mono">{snapshot.id.slice(0, 8)}</summary>
+                          <summary className="cursor-pointer">{tr("快照 ID")}</summary>
                           <code className="break-all">{snapshot.id}</code>
                         </details>
                       </td>

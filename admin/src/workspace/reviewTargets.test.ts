@@ -1,8 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { Message } from "@/types";
-import { sourceLines, lineRange, cellName, orderedOutputs, revisionFeedback, versionMessage, replyFiles, workspaceFiles, feedbackSummary } from "./reviewTargets";
+import { sourceLines, lineRange, cellName, orderedOutputs, revisionFeedback, versionMessage, attachmentFiles, replyFiles, workspaceFiles, feedbackSummary } from "./reviewTargets";
 
 describe("versioned feedback",()=>{
+  it("keeps sent files in upload order even when the text mentions another file first",()=>{
+    const message={content:"看第二张表.csv",attachments:[
+      {id:"a",name:"第一张表.csv",size:11},{id:"b",name:"第二张表.csv",size:22},
+    ]} as Message;
+    expect(attachmentFiles(message).map(f=>f.key)).toEqual(["file-a","file-b"]);
+    expect(replyFiles(message).map(f=>f.key)).toEqual(["file-b","file-a"]);
+  });
   it("lists every attachment once with its real file id, including audio and PDF",()=>{
     const message={attachments:[
       {id:"1",name:"release.ts",mime:"text/plain",size:13},

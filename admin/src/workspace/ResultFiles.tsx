@@ -2,20 +2,19 @@ import { tr } from "@/i18n";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { ChevronRight, FileCode, FileImage, FileSpreadsheet, FileText, FileVideo, FileAudio } from "lucide-react";
 import { Link } from "react-router-dom";
-import { api } from "@/api";
+import { api, fileBlob } from "@/api";
 import { useAsync } from "@/hooks";
 import { ErrorBanner } from "@/components/ui";
 import type { TaskReview } from "@/api-types/TaskReview";
 import type { ChatOutput } from "@/api-types/ChatOutput";
 import type { Message } from "@/types";
 import { useFileList } from "./FileDrawer";
-import { codeFile, orderedOutputs, workspaceFiles, type EditChoice } from "./reviewTargets";
+import { attachmentFiles, codeFile, orderedOutputs, workspaceFiles } from "./reviewTargets";
 
 const OutputPreview = lazy(() => import("./OutputPreview"));
 
 type FileProps = {
   message: Message; token: string; review: string | null;
-  onReply?: (message: Message, choice: EditChoice) => void;
 };
 
 export function WorkspaceChanges(props: FileProps) {
@@ -52,10 +51,30 @@ function fileIcon(path: string) {
   return FileText;
 }
 
-export function ResultFiles({ message, token, files, review, onReply, known, refresh }: FileProps & {
-  files: ChatOutput[]; known?: TaskReview; refresh?: () => void;
+function Thumbnail({ id, token }: { id: string; token: string }) {
+  const [url, setUrl] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    let src: string;
+    void fileBlob("/v1/files/" + encodeURIComponent(id), token, controller.signal).then(blob => {
+      if (!controller.signal.aborted) {
+        src = URL.createObjectURL(blob);
+        setUrl(src);
+      }
+    }).catch(() => { if (!controller.signal.aborted) setUrl(""); });
+    return () => {
+      controller.abort();
+      if (src) URL.revokeObjectURL(src);
+    };
+  }, [id, token]);
+  return url ? <img src={url} alt="" onError={() => setUrl("")} /> : <FileImage size={16} strokeWidth={1.5} />;
+}
+
+export function ResultFiles({ message, token, files: outputs, review, known, refresh }: FileProps & {
+  files?: ChatOutput[]; known?: TaskReview; refresh?: () => void;
 }) {
-  const { current, open, close, drawer } = useFileList();
+  const { current, open, drawer } = useFileList();
+  const files = outputs ?? attachmentFiles(message);
   const selected = files.find(file => file.key === current?.key);
   const counts = new Map<string, number>();
   for (const file of files) {
@@ -64,9 +83,10 @@ export function ResultFiles({ message, token, files, review, onReply, known, ref
   }
   const attachment = message.attachments?.find(file => "file-" + file.id === selected?.key);
   return <>
-    {message.delivery === "partial" && <strong className="ws-partial-result">{tr("已保存的部分结果")}</strong>}
-    <ul className="ws-result-files" aria-label={tr("回复文件")}>
-      {files.map(file => {
+    {outputs && message.delivery === "partial" && <strong className="ws-partial-result">{tr("已保存的部分结果")}</strong>}
+    <ul className="ws-result-files" aria-label={outputs ? tr("回复文件") : tr("附件")}>
+      {files.map((file, index) => {
+        const upload = !outputs && message.attachments?.[index];
         const Icon = fileIcon(file.path);
         const active = selected === file;
         const name = file.path.split("/").at(-1)!;
@@ -74,7 +94,8 @@ export function ResultFiles({ message, token, files, review, onReply, known, ref
         return <li key={file.key}>
           <button type="button" className="ws-output" title={file.path} aria-expanded={active}
             aria-controls={active ? "reply-file-drawer" : undefined} onClick={event => open(file.key, event.currentTarget)}>
-            <Icon size={16} strokeWidth={1.5} aria-hidden="true" />
+            {upload && /^image\/(png|jpeg|gif|webp|avif|bmp)$/.test(upload.mime)
+              ? <Thumbnail id={upload.id} token={token} /> : <Icon size={16} strokeWidth={1.5} aria-hidden="true" />}
             <span>{duplicate ? file.path : name}</span>
             {file.kind === "deleted" && <small>{tr("已删除")}</small>}
             <ChevronRight size={16} strokeWidth={1.5} aria-hidden="true" />
@@ -84,8 +105,7 @@ export function ResultFiles({ message, token, files, review, onReply, known, ref
     </ul>
     {selected && drawer(<Suspense fallback={<p role="status" className="ws-review-notice">{tr("正在打开预览…")}</p>}>
       <OutputPreview key={selected.key} token={token} turn={review ? message.turn_id : null} fileKey={selected.key}
-        name={selected.path} attachment={attachment} known={known} refresh={refresh} review={review} listedCount={files.length}
-        edit={onReply ? choice => { close(); onReply(message, choice); } : undefined} />
+        name={selected.path} attachment={attachment} known={known} refresh={refresh} review={review} listedCount={files.length} />
     </Suspense>)}
   </>;
 }

@@ -44,7 +44,7 @@ export function RetainPage({
       </label>
       {value.member && (
         <>
-          <p>{tr("由我和当前助手使用。其他对话可单独选择此环境。")}</p>
+          <p>{tr("仅你和当前助手可用，其他对话须单独选择。")}</p>
           <Input
             aria-label={tr("站点账号备注")}
             placeholder={tr("账号备注，如工作邮箱")}

@@ -93,35 +93,59 @@
 <a id="ux04"></a>
 ## UX04 · 直接拿到、修改和核对结果
 
-**2027-01-01 · 回答末尾的文件列表**　[默认列表](acceptance/v2-02/review-reply-files.png) · [右侧预览](acceptance/v2-02/review-reply-markdown.png) · [深色下的打开方式](acceptance/v2-02/review-reply-open-dark.png)
+**2027-01-01 · 工作空间与管理后台中英文文案复核**
+
+逐项核对 192 条。删除 12 处重复标注，改写 82 处，38 处按状态或展开详情显示，补充 1 处长文档预览提示。其余 59 处保留，包括权限、费用、删除后果、恢复入口和工具证据。选中附件后新对话标题保持不变。附件重名时先补上传时间，显示时间相同时再补短编号。任务板平时显示总预算，审批前同时显示单次额度和写入位置。
+
+在 `admin/` 运行 `npm run lint`、`npm run build` 和 `npm test`，30 个文件的 263 项单测通过。后续调整了同类表单和翻译，重新构建并通过文案、样式及 6 个相关文件的 32 项单测。浏览器复验采用 1366 × 768、隔离账号与本地服务，模型响应由测试服务提供。生产预览使用 `WEB_TEST_PREVIEW=1`，共享群另用脚本自带的 Vite 服务。
+
+- `test:i18n`、`test:interface` 的 `WENCY_TEST_SETTINGS_ONLY=1` 和 `WENCY_TEST_ADMIN_ONLY=navigation` 通过。核对登录失败、跨标签切换语言、附件与草稿、选择模型后的焦点、两种后台模式下的配额与限流保存失败重试。
+- `test:discussion`、`test:shared-teams`、`test:team-files` 和 `test:boards -- --web-only` 通过。核对参与范围和计量、断线重连、撤权、原件展开、审批及自动返工。
+- `test:review` 的 `--commands-only`、`--plan-only` 和启用文件检查的 `--drawer-only` 通过。核对历史对话、中文输入、计划执行和取消、只读预览、下载、异常重试及焦点恢复。
+- 使用 `check-documents.mjs` 和 `check-code-threads.mjs` 的临时桌面版本，文档重试与权限场景使用桌面视口，工作台跳过触屏历史场景。通过本地 Apache WebDAV 核对截断处的表情符号、完整草稿读回、连接详情与失败恢复。用模拟重名文件检验时间与短编号的显示条件。工作台使用本机 Codex CLI、隔离目录和模拟响应，核对参考文件路径、权限与版本失效。另用中英文临时用例检查密钥版本展开、新旧凭证切换、站点协议和端口、个人技能表单及页面宽度。
+
+**2027-01-01 · 精简常驻辅助文案**　[CSV 与展开的检查记录](acceptance/v2-02/review-ux04-workspace.png) · [PDF 预览](acceptance/v2-02/review-ux04-document.png)
+
+旧版预览一行数据时会同时显示「1 条数据」「首行为表头」。现在完整表格从表头开始。预览不再重复格式、大小和共享工作区标注。版本、校验值、字段类型和侧问上下文按需查看。截断、检查后有变动、快照失效和未保存等提示随状态出现。
+
+在下述本地环境复验。运行 `npm run lint`、`npm run build` 和 `npm test -- src/workspace/reviewTargets.test.ts src/workspace/reviewText.test.ts src/workspace/delivery.test.ts src/workspace/executionText.test.ts src/workspace/messageText.test.ts src/workspace/taskProgress.test.ts src/i18n/index.test.ts`，44 项单测通过。
+
+- 启用文件检查后复验 `test:review` 的 `--drawer-only`、`--files-only` 和 `--conversation-only`。PDF 场景中，接口监听的 7 秒时限早于预览本身的 15 秒时限。改为在首屏出现后核对响应和原件哈希，单独复验 PDF 显示和旧版下载通过。另用仅运行检查、未生成文件的任务核对审阅页，确认没有空标题，版本信息可展开和收起，能返回对话。
+- `WENCY_TEST_SETTINGS_ONLY=1 npm run test:interface`、`npm run test:team-files` 通过。核对了偏好修改与保存、加载失败后重试、群文件来源、撤权和文件失效。
+- 另用 1366 × 768 的临时浏览器用例检查个人技能、文件管理、我的文件、执行详情、文档附件选择、侧问及创建分支后返回原对话。104 条数据在消息预览和文件检查中分别展示前 50 条和前 100 条，超长文本提示下载。检查了开发者选项下的文件详情和同名附件的区分。本轮未向外部 WebDAV 写入，未验证线上部署。
+
+**2027-01-01 · 对话文件的只读预览**　[收发文件列表](acceptance/v2-02/review-reply-files.png) · [右侧预览](acceptance/v2-02/review-reply-markdown.png) · [深色下的文件操作菜单](acceptance/v2-02/review-reply-open-dark.png)
 
 参考 Codex 的[文件预览](https://learn.chatgpt.com/docs/artifacts-viewer)和[变更审阅](https://learn.chatgpt.com/docs/code-review?surface=app)。为了保留读回答和继续输入的空间，收到文件时只列文件名，用户选择后再打开右侧抽屉。Markdown 默认显示排版后的正文。网页可在新标签页打开同一版本，macOS 让用户先选择保存位置，再按文件类型用默认应用、「文本编辑」打开或在访达中显示。
 
-在本机用 Chromium、隔离的 SQLite、实际 Rust API 和执行器、模拟模型复验。1366 × 768 下验证首次点击、读取失败后重试、源码切换、打开新标签页、文件切换、全屏、Esc、关闭后焦点和草稿恢复。1600 × 900 下另验深色和拖动调宽。为隔离并行构建，在 `admin/` 运行 `npm run build -- --outDir /private/tmp/wency-reply-files-dist`，以下浏览器用例均设置 `WEB_TEST_PREVIEW=1 WENCY_TEST_DIST=/private/tmp/wency-reply-files-dist`。
+旧版中，已发送的 CSV 文件名用于下载，另有一行「预览文本」。现在点击收发文件的任意一行都在右侧只读预览。下载在面板右上角。菜单列出可用的视图和打开方式。预览面板和文件行都省去大小，面板底部只保留实际的自动检查记录。正式交付仍可在审阅流程中向助手提出修改要求。
 
-- `npm run test:review -- --web-only --delivery-only` 通过代码行和 CSV 单元格修改、多版本下载、回执丢失、早期消息与停止后取文件。随后发现直接发送的 CSV 同时出现在工具消息和最终回答。将同轮附件归到最终回答后重新构建，分别用 `--files-only` 和 `--drawer-only` 替换 `--delivery-only` 复验通过。核对了单一入口、附件哈希、共享目录变化、原件排除、失效快照和权限。
-- `WENCY_TEST_DECISIONS=files npm run test:decisions -- --web-only` 通过纯文件回复、同名版本下载、从详情返回并恢复草稿和独立验收。
-- `npm run lint` 和 `npm test -- src/workspace/reviewTargets.test.ts src/workspace/reviewText.test.ts src/workspace/delivery.test.ts src/desktop/native.test.ts` 通过，覆盖 36 个用例。桌面资源构建 `npm run desktop:assets -- --outDir /private/tmp/wency-reply-desktop-dist` 和在 `admin/src-tauri/` 执行的 `cargo +1.100.1 check --locked` 通过。macOS 保存与打开使用模拟接口测试。系统窗口、外部应用启动、Office 和 PDF 渲染服务及目标部署环境留待实机验证。
+在本机使用 Chromium、隔离的 SQLite、实际 Rust API 和执行器及模拟模型。以下命令在 `admin/` 执行。浏览器使用 `npm run build` 生成的 `dist` 和 `WEB_TEST_PREVIEW=1`。桌面视口为 1366 × 768，深色模式下另用 1600 × 900 检查菜单与拖动调宽。
+
+- `npm run test:review -- --drawer-only` 复现旧入口并在修复后通过。核对了中英文、点击和 Enter、上传顺序、CSV 表格与下载原件、图片、音视频、文本、Markdown 排版与源码、读取失败后重试、新标签页、全屏、Esc、焦点和草稿恢复。
+- 开启 `WEB_TEST_INSPECT=1`，用 `FILE_REVIEW_PYTHON` 指向含 PDFMiner 和 Pillow 的 Python，系统路径提供 Poppler。分别运行 `npm run test:review -- --drawer-only`、`--files-only` 和 `--conversation-only`，通过表格检查、PDF 预览和原件哈希、代码差异、失效快照、旧版草稿、历史消息、多版本下载、部分结果与正式交付。失败记录场景明确要求保留首次失败结果，避免后端继续请求模拟模型修复文件。会话列表检查限定到会话行，刷新后等到发送可用再按 Enter。
+- `WENCY_TEST_DECISIONS=files npm run test:decisions -- --web-only` 通过同名版本下载、关闭菜单与预览后恢复选区和独立验收。
+- `npm run lint`、`npm run build` 和 `npm test -- src/workspace/reviewTargets.test.ts src/workspace/reviewText.test.ts src/workspace/delivery.test.ts src/i18n/index.test.ts src/desktop/native.test.ts` 通过，单测共 41 项。英文文件核对提示以参数引用实际支持的命令，保留原有输入和显示。macOS 保存和打开仅验证模拟接口。本轮未实测系统窗口、外部应用、Office 渲染及目标部署。
 
 | 验收点 | 操作 | 通过标准 |
 | --- | --- | --- |
-| 1　正文和文件 | 在原回复复制一段文字。让助手同时写出「地区报价.csv」和「price.ts」，再试直接发来的附件、经命令产生的共享目录变化 | 文字可直接读和复制。回答末尾直接列出文件，单击文件名在右侧预览对应版本。附件只列一次。下载、修改、差异和共享目录的期间变化在抽屉内查看 |
-| 2　指出具体位置 | 先写一句修改要求，再选择文件。试选代码第 2 行、CSV 的 B2 和 PDF 第 1 页右上，点「针对所选内容修改」，在输入框继续编辑并刷新 | 输入框显示「第 1 版 · B2」等可读位置，刷新后与草稿一起恢复。选择新版时序号随之更新。反馈携带原文件的精确版本标识和位置，服务端只带入选中的文件。普通追问仍可直接发送。原回复展示可读位置和修改要求 |
-| 3　连续修改与隔离 | 发送第 2 版请求后模拟响应丢失，在另一台设备等候新版。从第 2 版继续改出第 3 版。令第 4 次尝试失败，再从第 2 版制作副本 | 原回复显示正在修改、可用版、上一版和修改过程。丢失回执仍只建立一条关联修改。失败后第 3 版仍可下载。已结束的第 2 版带出准确副本，输入框只保留用户文字，副本标签随草稿恢复 |
+| 1　正文和文件 | 发送一份 CSV。让助手返回 Markdown 和 CSV，再试由命令生成的文件和直接发送的附件 | 点击收发文件立即打开右侧面板，文件行只出现一次。右上角下载所选版本，下载内容与原件一致。关闭后焦点回到文件行 |
+| 2　只读预览 | 输入草稿，切换 CSV、代码、Markdown 和 PDF。在「文件操作」菜单选择源码、差异和文件检查 | 仅显示可用的操作，当前视图有勾选标记。阅读表格、代码和 PDF 时不会进入修改状态，草稿保持原样 |
+| 3　历史版本和草稿 | 从旧版已保存的修改草稿恢复。模拟响应丢失，在另一台设备查看新版。让第 4 次尝试失败，下载第 2 版并作为附件重新上传 | 原回复显示修改进度和结果。丢失回执仍只建立一条关联修改。第 3 版仍可下载。重新上传的附件与第 2 版内容一致，刷新后草稿和附件均保留 |
 | 4　核对承诺 | 在任务板选择「合并 CSV」。上传两份各三条数据、含一条重复数据的原件。保留空白的业务行数，选自动返工一次。让首版交换末两条的位置 | 系统从 6 条输入推导出 5 条唯一记录。即使条数和集合都正确，首版也指出第 4 条顺序有差异。按原件首次出现的顺序返工后再次验证。人工确认是单独的决定 |
 | 5　版本和部分结果 | 切换版本比较下载内容，再更新工作区或清理留存快照。打开旧检查、失败记录及可用的阶段文件 | 每条自动检查保留命令、结论和实际受检版本。早期验证归回对应内容。部分文件可直接取回，缺少快照时提供查看记录或补充原件的路径。自动核对和人工判断分开 |
 
 **修改过程放在哪里**　「最近对话」按真实修订关系合并只有一次修订的对话，沿用原会话的标题和最新活动顺序。搜索、「全部对话」和「查看修改过程」保留独立记录。用户在修订里另起工作时，该对话再次单列。相同标题的独立对话各自保留。原会话归档或在当前列表之外时，继续提供可用的对话入口。
 
-**翻到早期文件继续修改**　在第一份报价后增加 204 条对话消息。加载更早的消息，滚动到报价，修改后另写一份草稿。屏幕内的历史结果会随当前对话同步。原回复可见修改进度、新版和对应下载，阅读位置稳定。返回底部后只同步最近一页。[超过 200 条消息的对话](acceptance/v2-02/review-ux04-history.png)
+**查看早期文件的更新**　在第一份报价后增加 204 条对话消息。加载更早的消息，打开报价再关闭。通过接口发起修订，在页面上另写一份草稿。屏幕内的历史结果会随当前对话同步。原回复可见修改进度、新版和对应下载，阅读位置稳定。返回底部后只同步最近一页。[超过 200 条消息的对话](acceptance/v2-02/review-ux04-history.png)
 
-**文件和版本边界**　正文按回复展示，版本摘要按原回复关联读取，单次至多追溯 32 次修改。消息接口的工作区快捷列表只列出有明确写入记录且符合保留条件的文件，最多三份。仅有工作区变化时，回复从审阅记录列出可下载或可比较的变动文件。抽屉下方可核对检查记录，有其他文件时可查看全部文件。已发布附件沿用原文件权限。共享工作区变化单独标明来源。修改决定、原始内容和历史验证各自保留，历史版本的下载读取当时的内容。旧文件用保护副本继续时，新消息携带实际附件及版本、位置说明。
+**文件和版本边界**　正文按回复展示，版本摘要按原回复关联读取，单次至多追溯 32 次修改。消息接口的工作区快捷列表只列出有明确写入记录且符合保留条件的文件，最多三份。仅有工作区变化时，回复从审阅记录列出可下载或可比较的变动文件。面板下方可核对检查记录，有其他文件时可在「文件操作」里查看全部文件。已发布附件沿用原文件权限。交付审阅页单独标明共享工作区变化的来源。修改决定、原始内容和历史验证各自保留，历史版本的下载读取当时的内容。下载旧版后可将原件作为新消息的附件。
 
 **表格约定**　按原件顺序读取 UTF-8 CSV。逐字段核对标题行和完整数据行，保留第一次出现的整行。引号内的逗号与换行按 CSV 记录解析。核对结果区分标题、列数、遗漏、额外行、重复、顺序和额外业务行数要求。这里的顺序约定适用于该合并模板。
 
-**证据**　[文字修改](acceptance/v2-02/ux04-revised-text.png) · [代码行和差异](acceptance/v2-02/review-ux04-code.png) · [窄屏 B2](acceptance/v2-02/review-ux04-cell-narrow.png) · [PDF 区域](acceptance/v2-02/review-ux04-document.png) · [正在修改](acceptance/v2-02/review-ux04-in-flight.png) · [原处新版](acceptance/v2-02/review-ux04-ready-narrow.png) · [失败后保留](acceptance/v2-02/review-ux04-previous.png) · [旧版副本](acceptance/v2-02/review-ux04-protected-copy.png)
+**证据**　[文字修改](acceptance/v2-02/ux04-revised-text.png) · [代码差异](acceptance/v2-02/review-ux04-code.png) · [PDF 预览](acceptance/v2-02/review-ux04-document.png) · [正在修改](acceptance/v2-02/review-ux04-in-flight.png) · [原处新版](acceptance/v2-02/review-ux04-ready-narrow.png) · [失败后保留](acceptance/v2-02/review-ux04-previous.png) · [重新上传旧版](acceptance/v2-02/review-ux04-protected-copy.png)
 
-[工作区变化与检查](acceptance/v2-02/review-ux04-workspace.png) · [业务要求选填](acceptance/v2-02/boards-plan.png) · [首版顺序差异](acceptance/v2-02/boards-order.png) · [新版自动核对](acceptance/v2-02/boards-evidence.png) · [手机人工确认](acceptance/v2-02/boards-mobile.png)
+[CSV 与自动检查](acceptance/v2-02/review-ux04-workspace.png) · [业务要求选填](acceptance/v2-02/boards-plan.png) · [首版顺序差异](acceptance/v2-02/boards-order.png) · [新版自动核对](acceptance/v2-02/boards-evidence.png) · [手机人工确认](acceptance/v2-02/boards-mobile.png)
 
 实现见[原回复](../admin/src/workspace/MessageView.tsx)、[位置与版本](../admin/src/workspace/reviewTargets.ts)、[最近对话](../admin/src/workspace/recentConversations.ts)、[关联修订查询](../backend-rs/src/db/reviews.rs)、[表单](../admin/src/workspace/BoardPlan.tsx)和[CSV 核对](../backend-rs/src/services/boards/evidence.rs)。
 

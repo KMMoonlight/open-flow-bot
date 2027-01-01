@@ -452,7 +452,7 @@ export function ProviderManager({
                   );
                 })}
                 {!rows.length && !loadError && (
-                  <tr><td colSpan={5} className="text-center text-ink-muted">{tr("添加供应商后，可在这里查看和管理模型。")}</td></tr>
+                  <tr><td colSpan={5} className="text-center text-ink-muted">{tr("暂无供应商")}</td></tr>
                 )}
               </tbody>
             </table>
@@ -574,7 +574,7 @@ export function ProviderManager({
             <p className="text-[13px] text-ink-secondary" role="status">
               {busy || (useExisting && loading) ? tr("正在获取模型…") :
                 sameService ? tr("默认模型为 {0}", form.model) :
-                  editing ? tr("保存时重新获取模型列表，优先沿用原默认模型。") : tr("保存时自动获取模型列表，首个可用模型将作为默认模型。")}
+                  editing ? tr("保存时刷新列表，优先沿用原默认模型。") : tr("保存时获取模型，默认选择首个可用模型。")}
             </p>
           )}
           <Toggle

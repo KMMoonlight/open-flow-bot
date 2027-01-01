@@ -179,6 +179,7 @@ async function executionLimits(ctx, viewport, before, after) {
   const save = button(tab, '保存偏好');
   const activate = control => control.press('Enter');
   assert.equal(await steps.inputValue(), String(before));
+  assert.equal(await tab.getByText(/在本机立即生效|当前账号 · |有未保存的修改/).count(), 0);
   assert.equal(await tab.getByText(/单轮 token 上限|上下文 token 预算/).count(), 0);
   assert.equal(await tab.getByLabel('每日 token 预算', { exact: true }).inputValue(), '0');
   const writes = [];
@@ -187,12 +188,14 @@ async function executionLimits(ctx, viewport, before, after) {
   });
   await steps.focus();
   await steps.fill('1001');
+  await visible(tab, '有未保存的修改');
   await activate(save);
   await until(() => steps.evaluate(el => el === document.activeElement && el.validity.rangeOverflow), 'step validation');
   assert.equal(writes.length, 0);
   await steps.fill(String(after));
   await activate(save);
   await visible(tab, '最大执行步数已保存');
+  assert.equal(await tab.getByText('有未保存的修改', { exact: true }).count(), 0);
   assert.deepEqual(writes, [{ max_steps: after }]);
   await tab.reload();
   assert.equal(await steps.inputValue(), String(after));
@@ -1068,12 +1071,12 @@ async function adminModes(ctx) {
     assert.equal(await tab.getByText(/用户配额|单用户存储配额|单用户并发/).count(), 0);
     await visible(tab, '每台设备的 API 请求');
     await visible(tab, '每个 IP 的设备配对与登录');
-    await tab.getByText(/任意 10 分钟内最多尝试配对 5 次。登录和首次设置密码另计，合计最多 10 次/).waitFor();
+    await tab.getByText(/任意 10 分钟 内最多尝试配对 5 次。登录和首次设密另计，合计最多 10 次/).waitFor();
     const pairing = tab.getByRole('spinbutton', { name: '配对次数限制', exact: true });
     await pairing.fill('0');
     await visible(tab, '设备配对、登录和首次设置密码的次数不限。');
     await pairing.fill('3');
-    await tab.getByText(/最多尝试配对 3 次。登录和首次设置密码另计，合计最多 6 次/).waitFor();
+    await tab.getByText(/最多尝试配对 3 次。登录和首次设密另计，合计最多 6 次/).waitFor();
     await tab.reload();
     const limit = tab.getByRole('spinbutton', { name: '请求统计时长（秒）', exact: true });
     await limit.fill('0');
@@ -1082,7 +1085,7 @@ async function adminModes(ctx) {
     assert.equal(writes.length, 0);
     const value = gateway ? '3' : '2';
     await limit.fill(value);
-    await tab.getByText(new RegExp('任意 ' + value + ' 秒内最多发送 240 次请求')).waitFor();
+    await tab.getByText(new RegExp('任意 ' + value + ' 秒 内最多请求 240 次')).waitFor();
     await tab.route('**/v1/config', route => route.fulfill({ status: 503, json: { detail: '配置暂时无法保存' } }), { times: 1 });
     await button(tab, '保存 (1)').click();
     await visible(tab, '配置暂时无法保存');

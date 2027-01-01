@@ -3,10 +3,11 @@ import { randomUUID,createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile, unlink, rename } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
+import { checkSentPreviews } from './check-chat.mjs';
 import { fixture, until } from './queue-fixture.mjs';
 
 const {values: options} = parseArgs({options: {
-  'api-only':{type:'boolean'}, 'web-only':{type:'boolean'}, 'pause-only':{type:'boolean'},
+  'api-only':{type:'boolean'}, 'web-only':{type:'boolean'}, 'pause-only':{type:'boolean'}, 'side-only':{type:'boolean'},
   'files-only':{type:'boolean'}, 'drawer-only':{type:'boolean'}, 'delivery-only':{type:'boolean'}, 'conversation-only':{type:'boolean'}, 'commands-only':{type:'boolean'}, 'plan-only':{type:'boolean'}, 'loop-only':{type:'boolean'},'durable-only':{type:'boolean'},'adaptive-only':{type:'boolean'}, 'harness-only':{type:'boolean'}, rounds:{type:'string',default:'1'},
 }});
 const rounds = Number(options.rounds);
@@ -358,6 +359,7 @@ async function run() {
     if (options['loop-only']) return loopUi(env,engine,helpers);
     if (options['plan-only']) return planUi(env,engine,helpers);
     if (options['commands-only']) return commandUi(env,engine,helpers);
+    if (options['side-only']) return sideUi(env,engine,helpers);
     if (options['files-only']) {await attachmentUi(env,engine,helpers);return deliveryUi(env,engine,helpers);}
     if (options['drawer-only']) return drawerUi(env,engine,helpers);
     if (options['conversation-only']) return conversationUi(env,engine,helpers);
@@ -385,7 +387,7 @@ async function capture(env,page,name) {
   });
   await page.screenshot({path:join(env.output,'review-'+name+'.png'),animations:'disabled'});
   const issues=await page.evaluate(()=>{
-    const elements=[...document.querySelectorAll('html,.ws-exec-card,.ws-side,.ws-composer,.ws-turn-controls,.ws-review,.ws-changes,.ws-checks,.ws-output,.ws-progress-row,.ws-file-drawer,.ws-output-heading,.ws-output-tools,.ws-version-actions,.ws-edit-target')];
+    const elements=[...document.querySelectorAll('html,.ws-exec-card,.ws-side,.ws-composer,.ws-turn-controls,.ws-review,.ws-changes,.ws-checks,.ws-output,.ws-progress-row,.ws-file-drawer,.ws-output-heading,.ws-open-menu,.ws-version-actions,.ws-edit-target')];
     const bad=elements.filter(e=>e.scrollWidth>e.clientWidth+1 || e.getBoundingClientRect().right>innerWidth+1)
       .map(e=>[e.className||e.tagName,e.scrollWidth,e.clientWidth,e.getBoundingClientRect().right]);
     const viewport=document.documentElement.clientWidth;
@@ -530,7 +532,7 @@ async function adaptive(env,engine,{start,workspace}){
   await draft.status('completed');
   const tab=await desktopChat(env,draft.path);
   const submit=async(text='执行')=>{
-    await tab.getByText(/直接发送修改意见/).waitFor();
+    await tab.getByText(/只读规划 · 回复「执行」开始，或回复「取消计划」退出/).waitFor();
     const posted=tab.waitForResponse(r=>r.request().method()==='POST' && r.url().endsWith('/turns'));
     await field(tab).fill(text);
     await field(tab).press('Enter');
@@ -558,7 +560,7 @@ async function adaptive(env,engine,{start,workspace}){
   const queue=async()=> (await request(draft.path+'/queue')).items;
   await tab.getByRole('region',{name:'待发消息'}).locator('.ws-queue-row').first().waitFor();
   hold.release();
-  await tab.getByText(/直接发送修改意见/).waitFor();
+  await tab.getByText(/只读规划 · 回复「执行」开始，或回复「取消计划」退出/).waitFor();
   const proposal=(await request('/turns/'+running.id)).plan;
   assert.equal((await queue()).length,1);
   await request(draft.path+'/turns',send('越过待发队列'),{status:409});
@@ -803,7 +805,7 @@ async function loopUi(env,engine,{workspace,start,configure}) {
   const draft=await start('/plan 运行测试');
   await draft.status('completed');
   const tab=await desktopChat(env,draft.path);
-  await tab.getByText(/直接发送修改意见/).waitFor();
+  await tab.getByText(/只读规划 · 回复「执行」开始，或回复「取消计划」退出/).waitFor();
   engine.next([{calls:[test]},{calls:[report]},pass,pass,pass]);
   const run=await command(tab,'执行');
   const panel=tab.locator('.ws-plan');
@@ -876,7 +878,7 @@ async function planUi(env, engine, { workspace, configure }) {
   const path='/conversations/'+first.conversation_id;
   const t=await done(first.id);
   assert.deepEqual(t.plan,{phase:'draft',steps:['阅读需求文件','写入初稿'],completed:0});
-  await tab.getByText(/直接发送修改意见/).waitFor();
+  await tab.getByText(/只读规划 · 回复「执行」开始，或回复「取消计划」退出/).waitFor();
   assert.deepEqual(engine.planningTools,[['read_file'],['read_file']]);
   assert.ok(JSON.stringify(engine.main.at(-1)).includes('本期只做摘要'));
   assert.equal(engine.main.at(-1).filter(m=>m.role==='tool' && m.content.includes('denied')).length,5);
@@ -891,11 +893,11 @@ async function planUi(env, engine, { workspace, configure }) {
   console.log('PASS /plan IME, read allowed, unsolicited writes, shell, schedule, todo and delegation denied, queue and ownership');
   await restart();
   await tab.reload();
-  await tab.getByText(/直接发送修改意见/).waitFor();
+  await tab.getByText(/只读规划 · 回复「执行」开始，或回复「取消计划」退出/).waitFor();
   engine.next([{text:revised}]);
   const revision=await submit(chat,'只修改第二步，写一份修订稿并核对内容');
   assert.deepEqual((await done(revision.id)).plan.steps,['阅读需求文件','写入修订稿并核对内容']);
-  await tab.getByText(/直接发送修改意见/).waitFor();
+  await tab.getByText(/只读规划 · 回复「执行」开始，或回复「取消计划」退出/).waitFor();
   await request(path+'/turns',{...send('执行'),plan_revision:first.id},{status:409});
   assert.equal(engine.tools.length,1);
   const hold=engine.gate();
@@ -989,6 +991,7 @@ async function commandUi(env,engine,{start,configure,workspace}){
   const previous=await env.conversation('找回之前的草稿');
   const tab=await page(previous,false,true,alice,view);
   const chat=field(tab), home=field(tab,'任务内容'), side=field(tab,'侧问内容');
+  const noSideButton=async()=>assert.equal(await tab.getByRole('button',{name:/^(侧问|Side question)$/}).count(),0);
   const menu=tab.getByRole('listbox',{name:'命令与技能'});
   const history=tab.getByRole('listbox',{name:'历史对话'});
   const writes=[];
@@ -1009,6 +1012,9 @@ async function commandUi(env,engine,{start,configure,workspace}){
   await home.press('Tab');
   assert.equal(await home.inputValue(),'/resume ');
   await history.waitFor();
+  const recent = history.getByRole('option', { name: /找回之前的草稿/ });
+  await recent.waitFor();
+  assert.ok(!(await recent.innerText()).includes(previous.split('/').at(-1).slice(0, 6)));
   await home.press('Escape');
   await history.waitFor({state:'hidden'});
   await focused(home);
@@ -1072,6 +1078,7 @@ async function commandUi(env,engine,{start,configure,workspace}){
   await side.fill('另一份侧问草稿');
   await side.press('Escape');
   await focused(chat);
+  await noSideButton();
   assert.equal(engine.side.length,0);
   const attempts=[];
   await tab.route('**/v1'+url,async route=>{
@@ -1141,6 +1148,22 @@ async function commandUi(env,engine,{start,configure,workspace}){
   await gate.wait();
   await tab.goto(new URL(active.path,tab.url()).href);
   await button(tab,'暂停当前任务').waitFor();
+  await noSideButton();
+  await tab.evaluate(()=>localStorage.setItem('wency.locale','en-US'));
+  await tab.reload();
+  await button(tab,'Pause current task').waitFor();
+  await noSideButton();
+  const message=field(tab,'Message');
+  await run(message,'/side');
+  await focused(field(tab,'Side question'));
+  await noSideButton();
+  await button(tab,'Close side questions').click();
+  await focused(message);
+  await noSideButton();
+  assert.equal(engine.side.length,1);
+  await tab.evaluate(()=>localStorage.setItem('wency.locale','zh-CN'));
+  await tab.reload();
+  await button(tab,'暂停当前任务').waitFor();
   await chat.fill('/');
   await menu.getByRole('option',{name:/btw/}).waitFor();
   assert.deepEqual(await labels(),['/new','/resume','/plan','/btw']);
@@ -1151,6 +1174,7 @@ async function commandUi(env,engine,{start,configure,workspace}){
   gate.release();
   await active.status('paused');
   await empty(chat);
+  await noSideButton();
   await chat.fill('/btw '+ '字'.repeat(2001));
   assert.ok(await button(tab,'发送侧问').isDisabled());
   await run(chat,'/side 目前的进展','Control+Enter');
@@ -1159,6 +1183,7 @@ async function commandUi(env,engine,{start,configure,workspace}){
   await capture(env,tab,'commands-side-desktop');
   await side.press('Escape');
   await focused(chat);
+  await noSideButton();
   assert.equal((await request(active.base)).status,'paused');
   assert.equal((await request(active.path+'/queue')).items.length,0);
   assert.equal((await request(active.base+'/instructions')).items.length,0);
@@ -1170,6 +1195,7 @@ async function commandUi(env,engine,{start,configure,workspace}){
   await chat.press('Enter');
   await active.status('completed');
   await empty(chat);
+  await noSideButton();
   assert.deepEqual(engine.tools.filter(t=>t.body.path==='slash.txt').map(t=>t.url),['/file-state','/write','/file-state']);
   assert.equal(await readFile(join(workspace,'slash.txt'),'utf8'),'一次写入');
   assert.equal(writes.filter(url=>url.endsWith(active.base+'/resume')).length,2);
@@ -1201,26 +1227,36 @@ async function commandUi(env,engine,{start,configure,workspace}){
   console.log('PASS stop button and explicit side switch, no fallback to ordinary messages');
 }
 
-async function pauseUi(env,engine,{start,workspace,configure}){
-  const {page,request,restart}=env;
+async function sideUi(env,engine,{start,configure}){
+  const {request,restart}=env;
+  const openSide=async(tab,command)=>{
+    const input=field(tab);
+    assert.equal(await button(tab,'侧问').count(),0);
+    await input.fill(command);
+    await until(()=>button(tab.locator('.ws-composer'),'打开侧问').isEnabled(),'ready to open side questions');
+    await input.press('Enter');
+    await field(tab,'侧问内容').waitFor();
+    assert.equal(await input.inputValue(),'');
+    assert.equal(await button(tab,'侧问').count(),0);
+  };
   const gate=engine.gate(), next=engine.gate();
   const before=engine.side.length;
   engine.next([{calls:[write('summary.txt','最新进展')]},{...pass,gate:next}],{url:'/write',gate});
   const {path,base,status}=await start('整理本周进展，生成一份摘要');
   await gate.wait();
-  const pc=await page(path), phone=await page(path,false);
+  const pc=await desktopChat(env,path), other=await desktopChat(env,path);
   await button(pc,'暂停当前任务').waitFor();
   await field(pc).fill('请补上本周计划');
   await button(pc,'排到后面').waitFor();
   assert.equal(await pc.locator('.ws-composer .ws-send').count(),1);
   await button(pc, '添加与工具').click();
   await button(pc,'暂停当前任务').click();
-  await visible(phone,'正在收尾，等待当前操作结束');
-  assert.equal(await button(phone,'继续任务').count(),0);
-  await capture(env,phone,'pausing-1366');
+  await visible(other,'正在收尾，等待当前操作结束');
+  assert.equal(await button(other,'继续任务').count(),0);
+  await capture(env,other,'pausing-desktop');
   gate.release();
   await status('paused');
-  for(const screen of [pc,phone]){
+  for(const screen of [pc,other]){
     await screen.locator('.ws-turn-progress').waitFor({state:'hidden'});
     assert.equal(await screen.getByText(/进度已保存|任务已暂停/).count(),0);
     assert.equal(await button(screen,'继续任务').count(),0);
@@ -1231,9 +1267,9 @@ async function pauseUi(env,engine,{start,workspace,configure}){
   }
   await field(pc).click();
   await capture(env,pc,'paused-desktop');
-  await capture(env,phone,'paused-1366');
-  await button(pc,'侧问').click();
-  await field(pc,'侧问内容').waitFor();
+  assert.equal(await field(pc).inputValue(),'请补上本周计划');
+  await openSide(pc,'/btw');
+  await field(pc).fill('补充本周计划和截止时间');
   assert.equal(engine.side.length,before);
   await field(pc,'侧问内容').fill('现在完成了哪些步骤？');
   assert.equal(await button(pc,'发送侧问').isEnabled(),true,await pc.locator('.ws-side').innerText());
@@ -1242,22 +1278,23 @@ async function pauseUi(env,engine,{start,workspace,configure}){
   catch(error){console.error('side view',await pc.locator('.ws-side').innerText(),await request(base+'/side'));throw error;}
   await capture(env,pc,'side-desktop');
   assert.equal(await button(pc,'加入当前任务').count(),0);
-  assert.equal(await field(pc).inputValue(),'请补上本周计划');
+  assert.equal(await field(pc).inputValue(),'补充本周计划和截止时间');
   assert.equal((await request(base+'/instructions')).items.length,0);
   await field(pc,'侧问内容').press('Escape');
-  await until(()=>button(pc,'侧问').evaluate(el=>document.activeElement===el),'restored side focus');
-  await phone.reload();
-  await button(phone,'侧问').click();
-  await visible(phone,sideText);
-  await capture(env,phone,'side-1366');
-  assert.equal(await button(phone,'加入当前任务').count(),0);
+  await until(()=>field(pc).evaluate(el=>document.activeElement===el),'restored composer focus');
+  assert.equal(await button(pc,'侧问').count(),0);
+  await other.reload();
+  await visible(other.getByLabel('对话消息'),'整理本周进展，生成一份摘要');
+  await openSide(other,'/side');
+  await visible(other,sideText);
+  assert.equal(await button(other,'加入当前任务').count(),0);
   const relay='把你刚才的回答告诉主任务';
   const snapshot=await request(base+'/side');
   await request(base+'/side',{...ask(snapshot,relay),reply_to:'stale'},{status:409});
   assert.deepEqual((await request(base+'/instructions')).items,[]);
-  await field(phone,'侧问内容').fill(relay);
+  await field(other,'侧问内容').fill(relay);
   const relayIds=[];
-  await phone.route('**/v1'+base+'/side',async route=>{
+  await other.route('**/v1'+base+'/side',async route=>{
     if(route.request().method()!=='POST')return route.fallback();
     relayIds.push(route.request().postDataJSON().client_msg_id);
     const response=await route.fetch();
@@ -1265,37 +1302,37 @@ async function pauseUi(env,engine,{start,workspace,configure}){
       await route.fulfill({status:503,json:{detail:'回执暂时丢失'}});
     }else await route.fulfill({response});
   });
-  await button(phone,'发送侧问').click();
-  await visible(phone,'回执暂时丢失');
-  assert.equal(await field(phone,'侧问内容').inputValue(),relay);
-  await button(phone,'发送侧问').click();
-  await until(async()=>await field(phone,'侧问内容').inputValue()==='','side receipt recovered');
-  await visible(phone,'已转达给主任务');
+  await button(other,'发送侧问').click();
+  await visible(other,'回执暂时丢失');
+  assert.equal(await field(other,'侧问内容').inputValue(),relay);
+  await button(other,'发送侧问').click();
+  await until(async()=>await field(other,'侧问内容').inputValue()==='','side receipt recovered');
+  await visible(other,'已转达给主任务');
   assert.deepEqual(relayIds,[relayIds[0],relayIds[0]]);
   assert.deepEqual((await request(base+'/instructions')).items.map(i=>i.text),[sideText]);
   assert.equal(engine.side.length,before+1);
   assert.equal((await request(base)).status,'paused');
-  await capture(env,phone,'side-relayed');
-  await button(phone,'关闭侧问').click();
-  await button(phone,'侧问').click();
-  await visible(phone,'已转达给主任务');
-  await button(phone,'关闭侧问').click();
-  const submit=button(phone.locator('.ws-composer'),'发送');
-  await field(phone).fill('继续整理报告');
-  await button(phone,'排到后面').waitFor();
-  await field(phone).fill('继续');
+  await capture(env,other,'side-relayed');
+  await button(other,'关闭侧问').click();
+  await openSide(other,'/btw');
+  await visible(other,'已转达给主任务');
+  await button(other,'关闭侧问').click();
+  const submit=button(other.locator('.ws-composer'),'发送');
+  await field(other).fill('继续整理报告');
+  await button(other,'排到后面').waitFor();
+  await field(other).fill('继续');
   await submit.waitFor();
-  await capture(env,phone,'resume-command');
+  await capture(env,other,'resume-command');
   await configure({max_steps:1});
   await submit.click();
-  await visible(phone,'提高最大执行步数后即可继续');
-  assert.equal(await field(phone).inputValue(),'继续');
+  await visible(other,'提高最大执行步数后即可继续');
+  assert.equal(await field(other).inputValue(),'继续');
   assert.equal((await request(base)).status,'paused');
-  await capture(env,phone,'resume-blocked');
+  await capture(env,other,'resume-blocked');
   await configure({});
   await submit.click();
   await next.wait();
-  await until(async()=>await field(phone).inputValue()==='','resume command consumed');
+  await until(async()=>await field(other).inputValue()==='','resume command consumed');
   assert.equal(engine.main.at(-1).some(m=>m.content==='继续'),false);
   assert.equal((await request(path+'/queue')).items.length,0);
   assert.deepEqual((await request(base+'/instructions')).items.map(i=>i.text),[sideText]);
@@ -1304,24 +1341,23 @@ async function pauseUi(env,engine,{start,workspace,configure}){
   await status('completed');
   await pc.getByLabel('对话消息').getByText(pass.text,{exact:true}).waitFor();
   await pc.locator('.ws-instructions').waitFor({state:'hidden'});
-  assert.equal(await field(pc).inputValue(),'请补上本周计划');
-  await phone.getByLabel('对话消息').getByText(pass.text,{exact:true}).waitFor();
-  await capture(env,phone,'resume-complete');
-  await pc.close();await phone.close();
-  console.log('PASS U01: two screens, waiting, pause, side view, focus, original draft, one explicit instruction, narrow layout');
+  assert.equal(await field(pc).inputValue(),'补充本周计划和截止时间');
+  await other.getByLabel('对话消息').getByText(pass.text,{exact:true}).waitFor();
+  await capture(env,other,'resume-complete');
+  await pc.close();await other.close();
+  console.log('PASS U01: two screens, waiting, pause, side view, focus, original draft, one explicit instruction, command-only access');
 
   const wait=engine.gate();
   engine.next([{calls:[write('notes.txt','简要记录')]},pass],{url:'/write',gate:wait});
   const second=await start('核对记录的内容');
   await wait.wait();
-  const tab=await page(second.path);
+  const tab=await desktopChat(env,second.path);
   await button(tab,'暂停当前任务').click();
   await visible(tab,'正在收尾，等待当前操作结束');
   wait.release();
   await second.status('paused');
+  await openSide(tab,'/side');
   await field(tab).fill('/side 进度如何？');
-  assert.equal(await button(tab,'打开侧问').count(),0);
-  await button(tab,'侧问').click();
   assert.equal(await field(tab,'侧问内容').inputValue(),'');
   assert.equal(await field(tab).inputValue(),'/side 进度如何？');
   await field(tab,'侧问内容').fill('进度如何？');
@@ -1331,15 +1367,15 @@ async function pauseUi(env,engine,{start,workspace,configure}){
   assert.equal(await field(tab,'侧问内容').inputValue(),'进度如何？\n');
   await field(tab,'侧问内容').fill('字'.repeat(2001));
   assert.ok(await button(tab.getByRole('complementary',{name:'侧问'}),'发送侧问').isDisabled());
+  assert.ok(await button(tab.locator('.ws-composer'),'发送侧问').isEnabled());
   assert.equal(engine.side.length,before+1);
   assert.equal((await request(second.path+'/queue')).items.length,0);
   await button(tab,'关闭侧问').click();
   await restart(false,{instructions:false,executions:false,pause:false,side:true});
   await tab.reload();
-  await button(tab,'侧问').waitFor();
+  await visible(tab.getByLabel('对话消息'),'核对记录的内容');
+  await openSide(tab,'/btw');
   await field(tab).fill('/btw 目前的进展');
-  assert.equal(await button(tab,'打开侧问').count(),0);
-  await button(tab,'侧问').click();
   assert.equal(await field(tab,'侧问内容').inputValue(),'');
   assert.equal(await field(tab).inputValue(),'/btw 目前的进展');
   assert.equal(engine.side.length,before+1);
@@ -1366,7 +1402,12 @@ async function pauseUi(env,engine,{start,workspace,configure}){
   await tab.close();
   await restart();
   console.log('PASS U02: explicit side panel separate from unsent commands, IME, newline, length, no auto-send or dialog, resume after controls disabled');
+}
 
+async function pauseUi(env,engine,helpers){
+  await sideUi(env,engine,helpers);
+  const {page,request,restart}=env;
+  const {start,workspace}=helpers;
   const replyGate=engine.gate();
   const writes=()=>engine.tools.filter(t=>t.url==='/write').length;
   const initial=writes();
@@ -1807,6 +1848,19 @@ const openFile=async(tab,name)=>{
   await button(tab.getByRole('list',{name:'回复文件'}),name).click();
   await drawer(tab).getByRole('heading',{name,exact:true}).waitFor();
 };
+const readOnly=async panel=>{
+  assert.equal(await panel.getByRole('button',{name:/修改|^选择第|^标记第/}).count(),0);
+  assert.equal(await panel.locator('.ws-cell,.ws-line-number,.ws-location,.up-regions,.ws-output-tools').count(),0);
+  assert.doesNotMatch(await panel.innerText(),/共享工作区 · 期间变化|首行为表头|(?:CSV|PDF) 预览|\d+ (?:[KM]?B\b|字节)/);
+};
+const chooseView=async (tab,name)=>{
+  const trigger=button(drawer(tab),'文件操作');
+  await trigger.click();
+  const views=drawer(tab).getByRole('group',{name:'文件视图'});
+  await button(views,name).click();
+  await views.waitFor({state:'hidden'});
+  assert.ok(await trigger.evaluate(el=>el===document.activeElement));
+};
 const bytes=async (tab,name)=>{
   await openFile(tab,name);
   const downloading=tab.waitForEvent('download');
@@ -1825,16 +1879,15 @@ async function attachmentUi(env,engine,helpers) {
   await openFile(reply,'report.csv');
   assert.equal(await button(reply,"report.csv").count(),1);
   await button(reply.locator('[data-reply-turn="'+attached.turn.id+'"]').filter({hasText:pass.text}),"report.csv").waitFor();
-  await button(reply,"B2 A").click();
-  await button(reply,'针对所选内容修改').click();
+  await drawer(reply).getByRole('cell',{name:'A',exact:true}).first().waitFor();
+  await readOnly(drawer(reply));
   const delivered=(await request(attached.path+'/messages')).messages.flatMap(m=>m.attachments??[]).find(f=>f.name==='report.csv');
   assert.ok(delivered);
-  const selectedAttachment=reply.locator(".ws-edit-target").getByText("第 1 版 · B2",{exact:true});
-  await selectedAttachment.waitFor();
-  assert.equal(await selectedAttachment.getAttribute("title"),"版本标识 "+delivered.sha256);
-  assert.equal(await bytes(reply,'report.csv'),await request('/files/'+delivered.id));
+  const saved=await bytes(reply,'report.csv');
+  assert.equal(saved,await request('/files/'+delivered.id));
+  assert.equal(createHash('sha256').update(saved).digest('hex'),delivered.sha256);
   await reply.close();
-  console.log('PASS UX04.6 assistant attachment preview and exact hash feedback in the original conversation, single download entry');
+  console.log('PASS UX04.6 assistant attachment read-only preview, single download entry and exact hash');
 }
 
 async function drawerUi(env,engine,{start}) {
@@ -1842,7 +1895,9 @@ async function drawerUi(env,engine,{start}) {
   const title='今日新闻速览';
   const markdown='# 今日新闻速览\n\n## 一、今日要闻\n\n- 第一条新闻\n- 第二条新闻\n\n**整理时间** 2027 年 1 月 1 日\n';
   engine.next([{calls:[write(path,markdown),write('数据.csv','地区,金额\n苏州,38\n')]},{text:'今日新闻速览.md 已整理好，数据见附件。'}]);
-  const task=await start('整理一份今日新闻速览和数据表');
+  const csv='地区,金额\n苏州,38\n';
+  const uploaded=await env.upload('原始数据.csv',csv,'text/csv');
+  const task=await start('整理一份今日新闻速览和数据表',[uploaded.id]);
   await task.status('completed');
   const tab=await desktopChat(env,task.path);
   const row=button(tab,'今日新闻速览.md');
@@ -1858,6 +1913,37 @@ async function drawerUi(env,engine,{start}) {
   assert.equal(await reply.getByRole('link',{name:'文件详情'}).count(),0);
   await button(reply,'复制回复').waitFor();
   await field(tab).fill('继续整理明天的新闻');
+  const sent=tab.locator('.ws-message-user');
+  const source=button(sent,'原始数据.csv');
+  await source.waitFor();
+  assert.equal(await sent.getByText('预览文本',{exact:true}).count(),0);
+  assert.doesNotMatch(await sent.innerText(),/\d+ (B|KB|MB)\b/);
+  const downloads=[];
+  tab.on('download',file=>downloads.push(file));
+  await source.click();
+  await drawer(tab).getByRole('cell',{name:'38',exact:true}).waitFor();
+  await readOnly(drawer(tab));
+  if (process.env.WEB_TEST_INSPECT) {
+    await chooseView(tab,'检查文件');
+    const inspected=drawer(tab).getByRole('region',{name:'表格预览'});
+    await inspected.waitFor();
+    assert.deepEqual(await inspected.getByRole('columnheader').allTextContents(),['地区','金额']);
+    assert.equal(await inspected.getAttribute('aria-description'),'1 条数据 · 2 列');
+    await readOnly(drawer(tab));
+    await chooseView(tab,'预览');
+    await drawer(tab).getByRole('cell',{name:'38',exact:true}).waitFor();
+  }
+  assert.doesNotMatch(await drawer(tab).innerText(),/条数据|文件信息|首行为表头/);
+  assert.equal(downloads.length,0);
+  const saved=tab.waitForEvent('download');
+  await button(drawer(tab),'下载').click();
+  const original=await saved;
+  assert.equal(original.suggestedFilename(),uploaded.name);
+  assert.equal(await readFile(await original.path(),'utf8'),csv);
+  await tab.keyboard.press('Escape');
+  await drawer(tab).waitFor({state:'hidden'});
+  assert.ok(await source.evaluate(el=>document.activeElement===el));
+  assert.equal(await field(tab).inputValue(),'继续整理明天的新闻');
   await capture(env,tab,'reply-files');
   const contentRequests=[];
   const route='**/v1'+task.base+'/review/files/*?diff=false';
@@ -1879,15 +1965,21 @@ async function drawerUi(env,engine,{start}) {
   const [chat,composer,panel,assistant]=bounds;
   assert.ok(chat.right<=panel.left+1 && composer.right<=panel.left+1 && panel.right===desktopSize.width && panel.height===desktopSize.height,JSON.stringify(bounds));
   assert.ok(Math.abs(assistant.left+assistant.width/2-(composer.left+composer.width/2))<2,JSON.stringify(bounds));
-  await button(drawer(tab),'源码').click();
-  await drawer(tab).locator('pre').getByText('# 今日新闻速览',{exact:true}).waitFor();
-  await button(drawer(tab),'预览').click();
+  await readOnly(drawer(tab));
+  assert.equal(await button(drawer(tab),'源码').count(),0);
+  await chooseView(tab,'源码');
+  await drawer(tab).locator('pre').filter({hasText:'# 今日新闻速览'}).waitFor();
+  await readOnly(drawer(tab));
+  await chooseView(tab,'预览');
   await drawer(tab).getByRole('heading',{name:title,exact:true}).waitFor();
   assert.equal(contentRequests.length,2);
-  await button(drawer(tab),'打开方式').click();
+  await button(drawer(tab),'文件操作').click();
+  await button(drawer(tab),'预览').and(tab.locator(':focus[aria-pressed=true]')).waitFor();
+  await tab.keyboard.press('ArrowDown');
+  await button(drawer(tab),'源码').and(tab.locator(':focus')).waitFor();
   await tab.keyboard.press('Escape');
   await tab.getByRole('link',{name:'在新标签页打开'}).waitFor({state:'hidden'});
-  await button(drawer(tab),'打开方式').click();
+  await button(drawer(tab),'文件操作').click();
   const popup=tab.waitForEvent('popup');
   await drawer(tab).getByRole('link',{name:'在新标签页打开'}).click();
   const full=await popup;
@@ -1904,13 +1996,14 @@ async function drawerUi(env,engine,{start}) {
   await tab.mouse.move(960,grip.y+80);
   await tab.mouse.up();
   await tab.waitForFunction(()=>document.querySelector('.ws-file-dock')?.clientWidth===639);
-  await button(drawer(tab),'打开方式').click();
+  await button(drawer(tab),'文件操作').click();
   assert.equal(await drawer(tab).getByRole('link',{name:/文件详情|查看全部/}).count(),0);
   await capture(env,tab,'reply-open-dark');
   await tab.keyboard.press('Escape');
   await tab.setViewportSize(desktopSize);
   await openFile(tab,'数据.csv');
-  await button(drawer(tab),'B2 38').waitFor();
+  await drawer(tab).getByRole('cell',{name:'38',exact:true}).waitFor();
+  await readOnly(drawer(tab));
   assert.equal(await drawer(tab).count(),1);
   assert.equal(await drawer(tab).getByText(title,{exact:true}).count(),0);
   await button(drawer(tab),'全屏展开').click();
@@ -1939,21 +2032,53 @@ async function drawerUi(env,engine,{start}) {
   await drawer(archive).waitFor({state:'hidden'});
   await field(archive).waitFor();
   await archive.close();
+  const media=await desktopChat(env,await env.conversation('查看附件'));
+  await checkSentPreviews(media,(name,mime,bytes)=>env.upload(name,bytes,mime),async attachments=>{
+    engine.next([pass]);
+    await env.request(new URL(media.url()).pathname+'/turns',{...send('预览这些附件'),attachments});
+  });
+  await media.close();
+  await tab.evaluate(()=>localStorage.setItem('wency.locale','en-US'));
+  await tab.reload();
+  await source.click();
+  const english=tab.getByRole('complementary',{name:'File preview'});
+  await english.getByRole('cell',{name:'38',exact:true}).waitFor();
+  await button(english,'Download').waitFor();
+  await button(english,'File actions').click();
+  const openUpload=tab.waitForEvent('popup');
+  await english.getByRole('link',{name:'Open in new tab'}).click();
+  const originalTab=await openUpload;
+  await originalTab.getByRole('cell',{name:'38',exact:true}).waitFor();
+  await originalTab.getByRole('heading',{name:uploaded.name,exact:true}).waitFor();
+  await originalTab.close();
+  await row.click();
+  await english.getByRole('heading',{name:title,exact:true}).waitFor();
+  await button(english,'File actions').click();
+  await button(english,'Source').click();
+  await english.locator('pre').filter({hasText:'# 今日新闻速览'}).waitFor();
   await tab.close();
-  console.log('PASS reply drawer: direct list, first click, retry, Markdown/source, new tab, switching, fullscreen, focus, draft and reload');
+  console.log('PASS reply drawer: Chinese/English, sent files, read-only preview, exact download, first click, retry, Markdown/source, new tab, switching, fullscreen, focus, draft and reload');
 }
 
 const openReview=async page=>{
   const direct=page.getByRole('link',{name:/^(查看交付|查看文件记录)$/}).first();
-  const file=page.locator('.ws-output').first();
+  const file=page.getByRole('list',{name:'回复文件'}).locator('.ws-output').first();
   await direct.or(file).first().waitFor();
   if (await direct.isVisible()) await direct.click();
   else {
     await file.click();
+    await button(drawer(page),'文件操作').click();
     await drawer(page).getByRole('link',{name:/^查看全部 \d+ 个文件$/}).click();
   }
   await page.getByRole('article',{name:'交付审阅'}).waitFor();
 };
+async function checkCsv(page,count,name='report.csv') {
+  const table=page.getByRole('table',{name,exact:true});
+  await table.waitFor();
+  assert.equal(await table.locator('tbody tr').count(),count);
+  assert.deepEqual(await table.getByRole('columnheader').allTextContents(),['id','name']);
+  assert.doesNotMatch(await page.locator('.ws-review').innerText(),/首行为表头|共享工作区 · 期间变化|已记录检测结果|\d+ 条数据|\d+ 字节/);
+}
 const changeRow=(page,name)=>page.locator('.ws-change').filter({hasText:name}).getByRole('button');
 async function deliveryUi(env,engine,helpers) {
   const {request,root,alice,restart}=env;
@@ -1966,10 +2091,9 @@ async function deliveryUi(env,engine,helpers) {
   assert.equal(await pc.locator('.ws-output').count(),1);
   assert.equal(await pc.locator('.ws-message .ws-review').count(),0);
   await openFile(pc,'report.csv');
-  await visible(drawer(pc),'共享工作区 · 期间变化');
-  await visible(drawer(pc),'5 条数据');
-  await button(pc,'B2 A').click();
-  await visible(pc,'已选 · B2');
+  await checkCsv(drawer(pc),5);
+  await drawer(pc).getByRole('cell',{name:'A',exact:true}).first().waitFor();
+  await readOnly(drawer(pc));
   await pc.locator(".ws-output-checks summary").click();
   const proof=await request(good.url);
   assert.equal(proof.checks.length,1);
@@ -1980,8 +2104,7 @@ async function deliveryUi(env,engine,helpers) {
   console.log('PASS UX04.5 shared directory changes available at origin with real check version, input originals excluded');
   await openReview(pc);
   await visible(pc,'验证通过');
-  await visible(pc,'5 条数据');
-  assert.equal(await pc.locator('.ws-review tbody tr').count(),5);
+  await checkCsv(pc,5);
   assert.equal(await pc.getByText('原件未改',{exact:true}).count(),2);
   await capture(env,pc,'passed-second');
   const save=pc.waitForEvent('download');
@@ -1993,15 +2116,15 @@ async function deliveryUi(env,engine,helpers) {
   await visible(pc,'+5,E');
   await capture(env,pc,'diff-desktop');
   await changeRow(pc,'first.csv').click();
-  await visible(pc,'3 条数据');
+  await checkCsv(pc,3,'first.csv');
   assert.ok(await button(pc,'查看差异').isDisabled());
   await openReview(otherTab);
-  await visible(otherTab,'5 条数据');
+  await checkCsv(otherTab,5);
   await capture(env,otherTab,'passed-desktop');
   await changeRow(otherTab,'first.csv').click();
-  await visible(otherTab,'3 条数据');
+  await checkCsv(otherTab,3,'first.csv');
   await changeRow(otherTab,'report.csv').click();
-  await visible(otherTab,'5 条数据');
+  await checkCsv(otherTab,5);
   await button(otherTab,'确认结果').click();
   await visible(otherTab,'已确认');
   await visible(pc,'已确认');
@@ -2017,11 +2140,11 @@ async function deliveryUi(env,engine,helpers) {
   await openReview(edit);
   await visible(edit,'验证失败');
   await visible(edit,'退出码 1');
-  await visible(edit,'6 条数据');
+  await checkCsv(edit,6);
   await capture(env,edit,'failed-desktop');
   const revise=await desktopChat(env,bad.path);
   await openReview(revise);
-  await visible(revise,'6 条数据');
+  await checkCsv(revise,6);
   await button(revise,'要求修改').click();
   await field(revise,'修改要求').fill('请按编号去重并重新验证');
   assert.ok(await button(revise,'发送修改要求').isDisabled());
@@ -2052,11 +2175,11 @@ async function deliveryUi(env,engine,helpers) {
   await retained.status('completed');
   const retired=await desktopChat(env,retained.path);
   await openReview(retired);
-  await visible(retired,'5 条数据');
+  await checkCsv(retired,5);
   await writeFile(join(helpers.workspace,'report.csv'),'updated');
   await button(retired,'刷新交付记录').click();
   await visible(retired,'验证已过期');
-  await visible(retired,'5 条数据');
+  await checkCsv(retired,5);
   await capture(env,retired,'stale-desktop');
   await rename(join(root,'snapshots',alice.user_id),join(root,'retired-web'));
   await button(retired,'刷新交付记录').click();
@@ -2091,20 +2214,31 @@ async function conversationUi(env,engine,helpers) {
   await button(pc,'地区报价.csv').waitFor();
   assert.deepEqual(await pc.locator('.ws-output').allTextContents(),['地区报价.csv','price.ts']);
   await openFile(pc,'price.ts');
-  await button(drawer(pc),'查看差异').click();
-  await pc.getByRole('button',{name:'选择第 2 行',exact:true}).click();
-  await visible(pc,'已选 · 第 2 行');
+  await chooseView(pc,'查看差异');
+  await drawer(pc).locator('[data-line="+"]').filter({hasText:'return total;'}).waitFor();
+  await readOnly(drawer(pc));
   await capture(env,pc,'ux04-code');
-  await button(pc,"针对所选内容修改").click();
-  await pc.locator(".ws-edit-target").getByText("第 1 版 · 第 2 行",{exact:true}).waitFor();
-  await button(pc,"移除修改对象").click();
+  await pc.keyboard.press('Escape');
   await drawer(pc).waitFor({state:'hidden'});
   await openFile(secondTab,'地区报价.csv');
-  await button(secondTab,'B2 38').click();
+  await drawer(secondTab).getByRole('cell',{name:'38',exact:true}).waitFor();
+  await readOnly(drawer(secondTab));
   await capture(env,secondTab,'ux04-cell');
-  await button(secondTab,"针对所选内容修改").click();
+  await secondTab.keyboard.press('Escape');
+  const me=await request('/me');
+  const draftKey='wency.draft.v2:'+JSON.stringify([me.user.id,me.device_id,'chat:'+origin.turn.conversation_id]);
+  async function restoreLegacyDraft(tab,review,conversation,edition,location) {
+    const file=changed(review,'地区报价.csv');
+    const edit={turn:review.turn_id,conversation,key:file.key,path:file.path,version:review.version,signoff:review.signoff_version,edition,location};
+    await tab.evaluate(({key,edit})=>{
+      const draft=JSON.parse(localStorage.getItem(key) || '{}');
+      localStorage.setItem(key,JSON.stringify({...draft,edit,choice:null}));
+    },{key:draftKey,edit});
+    await tab.reload();
+    await button(tab,'移除修改对象').waitFor();
+  }
   await field(secondTab).fill('把苏州的金额改成两位小数');
-  await secondTab.reload();
+  await restoreLegacyDraft(secondTab,original,origin.turn.conversation_id,1,'B2');
   await secondTab.locator('.ws-edit-target').getByText('第 1 版 · B2',{exact:true}).waitFor();
   assert.equal(await field(secondTab).inputValue(),'把苏州的金额改成两位小数');
   const gate=engine.gate();
@@ -2148,15 +2282,14 @@ async function conversationUi(env,engine,helpers) {
   assert.equal(await button(secondTab,'重试上条').count(),0);
   assert.equal(await field(secondTab).inputValue(),'');
   await capture(env,secondTab,'ux04-ready-desktop');
-  console.log('PASS UX04.1 multi-file priority, code line, CSV cell, scoped version, one revision after lost ack, update at origin and pinned downloads');
+  console.log('PASS UX04.1 multi-file priority, read-only diff and CSV, legacy draft with scoped version, one revision after lost ack, update at origin and pinned downloads');
 
   await field(pc).fill('无锡的金额也改为两位小数');
-  await openFile(pc,'地区报价.csv');
-  await button(drawer(pc),'修改 地区报价.csv').click();
-  await button(pc,'移除修改对象').waitFor();
+  await restoreLegacyDraft(pc,await request('/turns/'+revision.turn_id+'/review'),revision.conversation_id,2);
   await pc.locator('.ws-edit-target').getByText('第 2 版',{exact:true}).waitFor();
   assert.equal(await field(pc).inputValue(),'无锡的金额也改为两位小数');
   engine.next([{calls:[write('地区报价.csv',final)]},{text:'两地的报价均已更新。'}]);
+  await button(pc,'发送修改要求').and(pc.locator(':enabled')).waitFor();
   await field(pc).press('Enter');
   await visible(atOrigin(pc),'两地的报价均已更新。');
   await pc.reload();
@@ -2173,10 +2306,10 @@ async function conversationUi(env,engine,helpers) {
   assert.equal(await bytes(pc,'地区报价.csv'),revised);
   await button(pc,'返回最新版').click();
   engine.next([{failure:true}]);
-  await openFile(pc,'地区报价.csv');
-  await button(drawer(pc),'修改 地区报价.csv').click();
-  await button(pc,'移除修改对象').waitFor();
+  const latest=(await row()).revisions.at(-1);
+  await restoreLegacyDraft(pc,await request('/turns/'+latest.turn_id+'/review'),latest.conversation_id,3);
   await field(pc).fill('增加一列税额');
+  await button(pc,'发送修改要求').and(pc.locator(':enabled')).waitFor();
   await field(pc).press('Enter');
   await visible(atOrigin(pc),'修改失败，已保留第 3 版');
   await writeFile(join(workspace,'地区报价.csv'),'later version');
@@ -2189,17 +2322,16 @@ async function conversationUi(env,engine,helpers) {
   const prior=await request('/turns/'+revision.turn_id+'/review');
   assert.equal(prior.can_decide,false);
   await field(pc).fill('基于这版做一份副本');
+  const downloaded=await bytes(pc,'地区报价.csv');
+  assert.equal(downloaded,revised);
   const copying=pc.waitForResponse(r=>r.request().method()==='POST' && r.url().endsWith('/v1/files'));
-  await openFile(pc,'地区报价.csv');
-  await button(drawer(pc),'修改 地区报价.csv').click();
+  await pc.getByLabel('上传对话附件').setInputFiles({name:'地区报价.csv',mimeType:'text/csv',buffer:Buffer.from(downloaded)});
   const copy=await (await copying).json();
-  await button(pc,'移除 地区报价.csv 第 2 版副本').waitFor();
+  await button(pc,'移除 地区报价.csv').waitFor();
   assert.equal(await request('/files/'+copy.id),revised);
   assert.equal(await field(pc).inputValue(),'基于这版做一份副本');
-  await visible(pc,'第 2 版副本');
   await pc.reload();
-  await button(pc,'移除 地区报价.csv 第 2 版副本').waitFor();
-  await visible(pc,'第 2 版副本');
+  await button(pc,'移除 地区报价.csv').waitFor();
   assert.equal(await field(pc).inputValue(),'基于这版做一份副本');
   assert.equal((await row()).revisions.length,3);
   assert.equal(await bytes(pc,'地区报价.csv'),final);
@@ -2217,7 +2349,7 @@ async function conversationUi(env,engine,helpers) {
   await field(pc).press('Enter');
   const sentCopy=await sendCopy;
   const payload=sentCopy.request().postDataJSON();
-  assert.equal(payload.text,'附件 1 · 第 2 版副本\n基于这版做一份副本');
+  assert.equal(payload.text,'基于这版做一份副本');
   assert.deepEqual(payload.attachments,[copy.id]);
   await visible(pc.getByLabel('对话消息'),'已生成独立副本。');
   const copyTurn=await sentCopy.json();
@@ -2277,13 +2409,16 @@ async function conversationUi(env,engine,helpers) {
   assert.ok(hit);
   await reader.mouse.click(hit.x+hit.width/2,hit.y+hit.height/2);
   await observe('clicked');
-  await button(drawer(reader),'修改 原始报价.csv').click();
-  await button(reader,'移除修改对象').waitFor();
-  await observe('editing');
+  await drawer(reader).getByRole('cell',{name:'38',exact:true}).waitFor();
+  await readOnly(drawer(reader));
+  await reader.keyboard.press('Escape');
+  await drawer(reader).waitFor({state:'hidden'});
+  await observe('closed');
   const waitHistory=engine.gate();
   engine.next([{calls:[write('原始报价.csv',revised)],gate:waitHistory},{text:'早先的报价已更新。'}]);
-  await field(reader).fill('把金额改成两位小数');
-  await field(reader).press('Enter');
+  const archived=await request(earlier.base+'/review');
+  await request(earlier.base+'/review/revise',{file_keys:[changed(archived,'原始报价.csv').key],
+    feedback:'把金额改成两位小数',version:archived.signoff_version,client_msg_id:randomUUID()});
   await waitHistory.wait();
   await visible(old,'正在修改');
   await observe('running');
@@ -2337,26 +2472,28 @@ async function conversationUi(env,engine,helpers) {
     const report=await start("制作季度简报");
     await report.status("completed");
     const otherTab=await desktopChat(env,report.path);
+    let inspected;
+    otherTab.on('response',response=>{
+      if (response.request().method()==='POST' && response.url().endsWith('/v1/file-checks')) inspected=response;
+    });
     await openFile(otherTab,"季度简报.pdf");
-    await button(otherTab,"标记第 1 页右上").click({timeout:15000});
-    await visible(otherTab,"已选 · 第 1 页右上");
+    await drawer(otherTab).getByRole('img',{name:'第 1 页预览'}).waitFor({timeout:15000});
+    await readOnly(drawer(otherTab));
     const digest=createHash("sha256").update(doc).digest("hex");
-    assert.equal(await otherTab.getByText("PDF 预览",{exact:true}).getAttribute("title"),"SHA-256 "+digest);
+    assert.ok(inspected?.ok());
+    assert.equal((await inspected.json()).sha256,digest);
+    assert.equal(await drawer(otherTab).locator('.up-inspector header').count(),0);
     await capture(env,otherTab,"ux04-document");
-    await button(otherTab,"针对所选内容修改").click();
-    await otherTab.locator(".ws-edit-target").getByText("第 1 版 · 第 1 页右上",{exact:true}).waitFor();
-    await field(otherTab).fill("把标题改为下一季度");
+    await otherTab.keyboard.press('Escape');
+    const reviewed=await request(report.base+'/review');
     engine.next([{text:"已按要求调整标题。"}]);
-    const sending=otherTab.waitForRequest(r=>r.url().endsWith("/review/revise"));
-    await button(otherTab,"发送修改要求").click();
-    const feedback=(await sending).postDataJSON();
-    assert.equal(feedback.feedback,"季度简报.pdf · 版本 "+digest.slice(0,12)+" · 第 1 页右上\n把标题改为下一季度");
-    assert.equal(feedback.file_keys.length,1);
+    await request(report.base+'/review/revise',{file_keys:[changed(reviewed,'季度简报.pdf').key],
+      feedback:'把标题改为下一季度',version:reviewed.signoff_version,client_msg_id:randomUUID()});
     await visible(otherTab.locator('[data-reply-turn="'+report.turn.id+'"]'),"已按要求调整标题。");
     await button(otherTab,"上一版").click();
     assert.equal(await bytes(otherTab,"季度简报.pdf"),doc);
     await otherTab.close();
-    console.log('PASS UX04.3 rendered PDF, marked upper-right region, scoped feedback includes page and exact document hash');
+    console.log('PASS UX04.3 read-only PDF, verified document hash, earlier version download after a revision');
   }
 }
 

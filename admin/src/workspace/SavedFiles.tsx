@@ -2,7 +2,7 @@ import { tr } from "@/i18n";
 import { useState } from "react";
 import { Check, Search, X } from "lucide-react";
 import { FilePages, useFilePage } from "./FileList";
-import { formatBytes, formatRelative } from "@/api";
+import { formatRelative } from "@/api";
 import { useAuth } from "@/auth";
 import type { StoredFile } from "@/types";
 import type { AddFiles } from "./materials";
@@ -53,15 +53,13 @@ export function SavedFiles({ current, add, close }: { current: DraftFile[]; add:
               >
                 <span>
                   {f.name}
-                  <small>
-                    {formatBytes(f.size)} · {formatRelative(f.created_at)}
-                  </small>
+                  <small>{formatRelative(f.created_at)}</small>
                 </span>
                 {(ready || selected) && <Check size={16} strokeWidth={1.5} />}
               </button>
             );
           })}
-          {!list.length && <p>{query ? tr("换个文件名试试") : tr("可从本机选择文件")}</p>}
+          {!list.length && <p>{query ? tr("换个文件名试试") : tr("暂无文件")}</p>}
         </div>
       )}
       {!files.loading && !files.error && <FilePages page={page} more={files.more} go={go} />}

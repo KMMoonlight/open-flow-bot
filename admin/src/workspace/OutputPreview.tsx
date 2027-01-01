@@ -1,27 +1,29 @@
 import { tr } from "@/i18n";
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { ChevronDown, Copy, Download, ExternalLink, FileText, FolderOpen, Loader2, PencilLine } from "lucide-react";
-import { api, downloadFile, fileBlob, formatBytes } from "@/api";
+import { Check, Code, Copy, Download, ExternalLink, Eye, FileCheck2, Files, FileText, FolderOpen, GitCompare, Loader2, MoreHorizontal } from "lucide-react";
+import { api, downloadFile, fileBlob } from "@/api";
 import { useAuth } from "@/auth";
 import { useAsync, useDocumentTitle } from "@/hooks";
 import { desktop, windowDragRegion } from "@/desktop/bridge";
 import { ErrorBanner, useToast } from "@/components/ui";
-import { Tabs, type TabOption } from "@/components/primitives";
 import { enterMenu } from "@/components/motion";
 import type { Attachment, FileText as ExtractedText } from "@/types";
+import type { CheckFile } from "@/api-types/CheckFile";
 import type { TaskReview } from "@/api-types/TaskReview";
-import { FileMarkdown, FilePreview } from "./FileCheck";
-import { ReviewPreview } from "./ReviewPreview";
+import { FileMarkdown, FilePreview, Inspector } from "./FileCheck";
+import { FileContents, ReviewPreview } from "./ReviewPreview";
 import { reasonNames } from "./reviewText";
-import { codeFile, type EditChoice } from "./reviewTargets";
+import { codeFile } from "./reviewTargets";
 import { useAction } from "./useAction";
 import "./review.css";
 
-type Mode = "preview" | "source" | "diff";
+const viewIcons = { preview: Eye, source: Code, diff: GitCompare, inspect: FileCheck2 };
+type Mode = keyof typeof viewIcons;
+type View = { value: Mode; label: string };
 type PreviewProps = {
   token: string; turn: string | null; fileKey: string; name?: string; attachment?: Attachment;
-  review?: string | null; known?: TaskReview; refresh?: () => void; edit?: (choice: EditChoice) => void;
+  review?: string | null; known?: TaskReview; refresh?: () => void;
   standalone?: boolean; listedCount?: number;
 };
 
@@ -66,23 +68,28 @@ function AttachmentText({ token, file, markdown }: { token: string; file: Attach
     api.get<ExtractedText>(`/v1/files/${encodeURIComponent(file.id)}/text`, token, { limit: 20000 }, signal), [token, file.id]);
   if (error) return <ErrorBanner message={error} onRetry={reload} />;
   if (!data) return <p role="status" className="ws-review-notice">{tr("正在读取文件…")}</p>;
+  if (!data.text) return <p className="ws-review-notice">{tr("下载查看文件内容。")}</p>;
+  if (!markdown) return <FileContents name={file.name} data={{ ...data, binary: false }} diff={false} />;
   return <>
     {data.truncated && <p className="ws-review-notice">{tr("下载查看完整文件。")}</p>}
-    {markdown ? <FileMarkdown text={data.text} /> : <pre className="ws-document-preview">{data.text || tr("下载查看文件内容。")}</pre>}
+    <FileMarkdown text={data.text} />
   </>;
 }
 
-function FileActions({ path, token, name, link }: {
+function FileActions({ path, token, name, link, views, mode, onChange, allFiles }: {
   path?: string; token: string; name: string; link?: string;
+  views: View[]; mode: Mode; onChange: (view: Mode) => void; allFiles?: { url: string; count: number };
 }) {
   const { run, busy, error } = useAction();
   const [open, setOpen] = useState(false);
   const group = useRef<HTMLDivElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const toast = useToast();
   const filename = name.split("/").at(-1) || "result";
   useEffect(() => {
     if (!open) return;
+    menu.current?.querySelector<HTMLElement>("button, a")?.focus({ preventScroll: true });
     const outside = (event: Event) => {
       if (!group.current?.contains(event.target as Node)) setOpen(false);
     };
@@ -107,6 +114,13 @@ function FileActions({ path, token, name, link }: {
   }
   return <>
     <div className="ws-open-actions" ref={group} onKeyDown={event => {
+      if (event.nativeEvent.isComposing) return;
+      if (open && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+        const items = Array.from(menu.current?.querySelectorAll<HTMLElement>("button, a") ?? []);
+        const index = items.findIndex(el => el === document.activeElement);
+        event.preventDefault();
+        items[(index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus();
+      }
       if (open && event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
@@ -116,31 +130,47 @@ function FileActions({ path, token, name, link }: {
       {path && <button type="button" className="ws-icon" aria-label={tr("下载")} title={tr("下载")} disabled={busy} onClick={() => save()}>
         {busy ? <Loader2 size={16} strokeWidth={1.5} className="animate-spin" /> : <Download size={16} strokeWidth={1.5} />}
       </button>}
-      {(link || desktop) && <button type="button" ref={trigger} aria-expanded={open} disabled={busy} onClick={() => setOpen(!open)}>
-        {tr("打开方式")}<ChevronDown size={16} strokeWidth={1.5} />
-      </button>}
+      <button type="button" className="ws-icon" ref={trigger} aria-label={tr("文件操作")} title={tr("文件操作")}
+        aria-expanded={open} disabled={busy} onClick={() => setOpen(!open)}>
+        <MoreHorizontal size={16} strokeWidth={1.5} />
+      </button>
       {open && <div className="ws-open-menu" ref={enterMenu}>
-        {link && !desktop && <Link to={link} target="_blank" rel="noopener noreferrer" onClick={close}>
-          <ExternalLink size={16} strokeWidth={1.5} />{tr("在新标签页打开")}</Link>}
-        {desktop && path && /\.(txt|md|markdown|csv|tsv|pdf|docx|xlsx|pptx|png|jpe?g|gif|webp|avif|bmp|mp3|m4a|wav|mp4|mov|json)$/i.test(name) &&
-          <button type="button" onClick={() => save("open")}><ExternalLink size={16} strokeWidth={1.5} />{tr("保存并用默认应用打开")}</button>}
-        {desktop && path && (codeFile(name) || /\.(txt|md|markdown|csv|tsv|log)$/i.test(name)) &&
-          <button type="button" onClick={() => save("text")}><FileText size={16} strokeWidth={1.5} />{tr("保存并用「文本编辑」打开")}</button>}
-        {desktop && path && <button type="button" onClick={() => save("reveal")}><FolderOpen size={16} strokeWidth={1.5} />{tr("保存并在访达中显示")}</button>}
-        <button type="button" onClick={() => {
-          close();
-          void run(async () => {
-            await navigator.clipboard.writeText(name);
-            toast.push(name === filename ? tr("已复制文件名") : tr("已复制路径"));
-          });
-        }}><Copy size={16} strokeWidth={1.5} />{name === filename ? tr("复制文件名") : tr("复制路径")}</button>
+        <div ref={menu} role="group" aria-label={tr("文件操作")}>
+          {views.length > 1 && <div className="ws-view-options" role="group" aria-label={tr("文件视图")}>
+            {views.map(view => {
+              const Icon = viewIcons[view.value];
+              return <button key={view.value} type="button" aria-pressed={mode === view.value}
+                onClick={() => { onChange(view.value); close(); }}>
+                <Icon size={16} strokeWidth={1.5} />{view.label}
+                {mode === view.value && <Check size={16} strokeWidth={1.5} />}
+              </button>;
+            })}
+          </div>}
+          {allFiles && <Link to={allFiles.url} onClick={close}>
+            <Files size={16} strokeWidth={1.5} />{tr("查看全部 {0} 个文件", allFiles.count)}</Link>}
+          {link && !desktop && <Link to={link} target="_blank" rel="noopener noreferrer" onClick={close}>
+            <ExternalLink size={16} strokeWidth={1.5} />{tr("在新标签页打开")}</Link>}
+          {desktop && path && /\.(txt|md|markdown|csv|tsv|pdf|docx|xlsx|pptx|png|jpe?g|gif|webp|avif|bmp|mp3|m4a|wav|mp4|mov|json)$/i.test(name) &&
+            <button type="button" onClick={() => save("open")}><ExternalLink size={16} strokeWidth={1.5} />{tr("保存并用默认应用打开")}</button>}
+          {desktop && path && (codeFile(name) || /\.(txt|md|markdown|csv|tsv|log)$/i.test(name)) &&
+            <button type="button" onClick={() => save("text")}><FileText size={16} strokeWidth={1.5} />{tr("保存并用「文本编辑」打开")}</button>}
+          {desktop && path && <button type="button" onClick={() => save("reveal")}><FolderOpen size={16} strokeWidth={1.5} />{tr("保存并在访达中显示")}</button>}
+          <button type="button" onClick={() => {
+            close();
+            void run(async () => {
+              await navigator.clipboard.writeText(name);
+              toast.push(name === filename ? tr("已复制文件名") : tr("已复制路径"));
+            });
+          }}><Copy size={16} strokeWidth={1.5} />{name === filename ? tr("复制文件名") : tr("复制路径")}</button>
+        </div>
       </div>}
     </div>
     {error && <ErrorBanner message={error} />}
   </>;
 }
 
-export default function OutputPreview({ token, turn, fileKey, name, attachment, edit, known, refresh, review, standalone, listedCount }: PreviewProps) {
+export default function OutputPreview({ token, turn, fileKey, name, attachment, known, refresh, review, standalone, listedCount }: PreviewProps) {
+  const { me } = useAuth();
   const base = "/v1/turns/" + encodeURIComponent(turn ?? "") + "/review";
   const query = useAsync(signal => !known && turn ? api.get<TaskReview>(base, token, undefined, signal) : Promise.resolve(null),
     [base, token, !!known]);
@@ -159,50 +189,48 @@ export default function OutputPreview({ token, turn, fileKey, name, attachment, 
   const media = mediaKind(label, attachment?.mime);
   const markdown = /\.(md|markdown)$/i.test(label);
   const diff = !!file?.can_diff && (mode === "diff" || !available);
-  const tabs: TabOption<Mode>[] = [];
-  if (available) tabs.push({ value: "preview", label: tr("预览") });
-  if (available && markdown && (file?.can_preview ?? true)) tabs.push({ value: "source", label: tr("源码") });
-  if (file?.can_diff) tabs.push({ value: "diff", label: tr("查看差异") });
-  const revise = edit && file?.can_select && data ? (location?: string, sha256?: string) =>
-    edit({ key: file.key, location, source: data, sha256 }) : undefined;
+  const views: View[] = [];
+  if (available) views.push({ value: "preview", label: tr("预览") });
+  if (available && markdown && (file?.can_preview ?? true)) views.push({ value: "source", label: tr("源码") });
+  if (file?.can_diff) views.push({ value: "diff", label: tr("查看差异") });
+  const source: CheckFile | undefined = turn ? { kind: "turn", id: turn, key: fileKey, sha256: null } :
+    attachment && { kind: "upload", id: attachment.id, key: null, sha256: attachment.sha256 };
+  const inspect = source && available && me?.capabilities?.includes("file_review") && /\.(csv|md)$/i.test(label);
+  if (inspect) views.push({ value: "inspect", label: tr("检查文件") });
+  const allFiles = review && listedCount !== undefined && data && data.files.length > listedCount
+    ? { url: review, count: data.files.length } : undefined;
   const Heading = standalone ? "h1" : "h2";
-  const size = file?.size ?? attachment?.size;
   return <>
     <header className="ws-output-heading" {...windowDragRegion}>
       <Heading title={label}>{title}</Heading>
-      <FileActions path={path} token={token} name={label} link={standalone ? undefined : link} />
+      {deleted && <span>{tr("已删除")}</span>}
+      <FileActions path={path} token={token} name={label} link={standalone ? undefined : link}
+        views={views} mode={diff ? "diff" : mode} onChange={setMode} allFiles={allFiles} />
     </header>
-    <div className="ws-output-tools">
-      {tabs.length > 1 && <Tabs items={tabs} value={diff ? "diff" : mode} onChange={setMode} ariaLabel={tr("文件视图")} />}
-      {deleted ? <span>{tr("已删除")}</span> : size != null && <span>{formatBytes(size)}</span>}
-      {revise && <button type="button" aria-label={tr("修改 ") + label} onClick={() => revise()}><PencilLine size={16} strokeWidth={1.5} />{tr("修改")}</button>}
-    </div>
     <div className="ws-review ws-output-preview" key={diff ? "diff" : "file"}>
       {query.error ? <ErrorBanner message={query.error} onRetry={reload} /> :
         turn && !data ? <p className="ws-review-notice" role="status">{tr("正在打开这一版…")}</p> :
+        inspect && mode === "inspect" ? <div className="up-page"><Inspector compact source={source} /></div> :
         media && path && !diff ? <Media kind={media} path={path} token={token} name={label} /> :
         turn && file && (available || diff) ?
           <ReviewPreview key={String(diff)} turn={turn} file={file} base={base} token={token} refresh={reload}
-            initialDiff={diff} markdown={markdown && mode === "preview"} revise={revise} compact /> :
-        attachment && !file ? <FilePreview name={attachment.name} source={{ kind: "upload", id: attachment.id, key: null, sha256: attachment.sha256 }} compact>
+            initialDiff={diff} markdown={markdown && mode === "preview"} compact /> :
+        attachment && !file && source ? <FilePreview name={attachment.name} source={source} compact>
           <AttachmentText token={token} file={attachment} markdown={markdown && mode === "preview"} />
         </FilePreview> :
         <div className="ws-review-notice" role="status">
           {file?.reason && reasonNames[file.reason] || tr("这一版已失效")}
           <button type="button" className="up-link" onClick={reload}>{tr("重新读取")}</button>
         </div>}
-      {data && <footer className="ws-file-evidence">
-        {review && listedCount !== undefined && data.files.length > listedCount &&
-          <Link className="up-link" to={review}>{tr("查看全部 {0} 个文件", data.files.length)}</Link>}
-        {data.shared && file?.kind !== "attachment" && <span>{tr("共享工作区 · 期间变化")}</span>}
-        {data.checks.length > 0 && <details className="ws-output-checks">
+      {!!data?.checks.length && <footer className="ws-file-evidence">
+        <details className="ws-output-checks">
           <summary>{tr("自动检查 · {0} 项", data.checks.length)}</summary>
           {data.checks.map((check, i) => <div key={i}>
             <code>{check.command}</code> · {check.summary}
             {check.version && <span>{tr(" · 受检版本 ")}<code title={check.version}>{check.version.slice(0, 12)}</code>
               {data.version && check.version !== data.version && tr(" · 属于先前内容")}</span>}
           </div>)}
-        </details>}
+        </details>
       </footer>}
     </div>
   </>;

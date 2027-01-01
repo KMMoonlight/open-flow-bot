@@ -202,7 +202,15 @@ async function web(ctx){
  await pc.getByRole('checkbox',{name:'自动返工一次'}).check();
  await capture(ctx,pc,'boards-plan');
  await button(pc,'创建任务').click();
- await button(pc,'批准写入').click();
+ const write = pc.locator('[data-board-task="T1"]');
+ await button(write,'批准写入').waitFor();
+ assert.match(await write.innerText(),/单次 \d+ tokens.*交付\.csv/);
+ assert.doesNotMatch(await write.innerText(),/重试 0/);
+ const originals = write.getByText('原件（2）',{exact:true});
+ await originals.click();
+ for(const name of ['一组.csv','二组.csv'])await visible(write,name);
+ await originals.click();
+ await button(write,'批准写入').click();
  await button(pc,'确认交付').waitFor();
  assert.match(visits.at(-1).feedback,/第 4 条数据起按原件首次出现的顺序/);
  await visible(pc,'自动核对 · 交付.csv · 第 2 版');

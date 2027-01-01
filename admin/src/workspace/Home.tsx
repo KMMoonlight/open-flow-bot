@@ -41,7 +41,7 @@ function Home() {
     <div className="ws-home-scroll">
       <section className="ws-welcome" key={activeBot?.id ?? "default"}>
         <BotAvatar bot={activeBot} size="xl" />
-        <StartOptions fileCount={attachments.length} />
+        <StartOptions />
       </section>
     </div>
     <div className="ws-composer-dock">

@@ -1,7 +1,7 @@
 import { tr } from "@/i18n";
 import { useState } from "react";
 import { ArrowLeft, Download, FileText, Pin, PinOff, Plus } from "lucide-react";
-import { errorMessage, formatBytes, formatDate } from "@/api";
+import { errorMessage, formatDate } from "@/api";
 import { Tabs } from "@/components/primitives";
 import { Button, ConfirmDialog, ErrorBanner, Input, Modal } from "@/components/ui";
 import { useAsync, useDebounced } from "@/hooks";
@@ -85,7 +85,7 @@ export function TeamFiles({ base, token, initial, canSend, canManage, close, att
         message ? <div className="space-y-2">
           <p className="text-meta text-ink-muted">{message.display_name} · {formatDate(message.created_at)}</p>
           <p className="whitespace-pre-wrap break-words">{message.content}</p>
-          {message.files.map(file => <p key={file.id} className="break-all">{file.name} · {formatBytes(file.size)}</p>)}
+          {message.files.map(file => <p key={file.id} className="break-all">{file.name}</p>)}
         </div> : <pre className="whitespace-pre-wrap break-all text-body text-ink">{info.data.text || tr("文件内容为空")}</pre>
         : <>
         <div className="flex items-center gap-4">
@@ -98,7 +98,7 @@ export function TeamFiles({ base, token, initial, canSend, canManage, close, att
           <div className="mt-3 divide-y divide-hairline">
             {!rows.length && <p className="py-8 text-center text-body text-ink-muted">
               {q || page ? tr("没有匹配的群文件") : filter === "pinned" ? tr("还没有固定的群文件") :
-                filter === "mine" ? tr("你还没有发送文件") : tr("群成员在聊天中发送的文件会显示在这里。")}
+                filter === "mine" ? tr("你还没有发送文件") : tr("暂无群文件")}
             </p>}
             {rows.map(file => <div key={file.id} className="flex items-center gap-2 py-3">
               <button type="button" className="flex min-w-0 flex-1 items-center gap-3 text-left hover:text-primary-active"
@@ -110,7 +110,7 @@ export function TeamFiles({ base, token, initial, canSend, canManage, close, att
                     {file.pinned && <Pin size={14} strokeWidth={1.5} aria-label={tr("已固定")} className="shrink-0" />}
                   </span>
                   <span className="mt-1 block truncate text-meta text-ink-muted">
-                    {file.mine ? tr("我") : file.author} · {formatDate(file.created_at)} · {formatBytes(file.size)}
+                    {file.mine ? tr("我") : file.author} · {formatDate(file.created_at)}
                   </span>
                 </span>
               </button>

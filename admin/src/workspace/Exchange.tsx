@@ -359,7 +359,7 @@ function Detail({ room, data, reload, refreshing }: { data: Thread; refreshing: 
       )}
       {!sender && i.state === "offered" && (
         <div className="up-row">
-          <span>{tr("接手人 · ")}{name(mine)}{tr(" · 使用你的项目编辑权限，人工处理费用为零")}</span>
+          <span>{tr("接手人 · ")}{name(mine)} · {tr("使用你的项目编辑权限，人工处理免费。")}</span>
           <Button disabled={busy} onClick={() => act("take")}>
             {tr("接手这项工作")}
           </Button>
@@ -452,7 +452,7 @@ export function Exchanges({ room, reload }: Props) {
     <section className="up-card ws-exchange up-stack" aria-label={tr("分享与交接")}>
       <h2>{tr("分享与交接")}</h2>
       {focused && !room.exchanges.some((v) => v.id === focused) && (
-        <span role="status">{tr("分享已结束，当前项目资料见下方。")}</span>
+        <span role="status">{tr("分享已结束")}</span>
       )}
       {room.exchanges.map((n) => {
         const included = [n.sender, n.recipient].includes(room.info.membership);

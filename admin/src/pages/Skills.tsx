@@ -142,7 +142,6 @@ export function SkillsPage() {
         <Link to="/skills?tab=personal" aria-current={personal ? "page" : undefined}>{tr("个人技能")}</Link>
         {library && <Link to="/skills?tab=templates" aria-current={versions ? "page" : undefined}>{tr("技能版本")}</Link>}
       </nav>
-      {personal && <p className="mb-4 text-action text-ink-muted">{tr("在对话中也能创建技能，试试说「帮我把上面的流程整理成一个技能」。")}</p>}
       {target && <ImportDialog target={target} close={()=>setTarget(undefined)} done={item=>{
         setTarget(undefined);
         toast.push(tr("已安装 ")+item.package.name);
@@ -161,7 +160,7 @@ export function SkillsPage() {
         <Card>
           <EmptyState
             icon={Puzzle}
-            title={tr("添加第一个技能")}
+            title={tr("暂无个人技能")}
             action={
               <Button variant="primary" icon={Plus} onClick={openCreate}>
                 {tr("新建技能")}

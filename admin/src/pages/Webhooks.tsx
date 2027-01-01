@@ -210,12 +210,12 @@ export function WebhooksPage() {
       <button
         type="button"
         onClick={() => copyPath(webhook)}
-        className="webhook-copy btn btn-ghost h-7 gap-1 px-2 font-mono text-[12px]"
+        className="webhook-copy btn btn-ghost h-7 gap-1 px-2 text-[12px]"
         title={tr("复制触发地址")}
         aria-label={tr("复制触发地址 · {0}", webhook.name)}
       >
         <Copy size={16} strokeWidth={1.5} />
-        <span><span className="webhook-prefix">/v1/hooks/</span>{webhook.secret.slice(0, 8)}…</span>
+        <span>{tr("复制地址")}</span>
       </button>
     );
     const control = (
@@ -305,8 +305,7 @@ export function WebhooksPage() {
           ) : !rows.length ? (
             <EmptyState
               icon={WebhookIcon}
-              title={tr("添加第一个事件任务")}
-              description={tr("收到匹配的请求时，让助手按指令处理，或运行已有的定时任务。")}
+              title={tr("暂无事件任务")}
             />
           ) : compact ? (
             <ul className="divide-y divide-hairline" aria-label={tr("事件任务")}>
@@ -380,9 +379,11 @@ export function WebhooksPage() {
                 <option value="">{tr("使用提示词模板")}</option>
                 {draft.job_id && !jobs.data?.some(job=>job.id===draft.job_id) &&
                   <option value={draft.job_id}>{tr("原任务 · {0}", draft.job_id)}</option>}
-                {jobs.data?.map(job=><option key={job.id} value={job.id}>
-                  {job.name}{!job.enabled ? tr("（已暂停）") : ""}
-                </option>)}
+                {!!jobs.data?.length && <optgroup label={tr("运行已有任务")}>
+                  {jobs.data.map(job=><option key={job.id} value={job.id}>
+                    {job.name}{!job.enabled ? tr("（已暂停）") : ""}
+                  </option>)}
+                </optgroup>}
               </Select>
             </Field>}
             {!event && jobs.error && <ErrorBanner message={jobs.error} onRetry={jobs.reload} />}

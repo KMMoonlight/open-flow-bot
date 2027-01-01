@@ -20,7 +20,6 @@ import {
   api,
   downloadFile,
   errorMessage,
-  formatBytes,
   formatDate,
   uploadFile,
 } from "@/api";
@@ -212,15 +211,15 @@ export function FilesPage() {
       {files.error ? (
         <ErrorBanner message={files.error} onRetry={files.reload} />
       ) : selected && !files.loading && !rows.length ? (
-        <p>{tr("文件列表已更新，可以查看其他资料。")}</p>
+        <p>{tr("未找到所选文件。")}</p>
       ) : (
         <Card className="overflow-hidden">
           {files.loading ? (
-            <LoadingRows rows={4} columns={5} />
+            <LoadingRows rows={4} columns={4} />
           ) : !rows.length ? (
             <EmptyState
               icon={FolderOpen}
-              title={page > 0 ? tr("这一页的文件已更新") : term ? tr("没有匹配的文件") : tr("上传第一个文件")}
+              title={page > 0 ? tr("这一页的文件已更新") : term ? tr("没有匹配的文件") : tr("暂无文件")}
               description={!page && !term ? tr("单文件上限 50 MB") : undefined}
             />
           ) : (
@@ -229,7 +228,6 @@ export function FilesPage() {
                 <thead>
                   <tr>
                     <th>{tr("文件")}</th>
-                    <th>{tr("大小")}</th>
                     <th className="hidden md:table-cell">{tr("类型")}</th>
                     <th className="hidden lg:table-cell">{tr("上传时间")}</th>
                     <th className="w-[210px]">{tr("操作")}</th>
@@ -246,13 +244,10 @@ export function FilesPage() {
                           <div>
                             <div className="break-all font-semibold text-ink">{file.name}</div>
                             <div className="text-[12px] font-normal text-ink-muted sm:hidden">
-                              {formatBytes(file.size)} · {fileTypeLabel(file.mime, file.name)} · {formatDate(file.created_at)}
+                              {fileTypeLabel(file.mime, file.name)} · {formatDate(file.created_at)}
                             </div>
                           </div>
                         </div>
-                      </td>
-                      <td data-label={tr("大小")} className="hidden sm:table-cell whitespace-nowrap text-[12px] text-ink-muted">
-                        {formatBytes(file.size)}
                       </td>
                       <td data-label={tr("类型")} className="hidden md:table-cell">
                         <span className="text-[12px] text-ink-muted" title={file.mime}>{fileTypeLabel(file.mime, file.name)}</span>
@@ -304,7 +299,7 @@ export function FilesPage() {
       <Modal
         open={Boolean(preview || inspecting)}
         onClose={closePreview}
-        title={inspecting ? tr("文件预览") : preview ? tr("提取的文本 · {0}", preview.name) : tr("提取的文本")}
+        title={preview?.name || inspectedFile?.name || tr("文件预览")}
         width="max-w-3xl"
         footer={
           <Button variant="primary" onClick={closePreview}>
@@ -319,14 +314,13 @@ export function FilesPage() {
         {inspecting && preview?.file_id !== inspecting ? <FilePreview key={inspecting} name={inspectedFile?.name ?? ""}
           source={{kind:"upload",id:inspecting,key:null,sha256:params.get("sha")}} /> : preview ? (
           <div className="space-y-2">
-            <div className="flex flex-wrap items-center gap-2 text-[12px] text-ink-muted">
-              <span>{preview.mime}</span>
-              {devMode && inspectedFile && <details><summary>SHA-256</summary><code className="break-all">{inspectedFile.sha256}</code></details>}
-              <span>
-                {tr("{0} 字符", preview.total_chars.toLocaleString(getLocale()))}
-                {preview.truncated ? tr("（已截断）") : ""}
-              </span>
-            </div>
+            {preview.truncated && <p className="text-meta text-ink-muted" role="status">{tr("下载查看完整文件。")}</p>}
+            {(devMode || !preview.mime.startsWith("text/")) && <details className="up-detail">
+              <summary>{tr("文件信息")}</summary>
+              <p>{tr("提取的文本")}</p>
+              {devMode && <p>{preview.mime} · {tr("{0} 字符", preview.total_chars.toLocaleString(getLocale()))}</p>}
+              {devMode && inspectedFile && <code className="break-all">SHA-256 {inspectedFile.sha256}</code>}
+            </details>}
             <pre className="max-h-[60vh] overflow-auto rounded-lg border border-hairline bg-canvas p-3 font-mono text-[12px] leading-relaxed whitespace-pre-wrap text-ink-secondary">
               {preview.text}
             </pre>

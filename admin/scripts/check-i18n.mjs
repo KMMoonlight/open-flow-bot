@@ -41,7 +41,9 @@ await fixture(async ctx => {
   await page.getByRole("heading", { name: "Sign in to your workspace" }).waitFor();
   assert.equal(await username.inputValue(), "设置");
   await inspect(page, ctx, "login");
-  await page.getByLabel("Password", { exact: true }).fill("wrong password");
+  const password = page.getByLabel("Password", { exact: true });
+  assert.equal(await password.getAttribute("placeholder"), null);
+  await password.fill("wrong password");
   await button("Sign in").click();
   await page.getByText("Incorrect username or password").waitFor();
   await language.selectOption("zh-CN");
@@ -54,6 +56,7 @@ await fixture(async ctx => {
   await ctx.loginThroughForm(page, "Alpha");
   await page.getByRole("link", { name: "设置", exact: true }).click();
   const draft = page.getByRole("textbox", { name: /^(系统提示词|System prompt)$/ });
+  assert.equal(await draft.getAttribute("placeholder"), null);
   await draft.fill("设置 {0} $&");
   assert.equal(await draft.inputValue(), "设置 {0} $&");
   assert.ok(await button("保存偏好").isEnabled());
@@ -124,6 +127,30 @@ await fixture(async ctx => {
   assert.equal(await composer.inputValue(), "未发送 汉字");
   await page.getByText("完成 设置", { exact: true }).waitFor();
   assert.equal(ctx.calls.filter(t => t === "设置").length, 1);
+  await page.goto(new URL("/", page.url()).href);
+  await page.getByRole("heading", { name: "Start a task" }).waitFor();
+  await page.getByLabel("Upload chat attachments").setInputFiles({
+    name: "draft.txt", mimeType: "text/plain", buffer: Buffer.from("草稿"),
+  });
+  await button("Remove draft.txt").waitFor();
+  for (const [lang, title, picker, choice] of [
+    ["English", "Start a task", "Choose model", "Default"],
+    ["简体中文", "开始一项工作", "选择模型", "默认"],
+  ]) {
+    await settings.getByRole("button", { name: lang }).click();
+    await page.getByRole("heading", { name: title }).waitFor();
+    assert.doesNotMatch(await page.locator(".ws-welcome").innerText(), /已选|selected|1 file/i);
+    await button(picker).click();
+    const menu = page.getByRole("region", { name: picker });
+    const option = menu.getByRole("button", { name: choice }).first();
+    await option.waitFor();
+    assert.equal(await menu.getByText(picker, { exact: true }).count(), 0);
+    await option.press("Escape");
+    assert.ok(await button(picker).evaluate(el => el === document.activeElement));
+    await checkLayout(page);
+  }
+  await button("移除 draft.txt").click();
+  await settings.getByRole("button", { name: "English" }).click();
   await settings.close();
   const admin = await ctx.page("/admin/", false, false, ctx.owner, viewport);
   const picker = admin.getByRole("combobox", { name: /界面语言|Language/ });

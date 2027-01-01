@@ -95,15 +95,14 @@ export function SideQuestions({ token, draft, edit, close, target, active, progr
     {!data && page.loading && <p role="status">{tr("正在读取任务进度…")}</p>}
     {data && <section className="ws-side-progress" aria-label={tr("只读进度")}>
       <h3>{data.summary.goal}</h3>
-      {progress ? <dl className="ws-progress-facts">
-        {progress.completed && <><dt>{tr("已完成")}</dt><dd>{progress.completed}</dd></>}
+      {progress?.completed ? <dl className="ws-progress-facts">
+        <dt>{tr("已完成")}</dt><dd>{progress.completed}</dd>
         <dt>{tr("当前")}</dt><dd>{progress.current}</dd>
-      </dl> : <p>{[statusNames[data.summary.status],nextAction(data.summary)].filter(Boolean).join(" · ")}</p>}
+      </dl> : <p>{progress?.current || [statusNames[data.summary.status],nextAction(data.summary)].filter(Boolean).join(" · ")}</p>}
     </section>}
     <div className="ws-side-history" ref={transcript} aria-live="polite">
       {data?.items.map(item => <article key={item.id}>
-        <h3>{item.question}</h3>
-        <small>{tr("截至消息 #{0} · {1}", item.through_seq, stamp(item.through_at, false))}</small>
+        <h3 title={tr("截至消息 #{0} · {1}", item.through_seq, stamp(item.through_at, false))}>{item.question}</h3>
         {item.answer ? <p>{item.answer}</p> : !item.instruction_status && <p role="status">{item.status === "running" ? tr("正在回答…") :
           item.status === "interrupted" ? tr("回答已中断，问题已保留") : tr("回答生成失败，可重新提问")}</p>}
         {(item.input_tokens > 0 || item.output_tokens > 0) && <small>

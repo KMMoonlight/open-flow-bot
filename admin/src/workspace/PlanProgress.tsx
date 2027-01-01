@@ -9,8 +9,8 @@ export function PlanProgress({ turn }: { turn: Turn }) {
   if (plan.phase === "draft") {
     const message = active ? tr("只读规划中") :
       turn.status === "completed" && plan.steps.length
-        ? tr("只读规划 · 直接发送修改意见，回复「执行」开始，或回复「取消计划」退出")
-        : tr("只读规划 · 请补充要求，让助手列出编号步骤，或回复「取消计划」");
+        ? tr("只读规划 · 回复「执行」开始，或回复「取消计划」退出")
+        : tr("请补充要求以生成计划，或回复「取消计划」退出");
     return <div className="ws-plan" role="status">{message}</div>;
   }
   const { completed, steps } = plan;

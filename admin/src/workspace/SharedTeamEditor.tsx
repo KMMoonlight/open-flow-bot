@@ -59,17 +59,17 @@ export function PublishTeam({ data, token, user, done }: {
     <p>{tr("将新建共享群「{0}」。原群的消息和文件保留在本机。新成员从接受邀请后开始查看消息。", draft.body.name)}</p>
     <div className="ws-team-people-list">
       {draft.body.members.map(m => <div className="ws-team-person-row" key={m.bot_id}>
-        <strong>{m.display_name}</strong><span>{m.role || tr("未设置公开分工")}</span>
+        <strong>{m.display_name}</strong>{m.role && <span>{m.role}</span>}
       </div>)}
     </div>
-    <p className="text-meta text-ink-muted">{tr("以上助手名称、头像和分工会公开给群成员。由本机接收点名，模型用量计入你的账号。执行者点名需你批准。")}</p>
-    <p className="text-meta text-ink-muted">{tr("新群默认仅成员可读群文件。建群后可在「群设置」中为指定助手开启「阅读资料」。")}</p>
+    <p className="text-meta text-ink-muted">{tr("群成员可见助手名称、头像和分工。点名由本机接收，执行者点名需你批准，用量计入你的账号。")}</p>
+    <p className="text-meta text-ink-muted">{tr("群文件默认仅成员可读，助手需另行授权。")}</p>
     <form className="ws-team-invite-form" onSubmit={e => {
       e.preventDefault();
       if (unknown) void submit();
       else setConfirm(true);
     }}>
-      <Input aria-label={tr("同事账号名")} placeholder={tr("输入同事账号名")} required maxLength={120} value={username}
+      <Input aria-label={tr("同事账号名")} placeholder={tr("同事账号名")} required maxLength={120} value={username}
         disabled={unknown || busy} onChange={e => setUsername(e.target.value)} />
       <Select aria-label={tr("成员角色")} value={role} disabled={unknown || busy} onChange={e => setRole(e.target.value)}>
         <option value="executor">{tr("执行者")}</option><option value="observer">{tr("观察者")}</option>
@@ -78,7 +78,7 @@ export function PublishTeam({ data, token, user, done }: {
         {unknown ? tr("核对邀请") : tr("邀请成员")}
       </Button>
     </form>
-    {unknown && !busy && <p role="status">{tr("邀请结果待核对，重新提交会沿用原建群编号。")}</p>}
+    {unknown && !busy && <p role="status">{tr("邀请结果待核对。重试会沿用本次建群请求。")}</p>}
     {issue && <ErrorBanner message={issue} />}
     <ConfirmDialog open={confirm} title={tr("邀请「{0}」？", username.trim())}
       message={tr("新建共享群「") + draft.body.name + tr("」，对方将以") + (role === "observer" ? tr("观察者身份阅读加入后的消息。") : tr("执行者身份发消息、共享文件和点名助手。"))}
@@ -103,6 +103,10 @@ export function SharedTeamEditor({ data, token, close, update }: {
   const [bind, setBind] = useState<{ bot_id: string; remove: boolean; name: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const stale = data.team.revision !== revision;
+  const identityChanged = members.some(m => {
+    const original = data.members.find(item => item.bot_id === m.bot_id);
+    return original?.display_name !== m.display_name || original?.role !== m.role;
+  });
   const label = memberLabeler(bots.map(b => ({ bot_id: b.id, display_name: b.name })));
   async function save(e: FormEvent) {
     e.preventDefault();
@@ -150,7 +154,10 @@ export function SharedTeamEditor({ data, token, close, update }: {
       <label>{tr("群名")}<Input required value={name} maxLength={64} onChange={e => setName(e.target.value)} /></label>
       <label className="ws-team-toggle"><input type="checkbox" checked={files} onChange={e => setFiles(e.target.checked)} />{tr("允许指定助手阅读随消息选择的文件")}</label>
       <label className="ws-team-toggle"><input type="checkbox" checked={auto} onChange={e => setAuto(e.target.checked)} />{tr("允许执行者直接点名助手，模型用量计入我的账号")}</label>
-      <div className="ws-team-edit-caption"><strong>{tr("群助手")}</strong><span>{tr("使用公开名称、分工和本次消息回复")}</span></div>
+      <div className="ws-team-edit-caption">
+        <strong>{tr("群助手")}</strong>
+        {(identityChanged || (auto && !data.team.auto_approve_executors)) && <span>{tr("使用公开名称、分工和本次消息回复")}</span>}
+      </div>
       {members.map(m => {
         const target = data.bindings?.[m.bot_id];
         const here = target === me?.device_id && !!target;

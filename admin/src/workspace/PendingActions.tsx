@@ -20,9 +20,9 @@ function McpDestination({ item, token, serverId }: { item: Approval; token: stri
     desktop?.local && server?.transport === "stdio" && server.command === "wency-mcp" &&
     server.args.length === 1 && ["csv", "time"].includes(server.args[0]);
   return <>
-    {server ? <p>{tr("服务「{0}」 · ", server.name)}{server.transport === "http" ? tr("远程 HTTP") : desktop?.local ? tr("本机") : tr("服务器")}</p>
+    {server ? <p>{tr("服务「{0}」 · ", server.name)}{bundled ? tr("本机内置工具") : server.transport === "http" ? tr("远程 HTTP") : desktop?.local ? tr("本机") : tr("服务器")}</p>
       : <p>{servers.loading ? tr("正在核对服务…") : tr("服务标识 ") + serverId}</p>}
-    {bundled ? <p>{tr("以下参数将交给本机内置工具处理。")}</p> : <p>{item.reason}</p>}
+    {!bundled && <p>{item.reason}</p>}
     <details><summary>{tr("工具标识与审批依据")}</summary><pre>{item.tool}</pre><p>{item.reason}</p></details>
   </>;
 }
@@ -91,9 +91,7 @@ export function PendingAction({ item, token, onDone, disabled, allowRule, onJobR
     data-approval-id={item.id} data-risk={risk} aria-label={tr("需要你确认")}>
     <div className="ws-pending-head">
       <h2>{removal ? tr("删除「{0}」？", removal.name) : item.tool==="manage_catalog" ? tr("确认安装技能") : tr("确认{0}", toolName(item.tool))}</h2>
-      <Badge tone={risk === "high" ? "red" : "orange"}>
-        {risk === "high" ? tr("高风险操作") : tr("需确认")}
-      </Badge>
+      {risk === "high" && <Badge tone="red">{tr("高风险操作")}</Badge>}
     </div>
     {!removal && <p className="ws-approval-scope">{item.tool === "cronjob" ? tr("仅授权本次操作") : tr("仅本次执行")}{tr(" · {0} 到期", formatDate(item.expires_at))}</p>}
     <fieldset className="ws-approval-fields" disabled={disabled || busy}>

@@ -17,10 +17,12 @@ import { useAction } from "./useAction";
 const path = "/v1/skill-library";
 const toolLabel: Record<string,string> = localizedLabels({skill_view:"查看技能", read_file:"读取文件",write_file:"写入文件"});
 const tools = (names: string[]) => names.map(name=>toolLabel[name] ?? name).join(tr("、"));
-function Specs({ m }: { m: SkillManifest }) {
+function Specs({ m, showInput }: { m: SkillManifest; showInput: boolean }) {
   return <div className="up-stack">
     <p>{m.description}</p>
-    <small>{tr("输入 · {0}", m.input)}<br/>{tr("产物示例 · {0}", m.example)}<br/>{tr("核验 · {0}", m.check)}</small>
+    {showInput && <small>{tr("输入 · {0}", m.input)}</small>}
+    <small>{tr("核验 · {0}", m.check)}</small>
+    {m.example && <details className="up-detail"><summary>{tr("产物示例")}</summary><p>{m.example}</p></details>}
     <details className="up-detail"><summary>{tr("查看 SKILL.md")}</summary><pre className="up-code">{m.content}</pre></details>
   </div>;
 }
@@ -86,7 +88,7 @@ function Installed({ entry, enabled, reload, bot, onCopy }:{
   const r=entry.versions.find(v=>v.version===selected) ?? entry.versions[0];
   const pinned=entry.versions.find(v=>v.version===entry.pinned);
   const m=r.manifest;
-  const active=enabled && entry.enabled && r===pinned;
+  const showRunner = enabled && entry.enabled && r === pinned && r.missing.length === 0;
   const added=m.tools.filter(t=>!pinned?.manifest.tools.includes(t));
   const [consent,confirm]=useState("");
   const key=entry.id+"-"+entry.revision+"-"+r.version;
@@ -110,18 +112,18 @@ function Installed({ entry, enabled, reload, bot, onCopy }:{
       </Select>
       {entry.enabled && <Button disabled={busy} onClick={()=>change("disable")}>{tr("停用技能")}</Button>}
     </div>
-    <Specs m={m}/>
+    <Specs m={m} showInput={!showRunner}/>
     {enabled && <div><Button onClick={()=>onCopy(m)}>{tr("复制为个人技能")}</Button></div>}
     {pinned && pinned!==r && <><strong>{tr("与 v{0} 的差异", pinned.version)}</strong><Changes from={pinned.manifest} to={m}/></>}
     {added.length>0 && <span>{tr("新增权限 · {0}", tools(added))}</span>}
-    {r.tested_at && <small>{tr("试跑通过 · ")}{r.test_result} · {formatDate(r.tested_at)}</small>}
+    {r.tested_at && <small>{[r.test_result, formatDate(r.tested_at)].filter(Boolean).join(" · ")}</small>}
     {error && <ErrorBanner message={error}/>}
     {enabled && (r.missing.length>0 ?
       <div className="up-stack up-divider">
         <strong>{tr("待启用 · {0}", tools(r.missing))}</strong>
         {r.missing.includes("Bot")?<Link className="up-link" to="/bots">{tr("管理助手")}</Link>:
           <div><Button disabled={busy} onClick={()=>change("repair",{grant:r.missing})}>{tr("为 {0} 的全部任务启用{1}", bot, tools(r.missing))}</Button></div>}
-      </div> : !active && <div className="up-stack">
+      </div> : !showRunner && <div className="up-stack">
         <div><Button disabled={busy} variant={r.tested_at?"secondary":"primary"} onClick={()=>change("test")}>{r.tested_at?tr("重新试跑"):tr("在干净目录试跑")}</Button></div>
         {r.tested_at && <>
           <label className="up-check"><input type="checkbox" checked={consent===key} onChange={e=>confirm(e.target.checked?key:"")}/>
@@ -130,7 +132,7 @@ function Installed({ entry, enabled, reload, bot, onCopy }:{
             {r.version<(entry.pinned??0)?tr("恢复"):tr("启用并锁定")} v{r.version}</Button></div>
         </>}
       </div>)}
-    {active && r.missing.length===0 && <SkillRunner key={"run-"+r.version} id={entry.id} m={m} pinned={r.version} reload={reload}/>}
+    {showRunner && <SkillRunner key={"run-"+r.version} id={entry.id} m={m} pinned={r.version} reload={reload}/>}
     {enabled && <details className="up-detail up-divider" key={"edit-"+r.version}><summary>{tr("创建新版本")}</summary>
       <SkillForm m={m} busy={busy} submit={(save,target)=>change("update",{save,target})}/>
     </details>}

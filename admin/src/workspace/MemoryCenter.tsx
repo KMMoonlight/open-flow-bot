@@ -107,7 +107,7 @@ export function MemoryEmpty() {
     <EmptyState
       icon={Brain}
       title={tr("暂无长期记忆")}
-      description={<>{tr("启用 ")}<Link className="text-primary hover:underline" to="/settings">{tr("自动记忆")}</Link>{tr("时，助手会从对话和任务中记住你的偏好、项目约定和常用环境。")}</>}
+      description={<>{tr("开启「")}<Link className="text-primary hover:underline" to="/settings">{tr("自动记忆")}</Link>{tr("」后，助手会从对话和任务中记录偏好与约定。")}</>}
     />
   );
 }
@@ -159,7 +159,7 @@ export function MemoryCenterPage(){
       </div>}
       {shown.map(m=><Entry key={m.entry.id+"-"+m.revision} m={m} data={data} bots={options} botName={botName} reload={()=>{markHandled(m.entry.id);list.reload();}} focus={!!focus&&focus!==handled}/>)}
       {!shown.length&&(focus||q||filter||!data.available
-        ? <p className="up-meta">{focus?tr("这条记忆已更新，可查看全部记忆。"):q||filter?tr("没有匹配的记忆"):tr("暂无记忆")}</p>
+        ? <p className="up-meta">{focus?tr("记忆已更新。"):q||filter?tr("没有匹配的记忆"):tr("暂无记忆")}</p>
         : <MemoryEmpty/>)}
     </>}
   </div>;

@@ -69,6 +69,8 @@ let server;
 try {
   await mkdir(folder, { recursive: true });
   await writeFile(join(folder, "input.md"), "# 隔离目录里的原文");
+  const longText = "云".repeat(1199) + "📄文档末尾";
+  await writeFile(join(folder, "long.md"), longText);
   execFileSync("htpasswd", ["-ci", auth, account], { input: secret + "\n", stdio: ["pipe", "ignore", "pipe"] });
   await writeFile(
     conf,
@@ -132,11 +134,24 @@ DocumentRoot "${storage}"
       await field(pc, "服务账号").fill(account);
       await pc.getByLabel("应用密码", { exact: true }).fill(secret);
       await button(pc, "连接文档目录").click();
+      const shortened = connect.getByText("仅预览开头，加入草稿时包含全部已读取内容。", { exact: true });
+      await field(pc, "文件名").fill("long.md");
+      await button(pc, "读取预览").click();
+      await shortened.waitFor();
+      assert.equal(await connect.locator("pre").innerText(), "云".repeat(1199));
       await field(pc, "文件名").fill("input.md");
+      assert.equal(await shortened.count(), 0);
       await button(pc, "读取预览").click();
       await pc.getByText("# 隔离目录里的原文").first().waitFor();
+      assert.equal(await shortened.count(), 0);
       await capture(ctx, pc, "ux11-source");
+      await field(pc, "文件名").fill("long.md");
+      await button(pc, "读取预览").click();
+      await shortened.waitFor();
+      const uploaded = pc.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith("/v1/files"));
       await button(pc, "添加到草稿").click();
+      const attachment = await (await uploaded).json();
+      assert.equal((await request("/files/" + attachment.id + "/text")).text, longText);
       await field(pc, "消息内容").fill("请准备一个摘要");
       await button(pc, "发送").click();
       await pc
@@ -148,6 +163,20 @@ DocumentRoot "${storage}"
       const info = await reports();
       const dest = info.links.find((l) => l.kind === "webdav");
       assert.equal(dest.account, account);
+      const services = await page("/connections?type=reports", false, false, alice, { width: 1366, height: 768 });
+      const details = services.getByText("连接详情", { exact: true });
+      await details.waitFor();
+      const verified = services.getByText(/已核对账号和文档目录/);
+      assert.equal(await verified.isVisible(), false);
+      await details.click();
+      await verified.waitFor();
+      await details.click();
+      await button(services, "测试连接").click();
+      await verified.waitFor();
+      await services.reload();
+      await details.waitFor();
+      assert.equal(await verified.isVisible(), false);
+      await services.close();
       assert.equal(JSON.stringify(info).includes(secret), false);
       const read = { link: dest.id, revision: dest.revision, file: "input.md" };
       await request("/documents/read", read, { ...bob, status: 404 });
@@ -160,8 +189,25 @@ DocumentRoot "${storage}"
       await button(pc, "更多成果操作").last().click();
       await button(pc, "发送文档").click();
       await field(pc, "文档正文").fill("准备交付的合同摘要");
+      await pc.route("**/v1/files", async route => {
+        const response = await route.fetch();
+        const files = await response.json();
+        const duplicates = ["2026-01-01", "2026-01-02", "2026-01-02"].map((date, index) => ({
+          ...f, name: "same.txt", id: "test-file-00000" + index, created_at: date + "T12:00:00Z",
+        }));
+        await route.fulfill({ response, json: [...files, ...duplicates] });
+      }, { times: 1 });
       await pc.getByText("选择附件",{exact:true}).click();
-      await pc.getByRole("checkbox", { name: /invoice.txt/ }).check();
+      const same = pc.locator("label.up-check").filter({ hasText: "same.txt" });
+      await same.last().waitFor();
+      assert.equal(await same.count(), 3);
+      assert.ok((await same.first().locator("small").innerText()).trim().length > 0);
+      assert.doesNotMatch(await same.first().innerText(), /000000/);
+      assert.match(await same.nth(1).innerText(), /000001/);
+      assert.match(await same.last().innerText(), /000002/);
+      const invoice = pc.locator("label.up-check").filter({ hasText: "invoice.txt" });
+      assert.equal(await invoice.locator("small").count(), 0);
+      await invoice.getByRole("checkbox").check();
       await button(pc, "保存草稿").click();
       await button(pc, "确认写入文档").waitFor();
       await capture(ctx, pc, "ux11-preview");

@@ -77,6 +77,10 @@ function Detail({ data, board: b, group, token, writable, reload }: {
       const { spec: s } = t;
       const key = s.key;
       const last = t.runs.at(-1);
+      const approving = can("board_approval", key);
+      const attempt = tr("单次 {0} tokens", s.tokens);
+      const retries = Math.max(0, t.runs.length - 1);
+      const source = t.sources.length === 1 ? t.sources[0] : null;
       const note = data.notes.find(n => n.source === last?.id);
       const evidence = (r: BoardRun) => {
         const inputs = s.kind === "verify" && ["completed","changes"].includes(r.state)
@@ -92,15 +96,23 @@ function Detail({ data, board: b, group, token, writable, reload }: {
           <Status state={t.state} />
         </header>
         <div>{s.goal}<div className="up-meta">{tr("验收 · {0}", s.condition)}</div></div>
-        <div className="up-meta">{s.depends.length ? tr("前置 ")+s.depends.join(tr("、"))+" · " : ""}
-          {tr("单次 {0} tokens · 重试 {1} / {2}", s.tokens, Math.max(0,t.runs.length-1), s.retries)}{t.approved_by && tr(" · 写入已批准")}</div>
-        {t.sources.length > 0 && <details className="up-detail"><summary>{tr("原件 · {0}", t.sources.map(f => f.name).join(tr("、")))}</summary>
-          {t.sources.map(f => <p className="up-meta" key={f.id} title={f.sha256}>{devMode ? `${f.name} SHA-256 ${f.sha256}` : f.name}</p>)}
+        {s.depends.length > 0 && <div className="up-meta">{tr("前置 ")}{s.depends.join(tr("、"))}</div>}
+        {t.approved_by && <div className="up-meta">{tr("写入已批准")}</div>}
+        {retries > 0 && <div className="up-meta">{tr("重试 {0} / {1}", retries, s.retries)}</div>}
+        {!approving && <details className="up-detail">
+          <summary>{tr("分工详情")}</summary>
+          <p>{attempt}{s.retries > 0 && tr(" · 最多重试 {0} 次", s.retries)}</p>
+        </details>}
+        {source ? <div className="up-meta" title={source.sha256}>
+          {tr("原件 · {0}", source.name)}{devMode && <code> SHA-256 {source.sha256}</code>}
+        </div> : t.sources.length > 1 && <details className="up-detail">
+          <summary>{tr("原件（{0}）", t.sources.length)}</summary>
+          {t.sources.map(f => <p className="up-meta" key={f.id} title={f.sha256}>{f.name}{devMode && <code> SHA-256 {f.sha256}</code>}</p>)}
         </details>}
         {t.reason && <p>{t.reason}</p>}
-        {can("board_approval",key) && <div className="up-row">
+        {approving && <div className="up-row">
           <Button variant="primary" disabled={busy} onClick={() => change("approve",{ key })}>{tr("批准写入")}</Button>
-          <small>{tr("本任务的 ")}{s.path}{b.automatic && s.retries > 0 ? tr(" · 含一次核验返工") : ""}</small>
+          <small>{attempt} · {tr("本任务的 ")}{s.path}{b.automatic && s.retries > 0 ? tr(" · 含一次核验返工") : ""}</small>
         </div>}
         {can("board_resume",key) && <div><Button disabled={busy} onClick={() => change("resume",{ key })}>{tr("继续任务")}</Button></div>}
         {last && <div className="up-divider">{evidence(last)}</div>}
@@ -168,7 +180,7 @@ function RoomBoards({ id }: { id: string }) {
             +(t.rows ? tr("，目标 ")+t.rows+tr(" 行"):""))].join("\n")
         }}}>{tr("存为技能")}</Link>}
         {current && <Detail key={current.id} data={list.data} board={current} group={team.data} token={token!} writable={writable} reload={list.reload} />}
-      </> : <p className="up-meta">{tr("在这里安排分工、查看进度和确认交付。")}</p>)}
+      </> : <p className="up-meta">{tr("暂无任务")}</p>)}
   </div>;
 }
 

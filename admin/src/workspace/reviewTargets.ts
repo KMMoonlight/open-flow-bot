@@ -22,12 +22,15 @@ export function versionMessage(original: Message, turn: string | null) {
 export const codeFile = (name: string) =>
   /\.(?:rs|go|tsx?|jsx?|mjs|cjs|vue|svelte|css|scss|py|swift|kt|java|cc|cpp|c|h|hpp|rb|php|sh|sql|yaml|yml|toml|json)$/i.test(name);
 
+export function attachmentFiles(message: Message): ChatOutput[] {
+  return (message.attachments ?? []).map(file => ({
+    key: "file-" + file.id, kind: "attachment", path: file.name, size: file.size,
+  }));
+}
+
 export function replyFiles(message: Message) {
   const files = new Map((message.outputs ?? []).map(file => [file.key, file]));
-  for (const file of message.attachments ?? []) {
-    const key = "file-" + file.id;
-    files.set(key, { key, kind: "attachment", path: file.name, size: file.size });
-  }
+  for (const file of attachmentFiles(message)) files.set(file.key, file);
   return orderedOutputs([...files.values()], message.content);
 }
 

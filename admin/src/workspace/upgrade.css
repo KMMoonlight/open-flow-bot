@@ -56,7 +56,6 @@
 .up-sheet table { width: 100%; font-size: 13px; }
 .up-sheet :is(th,td) { border-bottom: 1px solid var(--up-line); text-align: start; padding: 8px 12px; max-width: 360px; min-width: 100px; }
 .up-sheet th { position: sticky; top: 0; background: var(--color-surface); }
-.up-sheet th small { display: block; font-weight: 400; }
 .up-sheet tfoot { background: var(--color-canvas); }
 .up-sheet td button { text-align: start; width: 100%; display: block; cursor: pointer; min-height: 28px; }
 .up-sheet td button:is(:hover,[aria-pressed=true]) { background: var(--color-primary-wash); }

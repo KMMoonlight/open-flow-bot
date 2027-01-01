@@ -8,6 +8,7 @@ import type { StartView } from "@/api-types/StartView";
 import type { Skill, StoredFile } from "@/types";
 import { commandOptions, matchingChats, type CommandActions } from "./slashCommands";
 import { useWorkspace } from "./WorkspaceContext";
+import { duplicateLabels } from "./duplicateLabels";
 import { stamp } from "./executionText";
 
 const icons = { workspace: FolderOpen, file: FileText, skill: BookOpen, command: Terminal, chat: History };
@@ -96,10 +97,16 @@ export function useMentionCandidates(
     if (!trigger) return [];
     const q = trigger.query.toLowerCase();
     if (trigger.mode === "history") {
-      return matchingChats(recentChats.items, recentChats.current, q).map(chat => ({
-        id: chat.id, label: chat.title || translate("新对话"), kind: "chat",
-        meta: [botNames.get(chat.bot_id), stamp(chat.updated_at), chat.id.slice(0, 6)].filter(Boolean).join(" · "),
-        insert: "",
+      const chats = matchingChats(recentChats.items, recentChats.current, q).map(chat => ({
+        id: chat.id,
+        label: chat.title || translate("新对话"),
+        meta: [botNames.get(chat.bot_id), stamp(chat.updated_at)].filter(Boolean).join(" · "),
+      }));
+      const key = (chat: typeof chats[number]) => JSON.stringify([chat.label, chat.meta]);
+      const duplicates = duplicateLabels(chats.map(key));
+      return chats.map(chat => ({
+        ...chat, kind: "chat", insert: "",
+        meta: duplicates.has(key(chat)) ? chat.meta + " · " + chat.id.slice(0, 6) : chat.meta,
       }));
     }
     const matches = (s: string) => !q || s.toLowerCase().includes(q);

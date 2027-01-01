@@ -160,7 +160,7 @@ await fixture(
       await withinScreen(mobile.locator(".ws-progress-line"), false);
       await withinScreen(mobile.locator(".ws-message-user").getByText("帮我整理交期", {exact:true}), false);
       await withinScreen(button(mobile, "暂停当前任务"), false);
-      await withinScreen(button(mobile, "侧问"), false);
+      await hidden(button(mobile, "侧问"));
       await withinScreen(submit, false);
       await withinScreen(requestBox, false);
       const stop = button(mobile, "停止任务");

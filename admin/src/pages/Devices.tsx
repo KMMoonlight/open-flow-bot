@@ -155,7 +155,7 @@ export function DevicesPage() {
           {devices.loading ? (
             <LoadingRows rows={4} columns={4} />
           ) : !devices.data?.length ? (
-            <EmptyState icon={KeyRound} title={tr("连接第一台设备")} />
+            <EmptyState icon={KeyRound} title={tr("暂无设备")} />
           ) : (
             <div className="overflow-x-auto">
               <table className="table-shell mobile-cards mobile-summary [&_th]:px-3 [&_td]:px-3">

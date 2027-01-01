@@ -1,6 +1,6 @@
 import { tr } from "@/i18n";
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import {
   Globe,
   KeyRound,
@@ -35,8 +35,13 @@ import type {
   SecretsResponse,
 } from "@/types";
 
+function siteAddress(entry: BrowserCredential) {
+  return `${entry.scheme ?? "https"}://${entry.site}${entry.port ? `:${entry.port}` : ""}`;
+}
+
 export function SecretsPage({ title = tr("密钥与凭据"), embedded = false }: { title?: string; embedded?: boolean }) {
   const { token: authToken } = useAuth();
+  const [params] = useSearchParams();
   const token = authToken!;
   const toast = useToast();
   useDocumentTitle(embedded ? tr("服务与凭证") : title);
@@ -125,7 +130,7 @@ export function SecretsPage({ title = tr("密钥与凭据"), embedded = false }:
 
   function openCredential(entry: BrowserCredential | "new") {
     setCredentialForm(entry);
-    setSite(entry === "new" ? "" : `${entry.scheme ?? "https"}://${entry.site}${entry.port ? `:${entry.port}` : ""}`);
+    setSite(entry === "new" ? "" : siteAddress(entry));
     setUsername(entry === "new" ? "" : entry.username);
     setPassword("");
   }
@@ -177,6 +182,8 @@ export function SecretsPage({ title = tr("密钥与凭据"), embedded = false }:
         title={title}
         actions={
           <>
+            {(!embedded || params.get("type") === "credentials") &&
+              <Link to="/connections?type=services" className="app-link">{tr("已连接服务")}</Link>}
             <Button
               variant="utility"
               icon={RefreshCw}
@@ -209,28 +216,17 @@ export function SecretsPage({ title = tr("密钥与凭据"), embedded = false }:
         }
       />
 
-      <p className="mb-3 text-[12px] leading-relaxed text-ink-muted">
-        {tr("凭证保存在你的账号中，助手通过名称调用。")}
-        <Link to="/connections" className="app-link ml-1">{tr("连接外部 MCP 服务")}</Link>
-      </p>
-
       <div className="space-y-3">
         <Card className="overflow-hidden">
           <CardHeader
             title={tr("加密密钥库")}
-            action={
-              vaultDisabled ? (
-                <Badge tone="orange">{tr("未启用")}</Badge>
-              ) : (
-                <Badge tone="green">{tr("已启用")}</Badge>
-              )
-            }
+            action={vaultDisabled && <Badge tone="orange">{tr("未启用")}</Badge>}
           />
           {vaultDisabled ? (
             <EmptyState
               icon={Lock}
               title={tr("启用密钥库")}
-              description={tr("管理员可在服务端配置密钥。服务启动时会自动生成加密主密钥。")}
+              description={tr("请联系管理员配置服务端密钥。")}
             />
           ) : secrets.loading ? (
             <LoadingRows rows={3} columns={3} />
@@ -239,8 +235,7 @@ export function SecretsPage({ title = tr("密钥与凭据"), embedded = false }:
           ) : !secretRows.length ? (
             <EmptyState
               icon={KeyRound}
-              title={tr("添加第一个密钥")}
-              description={tr("保存外部服务所需的访问密钥或授权凭证，供已连接的服务在授权范围内使用。")}
+              title={tr("暂无密钥")}
             />
           ) : (
             <div className="overflow-x-auto">
@@ -248,7 +243,6 @@ export function SecretsPage({ title = tr("密钥与凭据"), embedded = false }:
                 <thead>
                   <tr>
                     <th>{tr("名称")}</th>
-                    <th className="hidden md:table-cell">{tr("密钥版本")}</th>
                     <th className="hidden lg:table-cell">{tr("更新时间")}</th>
                     <th className="w-[150px]">{tr("操作")}</th>
                   </tr>
@@ -256,11 +250,12 @@ export function SecretsPage({ title = tr("密钥与凭据"), embedded = false }:
                 <tbody>
                   {secretRows.map((entry) => (
                     <tr key={entry.name}>
-                      <td className="font-mono text-[12px] font-semibold text-ink">
-                        {entry.name}
-                      </td>
-                      <td data-label={tr("密钥版本")} className="hidden md:table-cell">
-                        <Badge tone="neutral">{entry.key_id}</Badge>
+                      <td>
+                        <div className="font-mono text-[12px] font-semibold text-ink">{entry.name}</div>
+                        {entry.key_id && <details className="text-meta text-ink-muted">
+                          <summary>{tr("密钥版本")}</summary>
+                          <code>{entry.key_id}</code>
+                        </details>}
                       </td>
                       <td data-label={tr("更新时间")} className="hidden whitespace-nowrap text-[12px] text-ink-faint lg:table-cell">
                         {formatDate(entry.updated_at)}
@@ -319,7 +314,7 @@ export function SecretsPage({ title = tr("密钥与凭据"), embedded = false }:
             <EmptyState
               icon={Globe}
               title={tr("添加站点凭据")}
-              description={tr("保存站点账号密码，浏览器工具在自动登录时会按站点取用。")}
+              description={tr("浏览器会在对应站点使用此凭据自动登录。")}
             />
           ) : (
             <div className="overflow-x-auto">
@@ -336,10 +331,7 @@ export function SecretsPage({ title = tr("密钥与凭据"), embedded = false }:
                   {credentialRows.map((entry) => (
                     <tr key={`${entry.site}-${entry.username}`}>
                       <td>
-                        <div className="font-semibold text-ink">{entry.site}</div>
-                        <div className="text-[12px] text-ink-faint">
-                          {entry.scheme}{tr(":// · 端口 ")}{entry.port}
-                        </div>
+                        <div className="break-all font-semibold text-ink">{siteAddress(entry)}</div>
                       </td>
                       <td data-label={tr("账号")} className="font-mono text-[12px] text-ink-muted">
                         {entry.username}
@@ -397,6 +389,7 @@ export function SecretsPage({ title = tr("密钥与凭据"), embedded = false }:
         }
       >
         <div className="space-y-3">
+          {editing === "new" && <p className="text-meta text-ink-muted">{tr("凭证保存在你的账号中，助手通过名称调用。")}</p>}
           <Field label={tr("名称")}>
             <Input
               value={secretName}
@@ -406,17 +399,16 @@ export function SecretsPage({ title = tr("密钥与凭据"), embedded = false }:
               maxLength={64}
             />
           </Field>
-          <Field label={tr("值")}>
+          <Field label={tr("密钥值")}>
             <Input
               type="password"
               value={secretValue}
               onChange={(event) => setSecretValue(event.target.value)}
-              placeholder={tr("粘贴密钥内容")}
               autoComplete="new-password"
             />
           </Field>
           <p className="text-[12px] text-ink-faint">
-            {tr("名称支持字母、数字与 ")}<code className="font-mono">_ - .</code>{tr("； 密钥加密保存，可按名称更新或删除。")}
+            {tr("名称支持字母、数字与 ")}<code className="font-mono">_ - .</code>
           </p>
         </div>
       </Modal>
@@ -463,7 +455,6 @@ export function SecretsPage({ title = tr("密钥与凭据"), embedded = false }:
               type="password"
               value={password}
               onChange={(event) => setPassword(event.target.value)}
-              placeholder={tr("登录密码")}
               autoComplete="new-password"
             />
           </Field>

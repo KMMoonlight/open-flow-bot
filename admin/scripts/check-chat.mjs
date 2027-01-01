@@ -196,47 +196,8 @@ export async function checkChat({ context, base, api, output, errors }) {
     assert.ok(response.ok(), await response.text());
     return response.json();
   }
-  const image = await upload('preview.png', 'image/png', Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jKYoAAAAASUVORK5CYII=', 'base64'));
-  const document = await upload('preview.txt', 'text/plain', Buffer.from('这是可预览的文件正文。'));
-  const wav = Buffer.alloc(1644);
-  wav.write('RIFF'); wav.writeUInt32LE(1636, 4); wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(8000, 24); wav.writeUInt32LE(16000, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write('data', 36); wav.writeUInt32LE(1600, 40);
-  const audio = await upload('preview.wav', 'audio/wav', wav);
-  const videoBytes = await page.evaluate(async () => {
-    const canvas = document.createElement('canvas'); canvas.width = 64; canvas.height = 64;
-    const painter = canvas.getContext('2d'); painter.fillStyle = '#5267e8'; painter.fillRect(0, 0, 64, 64);
-    const stream = canvas.captureStream(10);
-    const recorder = new MediaRecorder(stream, { mimeType: 'video/webm' });
-    const chunks = [];
-    recorder.ondataavailable = (event) => chunks.push(event.data);
-    const complete = new Promise((resolve) => { recorder.onstop = resolve; });
-    recorder.start();
-    let frame = 0;
-    const paint = setInterval(() => { painter.fillStyle = frame++ % 2 ? '#5267e8' : '#4054cb'; painter.fillRect(0, 0, 64, 64); }, 40);
-    await new Promise((resolve) => setTimeout(resolve, 400));
-    clearInterval(paint); recorder.stop(); await complete;
-    for (const track of stream.getTracks()) track.stop();
-    return [...new Uint8Array(await new Blob(chunks).arrayBuffer())];
-  });
-  const video = await upload('preview.webm', 'video/webm', Buffer.from(videoBytes));
-  await api(page, 'POST', `${base}/v1/conversations/${conversation.id}/turns`, { text: '/echo media-ready', attachments: [image.id, document.id, audio.id, video.id], client_msg_id: crypto.randomUUID() });
-  const imagePreview = transcript.getByRole('img', { name: 'preview.png', exact: true });
-  await imagePreview.waitFor();
-  await page.waitForFunction(() => document.querySelector('img[alt="preview.png"]')?.naturalWidth > 0);
-  await transcript.getByRole('button', { name: '放大 preview.png' }).click();
-  await page.getByRole('dialog', { name: 'preview.png' }).waitFor();
-  await page.keyboard.press('Escape');
-  await page.locator('.ws-file-card').filter({ has: page.getByRole('button', { name: 'preview.txt', exact: true }) }).getByRole('button', { name: '预览文本' }).click();
-  await page.getByRole('dialog', { name: 'preview.txt' }).getByText('这是可预览的文件正文。', { exact: true }).waitFor();
-  await page.keyboard.press('Escape');
-  for (const name of ['preview.wav', 'preview.webm']) {
-    await page.locator('.ws-file-card').filter({ has: page.getByRole('button', { name, exact: true }) }).getByRole('button', { name: '播放预览' }).click();
-  }
-  await page.waitForFunction(() => document.querySelector('audio')?.readyState >= 1 && document.querySelector('video')?.readyState >= 1);
-  const downloadEvent = page.waitForEvent('download');
-  await transcript.getByRole('button', { name: 'preview.txt', exact: true }).click();
-  assert.equal((await downloadEvent).suggestedFilename(), 'preview.txt');
+  await checkSentPreviews(page, upload, attachments => api(page, 'POST', `${base}/v1/conversations/${conversation.id}/turns`, { text: '/echo media-ready', attachments, client_msg_id: crypto.randomUUID() }));
   await page.getByRole('button', { name: '停止', exact: true }).waitFor({ state: 'hidden' });
-  console.log('PASS: authenticated image preview, audio/video controls, document preview and download');
 
   let syncFails = true;
   await page.route(messages, (request) => syncFails ? request.fulfill({ status: 503, json: { detail: '模拟同步中断' } }) : request.continue());
@@ -318,4 +279,55 @@ export async function checkChat({ context, base, api, output, errors }) {
   assert.equal(await transcript.getByText('home-ack-once', { exact: true }).count(), 1);
   console.log('PASS: a lost acknowledgement from the home page does not duplicate the submitted message');
   await page.close();
+}
+
+export async function checkSentPreviews(page, upload, send) {
+  const image = await upload('preview.png', 'image/png', Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jKYoAAAAASUVORK5CYII=', 'base64'));
+  const document = await upload('preview.txt', 'text/plain', Buffer.from('这是可预览的文件正文。'));
+  const wav = Buffer.alloc(1644);
+  wav.write('RIFF'); wav.writeUInt32LE(1636, 4); wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(8000, 24); wav.writeUInt32LE(16000, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write('data', 36); wav.writeUInt32LE(1600, 40);
+  const audio = await upload('preview.wav', 'audio/wav', wav);
+  const videoBytes = await page.evaluate(async () => {
+    const canvas = document.createElement('canvas'); canvas.width = 64; canvas.height = 64;
+    const painter = canvas.getContext('2d'); painter.fillStyle = '#5267e8'; painter.fillRect(0, 0, 64, 64);
+    const stream = canvas.captureStream(10);
+    const recorder = new MediaRecorder(stream, { mimeType: 'video/webm' });
+    const chunks = [];
+    recorder.ondataavailable = (event) => chunks.push(event.data);
+    const complete = new Promise((resolve) => { recorder.onstop = resolve; });
+    recorder.start();
+    let frame = 0;
+    const paint = setInterval(() => { painter.fillStyle = frame++ % 2 ? '#5267e8' : '#4054cb'; painter.fillRect(0, 0, 64, 64); }, 40);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    clearInterval(paint); recorder.stop(); await complete;
+    for (const track of stream.getTracks()) track.stop();
+    return [...new Uint8Array(await new Blob(chunks).arrayBuffer())];
+  });
+  const video = await upload('preview.webm', 'video/webm', Buffer.from(videoBytes));
+  await send([image.id, document.id, audio.id, video.id]);
+  const transcript = page.getByLabel('对话消息');
+  const file = name => transcript.getByRole('button', { name, exact: true });
+  const panel = page.getByRole('complementary', { name: '文件预览' });
+  await file('preview.png').locator('img').waitFor();
+  const list = transcript.getByRole('list', { name: '附件' }).filter({ has: page.getByText('preview.png', { exact: true }) });
+  assert.deepEqual(await list.getByRole('button').allTextContents(), ['preview.png', 'preview.txt', 'preview.wav', 'preview.webm']);
+  await file('preview.png').click();
+  await panel.getByRole('img', { name: 'preview.png' }).waitFor();
+  await page.waitForFunction(() => document.querySelector('.ws-output-media img')?.naturalWidth > 0);
+  for (const [name, tag] of [['preview.wav', 'audio'], ['preview.webm', 'video']]) {
+    await file(name).click();
+    await panel.locator(tag + '[controls]').waitFor();
+    await page.waitForFunction(tag => document.querySelector('.ws-output-media ' + tag)?.readyState >= 1, tag);
+  }
+  await file('preview.txt').click();
+  await panel.getByText('这是可预览的文件正文。', { exact: true }).waitFor();
+  const downloadEvent = page.waitForEvent('download');
+  await panel.getByRole('button', { name: '下载', exact: true }).click();
+  const download = await downloadEvent;
+  assert.equal(download.suggestedFilename(), 'preview.txt');
+  assert.equal(await readFile(await download.path(), 'utf8'), '这是可预览的文件正文。');
+  await page.keyboard.press('Escape');
+  await panel.waitFor({ state: 'hidden' });
+  assert.ok(await file('preview.txt').evaluate(el => document.activeElement === el));
+  console.log('PASS: sent attachment order, authenticated image, audio/video controls, text preview and download');
 }

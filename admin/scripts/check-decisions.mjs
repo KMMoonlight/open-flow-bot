@@ -338,7 +338,7 @@ async function fileDecisions(ctx) {
   assert.deepEqual(selection,[0,2]);
   await button(newer,"会议安排.txt").click();
   await visible(preview.getByRole("region",{name:"文件内容"}),answer);
-  await button(preview,"打开方式").click();
+  await button(preview,"文件操作").click();
   await preview.getByRole("link",{name:"在新标签页打开"}).waitFor();
   assert.equal(await preview.getByRole("link",{name:"文件详情"}).count(),0);
   await fileTab.keyboard.press("Escape");

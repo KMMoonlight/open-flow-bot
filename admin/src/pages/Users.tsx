@@ -185,7 +185,7 @@ function UsersList() {
           {users.loading && !users.data ? (
             <LoadingRows rows={4} columns={8} />
           ) : !rows.length ? (
-            <EmptyState icon={Users} title={tr("创建第一位用户")} />
+            <EmptyState icon={Users} title={tr("暂无用户")} />
           ) : (
             <div className="overflow-x-auto">
               <table className="table-shell table-fixed [&_td]:px-2 [&_th]:px-2 [&_th:first-child]:pl-4 [&_th:last-child]:pr-4">
@@ -497,7 +497,7 @@ function UserQuotaDialog({ user, defaults, onClose, onSaved }: {
       <Button variant="primary" type="submit" form="user-quota" loading={pending} disabled={!changed}>{tr("保存配额")}</Button>
     </>}>
       <form id="user-quota" className="space-y-4" onSubmit={event => { event.preventDefault(); void save(); }}>
-        <p className="text-[13px] text-ink-muted">{tr("保存后仅对该用户生效。留空的项目沿用系统默认值。")}</p>
+        <p className="text-[13px] text-ink-muted">{tr("留空沿用系统默认值。")}</p>
         <div>
           <Field label={gateway ? tr("并发推理请求上限") : tr("并发对话轮次上限")}>
             <Input data-autofocus type="number" min={1} max={64} step={1} value={limit} disabled={pending}
@@ -505,7 +505,7 @@ function UserQuotaDialog({ user, defaults, onClose, onSaved }: {
               onChange={event => setLimit(event.target.value)} />
           </Field>
           <p id="concurrency-help" className="mt-1 text-meta text-ink-muted">
-            {gateway ? tr("填写 1 到 64 的整数。所有设备共用此上限，单台设备最多并发 4 个请求。") : tr("填写 1 到 64 的整数。调低上限后，已开始的对话会继续。")}
+            {gateway ? tr("1–64 的整数。所有设备共用，单台最多并发 4 个请求。") : tr("1–64 的整数。调低后，已开始的对话将继续。")}
           </p>
         </div>
         <div>
@@ -522,7 +522,7 @@ function UserQuotaDialog({ user, defaults, onClose, onSaved }: {
             </Field>
           </div>
           <p id="storage-help" className="mt-1 text-meta text-ink-muted">
-            {tr("已用 {0}。填 0 表示不限。达到上限后保留已有文件，暂停新增文件。", formatBytes(user.files_bytes))}
+            {tr("已用 {0}。0 表示不限。达到上限后仅暂停新增。", formatBytes(user.files_bytes))}
           </p>
         </div>
         {error && <ErrorBanner message={error} />}

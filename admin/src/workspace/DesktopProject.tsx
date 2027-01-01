@@ -74,7 +74,7 @@ export function DesktopProject({ bot, close }: Props) {
       {current.data && (
         <>
           <div className="flex flex-wrap items-center justify-between gap-2 text-action">
-            <span>{active ? tr("默认工作区") : tr("正在使用默认工作区")}</span>
+            <span>{active ? tr("默认工作区") : tr("默认工作区 · 使用中")}</span>
             {active && (
               <Button type="button" size="sm" disabled={busy} onClick={() => void change("select", { scope: "" })}>
                 {tr("切回默认")}
@@ -131,7 +131,7 @@ export function DesktopProject({ bot, close }: Props) {
           {showAdd ? (
             <fieldset disabled={busy} className="grid min-w-0 gap-3 border-t border-hairline pt-3">
               <p className="text-meta text-ink-muted">
-                {tr("需要处理本机文件夹时再添加。切换后，此助手的对话和任务共用所选目录。")}
+                {tr("切换后，此助手的对话和任务共用所选目录。")}
               </p>
               <Field label={tr("授权期限")}>
                 <Select
@@ -160,9 +160,10 @@ export function DesktopProject({ bot, close }: Props) {
                   ? tr("在副本上修改，核对后点「写回项目」。")
                   : tr("只读取选择时的文件副本，原件保留在原处。")}
               </p>
+              <p className="text-meta text-ink-muted">{tr("最多 5000 项，合计 256 MiB，单文件 64 MiB。")}</p>
               <details className="text-meta text-ink-muted">
                 <summary>{tr("文件范围")}</summary>
-                {tr("最多 5000 项、合计 256 MiB、单文件 64 MiB。跳过隐藏项、node_modules、target 和 __pycache__。")}
+                <p>{tr("跳过隐藏项、node_modules、target 和 __pycache__。")}</p>
               </details>
               <div className="flex flex-wrap gap-2">
                 <Button

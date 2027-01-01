@@ -277,12 +277,12 @@ await fixture(async ctx => {
     };
     const draft = field(home, "任务内容");
     await draft.fill("请和审查讨论向发起人确认，初始比例 10%");
-    await home.getByText(/可联系审查/).waitFor();
+    await home.getByText(/审查.*可见讨论内容/).waitFor();
     await launch("开始对话");
     const initial = home.url();
     const next = field(home, "消息内容");
     await next.fill("/new 请和审查讨论向发起人确认，初始比例 10%");
-    await home.getByText(/可联系审查/).waitFor();
+    await home.getByText(/审查.*可见讨论内容/).waitFor();
     await next.dispatchEvent("keydown", { key: "Enter", isComposing: true });
     assert.match(await next.inputValue(), /^\/new /);
     await launch("开始新对话");
@@ -295,9 +295,9 @@ await fixture(async ctx => {
     const queuePage = await page(queuePath, false, true, ctx.alice, { width: 1366, height: 768 });
     const queueBox = field(queuePage, "消息内容");
     await queueBox.fill("/btw 请和审查讨论向发起人确认");
-    assert.equal(await queuePage.getByText(/可联系审查/).count(), 0);
+    assert.equal(await queuePage.getByText(/审查.*可见讨论内容/).count(), 0);
     await queueBox.fill("请和审查讨论向发起人确认，初始比例 10%");
-    await queuePage.getByText(/可联系审查.*共享讨论内容.*计量/).waitFor();
+    await queuePage.getByText(/审查.*可见讨论内容.*按各自模型计量/).waitFor();
     assert.ok(await queueBox.evaluate(el => document.activeElement === el));
     await capture(ctx, queuePage, "discussion-queued", ".ws-composer-note");
     await button(queuePage, "排到后面").click();
@@ -316,9 +316,9 @@ await fixture(async ctx => {
     await box.press("Enter");
     await tab.getByText("已记下发布条件。", { exact: true }).first().waitFor();
     await box.fill("不用和审查讨论");
-    assert.equal(await tab.getByText(/可联系审查/).count(), 0);
+    assert.equal(await tab.getByText(/审查.*可见讨论内容/).count(), 0);
     await box.fill(followUp);
-    await tab.getByText(/可联系审查/).waitFor();
+    await tab.getByText(/审查.*可见讨论内容/).waitFor();
     assert.ok(await box.evaluate(el => document.activeElement === el));
     await capture(ctx, tab, "discussion-compose", ".ws-composer-note");
     await box.dispatchEvent("keydown", { key: "Enter", isComposing: true });

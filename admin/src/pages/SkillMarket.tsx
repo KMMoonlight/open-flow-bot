@@ -79,9 +79,8 @@ function PackageInfo({ m, content }: { m: SkillPackage; content: string }) {
         )}
       </dl>
       <details>
-        <summary>
-          {tr("{0} 个文件 · {1}", m.files.length, formatBytes(m.bytes))}
-        </summary>
+        <summary>{tr("文件清单（{0}）", m.files.length)}</summary>
+        <p>{formatBytes(m.bytes)}</p>
         <pre>{m.files.join("\n")}</pre>
       </details>
       <details>
@@ -134,6 +133,8 @@ export function ImportDialog({
   const single = useRef<HTMLInputElement>(null);
   const folder = useRef<HTMLInputElement>(null);
   const local = target.source === "local";
+  const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
+  const maxBytes = 12 * 1024 * 1024;
   const current = target.item?.package;
   const automatic = !!target.source && !local;
   const check = useAsync(
@@ -185,7 +186,7 @@ export function ImportDialog({
           )
         );
       } else {
-        if (local && (files.length > 256 || files.reduce((n, f) => n + f.size, 0) > 12 * 1024 * 1024))
+        if (local && (files.length > 256 || totalBytes > maxBytes))
           throw Error(tr("请选择 256 个文件以内、合计不超过 12 MB 的技能包"));
         const result = await send<PackagePreview>(token, "preview", source, files, path ?? choices[0]);
         if (current && result.package && current.name !== result.package.name)
@@ -274,7 +275,7 @@ export function ImportDialog({
           </Field>
         ) : local ? (
           <>
-            <p>{tr("选择 SKILL.md、ZIP 或包含 SKILL.md 的文件夹。")}</p>
+            <p>{tr("支持 SKILL.md、ZIP 或含 SKILL.md 的文件夹。")}</p>
             <div className="skill-buttons">
               <input
                 hidden
@@ -314,11 +315,11 @@ export function ImportDialog({
             </div>
             <p className="text-ink-muted" role="status">
               {files.length
-                ? (files[0].webkitRelativePath.split("/")[0] || files[0].name) +
-                  " · " +
-                  files.length +
-                  tr(" 个文件 · ") +
-                  formatBytes(files.reduce((sum, f) => sum + f.size, 0))
+                ? [
+                    files[0].webkitRelativePath.split("/")[0] || files[0].name,
+                    tr("{0} 个文件", files.length),
+                    totalBytes >= maxBytes * 0.9 && formatBytes(totalBytes) + " / " + formatBytes(maxBytes),
+                  ].filter(Boolean).join(" · ")
                 : tr("最多 256 个文件，合计 12 MB")}
             </p>
           </>

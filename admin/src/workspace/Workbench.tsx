@@ -197,7 +197,7 @@ export default function Workbench({turn,token,close}:{turn:string;token:string;c
       token={token} endpoint={endpoint} locked={dirty||busy} reload={reload} switchTab={setTab}/>}
     {tab==="files"&&<div className="wb-files">
       <div className="wb-tree" aria-label={tr("项目文件")}>
-        {w.files.length?<Tree files={w.files} active={draft?.path??""} choose={choose} changes={new Set(w.changes.map(x=>x.path))}/>:<p>{tr("工作区已就绪，添加文件后可刷新查看。")}</p>}
+        {w.files.length?<Tree files={w.files} active={draft?.path??""} choose={choose} changes={new Set(w.changes.map(x=>x.path))}/>:<p>{tr("暂无文件")}</p>}
       </div>
       {draft?<div className="wb-editor">
         <div className="wb-actions">
@@ -253,8 +253,10 @@ export default function Workbench({turn,token,close}:{turn:string;token:string;c
       {session&&<div className="wb-receipt">
         <div className="wb-actions">
           <strong>{kinds[session.kind]} · {describe(session)}</strong>
-          <span>{tr("版本 {0}", session.revision.slice(0,8))}</span>
-          {session.revision!==revision&&<span>{tr("历史版本")}</span>}
+          {session.revision !== revision && <span>{tr("历史版本")}</span>}
+          <details className="up-detail"><summary>{tr("运行详情")}</summary>
+            <code className="break-all">{tr("版本 {0}", session.revision)}</code>
+          </details>
           {current&&<span>{tr("到期 {0}", formatDate(session.expires_at))}</span>}
           {current&&!mobile&&<Button variant="utility" size="sm" icon={Square} onClick={stop}>{tr("停止运行")}</Button>}
         </div>
@@ -383,13 +385,15 @@ function CodeThreads({data,token,endpoint,active,mobile,locked,reload,switchTab}
     </div>}
     {reason&&<p>{reason}</p>}
     {!mobile&&!reason&&<form className="wb-receipt" onSubmit={e=>{e.preventDefault();submit();}}>
-      {options.length>0&&<select className="wb-input" aria-label={tr("本次参考文件")} value={target?.path??""} disabled={action.busy}
+      {options.length > 0 && <label className="up-field">
+        {tr("发送给 Codex 的文件")}
+        <select className="wb-input" title={target?.path} value={target?.path??""} disabled={action.busy}
           onChange={e=>chooseFile({...files,[selection]:e.target.value})}>
           <option value="">{writable?tr("选择要修改的文件"):tr("附上当前版本的文件（可选）")}</option>
           {options.map(f=><option key={f.path} value={f.path}>{f.path}</option>)}
-        </select>}
-      {target&&<small>{tr("发送给 Codex 的文件为 {0}", target.path)}</small>}
-      {needsFile&&<small>{tr("选择一个 64 KB 以内的文本文件，可生成修改建议。")}</small>}
+        </select>
+      </label>}
+      {needsFile&&<small>{tr("仅支持 64 KB 以内的文本文件。")}</small>}
       <textarea rows={3} className="wb-input" aria-label={tr("编程要求")} placeholder={row?tr("继续这段会话…"):tr("描述这次编程任务…")} value={prompt}
         onKeyDown={e=>{if(!e.nativeEvent.isComposing&&e.key==="Enter"&&(e.metaKey||e.ctrlKey)){e.preventDefault();submit();}}}
         onChange={e=>edit(e.target.value)}/>

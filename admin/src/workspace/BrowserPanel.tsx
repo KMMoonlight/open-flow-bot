@@ -12,6 +12,8 @@ import type { Turn } from "@/types";
 import { RetainPage,SavedPlaces } from "./BrowserPlaces";
 import {invalidate} from "@/hooks";
 import { useAction } from "./useAction";
+import { duplicateLabels } from "./duplicateLabels";
+import { useWorkspace } from "./WorkspaceContext";
 
 type Access = { ticket: string; site: string };
 const stages: Record<string,string> = localizedLabels({
@@ -200,18 +202,26 @@ export function BrowserPanel({ turn,close,refresh,resume,enabled }: {
   </aside>;
 }
 export function BrowserLogins(){
+  const { conversations } = useWorkspace();
   const { token }=useAuth();
   const list=useAsync(signal=>api.get<BrowserLogin[]>("/v1/browser/logins",token!,undefined,signal),[token]);
   const { run,busy,error }=useAction(list.reload);
+  const titles = new Map(conversations.map(chat => [chat.id, chat.title]));
+  const logins = (list.data ?? []).map(login => ({
+    ...login, title: titles.get(login.conversation_id) || tr("对话"),
+  }));
+  const duplicates = duplicateLabels(logins.map(login => login.title));
   useDocumentTitle(tr("服务与凭证"));
   return <div className="up-page">
     <h2>{tr("浏览器登录")}</h2>
     {(error||list.error) && <ErrorBanner message={(error||list.error)!} />}
     <SavedPlaces/>
     {list.data?.length===0 && <p className="up-meta ws-browser-empty">{tr("暂无对话登录记录")}</p>}
-    {list.data?.map(v=><div key={v.conversation_id} className="up-card">
+    {logins.map(v=><div key={v.conversation_id} className="up-card">
       <strong>{v.site}</strong>
-      <small>{tr("对话 {0} · 到期时间 {1}", v.conversation_id.slice(-8), formatDate(v.expires_at))}</small>
+      <small title={v.conversation_id}>
+        {v.title}{duplicates.has(v.title) && " · " + v.conversation_id.slice(-8)} · {tr("到期 {0}", formatDate(v.expires_at))}
+      </small>
       <div><Button disabled={busy} onClick={()=>run(()=>api.delete("/v1/browser/logins/"+encodeURIComponent(v.conversation_id),token!))}>{tr("清除登录")}</Button></div>
     </div>)}
   </div>;

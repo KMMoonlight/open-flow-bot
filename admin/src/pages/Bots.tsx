@@ -208,7 +208,7 @@ export function BotsPage() {
       ) : !bots.data?.length ? (
         <div className="flex flex-col items-center px-6 py-10">
           <EmptyIllustration kind="chat" />
-          <div className="text-body font-semibold text-ink">{tr("创建第一个助手")}</div>
+          <div className="text-body font-semibold text-ink">{tr("暂无助手")}</div>
           <Button className="mt-4" variant="primary" icon={Plus} onClick={openCreate}>
             {tr("新建助手")}
           </Button>
@@ -375,7 +375,6 @@ function BotEditor({ editing, title, close }: {
           <Input
             value={form.name}
             onChange={(event) => setForm({ ...form, name: event.target.value })}
-            placeholder={tr("输入助手名称")}
             maxLength={80}
             data-autofocus
             required

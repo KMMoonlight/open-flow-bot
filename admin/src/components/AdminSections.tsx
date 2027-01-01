@@ -109,11 +109,11 @@ function rateSummary(fields: ConfigField[], drafts: Drafts, kind: "API" | "PAIR"
   if (kind === "API") {
     if (count === 0) return tr("每台已登录设备的 API 请求次数不限。");
     if (!count || !seconds) return tr("同一账号下，每台已登录设备单独计数。");
-    return tr("每台已登录设备在任意 {0}内最多发送 {1} 次请求。同一账号的多台设备分别计数。", duration, count);
+    return tr("每台已登录设备在任意 {0} 内最多请求 {1} 次。", duration, count);
   }
   if (count === 0) return tr("设备配对、登录和首次设置密码的次数不限。");
-  if (!count || !seconds) return tr("新设备用配对码接入账号。登录和首次设置密码另计，次数上限为配对的两倍。");
-  return tr("新设备用配对码接入账号。每个 IP 在任意 {0}内最多尝试配对 {1} 次。登录和首次设置密码另计，合计最多 {2} 次。", duration, count, count * 2);
+  if (!count || !seconds) return tr("登录和首次设密另计，合计上限为配对的两倍。");
+  return tr("每个 IP 在任意 {0} 内最多尝试配对 {1} 次。登录和首次设密另计，合计最多 {2} 次。", duration, count, count * 2);
 }
 
 function SectionForm({ model, config, drafts, setDrafts }: DraftProps & {
@@ -249,7 +249,7 @@ function SectionForm({ model, config, drafts, setDrafts }: DraftProps & {
         </>}>
         <div ref={fieldsRef} className="space-y-4">
           <p className="text-[13px] text-ink-muted">
-            {routing ? tr("路由设置对所有用户生效。OpenRouter 偏好仅用于发往 OpenRouter 的请求。") : tr("保存后更新所有用户共用的供应商连接。")}
+            {routing ? tr("路由对全站生效。OpenRouter 偏好仅适用于该服务。") : tr("保存后更新所有用户共用的供应商连接。")}
           </p>
           <fieldset disabled={busy} className="min-w-0 space-y-4">
             {visibleGroups.map(group => (
@@ -272,7 +272,7 @@ function SectionForm({ model, config, drafts, setDrafts }: DraftProps & {
     <div>
       <div className="mb-3 flex items-center gap-2">
         <div className="mr-auto text-[13px] text-ink-muted">
-          {tr("开启后，短时间内超过上限的请求需要稍后重试。保存并重启 API 后生效。")}
+          {tr("超过上限的请求需稍后重试。保存并重启 API 后生效。")}
         </div>
         {config.data.restart_pending && (
           <Button variant="utility" icon={RotateCw} onClick={() => setConfirmRestart(true)} loading={restarting} disabled={busy}>

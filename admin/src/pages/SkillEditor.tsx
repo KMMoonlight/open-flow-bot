@@ -123,9 +123,7 @@ export function SkillEditor({ initial, editing, existing, token, close, saved }:
             }} />
             <Button type="button" size="sm" icon={Upload} className="shrink-0" loading={reading} disabled={saving}
               onClick={() => picker.current?.click()}>{tr("从文件加载")}</Button>
-            <span role="status" className="truncate text-action text-ink-muted" title={source}>
-              {source || tr("可直接填写下方内容，或在正文中粘贴完整的 SKILL.md")}
-            </span>
+            {source && <span role="status" className="truncate text-action text-ink-muted" title={source}>{source}</span>}
           </div>
           {fileError && <p role="alert" className="mt-1 text-meta text-danger">{tr("文件未加载，已保留当前内容。{0}", fileError)}</p>}
         </div>}
@@ -151,7 +149,7 @@ export function SkillEditor({ initial, editing, existing, token, close, saved }:
                 setErrors({ content: errorMessage(caught) });
               }
             }}
-            placeholder={tr("# Research digest\n\n1. 搜索最近更新…\n2. 汇总为要点…")}
+            placeholder={editing ? undefined : tr("可粘贴完整的 SKILL.md")}
             className="h-[clamp(140px,26dvh,252px)] font-mono text-[13px]" disabled={busy} required />
         </Field>
         <label className="flex items-center gap-2 text-[12px] text-ink-muted">

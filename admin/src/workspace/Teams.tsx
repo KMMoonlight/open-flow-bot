@@ -115,7 +115,7 @@ export function Teams() {
         </div>)}
       </section>}
       {groups.data && active.length === 0 && invited.length === 0 && <div className="ws-teams-empty">
-        <Users size={28} strokeWidth={1.5} /><p>{canCreate ? tr("选择常用助手组建群聊，也可邀请同事一起协作。") : tr("群聊记录会显示在这里。")}</p>
+        <Users size={28} strokeWidth={1.5} /><p>{tr("暂无群聊")}</p>
       </div>}
       {active.map(team => <Link key={team.id} className="ws-team-item" to={`/teams/${team.id}`}>
         <GroupAvatar group={team} size="md" />
@@ -332,11 +332,11 @@ function PeoplePanel({
         </div>;
       })}
     </div>
-    {data.can_manage && <p className="text-meta text-ink-muted">{tr("新成员可以查看加入后的消息和群文件。协作群中的助手仅在被点名时回复。")}</p>}
+    {data.can_manage && <p className="text-meta text-ink-muted">{tr("新成员可查看加入后的消息和群文件。")}</p>}
     {data.can_manage && <form className="ws-team-invite-form" onSubmit={invite}>
       <Input
         aria-label={tr("同事账号名")}
-        placeholder={tr("输入同事账号名邀请进群")}
+        placeholder={tr("同事账号名")}
         value={username}
         maxLength={120}
         onChange={e => setUsername(e.target.value)}
@@ -669,9 +669,9 @@ function Room({ id, token }: { id: string; token: string }) {
           {loading ? tr("正在读取…") : tr("更早的消息")}</button>}
         {data && !data.messages.length && <div className="ws-teams-empty">
           <Users size={24} strokeWidth={1.5} />
-          <p>{!canSend ? tr("群消息会显示在这里。") : data.team.shared
-            ? tr("消息发送给群成员，点名助手时才会生成回复。")
-            : tr("默认由协调者回复，也可以点名其他助手。")}</p>
+          <p>{!canSend ? tr("暂无消息") : data.team.shared
+            ? tr("助手被点名后才回复。")
+            : tr("默认由协调者回复，可点名其他助手。")}</p>
           {members.map(m => <span key={m.bot_id}>{memberName(m.display_name, m.bot_id)}{m.role && m.role !== m.display_name && ` · ${m.role}`}</span>)}
         </div>}
         {data?.messages.map(message => <Message
@@ -710,7 +710,7 @@ function Room({ id, token }: { id: string; token: string }) {
         delivered={info.reload}
         sent={() => { setQuotes([]); pinned.current = true; info.reload(); }}
       />
-    </div> : <p className="ws-team-hint">{data.team.my_role === "observer" ? tr("你是本群观察者 · 仅可查看群聊记录") : tr("群聊历史 · 只读")}</p>)}
+    </div> : <p className="ws-team-hint">{data.team.my_role === "observer" ? tr("观察者 · 只读") : tr("群聊历史 · 只读")}</p>)}
   </div>;
 }
 

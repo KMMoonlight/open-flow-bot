@@ -134,7 +134,7 @@ export function ConversationsPage() {
             <EmptyState
               icon={MessagesSquare}
               title={
-                conversations.data?.length ? tr("换个关键词查找对话") : tr("开始第一段对话")
+                conversations.data?.length ? tr("换个关键词查找对话") : tr("暂无对话")
               }
               action={
                 !conversations.data?.length ? (
@@ -154,7 +154,7 @@ export function ConversationsPage() {
                 <span className="ws-conversation-icon">{item.pinned_at
                   ? <><Pin size={16} strokeWidth={1.5} /><span className="sr-only">{tr("已置顶")}</span></>
                   : <MessagesSquare size={18} strokeWidth={1.5} />}</span>
-                <span className="ws-conversation-copy"><strong>{item.title}</strong><span>{item.last_message || tr("开始你的第一条消息")}</span><small>{botNames.get(item.bot_id) ?? tr("助手")}</small></span>
+                <span className="ws-conversation-copy"><strong>{item.title}</strong>{item.last_message && <span>{item.last_message}</span>}<small>{botNames.get(item.bot_id) ?? tr("助手")}</small></span>
                 <span className="ws-conversation-time">{formatRelative(item.updated_at)}</span>
                 {item.unreadCount ? <UnreadCount count={item.unreadCount} /> : <ArrowRight size={16} strokeWidth={1.5} className="text-ink-faint" />}
               </Link>)}

@@ -7,10 +7,7 @@ export function LanguagePicker({ expanded = false }: { expanded?: boolean }) {
   const label = tr("界面语言");
   if (expanded) return (
     <section className="flex flex-wrap items-center justify-between gap-3 border-b border-hairline p-4">
-      <div>
-        <h2 className="text-base font-semibold text-ink">{label}</h2>
-        <p className="text-meta text-ink-muted">{tr("在本机立即生效")}</p>
-      </div>
+      <h2 className="text-base font-semibold text-ink">{label}</h2>
       <Tabs ariaLabel={label} items={languages} value={locale} onChange={setLocale} />
     </section>
   );

@@ -72,7 +72,10 @@ export function Draft({ data,d,reload,standalone }: { data: ReportCenter; d: Rep
     </div>}
     {d.detail && d.state !== "sent" && <p className="text-[13px] text-ink-secondary">{d.detail}</p>}
     {d.confirmed_at && d.state !== "failed" && <p className="up-meta" title={d.confirmed_by ?? undefined}>{tr("确认于 {0}", formatDate(d.confirmed_at))}</p>}
-    {d.receipt&&(cloud&&/^https?:/.test(d.receipt)?<a className="up-link" href={d.receipt} rel="noreferrer" target="_blank">{tr("打开已核对的文档")}</a>:<p className="up-meta">{tr("回执 {0}", d.receipt)}</p>)}
+    {d.receipt&&(cloud&&/^https?:/.test(d.receipt)?<a className="up-link" href={d.receipt} rel="noreferrer" target="_blank">{tr("打开已核对的文档")}</a>:<details className="up-detail">
+      <summary>{tr("查看回执")}</summary>
+      <div className="up-body">{d.receipt}</div>
+    </details>)}
     {error && <ErrorBanner message={error} />}
     <div className="up-row">
       {editable && writable && <>
@@ -115,7 +118,7 @@ export function Reports() {
       {data && history.map(d=><Link className="up-row up-spread up-divider" to={"?draft="+d.id} key={d.id}>
         <div className="up-grow"><strong>{d.repo} · {label(data,d.target)}</strong>
           <p className="up-body">{d.body.slice(0,64)}{d.body.length>64?"…":""}</p>
-          <div className="up-meta">{tr("{0} · 第 {1} 版 · 文档目录", formatDate(d.checked_at), d.approved_version??d.revision)}</div>
+          <div className="up-meta">{tr("{0} · 第 {1} 版", formatDate(d.checked_at), d.approved_version??d.revision)}</div>
         </div>
         <span className="up-tag" data-state={d.state}>{labels[d.state]}</span>
       </Link>)}

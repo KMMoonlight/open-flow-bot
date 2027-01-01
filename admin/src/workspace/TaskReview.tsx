@@ -27,7 +27,7 @@ function Checks({ data }: { data: Review }) {
       <h2 data-verification={data.verification}>
         {data.current === null && data.checks.length > 0 && tr("结束时 · ")}{verificationNames[data.verification]}
       </h2>
-      <span>{data.shared ? tr("共享工作区 · 期间变化") : data.workspace_subdir}</span>
+      {!data.shared && data.workspace_subdir && <span>{data.workspace_subdir}</span>}
       {data.partial && <span className="ws-incomplete">{tr("部分记录")}</span>}
       {(data.baseline || data.end) && (
         <details className="ws-version-range">
@@ -52,9 +52,7 @@ function Checks({ data }: { data: Review }) {
           {check.exit_code !== null && check.exit_code !== 0 && <span>{tr("退出码 {0}", check.exit_code)}</span>}
         </div>
         <div className="ws-check-version">
-          <span>{check.version && data.version
-            ? check.version === data.version ? tr("与最终内容一致") : tr("检测后文件已有更新")
-            : tr("已记录检测结果")}</span>
+          {check.version && data.version && check.version !== data.version && <span>{tr("检测后文件已有更新")}</span>}
           <span title={stamp(check.started_at)}>{stamp(check.started_at, false)}{stamp(check.started_at, false) !== stamp(check.ended_at, false) && " – "+stamp(check.ended_at, false)}</span>
         </div>
       </li>)}
@@ -148,7 +146,7 @@ function ReviewBody({ data, token, base, refresh, update, inline = false, stale 
       {data.decision ? <strong role="status">{decisionNames[data.decision]}</strong> :
         data.withdrawn_at ? <strong role="status">{tr("已撤回验收")}</strong> :
         data.invalidated_at ? <strong role="status">{tr("交付内容已更新")}</strong> :
-        !textDelivery && (!inline || change) && <h2>{change ? tr("选择文件并填写修改要求") : tr("交付文件")}</h2>}
+        data.files.length > 0 && !textDelivery && (!inline || change) && <h2>{change ? tr("修改要求") : tr("交付文件")}</h2>}
       {data.decided_at && <span>{stamp(data.decided_at)}</span>}
       {skills && data.decision==="accepted" && <Link to="/skills" state={{skill:{
         description:tr("复用已验收交付的检查步骤"),
@@ -184,16 +182,19 @@ function ReviewBody({ data, token, base, refresh, update, inline = false, stale 
       {data.finished_at && <span>{stamp(data.finished_at)}</span>}
     </div>}
     {!inline && data.delivery_text && <div className="ws-delivery-text">{data.delivery_text}</div>}
-    {data.checks.length>0 ? <Checks data={data} /> : !inline && data.files.length>0 &&
+    {data.checks.length>0 ? <Checks data={data} /> : !inline && data.files.length>0 && (data.version || data.current===false || data.partial) &&
       <div className="ws-review-range">
-        {data.version && <span>{tr("文件版本 ")}<Version id={data.version}/></span>}
+        {data.version && <details className="ws-version-range">
+          <summary>{tr("版本信息")}</summary>
+          <code>{data.version}</code>
+        </details>}
         {data.current===false && <span>{tr("工作区已更新，当前展示结束版本")}</span>}
         {data.partial && <span>{tr("部分内容已保留")}</span>}
       </div>}
     {!online && <p role="status">{tr("联网后可继续处理")}</p>}
     {problem && <ErrorBanner message={problem} />}
     {!inline && decision}
-    {data.files.length ? <div className="ws-review-files" data-single={single}>
+    {data.files.length > 0 && <div className="ws-review-files" data-single={single}>
       {!change && !single && <button type="button" className="ws-change-toggle" aria-expanded={listOpen}
         aria-controls="ws-review-file-list" onClick={() => setListOpen(!listOpen)}>
         <span>{[
@@ -216,7 +217,7 @@ function ReviewBody({ data, token, base, refresh, update, inline = false, stale 
             setEditing(true);
           }:undefined}/>
       </div>}
-    </div> : !data.delivery_text && <p className="ws-review-notice">{tr("本次结果保存在对话中。")}</p>}
+    </div>}
     {inline && decision}
     {change && <form className="ws-revise" onSubmit={submit}>
       <textarea ref={field} aria-label={tr("修改要求")} placeholder={tr("描述要调整的内容…")} value={feedback} rows={3}

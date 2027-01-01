@@ -432,7 +432,7 @@ export function Composer({ commands, planning, newChat, starting, botId, models,
       <button type="button" onClick={()=>{waitForReady(null);field.current?.focus();}}>{tr("保留草稿")}</button>
     </div>}
     {audience && !issue && !uploading && <div className="ws-composer-note ws-queue-note" role="status">
-      {tr("可联系{0} · 参与者共享讨论内容，按各自模型计量", audience)}
+      {tr("{0} 可见讨论内容，按各自模型计量", audience)}
     </div>}
     {!uploading && (command ? issue : queueNote) && <div className="ws-composer-note ws-queue-note" role="status">{command ? issue : queueNote}</div>}
   </div>;

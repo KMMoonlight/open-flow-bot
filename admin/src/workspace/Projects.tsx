@@ -205,11 +205,14 @@ function Entry({ room, item, token, cite }: Pick<Controls, "room"> & {
     <div className="up-row">
       <strong>{result ? room.bot : item.name}</strong>
       {item.title && <span>{item.title}</span>}
-      {labels[item.state] && !["completed","sent"].includes(item.state) && <span className="up-tag" data-state={item.state}>{labels[item.state]}</span>}
+      {labels[item.state] && (item.receipt || !["completed","sent"].includes(item.state)) && <span className="up-tag" data-state={item.state}>{labels[item.state]}</span>}
       <small>{formatDate(item.created_at)}{result && " · " + item.name + tr(" 发起")}{item.approved_by && " · " + item.approved_by + tr(" 确认")}</small>
     </div>
     {item.text && <div className="up-body project-text">{item.text}</div>}
-    {item.receipt && <small>{tr("回执 {0}", item.receipt)}</small>}
+    {item.receipt && <details className="up-detail">
+      <summary>{tr("查看回执")}</summary>
+      <div className="up-body">{item.receipt}</div>
+    </details>}
     {artifact && <div className="up-row">
       <button className="up-link" disabled={action.busy} onClick={() => action.run(() =>
         downloadFile(base + "/" + room.info.id + "/artifacts/" + item.id, token, name))}>
@@ -294,7 +297,7 @@ function Room({ room, reload, token, before, page }: {
         <h2>{tr("时间线")}</h2>
         {before && <button className="up-link" onClick={() => page()}>{tr("回到最新")}</button>}
       </div>
-      {!room.items.length && <p className="up-meta">{tr("这里会显示项目讨论、共享资料和任务结果。")}</p>}
+      {!room.items.length && <p className="up-meta">{tr("暂无项目动态")}</p>}
       {room.items.slice().reverse().map(item => <Entry key={item.id} item={item} {...controls} cite={cite}/>)}
       {room.more && <button className="up-link" onClick={() => page(room.items[0].seq)}>{tr("查看更早记录")}</button>}
     </section>

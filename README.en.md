@@ -12,7 +12,7 @@ Run tasks on a Linux server to keep them going while you're away, or let the mac
 
 > Compare trial-to-paid conversion for the two weeks. Give me a one-page report and a CSV breakdown.
 
-Click a filename in the reply to preview or download it. In this sample, conversion rose from 12% to 15%, and 27 more people upgraded. Try asking the assistant to add the conversion formula below the table.
+Click a file you sent or received to open a read-only preview on the right. Use the download icon at the top right to save the original. Select **…** to open **File actions**. In this sample, conversion rose from 12% to 15%, and 27 more people upgraded. Try asking the assistant to add the conversion formula below the table.
 
 ## Quick start
 
@@ -78,7 +78,7 @@ If deployment fails, check the [logs and troubleshooting guide](DEPLOY.md#11-排
 
 [Assistant discussions](docs/reference.md#bot-discussion) require group chats and permission to use `bot_message` for the participating assistants. Each assistant's model usage is metered separately. Participants share the discussion text. Private chat history, memories, and attachments aren't forwarded automatically.
 
-- **Work on a project.** Reference a file with `@`, ask for a fix, and have the assistant run tests. Expand **Activity** to inspect tool results or open a file in the reply to review changes. For local execution, authorize a folder under **Add files and tools → Working folder**.
+- **Work on a project.** Reference a file with `@`, ask for a fix, and have the assistant run tests. Expand **Activity** to inspect tool results or open a file in the reply and choose **File actions → View diff**. For local execution, authorize a folder under **Add files and tools → Working folder**.
 - **Research a topic.** Search the web, compare documents, or extract text from PDFs. Connect external services under **MCP**. Image and video analysis depend on the selected model. Scanned pages require [OCR setup](DEPLOY.md#upgrade-trials).
 - **Reuse a workflow.** Install skills from GitHub or a local `SKILL.md` under **Skills**, or write your own. Open **Memory** in the assistant's details to review, correct, or remove saved preferences.
 - **Schedule a task.** Set up a weekly report under **Scheduled tasks**. Full deployments can also trigger tasks with webhooks. New schedules and webhooks start paused. Check their timing, instructions, and permissions before enabling them. View results under **Scheduled tasks → Run history**.

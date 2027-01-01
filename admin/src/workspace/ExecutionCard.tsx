@@ -116,6 +116,7 @@ export function ExecutionDialog({ info, close, inChat }: {
       </div>
       {item.incomplete && <p className="ws-incomplete">{tr("部分记录")}</p>}
       <dl className="ws-exec-facts">
+        {!data.participants.length && <div className="col-span-full break-words"><dt>{tr("助手")}</dt><dd>{item.bot}</dd></div>}
         {item.started_at && <div><dt>{tr("开始时间")}</dt><dd>{stamp(item.started_at)}</dd></div>}
         {item.finished_at && <div><dt>{tr("结束时间")}</dt><dd>{stamp(item.finished_at)}</dd></div>}
         <div><dt>{tr("主任务用量")}</dt><dd>{data.total_tokens.toLocaleString(getLocale())} tokens</dd></div>
@@ -128,27 +129,30 @@ export function ExecutionDialog({ info, close, inChat }: {
       </details>
       <ReplayPanel key={item.id} turn={item.id} />
       <MemoryUse task={item.id} />
-      <h4>{tr("参与者")}</h4>
-      <ul><li>{tr("主助手 · {0}", item.bot)}</li>
-        {data.participants.map((child, i) => <li key={i}>{tr("子代理 · {0}", child.bot)}<span>{statusNames[child.status] ?? tr("状态未知")}</span></li>)}
-      </ul>
+      {data.participants.length > 0 && <>
+        <h4>{tr("参与者")}</h4>
+        <ul><li>{tr("主助手 · {0}", item.bot)}</li>
+          {data.participants.map((child, i) => <li key={i}>{tr("子代理 · {0}", child.bot)}<span>{statusNames[child.status] ?? tr("状态未知")}</span></li>)}
+        </ul>
+      </>}
       {data.approvals.length > 0 && <><h4>{tr("提问与审批")}</h4><ul>
         {data.approvals.map((approval, i) => <li key={i}>{toolName(approval.tool)}
           <span>{approval.tool === "ask_user" && approval.status === "allowed"
             ? tr("已回答") : resultNames[approval.status] ?? tr("无记录")}</span></li>)}
       </ul></>}
       {data.files.length > 0 && <><h4>{tr("关联文件")}</h4><ul>
-        {data.files.map((file, i) => <li key={i}>{file.input ? tr("输入") : tr("输出")} · {file.name}
-          <span>{tr("{0} 字节", file.size.toLocaleString(getLocale()))}</span></li>)}
+        {data.files.map((file, i) => <li key={i}>{file.input ? tr("输入") : tr("输出")} · {file.name}</li>)}
       </ul></>}
-      <h4>{tr("步骤与工具结果")}</h4>
-      {!data.steps.length && <p>{live(item) && !item.incomplete ? tr("等待执行开始") : tr("已保留任务摘要")}</p>}
-      <ol>{data.steps.map((step, i) => <li key={i}>
-        <time dateTime={step.created_at}>{stamp(step.created_at, false)}</time>
-        <div>{eventNames[step.kind] ?? tr("步骤")}{step.tool && " · " + toolName(step.tool)}</div>
-        {step.kind === "tool.finished" && <span data-result={step.result}>{step.result ? resultNames[step.result] : tr("无记录")}
-          {step.duration_ms !== null && ` · ${step.duration_ms} ms`}</span>}
-      </li>)}</ol>
+      {!data.steps.length && live(item) && !item.incomplete && <p>{tr("等待执行开始")}</p>}
+      {data.steps.length > 0 && <>
+        <h4>{tr("步骤与工具结果")}</h4>
+        <ol>{data.steps.map((step, i) => <li key={i}>
+          <time dateTime={step.created_at}>{stamp(step.created_at, false)}</time>
+          <div>{eventNames[step.kind] ?? tr("步骤")}{step.tool && " · " + toolName(step.tool)}</div>
+          {step.kind === "tool.finished" && <span data-result={step.result}>{step.result ? resultNames[step.result] : tr("无记录")}
+            {step.duration_ms !== null && ` · ${step.duration_ms} ms`}</span>}
+        </li>)}</ol>
+      </>}
     </div>}
   </Modal>;
 }

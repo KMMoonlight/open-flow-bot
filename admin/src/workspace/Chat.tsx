@@ -1,7 +1,7 @@
 import { getLocale, tr } from "@/i18n";
 import { Fragment,lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate, useNavigationType, useParams } from "react-router-dom";
-import { ArrowDown, Globe2, ListChecks, MessageCircleQuestion, Pause, Square, Loader2, SquarePen, Terminal } from "lucide-react";
+import { ArrowDown, Globe2, ListChecks, Pause, Square, Loader2, SquarePen, Terminal } from "lucide-react";
 import { useAuth } from "@/auth";
 import { api, ApiError, errorMessage, fileBlob, uploadFile } from "@/api";
 import { invalidate, useAsync, useDocumentTitle } from "@/hooks";
@@ -73,8 +73,6 @@ function Chat() {
     const params = new URLSearchParams(location.search);
     return params.get("browser")==="1" ? params.get("turn") ?? "" : "";
   });
-  const sideButton = useRef<HTMLButtonElement>(null);
-  const sideFromComposer = useRef(false);
   const sideRequest = useSideRequest(token);
   const [error, setError] = useState<string | null>(location.state?.error ?? null);
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -148,8 +146,7 @@ function Chat() {
   const pausedReady = paused && !!feed.turn?.can_resume;
   const pausingNow = pausing || !!feed.turn?.pause_requested;
   const interactive = working && feed.turn?.origin === "interactive";
-  const canAsk = interactive && !!me?.side_questions_enabled;
-  const sideAvailable = canAsk || (feed.turn?.origin === "interactive" && feed.turn.status === "completed" && !!me?.side_questions_enabled);
+  const sideAvailable = !!me?.side_questions_enabled && feed.turn?.origin === "interactive" && (working || feed.turn.status === "completed");
   const target = !planning && me?.turn_instructions_enabled && working && feed.turn?.origin === "interactive" ? feed.turn.id : null;
   const choice = interrupted && draft.choice?.turnId === feed.turn?.id ? null :
     text || attachments.length || uploading || draft.choice?.turnId === target ? draft.choice ?? null : null;
@@ -393,7 +390,6 @@ function Chat() {
       consumeCommand();
       if (!alive.current) return;
       files.dismiss();
-      sideFromComposer.current = true;
       setSide(previous => previous?.id === turn ? previous : { id: turn, text: "" });
       setBrowser("");
       setShowSide(true);
@@ -486,8 +482,7 @@ function Chat() {
     finally { if (alive.current) setPreparing(false); }
   }
 
-  const reply: ReplyAction = (message, source) => {
-    if (source) { void targetResult(message,source); return; }
+  const reply: ReplyAction = message => {
     const value = versionDraft(message.content ?? "");
     store.patch({ text: [text, value].filter(Boolean).join("\n\n"), caret: undefined,
       choice: choice ?? { mode: "queue", turnId: target } });
@@ -529,20 +524,6 @@ function Chat() {
     onClick={taskClick} aria-label={taskLabel} title={taskLabel}>
     {taskPending ? <Loader2 size={16} strokeWidth={1.5} className="animate-spin" /> : <TaskIcon size={16} strokeWidth={1.5} fill="currentColor" />}
   </button> : null;
-  const controls = hasBrowser || canAsk || (side?.id === feed.turn?.id && side && me?.side_questions_enabled) ?
-    <div className="ws-turn-controls">
-      {hasBrowser && <button type="button" aria-expanded={tabOpen} onClick={()=>{files.dismiss();setShowSide(false);setBrowser(tabOpen?"":feed.turn!.id);}}>
-        <Globe2 size={16} strokeWidth={1.5}/>{tr("浏览器")}</button>}
-      {me?.side_questions_enabled && (canAsk || side?.id === feed.turn?.id) &&
-        <button type="button" aria-expanded={!!sideVisible} ref={sideButton}
-          onClick={() => {
-            if (!feed.turn) return;
-            sideFromComposer.current = false;
-            if (side?.id !== feed.turn.id) setSide({ id: feed.turn.id, text: "" });
-            files.dismiss();
-            setBrowser("");setShowSide(!sideVisible);
-          }}><MessageCircleQuestion size={16} strokeWidth={1.5} />{tr("侧问")}</button>}
-    </div> : null;
   const original = feed.messages.find(message => message.role === "user" && message.turn_id === feed.turn?.id &&
     !message.id.startsWith("instruction-"));
   const trackedId = tracked ? feed.turn?.id : null;
@@ -596,9 +577,8 @@ function Chat() {
       if (pinned.current) setUnread(false);
     }}>
       <div className="ws-chat-column">
-        {branch && <div className="ws-branch-origin">
-          <span>{tr("分支对话 · 共享工作区")}</span>
-          {branch.source_id && <Link to={`/conversations/${branch.source_id}`}>{tr("查看原对话")}</Link>}
+        {branch?.source_id && <div className="ws-branch-origin">
+          <Link to={`/conversations/${branch.source_id}`}>{tr("查看原对话")}</Link>
         </div>}
         {feed.messages[0]?.created_at && <div className="ws-time-separator">{new Date(feed.messages[0].created_at).toLocaleString(getLocale(), { month: "long", day: "numeric", hour: "2-digit", minute: "2-digit" })}</div>}
         <div className="ws-message-flow" aria-live="polite" aria-label={tr("对话消息")}>
@@ -650,7 +630,13 @@ function Chat() {
       {working && original && <span className="ws-short-request">
         {tr("本轮 · ")}{userText(original.content, original.attachments) || original.attachments?.[0]?.name || tr("处理附件")}
       </span>}
-      {controls}
+      {hasBrowser && <div className="ws-turn-controls">
+        <button type="button" aria-expanded={tabOpen} onClick={() => {
+          files.dismiss();
+          setShowSide(false);
+          setBrowser(tabOpen ? "" : feed.turn!.id);
+        }}><Globe2 size={16} strokeWidth={1.5} />{tr("浏览器")}</button>
+      </div>}
       </div>
       {canViewInstructions &&
         <InstructionPanel records={instructions} token={token} active={working}
@@ -723,10 +709,7 @@ function Chat() {
       edit={value => setSide(previous => previous?.id === side.id ? { ...previous, text: value } : previous)}
       close={() => {
         setShowSide(false);
-        requestAnimationFrame(() => {
-          if (sideFromComposer.current) document.querySelector<HTMLTextAreaElement>(".ws-composer-row textarea")?.focus();
-          else sideButton.current?.focus();
-        });
+        requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(".ws-composer-row textarea")?.focus());
       }} />}
   </div>;
 }

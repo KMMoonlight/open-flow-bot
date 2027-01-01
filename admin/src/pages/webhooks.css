@@ -16,9 +16,6 @@
   .webhook-table .webhook-actions .btn { padding-inline: 4px; }
   .webhook-actions svg { display: none; }
 }
-@container webhook (width < 48rem) {
-  .webhook-prefix { display: none; }
-}
 
 @media (max-width: 639px) {
   .webhook-toolbar,

@@ -38,7 +38,7 @@ export function useFileList() {
         {controls => <FileDrawer {...controls} selection={current} close={close}>{content}</FileDrawer>}
       </ResizableDock>, current.root);
   }
-  return { current, open, close, drawer };
+  return { current, open, drawer };
 }
 
 function FileDrawer({ selection, expanded, toggleExpand, expandButton, children, close }: {

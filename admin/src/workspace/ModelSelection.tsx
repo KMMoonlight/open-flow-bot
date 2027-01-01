@@ -251,7 +251,6 @@ export function ModelSelection({ value: m, disabled }: { value: Selection; disab
       </button>
       {open && (
         <section id={panelId} ref={panel} className="ws-model-options" aria-label={tr("选择模型")}>
-          <div className="ws-model-heading">{tr("选择模型")}</div>
           {m.error && <ErrorBanner message={m.error} onRetry={m.retry} />}
           {m.starting && <p role="status">{tr("正在读取模型…")}</p>}
           {data && (

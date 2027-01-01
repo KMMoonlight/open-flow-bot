@@ -327,7 +327,7 @@ try {
   await page.goto(`${base}/secrets`);
   await page.getByRole('button', { name: '新增密钥', exact: true }).click();
   await page.getByLabel('名称', { exact: true }).fill('external_api_token');
-  await page.getByLabel('值', { exact: true }).fill('Bearer smoke-private-token');
+  await page.getByLabel('密钥值', { exact: true }).fill('Bearer smoke-private-token');
   await page.getByRole('button', { name: '保存', exact: true }).click();
   await closeDialog(page);
   await page.getByText('external_api_token', { exact: true }).waitFor();
@@ -468,7 +468,7 @@ try {
   await member.getByRole('heading', { name: '使用管理员账号进入管理后台' }).waitFor();
   assert.equal(await member.getByRole('button', { name: '新建用户' }).count(), 0);
   await member.goto(`${base}/secrets`);
-  await member.getByText('添加第一个密钥', { exact: true }).waitFor();
+  await member.getByText('暂无密钥', { exact: true }).waitFor();
   assert.equal(await member.getByText('external_api_token', { exact: true }).count(), 0);
   const memberBots = await api(member, 'GET', `${base}/v1/bots`);
   assert.ok(memberBots.every((bot) => !['写作 Bot', '资料研究 Bot'].includes(bot.name)));

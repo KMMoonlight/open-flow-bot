@@ -92,6 +92,7 @@ export function DocumentImport({ add, close }: { add: AddFiles; close: () => voi
   const source = id === undefined ? links[0] : links.find((l) => l.id === id);
   const key = JSON.stringify([bot, source?.id, source?.revision, name]);
   const preview = result?.key === key ? result.file : undefined;
+  const excerpt = preview?.text.slice(0, 1200).replace(/[\uD800-\uDBFF]$/, "");
   const read = () =>
     run(async () => {
       if (source && name.trim())
@@ -162,7 +163,8 @@ export function DocumentImport({ add, close }: { add: AddFiles; close: () => voi
           </label>
           {preview ? (
             <>
-              <pre className="up-body">{preview.text.slice(0, 1200)}</pre>
+              <pre className="up-body">{excerpt}</pre>
+              {excerpt !== preview.text && <p className="up-meta" role="status">{tr("仅预览开头，加入草稿时包含全部已读取内容。")}</p>}
               <Button
                 type="button"
                 onClick={() => {

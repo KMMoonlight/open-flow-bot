@@ -44,6 +44,10 @@ export function McpDialog({ server, onClose, onSaved }: {
   const stdio = form.transport === "stdio";
   const blocked = stdio && !allowCommand;
   const usesSecrets = stdio ? Object.keys(form.env).length > 0 : form.auth !== "none";
+  const newCredential = (item: Credential) => !item.saved && !!item.value.trim();
+  const savingCredential = stdio
+    ? Object.values(form.env).some(newCredential)
+    : form.auth !== "oauth" && newCredential(form.credential);
   const written = useRef(new Map<string, string>());
 
   useEffect(() => {
@@ -167,7 +171,7 @@ export function McpDialog({ server, onClose, onSaved }: {
                   parseConfig(raw);
                 }} />
             </Field>
-            <p className="text-meta text-ink-muted">{tr("支持 mcpServers 和单个服务配置。粘贴后可核对地址、命令和凭证。")}</p>
+            <p className="text-meta text-ink-muted">{tr("支持 mcpServers 或单个服务配置。")}</p>
           </> : <>
             {method === "paste" && (
               <div className="flex items-center justify-between gap-2 text-action">
@@ -214,7 +218,7 @@ export function McpDialog({ server, onClose, onSaved }: {
                 {!!server?.env_keys.length && (
                   <p className="text-meta text-ink-muted [overflow-wrap:anywhere]">{tr("沿用环境变量 {0}", server.env_keys.join(tr("、")))}</p>
                 )}
-                <p className="text-meta text-ink-muted">{desktop?.local ? tr("命令在本机离线沙箱内运行，请先准备好命令和依赖。") : tr("启用后，{0} 将在你的工作空间执行上述命令并读取工具列表。", PRODUCT_NAME)}</p>
+                <p className="text-meta text-ink-muted">{desktop?.local ? tr("命令在本机离线沙箱运行，请预先安装依赖。") : tr("启用后，{0} 将在你的工作空间执行上述命令并读取工具列表。", PRODUCT_NAME)}</p>
               </> : <>
                 {!link && urlField}
                 <Field label={tr("认证方式")}>
@@ -234,7 +238,7 @@ export function McpDialog({ server, onClose, onSaved }: {
                 {(form.auth === "header" || form.auth === "bearer") &&
                   credential(tr("已保存的凭证"), form.credential, credential => update({ credential }))}
                 {form.auth === "bearer" && form.credential.saved &&
-                  <p className="text-meta text-ink-muted">{tr("已保存的凭证需包含 Bearer 前缀。输入新令牌时会自动补齐。")}</p>}
+                  <p className="text-meta text-ink-muted">{tr("已保存的凭证须含 Bearer 前缀。")}</p>}
                 {form.auth === "oauth" && <>
                   <Field label={tr("令牌地址")}>
                     <Input type="url" value={form.tokenUrl} onChange={e => update({ tokenUrl: e.target.value })} required />
@@ -269,7 +273,8 @@ export function McpDialog({ server, onClose, onSaved }: {
                 <div className="space-y-1 text-meta text-ink-muted">
                   {saved.error && <ErrorBanner message={saved.error} onRetry={saved.reload} />}
                   <Link to="/connections?type=credentials" className="app-link">{tr("管理我的凭证")}</Link>
-                  <span className="ml-2">{form.auth === "oauth" ? tr("客户端密钥与刷新令牌至少选择一项。") : tr("新凭证将在提交时加密保存。")}</span>
+                  {!stdio && form.auth === "oauth" && <span className="ml-2">{tr("客户端密钥与刷新令牌至少选择一项。")}</span>}
+                  {savingCredential && <span className="ml-2">{tr("新凭证将在提交时加密保存。")}</span>}
                 </div>
               )}
               {!blocked && <label className="flex min-h-11 items-center gap-2 text-action">

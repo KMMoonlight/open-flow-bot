@@ -4,7 +4,8 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ChevronLeft, ChevronRight, Download, FileCheck2 } from "lucide-react";
 import { useAuth } from "@/auth";
-import { api, downloadFile, formatBytes } from "@/api";
+import { api, downloadFile } from "@/api";
+import { useDevMode } from "@/devMode";
 import { useAsync } from "@/hooks";
 import { Button, ErrorBanner, Select } from "@/components/ui";
 import type { CheckFile } from "@/api-types/CheckFile";
@@ -12,7 +13,6 @@ import type { DocumentCheck } from "@/api-types/DocumentCheck";
 import { useAction } from "./useAction";
 
 export const checkable = (name: string) => /\.(csv|xlsx|md|docx|pptx|pdf|html?)$/i.test(name);
-export const checkLink = (id: string,hash?: string) => "/files?preview="+encodeURIComponent(id)+(hash?"&sha="+encodeURIComponent(hash):"");
 const positions = ["左上","上方","右上","左侧","中间","右侧","左下","下方","右下"] as const;
 const isolated = '<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; form-action \'none\'; base-uri \'none\'"><style>:root{color-scheme:light dark}body{font:15px/1.6 system-ui;color:CanvasText;background:Canvas;margin:16px;overflow-wrap:anywhere}table{border-collapse:collapse}td,th{padding:6px;border:1px solid color-mix(in srgb,CanvasText 18%,transparent)}summary{cursor:pointer;color:LinkText}svg{max-width:100%}</style>';
 
@@ -24,6 +24,7 @@ export function FileMarkdown({ text }: { text: string }) {
 
 function Display({ data,source,revise,compact }: { data: DocumentCheck; source: CheckFile; revise?: Revision; compact?: boolean }) {
   const { token } = useAuth();
+  const { devMode } = useDevMode();
   const { run,error,busy } = useAction();
   const [index,setIndex] = useState(0);
   const [location,setLocation] = useState("");
@@ -31,6 +32,7 @@ function Display({ data,source,revise,compact }: { data: DocumentCheck; source: 
   const { output: o } = data;
   const table = o.tables[sheet];
   const page = o.pages[index];
+  const shown = table ? table.rows.slice(1) : [];
   const go = (i: number) => { setIndex(i); setLocation(""); };
   const download = () => run(() => {
     const query = new URLSearchParams({ kind: source.kind,id: source.id,sha256:data.sha256 });
@@ -39,24 +41,24 @@ function Display({ data,source,revise,compact }: { data: DocumentCheck; source: 
   });
   const mark = location || (page ? tr("第 {0} 页", page.number) : table ? tr("工作表 ")+table.name : tr("全文"));
   return <article className="up-card up-inspector">
-    <header className="up-row up-spread">
-      <div className="up-grow">{!compact && <h2>{data.name}</h2>}
-        <small title={`SHA-256 ${data.sha256}`}>{compact ? tr("{0} 预览", data.format.toUpperCase()) :
-          formatBytes(data.size)}</small></div>
+    {(!compact || data.state !== "checked") && <header className="up-row up-spread">
+      {!compact && <h2 className="up-grow">{data.name}</h2>}
       {data.state!=="checked" && <span className="up-tag" data-state="changes">{tr("待核对")}</span>}
       {!compact && <Button type="button" icon={Download} loading={busy} onClick={download}>{tr("下载此版")}</Button>}
-    </header>
+    </header>}
     {error && <ErrorBanner message={error} />}
     {o.findings.map(f=><p key={f}>{f}</p>)}
     {table && <>
-      <div className="up-row">
-        {o.tables.length>1 ? <Select className="up-grow" aria-label={tr("工作表")} value={sheet} onChange={e=>{setSheet(+e.target.value);setLocation("");}}>
-          {o.tables.map((t,i)=><option key={i} value={i}>{t.name}</option>)}</Select> : <strong>{table.name}</strong>}
-        <small>{tr("{0} 条数据 · {1} 列", table.count, table.types.length)}{table.formulas>0 && " · "+table.formulas+tr(" 个公式")} {table.count>100 && tr(" · 预览前 100 条")}</small>
-      </div>
-      <div className="up-sheet" tabIndex={0} role="region" aria-label={tr("表格预览")}>
-        <table><thead><tr>{table.rows[0]?.map((v,i)=><th key={i}>{v}<small>{table.types[i]}</small></th>)}</tr></thead>
-          <tbody>{table.rows.slice(1).map((r,i)=><tr key={i}>
+      {o.tables.length>1 ? <Select aria-label={tr("工作表")} value={sheet} onChange={e=>{setSheet(+e.target.value);setLocation("");}}>
+        {o.tables.map((t,i)=><option key={i} value={i}>{t.name}</option>)}</Select> :
+        data.format === "xlsx" && <strong>{table.name}</strong>}
+      {table.count > shown.length && <p className="up-meta">
+        {tr("共 {0} 条，展示前 {1} 条", table.count, shown.length)}
+      </p>}
+      <div className="up-sheet" tabIndex={0} role="region" aria-label={tr("表格预览")}
+        aria-description={tr("{0} 条数据 · {1} 列", table.count, table.types.length)}>
+        <table><thead><tr>{table.rows[0]?.map((v,i)=><th scope="col" key={i} title={table.types[i]}>{v}</th>)}</tr></thead>
+          <tbody>{shown.map((r,i)=><tr key={i}>
             {r.map((v,j)=>{
               const cell = tr("{0} 第 {1} 行，第 {2} 列", table.name, i+2, j+1);
               return <td key={j}>{revise ? <button type="button" aria-pressed={location===cell} aria-label={cell} onClick={()=>setLocation(cell)}>{v}</button> : v}</td>;
@@ -84,6 +86,11 @@ function Display({ data,source,revise,compact }: { data: DocumentCheck; source: 
     </>}
     {o.text && <div className="up-sheet"><FileMarkdown text={o.text} /></div>}
     {o.html && <iframe title={tr("报告预览")} sandbox="" referrerPolicy="no-referrer" className="up-frame" srcDoc={isolated+o.html} />}
+    {devMode && <details className="up-detail">
+      <summary>{tr("文件信息")}</summary>
+      {table && <p>{tr("{0} 条数据 · {1} 列", table.count, table.types.length)}{table.formulas>0 && " · "+table.formulas+tr(" 个公式")}</p>}
+      <code className="break-all">SHA-256 {data.sha256}</code>
+    </details>}
     {revise && <div className="up-row up-spread"><small>{tr("已选 · {0}", mark)}</small>
       <Button type="button" onClick={()=>revise(mark,data.sha256)}>{tr("针对所选内容修改")}</Button>
     </div>}
@@ -117,5 +124,5 @@ export function FilePreview({ source, name, revise, compact, children }: {
   const structured = !children || /\.(docx|pptx|xlsx|pdf|html?)$/i.test(name);
   if (allowed && structured) return <div className="up-page"><Inspector source={source} revise={revise} compact={compact}/></div>;
   if (!children) return <p role="status">{tr("当前账号尚未开启文件检查")}</p>;
-  return <>{children}{allowed && <InlineCheck name={name} source={source} revise={revise}/>}</>;
+  return <>{children}{!compact && allowed && <InlineCheck name={name} source={source} revise={revise}/>}</>;
 }
