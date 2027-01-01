@@ -177,7 +177,10 @@ async function apiTest({ request, bob, restart, dev, conversation, upload }) {
   }
   const args = (id) => ({ action: "install", items: [{ kind: "skill", id }] });
   const draft = { action: "create", name: "check-notes", description: "核对纪要", content: "逐项核对" };
-  assert.match(await run("skill_manage", { ...draft, content: " " }), /技能正文/);
+  const invalid = JSON.parse(await run("skill_manage", { ...draft, content: " " }));
+  assert.equal(invalid.error, "tool preflight failed");
+  assert.equal(invalid.message, "content is required");
+  assert.equal(invalid.recovery.kind, "arguments");
   await request("/skills/check-notes", undefined, { status: 404 });
   await access(false);
   assert.match(await run("skill_manage", draft), /disabled for this bot/);
