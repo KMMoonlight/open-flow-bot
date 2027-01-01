@@ -245,7 +245,7 @@ DocumentRoot "${storage}"
       const failed = await submit(blocked, "send");
       assert.equal(failed.state, "failed");
       refuse = false;
-      const mobile = await page("/jobs/reports?draft=" + blocked.id, true, false, alice, { width: 320, height: 670 });
+      const mobile = await page("/jobs/reports?draft=" + blocked.id, false, false, alice, { width: 1366, height: 768 });
       await button(mobile, "确认写入文档").waitFor();
       await mobile.getByRole("link", { name: "文档投递", exact: true }).waitFor();
       assert.equal(new URL(mobile.url()).pathname, "/files/deliveries");
@@ -271,7 +271,7 @@ DocumentRoot "${storage}"
       console.log("PASS UX11.4 definite failure → 320px retry, revoke, renew and fresh version-bound consent");
       await ctx.restart(true, { features: ["webdav_documents"] });
       const before = writes;
-      const restricted = await page(await conversation("先整理文字"), true, true, alice, { width: 320, height: 680 });
+      const restricted = await page(await conversation("先整理文字"), false, true, alice, { width: 1366, height: 768 });
       assert.ok(!(await request("/me")).capabilities.includes("report_delivery"));
       await field(restricted, "消息内容").fill("请给我一段摘要");
       await button(restricted, "发送").click();

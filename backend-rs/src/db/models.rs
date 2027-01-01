@@ -298,7 +298,8 @@ pub struct SyncConversationRow {
 
 pub const SUBAGENT_RUN_COLUMNS: &str = "id, parent_conversation_id, child_conversation_id, goal, \
 status, result, created_at, finished_at, depth, error, output_schema, worktree_json, result_json, \
-user_id, bot_id, child_turn_id, parent_turn_id, worktree_base, worktree_branch, worktree_path";
+user_id, bot_id, child_turn_id, parent_turn_id, worktree_base, worktree_branch, worktree_path, \
+request_key";
 
 #[derive(Debug, sqlx::FromRow)]
 pub struct SubagentRunRow {

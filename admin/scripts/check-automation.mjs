@@ -114,11 +114,11 @@ await fixture(async ctx=>{
   const desktop=await page(path,false,false,ctx.alice,{width:1440,height:1000});
   await desktop.getByText("every 3h",{exact:true}).waitFor();
   await desktop.getByText("高风险操作",{exact:true}).waitFor();
-  const phone=await page(path,true,false,ctx.alice,{width:320,height:620});
+  const phone=await page(path,false,false,ctx.alice,{ width: 1366, height: 768 });
   await phone.getByText("高风险操作",{exact:true}).waitFor();
   await button(phone,"允许一次").waitFor();
   await capture(ctx,phone,"automation-plan",".ws-pending-action");
-  await button(phone,"允许一次").tap();
+  await button(phone,"允许一次").click();
   await wait(fresh.turn_id);
   assert.equal((await read()).enabled,true);
   await request(path+"/decision",{decision:"allow_once",version:fresh.version},{status:409});
@@ -211,9 +211,9 @@ await fixture(async ctx=>{
   assert.equal((await request("/notifications")).unread_count,0);
   assert.ok(!JSON.stringify(await request("/jobs/"+broken.id+"/runs")).includes(secret));
   console.log("PASS two failures, one scoped alert, history links and recovery, disabled trigger");
-  for(const [width,height] of [[1440,1000],[320,620]]){
+  for(const [width,height] of [[1440, 1000], [1366, 768]]){
     const mobile=width<640;
-    const act=el=>mobile?el.tap():el.click();
+    const act=el=>mobile?el.click():el.click();
     const tab=await page("/jobs?runs=removed&src=inbox",mobile,false,ctx.alice,{width,height});
     const issue=tab.getByRole("button",{name:"运行记录 · 记录未找到，查看原因"});
     await issue.waitFor();
@@ -223,7 +223,7 @@ await fixture(async ctx=>{
     assert.equal(await recovered.getByText("已暂停",{exact:true}).count(),1);
     assert.equal(await recovered.getByRole("button",{name:/查看原因/}).count(),0);
     assert.equal(await tab.getByRole("button",{name:"重试"}).count(),0);
-    if(mobile)await issue.tap();else await issue.hover();
+    if(mobile)await issue.click();else await issue.hover();
     await tab.getByRole("tooltip").getByText("原计划已移除或访问权限已变化",{exact:true}).waitFor();
     await act(button(tab,"关闭运行记录提示"));
     await tab.waitForURL("**/jobs?src=inbox");
@@ -243,12 +243,12 @@ await fixture(async ctx=>{
         return [width,height];
       }));
       assert.ok(sizes.every(([width,height])=>width>=44 && height>=44));
-      await recovered.getByRole("button",{name:/更多操作/}).tap();
-      await button(dialog,"删除任务").tap();
+      await recovered.getByRole("button",{name:/更多操作/}).click();
+      await button(dialog,"删除任务").click();
       await button(dialog,"删除").waitFor();
-      await button(dialog,"取消").tap();
+      await button(dialog,"取消").click();
       await dialog.waitFor({state:"hidden"});
-      await recovered.getByTitle("运行记录").tap();
+      await recovered.getByTitle("运行记录").click();
       await dialog.getByText("已完成",{exact:true}).first().waitFor();
       await tab.keyboard.press("Escape");
       await dialog.waitFor({state:"hidden"});

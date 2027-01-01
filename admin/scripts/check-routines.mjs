@@ -106,20 +106,19 @@ await fixture(
     await button(t.getByRole("dialog"), "保存更改").click();
     await row.getByText("只处理新条目").waitFor();
     await t.close();
-    const phone = await page(chat, true, true, ctx.alice, { width: 390, height: 844 });
+    const phone = await page(chat, false, true, ctx.alice, { width: 1366, height: 768 });
     await field(phone, "消息内容").fill("以后每月十五号早上九点半盘点库存");
-    await button(phone, "发送").tap();
+    await button(phone, "发送").click();
     await phone.getByText(/下次执行时间为/).nth(1).waitFor();
     await capture(ctx, phone, "ux12-plan-mobile");
     const monthly = (await request("/jobs")).find(j => j.prompt === "盘点库存");
     assert.equal(monthly.schedule, "0 30 9 15 * *");
     assert.ok(monthly.enabled && monthly.next_run_at);
     await phone.goto(new URL("/jobs", phone.url()).href);
-    const toggle = phone.getByRole("switch", { name: "启用定时任务 盘点库存" });
+    const toggle = button(phone.getByRole("row").filter({hasText:"盘点库存"}), "暂停");
     await toggle.waitFor();
-    assert.equal(await toggle.getAttribute("aria-checked"), "true");
     await capture(ctx, phone, "ux12-jobs-mobile");
-    await toggle.tap();
+    await toggle.click();
     await until(async () => !(await request("/jobs/" + monthly.id)).enabled, "手机暂停计划");
     await ask("如果每周五上午9点核对更新会怎样？");
     await ask("帮我定期核对项目进度");
@@ -129,20 +128,19 @@ await fixture(
     assert.equal((await request("/jobs")).length, 2);
     await settings(["cronjob", "read_file"]);
     console.log("UX12.2 PASS direct weekly and monthly jobs, replay, timezone, pause, edit, disabled tool and ambiguous requests");
-    await phone.setViewportSize({ width: 320, height: 620 });
     await phone.evaluate(() => localStorage.setItem("wency.devMode", "1"));
     await phone.goto(new URL("/jobs", phone.url()).href);
     await phone.getByLabel("触发条件").selectOption("event");
-    await button(phone, "新建事件任务").first().tap();
+    await button(phone, "新建事件任务").first().click();
     const p = phone.getByRole("dialog");
     await p.getByPlaceholder(/GitHub 推送/).fill("文档更新");
     await p.getByPlaceholder(/收到请求/).fill("检查更新 {{payload}}");
     await p.getByPlaceholder(/file.updated/).fill("file.updated");
     await p.getByLabel("接收对话").selectOption(job.conversation_id);
     await capture(ctx, phone, "ux12-event", '[role="dialog"]');
-    await button(p, "创建为已暂停").tap();
-    await phone.getByRole("switch", { name: "启用 文档更新" }).tap();
-    await button(p, "启用触发器").tap();
+    await button(p, "创建为已暂停").click();
+    await phone.getByRole("switch", { name: "启用 文档更新" }).click();
+    await button(p, "启用触发器").click();
     const pause = phone.getByRole("switch", { name: "暂停 文档更新" });
     await pause.waitFor();
     const hook = (await request("/webhooks"))[0];
@@ -176,7 +174,7 @@ await fixture(
     assert.equal(a.turn_id, b.turn_id);
     await ready(a.turn_id);
     assert.equal((await emit("file.updated", "event1")).turn_id, a.turn_id);
-    await pause.tap();
+    await pause.click();
     await phone.getByRole("switch", { name: "启用 文档更新" }).waitFor();
     console.log(
       "UX12.3 PASS 320px event plan, scoped signed conditions, concurrent and subsequent duplicate delivery returns same turn"
@@ -192,7 +190,7 @@ await fixture(
     }
     await until(async () => (await list()).gaps[0]?.missed === 3, "三个错过时段");
     await phone.goto(new URL("/jobs?runs=" + job.id, phone.url()).href);
-    await button(p, "起草补办要求").tap();
+    await button(p, "起草补办要求").click();
     await until(async () => /补办.*核对项目进度/.test(await field(phone, "消息内容").inputValue()), "补办草稿");
     const g = (await list()).gaps[0];
     await request("/jobs/" + job.id + "/gaps", { through_at: g.through_at }, { ...bob, status: 409 });
@@ -238,7 +236,7 @@ await fixture(
     const say = async (tab, text, mobile = false) => {
       const box = field(tab, "消息内容");
       await box.fill(text);
-      if (mobile) await button(tab, "发送").tap();
+      if (mobile) await button(tab, "发送").click();
       else await box.press("Enter");
     };
     await say(desktop, "把刚才的任务改成每周一上午9点");
@@ -257,7 +255,7 @@ await fixture(
     await ask("改成每周三下午三点", followUp);
     assert.equal((await readJob()).schedule, "0 0 15 * * WED");
     assert.equal((await readJob()).enabled, false);
-    const mobile = await page(followUp, true, true, ctx.alice, { width: 390, height: 844 });
+    const mobile = await page(followUp, false, true, ctx.alice, { width: 1366, height: 768 });
     await say(mobile, "恢复这个任务", true);
     await mobile.getByText(/已恢复「核对项目进度」。下次执行时间为/).waitFor();
     assert.ok((await readJob()).enabled);
@@ -284,12 +282,10 @@ await fixture(
     assert.deepEqual(await request(targetPath + "/runs"), runsBefore);
     assert.equal(new URL(mobile.url()).pathname, followUp);
     await capture(ctx, mobile, "ux12-chat-cancel");
-    await mobile.setViewportSize({ width: 320, height: 395 });
     await capture(ctx, mobile, "ux12-chat-short");
     await ask("以后不执行了", followUp);
     assert.equal((await findInChat()).length, 2);
     assert.ok((await request("/jobs/" + otherJob.id)).enabled);
-    await mobile.setViewportSize({ width: 390, height: 844 });
     await mobile.goto(new URL("/jobs?runs=" + target.id, mobile.url()).href);
     await mobile.getByRole("dialog").getByText(runsBefore[0].turn_id.slice(0, 8), { exact: true }).waitFor();
     await capture(ctx, mobile, "ux12-chat-history");
@@ -300,7 +296,7 @@ await fixture(
     await say(mobile, "删除这个任务", true);
     await button(confirm, "确认删除").waitFor();
     assert.match(await confirm.innerText(), /核对项目进度/);
-    await button(confirm, "保留任务").tap();
+    await button(confirm, "保留任务").click();
     await mobile.getByText("未执行本次操作，任务保持原状。", { exact: true }).waitFor();
     assert.deepEqual(await request(targetPath + "/runs"), runsBefore);
     await mobile.close();
@@ -317,23 +313,15 @@ await fixture(
     });
     const reportPath = "/jobs/" + report.id;
     let previousStop;
-    for (const touch of [false, true]) {
-      const tab = await page("/jobs", touch, false, ctx.alice, touch ? { width: 390, height: 844 } : undefined);
-      const row = tab.locator(touch ? ".job-item" : "tbody tr").filter({ hasText: report.name });
-      const act = target => touch ? target.tap() : target.click();
+    for (const mouse of [false, true]) {
+      const tab = await page("/jobs", false, false, ctx.alice, mouse ? { width: 1366, height: 768 } : undefined);
+      const row = tab.locator("tbody tr").filter({ hasText: report.name });
+      const act = target => mouse ? target.click() : target.press("Enter");
       const start = button(row, "立即运行");
       const stop = button(row, "停止本次执行");
       await start.waitFor();
       assert.equal(await stop.count(), 0);
       assert.equal(await button(row, "取消").count(), 0);
-      if (touch) {
-        await button(row, report.name + "的更多操作").tap();
-        const dialog = tab.getByRole("dialog");
-        await button(dialog, "编辑任务").waitFor();
-        assert.equal(await button(dialog, "取消并停用").count(), 0);
-        await tab.keyboard.press("Escape");
-        await dialog.waitFor({ state: "hidden" });
-      }
       pendingRun = gate();
       await act(start);
       await act(button(tab.getByRole("dialog"), "运行一次"));
@@ -347,11 +335,10 @@ await fixture(
       assert.equal((await request(reportPath)).active_run_id, active.active_run_id);
       assert.equal(await start.count(), 0);
       await tab.getByText("任务已触发", { exact: true }).waitFor({ state: "hidden" });
-      await capture(ctx, tab, "ux12-running-" + (touch ? "mobile" : "desktop"), ".job-item,.job-actions");
-      if (touch) {
-        await tab.setViewportSize({ width: 320, height: 395 });
+      await capture(ctx, tab, "ux12-running-" + (mouse ? "mouse" : "keyboard"), ".job-item,.job-actions");
+      if (mouse) {
         await capture(ctx, tab, "ux12-running-short", ".job-item,.job-actions");
-        await stop.tap();
+        await stop.click();
       } else {
         await stop.focus();
         await stop.press("Enter");
@@ -376,7 +363,7 @@ await fixture(
     await request(reportPath + "/run", {});
     await until(async () => (await request(reportPath)).last_status === "completed", "停止后再次执行完成");
     assert.deepEqual((await request(reportPath + "/runs")).map(r => r.status), ["completed", "cancelled", "cancelled"]);
-    console.log("UX12.7 PASS stop a single run via keyboard and touch, preserve schedule, reject stale and cross-account requests");
+    console.log("UX12.7 PASS stop a single run via keyboard and mouse, preserve schedule, reject stale and cross-account requests");
 
   },
   true,

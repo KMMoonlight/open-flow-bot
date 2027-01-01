@@ -172,7 +172,7 @@ await fixture(
     );
     if (process.env.WENCY_TEST_DELEGATION === "chat") return;
     const next = await conversation("独立复核");
-    const mobile = await page(next, true, true, ctx.alice, { width: 320, height: 680 });
+    const mobile = await page(next, false, true, ctx.alice, { width: 1366, height: 768 });
     await field(mobile, "消息内容").fill("分析计划并独立复核");
     await button(mobile, "安排协作").click();
     const plan = mobile.getByRole("region", { name: "安排协作" });

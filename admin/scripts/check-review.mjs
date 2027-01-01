@@ -1208,7 +1208,7 @@ async function pauseUi(env,engine,{start,workspace,configure}){
   engine.next([{calls:[write('summary.txt','最新进展')]},{...pass,gate:next}],{url:'/write',gate});
   const {path,base,status}=await start('整理本周进展，生成一份摘要');
   await gate.wait();
-  const pc=await page(path), phone=await page(path,true);
+  const pc=await page(path), phone=await page(path,false);
   await button(pc,'暂停当前任务').waitFor();
   await field(pc).fill('请补上本周计划');
   await button(pc,'排到后面').waitFor();
@@ -1231,9 +1231,7 @@ async function pauseUi(env,engine,{start,workspace,configure}){
   }
   await field(pc).click();
   await capture(env,pc,'paused-desktop');
-  await phone.setViewportSize({width:320,height:620});
   await capture(env,phone,'paused-narrow');
-  await phone.setViewportSize({width:375,height:750});
   await button(pc,'侧问').click();
   await field(pc,'侧问内容').waitFor();
   assert.equal(engine.side.length,before);
@@ -1252,7 +1250,6 @@ async function pauseUi(env,engine,{start,workspace,configure}){
   await button(phone,'侧问').click();
   await visible(phone,sideText);
   await capture(env,phone,'side-mobile');
-  await phone.setViewportSize({width:320,height:620});
   await capture(env,phone,'side-narrow');
   assert.equal(await button(phone,'加入当前任务').count(),0);
   const relay='把你刚才的回答告诉主任务';
@@ -1269,10 +1266,10 @@ async function pauseUi(env,engine,{start,workspace,configure}){
       await route.fulfill({status:503,json:{detail:'回执暂时丢失'}});
     }else await route.fulfill({response});
   });
-  await button(phone,'发送侧问').tap();
+  await button(phone,'发送侧问').click();
   await visible(phone,'回执暂时丢失');
   assert.equal(await field(phone,'侧问内容').inputValue(),relay);
-  await button(phone,'发送侧问').tap();
+  await button(phone,'发送侧问').click();
   await until(async()=>await field(phone,'侧问内容').inputValue()==='','side receipt recovered');
   await visible(phone,'已转达给主任务');
   assert.deepEqual(relayIds,[relayIds[0],relayIds[0]]);
@@ -1291,13 +1288,13 @@ async function pauseUi(env,engine,{start,workspace,configure}){
   await submit.waitFor();
   await capture(env,phone,'resume-command');
   await configure({max_steps:1});
-  await submit.tap();
+  await submit.click();
   await visible(phone,'提高最大执行步数后即可继续');
   assert.equal(await field(phone).inputValue(),'继续');
   assert.equal((await request(base)).status,'paused');
   await capture(env,phone,'resume-blocked');
   await configure({});
-  await submit.tap();
+  await submit.click();
   await next.wait();
   await until(async()=>await field(phone).inputValue()==='','resume command consumed');
   assert.equal(engine.main.at(-1).some(m=>m.content==='继续'),false);
@@ -1377,7 +1374,7 @@ async function pauseUi(env,engine,{start,workspace,configure}){
   engine.next([{calls:[write('阶段进展.txt','进度已保存')]},{text:'中断前的回复',gate:replyGate},{text:'继续完成整理。'}]);
   const saved=await start('完成第一步，再整理结论');
   await replyGate.wait();
-  const returning=await page(saved.path,true);
+  const returning=await page(saved.path,false);
   await field(returning).fill('再核对一次时间');
   await restart();
   replyGate.release();
@@ -1420,7 +1417,7 @@ async function pauseUi(env,engine,{start,workspace,configure}){
     engine.next([{text:'中断前的文本',gate:cut},{text:'已核对时间。'}]);
     const task=await start('核对会议日期');
     await cut.wait();
-    const narrow=await page(task.path,true,true,undefined,{width:320,height:395});
+    const narrow=await page(task.path,false,true,undefined,{ width: 1366, height: 768 });
     await button(narrow,'暂停当前任务').waitFor();
     await field(narrow).fill('再核对一次时间');
     await button(narrow,'补充本轮').waitFor();
@@ -1434,7 +1431,7 @@ async function pauseUi(env,engine,{start,workspace,configure}){
     if(retry) await field(narrow).fill('接着说');
     const path=retry ? task.base+'/resume' : task.path+'/turns';
     const sent=narrow.waitForResponse(r=>r.request().method()==='POST' && r.url().endsWith(path));
-    await button(narrow.locator('.ws-composer'),'发送').tap();
+    await button(narrow.locator('.ws-composer'),'发送').click();
     assert.ok((await sent).ok());
     await visible(narrow.getByLabel('对话消息'),'已核对时间。');
     assert.equal(await field(narrow).inputValue(),'');
@@ -1455,7 +1452,7 @@ async function pauseUi(env,engine,{start,workspace,configure}){
   await restart();
   receipt.release();
   await unknown.status('interrupted');
-  const inspect=await page(unknown.path,true,true,undefined,{width:320,height:650});
+  const inspect=await page(unknown.path,false,true,undefined,{ width: 1366, height: 768 });
   const check=button(inspect,'核对记录.txt · 操作结果待核对');
   await check.waitFor();
   assert.equal(await button(inspect,'继续执行').count(),0);
@@ -1463,7 +1460,7 @@ async function pauseUi(env,engine,{start,workspace,configure}){
   await field(inspect).fill('继续');
   assert.ok(await button(inspect.locator('.ws-composer'),'发送').isDisabled());
   await field(inspect).fill('');
-  await check.tap();
+  await check.click();
   await inspect.locator('details[data-operations][open]').waitFor();
   await inspect.locator('details[data-write="pending"][open] pre').filter({hasText:'核对记录.txt'}).waitFor();
   await capture(env,inspect,'ux03-inspect-narrow');

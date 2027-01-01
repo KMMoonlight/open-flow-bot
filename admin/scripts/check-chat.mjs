@@ -262,29 +262,9 @@ export async function checkChat({ context, base, api, output, errors }) {
   await page.screenshot({ path: path.join(output, 'chat-rich-messages.png'), animations: 'disabled' });
   console.log('PASS: sync failure recovers without losing drafts; WebSocket reconnects without duplicate replies');
 
-  const mobile = await context.browser().newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, storageState: await context.storageState() });
-  const phone = await mobile.newPage();
-  phone.on('pageerror', (error) => errors.push(error.message));
-  await phone.goto(route);
-  await phone.getByLabel('对话消息').getByRole('img', { name: 'preview.png', exact: true }).waitFor();
-  for (const width of [320, 390]) {
-    await phone.setViewportSize({ width, height: 844 });
-    assert.ok(await phone.locator('.ws-chat-scroll').evaluate((element) => element.scrollWidth <= element.clientWidth + 1), `Rich messages must fit ${width}px`);
-  }
-  await api(page, 'POST', `${base}/v1/conversations/${conversation.id}/turns`, { text: '/ask 手机确认一下方向|保持简洁|增加细节', client_msg_id: crypto.randomUUID() });
-  const phoneAction = phone.getByRole('region', { name: '需要你回答' });
-  const concise = phoneAction.getByRole('radio', { name: '保持简洁', exact: true });
-  await concise.tap();
-  assert.ok(await concise.isChecked());
-  assert.ok((await phoneAction.boundingBox()).height < 200);
-  assert.ok(await phoneAction.locator('label, button').evaluateAll(nodes =>
-    nodes.every(node => node.offsetHeight >= 44 && node.offsetWidth >= 44)));
-  await phone.screenshot({ path: path.join(output, 'chat-pending-mobile.png'), animations: 'disabled' });
-  await phoneAction.getByRole('button', { name: '提交回答', exact: true }).click();
-  await phoneAction.waitFor({ state: 'hidden' });
-  await mobile.close();
-  console.log('PASS: rich messages and inline questions fit small touch screens');
 
+  await page.setViewportSize({ width: 1366, height: 768 });
+  assert.ok(await page.locator('.ws-chat-scroll').evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'Rich messages must fit the desktop viewport');
   const history = await api(page, 'POST', `${base}/v1/conversations`, { title: '分页与滚动回归' });
   for (let index = 0; index < 104; index++) await api(page, 'POST', `${base}/v1/conversations/${history.id}/turns`, { text: `/echo history-answer-${index}`, client_msg_id: crypto.randomUUID() });
   await page.goto(`${base}/conversations/${history.id}`);

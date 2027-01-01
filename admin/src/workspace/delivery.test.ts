@@ -1,10 +1,22 @@
 import { describe, expect, it } from "vitest";
 import type { Approval, Message } from "@/types";
 import { approvalLabel, approvalStatus, clarification, operationFields } from "./approvalText";
-import { resumeCommandPattern, versionDraft, turnPayload } from "./delivery";
+import { operationOutcome, resumeCommandPattern, versionDraft, turnPayload } from "./delivery";
 import { callsOf, toolHistory } from "./toolHistory";
 
 describe("delivery choices", () => {
+  it("accepts only the advertised file recovery replies in both languages", () => {
+    for (const text of ["核对文件", "check file", " Check File "]) {
+      expect(operationOutcome(text, true)).toBe("check");
+      expect(operationOutcome(text, false)).toBeUndefined();
+    }
+    for (const text of ["已生效", "applied"]) expect(operationOutcome(text, false)).toBe("applied");
+    for (const text of ["未生效", "missing"]) expect(operationOutcome(text, false)).toBe("missing");
+    for (const text of ["missing data", "not applied", "核对文件后继续", ""]) {
+      expect(operationOutcome(text, true)).toBeUndefined();
+    }
+  });
+
   it("only treats standalone requests as resume commands", () => {
     for (const text of ["继续", "请继续。", "继续吧", "继续执行！", "继续任务", "接着说", "请继续写吧"])
       expect(text).toMatch(resumeCommandPattern);

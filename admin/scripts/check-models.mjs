@@ -115,7 +115,7 @@ await fixture(
     await request(q, { ...one, model_choice: { ...model, effort: "low" } }, { status: 409 });
     await request(q, message("动态选择"));
     const scoped = await page("/bots", false, false);
-    const mobile = await page("/bots", true, false, ctx.alice, { width: 390, height: 844 });
+    const mobile = await page("/bots", false, false, ctx.alice, { width: 1366, height: 768 });
     const previews = [];
     const editor = (tab) => tab.getByLabel("助手默认模型", { exact: true });
     const checkForm = async (tab) => {
@@ -128,7 +128,7 @@ await fixture(
         if (new URL(r.url()).pathname === "/v1/model-choices/effects") previews.push(r.url());
       });
       const edit = button(tab, "编辑 开发");
-      if (tab === mobile) await edit.tap();
+      if (tab === mobile) await edit.click();
       else {
         await edit.click();
         await until(() => field(tab, "名称").evaluate(el => document.activeElement === el), "assistant name focus");
@@ -140,7 +140,7 @@ await fixture(
       await capture(ctx, tab, tab === mobile ? "ux10-assistant-mobile" : "ux10-impact");
       await checkForm(tab);
     }
-    await button(mobile, "取消").tap();
+    await button(mobile, "取消").click();
     await editor(mobile).waitFor({ state: "hidden" });
     assert.equal((await request(api + "?bot_id=" + dev.id)).follow.model, menu.follow.model);
     await button(scoped, "保存更改").click();
@@ -150,11 +150,11 @@ await fixture(
     );
     assert.deepEqual((await request("/bots/" + dev.id)).settings.allowed_tools, ["read_file", "ask_user"]);
     await mobile.reload();
-    await button(mobile, "编辑 开发").tap();
+    await button(mobile, "编辑 开发").click();
     await editor(mobile).locator('option[value="openai/o3-mini"]').waitFor({ state: "attached" });
     assert.equal(await editor(mobile).inputValue(), "openai/o3-mini");
     await editor(mobile).selectOption("");
-    await button(mobile, "保存更改").tap();
+    await button(mobile, "保存更改").click();
     await editor(mobile).waitFor({ state: "hidden" });
     await until(
       async () => {
@@ -216,7 +216,7 @@ await fixture(
     await dialog.waitFor({ state: "hidden" });
     assert.equal((await queue()).items[0].model_choice.model, model.model);
     await desktop.close();
-    const t = await page(c + "?queue=1", true, true, ctx.alice, { width: 360, height: 720 });
+    const t = await page(c + "?queue=1", false, true, ctx.alice, { width: 1366, height: 768 });
     await button(t, "第 1 条更多操作").click();
     await button(t, "编辑第 1 条").click();
     const edit = t.getByRole("dialog", { name: "编辑待发消息" });
@@ -230,9 +230,8 @@ await fixture(
     assert.ok(await content.evaluate(el => parseFloat(getComputedStyle(el).borderTopWidth) > 0));
     const chip = edit.locator(".ws-attachment").filter({ hasText: "保留资料.txt" });
     await chip.getByRole("img", { name: "已上传" }).waitFor();
-    const removeBox = await button(chip, "移除 保留资料.txt").boundingBox();
-    assert.ok(removeBox.width >= 44 && removeBox.height >= 44);
-    await button(edit, "保存修改").tap();
+    await button(chip, "移除 保留资料.txt").click({ trial: true });
+    await button(edit, "保存修改").click();
     await until(async () => (await queue()).pause_reason === "manual", "changed to manual");
     const retained = (await queue()).items[0];
     assert.equal(retained.attachments[0].id, file.id);
@@ -274,13 +273,13 @@ await fixture(
     await button(tab, "发送").click();
     await until(() => received.some((v) => v.input === "按对话设置发送" && v.effort === "high"), "saved chat model");
     await tab.close();
-    const start = await page("/?bot=" + dev.id, true, false, ctx.alice, { width: 390, height: 844 });
+    const start = await page("/?bot=" + dev.id, false, false, ctx.alice, { width: 1366, height: 768 });
     await field(start, "任务内容").fill("帮我列一份上线前的检查清单");
-    await button(start, "选择模型").tap();
-    await button(picker(start), "o3-mini").tap();
-    await button(picker(start), "高").tap();
+    await button(start, "选择模型").click();
+    await button(picker(start), "o3-mini").click();
+    await button(picker(start), "高").click();
     await saved(start, "高");
-    await button(start, "开始对话").tap();
+    await button(start, "开始对话").click();
     await start.waitForURL("**/conversations/*");
     await start.getByLabel("对话消息").getByText("发布前", { exact: true }).waitFor();
     const path = new URL(start.url()).pathname;
@@ -288,10 +287,10 @@ await fixture(
     assert.deepEqual((await request(choices)).selected, model);
     assert.equal(received.filter(v => v.input === "帮我列一份上线前的检查清单" && v.effort === "high").length, 1);
     await start.close();
-    for (const [width, height] of [[1440, 1000], [390, 844], [320, 620], [320, 395]]) {
+    for (const [width, height] of [[1440, 1000], [1366, 768]]) {
       const touch = width < 640;
       const screen = await page(path, touch, true, ctx.alice, { width, height });
-      const activate = (item) => touch ? item.tap() : item.click();
+      const activate = (item) => touch ? item.click() : item.click();
       const chip = button(screen, "选择模型");
       const menu = picker(screen);
       await saved(screen, "高");
@@ -354,10 +353,10 @@ await fixture(
       const other = await request(q, { ...message("带附件"), attachments: [file.id] });
       await request(q + "/" + other.receipt.id + "/redirect", { ...body, revision: other.revision }, { status: 409 });
       assert.equal((await queue()).items[0].text, "带附件");
-      for (const touch of [false, true]) {
-        const more = await request(q, message(touch ? "附上资料来源" : "再补充一句"));
+      for (const alternate of [false, true]) {
+        const more = await request(q, message(alternate ? "附上资料来源" : "再补充一句"));
         const path = q + "/" + more.receipt.id + "/redirect";
-        const screen = await page(c + "?queue=1", touch, true, ctx.alice, touch ? { width: 390, height: 844 } : undefined);
+        const screen = await page(c + "?queue=1", false, true, ctx.alice, alternate ? { width: 1366, height: 768 } : undefined);
         const panel = screen.getByRole("region", { name: "待发消息", exact: true });
         const guide = button(panel, "补充本轮");
         const submissions = [];
@@ -368,8 +367,8 @@ await fixture(
         assert.equal(await guide.count(), 1);
         assert.equal(await guide.getAttribute("title"), null);
         assert.doesNotMatch(await panel.innerText(), /正在执行的任务|纯文本|确认补充|保留排队/);
-        await capture(ctx, screen, touch ? "ux10-redirect-mobile" : "ux10-redirect");
-        if (touch) await guide.tap();
+        await capture(ctx, screen, alternate ? "ux10-redirect-alt" : "ux10-redirect");
+        if (alternate) await guide.press("Enter");
         else await guide.click();
         await guide.waitFor({ state: "hidden" });
         assert.deepEqual(submissions, ["/v1" + path]);

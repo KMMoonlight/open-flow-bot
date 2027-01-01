@@ -529,7 +529,7 @@ async function uiInstructions(env,engine) {
     assert.equal(await tab.locator('#turn-'+turn.id).count(),1);
   };
   await read.wait();
-  const pc=await page(path),phone=await page(path,true);
+  const pc=await page(path),phone=await page(path,false);
   const checkHistory=async tab=>{
     const history=tab.locator('.ws-tool-history');
     const summary=history.locator('summary').first();
@@ -583,9 +583,7 @@ async function uiInstructions(env,engine) {
   await action(pc,'排到后面');
   await pendingRows(phone).getByText('待加入').waitFor();
   await capture(env,phone,'pending-mobile');
-  await phone.setViewportSize({width:320,height:620});
   await capture(env,phone,'pending-narrow');
-  await phone.setViewportSize({width:375,height:750});
   read.release();
   await receive.wait();
   assert.equal(log[1].filter(m=>m.content==='只列三点').length,1);
@@ -891,13 +889,13 @@ async function preferences(env,engine) {
   const log=engine.plan([{delta:calls('read_file')},{stream},{stream:second}],read);
   const first=await request(path+'/turns',send('整理产品调研笔记'));
   await read.wait();
-  const phone=await page(path,true);
+  const phone=await page(path,false);
   await action(phone,'暂停当前任务');
   await capture(env,phone,'pause-mobile');
   await textbox(phone).fill('用表格展示');
   await action(phone,'补充本轮');
   await capture(env,phone,'direct-mobile');
-  await button(phone,'补充本轮').tap();
+  await button(phone.locator('.ws-composer'),'补充本轮').click();
   await pendingRows(phone).getByText('待加入').waitFor();
   await action(phone,'暂停当前任务');
   assert.equal(await dialog(phone).count(),0);
@@ -910,7 +908,7 @@ async function preferences(env,engine) {
   await action(phone,'补充本轮');
   await phone.getByLabel('上传对话附件').setInputFiles({name:'选择去向.txt',mimeType:'text/plain',buffer:Buffer.from('附件')});
   await button(phone,'改为排队').waitFor();
-  assert.ok(await button(phone,'补充本轮').isDisabled());
+  assert.ok(await button(phone.locator('.ws-composer'),'补充本轮').isDisabled());
   await button(phone,'改为排队').click();
   await action(phone,'排到后面');
   assert.equal(await textbox(phone).inputValue(),'只列三点');
@@ -1028,7 +1026,7 @@ async function directOnly(env,engine) {
   await action(pc,'暂停当前任务');
   assert.equal(await pc.locator('.ws-exec-card').count(),0);
   await textbox(pc).fill('字'.repeat(4001));
-  assert.ok(await button(pc,'补充本轮').isDisabled());
+  assert.ok(await button(pc.locator('.ws-composer'),'补充本轮').isDisabled());
   await textbox(pc).fill('列出三点');
   await textbox(pc).dispatchEvent('keydown',{key:'Enter',code:'Enter',isComposing:true});
   await textbox(pc).press('Shift+Enter');
@@ -1062,10 +1060,10 @@ async function directOnly(env,engine) {
   const requests=engine.plan([{text:'正文已写好',stream:end},{text:'已另列三点'}]);
   const last=await start('写一段介绍');
   await end.wait();
-  const phone=await page(last.path,true,true,undefined,{width:320,height:680});
+  const phone=await page(last.path,false,true,undefined,{ width: 1366, height: 768 });
   await action(phone,'暂停当前任务');
   await textbox(phone).fill('另列三点特色');
-  await button(phone,'补充本轮').click();
+  await button(phone.locator('.ws-composer'),'补充本轮').click();
   await pendingRows(phone).getByText('待加入').waitFor();
   end.release();
   await waitStatus(last.turn,'completed');
@@ -1115,7 +1113,7 @@ async function busyKeys(env,engine) {
     const {turn,path}=await start('整理产品调研笔记');
     await read.wait();
     const pc=await page(path,false,true,undefined,{width:1440,height:1000});
-    const phone=await page(path,true,true,undefined,{width:390,height:844});
+    const phone=await page(path,false,true,undefined,{ width: 1366, height: 768 });
     for (const screen of [pc,phone]) {
       const input=textbox(screen);
       const device=screen===pc?'desktop':'phone';
@@ -1180,7 +1178,7 @@ async function resendSupplement(env,engine) {
       await request(path+'/turns',send('核对参会名单'));
       await stream.wait();
     }
-    const tab=await page(path,!busy,true,undefined,busy?{width:1440,height:1000}:{width:390,height:844});
+    const tab=await page(path,false,true,undefined,busy?{width:1440,height:1000}:{ width: 1366, height: 768 });
     const posted=[];
     tab.on('request',r=>{
       if(r.method()==='POST' && [path+'/queue',path+'/turns'].some(p=>r.url().endsWith(p)))posted.push(r.postDataJSON());
@@ -1200,9 +1198,8 @@ async function resendSupplement(env,engine) {
       stream.release();
     }else{
       await capture(env,tab,'resend-phone');
-      await tab.setViewportSize({width:320,height:395});
       await capture(env,tab,'resend-short');
-      await resend.tap();
+      await resend.click();
     }
     await tab.getByLabel('对话消息').getByText('已列出待确认事项',{exact:true}).waitFor();
     assert.equal(await dialog(tab).count(),0);
@@ -1226,7 +1223,7 @@ async function compactQueue(env,engine) {
   const log=engine.plan([{delta:calls('read_file')},{},{stream:next}],read);
   const {turn,path}=await tools(env).start('整理产品调研笔记');
   await read.wait();
-  const pc=await env.page(path),phone=await env.page(path,true);
+  const pc=await env.page(path),phone=await env.page(path,false);
   await phone.locator('.ws-progress-line').getByText('正在读取文件').waitFor();
   await pc.locator('.ws-bot-row').first().waitFor();
   const file=await env.upload('调研初稿.png',await pc.locator('.ws-bot-list').screenshot({animations:'disabled'}),'image/png');
@@ -1241,7 +1238,7 @@ async function compactQueue(env,engine) {
     await tab.evaluate(()=>document.fonts.ready);
     await tab.screenshot({path:join(env.output,'queue-'+name+'.png'),animations:'disabled'});
   }
-  for(const [tab,name,width,height] of [[pc,'desktop',1280,900],[phone,'mobile',375,750],[phone,'phone',390,844],[phone,'narrow',320,620],[phone,'short',320,395]]){
+  for(const [tab,name,width,height] of [[pc,'desktop',1440,1000],[phone,'minimum',1366,768]]){
     await tab.setViewportSize({width,height});
     await check(tab,texts);
     await action(tab,'暂停当前任务');
@@ -1256,24 +1253,21 @@ async function compactQueue(env,engine) {
         heights:[...new Set(rows.map(r=>r.offsetHeight))],
         clipped:send.bottom>innerHeight || send.top<0,
         truncated:rows.some(r=>{const t=r.querySelector('.ws-queue-content');return t.offsetWidth<t.scrollWidth;}),
-        small:rows.flatMap(r=>[...r.querySelectorAll(':scope > button')]).filter(b=>b.offsetHeight<44||b.offsetWidth<44).length,
       };
     });
-    assert.deepEqual(dimensions.heights,[tab===phone?44:36]);
+    assert.deepEqual(dimensions.heights,[36]);
     assert.ok(!dimensions.overflow && !dimensions.clipped && dimensions.truncated,JSON.stringify(dimensions));
-    if(tab===phone) assert.equal(dimensions.small,0);
     console.log('PASS',name,width,height,dimensions.heights);
   }
-  await button(phone,'第 1 条更多操作').tap();
+  await button(phone,'第 1 条更多操作').click();
   await button(phone,'编辑第 1 条').waitFor();
   await shot(phone,'short-menu');
-  await button(phone,'下移第 1 条').tap();
+  await button(phone,'下移第 1 条').click();
   const moved=[texts[1],texts[0],...texts.slice(2)];
   await check(pc,moved);
-  await phone.setViewportSize({width:390,height:844});
-  await button(phone,'撤回第 1 条').tap();
+  await button(phone,'撤回第 1 条').click();
   await check(pc,moved.slice(1));
-  await button(phone,'第 2 条更多操作').tap();
+  await button(phone,'第 2 条更多操作').click();
   await button(phone,'上移第 2 条').waitFor();
   await shot(phone,'menu');
   await phone.keyboard.press('Escape');

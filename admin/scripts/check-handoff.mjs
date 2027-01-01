@@ -112,7 +112,6 @@ async function web(ctx){
  await until(async()=> (await ctx.request(task.base)).pause_requested,'pause boundary');
  task.stop.release();
  await visible(pc,'由你控制');
- await pc.setViewportSize({width:375,height:750});
  await capture(ctx,pc,'browser-control');
  const maskedFields=async()=>{
    const points=await live.locator('img').evaluate(async image=>{

@@ -287,7 +287,9 @@ export async function fixture(run, enabled = true, progress = null) {
         admin, { VITE_API_PROXY: api }, base);
         browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined });
       }
-      const tab = await browser.newPage({ viewport: viewport ?? (mobile ? { width: 375, height: 750 } : { width: 1280, height: 900 }),
+      viewport ??= mobile ? { width: 375, height: 750 } : { width: 1366, height: 768 };
+      if (process.env.CI) assert.ok(!mobile && viewport.width >= 1366 && viewport.height >= 768, 'CI requires a desktop viewport of at least 1366 × 768');
+      const tab = await browser.newPage({ viewport,
         hasTouch: mobile, isMobile: mobile });
       tab.setDefaultTimeout(7000);
       await applyPreviewPolicy(tab.context());

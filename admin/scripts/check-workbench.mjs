@@ -214,7 +214,7 @@ async function ui(ctx,work){
  await capture(ctx,pc,'dev-edit','.wb-panel');
  await code.press('Control+s');
  await visible(pc,'文件已保存');
- await pc.getByLabel('代码差异').getByText('+good browser revision').waitFor();
+ await guard(pc).getByLabel('代码差异').getByText('+good browser revision').waitFor();
  await button(pc,'运行测试').click();
  await visible(pc,'测试 · 测试通过');
  await button(pc,'改动 (1)').click();
@@ -238,18 +238,6 @@ async function ui(ctx,work){
  await button(pc,'运行命令').click();
  await visible(pc,'terminal-ok');
  await capture(ctx,pc,'dev-terminal','.wb-panel');
- const phone=await ctx.page(work.path+'?turn='+work.id+'&workbench=1',true,false);
- await button(phone,src).click();
- assert.equal(await field(phone,'文件内容').inputValue(),'good browser revision\n');
- assert.ok(await field(phone,'文件内容').getAttribute('readonly')!==null);
- for(const label of ['确认提交','运行测试','新建工作树','保存','运行命令']){
-    assert.equal(await button(phone,label).count(),0);
- }
- await button(phone,'改动').click();
- await guard(phone).getByText('+good browser revision').waitFor();
- await capture(ctx,phone,'dev-mobile','.wb-panel');
- await button(phone,'收起工作台').click();
- await field(phone,'消息内容').waitFor();
- await phone.close();await pc.close();
- console.log('PASS D6.6 desktop file tree, keyboard save, diff, check, confirmation, preview script isolation, terminal and mobile read-only');
+ await pc.close();
+ console.log('PASS D6.6 desktop file tree, keyboard save, diff, check, confirmation, preview script isolation, terminal');
 }

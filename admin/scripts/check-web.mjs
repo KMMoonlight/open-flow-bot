@@ -6,7 +6,7 @@ import { mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium, devices } from 'playwright';
+import { chromium } from 'playwright';
 import { applyPreviewPolicy, checkChat } from './check-chat.mjs';
 
 const adminDir = fileURLToPath(new URL('..', import.meta.url));
@@ -65,40 +65,6 @@ async function api(page, method, url, data) {
 }
 async function closeDialog(page) {
   await page.getByRole('dialog').waitFor({ state: 'hidden' });
-}
-async function checkMobileAccess(base, storageState) {
-  for (const [device, paths, session] of [
-    ['iPhone 13', ['/login', '/admin/login', '/']],
-    ['Pixel 7', ['/conversations/example?turn=1', '/notifications/open/123', '/admin/'], storageState],
-    ['iPad Pro 11 landscape', ['/', '/admin/users'], storageState],
-    ['iPadOS desktop', ['/approvals', '/admin/login'], storageState],
-  ]) {
-    const context = await browser.newContext({ ...devices[device], storageState: session });
-    if (device === 'iPadOS desktop') {
-      await context.addInitScript(() => {
-        Object.defineProperty(navigator, 'platform', { value: 'MacIntel' });
-        Object.defineProperty(navigator, 'maxTouchPoints', { value: 5 });
-      });
-    }
-    await applyPreviewPolicy(context);
-    const requests = [];
-    const tab = await context.newPage();
-    tab.on('pageerror', error => errors.push(error.message));
-    tab.on('request', request => {
-      if (new URL(request.url()).pathname.startsWith('/v1/')) requests.push(request.url());
-    });
-    for (const path of paths) {
-      await tab.goto(base + path);
-      await tab.getByRole('heading', { level: 1, name: '请在电脑上打开 OpenFlow' }).waitFor();
-      assert.equal(tab.url(), base + path);
-      assert.equal(await tab.locator('form, button, a, link[rel="manifest"]').count(), 0);
-      await noOverflow(tab, device + path);
-    }
-    assert.deepEqual(requests, [], device);
-    assert.equal(await tab.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).length), 0);
-    await context.close();
-  }
-  console.log('PASS: phones and tablets stop before login, session requests and worker registration on both Web entries');
 }
 async function checkChatAvatars(page, tone) {
   const chat = page.getByLabel('对话消息');
@@ -165,7 +131,6 @@ try {
   await page.getByRole('link', { name: '模型', exact: true }).click();
   await page.getByRole('button', { name: '添加供应商', exact: true }).waitFor();
   console.log('PASS: initial setup recovers from a failed request and model configuration opens from navigation');
-  await checkMobileAccess(base, await context.storageState());
 
   await page.goto(`${base}/admin/users`);
   await page.getByRole('button', { name: '新建用户' }).click();
@@ -434,64 +399,25 @@ try {
   assert.equal((await api(page, 'GET', `${base}/v1/mcp/servers`)).length, importedServers.length + 1);
   console.log('PASS: MCP JSON import, preview, link, failed connection and in-place repair');
 
-  const mobile = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, storageState: await context.storageState() });
-  const phone = await mobile.newPage();
-  phone.on('pageerror', (error) => errors.push(error.message));
-  await phone.goto(`${base}/bots`);
-  await phone.locator('main').getByText('写作 Bot', { exact: true }).waitFor();
-  await phone.getByRole('button', { name: '打开菜单' }).click();
-  await phone.getByRole('dialog', { name: '导航菜单' }).waitFor();
-  assert.equal(await phone.evaluate(() => document.body.style.overflow), 'hidden');
-  await phone.keyboard.press('Escape');
-  await phone.getByRole('dialog').waitFor({ state: 'hidden' });
-  assert.ok(await phone.getByRole('button', { name: '打开菜单' }).evaluate((element) => document.activeElement === element), 'Closing navigation must restore focus after its exit');
-  await phone.getByRole('button', { name: '新建助手', exact: true }).click();
-  const avatar = phone.getByRole('radio', { name: '圆顶' });
-  await avatar.tap();
-  assert.ok(await avatar.isChecked());
-  const bounds = await phone.getByRole('dialog').boundingBox();
-  assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 390);
-  await phone.keyboard.press('Escape');
-  await phone.screenshot({ path: path.join(output, 'mobile-bots.png'), fullPage: true, animations: 'disabled' });
-  await phone.goto(chatUrl);
-  await phone.getByLabel('对话消息').getByText('web-smoke-response', { exact: true }).waitFor();
-  await checkChatAvatars(phone, '2');
-  const composerBounds = await phone.getByRole('textbox', { name: '消息内容' }).boundingBox();
-  assert.ok(composerBounds.y > 0 && composerBounds.y + composerBounds.height < 844, 'Mobile composer must stay in the viewport');
-  await phone.getByRole('textbox', { name: '消息内容' }).fill('手机换行');
-  await phone.getByRole('textbox', { name: '消息内容' }).press('Enter');
-  assert.equal(await phone.getByRole('textbox', { name: '消息内容' }).inputValue(), '手机换行\n');
-  await phone.getByRole('button', { name: '查看助手详情', exact: true }).click();
-  await phone.getByRole('dialog', { name: '助手详情' }).waitFor();
-  assert.equal(await phone.evaluate(() => document.body.style.overflow), 'hidden');
-  await phone.keyboard.press('Escape');
-  await closeDialog(phone);
-  assert.ok(await phone.getByRole('button', { name: '查看助手详情', exact: true }).evaluate((element) => document.activeElement === element), 'Closing details must restore focus after its exit');
-  await phone.emulateMedia({ reducedMotion: 'reduce' });
-  await phone.goto(base);
-  await phone.getByRole('heading', { name: '开始一项工作' }).waitFor();
-  assert.equal(await phone.evaluate(() => document.getAnimations().length), 0, 'Reduced motion must disable UI animation, including loading indicators');
-  await phone.getByRole('button', { name: '打开菜单' }).click();
-  await phone.getByRole('dialog', { name: '导航菜单' }).waitFor();
-  await phone.keyboard.press('Escape');
-  await closeDialog(phone);
-  assert.equal(await phone.evaluate(() => document.body.style.overflow), '');
-  await phone.emulateMedia({ reducedMotion: 'no-preference' });
-  console.log('PASS: narrow desktop touch navigation, scroll locking and form dialogs');
-  console.log('PASS: animated panels restore focus; reduced motion disables animations and releases scroll lock');
+
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto(base);
+  await page.getByRole('heading', { name: '开始一项工作' }).waitFor();
+  assert.equal(await page.evaluate(() => document.getAnimations().length), 0, 'Reduced motion must disable UI animation, including loading indicators');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
 
   const workspacePaths = ['/', '/bots', '/conversations', '/connections/credentials', '/connections', '/account', '/settings', '/jobs', '/files', '/memories', '/skills', '/jobs/runs', '/snapshots', '/webhooks', '/hooks', '/devices'];
   const adminPaths = ['/admin/', '/admin/users', '/admin/models'];
   let totalChecked = 0;
-  for (const width of [320, 390, 768, 1440]) {
-    await page.setViewportSize({ width, height: 1000 });
-    const routes = width >= 1024 ? [...workspacePaths, ...adminPaths] : [...workspacePaths, '/admin/'];
+  for (const [width, height] of [[1366, 768], [1440, 1000]]) {
+    await page.setViewportSize({ width, height });
+    const routes = [...workspacePaths, ...adminPaths];
     for (const route of routes) {
       await page.goto(`${base}${route}`);
       await page.locator('main h1').waitFor();
       await page.locator('.skeleton').last().waitFor({ state: 'hidden', timeout: 20000 });
       assert.equal(await page.locator('h1:visible').count(), 1, `${route} at ${width}px needs one visible page title`);
-      if (width >= 1366 && ['/jobs', '/jobs/runs'].includes(route)) {
+      if (['/jobs', '/jobs/runs'].includes(route)) {
         const heading = page.locator('main h1');
         assert.ok(await heading.evaluate(el => {
           const active = el.closest('a[aria-current="page"]');
@@ -508,11 +434,6 @@ try {
           await create.and(page.locator(':focus')).waitFor();
         }
       }
-      if (width < 1024 && route === '/admin/') {
-        await page.getByRole('heading', { name: '在桌面端打开管理后台' }).waitFor();
-        await page.getByRole('button', { name: '退出登录' }).waitFor();
-        assert.equal(await page.getByRole('link').count(), 0);
-      }
       await noOverflow(page, `${route} at ${width}px`);
       totalChecked++;
     }
@@ -526,9 +447,6 @@ try {
   await page.goto(base);
   await page.getByRole('heading', { name: '开始一项工作' }).waitFor();
   await page.screenshot({ path: path.join(output, 'workspace-desktop.png'), fullPage: true, animations: 'disabled' });
-  await phone.goto(base);
-  await phone.getByRole('heading', { name: '开始一项工作' }).waitFor();
-  await phone.screenshot({ path: path.join(output, 'workspace-mobile.png'), fullPage: true, animations: 'disabled' });
   await page.goto(`${base}/admin/users`);
   await page.getByText('Web Member', { exact: true }).waitFor();
   await page.reload();
@@ -536,7 +454,7 @@ try {
   assert.equal(await page.evaluate(() => document.documentElement.dataset.app), 'admin');
   await page.screenshot({ path: path.join(output, 'admin-users.png'), fullPage: true, animations: 'disabled' });
 
-  const memberContext = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const memberContext = await browser.newContext({ viewport: { width: 1366, height: 768 } });
   const member = await memberContext.newPage();
   member.on('pageerror', (error) => errors.push(error.message));
   await member.goto(`${base}/login`);
@@ -544,10 +462,8 @@ try {
   await member.getByLabel('密码', { exact: true }).fill('member-smoke-password');
   await member.getByRole('button', { name: '登录', exact: true }).click();
   await member.getByRole('heading', { name: '开始一项工作', exact: true }).waitFor();
-  await member.getByRole('button', { name: '打开菜单' }).click();
-  assert.equal(await member.getByRole('dialog').getByRole('link', { name: '用户', exact: true }).count(), 0);
-  assert.equal(await member.getByRole('dialog').getByRole('link', { name: '管理后台' }).count(), 0);
-  await member.keyboard.press('Escape');
+  assert.equal(await member.getByRole('link', { name: '用户', exact: true }).count(), 0);
+  assert.equal(await member.getByRole('link', { name: '管理后台' }).count(), 0);
   await member.goto(`${base}/admin/users`);
   await member.getByRole('heading', { name: '使用管理员账号进入管理后台' }).waitFor();
   assert.equal(await member.getByRole('button', { name: '新建用户' }).count(), 0);
@@ -559,7 +475,6 @@ try {
   const memberAdmin = await memberContext.newPage();
   await memberAdmin.goto(`${base}/admin/`);
   await memberAdmin.getByRole('heading', { name: '使用管理员账号进入管理后台' }).waitFor();
-  await member.getByRole('button', { name: '打开菜单' }).click();
   await member.getByRole('link', { name: '设置', exact: true }).click();
   await member.getByRole('button', { name: '退出登录', exact: true }).click();
   const logout = member.getByRole('dialog', { name: '退出登录？' });

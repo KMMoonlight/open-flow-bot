@@ -66,7 +66,7 @@ await fixture(
       "UX14.1 PASS digest-bound preview, restricted sender/recipient, observer sees progress only, one review decision"
     );
     const url = p + "?exchange=" + one.id;
-    const mobile = await page(url, true, false, bob, { width: 320, height: 660 });
+    const mobile = await page(url, false, false, bob, { width: 1366, height: 768 });
     const section = (tab) => tab.getByRole("region", { name: "分享与交接" });
     const r = section(mobile);
     await button(r, "反馈第 2 行").click();

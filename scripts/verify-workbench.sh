@@ -7,7 +7,11 @@ docker build -f backend-rs/Dockerfile.executor -t "$executor" backend-rs
 docker build -f backend-rs/Dockerfile.api -t "$api" backend-rs
 limits=(--rm --cap-drop ALL --security-opt no-new-privileges:true --pids-limit 512)
 server=''
-worker=$(docker run -d "${limits[@]}" --network none --security-opt seccomp=unconfined \
+sandbox_options=(--security-opt seccomp=unconfined)
+if [[ ${WENCY_TEST_APPARMOR:-} == open-flow-ci ]]; then
+  sandbox_options+=(--security-opt apparmor=open-flow-ci)
+fi
+worker=$(docker run -d "${limits[@]}" --network none "${sandbox_options[@]}" \
   -e SANDBOX_MODE=bwrap -e SANDBOX_NETWORK=0 -e EXECUTOR_TOKEN=fixture \
   -e SNAPSHOTS_DIR=/tmp/checkpoints -e EXEC_WALL_SECONDS=60 \
   -e DEV_WORKSPACE_LOCATION=executor -e DEV_WORKSPACE_ACCOUNT=fixture \

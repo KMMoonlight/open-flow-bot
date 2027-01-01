@@ -120,7 +120,7 @@ await fixture(
     );
 
     const photoChat = await conversation("用图说明");
-    const mobile = await page(photoChat, true, true, ctx.alice, { width: 320, height: 690 });
+    const mobile = await page(photoChat, false, true, ctx.alice, { width: 1366, height: 768 });
     const second = await readFile(new URL("../public/icon-512.png", import.meta.url));
     const png = await readFile(new URL("../public/icon-192.png", import.meta.url));
     const msg = field(mobile, "消息内容");
@@ -144,22 +144,22 @@ await fixture(
     await checkFiles(mobile, ["ready", "retry"]);
     assert.ok(await mobile.locator(".ws-materials").evaluate((el) => el.scrollHeight <= el.clientHeight + 1));
     await capture(ctx, mobile, "ux08-partial-mobile", ".ws-composer");
-    await button(mobile, "移除 备注.txt").tap();
+    await button(mobile, "移除 备注.txt").click();
     await checkFiles(mobile, ["ready"]);
     assert.equal(await msg.inputValue(), "按图片补充");
     assert.equal(seen.length, 0);
     await button(mobile, "添加与工具").click();
-    await button(mobile, "拍照").waitFor();
+    await button(mobile, "选择本机文件").waitFor();
     await capture(ctx, mobile, "ux08-choices", ".ws-composer,.ws-extra-input");
-    await mobile.getByLabel("照片附件").setInputFiles({ name: "现场.png", mimeType: "image/png", buffer: second });
+    await button(mobile, "添加与工具").click();
+    await mobile.getByLabel("上传对话附件").setInputFiles({ name: "现场.png", mimeType: "image/png", buffer: second });
     await button(mobile, "移除 现场.png").waitFor();
     await msg.focus();
-    await mobile.setViewportSize({ width: 320, height: 395 });
     await checkFiles(mobile, ["ready", "ready"]);
     assert.ok(await mobile.locator(".ws-materials").evaluate((el) => el.scrollWidth <= el.clientWidth));
     await capture(ctx, mobile, "ux08-touch", ".ws-composer");
     const r = await button(mobile, "发送").boundingBox();
-    assert.ok(r && r.y >= 0 && r.y + r.height <= 396);
+    assert.ok(r && r.y >= 0 && r.y + r.height <= mobile.viewportSize().height);
     assert.equal(await msg.inputValue(), "按图片补充");
     await button(mobile, "发送").click();
     await mobile.locator(".ws-message-bot").getByText("收到两份图片", { exact: true }).waitFor();
@@ -176,7 +176,7 @@ await fixture(
     );
     await mobile.close();
     console.log(
-      "PASS UX08.2 pasted image, photo picker, text and touch send at 320 × 395, same image order on the model wire and after reload"
+      "PASS UX08.2 pasted image, file picker, text and desktop send, same image order on the model wire and after reload"
     );
   },
   true,

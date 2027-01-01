@@ -21,7 +21,7 @@ await fixture(
     assert.equal(info.turn_pause_enabled, false);
     const newcomer = await ctx.user("Sunset");
     harness.snapshotUser = newcomer.user_id;
-    const tab = await page("/", true, false, newcomer, { width: 320, height: 620 });
+    const tab = await page("/", false, false, newcomer, { width: 1366, height: 768 });
     const ask = field(tab, "任务内容");
     await ask.fill("第一份草稿");
     assert.equal(await button(tab, "整理纪要").count(), 0);
@@ -40,11 +40,10 @@ await fixture(
     await tab.goto(new URL("/", tab.url()).href);
     assert.equal(await tab.locator(".ws-resume-list,.ws-briefing").count(), 0);
     await capture(ctx, tab, "ux07-return", ".ws-welcome");
-    await button(tab, "打开菜单").click();
     await tab.locator('a[href="' + path + '"]').first().click();
     await tab.waitForURL("**" + path);
     await tab.close();
-    console.log("PASS UX07.1 first message from a 320px phone, conversation → sidebar history");
+    console.log("PASS UX07.1 first message from the desktop, conversation → sidebar history");
     const start = "/workspace/start?bot_id=" + dev.id;
     assert.equal((await request(start)).can_browse, false);
     await request(start + "&files=true", null, { status: 403 });

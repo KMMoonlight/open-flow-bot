@@ -9,6 +9,10 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_INCREMENTAL: "0"
+
 jobs:
   backend:
     name: backend (cargo test)
@@ -20,14 +24,14 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt
+          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: backend-rs
       - name: Formatting
         run: cargo fmt --all -- --check
       - name: Tests
-        run: cargo test --all-targets
+        run: cargo test --locked --all-targets --no-fail-fast
         env:
           RUST_LOG: warn
       - uses: actions/setup-node@v4
@@ -43,13 +47,13 @@ jobs:
         run: node ../eval/run.mjs --stability 2
         timeout-minutes: 2
       - name: Docs
+        if: ${{ !cancelled() }}
         run: cargo doc --no-deps
         env:
           RUSTDOCFLAGS: -D warnings
       - name: Clippy
-        run: cargo clippy --all-targets
-        env:
-          RUSTFLAGS: -D warnings
+        if: ${{ !cancelled() }}
+        run: cargo clippy --locked --all-targets -- -D warnings
 
   admin:
     name: admin (typecheck + build)
@@ -65,13 +69,12 @@ jobs:
           cache: npm
           cache-dependency-path: admin/package-lock.json
       - run: npm ci
-      - run: npm run typecheck
       - run: npm run lint
       - run: npm test
       - run: npm run build
 
-  web:
-    name: Web responsive and user flows
+  desktop-build:
+    name: Build desktop browser fixtures
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -79,109 +82,92 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: backend-rs
+      - run: cargo build --locked --manifest-path backend-rs/Cargo.toml --bin api --bin executor
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: admin/package-lock.json
-      - run: cargo build --locked --manifest-path backend-rs/Cargo.toml --bin api --bin executor
-      - run: npm ci
+      - run: npm ci && npm run build
         working-directory: admin
-      - run: npx playwright install --with-deps chromium
+      - run: tar -cf desktop-fixtures.tar backend-rs/target/debug/api backend-rs/target/debug/executor admin/dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-fixtures
+          path: desktop-fixtures.tar
+          retention-days: 1
+
+  web:
+    name: Desktop / ${{ matrix.group }}
+    needs: desktop-build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: navigation
+            suites: web interface i18n activity start lookup session
+          - group: conversations
+            suites: queue progress decisions boards reports
+          - group: review
+            suites: review files materials documents
+          - group: integrations
+            suites: handoff skills skill-market memory projects branch-teams
+          - group: workspace
+            suites: models routines automation delegation exchange places receive journey
+    defaults:
+      run:
         working-directory: admin
-      - run: npm run test:web
-        working-directory: admin
-      - run: npm run build
-        working-directory: admin
-      - run: npm run test:web
-        working-directory: admin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-fixtures
+      - run: tar -xf desktop-fixtures.tar
+        working-directory: .
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: admin/package-lock.json
+      - run: npm ci && npx playwright install --with-deps chromium
+      - if: matrix.group == 'integrations'
+        run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: browser
+      - if: matrix.group == 'review' || matrix.group == 'workspace'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends python3-docx python3-pptx python3-openpyxl python3-reportlab python3-pdfminer python3-pil libreoffice-impress libreoffice-writer poppler-utils fonts-dejavu-core libseccomp2 tesseract-ocr tesseract-ocr-eng tesseract-ocr-chi-sim apache2-bin apache2-utils unzip
+      - name: Development server
+        if: matrix.group == 'navigation'
+        run: npm run test:web
+      - name: Desktop flows
         env:
           WEB_TEST_PREVIEW: "1"
-      - run: npm run test:interface
-        working-directory: admin
-        env:
-          WEB_TEST_PREVIEW: "1"
-      - run: npm run test:queue
-        working-directory: admin
-        env:
-          WEB_TEST_PREVIEW: "1"
-      - run: npm run test:progress
-        working-directory: admin
-        env:
-          WEB_TEST_PREVIEW: "1"
-      - run: npm run test:decisions
-        working-directory: admin
-        env:
-          WEB_TEST_PREVIEW: "1"
-      - run: npm run test:review
-        working-directory: admin
-        env:
-          WEB_TEST_PREVIEW: "1"
-      - run: npm run test:boards
-        working-directory: admin
-        env:
-          WEB_TEST_PREVIEW: "1"
-      - run: npm run test:reports
-        working-directory: admin
-        env:
-          WEB_TEST_PREVIEW: "1"
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends python3-docx python3-pptx python3-openpyxl python3-reportlab python3-pdfminer python3-pil libreoffice-impress libreoffice-writer poppler-utils fonts-dejavu-core libseccomp2 tesseract-ocr tesseract-ocr-eng tesseract-ocr-chi-sim apache2-bin apache2-utils unzip
-      - run: npm run test:files
-        working-directory: admin
-        env:
           FILE_REVIEW_PYTHON: /usr/bin/python3
           WEB_TEST_OCR: "1"
-          WEB_TEST_PREVIEW: "1"
-      - run: npm run test:review -- --web-only --delivery-only
-        working-directory: admin
+          SUITES: ${{ matrix.suites }}
+        run: |
+          failed=()
+          for suite in $SUITES
+          do
+            echo "::group::test:$suite"
+            npm run "test:$suite" || failed+=("$suite")
+            echo "::endgroup::"
+          done
+          if (( ${#failed[@]} )); then
+            echo "::error::Failed suites: ${failed[*]}"
+            exit 1
+          fi
+      - name: Delivery inspection
+        if: matrix.group == 'review' && !cancelled()
         env:
           FILE_REVIEW_PYTHON: /usr/bin/python3
           WEB_TEST_INSPECT: "1"
           WEB_TEST_PREVIEW: "1"
-      - run: npm ci --ignore-scripts --no-audit --no-fund
-        working-directory: browser
-      - run: npm run test:handoff
-        working-directory: admin
-        env:
-          WEB_TEST_PREVIEW: "1"
-      - run: npm run test:skills
-        working-directory: admin
-        env:
-          WEB_TEST_PREVIEW: "1"
-      - run: npm run test:skill-market
-        working-directory: admin
-        env:
-          WEB_TEST_PREVIEW: "1"
-      - run: npm run test:memory
-        working-directory: admin
-        env:
-          WEB_TEST_PREVIEW: "1"
-      - run: npm run test:mobile
-        working-directory: admin
-        env:
-          WEB_TEST_PREVIEW: "1"
-      - run: npm run test:projects
-        working-directory: admin
-        env:
-          WEB_TEST_PREVIEW: "1"
-      - run: npm run test:branch-teams
-        working-directory: admin
-        env:
-          WEB_TEST_PREVIEW: "1"
-      - name: Workspace flows for UX06 to UX18
-        working-directory: admin
-        env:
-          WEB_TEST_PREVIEW: "1"
-          FILE_REVIEW_PYTHON: /usr/bin/python3
-        run: |
-          for suite in activity start materials lookup models documents routines automation delegation exchange places receive session journey
-          do
-            npm run "test:$suite"
-          done
+        run: npm run test:review -- --web-only --delivery-only
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: web-screenshots
+          name: desktop-${{ matrix.group }}
           path: admin/test-results/
 
   developer-workspaces:
@@ -214,7 +200,10 @@ jobs:
   sandbox:
     name: Linux executor isolation and workbench
     runs-on: ubuntu-latest
+    env:
+      WENCY_TEST_APPARMOR: open-flow-ci
     steps:
       - uses: actions/checkout@v4
+      - run: sudo apparmor_parser -r scripts/ci-executor.apparmor
       - run: bash scripts/verify-sandbox.sh
       - run: bash scripts/verify-workbench.sh

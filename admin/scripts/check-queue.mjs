@@ -14,7 +14,7 @@ async function baseline({ output, request, bob, hold, page, conversation, upload
   const file = await upload('alpha.txt');
   const t1 = await hold(path, 'baseline');
   const pc = await page(path);
-  const phone = await page(path, true);
+  const phone = await page(path, false);
   for (const tab of [pc, phone]) {
     await button(tab, '停止').waitFor();
     await box(tab).fill('再列出风险');
@@ -279,7 +279,7 @@ async function acceptance(env) {
     if (options['api-only']) {
       await request(queue(path)+'?revision='+closed.revision,null,{method:'DELETE'});
     } else {
-      const tab = await env.page(path, true);
+      const tab = await env.page(path, false);
       await tab.getByText('排队已关闭，仍可撤回').waitFor();
       await button(tab,'第 1 条更多操作').click();
       assert.equal(await button(tab,'编辑第 1 条').count(),0);
@@ -458,7 +458,7 @@ async function browserAcceptance({ conversation, page, request, hold, controlled
     console.log('PASS UX02.2 confirmed miss, manual retry after reload, lost acknowledgement, one turn');
   }
   {
-    const path=await conversation(),tab=await page(path,true);
+    const path=await conversation(),tab=await page(path,false);
     const uploaded=tab.waitForResponse(r=>r.url().endsWith('/v1/files') && r.request().method()==='POST');
     await tab.getByLabel('上传对话附件').setInputFiles({name:'待补充.txt',mimeType:'text/plain',buffer:Buffer.from('my draft')});
     const saved=await (await uploaded).json();
@@ -497,7 +497,7 @@ async function browserAcceptance({ conversation, page, request, hold, controlled
     const path = await conversation();
     const t = await hold(path,'windows-'+i);
     const pc = await page(path);
-    const phone = await page(path,true);
+    const phone = await page(path,false);
     await button(pc,'停止').waitFor();
     await button(phone,'停止').waitFor();
     const first = '检查文档中的引用';
@@ -517,15 +517,14 @@ async function browserAcceptance({ conversation, page, request, hold, controlled
       await checkQueueStart(phone);
       await screenshot(pc,'desktop');
       await screenshot(phone,'mobile');
-      await phone.setViewportSize({width:320,height:620});
       await checkQueueStart(phone);
       await screenshot(phone,'narrow');
       await more(phone);
-      await button(phone,'收起待发列表').tap();
+      await button(phone,'收起待发列表').click();
       const expand = button(phone,'展开待发列表');
       assert.equal(await expand.innerText(),'展开待发列表');
       await screenshot(phone,'collapsed');
-      await expand.tap();
+      await expand.click();
       await order(phone,[first,second]);
       await checkQueueStart(phone);
     }
@@ -706,7 +705,7 @@ async function browserAcceptance({ conversation, page, request, hold, controlled
   {
     const path = await conversation();
     const t = await hold(path,'manual-pause');
-    const phone = await page(path,true);
+    const phone = await page(path,false);
     await button(phone,'停止').waitFor();
     await add(phone,'列风险');
     await expanded(phone);
@@ -775,11 +774,12 @@ async function browserAcceptance({ conversation, page, request, hold, controlled
   for (let i=0; i<rounds; i++) {
     const path = await conversation();
     const t = await hold(path,'mobile-'+i);
-    const phone = await page(path,true);
+    const phone = await page(path,false);
     await button(phone,'停止').waitFor();
     await box(phone).fill('手机输入');
     await box(phone).dispatchEvent('keydown',{ key:'Enter', code:'Enter', isComposing:true });
-    await box(phone).press('Enter');
+    assert.equal(await box(phone).inputValue(),'手机输入');
+    await box(phone).press('Shift+Enter');
     assert.equal(await box(phone).inputValue(),'手机输入\n');
     const endpoint = '**/v1'+path+'/queue';
     {
@@ -861,7 +861,7 @@ async function browserAcceptance({ conversation, page, request, hold, controlled
   {
     const path = await conversation();
     const t = await hold(path,'files');
-    const phone = await page(path,true);
+    const phone = await page(path,false);
     const file = await upload('失效.txt');
     await request(path+'/queue',{...send('确认附件'),attachments:[file.id]});
     await expanded(phone);

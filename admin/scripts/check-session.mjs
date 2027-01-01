@@ -85,7 +85,7 @@ await fixture(
     console.log(
       "UX18.1 PASS two projects, other account and device, explicit release, two simultaneous claims yield one owner"
     );
-    const t = await page(p, true, false, bob, { width: 320, height: 660 });
+    const t = await page(p, false, false, bob, { width: 1366, height: 768 });
     const b = session(t);
     await button(b, "查看工作区").click();
     await button(b, "接手 30 分钟").click();

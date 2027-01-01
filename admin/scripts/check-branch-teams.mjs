@@ -505,7 +505,7 @@ async function web(ctx){
   await review.getByRole('region',{name:'恢复预览'}).waitFor();
   await review.close();
   console.log('B3 UI task review links to the selected prompt and both snapshots');
-  const pc=await page(path), phone=await page(path,true);
+  const pc=await page(path), phone=await page(path,false);
   for(const tab of [pc,phone]) {
     tab.setDefaultTimeout(18000);
     await button(tab,'从这里分支').last().click();
@@ -558,7 +558,7 @@ async function web(ctx){
   await open.waitFor();
   await visible(phone,'任务开始前');
   const bounds=await open.boundingBox();
-  assert.ok(bounds.x>=0 && bounds.x+bounds.width<=phone.viewportSize().width && bounds.height>=44);
+  assert.ok(bounds.x>=0 && bounds.x+bounds.width<=phone.viewportSize().width && bounds.y>=0 && bounds.y+bounds.height<=phone.viewportSize().height);
   await capture(ctx,phone,'snapshots-mobile');
   await open.click();
   await phone.waitForURL(link);
@@ -702,20 +702,17 @@ async function teamWeb(ctx) {
   await button(pc,'移除点名 同事 · '+review.id.slice(-6)).click();
   for(const bot of [dev,review]) await rename(bot,bot.name);
   console.log('C1 UI IME, keyboard navigation and selection by unique ID after two renames');
-  const phone=await page(room,true,false);
+  const phone=await page(room,false,false);
   phone.setDefaultTimeout(18000);
   await phone.locator('.ws-team-usage').filter({hasText:'review-fixture'}).first().locator('summary').waitFor();
   assert.equal(await phone.locator('.ws-team-usage[open]').count(),0);
   await capture(ctx,phone,'team-mobile');
-  await phone.setViewportSize({width:320,height:740});
   await button(phone,'点名成员').click();
   await phone.getByRole('group',{name:'选择成员'}).waitFor();
   await capture(ctx,phone,'picker-320');
   await phone.getByRole('group',{name:'选择成员'}).getByRole('button',{name:/开发/}).click();
-  await phone.setViewportSize({width:320,height:395});
   await checkGroupSide(phone,'/btw 让主任务补上风险分析');
   assert.ok(await button(phone,'移除点名 开发').isVisible());
-  await phone.setViewportSize({width:320,height:740});
   await field(phone,'群消息').fill('请整理行动项');
   await button(phone,'发送群消息').click();
   await until(()=>engine.group.length===before+4,'mobile send');
@@ -749,7 +746,7 @@ async function teamWeb(ctx) {
   await phone.locator('.ws-team-usage').filter({hasText:'review-fixture'}).first().locator('summary').waitFor();
   assert.equal(await phone.locator('.ws-team-usage[open]').count(),0);
   await pc.close(); await phone.close();
-  console.log('C1 UI read-only rollback, 1280/375/320 layouts');
+  console.log('C1 UI read-only rollback, desktop layout');
 }
 
 await fixture(async env => {

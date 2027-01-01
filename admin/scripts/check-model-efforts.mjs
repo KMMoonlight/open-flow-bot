@@ -98,11 +98,11 @@ await fixture(async ctx => {
   const levelGroup = tab => picker(tab).getByRole("group", { name: "思考程度" });
   const saved = (tab, label) => tab.locator('.ws-model-chip[aria-busy="false"] .ws-model-level')
     .filter({ hasText: new RegExp("^" + label + "$") }).waitFor();
-  for (const [index, size] of [[1440, 1000], [390, 844], [320, 620], [320, 395]].entries()) {
+  for (const [index, size] of [[1440, 1000], [1366, 768], [1536, 864], [1600, 900]].entries()) {
     const [width, height] = size;
     const touch = width < 640;
     const tab = await page(c, touch, true, alice, { width, height });
-    const click = control => touch ? control.tap() : control.click();
+    const click = control => touch ? control.click() : control.click();
     const chip = button(tab, "选择模型");
     const group = levelGroup(tab);
     await saved(tab, labels[index - 1] ?? "高");
@@ -143,25 +143,25 @@ await fixture(async ctx => {
     await tab.close();
   }
   console.log("PASS DeepSeek choices without profile, legacy selection, keyboard, touch, refresh and four provider payloads");
-  const home = await page("/?bot=" + dev.id, true, false, alice, { width: 390, height: 844 });
+  const home = await page("/?bot=" + dev.id, false, false, alice, { width: 1366, height: 768 });
   await saved(home, "高");
   await field(home, "任务内容").fill("保留正文");
-  await button(home, "选择模型").tap();
-  await button(levelGroup(home), "关闭").tap();
+  await button(home, "选择模型").click();
+  await button(levelGroup(home), "关闭").click();
   await home.reload();
   await saved(home, "关闭");
   assert.equal(await field(home, "任务内容").inputValue(), "保留正文");
-  await button(home, "选择模型").tap();
-  await button(picker(home), "gpt-5.4").tap();
+  await button(home, "选择模型").click();
+  await button(picker(home), "gpt-5.4").click();
   assert.deepEqual(await levelGroup(home).locator("button").allTextContents(), ["关闭", "低", "中", "高", "超高"]);
   await capture(ctx, home, "ux10-five-levels", ".ws-model-options,.ws-model-effort");
-  await button(picker(home), "gpt-4o-mini").tap();
-  await button(home, "选择模型").tap();
+  await button(picker(home), "gpt-4o-mini").click();
+  await button(home, "选择模型").click();
   assert.equal(await levelGroup(home).count(), 0);
-  await button(picker(home), "默认").tap();
+  await button(picker(home), "默认").click();
   await saved(home, "高");
   await home.close();
-  await checkAdmin([[1440, 1000], [1366, 768], [390, 844]]);
+  await checkAdmin([[1440, 1000], [1366, 768]]);
   console.log("PASS changing and clearing admin default, scoped choices, unsupported models, mobile drafts and reset");
   const fallback = await conversation("默认思考");
   for (const effort of ["none", "max"]) {
@@ -180,8 +180,8 @@ await fixture(async ctx => {
   const hold = await ctx.hold(queue, "effort");
   try {
     await request(queue + "/queue", { text: "修改强度", model_choice: { ...route, effort: "none" }, client_msg_id: randomUUID() });
-    const tab = await page(queue, true, true, alice, { width: 320, height: 395 });
-    await button(tab, "修改强度").tap();
+    const tab = await page(queue, false, true, alice, { width: 1366, height: 768 });
+    await button(tab, "修改强度").click();
     const dialog = tab.getByRole("dialog", { name: "编辑待发消息" });
     const input = dialog.getByLabel("推理强度");
     await input.waitFor();
@@ -190,7 +190,7 @@ await fixture(async ctx => {
     assert.deepEqual(await input.locator("option").allTextContents(), labels);
     assert.equal(await input.inputValue(), "none");
     await input.selectOption("max");
-    await button(dialog, "保存修改").tap();
+    await button(dialog, "保存修改").click();
     await dialog.waitFor({ state: "hidden" });
     assert.equal((await request(queue + "/queue")).items[0].model_choice.effort, "max");
     await tab.close();

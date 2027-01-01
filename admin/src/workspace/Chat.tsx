@@ -12,7 +12,7 @@ const Workbench=lazy(()=>import("./Workbench"));
 import { askPrefix, Delegated, useDelegation } from "./useDelegation";
 import { Composer } from "./Composer";
 import { PlanProgress } from "./PlanProgress";
-import { resumeCommandPattern, versionDraft, turnPayload } from "./delivery";
+import { operationOutcome, resumeCommandPattern, versionDraft, turnPayload } from "./delivery";
 import { useModelSelection } from "./ModelSelection";
 import { ConversationQueuePanel } from "./ConversationQueuePanel";
 import { InstructionPanel, useInstructionRecords } from "./InstructionPanel";
@@ -168,7 +168,7 @@ function Chat() {
   const facts = feed.turn ? taskProgress({ ...feed.turn, pause_requested: pausingNow }, feed.messages, results, info.data) : null;
   const operation = feed.turn?.pending_operation;
   const outcome = !edit && !attachments.length && operation
-    ? text.trim() === "已生效" ? "applied" : text.trim() === "未生效" ? "missing" : text.trim() === "核对文件" && operation.can_check ? "check" : undefined
+    ? operationOutcome(text, operation.can_check)
     : undefined;
   const canResume = pausedReady || (interrupted && !!feed.turn?.can_resume);
   const resumeCommand = (paused || canResume || operation || (interrupted && !!facts?.uncertain)) &&

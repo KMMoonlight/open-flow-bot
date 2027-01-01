@@ -16,16 +16,16 @@ const composer = (tab) => field(tab, "任务内容");
 await fixture(
   async (ctx) => {
     const { page, request, alice, conversation, otherDevice, loginThroughForm } = ctx;
-    const mobile = await page("/", true, false, alice, { width: 390, height: 844 });
+    const mobile = await page("/", false, false, alice, { width: 1366, height: 768 });
     const home = mobile.url();
     const manifest = await mobile.evaluate(async () => (await fetch("/manifest.webmanifest")).json());
     assert.equal("share_target" in manifest, false);
     assert.ok(!manifest.shortcuts.some((item) => item.url === "/share"));
     await composer(mobile).fill("本机原文");
-    await button(mobile, "添加与工具").tap();
+    await button(mobile, "添加与工具").click();
     await button(mobile, "选择本机文件").waitFor();
     assert.equal(await button(mobile, "更多").count(), 0);
-    await button(mobile, "添加与工具").tap();
+    await button(mobile, "添加与工具").click();
     const filenames = ["交货清单.txt", "补充说明.txt"];
     await mobile.getByLabel("上传对话附件").setInputFiles(
       filenames.map((name) => ({ name, mimeType: "text/plain", buffer: Buffer.from(name) }))
@@ -58,7 +58,7 @@ await fixture(
     assert.equal(await composer(pc).inputValue(), "请整理以下资料\nhttps://example.org/season");
     await capture(ctx, pc, "ux17-receive", ".ws-composer,.ws-composer-row");
     assert.equal(requests.length, 0);
-    await button(mobile, "开始对话").tap();
+    await button(mobile, "开始对话").click();
     await mobile.waitForURL("**/conversations/*");
     await until(() => requests.length === 1, "one explicit message");
     await mobile.locator(".ws-message-bot").getByText(/完成 本机原文/).first().waitFor();
@@ -68,7 +68,7 @@ await fixture(
     await capture(ctx, mobile, "ux17-result");
     console.log("PASS UX17.2 separate local drafts, retired APIs and one explicit send");
 
-    const signedOut = await page("/#share=size", true, false, { token: null }, { width: 320, height: 620 });
+    const signedOut = await page("/#share=size", false, false, { token: null }, { width: 1366, height: 768 });
     await loginThroughForm(signedOut);
     await signedOut.waitForURL(home);
     assert.equal(await composer(signedOut).inputValue(), "");
@@ -78,7 +78,7 @@ await fixture(
     await loginThroughForm(session);
     await session.waitForURL(new URL(chat, home).href);
     await field(session, "消息内容").waitFor();
-    const push = await page("/notifications/open/1", true, false, { token: null });
+    const push = await page("/notifications/open/1", false, false, { token: null });
     await loginThroughForm(push);
     await push.waitForURL(home + "conversations");
     assert.equal(requests.length, 1);

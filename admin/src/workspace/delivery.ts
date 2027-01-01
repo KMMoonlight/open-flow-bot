@@ -1,5 +1,12 @@
 import { tr } from "@/i18n";
 export const sideCommandPattern = /^\/(?:side|btw)(?:\s+([\s\S]*))?$/;
+export function operationOutcome(text: string, canCheck: boolean) {
+  const reply = text.trim().toLowerCase();
+  if (reply === "已生效" || reply === "applied") return "applied";
+  if (reply === "未生效" || reply === "missing") return "missing";
+  if (canCheck && (reply === "核对文件" || reply === "check file")) return "check";
+}
+
 export const resumeCommandPattern = /^(?:请)?(?:继续(?:执行|任务|说|写|做)?|接着[说写做])(?:吧)?[。！!]?$/;
 
 export function turnPayload(value: string, files: { id: string; copyLabel?: string }[], retryLegacyReview = false) {

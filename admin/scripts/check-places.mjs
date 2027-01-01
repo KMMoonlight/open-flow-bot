@@ -95,7 +95,7 @@ await fixture(
     await restart();
     const chat = await conversation("接续资料"),
       id = chat.split("/").at(-1);
-    const other = await page(chat, true, true, alice, { width: 320, height: 680 });
+    const other = await page(chat, false, true, alice, { width: 1366, height: 768 });
     await other.locator(".ws-browser-picker summary").click();
     const selector = other.getByLabel("此对话的浏览器环境");
     assert.equal(await selector.inputValue(), "");

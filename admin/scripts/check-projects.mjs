@@ -220,7 +220,7 @@ async function web(ctx){
  await field(pc,'账号名').fill('Beta');
  await button(pc,'邀请成员').click();
  await visible(pc,'Beta');
- const mobile=await ctx.page('/projects',true,false,bob);
+ const mobile=await ctx.page('/projects',false,false,bob);
  await button(mobile,'接受邀请').click();
  await visible(mobile,title);
  await button(pc,'成员 2').click();

@@ -5,8 +5,12 @@ image="wency-executor-check:local"
 engine=(docker)
 if [[ ${WENCY_DOCKER_SUDO:-0} == 1 ]]; then engine=(sudo docker); fi
 "${engine[@]}" build -f backend-rs/Dockerfile.executor -t "$image" backend-rs
+sandbox_options=(--security-opt seccomp=unconfined)
+if [[ ${WENCY_TEST_APPARMOR:-} == open-flow-ci ]]; then
+  sandbox_options+=(--security-opt apparmor=open-flow-ci)
+fi
 "${engine[@]}" run --rm -i --network none --cap-drop ALL \
-  --security-opt no-new-privileges:true --security-opt seccomp=unconfined \
+  --security-opt no-new-privileges:true "${sandbox_options[@]}" \
   -e SANDBOX_MODE=bwrap -e SANDBOX_NETWORK=0 -e EXECUTOR_TOKEN=fixture \
   -e EXEC_USER_JOBS=1 -e EXEC_WALL_SECONDS=5 -e EXEC_USER_STORAGE_BYTES=1048576 \
   -e EXEC_CPU_SECONDS=2 -e EXEC_MEMORY_MB=96 \

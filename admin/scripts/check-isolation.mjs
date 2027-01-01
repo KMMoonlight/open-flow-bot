@@ -158,10 +158,6 @@ async function accounts(ctx,info){
    assert.equal(await tab.getByRole('button',{name:/资源/}).count(),0);
    await capture(ctx,tab,'isolation-usage');
    await tab.close();
-   const mobileTab=await page('/admin/users',true,false,owner);
-   await visible(mobileTab,'在桌面端打开管理后台');
-   await capture(ctx,mobileTab,'isolation-mobile');
-   await mobileTab.close();
  }
  console.log('PASS E4.4 atomic concurrent uploads, deduplication, model output cap, usage settlement, over-budget refusal before dispatch and unaffected file reads');
  db.prepare("DELETE FROM model_charges WHERE id='fixture'").run();

@@ -568,7 +568,7 @@ async function web(ctx) {
   const question=entries.find(a=>a.tool==="ask_user");
   const url="/approvals/"+auth.id;
   assert.equal((await request("/metrics")).approvals_pending,2);
-  const stale=await page(url,true,false,device);
+  const stale=await page(url,false,false,device);
   await button(stale,"允许一次").waitFor();
   inspect(ctx,db=>db.prepare("UPDATE approvals SET expires_at=? WHERE id=?").run(new Date(Date.now()-1000).toISOString(),auth.id));
   await request(decide(auth),{decision:"allow_once",version:auth.version},{status:409});

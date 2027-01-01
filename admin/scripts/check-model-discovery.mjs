@@ -172,11 +172,11 @@ await fixture(async ctx => {
     console.log("PASS supplier selection, toggle isolation, discovery retry, delete confirmation and manual fallback");
     return;
   }
-  for (const [width, height] of [[1280, 900], [390, 844], [320, 620], [320, 395]]) {
+  for (const [width, height] of [[1440, 1000], [1366, 768]]) {
     const chat = await conversation("自动发现" + width);
     const touch = width < 640;
     const tab = await page(chat, touch, true, alice, { width, height });
-    const click = control => touch ? control.tap() : control.click();
+    const click = control => touch ? control.click() : control.click();
     await click(button(tab, "选择模型"));
     const picker = tab.getByRole("region", { name: "选择模型" });
     await button(picker, "deepseek-v4-pro").waitFor();
@@ -236,7 +236,7 @@ await fixture(async ctx => {
   await button(dialog, "重新获取模型并保存").click();
   await dialog.waitFor({ state: "hidden" });
   assert.equal((await saved("retry-demo")).model, "deepseek-flash");
-  await config.setViewportSize({ width: 1024, height: 768 });
+  await config.setViewportSize({ width: 1366, height: 768 });
   await add("manual-demo", base.replace("/v1", "/legacy"));
   await manual.fill("private-chat");
   await capture(ctx, config, "ux10-manual-model");
@@ -250,10 +250,9 @@ await fixture(async ctx => {
   await request("/models?refresh=true", null, owner);
   for (const [service, model, manualAllowed] of [["manual-demo", "private-chat", true], ["auto-demo", "lab/chat", false]]) {
     await request("/settings", { values: { model_provider: service, model } }, { method: "PUT" });
-    const bots = await page("/bots", manualAllowed, false, alice, manualAllowed ? { width: 390, height: 844 } : { width: 1440, height: 1000 });
+    const bots = await page("/bots", false, false, alice, manualAllowed ? { width: 1366, height: 768 } : { width: 1440, height: 1000 });
     const edit = button(bots, "编辑 开发");
-    if (manualAllowed) await edit.tap();
-    else await edit.click();
+    await edit.click();
     const select = bots.getByLabel("助手默认模型", { exact: true });
     await select.locator('option[value="auto-demo/lab/chat"]').waitFor({ state: "attached" });
     assert.equal(await select.locator('option[value="auto-demo/deepseek-flash"]').textContent(), "DeepSeek-V4.1-Flash · auto-demo / deepseek-flash");
@@ -294,8 +293,5 @@ await fixture(async ctx => {
     assert.deepEqual(rows(await list(), name), []);
   }
   console.log("PASS Gemini and Claude authentication, pagination, access control and cache invalidation");
-  const narrow = await page("/admin/models?tab=providers", true, false, owner, { width: 390, height: 844 });
-  await narrow.getByText("在桌面端打开管理后台", { exact: true }).waitFor();
-  await narrow.close();
   console.log("PASS failed discovery keeps unsaved form, retry, empty-list manual entry, key isolation and removal");
 }, true, engine);

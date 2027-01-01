@@ -55,7 +55,7 @@ await fixture(
   async (ctx) => {
     const { alice, dev, request, page } = ctx;
     const desktop = await ctx.otherDevice();
-    const mobile = await page("/?bot=" + dev.id, true, false, alice, { width: 320, height: 395 });
+    const mobile = await page("/?bot=" + dev.id, false, false, alice, { width: 1366, height: 768 });
     const intro = "比较两家供应商的交货时间";
     await field(mobile, "任务内容").fill(intro);
     await mobile
@@ -69,7 +69,7 @@ await fixture(
     await withinScreen(field(mobile, "任务内容"), false);
     await withinScreen(button(mobile, "添加与工具"), false);
     await capture(ctx, mobile, "ux08-menu", ".ws-composer,.ws-composer-row");
-    await button(mobile, "添加与工具").tap();
+    await button(mobile, "添加与工具").click();
     const pc = await page("/?bot=" + dev.id, false, false, desktop);
     assert.equal(await field(pc, "任务内容").inputValue(), "");
     assert.equal(await materials(pc).count(), 0);
@@ -77,9 +77,9 @@ await fixture(
     const composer = field(mobile, "任务内容");
     assert.equal(await composer.inputValue(), intro);
     assert.equal(received.length, 0);
-    console.log("PASS Journey 1 mobile home at 320x395, local draft and files, empty desktop composer, zero early model calls");
+    console.log("PASS Journey 1 desktop home, local draft and files, empty desktop composer, zero early model calls");
     await composer.fill(intro + "，先写结论");
-    await button(mobile, "开始对话").tap();
+    await button(mobile, "开始对话").click();
     await mobile.waitForURL("**/conversations/*");
     const chat = new URL(mobile.url()).pathname;
     await mobile.locator(".ws-message-bot").getByText(/两份清单都包含榆木书桌/).waitFor();
@@ -120,7 +120,6 @@ await fixture(
     console.log(
       "PASS Journey 2 one explicit submission with both files, no sign-off, search by conversation title, original position and next draft"
     );
-    await mobile.setViewportSize({ width: 320, height: 640 });
     await mobile.goto(new URL(chat, mobile.url()).href);
     await button(mobile, "更多成果操作").last().click();
     const panel = mobile.getByRole("region", { name: "成果操作" });
@@ -144,19 +143,18 @@ await fixture(
     );
     const requestBox = field(mobile, "消息内容");
     await requestBox.fill("帮我整理交期");
-    await button(mobile, "添加与工具").tap();
+    await button(mobile, "添加与工具").click();
     await withinScreen(button(mobile, "发送"), false);
-    await button(mobile, "发送").tap();
+    await button(mobile, "发送").click();
     await until(() => received.length === 2, "second explicit request");
     try {
       await button(mobile, "暂停当前任务").waitFor();
       const submit = button(mobile, "排到后面");
       await requestBox.fill("按时间排序");
-      await mobile.setViewportSize({ width: 320, height: 395 });
       await withinScreen(submit, false);
       await button(mobile, "添加与工具").click();
       await capture(ctx, mobile, "ux08-stop", ".ws-composer,.ws-composer-row");
-      for (const name of ["选择本机文件", "我的文件", "拍照", "选择模型"]) await withinScreen(button(mobile, name), false);
+      for (const name of ["选择本机文件", "我的文件", "选择模型"]) await withinScreen(button(mobile, name), false);
       await withinScreen(mobile.locator(".ws-progress-line"), false);
       await withinScreen(mobile.locator(".ws-short-request").filter({ hasText: "帮我整理交期" }), false);
       await hidden(button(mobile, "暂停当前任务"));

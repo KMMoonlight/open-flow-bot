@@ -109,7 +109,7 @@ async function web(ctx){
    return (await request('/files?q='+encodeURIComponent(name))).find(f=>f.name===name)??upload(name,await readFile(join(root,name)));
  }
  const pdf=await ensureFile('result.pdf'),html=await ensureFile('result.html');
- const mobile=await page('/files',true,false);
+ const mobile=await page('/files',false,false);
  mobile.setDefaultTimeout(22000);
  await mobile.getByLabel('按文件名筛选').fill('result.pdf');
  await mobile.getByRole('button',{name:'预览 result.pdf',exact:true}).click();

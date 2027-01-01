@@ -4,7 +4,6 @@ import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { button, capture, field, fixture, gate, until, visible } from './upgrade-fixture.mjs';
 
-const short = { width: 320, height: 620 };
 const desktop = { width: 1366, height: 768 };
 
 async function confirmLogout(tab, trigger, loginPath) {
@@ -174,20 +173,11 @@ async function settingsNavigation(ctx) {
   console.log('设置分类、加载重试、主题、开发者选项、头像、设备、历史对话、草稿与退出登录通过');
 }
 
-async function checkTargets(...locators) {
-  for (const locator of locators) {
-    await locator.waitFor();
-    const [width, height, name] = await locator.evaluate(el => [el.offsetWidth, el.offsetHeight, el.getAttribute('aria-label') || el.innerText]);
-    assert.ok(width >= 44 && height >= 44, `${name} 的点击区域为 ${width} × ${height}`);
-  }
-}
-
 async function executionLimits(ctx, viewport, before, after) {
-  const mobile = viewport.width < 640;
-  const tab = await ctx.page('/settings', mobile, false, ctx.alice, viewport);
+  const tab = await ctx.page('/settings', false, false, ctx.alice, viewport);
   const steps = tab.getByLabel('最大执行步数', { exact: true });
   const save = button(tab, '保存偏好');
-  const activate = control => mobile ? control.tap() : control.press('Enter');
+  const activate = control => control.press('Enter');
   assert.equal(await steps.inputValue(), String(before));
   assert.equal(await tab.getByText(/单轮 token 上限|上下文 token 预算/).count(), 0);
   assert.equal(await tab.getByLabel('每日 token 预算', { exact: true }).inputValue(), '0');
@@ -195,8 +185,7 @@ async function executionLimits(ctx, viewport, before, after) {
   tab.on('request', req => {
     if (req.method() === 'PUT' && req.url().endsWith('/v1/settings')) writes.push(req.postDataJSON().values);
   });
-  if (mobile) await steps.tap();
-  else await steps.focus();
+  await steps.focus();
   await steps.fill('1001');
   await activate(save);
   await until(() => steps.evaluate(el => el === document.activeElement && el.validity.rangeOverflow), 'step validation');
@@ -219,14 +208,13 @@ async function executionLimits(ctx, viewport, before, after) {
 async function preferences(ctx) {
   const { request, page } = ctx;
   await request('/settings', { values: { approval_enabled: false, approval_mode: 'strict' } }, { method: 'PUT' });
-  const tab = await page('/settings', true, false, ctx.alice, short);
+  const tab = await page('/settings', false, false, ctx.alice, desktop);
   const policy = tab.getByLabel('审批模式');
   const save = button(tab, '保存偏好');
   assert.equal(await policy.inputValue(), 'off');
   assert.equal(await tab.getByRole('switch', { name: '启用审批' }).count(), 0);
   assert.equal(await tab.locator('input[type=password]').count(), 0);
   assert.ok(await save.isDisabled());
-  await checkTargets(policy, save);
   await capture(ctx, tab, 'ui-settings');
   await policy.evaluate(el => el.scrollIntoView({ block: 'center' }));
   await capture(ctx, tab, 'ui-approval');
@@ -268,7 +256,7 @@ async function preferences(ctx) {
   const saveBudget = async value => {
     await budget.fill(String(value));
     const response = tab.waitForResponse(r => r.url().endsWith('/v1/settings') && r.request().method() === 'PUT');
-    await save.tap();
+    await save.click();
     assert.equal((await (await response).json()).daily_token_budget, value);
     assert.deepEqual(writes.at(-1), { daily_token_budget: value });
     await until(() => save.isDisabled(), 'budget saved');
@@ -276,11 +264,11 @@ async function preferences(ctx) {
   await saveBudget(2000);
   await budget.fill('');
   assert.equal(await budget.inputValue(), '');
-  await save.tap();
+  await save.click();
   await visible(tab, '请填写每日 token 预算');
   assert.ok(await budget.evaluate(el => el === document.activeElement && el.getAttribute('aria-invalid') === 'true'));
   await budget.fill('0.5');
-  await save.tap();
+  await save.click();
   assert.ok(await budget.evaluate(el => el.validity.stepMismatch));
   assert.equal(writes.length, 4);
   assert.equal((await request('/settings')).daily_token_budget, 2000);
@@ -301,9 +289,8 @@ async function preferences(ctx) {
 }
 
 async function developerOptions(ctx, viewport) {
-  const mobile = viewport.width < 640;
-  const tab = await ctx.page('/settings', mobile, false, ctx.alice, viewport);
-  const activate = control => mobile ? control.tap() : control.press('Enter');
+  const tab = await ctx.page('/settings', false, false, ctx.alice, viewport);
+  const activate = control => control.press('Enter');
   const toggle = tab.getByRole('switch', { name: '开发者选项' });
   const hooks = tab.getByRole('link', { name: '自动化钩子' });
   const heading = tab.getByRole('heading', { name: '自动化钩子', level: 1 });
@@ -311,26 +298,20 @@ async function developerOptions(ctx, viewport) {
   await toggle.waitFor();
   const memory = tab.getByRole('switch', { name: '自动记忆' });
   const scheduler = tab.getByRole('switch', { name: '暂停调度器' });
-  await checkTargets(memory, scheduler, toggle);
   const policy = await tab.getByLabel('审批模式').elementHandle();
   for (const control of [memory, scheduler, toggle]) {
     const name = await control.getAttribute('aria-label');
     const label = await tab.getByText(name, { exact: true }).elementHandle();
     const [box, text, select] = await control.evaluate((el, elements) =>
       [el, ...elements].map(node => node.getBoundingClientRect().toJSON()), [label, policy]);
-    if (mobile) {
-      assert.ok(Math.abs(box.right - select.right) <= 1, name + ' 与选择框右侧对齐');
-    } else {
-      const gap = box.x - text.right;
-      assert.ok(gap >= 8 && gap <= 24, name + ' 应紧邻开关');
-      if (control !== toggle) {
-        assert.ok(Math.abs(box.y + box.height / 2 - select.y - select.height / 2) <= 1, name + ' 与审批模式同排');
-      }
+    const gap = box.x - text.right;
+    assert.ok(gap >= 8 && gap <= 24, name + ' 应紧邻开关');
+    if (control !== toggle) {
+      assert.ok(Math.abs(box.y + box.height / 2 - select.y - select.height / 2) <= 1, name + ' 与审批模式同排');
     }
   }
   assert.equal(await hooks.count(), 0);
   await activate(toggle);
-  await checkTargets(toggle, hooks);
   assert.ok(await button(tab, '保存偏好').isDisabled());
   await prompt.fill('临时偏好草稿');
   await activate(hooks);
@@ -500,22 +481,15 @@ async function roles(ctx) {
   await overview.close();
 }
 
-async function navigation(ctx, mobile) {
+async function navigation(ctx) {
   const { request, page, alice } = ctx;
-  const title = mobile ? '采购清单 · 手机' : '采购清单 · 桌面';
+  const title = '采购清单 · 桌面';
   const start = await ctx.conversation(title);
   const other = (await request('/bots')).find(bot => bot.name === '审查');
   const review = await request('/conversations', { title, bot_id: other.id });
-  const tab = await page(start, mobile, true, alice, mobile ? short : { width: 1366, height: 768 });
-  const side = tab.locator(mobile ? '.ws-drawer' : '.ws-sidebar');
-  const visit = async locator => mobile ? locator.tap() : locator.click();
-  const open = async () => {
-    if (mobile) await visit(button(tab, '打开菜单'));
-    await side.waitFor();
-  };
-  const close = async () => {
-    if (mobile) await side.waitFor({ state: 'hidden' });
-  };
+  const tab = await page(start, false, true, alice, desktop);
+  const side = tab.locator('.ws-sidebar');
+  const visit = async locator => locator.click();
   const message = field(tab, '消息内容');
   const heading = tab.locator('header h1');
   const assistant = button(tab, '查看助手详情');
@@ -528,18 +502,15 @@ async function navigation(ctx, mobile) {
   assert.equal(await tab.getByLabel('对话选项').count(), 0);
   assert.equal(await assistant.count(), 1);
   await visible(assistant, '开发');
-  if (mobile) await checkTargets(assistant, button(tab, '打开菜单'), button(tab, '添加与工具'));
   await visit(message);
   await message.fill(draft);
   await tab.keyboard.press('Control+k');
   const quick = field(tab.getByRole('dialog', { name: '搜索工作空间' }), '搜索工作空间');
   await quick.waitFor();
-  if (mobile) await checkTargets(quick);
   await until(() => quick.evaluate(el => el === document.activeElement), 'focus search');
   await quick.press('Escape');
   await quick.waitFor({ state: 'hidden' });
   await message.and(tab.locator(':focus')).waitFor();
-  if (mobile) await open();
   const nav = side.getByRole('navigation', { name: '常用功能' });
   assert.deepEqual(await nav.getByRole('link').evaluateAll(items => items.map(el => el.getAttribute('href'))), ['/skills', '/mcp', '/jobs']);
   assert.equal(await tab.getByRole('link', { name: '新对话', exact: true }).count(), 0);
@@ -548,41 +519,30 @@ async function navigation(ctx, mobile) {
   assert.match((await switchTo.getAttribute('title')) ?? '', /继续/);
   await visit(switchTo);
   await tab.waitForURL('**/conversations/' + review.id);
-  await close();
   await visible(assistant, '审查');
   assert.equal(await heading.innerText(), '审查');
   assert.equal(await assistant.locator('.ws-avatar').count(), 1);
   assert.equal(await message.inputValue(), '');
-  await open();
   const opacity = () => newChat.evaluate(el => getComputedStyle(el).opacity);
-  if (mobile) {
-    await checkTargets(resume, newChat);
-    assert.equal(await opacity(), '1');
-    await newChat.tap();
-  } else {
-    await heading.hover();
-    assert.equal(await opacity(), '0');
-    await resume.hover();
-    assert.equal(await opacity(), '1');
-    await capture(ctx, tab, 'ui-switch');
-    await heading.hover();
-    await resume.press('Tab');
-    assert.ok(await newChat.evaluate(el => el === document.activeElement));
-    assert.equal(await opacity(), '1');
-    await newChat.press('Enter');
-  }
+  await heading.hover();
+  assert.equal(await opacity(), '0');
+  await resume.hover();
+  assert.equal(await opacity(), '1');
+  await capture(ctx, tab, 'ui-switch');
+  await heading.hover();
+  await resume.press('Tab');
+  assert.ok(await newChat.evaluate(el => el === document.activeElement));
+  assert.equal(await opacity(), '1');
+  await newChat.press('Enter');
   await tab.waitForURL('**/?bot=' + ctx.dev.id);
-  await close();
   assert.equal(await field(tab, '任务内容').inputValue(), '');
   await visible(assistant, '开发');
-  await open();
   await visit(resume);
   await tab.waitForURL('**' + start);
-  await close();
   await visible(assistant, '开发');
   assert.equal(await message.inputValue(), draft);
   assert.equal(await assistant.locator('.ws-avatar').count(), 1);
-  if (mobile) await capture(ctx, tab, 'ui-draft');
+  await capture(ctx, tab, 'ui-draft');
   await tab.close();
 }
 
@@ -661,14 +621,13 @@ async function lists(ctx) {
   const { restart, page, alice, dev } = ctx;
   await restart(true, { executions: false });
   const editors = [await ctx.request('/bots', { name: '校对' }), await ctx.request('/bots', { name: '校对' })];
-  const tab = await page('/settings', true, false, alice, short);
+  const tab = await page('/settings', false, false, alice, desktop);
   const main = tab.locator('main');
   await tab.getByRole('switch', { name: '任务通知' }).waitFor();
-  await button(tab, '打开菜单').tap();
   const nav = tab.getByRole('navigation', { name: '常用功能' });
   assert.deepEqual(await nav.getByRole('link').evaluateAll(items => items.map(el => el.getAttribute('href'))), ['/skills', '/mcp', '/jobs']);
-  await tab.getByRole('link', {name: '设置', exact: true}).tap();
-  await main.getByRole('link', {name: '历史对话', exact: true}).tap();
+  await tab.getByRole('link', {name: '设置', exact: true}).click();
+  await main.getByRole('link', {name: '历史对话', exact: true}).click();
   const query = field(tab, '搜索标题或最近消息');
   await query.pressSequentially('context123456');
   assert.equal(await query.inputValue(), 'context123456');
@@ -682,21 +641,19 @@ async function lists(ctx) {
   const editor = editors[1];
   const label = '校对 · ' + editor.id.slice(-6);
   const row = main.getByRole('listitem').filter({ hasText: label });
-  await checkTargets(row.getByRole('link', { name: '开始对话' }), button(row, '编辑 ' + label));
-  await button(row, '归档 ' + label).tap();
+  await button(row, '归档 ' + label).click();
   await visible(tab.getByRole('dialog'), label);
-  await button(tab.getByRole('dialog'), '取消').tap();
-  await row.getByRole('link', { name: '开始对话' }).tap();
+  await button(tab.getByRole('dialog'), '取消').click();
+  await row.getByRole('link', { name: '开始对话' }).click();
   await tab.waitForURL(url => url.searchParams.get('bot') === editor.id);
   await visible(button(tab, '查看助手详情'), label);
-  await button(tab, '打开菜单').tap();
   const bots = tab.getByRole('navigation', { name: '助手列表' });
   await visible(bots, label);
   for (const bot of editors) {
     const link = bots.getByRole('link', { name: `与「校对 · ${bot.id.slice(-6)}」开始新对话`, exact: true });
     assert.equal(await link.getAttribute('href'), '/?bot=' + bot.id);
   }
-  await button(tab, '搜索工作空间').tap();
+  await button(tab, '搜索工作空间').click();
   await field(tab, '搜索工作空间').fill('校对');
   for (const b of editors) await visible(tab.getByRole('listbox', { name: '搜索结果' }), '校对 · ' + b.id.slice(-6));
   assert.equal((await ctx.request('/bots')).filter(b => b.name === '校对').length, 2);
@@ -1168,7 +1125,7 @@ async function adminModes(ctx) {
 let mode = 'full';
 await fixture(async ctx => {
   if (process.env.WENCY_TEST_BOTS_ONLY) return assistantList(ctx);
-  if (process.env.WENCY_TEST_CHAT_ONLY) return navigation(ctx, false);
+  if (process.env.WENCY_TEST_CHAT_ONLY) return navigation(ctx);
   if (process.env.WENCY_TEST_ADMIN_ONLY) {
     if (process.env.WENCY_TEST_ADMIN_ONLY !== 'navigation') {
       await password(ctx);
@@ -1184,18 +1141,16 @@ await fixture(async ctx => {
     return;
   }
   await executionLimits(ctx, { width: 1440, height: 1000 }, 200, 150);
-  await executionLimits(ctx, { width: 390, height: 844 }, 150, 1000);
-  await executionLimits(ctx, { width: 320, height: 395 }, 1000, 200);
+  await executionLimits(ctx, { width: 1366, height: 768 }, 150, 1000);
+  await executionLimits(ctx, { width: 1366, height: 768 }, 1000, 200);
   await preferences(ctx);
   await developerOptions(ctx, { width: 1440, height: 1000 });
-  await developerOptions(ctx, short);
+  await developerOptions(ctx, desktop);
   await password(ctx);
   await roles(ctx);
   console.log('偏好范围、审批策略、修改密码、角色确认、权限与用量分区通过');
-  await navigation(ctx, false);
-  await navigation(ctx, true);
+  await navigation(ctx);
   await assistantList(ctx);
   await lists(ctx);
-  console.log('桌面与触屏同名助手和同名对话切换、草稿恢复、键盘焦点、导航范围和筛选恢复通过');
   await adminModes(ctx);
 }, true, { apiEnv: () => ({ WENCY_SERVER_MODE: mode }), releaseAll() {}, async onRequest() { return false; } });

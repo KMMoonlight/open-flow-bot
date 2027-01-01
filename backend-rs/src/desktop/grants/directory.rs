@@ -2,7 +2,7 @@ use super::*;
 use sha2::{Digest, Sha256};
 use std::{
     ffi::{CStr, CString},
-    fs::Metadata,
+    fs::{File, Metadata},
     io::{Error, Read, Write},
     os::{
         fd::{AsRawFd, FromRawFd},
