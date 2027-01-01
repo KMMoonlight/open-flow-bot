@@ -15,7 +15,6 @@ async fn test_state() -> (TempDir, AppState) {
     let mut config = Config::build(dir.path().to_path_buf()).unwrap();
     config.turn_inline = true;
     config.model_provider = "mock".into();
-    config.executor_url = "http://127.0.0.1:9".into();
     let state = build_state(config).await.unwrap();
     (dir, state)
 }
@@ -45,7 +44,7 @@ async fn call(
     token: Option<&str>,
     body: Option<Value>,
 ) -> (StatusCode, Value) {
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
     let response = app
         .oneshot(request(method, uri, token, body))
         .await
@@ -69,13 +68,14 @@ async fn pair(state: &AppState) -> String {
 }
 
 #[tokio::test]
-async fn ready_reports_503_when_the_executor_is_unreachable() {
+async fn ready_reports_database_outages() {
     let (_dir, state) = test_state().await;
+    state.db.close().await;
     let (status, value) = call(&state, "GET", "/v1/ready", None, None).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{value}");
     assert_eq!(value["status"], "not_ready", "{value}");
-    assert_eq!(value["database"], true, "{value}");
-    assert_eq!(value["executor"], false, "{value}");
+    assert_eq!(value["database"], false, "{value}");
+    assert!(value["executor"].is_null(), "{value}");
 }
 
 #[tokio::test]

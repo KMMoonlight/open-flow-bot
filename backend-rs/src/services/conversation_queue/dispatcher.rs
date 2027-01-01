@@ -87,9 +87,6 @@ async fn pause(
 }
 
 async fn dispatch(state: &AppState, user: &str, conversation: &str) -> Result<()> {
-    if state.config.runs_on_desktop(user) {
-        return Ok(());
-    }
     let limit = state.config.max_concurrent_turns_per_user;
     let (revision, head, initial) = {
         let mut read = state.db.begin().await?;

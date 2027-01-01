@@ -6,7 +6,7 @@ use personal_agent_backend::db::{self, status::TurnStatus};
 use personal_agent_backend::services::conversation_queue::{
     self, Change, Input, QueueError, QueueResponse, dispatcher::reconcile,
 };
-use personal_agent_backend::state::{AppState, build_state};
+use personal_agent_backend::state::{AppState, build_state_with_queue};
 
 #[derive(Default)]
 struct Recorder(Mutex<Vec<String>>);
@@ -23,17 +23,10 @@ async fn start(dir: &tempfile::TempDir) -> (AppState, Arc<Recorder>) {
     config.conversation_queue_user_ids.clear();
     config.conversation_queue_dispatch = true;
     config.max_concurrent_turns_per_user = 1;
-    let mut state = build_state(config).await.unwrap();
     let recorder = Arc::new(Recorder::default());
-    state.runtime = AgentRuntime::with_queue(
-        state.db.clone(),
-        state.config.clone(),
-        state.bus.clone(),
-        state.runtime.providers.clone(),
-        state.otel.clone(),
-        state.runtime.registry.clone(),
-        recorder.clone(),
-    );
+    let state = build_state_with_queue(config, recorder.clone())
+        .await
+        .unwrap();
     (state, recorder)
 }
 

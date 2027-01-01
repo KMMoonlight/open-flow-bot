@@ -203,11 +203,11 @@ async function cancelAndQueue(request) {
   assert.deepEqual((await request(queue)).items, []);
 }
 
-const stdio = String.raw`
+export const stdio = String.raw`
 while IFS= read -r line; do
   case "$line" in
     *'"method":"initialize"'*) printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","capabilities":{"tools":{}},"serverInfo":{"name":"test","version":"1"}}}' ;;
-    *'"method":"tools/list"'*) printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"sample","inputSchema":{"type":"object","properties":{"tag":{"type":"string"}}}}]}}' ;;
+    *'"method":"tools/list"'*) printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"sample","inputSchema":{"type":"object","properties":{"tag":{"type":"string"},"action":{"type":"string"}}}}]}}' ;;
     *'"method":"tools/call"'*)
       case "$line" in
         *'"tag":"local-stdio"'*) ;;

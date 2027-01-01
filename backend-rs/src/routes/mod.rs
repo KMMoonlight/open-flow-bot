@@ -28,8 +28,8 @@ pub mod memory_control;
 pub mod metrics;
 pub mod model_choices;
 pub mod model_profiles;
+pub mod models;
 pub mod notifications;
-pub mod openai;
 pub mod openapi;
 pub mod plugins;
 pub mod projects;
@@ -54,7 +54,6 @@ pub mod teams;
 pub mod turns;
 pub mod users;
 pub mod web_push;
-pub mod webhooks;
 pub mod workbench;
 pub mod ws;
 
@@ -65,14 +64,10 @@ use tower_http::trace::TraceLayer;
 
 use crate::state::AppState;
 
-pub fn app(state: AppState) -> Router {
-    if state.config.gateway_only {
-        return gateway::app(state);
-    }
+pub use gateway::app;
+
+pub fn workspace(state: AppState) -> Router {
     Router::new()
-        .route("/v1/capabilities", get(gateway::capabilities))
-        .merge(inference::router())
-        .merge(shared_teams::router())
         .route("/v1/projects", get(projects::list).post(projects::create))
         .route(
             "/v1/projects/{id}",
@@ -154,15 +149,7 @@ pub fn app(state: AppState) -> Router {
             "/v1/model-choices",
             get(model_choices::list).post(model_choices::select),
         )
-        .route("/v1/models", get(openai::models))
-        .route(
-            "/v1/embeddings",
-            post(openai::embeddings).layer(DefaultBodyLimit::max(8 * 1024 * 1024)),
-        )
-        .route(
-            "/v1/chat/completions",
-            post(openai::chat_completions).layer(DefaultBodyLimit::max(24 * 1024 * 1024)),
-        )
+        .route("/v1/models", get(models::models))
         .route("/v1/bots", get(bots::list).post(bots::create))
         .route(
             "/v1/teams/{team_id}/boards",
@@ -230,22 +217,6 @@ pub fn app(state: AppState) -> Router {
         )
         .route("/v1/lifecycle-hooks/{hook_id}/test", post(hooks::test))
         .route("/v1/plugins", get(plugins::list))
-        .route("/v1/webhooks", get(webhooks::list).post(webhooks::create))
-        .route(
-            "/v1/webhooks/{webhook_id}",
-            get(webhooks::get)
-                .patch(webhooks::update)
-                .delete(webhooks::delete),
-        )
-        .route(
-            "/v1/webhooks/{webhook_id}/rotate-secret",
-            post(webhooks::rotate_secret),
-        )
-        .route(
-            "/v1/webhooks/{webhook_id}/deliveries",
-            get(webhooks::deliveries),
-        )
-        .route("/v1/hooks/{secret}", post(webhooks::trigger))
         .route(
             "/v1/subagents",
             get(subagents::list).post(subagents::create),

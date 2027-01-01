@@ -1,5 +1,4 @@
 import type { ApprovalResponse } from "./api-types/ApprovalResponse";
-import type { WebhookDeliveryResponse } from "./api-types/WebhookDeliveryResponse";
 import type { AuthResult } from "./api-types/AuthResult";
 import type { DeviceResponse } from "./api-types/DeviceResponse";
 import type { MeResponse } from "./api-types/MeResponse";
@@ -15,7 +14,6 @@ import type { JobResponse } from "./api-types/JobResponse";
 import type { TurnResponse } from "./api-types/TurnResponse";
 import type { HookResponse } from "./api-types/HookResponse";
 import type { McpServerResponse } from "./api-types/McpServerResponse";
-import type { WebhookResponse } from "./api-types/WebhookResponse";
 import type { ConversationListItem } from "./api-types/ConversationListItem";
 import type { ConversationResponse } from "./api-types/ConversationResponse";
 
@@ -288,7 +286,3 @@ export interface HookDelivery {
   duration_ms: number;
   created_at: string;
 }
-
-export type Webhook = WebhookResponse;
-
-export type WebhookDelivery = WebhookDeliveryResponse;

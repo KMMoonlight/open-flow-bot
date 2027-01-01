@@ -43,13 +43,16 @@ describe("共享群", () => {
     expect(JSON.stringify(body)).not.toMatch(/private|私有正文|author_id|messages|assignments/);
   });
 
-  it("网页网关仅列出可见共享群，旧版仍走原接口", async () => {
+  it("桌面端始终读取本机群聊，开启共享后同时读取网关群聊", async () => {
     const load = vi.spyOn(api, "get").mockResolvedValue([]);
     const signal = new AbortController().signal;
     await teamSources("token", signal, true);
-    expect(load).toHaveBeenCalledTimes(1);
-    expect(load).toHaveBeenLastCalledWith("/v1/shared-teams", "token", undefined, signal);
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(load).toHaveBeenCalledWith("/v1/teams", "token", undefined, signal);
+    expect(load).toHaveBeenCalledWith("/v1/shared-teams", "token", undefined, signal);
+    load.mockClear();
     await teamSources("token", signal, false);
+    expect(load).toHaveBeenCalledTimes(1);
     expect(load).toHaveBeenLastCalledWith("/v1/teams", "token", undefined, signal);
     expect(teamBase("local")).toBe("/v1/teams/local");
     expect(teamBase("st-room")).toBe("/v1/shared-teams/st-room");

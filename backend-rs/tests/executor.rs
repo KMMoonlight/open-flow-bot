@@ -41,7 +41,6 @@ fn state_with_snapshot_limit(
         egress_proxy_url: None,
         sandbox_mode: personal_agent_backend::executor::SandboxMode::None,
         sandbox_network: true,
-        bwrap_bin: "bwrap".into(),
     };
     (
         workspace,
@@ -1075,7 +1074,7 @@ async fn workspace_is_scoped_by_user() {
 }
 
 #[test]
-fn bubblewrap_args_scope_workspace_and_network() {
+fn seatbelt_args_scope_workspace_and_network() {
     use personal_agent_backend::executor::SandboxMode;
     use personal_agent_backend::executor::runner::sandbox_args;
 
@@ -1099,27 +1098,21 @@ fn bubblewrap_args_scope_workspace_and_network() {
         snapshots_max_file_mb: 10,
         snapshots_shell_always: true,
         egress_proxy_url: None,
-        sandbox_mode: SandboxMode::Bwrap,
+        sandbox_mode: SandboxMode::Seatbelt,
         sandbox_network: false,
-        bwrap_bin: "bwrap".into(),
     };
-    let args = sandbox_args(
-        &config,
-        "alice",
-        "echo hi",
-        &std::fs::canonicalize(&user_workspace).unwrap(),
-        &[],
-    )
-    .unwrap();
-    assert!(args.contains(&"--clearenv".to_string()));
-    assert!(!args.windows(3).any(|w| w == ["--ro-bind", "/", "/"]));
-    assert!(args.windows(3).any(|w| w == ["--ro-bind", "/usr", "/usr"]));
-    assert_eq!(args.iter().filter(|v| *v == "--bind").count(), 2);
-    assert!(args.contains(&"--unshare-all".to_string()));
-    assert!(!args.contains(&"--share-net".to_string()));
-    assert!(args.iter().any(|value| value.ends_with("/alice")));
-    assert!(args.contains(&"/workspace".to_string()));
-    assert!(args.contains(&"/files".to_string()));
+    let args = sandbox_args(&config, "alice", "echo hi").unwrap();
+    assert!(args.contains(&format!(
+        "RUN_ROOT={}",
+        config.workspace_for("alice").display()
+    )));
+    assert!(args.contains(&format!(
+        "USER_FILES={}",
+        config.files_for("alice").display()
+    )));
+    let profile = &args[args.iter().position(|s| s == "-p").unwrap() + 1];
+    assert!(profile.contains("(deny default)"));
+    assert!(!profile.contains("(allow network"));
     assert_eq!(args.last().unwrap(), "echo hi");
 }
 
@@ -1388,7 +1381,6 @@ fn worktree_scope_isolates_workspace_but_shares_uploads() {
         egress_proxy_url: None,
         sandbox_mode: personal_agent_backend::executor::SandboxMode::None,
         sandbox_network: true,
-        bwrap_bin: "bwrap".into(),
     };
     let scope = "alice/.worktrees/subagent-abc";
     assert_eq!(

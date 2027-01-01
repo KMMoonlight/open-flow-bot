@@ -66,16 +66,11 @@ pub async fn upsert(
     Json(body): Json<UpsertRequest>,
 ) -> ApiResult<Json<ProfileUpsertResult>> {
     if body.reasoning_effort.is_some() || body.efforts.is_some() {
-        state
-            .runtime
-            .providers
-            .refresh_provider(body.provider.trim())
-            .await;
+        state.providers.refresh_provider(body.provider.trim()).await;
     }
     let profile = model_profiles::upsert(
         &state.db,
         &state
-            .runtime
             .providers
             .capabilities(body.provider.trim(), body.model.trim()),
         Input {

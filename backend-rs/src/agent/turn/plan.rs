@@ -77,6 +77,22 @@ impl TurnPlan {
         provider_override: Option<&str>,
         model_override: Option<&str>,
     ) -> (String, Option<String>) {
+        Self::resolve_route(
+            &runtime.config,
+            &runtime.providers,
+            layers,
+            provider_override,
+            model_override,
+        )
+    }
+
+    pub(crate) fn resolve_route(
+        config: &crate::config::Config,
+        providers: &crate::agent::providers::ProviderRouter,
+        layers: &crate::services::settings::SettingsLayers,
+        provider_override: Option<&str>,
+        model_override: Option<&str>,
+    ) -> (String, Option<String>) {
         let settings = &layers.merged;
         let bot_settings = &layers.bot_json;
         let bot = &layers.bot;
@@ -97,12 +113,12 @@ impl TurnPlan {
             .or_else(|| settings.raw("model_provider"))
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty())
-            .unwrap_or_else(|| runtime.config.model_provider.clone());
+            .unwrap_or_else(|| config.model_provider.clone());
         let model = configured_model
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty())
             .filter(|value| !(value.as_str() == "mock-1" && provider.as_str() != "mock"))
-            .or_else(|| runtime.providers.default_model(&provider))
+            .or_else(|| providers.default_model(&provider))
             .filter(|value| !value.trim().is_empty());
         (provider, model)
     }
@@ -273,7 +289,6 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let mut config = crate::config::Config::build(dir.path().to_path_buf()).unwrap();
         config.model_provider = model_provider.into();
-        config.executor_url = "http://127.0.0.1:9".into();
         tweak(&mut config);
         let state = build_state(config).await.unwrap();
         sqlx::query(

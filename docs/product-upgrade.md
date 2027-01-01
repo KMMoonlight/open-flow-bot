@@ -4,7 +4,7 @@
 
 > **使用对象**　产品负责人、开发者和验收人员。个人维护时可以按同样的顺序独立推进。
 >
-> **当前状态 · 2026-12-29**　S0、A1–A5、B1–B3、C1–C3、D1–D6、E1–E5 共 23 项已完成本地开发和技术验收。试用入口默认关闭。依据[消息队列](queue-acceptance.md)、[发送偏好与执行记录](progress-acceptance.md)、[暂停、侧问与交付](review-acceptance.md)、[分支、恢复与群聊](branch-team-acceptance.md)及[任务板、日常工作和长期使用](upgrade-acceptance.md)逐项复验。查看[配置与停用](../DEPLOY.md#upgrade-trials)、[接口约定](reference.md#upgrade-api)和[工程清单](backlog.md)。
+> **当前状态 · 2026-12-29**　S0、A1–A5、B1–B3、C1–C3、D1–D6、E1–E5 共 23 项已完成本地开发和技术验收。试用入口默认关闭。依据[消息队列](queue-acceptance.md)、[发送偏好与执行记录](progress-acceptance.md)、[暂停、侧问与交付](review-acceptance.md)、[分支、恢复与群聊](branch-team-acceptance.md)及[任务板、日常工作和长期使用](upgrade-acceptance.md)逐项复验。查看[配置与停用](../DEPLOY.md)、[接口约定](reference.md#upgrade-api)和[工程清单](backlog.md)。
 >
 > **验收范围**　合成账号、独立数据库、真实文件、macOS 本机执行器和 Linux 独立容器。模型按脚本应答，GitHub 和飞书使用模拟端。查看[整体验收与未测项](upgrade-acceptance.md#release)。生产启用、真人可用性、真实模型费用与目标部署环境的隔离复核单独记录。
 
@@ -38,7 +38,7 @@
 | --- | --- | --- | --- |
 | Mira 的排队、引导和工作台。[排队](https://mira.pro/docs/zh/queue) · [工作台](https://mira.pro/docs/zh/workspace) | 流式会话、检查点、快照、可选 worktree | 运行中补充要求，完工后看到实际修改与验证结果 | A3、A4、B2 |
 | DS Bot 的长期成员、群任务和分阶段验收。[中文说明](https://github.com/Fei-Craft/DS-Bot/blob/main/README.zh.md) | 独立 Bot、目标、待办和临时子代理 | 指定开发与审查成员，一处看到谁负责、谁通过、谁需返工 | C1–C3 |
-| Grok Bot 的持续工作环境、连接和例行任务。[电脑与应用](https://docs.grok.com/grok-bot/computer-and-apps) · [例行任务](https://docs.grok.com/grok-bot/skills-routines-and-automations) | 浏览器侧车、凭证库、MCP、定时任务、Webhook | 自己完成登录，让 Bot 准备周报，核对后只发送一次 | D2–D4 |
+| Grok Bot 的持续工作环境、连接和例行任务。[电脑与应用](https://docs.grok.com/grok-bot/computer-and-apps) · [例行任务](https://docs.grok.com/grok-bot/skills-routines-and-automations) | 浏览器侧车、凭证库、MCP、定时任务 | 自己完成登录，让 Bot 准备周报，核对后只发送一次 | D2–D4 |
 
 **取舍规则**　B3 与 C1 单账号试用后，优先确认用户能否区分对话分支和工作区恢复、辨认同名 Bot 的职责。需要成员共同执行时按 C2–C3 推进。面向个人办公先做 D3–D5，面向开发者先做 D6。暂缓多副本调度、全平台连接器和原生客户端。若要开放给互不信任的用户，先通过 E4，再考虑共享空间。
 
@@ -295,7 +295,7 @@
 
 - [x] **C2** 能看到负责人、依赖、预算、审批、阻塞、交付与失败处理。[技术验收](upgrade-acceptance.md#c2)
 
-**前置**　C1、B2。复用 [子任务详情](../admin/src/workspace/ExecutionCard.tsx)、[目标](../admin/src/pages/Goals.tsx) 和 [worktree 管理](../backend-rs/src/executor/worktrees.rs)。
+**前置**　C1、B2。复用 [子任务详情](../admin/src/workspace/ExecutionCard.tsx)、[目标](../backend-rs/src/routes/goals.rs) 和 [worktree 管理](../backend-rs/src/executor/worktrees.rs)。
 
 1. 每条任务保存目标、负责人、依赖、验收条件、预算、重试次数和关联运行 ID。起步用“待分派 → 进行中 → 待验收 → 已通过”，另设阻塞、失败、取消和返工原因。拒绝循环依赖。
 2. 无依赖的只读任务可并行。写同一范围必须串行或分配隔离 worktree，隔离创建失败就暂停写入。合并时发现冲突交给用户。禁止多个成员直接覆盖同一文件。
@@ -371,13 +371,13 @@
 
 - [x] **D4** 每周生成一次有来源的周报，用户核对后只发给指定对象一次。[技术验收](upgrade-acceptance.md#d4)
 
-**前置**　D3、B2。沿用 [调度器](../backend-rs/src/services/scheduler.rs)、[定时任务](../backend-rs/src/services/jobs.rs)、[Webhook](../backend-rs/src/routes/webhooks.rs)、[审批策略](../backend-rs/src/agent/turn/approval.rs) 和 [通知](../backend-rs/src/services/notifications.rs)。
+**前置**　D3、B2。沿用 [调度器](../backend-rs/src/services/scheduler.rs)、[定时任务](../backend-rs/src/services/jobs.rs)、[审批策略](../backend-rs/src/agent/turn/approval.rs) 和 [通知](../backend-rs/src/services/notifications.rs)。
 
 1. 用户明确选择仓库、时区、每周触发时间、报告模板和目标群。预览下一次运行以及统计区间。手动试跑只生成草稿，不更新正式发送进度。
 2. 用固定起止时间和来源 ID 去重，覆盖分页与重复事件。区分调度周期、已读取位置和已确认投递位置。指定无变化时是否通知。错过多个周期先展示合并计划，避免集中补发。
 3. 无人值守任务只负责收集、生成草稿和通知。新增独立的待确认投递记录，用户登录后核对来源、正文、附件及目标。绑定草稿版本和确认人，编辑任何发送内容或切换目标都要重新确认。保留无人值守任务原有审批限制。
 4. 用工作流、周期和接收目标标识一次逻辑投递。发送前原子校验版本、目标和授权并领取，领取后锁定该版草稿，保存平台回执。支持服务端去重的渠道沿用同一投递键。若请求超时且无法确定结果，进入“待核对”，禁止盲目重试。只有明确未投递才允许重发。
-5. 在运行记录中提供暂停、改时间、查看失败、重新生成草稿和取消待发送。周报稳定后再接新 Issue 等事件触发和条件提醒。每种触发都复用同一投递检查。
+5. 在运行记录中提供暂停、改时间、查看失败、重新生成草稿和取消待发送。
 
 **周报验收脚本**　准备三条已合并记录、一个重复事件、一条尚未合并记录。全部使用测试仓库与模拟收件箱。
 
@@ -462,7 +462,7 @@
 
 - [x] **E4** 明确支持的信任边界，用独立测试账号验证数据、执行环境和资源限制。[技术验收](upgrade-acceptance.md#e4)
 
-**前置**　S0。当前仍按个人和可信小团队部署。计划接入外部用户、远程环境或跨用户共享时，把此项提前到试用前。参考 [部署说明](../DEPLOY.md)、[执行器](../backend-rs/src/executor/) 与 [隔离检查](../scripts/verify-sandbox.sh)。
+本机复验入口见 [Mac 工作区验证](tauri-local-agent-rollout.md#复验方法)。
 
 1. 列出用户、设备、Bot、工作区、文件、日志、浏览器、长期记忆和凭证之间的授权关系。对 REST、WS、下载、搜索、推送和后台任务同时检查归属，不能只隐藏按钮。
 2. 在独立环境验证每用户的进程、目录、网络访问范围和凭证隔离。设置 CPU、内存、存储、并发、运行时长和费用上限，明确超限后的行为与清理责任。现有单实例锁和本地沙箱的结论只适用于已验证的部署条件。
@@ -498,7 +498,7 @@ git status --short
 rustc --version
 node --version
 cargo test --locked --manifest-path backend-rs/Cargo.toml --test api --test multiuser --test approvals --test ws
-cargo build --locked --manifest-path backend-rs/Cargo.toml --bin api --bin executor --bin admin
+cargo build --locked --manifest-path backend-rs/Cargo.toml --bin api --examples --bin admin
 node --test eval/metrics.test.mjs
 node eval/run.mjs
 node eval/run.mjs --stability 2
@@ -590,7 +590,7 @@ node eval/run.mjs --stability 100
 git diff --check
 ```
 
-执行环境有变化时，在满足 Docker 和 Linux 容器要求的隔离环境运行 `bash scripts/verify-sandbox.sh`。启用开发工作台时，运行 `bash scripts/verify-workbench.sh` 复验 API 与执行器分开部署的工作树、终端、预览和合并。启用文件检查时，根据 [D5 样本依赖](../admin/README.md#upgrade-qa)设置 `FILE_REVIEW_PYTHON`，再执行 `bash scripts/verify-file-review.sh`。真实模型单题试跑命令是 `node eval/run.mjs --live --limit 1`，仅在确认测试数据、服务地址、凭证和费用后使用。它不属于默认离线检查。
+本机复验入口见 [Mac 工作区验证](tauri-local-agent-rollout.md#复验方法)。
 
 <a id="release"></a>
 
@@ -637,4 +637,4 @@ git diff --check
 是否放行      ____          下一编号 ____
 ```
 
-**下一次试用**　先在独立副本演练升级和回退。按[试用开关](../DEPLOY.md#upgrade-trials)给两个可信测试账号开放需要的入口。完成一次队列补充、一次文件返工和一次多人协作，观察用户能否独立定位结果、说明共享范围、停止任务并核对回执。记录真实设备的推送与语音权限、操作时间、人工介入和用户反馈。在另行确认模型、测试资料与预算后，按 [D1](upgrade-acceptance.md#d1) 留下真实模型记录。
+**下一次试用**　先在独立副本演练升级和回退。按[试用开关](../DEPLOY.md)给两个可信测试账号开放需要的入口。完成一次队列补充、一次文件返工和一次多人协作，观察用户能否独立定位结果、说明共享范围、停止任务并核对回执。记录真实设备的推送与语音权限、操作时间、人工介入和用户反馈。在另行确认模型、测试资料与预算后，按 [D1](upgrade-acceptance.md#d1) 留下真实模型记录。

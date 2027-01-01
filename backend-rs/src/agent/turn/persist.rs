@@ -67,7 +67,6 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let mut config = crate::config::Config::build(dir.path().to_path_buf()).unwrap();
         config.model_provider = "mock".into();
-        config.executor_url = "http://127.0.0.1:9".into();
         let state = build_state(config).await.unwrap();
         sqlx::query(
             "INSERT INTO conversations(id, user_id, bot_id, title, created_at, updated_at) VALUES('conv-1', 'default', 'default', 'title', 'now', 'now')",

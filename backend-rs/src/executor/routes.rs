@@ -258,7 +258,6 @@ async fn health(State(state): State<ExecutorState>) -> Json<Value> {
     Json(
         json!({"status": status, "service": "executor", "browser": browser,
         "local_sandbox": state.config.sandbox_mode.label(),
-        "sandbox_proc": state.config.sandbox_mode.procfs(),
         "sandbox_network": state.config.sandbox_network}),
     )
 }

@@ -218,13 +218,6 @@ impl McpHub {
             .map_err(|error| error.to_string())?;
         let mut all = vec![];
         for user_id in users {
-            if self
-                .config
-                .as_ref()
-                .is_some_and(|c| c.runs_on_desktop(&user_id))
-            {
-                continue;
-            }
             all.extend(self.refresh(&user_id).await?);
         }
         Ok(all)

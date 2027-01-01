@@ -249,7 +249,6 @@ mod tests {
             egress_proxy_url: None,
             sandbox_mode: SandboxMode::None,
             sandbox_network: true,
-            bwrap_bin: "bwrap".into(),
         }
     }
 

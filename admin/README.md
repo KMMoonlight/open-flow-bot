@@ -4,10 +4,10 @@
 
 | 应用 | 入口 | 用途 |
 | --- | --- | --- |
-| 用户工作空间 | `/`，登录页 `/login` | 和助手对话、处理任务、文件和个人服务连接 |
+| Mac 工作空间 | 应用内 `/`，登录页 `/login` | 和助手对话、处理任务、文件和个人服务连接 |
 | 管理后台 | `/admin/`，登录页 `/admin/login` | 查看全站用量趋势，管理用户、配额和模型 |
 
-完整部署使用 `npm run build` 构建两个应用，分别输出 `dist/index.html` 与 `dist/admin/index.html`，共享资源放在 `dist/assets/`。独立网关使用 `npm run build -- --mode gateway`，只输出 `dist/admin/index.html` 和后台资源。两种构建共用输出目录，预览网关时使用 `npm run preview -- --mode gateway`。网关的根地址和旧工作空间链接直接进入后台，个人助手和共享群聊由桌面客户端提供。
+`npm run build` 只输出 `dist/admin/index.html` 和后台资源。网关根地址与旧工作空间链接进入管理后台。`npm run desktop:assets` 单独生成 Mac 客户端的 `dist-desktop/`。
 
 两个入口共用[电脑端访问检查](src/renderDesktop.tsx)。手机和平板浏览器暂时只显示「请在电脑上打开 OpenFlow」。页面保留原网址，跳过登录、账号请求和 Service Worker 注册。设备识别使用浏览器提供的标识与 iPadOS 多点触控信息，电脑缩窄窗口仍可使用工作空间。此限制只作用于 Web 界面，API 继续沿用现有认证与授权。
 
@@ -17,15 +17,15 @@
 
 新增界面和无障碍文案时，使用 [tr](src/i18n/index.ts) 并在 [英文词典](src/i18n/en.json) 中补齐译文。以完整中文句子为键，例如 `tr("给{0}发消息", name)`。插值按编号匹配，英文可调整顺序或用 `{0:user|users}` 表示单复数。静态枚举使用 `localizedLabels`，缓存的派生文案通过 `useTranslation()` 跟踪语言变化。用户内容和服务端原始输出保留原文。
 
-在本目录运行 `npm test -- src/i18n/index.test.ts` 检查词典、插值和格式。准备好本地调试版 API 后，运行 `npm run build` 和 `WEB_TEST_PREVIEW=1 npm run test:i18n` 核对电脑端切换、草稿、通知和布局。桌面端还会同步 macOS 菜单栏的打开与退出文案。使用独立桌面构建时，将 `WENCY_TEST_DESKTOP_DIST` 设为桌面产物目录的绝对路径再运行 `npm run test:desktop`。
+在本目录运行 `npm test -- src/i18n/index.test.ts` 检查词典、插值和格式。准备好本地调试版 API 后，运行 `npm run build:fixture` 和 `WEB_TEST_PREVIEW=1 npm run test:i18n` 核对电脑端切换、草稿、通知和布局。桌面端还会同步 macOS 菜单栏的打开与退出文案。使用独立桌面构建时，将 `WENCY_TEST_DESKTOP_DIST` 设为桌面产物目录的绝对路径再运行 `npm run test:desktop`。
 
 ## macOS 桌面版
 
 打开 DMG，把 OpenFlow 拖入「应用程序」。首次启动填写服务器根地址，例如 `https://openflow.example.com`。只填域名时自动使用 HTTPS，可指定端口。本机开发可用 `http://127.0.0.1:8080` 或 `http://localhost:8080`。连接成功后登录现有账号。要换服务器，先在「设置」里点「退出登录」并确认，再在登录页点「更换服务器」。断线后可重新连接或返回登录。
 
-关闭窗口会保留菜单栏图标，点图标或 Dock 可以重新打开。按 ⌘Q 完全退出。接入网关或已切换账号时，Agent 在 Mac 上运行。关闭窗口后仍可执行，完全退出后本机任务和计划停止，其他在线成员仍可在共享群中收发消息。连接完整部署的未切换账号仍在服务器执行。「偏好设置 → 任务通知」可开启桌面提醒，应用运行时按服务器和账号记录选择。对话导出和文件下载由系统询问保存位置。后台入口与外部链接在默认浏览器中打开，浏览器使用自己的登录状态。
+关闭窗口会保留菜单栏图标，点图标或 Dock 可以重新打开。按 ⌘Q 完全退出。助手只在 Mac 上运行。关闭窗口后仍可执行，完全退出后本机任务和计划停止，其他在线成员仍可在共享群中收发消息。「偏好设置 → 任务通知」可开启桌面提醒，应用运行时按服务器和账号记录选择。对话导出和文件下载由系统询问保存位置。后台入口与外部链接在默认浏览器中打开，浏览器使用自己的登录状态。
 
-在 `admin/` 使用安装了 Xcode 的 Apple 芯片 Mac 和 Rust 1.100.1 构建。最低运行系统为 macOS 14。Web 版仍使用 `npm run build` 生成 `dist/`，桌面构建只将工作空间入口与静态资源写入 `dist-desktop/`，由 Tauri 嵌入应用。打包脚本将 Rust Host 和浏览器工具资源装入应用。个人记录按服务器与账号保存在本机，模型上游密钥、账号、用量和共享群留在服务器。私聊推理仍会把必要的上下文和工具结果发给模型网关。
+在 `admin/` 使用安装了 Xcode 的 Apple 芯片 Mac 和 Rust 1.100.1 构建。最低运行系统为 macOS 14。后台使用 `npm run build` 生成 `dist/`，桌面构建只将工作空间入口与静态资源写入 `dist-desktop/`，由 Tauri 嵌入应用。打包脚本将 Rust Host 和浏览器工具资源装入应用。个人记录按服务器与账号保存在本机，模型上游密钥、账号、用量和共享群留在服务器。私聊推理仍会把必要的上下文和工具结果发给模型网关。
 
 ```sh
 npm ci
@@ -66,7 +66,7 @@ RUSTUP_TOOLCHAIN=1.100.1 CI=true npm run desktop:build
 
 前端开发和验收必须遵守 [open flow bot 前端设计与交互规范](../DESIGN.md) 与[项目规则](../AGENTS.md)。布局沿用 [DS-Bot](https://github.com/Fei2411/DS-Bot) 的侧栏和单列对话结构。点侧栏助手名称回到进行中或最近的对话，点右侧「＋」与该助手开始新对话。鼠标悬停或键盘聚焦助手行时显示「＋」。单聊顶栏居中显示助手头像和名称，点击可查看助手详情。点击侧栏放大镜、按 `⌘K / Ctrl+K` 或 `⇧⌘P / Ctrl+Shift+P` 打开同一个搜索弹窗。搜索框固定在窗口中上方，结果向下展开。输入会话标题、助手名或群名，点击结果或用方向键和 Enter 打开。按 Escape 返回原处。也可从「设置 → 历史对话」按标题查找对话。
 
-点侧栏底部账号行进入「设置」。「工作空间」包含偏好设置、历史对话、事件触发和按能力显示的服务与凭证。开启开发者选项后还会显示工作区快照。外观主题在偏好设置顶部选择，立即生效。「个人账号」包含账号与安全、登录设备。更换头像和修改密码都在「账号与安全」中操作。
+点侧栏底部账号行进入「设置」。「工作空间」包含偏好设置、历史对话和按能力显示的服务与凭证。开启开发者选项后还会显示工作区快照。外观主题在偏好设置顶部选择，立即生效。「个人账号」包含账号与安全、登录设备。更换头像和修改密码都在「账号与安全」中操作。
 
 新对话首次发送时创建。点「添加与工具」直接选择文件。在输入框右下角选择模型和思考程度，当前对话沿用选择。选「默认」恢复跟随助手。可在输入框粘贴文字、链接或图片。草稿仅在本机保留。桌面 Enter 发送，Shift+Enter 换行，触屏 Enter 换行。普通回复可直接阅读、复制和追问。单击已发附件或回复文件，在右侧只读预览。点面板右上角的下载图标保存原件，在「文件操作」菜单切换预览、源码或差异。「更多」按权限提供分享与交接、文档投递。从侧栏进入技能、MCP 或定时任务，开发模式下可从「设置 → 工作区快照」进入快照列表。
 
@@ -76,9 +76,9 @@ RUSTUP_TOOLCHAIN=1.100.1 CI=true npm run desktop:build
 - 消息里显示图片缩略图。右侧面板可查看图片、播放音视频、阅读文档和表格，也可全屏查看。私有附件通过认证读取，URL 里省去凭证。
 - WebSocket 增量回复，断线自动重连并用 REST 补齐；连接不可用时继续轮询，重新联网或返回页面后同步。
 - 初次读取骨架、排队、发送、上传、生成、停止、失败与中断提示。发送失败保留草稿和附件，同一内容重试沿用请求标识。
-- [消息队列试用](../DEPLOY.md#conversation-queue)开启后，忙时可「排到后面」。输入框上方每行显示一条待发消息，开始执行后移出。点正文可编辑或替换附件，点「补充本轮」将符合条件的文字补充给当前任务。行末可撤回，更多操作可调序或暂停队列。网页关闭后由服务端继续派发。
-- [直接执行和执行记录试用](../DEPLOY.md#task-progress)开启后，沿用原输入框。执行中空输入显示暂停或停止，输入后原位显示发送。点击发送或桌面按 Enter 沿用「排队」或「补充本轮」偏好，⌘Enter（Windows 和 Linux 用 Ctrl+Enter）只为本条切换。补充本轮接受纯文本，从「添加与工具 → 补充记录」查看目标步骤与回执。运行时从「添加与工具 → 执行详情」查看步骤、用量和子任务，历史任务从顶部查看执行记录。
-- [暂停、侧问和交付审阅](../DEPLOY.md#turn-review)可分别按账号开启。在输入框右侧暂停，发送「继续」恢复。标准预设开启侧问，在单聊输入 `/btw` 或 `/side` 打开侧问栏。指令后附问题时直接提问，发送后单独计量。新对话和单聊中输入 `/` 查看[键盘命令](../README.md#chat-commands)和技能。任务结束后点「查看交付」，核对文件差异和验证记录，可确认结果或带着选定文件在新对话中要求修改。
+- 忙时可「排到后面」。输入框上方每行显示一条待发消息，开始执行后移出。点正文可编辑或替换附件，点「补充本轮」将符合条件的文字补充给当前任务。行末可撤回，更多操作可调序或暂停队列。关闭窗口后 Mac 继续派发，完全退出应用后暂停。
+- 执行中空输入显示暂停或停止，输入后原位显示发送。点击发送或桌面按 Enter 沿用「排队」或「补充本轮」偏好，⌘Enter只为本条切换。补充本轮接受纯文本，从「添加与工具 → 补充记录」查看目标步骤与回执。运行时从「添加与工具 → 执行详情」查看步骤、用量和子任务，历史任务从顶部查看执行记录。
+- 在输入框右侧暂停，发送「继续」恢复。标准预设开启侧问，在单聊输入 `/btw` 或 `/side` 打开侧问栏。指令后附问题时直接提问，发送后单独计量。新对话和单聊中输入 `/` 查看[键盘命令](../README.md#chat-commands)和技能。任务结束后点「查看交付」，核对文件差异和验证记录，可确认结果或带着选定文件在新对话中要求修改。
 - 对话内处理工具审批、单选/多选追问和多个问题，点击右上角通知直接定位相应卡片。
 - 「偏好设置 → 任务通知」按本机账号保存弹窗偏好，默认开启。仅提醒任务执行成功、任务执行失败、任务需要审批和助手追问。浏览器推送或桌面通知单独开启。
 - 历史分页、复制、导出与删除。阅读旧消息时保持滚动位置，通过「回到最新消息」返回底部。
@@ -91,7 +91,6 @@ RUSTUP_TOOLCHAIN=1.100.1 CI=true npm run desktop:build
 | 交付审阅 | `/conversations/:id?turn=:turnId&review=1` |
 | 我的助手 | `/bots` |
 | 定时任务 | `/jobs` 任务管理，`/jobs/runs` 执行记录 |
-| 事件触发 | `/webhooks`，从「设置 → 事件触发」进入 |
 | 技能 | `/skills` 浏览市场、从 GitHub 或本地安装，`/skills?tab=installed` 更新、启停和卸载，`/skills?tab=personal` 管理个人技能，有记录时在 `/skills?tab=templates` 查看技能版本、试跑和回退 |
 | 群文件 | `/teams/:id` 的协作群顶部。可按文件名搜索和筛选全部、本人发送与已固定的文件 |
 | 个人文件 | 从原对话打开，或在 `/files` 按文件名筛选。`/files?select=:id` 查看文件，`/files?preview=:id` 打开预览 |
@@ -100,14 +99,12 @@ RUSTUP_TOOLCHAIN=1.100.1 CI=true npm run desktop:build
 | 协作与交接 | `/projects`、`/projects/:id`、`/projects/:id?exchange=:exchangeId` |
 | 服务与凭证 | `/connections`，可按 `type=services`、`credentials`、`reports` 或 `browser` 筛选 |
 | 追问与审批 | `/conversations/:id?turn=:turnId&approval=:approvalId`，兼容 `/approvals/:approvalId` |
-| 旧列表链接 | `/executions`、`/subagents`、`/notifications` 和 `/approvals` 回到历史对话，`/memories` 回到首页 |
+| 旧列表链接 | `/executions`、`/subagents`、`/notifications` 和 `/approvals` 回到历史对话，`/memories` 回到首页，`/webhooks` 回到偏好设置 |
 | 账号与安全 | `/account` |
 | 偏好设置、登录设备 | `/settings`、`/devices` |
 | 更多工具 | `/snapshots`、`/settings/hooks` |
 
-在「定时任务」中选定运行对话，可以勾选「仅在对话空闲时运行」。对话忙时任务等待，空闲后执行一次。在「执行记录」中按任务筛选，查看运行时间、状态、输出和失败原因。旧地址 `/goals` 返回任务管理。
-
-在「事件触发」中可让签名事件进入指定对话，或直接选用已有任务。旧地址 `/jobs?trigger=event` 会打开该页。
+在「定时任务」中选定运行对话，可以勾选「仅在对话空闲时运行」。对话忙时任务等待，空闲后执行一次。在「执行记录」中按任务筛选，查看运行时间、状态、输出和失败原因。旧地址 `/goals` 和 `/jobs?trigger=event` 返回任务管理。
 
 技能市场仅展示 skills.sh 的榜单和搜索结果。可以从「技能 → 个人技能」新建技能，或在「技能版本」将已有版本复制为个人技能。任务板可选用当前账号已启用且权限齐全的版本预填步骤，提交前可调整分工和核验条件。
 
@@ -119,17 +116,17 @@ RUSTUP_TOOLCHAIN=1.100.1 CI=true npm run desktop:build
 
 | 页面 | 路径 | 能力 |
 | --- | --- | --- |
-| 总览 | `/admin/` | 全站用量趋势与用户 Token 排行。图表下方先列实例服务状态，完整部署另列数据库和执行器状态，网关在同一行显示正在推理、待核对用量和共享群聊 |
+| 总览 | `/admin/` | 全站用量趋势与用户 Token 排行。图表下方先列实例服务状态，同一行显示正在推理、待核对用量和共享群聊 |
 | 用户 | `/admin/users` | 列表显示累计 Token 用量、累计费用和当前文件占用。支持创建账号、管理角色、停用、启用与删除。在本人行修改密码，在其他用户行重置密码。在每行「配额」中设置该用户的并发与存储上限，留空沿用系统默认值，保存即生效。「请求限流」管理全站设备请求、配对和登录频率，保存并重启 API 后生效 |
-| 模型 | `/admin/models` | 顶部添加供应商，选中后在下方查看模型。悬停供应商名称可查看地址，悬停模型名称可查看模型 ID。铅笔编辑连接，自定义连接另有启停和删除。实心星标表示当前账号的默认模型，滑杆配置全站模型参数。供应商列表右上角的路由图标设置 OpenRouter 偏好，完整部署另有回退服务 |
+| 模型 | `/admin/models` | 顶部添加供应商，选中后在下方查看模型。悬停供应商名称可查看地址，悬停模型名称可查看模型 ID。铅笔编辑连接，自定义连接另有启停和删除。实心星标表示当前账号的默认模型，滑杆配置全站模型参数。供应商列表右上角的路由图标设置 OpenRouter 偏好 |
 
 总览按 UTC 显示近 7 天或近 30 天的全站数据。网关选择「全部」可查看从最早保留的推理请求至今的总量、趋势和排行。点击指标切换趋势，悬停或聚焦后按左右方向键逐日查看。右侧始终列出同期 Token 用量最高的五个账号及其占比。统计口径见[接口说明](../docs/reference.md#admin-usage)。
 
 实例服务显示 `/v1/health` 返回的整体健康状态。出现「降级」时，可通过该接口查看各服务的检查结果。
 
-用户列表按服务器现存记录累计统计。用户列表和网关总览「全部」中的累计 Token 用量自动使用 K（千）、M（百万）、B（十亿）和 T（万亿），鼠标悬停可查看完整数字。完整部署显示估算费用，网关显示已结算费用。文件占用显示当前计入账号配额的文件大小。点击「刷新」可更新整张表。
+用户列表按服务器现存记录累计统计。用户列表和网关总览「全部」中的累计 Token 用量自动使用 K（千）、M（百万）、B（十亿）和 T（万亿），鼠标悬停可查看完整数字。费用按网关已结算金额显示。文件占用显示当前计入账号配额的文件大小。点击「刷新」可更新整张表。
 
-原 `/admin/config` 链接进入「模型」。原模型路由书签打开同一页的路由弹窗。原管理员账号链接进入「用户」。原备份、插件、审计日志和 API 文档链接返回总览。查询审计记录用 `GET /v1/audit`，接口定义见 `/v1/openapi.json`。完整部署可通过 API 查看插件和管理备份，恢复步骤见[部署说明](../DEPLOY.md#10-备份)。页面精简保留已有配置和数据，详见[配置范围](../docs/reference.md#配置键与覆盖层)。
+原 `/admin/config` 链接进入「模型」。原模型路由书签打开同一页的路由弹窗。原管理员账号链接进入「用户」。原备份、插件、审计日志和 API 文档链接返回总览。查询审计记录用 `GET /v1/audit`，接口定义见 `/v1/openapi.json`。备份和恢复见[部署说明](../DEPLOY.md#备份)。
 
 管理员通过 `/admin/` 直接访问管理后台。普通账号或已撤销管理员权限的账号会看到权限提示，点击「切换账号」返回 `/admin/login`。后端对管理 API 另行验证管理员角色。
 
@@ -137,20 +134,17 @@ RUSTUP_TOOLCHAIN=1.100.1 CI=true npm run desktop:build
 
 全新实例先访问 `/admin/login`，设置至少 8 位的管理员密码，默认用户名为 `Default`。从「模型 → 添加供应商」接入服务，在用户页创建账号并设置密码。用户在桌面客户端连接服务器并登录。
 
-认证使用后端签发的设备 token，保存在同源浏览器的 `localStorage`。用户端与管理端共享登录状态，退出或切换账号会同步到同源的其他窗口。管理员为他人重置密码时会撤销目标用户全部设备。本人修改密码需要验证当前密码，保留已有登录。
+桌面端把设备凭据保存在 Mac 钥匙串。后台登录状态保存在浏览器的同源存储中，独立于桌面端。管理员重置他人密码时撤销目标用户全部设备。本人修改密码需要验证当前密码，保留已有登录。
 
-## 响应式
+## 电脑端布局
 
-- 桌面使用助手侧栏与可展开的详情栏，窄屏改为抽屉，聊天输入框跟随可视高度固定在底部。
-- 助手使用卡片、对话使用摘要列表；640px 以下用户和凭证列表改为卡片，其余宽表局部滚动。
-- 触屏提供至少 44px 的操作区域，窄屏输入使用 16px 字号，弹窗适配安全区和可视高度。
-- 抽屉与弹窗支持 Escape、焦点循环与关闭后的焦点恢复。
+最低支持 1366 × 768。工作区使用助手侧栏与可展开的详情栏。抽屉与弹窗支持 Escape、焦点循环和关闭后的焦点恢复。
 
 工作空间、管理后台和桌面客户端共用 [GSAP 动效](src/components/motion.ts)。登录页和侧栏分段显示，新对话按助手头像、标题、输入框的顺序淡入。工具选项、模型菜单、弹窗和提示出现时即可操作。助手详情支持在关闭途中重新打开。流式追加文字和历史分页保持阅读位置，只有新增消息入场。系统启用「减少动态效果」时立即结束动画。
 
 ## 本地开发
 
-先按[本地开发步骤](../docs/reference.md#本地开发不用-docker)启动执行器和 API，确认 `/v1/ready` 返回就绪。另开终端，从仓库根目录启动前端。
+先按[本地开发步骤](../docs/reference.md#本地开发不用-docker)启动网关 API，确认 `/v1/ready` 返回就绪。另开终端，从仓库根目录启动前端。
 
 ```bash
 cd admin
@@ -158,7 +152,7 @@ npm ci
 npm run dev
 ```
 
-访问[用户端](http://127.0.0.1:5173/)或[管理后台](http://127.0.0.1:5173/admin/)。Vite 将 `/v1` 代理到 `http://127.0.0.1:8080`，可用 `VITE_API_PROXY` 覆盖。两个 HTML 都是构建入口，不能直接使用静态文件预览。
+访问[管理后台](http://127.0.0.1:5173/admin/)。Vite 将 `/v1` 代理到 `http://127.0.0.1:8080`，可用 `VITE_API_PROXY` 覆盖。桌面开发使用 `npm run desktop:dev`。
 
 ```bash
 npm run typecheck
@@ -170,15 +164,15 @@ npm run preview
 
 ## 部署与回归
 
-根目录 `docker-compose.yml` 的 `admin` 服务构建并托管两个 Web 应用。Caddy 将流量交给 nginx；nginx 对 `/` 和 `/admin/` 使用各自的 SPA 回退，对 `/v1/` 代理到 API，支持 WebSocket 与 SSE。前后端同源，无需 CORS。
+Caddy 将流量交给 nginx，`/admin/` 托管后台，`/v1/` 代理到网关。测试环境用 `cargo build --locked --manifest-path backend-rs/Cargo.toml --bins --examples` 构建隔离程序，再从本目录运行 `npm run build:fixture`。`WEB_TEST_PREVIEW=1` 使用 `dist-fixture/`。测试程序仅在临时目录和回环地址运行，发布包中没有这些入口。
 
 浏览器回归：
 
 ```bash
-(cd ../backend-rs && cargo build --bin api)
+(cd ../backend-rs && cargo build --locked --bins --examples)
 npx playwright install chromium
 npm run test:web
-npm run build
+npm run build:fixture
 WEB_TEST_PREVIEW=1 npm run test:web
 ```
 
@@ -188,7 +182,7 @@ WEB_TEST_PREVIEW=1 npm run test:web
 
 - 使用 `WEB_TEST_PREVIEW=1 WENCY_TEST_SETTINGS_ONLY=1 npm run test:interface` 可单独检查设置分类、外观、头像、设备、历史对话、退出登录、开发者选项和执行步数。
 - 偏好与密码分别保存，旧审批配置按实际策略回显。等待保存时可以继续编辑，清空预算会停在原字段，明确输入 0 才取消每日上限。
-- 运行 `WEB_TEST_PREVIEW=1 WENCY_TEST_ADMIN_ONLY=1 npm run test:interface` 可单独复验管理端。将变量改为 `WENCY_TEST_ADMIN_ONLY=navigation` 可只检查双模式导航、图表与表单。1366 × 768 下检查两种部署的三个入口、旧书签、趋势与排行、模型路由、个人配额保存与恢复、账号隔离、限流说明、失败重试和保存期间编辑，以及本人修改密码、角色变更、撤权与用量隔离。
+- 运行 `WEB_TEST_PREVIEW=1 WENCY_TEST_ADMIN_ONLY=1 npm run test:interface` 可单独复验管理端。将变量改为 `WENCY_TEST_ADMIN_ONLY=navigation` 可只检查网关导航、图表与表单。1366 × 768 下检查浅色与深色下的三个入口、旧书签、趋势与排行、模型路由、个人配额保存与恢复、账号隔离、限流说明、失败重试和保存期间编辑，以及本人修改密码、角色变更、撤权与用量隔离。
 - 用键盘和鼠标切换同名助手与对话，回到原草稿。分别在开启与关闭执行详情时检查导航、提问和审批定位及任务弹窗。
 
 `test:web` 在开发服务器和生产预览中检查工作空间和管理后台的主标题与整页宽度。GitHub Actions 的界面验收只使用 1366 × 768 或更大的电脑视口。浏览器检查按导航、对话、文件交付、外部集成和工作空间分组，共用同一批前后端构建产物。`WENCY_TEST_SEARCH_ONLY=1 npm run test:lookup` 验证搜索框位置、三类结果、快捷键、焦点恢复和旧搜索页移除。`npm run test:lookup` 还检查文件名筛选、分页、文件详情、项目权限和原消息定位。弹窗按会话标题请求 `/v1/lookup`，限定 `kind=chat`。文件列表使用 `/v1/files` 的 `q` 与 `id`，见[接口约定](../docs/reference.md)。
@@ -199,7 +193,7 @@ WEB_TEST_PREVIEW=1 npm run test:web
 
 在 `admin/` 执行 `WEB_TEST_PREVIEW=1 npm run test:job-history`，用 1366 × 768 的电脑视口验证任务管理和执行记录。脚本在临时账号下运行一次任务，检查单项记录、汇总筛选、翻页、详情开关、重试和旧链接。
 
-在上面的生产构建执行 `WEB_TEST_PREVIEW=1 npm run test:automation`。脚本读取仓库的 `.env.example`，在临时数据目录启动 API，使用本地模拟模型和执行器。核对六项预设、普通回复、计划与触发器的暂停及启用、一次审批、跨账号访问、撤权和旧计划、凭证脱敏、连续失败和预算恢复。在 1366 × 768 运行 `WEB_TEST_PREVIEW=1 npm run test:activity` 核对四类弹窗、开关、聚焦、旧链接和跨设备阅读状态。用 `WEB_TEST_PREVIEW=1 npm run test:progress -- --question-only` 检查收到追问、回答并继续本轮的流程。历史投递回执与旧链接兼容见 `WEB_TEST_PREVIEW=1 npm run test:reports`，文档授权恢复见 `WEB_TEST_PREVIEW=1 npm run test:documents`。
+在测试构建执行 `WEB_TEST_PREVIEW=1 npm run test:automation`。脚本读取桌面 Host 的预设，在临时数据目录启动 API，使用本地模拟模型和执行器。核对六项预设、普通回复、计划的暂停及启用、一次审批、跨账号访问、撤权和旧计划、凭证脱敏、连续失败和预算恢复。在 1366 × 768 运行 `WEB_TEST_PREVIEW=1 npm run test:activity` 核对四类弹窗、开关、聚焦、旧链接和跨设备阅读状态。用 `WEB_TEST_PREVIEW=1 npm run test:progress -- --question-only` 检查收到追问、回答并继续本轮的流程。历史投递回执与旧链接兼容见 `WEB_TEST_PREVIEW=1 npm run test:reports`，文档授权恢复见 `WEB_TEST_PREVIEW=1 npm run test:documents`。
 
 ### 消息队列专项验收
 
@@ -225,27 +219,27 @@ WEB_TEST_PREVIEW=1 npm run test:progress -- --rounds 20
 ### 暂停、侧问和交付审阅专项验收
 
 ```bash
-cargo build --locked --manifest-path ../backend-rs/Cargo.toml --bin api --bin executor
+cargo build --locked --manifest-path ../backend-rs/Cargo.toml --bin api --examples
 npm run test:review -- --web-only
-npm run build
+npm run build:fixture
 WEB_TEST_PREVIEW=1 npm run test:review -- --commands-only
 WEB_TEST_PREVIEW=1 npm run test:review -- --rounds 20
 ```
 
-使用本机 Git、Python 3 标准库、临时 API 和执行器、脚本模型以及 Chromium。`--pause-only` 与 `--delivery-only` 分别复验 A5 或 B2，`--api-only` 与 `--web-only` 限定测试层次。`--rounds` 指定写入、暂停、侧问、重启、并发继续与后继派发的重复次数。`--commands-only` 在 1366 × 768 复验键盘命令、草稿切换、侧问和任务恢复。`--side-only` 单独复验暂停时的侧问、跨窗口转达和关闭后的焦点。`--plan-only` 核对只读工具、修订、确认版本、执行进度及取消。配置见[单账号试用](../DEPLOY.md#turn-review)和[复验记录](../docs/review-acceptance.md)。
+使用本机 Git、Python 3 标准库、临时 API 和执行器、脚本模型以及 Chromium。`--pause-only` 与 `--delivery-only` 分别复验 A5 或 B2，`--api-only` 与 `--web-only` 限定测试层次。`--rounds` 指定写入、暂停、侧问、重启、并发继续与后继派发的重复次数。`--commands-only` 在 1366 × 768 复验键盘命令、草稿切换、侧问和任务恢复。`--side-only` 单独复验暂停时的侧问、跨窗口转达和关闭后的焦点。`--plan-only` 核对只读工具、修订、确认版本、执行进度及取消。配置见[单账号试用](../DEPLOY.md)和[复验记录](../docs/review-acceptance.md)。
 
 ### 分支重做、完整恢复和 Bot 群聊专项验收
 
 在下列构建完成后运行 `WEB_TEST_PREVIEW=1 npm run test:team-files`，用 1366 × 768 的 Chromium、双账号、临时数据库和模拟模型验证个人群与协作群的文件边界。覆盖发送、重启、搜索、预览、固定、下载、引用、原消息、撤回及成员变化。
 
 ```bash
-cargo build --locked --manifest-path ../backend-rs/Cargo.toml --bin api --bin executor
+cargo build --locked --manifest-path ../backend-rs/Cargo.toml --bin api --examples
 npm run test:branch-teams
-npm run build
+npm run build:fixture
 WEB_TEST_PREVIEW=1 npm run test:branch-teams -- --rounds 20
 ```
 
-沿用上面的 Node.js、Git 与 Chromium。脚本用临时双账号、独立 SQLite 库、真实 API、执行器和 Git 仓库，模型由本地脚本应答。`--branch-only` 覆盖 B3，`--teams-only` 覆盖 C1。`--api-only` 与 `--web-only` 限定检查层次。`--rounds` 重复核心接口流程，丢回执、重启、开关与浏览器场景分别执行一次。截图保存在 `test-results/branch-team-*.png`。见[验收步骤与结果](../docs/branch-team-acceptance.md)和[单账号试用](../DEPLOY.md#branch-team)。
+沿用上面的 Node.js、Git 与 Chromium。脚本用临时双账号、独立 SQLite 库、真实 API、执行器和 Git 仓库，模型由本地脚本应答。`--branch-only` 覆盖 B3，`--teams-only` 覆盖 C1。`--api-only` 与 `--web-only` 限定检查层次。`--rounds` 重复核心接口流程，丢回执、重启、开关与浏览器场景分别执行一次。截图保存在 `test-results/branch-team-*.png`。见[验收步骤与结果](../docs/branch-team-acceptance.md)和[单账号试用](../DEPLOY.md)。
 
 ### 通用回归范围
 
@@ -265,15 +259,15 @@ src/pages/                  管理页面与复用的个人功能页面
 src/components/             共享组件、管理端布局、权限路由
 src/auth.tsx                共享认证与跨窗口会话同步
 src/api.ts                  API 客户端
-nginx.conf                  双入口与 API 反向代理
+nginx.conf                  管理后台入口与网关反向代理
 ```
 
-凭证在服务端加密保存，列表只返回名称与元数据；浏览器只持有登录 token。用户数据范围和管理员权限由后端校验，界面导航只是功能入口。
+Mac 在钥匙串中保存登录信息，个人服务凭证在本机加密保存。模型供应商密钥由网关保管。网关校验账号和管理员权限。
 
 <a id="upgrade-qa"></a>
 ### 任务板、自动化、文件与多人协作验收
 
-从仓库根目录构建 `cargo build --locked --manifest-path backend-rs/Cargo.toml --bin api --bin executor --bin admin`。安装 `browser` 和 `admin` 的锁定依赖，在 `admin` 安装 Chromium 并运行 `npm run build`。使用 Node 22.13 或更高版本。下面的命令在 `admin` 执行，每组独立运行，截图写入 `test-results`。可用 `WENCY_TEST_API` 和 `WENCY_TEST_DIST` 指向独立构建的 API 可执行文件和前端产物绝对路径。技能市场专项默认使用本地数据，模拟搜索失败、换词、重试和翻页。设置 `SKILL_TEST_SH=1` 后会从 skills.sh 实际搜索、在隔离账号一键安装并验证更新检查和对话审批。设置 `SKILL_TEST_GITHUB=1` 可验证 GitHub 直接导入与对话安装。
+从仓库根目录构建 `cargo build --locked --manifest-path backend-rs/Cargo.toml --bin api --examples --bin admin`。安装 `browser` 和 `admin` 的锁定依赖，在 `admin` 安装 Chromium 并运行 `npm run build`。使用 Node 22.13 或更高版本。下面的命令在 `admin` 执行，每组独立运行，截图写入 `test-results`。可用 `WENCY_TEST_API` 和 `WENCY_TEST_DIST` 指向独立构建的 API 可执行文件和前端产物绝对路径。技能市场专项默认使用本地数据，模拟搜索失败、换词、重试和翻页。设置 `SKILL_TEST_SH=1` 后会从 skills.sh 实际搜索、在隔离账号一键安装并验证更新检查和对话审批。设置 `SKILL_TEST_GITHUB=1` 可验证 GitHub 直接导入与对话安装。
 
 ```bash
 export WEB_TEST_PREVIEW=1
@@ -289,23 +283,23 @@ npm run test:projects -- --rounds 2
 
 - D2 使用本机浏览器侧车和合成站点。`test:reports` 用临时账号验证普通计划照常执行、旧周报停用、旧链接跳转和回执核对。E3 使用真实 Service Worker 和模拟设备权限，E5 验证两个独立账号的电脑浏览器会话。
 - D5 用 `FILE_REVIEW_PYTHON` 指向带 `python-docx`、`python-pptx`、`openpyxl`、`reportlab`、`Pillow`、`pdfminer.six` 的 Python 3。路径中提供 LibreOffice 的 `soffice` 和 Poppler 的 `pdfinfo`、`pdftoppm`。Linux 另装 libseccomp2 与 DejaVu 字体。运行 `npm run test:files`，再用 `WEB_TEST_INSPECT=1 npm run test:review -- --web-only --delivery-only` 复验交付入口。安装 Tesseract 的英文和简体中文语言包后，`WEB_TEST_OCR=1 npm run test:files` 额外验证两页图像型 PDF 的文本和置信度。
-- E4 和 D6 分别运行 `npm run test:isolation`、`npm run test:workbench`。使用临时账号、Git 工作区和隔离子进程，macOS 需要系统 sandbox-exec，Linux 需要 Bubblewrap 和可用的用户命名空间。命令行生命周期默认使用本地 Git 和标准输入。macOS 可用 `WENCY_TEST_CLI` 指定已安装的 Codex CLI 绝对路径，执行断网版本检查。
-- [逐项说明与证据](../docs/upgrade-acceptance.md)和[回退步骤](../DEPLOY.md#upgrade-trials)列出适用范围。共享项目和文件授权均由 API 核验，页面按 `/v1/me` 的能力清单呈现对应入口。
+- E4 和 D6 分别运行 `npm run test:isolation`、`npm run test:workbench`。使用临时账号、Git 工作区和隔离子进程，在 macOS 上使用系统 sandbox-exec。命令行生命周期默认使用本地 Git 和标准输入。macOS 可用 `WENCY_TEST_CLI` 指定已安装的 Codex CLI 绝对路径，执行断网版本检查。
+- [逐项说明与证据](../docs/upgrade-acceptance.md)列出适用范围。共享项目和文件授权均由 API 核验，页面按 `/v1/me` 的能力清单呈现对应入口。
 
 <a id="ux06-18-qa"></a>
 ### 第二轮 UX06–18 验收
 
-[按用户路径试用](../docs/product-upgrade-v2-03-07-acceptance.md#trial) · [部署范围](../DEPLOY.md#ux06-18) · [原始截图](../docs/acceptance/v2-03/index.html)
+[按用户路径试用](../docs/product-upgrade-v2-03-07-acceptance.md#trial) · [部署范围](../DEPLOY.md) · [原始截图](../docs/acceptance/v2-03/index.html)
 
 沿用支持 `node:sqlite` 的 Node.js 22.13 或更新版本、Chromium、调试构建的 Rust API 和执行器。从仓库根目录运行下面的命令。每个脚本使用独立账号、临时数据、模拟模型与本机端口。Web 全程使用生产构建和 Nginx 的页面 CSP，服务端使用调试构建以提供测试端点。
 
 ```bash
-(cd backend-rs && cargo build --locked)
+(cd backend-rs && cargo build --locked --bins --examples)
 (cd browser && npm ci && npx playwright install chromium)
 cd admin
 npm ci
 npx playwright install chromium
-npm run lint && npm test && npm run build
+npm run lint && npm test && npm run build && npm run build:fixture
 export WEB_TEST_PREVIEW=1
 for suite in interface activity start materials lookup models documents routines delegation exchange session places receive journey
 do

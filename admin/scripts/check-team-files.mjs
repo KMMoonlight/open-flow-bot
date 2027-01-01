@@ -282,7 +282,7 @@ await fixture(async ctx => {
   console.log("PASS shared-teams protocol, public bot with file reading off, member upload, pin, preview and isolation");
 }, true, {
   teams: true,
-  apiEnv: () => ({ WENCY_SERVER_MODE: gateway ? "gateway" : "full" }),
+  gateway: () => gateway,
   releaseAll: () => pending.release(),
   http(req, res) {
     if (req.method !== "GET" || !req.url.startsWith("/snapshots?")) return false;

@@ -1,9 +1,6 @@
 use crate::{
     auth::Device,
-    db::{
-        self,
-        jobs::{EventPlan, JobGap},
-    },
+    db::{self, jobs::JobGap},
     error::{ApiError, ApiResult},
     services::{jobs, schedules, settings},
     state::AppState,
@@ -17,7 +14,6 @@ use chrono::Utc;
 #[derive(serde::Serialize, ts_rs::TS)]
 pub struct ConversationRoutines {
     pub jobs: Vec<jobs::JobResponse>,
-    pub events: Vec<EventPlan>,
     pub gaps: Vec<JobGap>,
     pub scheduler: bool,
     pub paused: bool,
@@ -52,7 +48,6 @@ pub async fn list(
         .collect();
     Ok(Json(ConversationRoutines {
         jobs,
-        events: db::jobs::event_plans(&s.db, u, &id).await?,
         gaps: db::jobs::gaps(&s.db, u, &id).await?,
         scheduler: s.config.scheduler_enabled,
         paused: settings::scheduler_paused(&s.db, u).await?,

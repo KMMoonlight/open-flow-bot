@@ -24,7 +24,8 @@ function adminEntry(gateway: boolean): Plugin {
 
 export default defineConfig(({ mode }) => {
   const desktop = mode === "desktop";
-  const gateway = mode === "gateway";
+  const fixture = mode === "fixture";
+  const gateway = !desktop && !fixture;
   const entry: Plugin = {
     name: "desktop-entry",
     transformIndexHtml: {
@@ -38,8 +39,8 @@ export default defineConfig(({ mode }) => {
     plugins: [desktop ? entry : adminEntry(gateway), react(), tailwindcss()],
     resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
     build: {
-      outDir: desktop ? "dist-desktop" : "dist",
-      copyPublicDir: !desktop && !gateway,
+      outDir: desktop ? "dist-desktop" : fixture ? "dist-fixture" : "dist",
+      copyPublicDir: fixture,
       rolldownOptions: {
         input: {
           ...(!gateway && { workspace: fileURLToPath(new URL("./index.html", import.meta.url)) }),

@@ -171,7 +171,7 @@ export async function fixture(run, enabled = true, progress = null) {
     const webPort = await port();
     const base = 'http://127.0.0.1:' + webPort;
     const start = async (bin, args, cwd, env, health) => {
-      const child = spawn(bin, args, { cwd, env: { PATH: process.env.PATH, HOME: root, ...env }, stdio: 'pipe' });
+      const child = spawn(bin, args, { cwd, env: { PATH: process.env.PATH, HOME: root, TMPDIR: tmpdir(), WENCY_TEST_FIXTURE: "1", ...env }, stdio: 'pipe' });
       children.add(child);
       child.on('exit', () => children.delete(child));
       let log = '';
@@ -188,14 +188,14 @@ export async function fixture(run, enabled = true, progress = null) {
       const browserToken=randomUUID();
       browserEnv={ BROWSER_URL:'http://127.0.0.1:'+browserPort, BROWSER_TOKEN:browserToken };
       await start(process.execPath,[join(admin,'../browser/fixture.cjs')],root,{
-        PORT:browserPort.toString(), BROWSER_TOKEN:browserToken, BROWSER_BIND:'127.0.0.1', BROWSER_HANDOFF_IDLE_SECONDS:'6',
+        PORT:browserPort.toString(), BROWSER_TOKEN:browserToken, BROWSER_HANDOFF_IDLE_SECONDS:'6',
         TEST_CHROMIUM_BINARY:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || chromium.executablePath(),
       },browserEnv.BROWSER_URL+'/health');
     }
     if (progress?.realExecutor) {
       const addr = address + ':' + await port();
       realExecutor = 'http://' + addr;
-      await start(process.env.WENCY_TEST_EXECUTOR || join(admin, '../backend-rs/target/debug/executor'), [], root, {
+      await start(join(admin, '../backend-rs/target/debug/examples/sandbox-fixture'), [], root, {
         ...browserEnv, ADDR: addr, EXECUTOR_TOKEN: secret, WORKSPACE_DIR:progress.backupWorkspace?join(root,'data','workspace'):join(root, 'workspaces'),
         FILES_DIR: join(root, 'data', 'files'), SNAPSHOTS_DIR: join(root, 'snapshots'),
         SNAPSHOTS_ENABLED: '1', SNAPSHOTS_MAX_FILE_MB: '1', SNAPSHOTS_MAX_COUNT: '500',
@@ -205,9 +205,9 @@ export async function fixture(run, enabled = true, progress = null) {
     const launch = async (on, { dispatch = true, userIds = [], instructions = !!progress, executions = !!progress,
       pause = !!progress?.realExecutor, side = !!progress?.realExecutor, review = !!progress?.review,
       redo = !!progress?.redo, restore = !!progress?.restore, teams = !!progress?.teams, features = progress?.features ?? [] } = {}) => {
-      backend = await start(process.env.WENCY_TEST_API || join(admin, '../backend-rs/target/debug/api'), [], root, {
+      backend = await start(join(admin, '../backend-rs/target/debug', progress?.gateway?.() ? 'api' : 'examples/workspace-fixture'), [], root, {
         ADDR: address + ':' + apiPort, DATA_DIR: join(root, 'data'),
-        EXECUTOR_URL: mock, EXECUTOR_TOKEN: secret, MODEL_PROVIDER: 'openai',
+        TEST_SANDBOX_URL: mock, EXECUTOR_TOKEN: secret, MODEL_PROVIDER: 'openai',
         OPENAI_BASE_URL: mock + '/v1', OPENAI_API_KEY: randomUUID(), OPENAI_MODEL: model,
         RATE_LIMIT_ENABLED: '0', TURN_INLINE: '0', AUTO_MEMORY: '0', PROVIDER_RETRIES: '1',
         BACKUP_ENABLED: '0', BROWSER_ENABLED: '0', SCHEDULER_ENABLED: '0', RUST_LOG: 'warn',
@@ -282,7 +282,7 @@ export async function fixture(run, enabled = true, progress = null) {
     async function page(path, mobile = false, waitForChat = true, account = alice, viewport) {
       if (!browser) {
         await start(process.execPath, [join(admin, 'node_modules/vite/bin/vite.js'),
-          ...(process.env.WEB_TEST_PREVIEW ? ['preview'] : []),
+          ...(process.env.WEB_TEST_PREVIEW ? ['preview'] : []), '--mode', 'fixture',
           ...(process.env.WEB_TEST_PREVIEW && process.env.WENCY_TEST_DIST ? ['--outDir',process.env.WENCY_TEST_DIST] : []), '--host', address, '--port', String(webPort), '--strictPort'],
         admin, { VITE_API_PROXY: api }, base);
         browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined });

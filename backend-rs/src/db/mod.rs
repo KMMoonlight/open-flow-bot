@@ -64,7 +64,6 @@ pub mod todos;
 pub mod turns;
 pub mod users;
 pub mod web_push;
-pub mod webhooks;
 pub mod workbench;
 
 pub fn now_iso() -> String {

@@ -2,11 +2,8 @@
   "name": "open-flow-bot-browser",
   "version": "0.1.0",
   "private": true,
-  "description": "Playwright browser sidecar for the open flow bot backend",
+  "description": "Local Playwright browser for OpenFlow on macOS",
   "main": "server.js",
-  "scripts": {
-    "start": "node server.js"
-  },
   "dependencies": {
     "playwright": "1.52.0"
   }

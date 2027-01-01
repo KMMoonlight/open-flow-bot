@@ -1,7 +1,7 @@
 import { tr } from "@/i18n";
 import type { ReactNode } from "react";
 import { useOutletContext } from "react-router-dom";
-import { Activity, ClipboardList, Cpu, Database, MessagesSquare, Server, type LucideIcon } from "lucide-react";
+import { Activity, ClipboardList, MessagesSquare, Server, type LucideIcon } from "lucide-react";
 import { api, formatNumber } from "@/api";
 import { useAuth } from "@/auth";
 import { StatusDot } from "@/components/primitives";
@@ -11,41 +11,27 @@ import { useAsync, useDocumentTitle } from "@/hooks";
 import type { Health } from "@/types";
 
 export function OverviewPage() {
-  const { me, token } = useAuth();
-  const gateway = me?.capabilities?.includes("gateway_only");
+  const { token } = useAuth();
   const health = useOutletContext<ReturnType<typeof useAsync<Health>>>();
   useDocumentTitle(tr("总览"));
   const status = health.error ? null : health.data;
   const services = (
     <>
       {health.error && <ErrorBanner message={health.error} onRetry={health.reload} />}
-      {health.loading && !status && <LoadingRows rows={1} columns={gateway ? 1 : 3} />}
+      {health.loading && !status && <LoadingRows rows={1} columns={1} />}
       {status && (
         <div role="status" aria-label={tr("服务状态")} className="flex divide-x divide-hairline">
           <ServiceStatus icon={Server} label={tr("实例服务")} ok={status.status === "ok"} failure={tr("降级")} />
-          {!gateway && (
-            <>
-              <ServiceStatus icon={Database} label={tr("数据库")} ok={status.database} />
-              <ServiceStatus icon={Cpu} label={tr("执行器")} ok={status.executor} failure={tr("离线")} />
-            </>
-          )}
         </div>
       )}
     </>
   );
   return (
     <div className="animate-fade-up">
-      <PageHeader title={gateway ? tr("网关总览") : tr("总览")} />
-      {gateway ? (
-        <GatewayOverview token={token!} refreshing={health.loading} refreshHealth={health.reload}>
-          {services}
-        </GatewayOverview>
-      ) : (
-        <>
-          <UsagePanel gateway={false} refreshing={health.loading} onRefresh={health.reload} />
-          <Card className="overflow-hidden">{services}</Card>
-        </>
-      )}
+      <PageHeader title={tr("网关总览")} />
+      <GatewayOverview token={token!} refreshing={health.loading} refreshHealth={health.reload}>
+        {services}
+      </GatewayOverview>
     </div>
   );
 }
@@ -85,7 +71,7 @@ function GatewayOverview({ token, refreshing, refreshHealth, children }: {
   );
   return (
     <>
-      <UsagePanel gateway refreshing={loading || refreshing} onRefresh={() => { reload(); refreshHealth(); }} />
+      <UsagePanel refreshing={loading || refreshing} onRefresh={() => { reload(); refreshHealth(); }} />
       <Card className="overflow-hidden">
         <section aria-label={tr("网关状态")} className="grid grid-cols-[1fr_1fr_1fr_1.4fr] divide-x divide-hairline">
           <div className="grid items-center">{children}</div>

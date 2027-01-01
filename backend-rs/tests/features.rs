@@ -15,10 +15,9 @@ async fn setup() -> (TempDir, AppState, String) {
     let mut config = Config::build(dir.path().to_path_buf()).unwrap();
     config.turn_inline = true;
     config.model_provider = "mock".into();
-    config.executor_url = "http://127.0.0.1:9".into();
     let state = build_state(config).await.unwrap();
     let code = create_pairing_code(&state.db, 10).await.unwrap();
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
     let response = app
         .oneshot(
             Request::builder()
@@ -67,7 +66,7 @@ async fn raw_call(
     token: Option<&str>,
     body: Option<(String, String)>,
 ) -> axum::response::Response {
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
     let mut builder = Request::builder().method(method).uri(uri);
     if let Some(token) = token {
         builder = builder.header("authorization", format!("Bearer {token}"));
@@ -125,8 +124,6 @@ fn openapi_documents_new_endpoints() {
         "/v1/conversations/{conversation_id}/heartbeat/resume",
         "/v1/files/{file_id}/text",
         "/v1/search/index",
-        "/v1/webhooks/{webhook_id}/rotate-secret",
-        "/v1/webhooks/{webhook_id}/deliveries",
         "/v1/subagents/{run_id}/cancel",
         "/v1/notifications/{notification_id}/unread",
         "/v1/approvals/{approval_id}",
@@ -160,7 +157,6 @@ const BODY_LESS_ACTIONS: &[&str] = &[
     "/v1/mcp/servers/{server_id}/refresh",
     "/v1/secrets/rotate",
     "/v1/devices/{device_id}/rotate",
-    "/v1/webhooks/{webhook_id}/rotate-secret",
     "/v1/subagents/{run_id}/cancel",
     "/v1/search/index",
     "/v1/backups",
@@ -593,74 +589,6 @@ async fn conversation_pagination_export_and_search_filters() {
 }
 
 #[tokio::test]
-async fn webhook_deliveries_and_secret_rotation() {
-    let (_dir, state, token) = setup().await;
-    let (status, hook) = call(
-        &state,
-        &token,
-        "POST",
-        "/v1/webhooks",
-        Some(json!({"enabled": true, "name": "deliveries", "prompt_template": "/echo hook-ok"})),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED);
-    let webhook_id = hook["id"].as_str().unwrap();
-    let secret = hook["secret"].as_str().unwrap().to_string();
-
-    let response = raw_call(
-        &state,
-        "POST",
-        &format!("/v1/hooks/{secret}"),
-        None,
-        Some(("{\"text\":\"hello\"}".into(), "application/json".into())),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::OK);
-
-    let (status, deliveries) = call(
-        &state,
-        &token,
-        "GET",
-        &format!("/v1/webhooks/{webhook_id}/deliveries"),
-        None,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(deliveries["deliveries"][0]["status"], "accepted");
-
-    let (status, rotated) = call(
-        &state,
-        &token,
-        "POST",
-        &format!("/v1/webhooks/{webhook_id}/rotate-secret"),
-        None,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    let new_secret = rotated["secret"].as_str().unwrap();
-    assert_ne!(new_secret, secret);
-
-    let response = raw_call(
-        &state,
-        "POST",
-        &format!("/v1/hooks/{secret}"),
-        None,
-        Some(("{\"text\":\"old\"}".into(), "application/json".into())),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::NOT_FOUND);
-    let response = raw_call(
-        &state,
-        "POST",
-        &format!("/v1/hooks/{new_secret}"),
-        None,
-        Some(("{\"text\":\"new\"}".into(), "application/json".into())),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::OK);
-}
-
-#[tokio::test]
 async fn notification_read_state_and_delete() {
     let (_dir, state, token) = setup().await;
     let (_, me) = call(&state, &token, "GET", "/v1/me", None).await;
@@ -712,7 +640,7 @@ async fn browser_credentials_are_encrypted_and_listed_without_passwords() {
     config.secrets_key = Some(base64::engine::general_purpose::STANDARD.encode([3u8; 32]));
     let state = build_state(config).await.unwrap();
     let code = create_pairing_code(&state.db, 10).await.unwrap();
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
     let response = app
         .oneshot(
             Request::builder()

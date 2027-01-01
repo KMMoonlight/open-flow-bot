@@ -53,10 +53,6 @@ impl RateLimiter {
         self.check(&format!("api:{key}"), self.api)
     }
 
-    pub fn check_webhook(&self, key: &str) -> bool {
-        self.check(&format!("webhook:{key}"), self.api)
-    }
-
     fn check(&self, key: &str, limit: Limit) -> bool {
         if !self.enabled || limit.max == 0 {
             return true;

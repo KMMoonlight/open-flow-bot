@@ -503,7 +503,7 @@ async fn oauth_provider_is_selectable_through_the_settings_api() {
     let code = personal_agent_backend::services::pairing::create_pairing_code(&state.db, 10)
         .await
         .unwrap();
-    let app = personal_agent_backend::routes::app(state.clone());
+    let app = personal_agent_backend::routes::workspace(state.clone());
     let response = app
         .oneshot(
             axum::http::Request::builder()
@@ -521,7 +521,7 @@ async fn oauth_provider_is_selectable_through_the_settings_api() {
     let value: Value = serde_json::from_slice(&bytes).unwrap();
     let token = value["token"].as_str().unwrap();
 
-    let app = personal_agent_backend::routes::app(state.clone());
+    let app = personal_agent_backend::routes::workspace(state.clone());
     let response = app
         .oneshot(
             axum::http::Request::builder()
@@ -542,7 +542,7 @@ async fn oauth_provider_is_selectable_through_the_settings_api() {
     assert_eq!(settings["model_provider"], "acme_oauth");
     assert_eq!(settings["model"], "test-model");
 
-    let app = personal_agent_backend::routes::app(state);
+    let app = personal_agent_backend::routes::workspace(state);
     let response = app
         .oneshot(
             axum::http::Request::builder()

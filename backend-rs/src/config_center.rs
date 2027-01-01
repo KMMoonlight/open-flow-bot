@@ -505,7 +505,6 @@ const RETENTION_FIELDS: &[FieldSpec] = &[
 
 const RUNTIME_FIELDS: &[FieldSpec] = &[
     FieldSpec::int("PROVIDER_RETRIES", "Provider 重试次数", "runtime", 1.0, 5.0),
-    FieldSpec::text("EXECUTOR_URL", "Executor URL", "runtime").advanced(),
     FieldSpec::boolean("TURN_INLINE", "同步执行轮次", "runtime").advanced(),
 ];
 
@@ -656,6 +655,42 @@ const SECTIONS: &[SectionSpec] = &[
         groups: &[&GROUP_BACKUP],
     },
 ];
+
+pub fn gateway_key(key: &str) -> bool {
+    matches!(
+        key,
+        "RATE_LIMIT_ENABLED"
+            | "PAIR_RATE_LIMIT"
+            | "PAIR_RATE_WINDOW_SECONDS"
+            | "API_RATE_LIMIT"
+            | "API_RATE_WINDOW_SECONDS"
+    ) || (key != "MODEL_FALLBACK"
+        && [
+            OPENAI_FIELDS,
+            RESPONSES_FIELDS,
+            ANTHROPIC_FIELDS,
+            GEMINI_FIELDS,
+            BEDROCK_FIELDS,
+            AZURE_FIELDS,
+            ROUTING_FIELDS,
+        ]
+        .iter()
+        .any(|group| group.iter().any(|field| field.key == key)))
+}
+
+impl ConfigDescription {
+    pub fn gateway(mut self) -> Self {
+        self.sections.retain_mut(|section| {
+            section.groups.retain_mut(|group| {
+                group.fields.retain(|field| gateway_key(&field.key));
+                group.hot = group.fields.iter().all(|field| field.hot);
+                !group.fields.is_empty()
+            });
+            !section.groups.is_empty()
+        });
+        self
+    }
+}
 
 fn spec(key: &str) -> Option<&'static FieldSpec> {
     SECTIONS
@@ -1022,11 +1057,6 @@ fn apply_one(config: &mut Config, key: &str, value: &str) {
                 config.execute_code_bridge_host = value;
             }
         }
-        "EXECUTOR_URL" => {
-            if let Some(value) = nonempty(value) {
-                config.executor_url = value;
-            }
-        }
         "TURN_INLINE" => config.turn_inline = truthy(value),
         "BACKUP_ENABLED" => config.backup_enabled = truthy(value),
         "BACKUP_INTERVAL_HOURS" => {
@@ -1220,7 +1250,6 @@ pub fn field_value(config: &Config, key: &str) -> FieldValue {
         "PUSH_WEBHOOK_URL" => text(config.push_webhook_url.clone().unwrap_or_default()),
         "OTEL_EXPORTER_OTLP_ENDPOINT" => text(config.otel_endpoint.clone().unwrap_or_default()),
         "EXECUTE_CODE_BRIDGE_HOST" => text(config.execute_code_bridge_host.clone()),
-        "EXECUTOR_URL" => text(config.executor_url.clone()),
         "TURN_INLINE" => text(config.turn_inline.to_string()),
         "BACKUP_ENABLED" => text(config.backup_enabled.to_string()),
         "BACKUP_INTERVAL_HOURS" => text(config.backup_interval_hours.to_string()),

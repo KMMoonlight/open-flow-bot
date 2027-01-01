@@ -20,10 +20,9 @@ async fn websocket_hello_and_turn_events() {
     config.conversation_queue_user_ids.clear();
     config.conversation_queue_dispatch = false;
     config.model_provider = "mock".into();
-    config.executor_url = "http://127.0.0.1:9".into();
     let state = build_state(config).await.unwrap();
     let code = create_pairing_code(&state.db, 10).await.unwrap();
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let server = tokio::spawn(async move {
@@ -151,10 +150,9 @@ async fn websocket_marks_truncated_replay_past_the_limit() {
     let mut config = Config::build(dir.path().to_path_buf()).unwrap();
     config.turn_inline = true;
     config.model_provider = "mock".into();
-    config.executor_url = "http://127.0.0.1:9".into();
     let state = build_state(config).await.unwrap();
     let code = create_pairing_code(&state.db, 10).await.unwrap();
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let server = tokio::spawn(async move {

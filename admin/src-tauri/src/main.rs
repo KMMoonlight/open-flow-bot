@@ -42,7 +42,7 @@ async fn probe(server: &str) -> Result<(), &'static str> {
         .timeout(Duration::from_secs(10))
         .build()
         .map_err(|_| CONNECTION_ERROR)?
-        .get(format!("{server}/v1/setup/status"))
+        .get(format!("{server}/v1/ready"))
         .send()
         .await
         .map_err(|_| CONNECTION_ERROR)?;
@@ -57,10 +57,7 @@ async fn probe(server: &str) -> Result<(), &'static str> {
         bytes.extend_from_slice(&chunk);
     }
     let body: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| STATUS_ERROR)?;
-    if !["needs_setup", "needs_pairing", "needs_password"]
-        .iter()
-        .all(|key| body[key].is_boolean())
-    {
+    if body["gateway_only"] != true || body["status"] != "ready" {
         return Err(STATUS_ERROR);
     }
     Ok(())

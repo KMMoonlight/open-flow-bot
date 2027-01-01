@@ -16,7 +16,7 @@ use personal_agent_backend::{
     db,
     desktop::Gateway,
     routes,
-    state::build_state,
+    state::build_gateway,
 };
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
@@ -142,9 +142,8 @@ impl Provider for Inconsistent {
 #[tokio::test]
 async fn gateway_rejects_inconsistent_arguments_before_forwarding() {
     let tmp = tempfile::tempdir().unwrap();
-    let mut config = Config::build(tmp.path().into()).unwrap();
-    config.gateway_only = true;
-    let s = build_state(config).await.unwrap();
+    let config = Config::build(tmp.path().into()).unwrap();
+    let s = build_gateway(config).await.unwrap();
     db::devices::create(
         &s.db,
         "d",
@@ -156,8 +155,7 @@ async fn gateway_rejects_inconsistent_arguments_before_forwarding() {
     )
     .await
     .unwrap();
-    s.runtime
-        .providers
+    s.providers
         .register("custom", Arc::new(Inconsistent), Some("test".into()));
     let base = serve(routes::app(s)).await;
     let events = reqwest::Client::new()
@@ -201,7 +199,7 @@ async fn desktop_rejects_bad_arguments_duplicate_calls_and_missing_done() {
                 .route(
                     "/v1/capabilities",
                     get(|| async {
-                        Json(json!({"protocol":1,"inference":1,"user_id":"abc","device_id":"d"}))
+                        Json(json!({"mode":"gateway","local_agent":true,"protocol":1,"inference":1,"user_id":"abc","device_id":"d"}))
                     }),
                 )
                 .route(

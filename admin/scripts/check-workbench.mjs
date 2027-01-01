@@ -7,7 +7,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {fixture,until,complete,options,button,field,visible,capture} from './upgrade-fixture.mjs';
 
 const features=['workbench','workbench_write','dev_terminal','dev_cli','dev_preview'];
-const mode=process.platform==='darwin'?'seatbelt':'bwrap';
+const mode='seatbelt';
 const commands=new Set(['cat','printf terminal-ok','sleep 30','git --version']);
 const calls=[];
 const binary=process.env.WENCY_TEST_CLI||'';

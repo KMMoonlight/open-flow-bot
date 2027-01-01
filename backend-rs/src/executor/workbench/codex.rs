@@ -46,7 +46,6 @@ pub(super) fn account(c: &ExecutorConfig, scope: &str) -> Option<Account> {
 impl Launch<'_> {
     pub(crate) fn command(
         &self,
-        c: &ExecutorConfig,
         args: Option<&[String]>,
     ) -> Result<(tokio::process::Command, Option<tempfile::NamedTempFile>), String> {
         use tokio::process::Command;
@@ -59,57 +58,29 @@ impl Launch<'_> {
         }
         let mut command = if let Some(base) = args {
             let mut args = base.to_vec();
-            let mut process = Command::new(&c.bwrap_bin);
-            if c.sandbox_mode == SandboxMode::Seatbelt {
-                let pos = args
-                    .iter()
-                    .position(|a| a == "-p")
-                    .ok_or("missing profile")?;
-                args.truncate(pos + 2);
-                crate::executor::seatbelt::cli(&mut args)?;
-                let path = serde_json::to_string(&home).map_err(|e| e.to_string())?;
-                args[pos + 1].push_str(&format!(
-                    "\n(allow file-read* file-write* (subpath {path}))"
-                ));
-                args[pos + 1].push_str(r#"
+            let mut process = Command::new(crate::executor::seatbelt::BIN);
+            let pos = args
+                .iter()
+                .position(|a| a == "-p")
+                .ok_or("missing profile")?;
+            args.truncate(pos + 2);
+            crate::executor::seatbelt::cli(&mut args)?;
+            let path = serde_json::to_string(&home).map_err(|e| e.to_string())?;
+            args[pos + 1].push_str(&format!(
+                "\n(allow file-read* file-write* (subpath {path}))"
+            ));
+            args[pos + 1].push_str(r#"
 (allow file-read* (subpath "/private/etc/codex") (literal "/etc"))
 (allow mach-lookup (global-name "com.apple.cfprefsd.daemon") (global-name "com.apple.cfprefsd.agent") (local-name "com.apple.cfprefsd.agent"))
 (allow user-preference-read (preference-domain "com.openai.codex"))
 (allow ipc-posix-shm-read* (ipc-posix-name-prefix "apple.cfprefs."))
 "#);
-                for ancestor in self.account.home.ancestors().skip(1) {
-                    let name = serde_json::to_string(&ancestor.to_string_lossy())
-                        .map_err(|e| e.to_string())?;
-                    args[pos + 1]
-                        .push_str(&format!("\n(allow file-read-metadata (literal {name}))"));
-                }
-                process.args(args).arg(bin);
-            } else {
-                let pos = args
-                    .iter()
-                    .rposition(|a| a == "--")
-                    .ok_or("missing sandbox")?;
-                args.truncate(pos);
-                process.args(args).args([
-                    "--ro-bind",
-                    &bin,
-                    "/wency-codex",
-                    "--bind",
-                    &home,
-                    "/cli-home",
-                    "--setenv",
-                    "CODEX_HOME",
-                    "/cli-home",
-                    "--setenv",
-                    "HOME",
-                    "/cli-home",
-                    "--setenv",
-                    "TMPDIR",
-                    "/cli-home/tmp",
-                    "--",
-                    "/wency-codex",
-                ]);
+            for ancestor in self.account.home.ancestors().skip(1) {
+                let name = serde_json::to_string(&ancestor.to_string_lossy())
+                    .map_err(|e| e.to_string())?;
+                args[pos + 1].push_str(&format!("\n(allow file-read-metadata (literal {name}))"));
             }
+            process.args(args).arg(bin);
             process
         } else {
             Command::new(&bin)
@@ -127,13 +98,7 @@ impl Launch<'_> {
                 "required":["summary","before","after"]
             });
             serde_json::to_writer(file.as_file(), &definition).map_err(|e| e.to_string())?;
-            let path = if args.is_some() && c.sandbox_mode != SandboxMode::Seatbelt {
-                PathBuf::from("/cli-home/tmp")
-                    .join(file.path().file_name().ok_or("missing schema")?)
-            } else {
-                file.path().to_path_buf()
-            };
-            command.arg("--output-schema").arg(path);
+            command.arg("--output-schema").arg(file.path());
             Some(file)
         } else {
             None

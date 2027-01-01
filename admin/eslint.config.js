@@ -4,7 +4,7 @@ import reactHooks from "eslint-plugin-react-hooks";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: ["dist", "dist-desktop", "src-tauri", "node_modules", "playwright-report", "test-results"] },
+  { ignores: ["dist", "dist-fixture", "dist-desktop", "src-tauri", "node_modules", "playwright-report", "test-results"] },
   js.configs.recommended,
   { files: ["public/worker.js"], languageOptions: { globals: globals.serviceworker } },
   ...tseslint.configs.recommended,

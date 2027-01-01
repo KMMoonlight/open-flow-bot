@@ -6,7 +6,6 @@ import json
 import os
 from pathlib import Path
 import re
-import secrets
 import shutil
 import subprocess
 import sys
@@ -14,12 +13,9 @@ import tempfile
 import time
 from urllib.parse import urlsplit
 
-GATEWAY = False
-ENV = Path(".env")
-DATA = Path("data-rs")
-TOKENS = ("EXECUTOR_TOKEN", "BROWSER_TOKEN", "SEARXNG_SECRET")
-FIELDS = ("DOMAIN", "PUBLIC_BASE_URL", "AGENT_UID", "AGENT_GID", *TOKENS)
-EXAMPLES = {"change-me", "change-me-to-a-long-random-string", "change-me-to-another-long-random-string"}
+ENV = Path(".env.gateway")
+DATA = Path("data-gateway")
+FIELDS = ("DOMAIN", "PUBLIC_BASE_URL", "AGENT_UID", "AGENT_GID")
 
 
 def fail(message):
@@ -31,7 +27,7 @@ def configure(domain):
         fail(f"请在部署目录使用普通 {ENV} 文件。")
     if not ENV.exists() and (DATA / "db/agent.db").exists():
         fail(f"已有数据库，请先恢复原 {ENV} 和凭证密钥。")
-    source = ENV if ENV.exists() else Path(".env.gateway.example" if GATEWAY else ".env.example")
+    source = ENV if ENV.exists() else Path(".env.gateway.example")
     lines = source.read_text(encoding="utf-8").splitlines(keepends=True)
     values, positions = {}, {}
     for index, line in enumerate(lines):
@@ -49,7 +45,7 @@ def configure(domain):
 
     previous = values.copy()
     saved = values.get("DOMAIN")
-    if saved and (saved != "agent.example.com" or not any(values.get(k) in EXAMPLES for k in TOKENS)):
+    if saved:
         if domain and domain != saved:
             fail(f"域名与已有配置不同，请同时核对 {ENV} 中的 DOMAIN 和 PUBLIC_BASE_URL。")
         domain = saved
@@ -72,12 +68,6 @@ def configure(domain):
             values[key] = str(default or 1000)
         if not re.fullmatch("[1-9][0-9]{0,9}", values[key]) or int(values[key]) >= 4294967295:
             fail(f"请为 {key} 设置非 root 用户或组的数字 ID。")
-    for key in TOKENS:
-        if not values.get(key) or values[key] in EXAMPLES:
-            values[key] = secrets.token_hex(32)
-    if len({values[key] for key in TOKENS}) != len(TOKENS):
-        fail("请为执行器、浏览器和搜索服务分别设置独立的密钥。")
-
     if not ENV.exists() or previous != values:
         if lines and not lines[-1].endswith("\n"):
             lines[-1] += "\n"
@@ -105,8 +95,7 @@ def configure(domain):
 
 def prepare_data(values):
     owner = int(values["AGENT_UID"]), int(values["AGENT_GID"])
-    subdirs = "db files" if GATEWAY else "db files workspace snapshots memory skills plugins logs backups"
-    folders = [DATA] + [DATA / name for name in subdirs.split()]
+    folders = [DATA, DATA / "db", DATA / "files"]
     for path in folders:
         if path.is_symlink():
             fail(f"请检查 {path}，数据目录不能是符号链接。")
@@ -178,28 +167,17 @@ def setup_admin(compose, password):
 
 def check_config(compose, values):
     config = json.loads(subprocess.check_output([*compose, "config", "--format", "json"]))["services"]
+    if set(config) != {"api", "admin", "caddy"}:
+        fail("请检查网关服务列表。")
     api = config["api"]["environment"]
-    expected = f"{values['AGENT_UID']}:{values['AGENT_GID']}"
-    if GATEWAY:
-        if set(config) != {"api", "admin", "caddy"} or api.get("WENCY_SERVER_MODE") != "gateway":
-            fail("请检查网关部署模式与服务列表。")
-        data = [v["source"] for v in config["api"]["volumes"] if v["target"] == "/data"]
-        if data != [str(DATA.resolve())] or api.get("DATABASE_URL"):
-            fail("请使用本部署目录的独立网关数据库。")
-    if any(config[name]["user"] != expected for name in (("api",) if GATEWAY else ("api", "executor"))):
+    data = [v["source"] for v in config["api"]["volumes"] if v["target"] == "/data"]
+    if data != [str(DATA.resolve())] or api.get("DATABASE_URL"):
+        fail("请使用本部署目录的独立网关数据库。")
+    if config["api"]["user"] != f"{values['AGENT_UID']}:{values['AGENT_GID']}":
         fail(f"请检查 Compose 中的运行用户与 {ENV}。")
     if (config["caddy"]["environment"]["DOMAIN"] != values["DOMAIN"]
             or api.get("PUBLIC_BASE_URL") != values["PUBLIC_BASE_URL"]):
         fail(f"请检查 Compose 中的域名和公开地址与 {ENV} 是否一致。")
-    if GATEWAY:
-        return "gateway"
-    executor = config["executor"]["environment"]
-    tokens = (executor["EXECUTOR_TOKEN"], executor["BROWSER_TOKEN"], config["searxng"]["environment"]["SEARXNG_SECRET"])
-    if (len(set(tokens)) != 3 or any(not token or token in EXAMPLES for token in tokens)
-            or tokens[0] != api["EXECUTOR_TOKEN"]
-            or ("browser" in config and tokens[1] != config["browser"]["environment"]["BROWSER_TOKEN"])):
-        fail("请检查 Compose 中的三组服务密钥及其引用。")
-    return executor["SANDBOX_MODE"].strip().lower()
 
 
 def check_gateway_admin(probe, base):
@@ -210,20 +188,18 @@ def check_gateway_admin(probe, base):
         fail("网关首页应进入 /admin/ 管理后台，请检查管理前端镜像和反向代理。")
 
 
-def check_entry(domain, compose=None):
+def check_entry(domain, compose):
     probe = ["curl", "-sS", "--noproxy", "*", "--max-time", "10"]
     target = 80 if domain == ":80" else 443
-    host, port = "127.0.0.1", target
-    if GATEWAY:
-        published = subprocess.check_output([*compose, "port", "caddy", str(target)], text=True)
-        address, _, number = published.strip().rpartition(":")
-        if not number.isdecimal() or not 0 < int(number) <= 65535:
-            fail("请检查网关的 Caddy 端口映射。")
-        ip = ipaddress.ip_address(address.strip("[]"))
-        if ip.is_unspecified:
-            ip = ipaddress.ip_address("127.0.0.1" if ip.version == 4 else "::1")
-        host = f"[{ip}]" if ip.version == 6 else str(ip)
-        port = int(number)
+    published = subprocess.check_output([*compose, "port", "caddy", str(target)], text=True)
+    address, _, number = published.strip().rpartition(":")
+    if not number.isdecimal() or not 0 < int(number) <= 65535:
+        fail("请检查网关的 Caddy 端口映射。")
+    ip = ipaddress.ip_address(address.strip("[]"))
+    if ip.is_unspecified:
+        ip = ipaddress.ip_address("127.0.0.1" if ip.version == 4 else "::1")
+    host = f"[{ip}]" if ip.version == 6 else str(ip)
+    port = int(number)
     base = "http://" + host
     if domain != ":80":
         base = "https://" + domain
@@ -238,13 +214,12 @@ def check_entry(domain, compose=None):
         body, _, status = result.stdout.rpartition(b"\n")
         if result.returncode == 0 and status == b"200":
             ready = json.loads(body)
-            if (ready.get("gateway_only") is True) != GATEWAY:
+            if ready.get("gateway_only") is not True or ready.get("executor") is not None:
                 fail("入口返回的运行模式与预期不符，请检查 Caddy 端口和部署项目。")
             if ready.get("status") == "ready":
-                if GATEWAY:
-                    check_gateway_admin(probe, base)
+                check_gateway_admin(probe, base)
                 return
-            fail("入口尚未就绪，请检查网关 API 日志。" if GATEWAY else "入口尚未就绪，请检查 docker compose logs api executor browser。")
+            fail("入口尚未就绪，请检查网关 API 日志。")
         starting = result.returncode in (7, 35) or status in (b"502", b"503", b"504")
         if not starting or time.monotonic() >= deadline:
             reason = result.stderr.decode(errors="replace").strip() or f"HTTP {status.decode()}"
@@ -254,17 +229,15 @@ def check_entry(domain, compose=None):
 
 
 def deploy(args, values):
-    compose_file = Path("docker-compose.gateway.yml" if GATEWAY else "docker-compose.yml")
+    compose_file = Path("docker-compose.yml")
     for key in re.findall(r"\$\{(\w+)", compose_file.read_text()):
         os.environ.pop(key, None)
     password = read_password(True) if args.password_stdin else None
     engine = docker_command(args.install_docker)
     if not shutil.which("curl"):
         fail("请先安装 curl，用于验证访问入口。")
-    compose = [*engine, "compose", "--env-file", str(ENV)]
-    if GATEWAY:
-        compose += ["-f", str(compose_file)]
-    sandbox = check_config(compose, values)
+    compose = [*engine, "compose", "--env-file", str(ENV), "-f", str(compose_file)]
+    check_config(compose, values)
     ids = subprocess.check_output([*compose, "ps", "-aq"], text=True).split()
     if ids:
         label = '{{ index .Config.Labels "com.docker.compose.project.working_dir" }}'
@@ -274,10 +247,6 @@ def deploy(args, values):
     prepare_data(values)
     if not password and not (DATA / "db/agent.db").exists():
         password = read_password(False)
-    if sandbox in ("auto", "bwrap", "bubblewrap"):
-        print("正在检查执行器沙箱…")
-        subprocess.run(["bash", "scripts/verify-sandbox.sh"], check=True,
-                       env={**os.environ, "WENCY_DOCKER_SUDO": str(int(engine[0] == "sudo"))})
     print("正在构建服务并启动内部 API…")
     subprocess.run([*compose, "--parallel", "1", "build"], check=True)
     up = [*compose, "up", "-d", "--no-build", "--wait", "--wait-timeout", "180"]
@@ -301,15 +270,7 @@ def main():
     parser.add_argument("--init-only", action="store_true", help="仅生成或补齐当前部署的配置文件")
     parser.add_argument("--install-docker", action="store_true", help="在全新 Ubuntu 24.04 安装 Docker，必要时用 sudo 运行 Docker")
     parser.add_argument("--password-stdin", action="store_true", help="首次初始化时从标准输入读取一行管理员密码")
-    global GATEWAY, ENV, DATA, TOKENS, FIELDS
-    parser.add_argument("--gateway", action="store_true", help="独立部署桌面模型网关与共享群服务")
     args = parser.parse_args()
-    if args.gateway:
-        GATEWAY = True
-        ENV = Path(".env.gateway")
-        DATA = Path("data-gateway")
-        TOKENS = ()
-        FIELDS = ("DOMAIN", "PUBLIC_BASE_URL", "AGENT_UID", "AGENT_GID")
     lock = os.open(".", os.O_RDONLY)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

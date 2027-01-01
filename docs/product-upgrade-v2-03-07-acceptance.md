@@ -1,6 +1,6 @@
 # open flow bot 第二轮升级 · 从个人对话到交接工作
 
-**2026-12-30 · 第 03–07 批 · UX06–18**　[升级手册](product-upgrade-v2.md#delivery) · [按步骤试用](#trial) · [本次界面调整](#interface) · [原版 47 张截图](acceptance/v2-03/index.html) · [开放与回退](../DEPLOY.md#ux06-18) · [复验范围](#verification) · [真机和目标环境](#field)
+**2026-12-30 · 第 03–07 批 · UX06–18**　[升级手册](product-upgrade-v2.md#delivery) · [按步骤试用](#trial) · [本次界面调整](#interface) · [原版 47 张截图](acceptance/v2-03/index.html) · [开放与回退](../DEPLOY.md) · [复验范围](#verification) · [真机和目标环境](#field)
 
 一个坐在电脑前、半分钟就能得到答案的人，读完就可以离开。想补一句就继续输入。只有切走后才需要找回进度，只有需要自己作决定时才需要处理。项目交接、站点登录和编程环境都从当前工作进入。
 
@@ -12,6 +12,16 @@
 | 结果需要交付 | 回复旁的「更多」→ 选定用途 | 发送文档、请同事复核或交给同事继续 |
 | 需要多人协作 | 点名后选择「安排协作」，或打开协作项目 | 原对话中的汇总、按版本反馈、轮流接手 |
 | 需要沿用已有现场 | 工作台或项目登录 | 同一编程会话、指定站点 |
+
+## 2027-01-01 · Mac 本机执行与服务端网关
+
+当前运行方式见[部署指南](../DEPLOY.md)和[本机数据边界](tauri-local-agent-rollout.md#数据和权限)。下文的历次验收记录和原始日志保留当时的运行条件。工作区浏览器用例使用独立测试构建，线上站点仅提供管理后台和网关。
+
+- 网关用临时数据库启动，保留旧模式环境变量也只开放网关接口。实际请求个人任务、文件、会话、工作区、入站事件与旧聊天接口，GET 和 POST 都返回 404。检查公开 OpenAPI、配置写入边界、网关进程不创建个人工作目录、数据库断开时就绪检查返回 503。
+- 在 `backend-rs/` 运行 `cargo +1.100.1 test --locked --offline --all-targets --no-fail-fast`。修正队列注入和依赖旧执行器的就绪断言后，复验库测试、onboarding、gateway、executor、hooks、mcp、queue、subagents、备份恢复和文档契约。Rust 1.90 的格式检查和全目标 Clippy 严格检查通过。三个离线评测场景覆盖 30 项常规任务、5 项工具任务和 2 次故障恢复。
+- 在 `admin/` 分别构建管理后台、桌面资源和测试页面。Chromium 1366 × 768 从站点根地址进入生产后台，模拟初始化查询失败，首次重试成功，保存后刷新仍停留在网关总览。另用明暗主题核对用户、模型、配额及失败重试。前端单测修正共享群数据来源断言后复验通过，`npm run lint` 通过。
+- 使用真实本机网关和 Mac Host、临时账号、模拟模型和模拟 Tauri 通信，运行 `WENCY_UI_CHECK=1 WENCY_FEATURE_CHECK=1 npm run test:local-runtime`。另用 `test:desktop`、`test:shared-teams`、`test:team-files`、`test:handoff`、`test:isolation`、`test:workbench`、`test:automation`、`test:routines`、`test:job-history` 和 `test:web` 核对登录、共享、浏览器接管、Seatbelt 隔离、审批、撤权、计划与重启恢复。Tauri 测试 20 项通过，3 项依赖本地应用包、DMG 或 GitHub 网络的测试未运行。
+- 部署脚本 11 项和离线迁移 16 项通过。检查 SSH 上传清单与 Compose 配置，服务仅有 `api`、`admin` 和 `caddy`。本机 Docker 引擎未启动，未验证镜像启动、公网 TLS、正式安装包和真实模型计费。没有执行线上部署或迁移用户数据。复验日志保存在本地 `output/gateway-only/`。
 
 ## 2027-01-01 工具审批与恢复
 
@@ -54,9 +64,17 @@
 - 首次查看英文用户表时，操作按钮遮住创建时间。调整列宽和换行后增加按钮边界检查，复验通过。桌面连接错误曾保留切换前的语言，改为展示时翻译后复验双向切换与已填地址。
 - `npm run desktop:assets -- --outDir "$WENCY_TEST_DESKTOP_DIST"` 与 `npm run test:desktop` 通过。使用模拟 Tauri 接口和本地 API，在 1366 × 768 和 1440 × 1000 核对连接恢复，并检查登录、桌面更新、草稿、发送及连接页和设置页向菜单栏传入的语言。桌面构建提示主资源包超过 500 kB。在 `admin/src-tauri/` 用独立目录运行 `cargo +1.100.1 test --locked --offline tray_locale`，命中 1 项并通过，覆盖菜单文案和未知语言回退。未在 macOS 真机点验菜单，未验证真实推送与目标部署环境。
 
+## 2027-01-01 · 移除工作空间的「事件触发」
+
+在本地网关和本机工作区复现了点击「事件触发」后请求 `/v1/webhooks` 被拒绝。桌面和网页工作空间已移除该入口及页面。旧地址 `/webhooks` 返回偏好设置，`/jobs?trigger=event` 返回任务管理。已有运行记录中的来源统一显示「外部触发」。入站触发接口已移除，历史数据保留。
+
+- 在 `admin/` 使用独立目录运行 `npm run build -- --outDir "$WENCY_TEST_DIST"` 和 `./node_modules/.bin/vite build --mode desktop --outDir "$WENCY_TEST_DESKTOP_DIST"`。两端构建、`npm run lint` 和 `npm test -- src/i18n/index.test.ts` 的 4 项用例通过。
+- Chromium 1366 × 768，临时账号和 SQLite、本地 Rust API、模拟模型。设置 `WEB_TEST_PREVIEW=1` 后运行 `WENCY_TEST_SETTINGS_ONLY=1 npm run test:interface`、`npm run test:job-history`、`npm run test:automation` 和 `npm run test:routines`，均通过。核对两种语言、开发者选项、导航和键盘焦点、加载失败重试、定时任务、执行记录和旧链接。签名事件去重通过接口单独验证。
+- 桌面生产构建使用本地网关和 `desktop-host`，模拟 Tauri 通信和版本检查。核对设置首击、历史对话、英语偏好页模拟 503 后重试、刷新与两个旧地址。保留执行记录的任务筛选，本机与网关均未收到事件管理请求。中英文界面无多余分隔符或遮挡。未打包安装或部署到线上。
+
 ## 2027-01-01 · 工作空间搜索
 
-点击侧栏放大镜或使用任一搜索快捷键，[居中搜索框](acceptance/v2-03/workspace-search-open.png)立即获得焦点，侧栏保留原有列表。输入后只显示[命中的会话、助手和群聊](acceptance/v2-03/workspace-search.png)。按会话标题、助手显示名和群名匹配。方向键选择，Enter 打开，Escape 回到原焦点。弹窗水平居中，顶部距窗口上沿约四分之一屏高。结果向下展开，列表单独滚动。已移除旧综合搜索、消息检索、文件页内的旧检索视图及其返回链接。原有「事件触发」和开发模式的「工作区快照」从设置进入。
+点击侧栏放大镜或使用任一搜索快捷键，[居中搜索框](acceptance/v2-03/workspace-search-open.png)立即获得焦点，侧栏保留原有列表。输入后只显示[命中的会话、助手和群聊](acceptance/v2-03/workspace-search.png)。按会话标题、助手显示名和群名匹配。方向键选择，Enter 打开，Escape 回到原焦点。弹窗水平居中，顶部距窗口上沿约四分之一屏高。结果向下展开，列表单独滚动。已移除旧综合搜索、消息检索、文件页内的旧检索视图及其返回链接。开启开发者选项后，可从设置进入「工作区快照」。
 
 - 在 `admin/` 运行 `npm run build -- --outDir "$WENCY_TEST_DIST"`、`npm run lint` 与 `npm test -- src/workspace/sharedTeams.test.ts src/workspace/recentConversations.test.ts src/workspace/teamTimeline.test.ts`，通过 16 项单测。浏览器使用独立生产预览、本地 Rust API 副本、临时 SQLite、模拟模型与 Chromium 1366 × 768，设置 `WEB_TEST_PREVIEW=1`、`WENCY_TEST_API` 和 `WENCY_TEST_DIST`。
 - `WENCY_TEST_SEARCH_ONLY=1 npm run test:lookup` 通过。移除切换主题的快捷操作后，首次深色复验发现对话页缺少主题监听。用包含工作空间根组件主题监听的版本重新构建，复验深浅主题、点击和两组快捷键、焦点约束与恢复、模拟中文选词、三类跳转、无结果、模拟 503 后重试、刷新与草稿恢复。61 条会话分两次读取，换词后清除上一轮结果。空输入未请求检索，所有弹窗检索请求都限定 `kind=chat`，助手和群聊复用账号列表。会话内的消息定位链接仍能打开原消息。
@@ -101,33 +119,20 @@
 
 ## 2027-01-01 · 管理后台精简
 
-两种部署只保留总览、用户和模型。[完整部署总览](acceptance/v2-03/admin-overview-full.png)与[网关总览](acceptance/v2-03/admin-overview-gateway.png)使用[管理员统计接口](reference.md#admin-usage)，按 UTC 展示全站每日趋势和同期用户 Token 前五名。截图来自临时数据库。页头只显示标题。图表下方第一项为实例服务状态，完整部署接着显示数据库和执行器状态，网关在同一行显示正在推理、待核对用量和共享群聊。
 
 每个账号通过用户列表的[配额](acceptance/v2-03/admin-quota-full.png)设置自己的并发与文件上限。留空的项目沿用运行中实例的默认值。[请求限流](acceptance/v2-03/admin-limits-gateway.png)保留全站规则，按设备说明 API 请求频率，按 IP 说明配对、登录与首次设密频率。本人在列表中改密，其他账号可重置密码。[模型](acceptance/v2-03/admin-models-full.png)为单页，顶部[添加供应商](acceptance/v2-03/admin-providers-full.png)，点击供应商行后在下方查看对应模型。管理操作使用行内图标，[模型路由](acceptance/v2-03/admin-routing-full.png)从供应商列表右上角打开。旧配置书签进入模型页，旧账号书签进入用户列表，原备份、插件、审计日志和 API 文档地址返回总览。工具、执行器与调度等参数由部署环境维护，已有覆盖值继续生效。
 
 本地生产预览使用本机 Rust API、临时 SQLite、模拟模型与执行器，在 Chromium 151 的 1366 × 768 视口复验。长检查日志保存在本机 `output/admin-slim/`。
 
-- 在 `backend-rs/` 使用 Rust 1.100.1，`cargo build --locked --bin api`、`cargo test --locked --test platform admin_usage` 及新增排行用例的单独复验通过。核对两种部署的权限、日期边界、空数据、去重、已调整和待核对金额。七个账号中只返回前五名，分母保留全站 Token。运行 `cargo test --locked --test doc_numbers --test api_types --test openapi_schema` 和 `cargo test --locked --test features openapi_documents_every_route` 通过。
 - 在 `admin/` 执行 `npm run build` 和 `npm run lint` 通过。使用 `WEB_TEST_PREVIEW=1 WENCY_TEST_ADMIN_ONLY=navigation npm run test:interface` 复验[双模式导航](../admin/scripts/check-interface.mjs)。首次截图检查多传了分隔符，修正后又遇到标签切换期间读取旧表单，改为等服务商列表出现再检查保存范围。核对三个入口、单一主标题、无横向溢出、旧书签、近 7 天和近 30 天、鼠标与方向键读数、切换指标、模拟首次 503 后重试和刷新保留周期。
 - `WEB_TEST_PREVIEW=1 WENCY_TEST_ADMIN_ONLY=1 npm run test:interface` 覆盖后台和工作空间本人改密、角色变更失败重试、撤权、账号用量隔离、中文合成输入、取消和焦点恢复。核对模型路由草稿隔离、保存与刷新读回、密钥清除和撤销、限流字段校验失败时零提交、首次保存 503 后重试、保存期间的新输入和取消重启。后台侧栏、登录页与权限提示均无网页用户端链接，窄窗口提示仅核对源码。
-- `WEB_TEST_PREVIEW=1 WENCY_TEST_ADMIN_ONLY=1 node scripts/check-model-discovery.mjs` 通过。模拟服务商返回模型列表后，可编辑连接、设置默认模型和刷新目录。另以临时凭证验证两种部署的密钥保存、留空不回显、清除、恢复环境默认值、重新选择默认模型和刷新读回。原备份与记忆设置保持原值。
 - 撤权后在原总览点击「刷新」，曾复现统计接口返回 403 时旧图表仍在。收到 403 后重新核对账号角色，收起图表并显示「切换账号」。重新构建后原步骤与 `WEB_TEST_PREVIEW=1 WENCY_TEST_ADMIN_ONLY=1 npm run test:interface` 均通过。
-- 移除「当前账号用量」、顶部版本号和「对话准备情况」后，重新构建、代码检查及 `WEB_TEST_PREVIEW=1 WENCY_TEST_ADMIN_ONLY=1 npm run test:interface` 通过。两种部署在 1366 × 768 下完整显示，总览加载和刷新均未请求 `/v1/metrics`、`/v1/workspace/start` 或 `/v1/models`。单独复验 `check-web.mjs` 的初始化重试与模型服务商入口、`check-start.mjs` 的后台预设账号场景，均通过。未连接真实浏览器服务。
-- 移除浏览器服务行和独立告警，将实例状态移到图表下方首项。执行 `npm run build`、`npm run lint` 和 `WEB_TEST_PREVIEW=1 WENCY_TEST_ADMIN_ONLY=navigation npm run test:interface` 通过。首次检查把底部「实例服务降级」匹配成了旧页头文字，改为分别核对页头和各项状态。两种部署的状态栏均完整显示在 1366 × 768 视口内。完整部署模拟执行器离线与浏览器服务异常，底部显示实例服务降级、数据库正常和执行器离线，刷新后恢复。后端仍按原规则汇总健康状态。
-- [完整部署用户列表](acceptance/v2-03/admin-users-full.png)和[网关用户列表](acceptance/v2-03/admin-users-gateway.png)删除「资源」和展开面板。一次 `GET /v1/users` 返回累计 Token、累计费用和当前服务器文件占用。完整部署计入估算费用，网关只计已结算及已调整金额。按用户分别汇总用量和文件，核对重复文件、无用量和已停用账号、不同账号使用相同文件、未授权及撤权。Rust 1.100.1 下 `cargo test --locked --test platform admin_usage` 的 4 项、`cargo test --locked --test shared_teams shared_teams_staged_files_and_atomic_post`、API 类型和 OpenAPI 检查通过。新增查询后同步 SQL 计数，`cargo test --locked --test doc_numbers --test openapi_schema` 与 `cargo build --locked --bin api` 通过。
 - 更新用户列表后，`npm run build`、`npm run lint`、`WEB_TEST_PREVIEW=1 WENCY_TEST_ADMIN_ONLY=1 npm run test:interface` 通过。在 1366 × 768 下核对舒适和紧凑密度、表格宽度、无逐个资源请求、刷新 503 后重试、改密、角色变更、禁用与删除前取消及焦点恢复。两次上传同一文件，列表显示 1.5 KB。用本地上传接口补充文件后刷新，列表显示 2.3 KB，悬停可查看精确的 2,318 字节。单独核对了 `check-isolation.mjs` 的列表读数，未运行整套执行器隔离检查。
-- 两种部署的用户列表和网关总览的累计 Token 用量采用 K、M、B、T，悬停显示原数。运行 `npm test -- src/api.test.ts`（26 项）、`npm run build`、`npm run lint`、`WEB_TEST_PREVIEW=1 WENCY_TEST_ADMIN_ONLY=navigation npm run test:interface` 通过。覆盖零值、缺失值、小数舍入及单位进位。临时库增加一条 40 天前的用量记录，在 1366 × 768 下核对 837.9K、2.09M、1.25B、精确数字、两种密度和刷新失败后重试，近 7 天和近 30 天的统计口径保持不变。
 - 个人配额使用迁移 0094。Rust 1.100.1 的 `cargo test --locked` 按 `user_quota` 筛选 platform、inference、queue、upgrade_v2，验证旧库升级、写入读回、独立继承、撤权、恢复默认、并发升降与删除清理。共享群文件测试先因低配额触发 413，掩盖原有非法提及的 403。分开设置两步的配额后，原权限断言和超限无写入均通过。另核对调度、Webhook、OpenAI 兼容请求、配对与登录分组、设备限流、类型和接口文档。日志为 `output/admin-slim/quota-{check,migration,related}.log`。
-- `npm run build`、`npm run lint` 和 `WEB_TEST_PREVIEW=1 WENCY_TEST_ADMIN_ONLY=1 npm run test:interface` 通过。两种部署核对配额焦点、键盘保存、越界校验、503 后保留输入重试、刷新读回、其他账号隔离、还原默认及限流说明随输入变化。完整部署把已用 1.5 KB 的账号调至 1 KB，原文件保留，新上传返回 413，恢复后同一文件上传成功。页面截图使用本地测试数据。日志为 `output/admin-slim/quota-admin.log`。
-- 模型单页在 `admin/` 通过 `npm run build`、`npm run lint`、`WEB_TEST_PREVIEW=1 WENCY_TEST_ADMIN_ONLY=navigation node scripts/check-interface.mjs` 与 `WEB_TEST_PREVIEW=1 WENCY_TEST_ADMIN_ONLY=navigation npm run test:models`。两种部署验证点击和键盘切换、刷新保持选择、密钥清除与撤销、输入法合成、取消和焦点、路由范围及重新打开。使用模拟供应商核对添加、自动发现、失败重试、填写模型 ID、启停和删除，验证星标写入当前账号及模型设置对话框的保存、上限和清除。修正脚本同名变量，并等待切换后的目标表格显示再断言。单独复验初始化 503 恢复、空实例添加入口、预置连接和旧路由书签。模型设置截图曾捕获弹窗入场动画，改为减少动态效果并检查输入焦点和不透明度，单独复跑 `check-model-capabilities.mjs` 通过。日志在 `output/admin-slim/model-*.log`。
-- 管理后台浏览器标题固定为 OpenFlow，登录页、侧栏和标签页共用[新图标](../admin/src/assets/openflow.svg)。`npm run build`、`npm run lint` 通过。在 `admin/` 设置 `WEB_TEST_PREVIEW=1 WENCY_TEST_ADMIN_ONLY=navigation`，运行 `node scripts/check-interface.mjs`、`node scripts/check-model-discovery.mjs`、`node scripts/check-model-capabilities.mjs` 通过。完整部署和网关的三个页面均核对标题、图标加载及其与标签页图标的地址一致。单独复验初始化 503 重试、刷新和退出时发现登录页未跟随系统切换深色。后台登录路由接入现有主题逻辑后复验通过，工作空间登录页标题和图标保持原样。日志见 `output/admin-slim/brand-*.log`。
 - 登录后的侧栏在 OpenFlow 右侧显示 `/v1/health` 返回的实例版本，总览页头和浏览器标题保持原样。构建、静态检查、双模式导航与模型发现、模型设置专项通过。模拟首次 503 后重试、版本变更再刷新，核对浅色和深色下的显示。首次进总览、直接打开模型页、从模型切到用户、再回总览分别发起 1、1、0、1 次健康检查。日志见 `output/admin-slim/version-*.log`。
-- 侧栏移除密度切换，表格和导航固定使用舒适间距。`npm run build`、`npm run lint`、`WEB_TEST_PREVIEW=1 WENCY_TEST_ADMIN_ONLY=navigation npm run test:interface` 通过。完整部署使用默认设置，网关预置旧的紧凑偏好后刷新。两者的用户表格与导航项上内边距分别为 12 和 8 像素。复验主题切换、退出登录及请求失败后重试。日志见 `output/admin-slim/density-*.log`。
 - 根目录 `python3 -B scripts/check-deploy.py` 的 9 个用例通过。部署提示改为从「模型 → 添加供应商」接入服务。未执行容器重启、真实外部模型调用、系统输入法或线上部署验证。
 
-- [模型列表](acceptance/v2-03/admin-models-full.png)的供应商和模型名称改为单行。预置连接显示接口名称，自定义连接沿用原名，悬停查看服务地址，模型显示名悬停查看 ID。当前账号默认模型使用实心星标。设置 `WEB_TEST_PREVIEW=1 WENCY_TEST_ADMIN_ONLY=navigation` 后运行 `npm run test:models` 与 `node scripts/check-interface.mjs` 通过。加深星标后单独复验自动发现、模型设置和两种部署导航，核对失败重试、键盘选择、星标保存、地址与 ID 查看和表格宽度。使用本机模拟供应商，日志在 `output/openflow/`。
 
-- 网关总览移除底部三项累计指标。选择「全部」后，顶部的 Token 用量、推理请求和已结算费用与网关累计统计一致。按 1366 × 768 复验两种部署的导航、周期切换、键盘读数和模拟 503 后重试。使用网关独立构建与临时数据库复验空数据、刷新和 41 天历史，确认四项状态在同一行。前端构建和静态检查通过。后端 `admin_usage`、`openapi_schema`、`api_types` 共 9 项通过，覆盖 401 天历史与管理员权限。日志见 `output/admin-slim/overview-*.log`。
 
 ## 2027-01-01 · macOS 窗口与侧栏
 
@@ -143,7 +148,7 @@
 
 - 桌面端和管理后台共用 [OpenFlow 图标](../admin/src/assets/openflow.svg)。用 Tauri 的 `icon` 命令生成 macOS 图标，`node scripts/pwa-icons.mjs` 导出网页图标。`npm run build`、`npm run lint`、`npm test -- src/desktop/native.test.ts src/hooks.test.tsx`（18 项）、`npm run test:desktop`、`node scripts/check-skill-market.mjs --web-only` 通过。模拟 Tauri 通信连接本机 API，核对 1366 × 768 下的连接页、登录、侧栏、标题、重载、失败恢复及旧技能显示名。
 - 使用 Rust 1.100.1，`admin/src-tauri` 的 `cargo test --locked` 通过 7 项。在 `admin/` 执行 `node scripts/stage-host.mjs` 与 `./node_modules/.bin/tauri build --ci --bundles app --config src-tauri/tauri.host.conf.json -- --locked`。沙箱内文件监听启动失败，在沙箱外完成打包。Apple 芯片版 OpenFlow.app 通过 `--check-local-runtime`，ZIP 解压后核对应用名、图标和标识，`codesign --verify --deep --strict` 通过。日志见 `output/openflow/`。本机临时签名构建需要重新登录。未做 Apple 公证、系统菜单与通知实机操作或线上部署。
-- OpenFlow 0.1.0 打包复验。在 `admin/` 运行 `npm run build`、`npm run lint` 和 `npm test`，208 项单测通过。Web ZIP 内 85 个文件与 `dist/` 逐个一致。将 `WENCY_TEST_DIST` 指向解压目录，运行 `WEB_TEST_PREVIEW=1 WENCY_TEST_ADMIN_ONLY=1 npm run test:interface`。使用临时数据库、本机 API 和模拟模型，在 1366 × 768 下核对改密和角色变更，再分别验证完整服务和网关的配额、导航与失败恢复，均通过。使用 `RUSTUP_TOOLCHAIN=1.100.1 CI=true npm run desktop:build` 生成 Apple 芯片版 DMG，`npm run test:desktop` 使用模拟原生接口通过登录、切换服务器和单次发送检查。只读挂载后确认应用与构建目录一致，镜像校验、临时签名验证和包内 `--check-local-runtime` 通过。未做 Apple 公证和线上部署。日志保存在本机 `output/openflow-release/logs/`。
+- OpenFlow 0.1.0 打包复验。在 `admin/` 运行 `npm run build`、`npm run lint` 和 `npm test`，208 项单测通过。Web ZIP 内 85 个文件与 `dist/` 逐个一致。将 `WENCY_TEST_DIST` 指向解压目录，运行 `WEB_TEST_PREVIEW=1 WENCY_TEST_ADMIN_ONLY=1 npm run test:interface`。使用临时数据库、本机 API 和模拟模型，在 1366 × 768 下核对改密和角色变更，再验证网关的配额、导航与失败恢复，均通过。使用 `RUSTUP_TOOLCHAIN=1.100.1 CI=true npm run desktop:build` 生成 Apple 芯片版 DMG，`npm run test:desktop` 使用模拟原生接口通过登录、切换服务器和单次发送检查。只读挂载后确认应用与构建目录一致，镜像校验、临时签名验证和包内 `--check-local-runtime` 通过。未做 Apple 公证和线上部署。日志保存在本机 `output/openflow-release/logs/`。
 
 此前的项目更名记录如下。
 
@@ -162,7 +167,6 @@
 - `WEB_TEST_PREVIEW=1 node scripts/check-conversation-menu.mjs` 和 `WEB_TEST_PREVIEW=1 npm run test:activity` 覆盖置顶与取消、模拟中文选词、改名、导出、跨设备未读同步、通知定位和旧链接返回历史列表。
 - 用 `./node_modules/.bin/vite build --mode desktop` 生成桌面资源后运行 `npm run test:desktop`，在 1366 × 768、1440 × 1000 通过连接、退出、更换服务器和草稿检查。使用模拟 Tauri 接口，未验证原生应用、系统输入法和线上部署。
 
-**退出登录确认**　修复前，工作空间首次点击就清除了测试草稿，后台首次点击也直接回到登录页。修复后用上述设置专项和 `WEB_TEST_PREVIEW=1 WENCY_TEST_ADMIN_ONLY=navigation npm run test:interface` 复验工作空间、完整部署和网关后台。首次点击只打开确认框并聚焦「取消」，点击取消或按 Escape 后焦点回到原按钮，登录状态和草稿保持原样。确认后才清除凭证和个人对话草稿。模拟 Tauri 测试也验证了确认前凭证仍在。
 
 界面语言切换接入后，用隔离生产构建、本机 API、临时 SQLite 和 Chromium 1366 × 768 补验了后台中英文弹窗、共享群聊侧栏退出、点击遮罩取消、Tab 循环、刷新后草稿恢复和确认后两端同步退出。构建、相关文件 ESLint、文案及样式检查通过。全项目 lint 复验遇到其他组件的 `locale` 依赖问题，日志见 `output/logout-confirm/`。未验证原生安装包和线上部署。
 
@@ -311,7 +315,7 @@
 <a id="trial"></a>
 ## 逐项试用
 
-先按[部署说明](../DEPLOY.md#ux06-18)为试用账号开启对应能力。使用装有同版 Web 客户端的两个独立浏览器环境。甲在两端分别登录，乙和丙用不同账号。甲创建测试项目，邀请乙为执行者、丙为观察者。为甲准备至少两位可用助手，另为乙准备自己的助手。以下示例使用可替换的测试资料。每项标题后的链接可查看场景原图和相应脚本。
+先按[部署说明](../DEPLOY.md)为试用账号开启对应能力。使用装有同版 Web 客户端的两个独立浏览器环境。甲在两端分别登录，乙和丙用不同账号。甲创建测试项目，邀请乙为执行者、丙为观察者。为甲准备至少两位可用助手，另为乙准备自己的助手。以下示例使用可替换的测试资料。每项标题后的链接可查看场景原图和相应脚本。
 
 ### 先在手机发送，再到电脑查看结果
 
@@ -576,14 +580,13 @@
 2. 普通回复保留「复制」，移除「详情」和「执行详情」。未开放分享或文档投递时省去「更多」。复制回复后保留原草稿。个人技能在「技能」中管理，正式交付的版本保留独立的验收流程。
 3. 桌面输入「以后每周五上午 9 点帮我核对项目进度」，触屏输入「以后每月十五号早上九点半盘点库存」。输入时没有计划表单，发送后直接启用，回复显示下次执行时间和时区。重试同一条消息仅创建一条任务。问题、缺少时间或助手无权管理任务时均不自动创建。
 4. 从侧栏进入「定时任务」，按任务名称找到对应记录，修改或暂停后刷新核对。模拟调度器停机并恢复，从运行记录查看错过的时间范围。起草补办要求时，保留原输入框中的草稿，由用户决定是否发送。
-5. 从「设置 → 事件触发」新建事件任务，设置事件名称、提示词与接收对话。由受信任系统发送签名事件，相同 `id` 的并发与重复投递只生成一个回合，其他事件保持独立。事件验证和去重参考[Webhook 投递实践](https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks)。
 6. 以纽约时区排队发送「每周五上午9点检查库存」，重放请求并核对任务的时区、时间及数量。另发「10秒后提醒我核对更新」，等待真实调度器执行，核对仅有一次运行、结果回到原对话、任务自动停用。
 7. 同一对话创建两条任务，发送「把刚才的任务改成每周一上午9点」，核对只有后一条改期，任务编号、时区与内容保持不变。在原对话暂停、改期、恢复。执行一次并保存运行记录，再发送「取消这个任务」。核对回复为「已暂停」、下次执行时间清空、审批数为零。重发「以后不执行了」，检查同一任务的历史结果保持不变，另一条任务仍启用。重新查看历史，恢复原任务，对明确的「删除这个任务」选择「保留任务」。其他对话无法凭同名指令操作。
 8. 在桌面和手机启动一次「更新周报」。等待执行开始，用键盘或触摸点按「停止本次执行」。核对本次运行与关联回合都已停止、模型请求断开、原下次执行时间保持不变。用其他账号及上一轮的运行编号重放请求，分别得到 404 和 409。再次运行完成，历史包含两次已停止及一次已完成。
 
 #### 定时任务管理与执行记录 · 2026-12-31
 
-侧栏「定时任务」只保留「任务管理」和「执行记录」。旧入口 `/goals` 返回任务管理，已存目标数据和后端接口保留。`/jobs?trigger=event` 转到独立的 `/webhooks`。按[已有执行记录交互对照](progress-acceptance.md#patterns)保留原对话定位。汇总以任务运行记录为准，能查到没有对话回合的命令任务。
+侧栏「定时任务」只保留「任务管理」和「执行记录」。旧入口 `/goals` 返回任务管理，已存目标数据和后端接口保留。按[已有执行记录交互对照](progress-acceptance.md#patterns)保留原对话定位。汇总以任务运行记录为准，能查到没有对话回合的命令任务。
 
 - 在 `admin/` 执行 `npm run build -- --outDir "$WENCY_TEST_DIST"`、`npm run lint`，生产构建、类型、文案和样式检查通过。使用独立构建的 `WENCY_TEST_API` 和上述生产预览，执行 `WEB_TEST_PREVIEW=1 npm run test:job-history`、`WEB_TEST_PREVIEW=1 npm run test:progress -- --archive-only`，均通过。Chromium 1366 × 768，临时 SQLite 与账号，本地 Rust API、模拟模型。实际手动运行一次文字任务，命令历史和失败数据通过测试库写入。检查正常空列表、普通对话隔离、侧栏摘要、搜索和模拟中文选词、首次运行、输出、失败脱敏、键盘焦点、执行详情与原对话、按任务筛选、翻页、刷新、首次加载 503 后重试、旧链接及详情开关。任务完成通知短暂遮住刷新按钮，移至筛选框旁后复验通过。翻页检查改为等到目标游标和对应记录出现后再展开输出。
 - 在 `backend-rs/` 使用 Rust 1.100.1、独立构建目录和 `cargo test --locked --offline`。运行 `--test jobs -- job_history run_job_creates_conversation_and_turn no_agent_job_runs_command` 涉及的 3 项用例，另用 `--test api_types --test doc_numbers --test openapi_schema --test features -- generated_ openapi_ sql_layer_counts` 核对 8 项契约和文档检查。补齐测试数据的 UTC 时区并允许本机模拟执行器监听回环端口后，失败两项复验通过。验证同一开始时间的稳定分页、账号和筛选范围、命令执行及回合关联。未使用真实模型、生产数据或目标部署环境。
@@ -683,7 +686,7 @@
 
 | 入口 | 操作与验收依据 |
 | --- | --- |
-| 新装与升级 | 从 [.env.example](../.env.example) 读入预设，逐项核对 `/me` 的六项能力和默认排队。普通回复不创建验收请求。未配置预设的旧实例沿用单项开关。 |
+| 新装与升级 | 从 [Mac Host](../admin/src-tauri/src/host.rs) 读入预设，逐项核对 `/me` 的六项能力和默认排队。普通回复不创建验收请求。未配置预设的旧实例沿用单项开关。 |
 | 计划、触发器与委派 | [自动化专项](../admin/scripts/check-automation.mjs)从聊天和管理页面创建暂停任务，读回空的下次运行时间。启用前取消、再确认，检查刷新结果。手机批准后桌面显示结果，重复提交返回 409，其他账号访问返回 404。审批期间修改计划或收回工具权限，原请求不再执行。拒绝删除后计划仍保持启用。普通委派本身无需审批，委派中的工具按各自后果分级。 |
 | 定时任务的执行周期 | 参考 [Codex 的常规与高级调度设置](https://learn.chatgpt.com/docs/automations?surface=app)，高级设置沿用 open flow bot 的 Cron 格式。隔离生产构建配合本机 API，在 Chromium 桌面和 320px 触屏模拟中验证单次指定时间、单次延迟、每隔、每天、每周多选、每月和高级规则的创建、回显和改名。过期时间、过短间隔、漏选执行日、错误时区和无效 Cron 均可原位修正。已启用任务只改名称后，下次运行时间保持不变。[周期转换测试](../admin/src/pages/jobSchedule.test.ts)与例行计划测试共 40 项通过，构建与 lint 通过。未验证真机和实际到点执行。 |
 | 凭证 | 使用随机自定义明文模拟命令输出、Hook 输入与替换、跨片段回复，核对下一次模型请求、消息、事件、审批、审计、投递和运行记录。库测试检查账号隔离、更新、删除及解密失败。原始用户输入、既有文件和历史记录不回写。 |
@@ -715,7 +718,7 @@
 
 ```bash
 cargo +1.100.1 test --locked --test doc_numbers --test schema_snapshot --test jobs --test platform --test approvals --test hooks --test tools --test mcp --test features --lib --no-fail-fast
-cargo +1.100.1 build --locked --bin api --bin executor
+cargo +1.100.1 build --locked --bin api --examples
 cargo +1.90.0 fmt --all -- --check
 cargo +1.90.0 clippy --locked --offline --all-targets -- -D warnings
 ```
@@ -898,7 +901,7 @@ cargo +1.100.1 test --locked --test openapi_schema every_schema_reference_resolv
 
 | 验证层 | 覆盖内容 | 入口 |
 | --- | --- | --- |
-| 旧库与配置 | 在 0065 写入历史对话、通知、待发队列、Webhook、CLI 记录和待核对回执，迁移至 0076 并再启动。检查未读定位、队列、回执与设备撤销清理。在 0075 写入与文件编号顺序不同的原附件，再升级、复制和整理数据库 | [升级用例](../backend-rs/tests/upgrade_v2.rs) · [试用与回退](../DEPLOY.md#ux06-18) |
+| 旧库与配置 | 在 0065 写入历史对话、通知、待发队列、Webhook、CLI 记录和待核对回执，迁移至 0076 并再启动。检查未读定位、队列、回执与设备撤销清理。在 0075 写入与文件编号顺序不同的原附件，再升级、复制和整理数据库 | [升级用例](../backend-rs/tests/upgrade_v2.rs) · [试用与回退](../DEPLOY.md) |
 | Rust 服务 | 账号隔离、持久化、权限与会话、预算、程序与工具、生成类型和接口定义 | [测试目录](../backend-rs/tests/) · [接口契约](../backend-rs/openapi.json) |
 | Web 客户端 | 类型、界面文案、交互单测与生产构建。通用检查覆盖 29 个页面和 320、390、768、1440 四档宽度。专项场景另外使用窄屏和矮屏 | [复现命令和依赖](../admin/README.md#ux06-18-qa) · [脚本](../admin/scripts/) |
 | 跨服务 | 独立 Apache 的认证和读写，隔离浏览器登录和撤销，真实 CLI 进程、Git 工作树与提交。故障、并发、重复回执及权限变动分别复验 | [文档服务](../admin/scripts/check-documents.mjs) · [站点状态](../admin/scripts/check-places.mjs) · [编程会话](../admin/scripts/check-code-threads.mjs) |
@@ -937,7 +940,7 @@ node ../eval/run.mjs --stability 2
 
 - 第 03–06 批按实际用户路径验收。第 07 批每项完成「先交付」，相关「再扩展」依据用户需要决定。普通账号按权限看到相应入口，部署者可以独立控制试用名单。已有明确交付和审批约定的工作继续遵循原授权。
 - 先在目标部署用两个试用身份和一台实际手机重复通知、复核交接、回复播报、相机及后台恢复。按需要核对外部服务真实账号、文件权限、登录有效期、模型账单和目标执行器的系统沙箱。本地回归证明应用链路，模型答复质量、真机送达率和线上使用收益需要独立观察。
-- [兼容、开放与停用](../DEPLOY.md#ux06-18)包含备份、按账号开启、服务重建与回退顺序。停用前先在原入口核对待处理回执、仍有效的授权与已启动的执行。
+- [兼容、开放与停用](../DEPLOY.md)包含备份、按账号开启、服务重建与回退顺序。停用前先在原入口核对待处理回执、仍有效的授权与已启动的执行。
 
 <a id="field"></a>
 ### 目标环境复验清单

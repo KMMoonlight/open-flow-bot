@@ -16,7 +16,7 @@
 ## 容易遗漏的行为
 
 - **会话与用户隔离**　同一账号的 Bot 共享部分资源，跨账号访问仍需核对资源归属。共享项目还要验证成员角色和当前授权。
-- **重启与任务恢复**　部署只运行一个 API 实例。回合通过 `TurnQueue` 交给进程内的 `InProcessQueue`。重启后，有有效检查点的交互任务由用户手动恢复。待发消息的自动派发另受[队列开关](../DEPLOY.md#conversation-queue)控制。
+- **重启与任务恢复**　部署只运行一个 API 实例。回合通过 `TurnQueue` 交给进程内的 `InProcessQueue`。重启后，有有效检查点的交互任务由用户手动恢复。待发消息的自动派发另受[队列开关](../DEPLOY.md)控制。
 - **前端数据刷新**　[useAsync](../admin/src/hooks.ts) 在切换查询条件时清理旧结果，同条件刷新时保留已有数据。测试应覆盖旧请求迟到、保存时继续输入，以及 Bot 和会话列表按资源刷新。
 - **聊天与断线**　[聊天订阅](../admin/src/workspace/useChatFeed.ts) 需要处理消息分页、流式草稿、迟到的事件和断线重连。复验步骤见[原对话内完成工作](product-upgrade-v2-02-acceptance.md#verification)。
 

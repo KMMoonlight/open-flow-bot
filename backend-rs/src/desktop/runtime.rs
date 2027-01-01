@@ -40,7 +40,6 @@ impl Workspace {
             "账号已切换"
         );
         let mut config = Config::from_env()?;
-        ensure!(!config.gateway_only);
         config.ensure_dirs()?;
         let lock = File::options()
             .create(true)
@@ -57,7 +56,6 @@ impl Workspace {
             executor.sandbox_mode == SandboxMode::Seatbelt && !executor.sandbox_network,
             "本机沙箱检查失败"
         );
-        executor.token = uuid::Uuid::new_v4().to_string();
         let browser = super::browser::launch(&mut executor, &config.data_dir).await;
         config.browser_enabled = browser.is_some();
         config.provider_retries = 1;
@@ -94,7 +92,7 @@ impl Workspace {
         tokio::spawn(async move {
             let _ = mcp.refresh_all().await;
         });
-        let router = routes::app(state.clone());
+        let router = routes::workspace(state.clone());
         if gateway.identity["shared_teams"] == 1 {
             tokio::spawn(gateway.clone().run_groups(state.db.clone()));
         }
@@ -105,7 +103,8 @@ impl Workspace {
                 tokio::time::sleep(Duration::from_secs(30)).await;
                 match gateway.get("/v1/capabilities").await {
                     Ok(v)
-                        if v["local_agent"] == true
+                        if v["mode"] == "gateway"
+                            && v["local_agent"] == true
                             && v["device_id"] == gateway.identity["device_id"]
                             && v["user_id"] == gateway.identity["user_id"] =>
                     {
@@ -170,7 +169,6 @@ impl Workspace {
                     | "files"
                     | "goals"
                     | "heartbeat"
-                    | "hooks"
                     | "job-runs"
                     | "jobs"
                     | "lifecycle-hooks"

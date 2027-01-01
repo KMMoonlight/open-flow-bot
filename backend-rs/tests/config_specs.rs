@@ -105,7 +105,6 @@ const KEYS: &[&str] = &[
     "PUSH_WEBHOOK_URL",
     "OTEL_EXPORTER_OTLP_ENDPOINT",
     "EXECUTE_CODE_BRIDGE_HOST",
-    "EXECUTOR_URL",
     "TURN_INLINE",
     "BACKUP_ENABLED",
     "BACKUP_INTERVAL_HOURS",
@@ -183,6 +182,7 @@ fn reference_doc_key_counts_match_the_code() {
         false,
     );
     let described: usize = description
+        .gateway()
         .sections
         .iter()
         .flat_map(|section| &section.groups)

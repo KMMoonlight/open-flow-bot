@@ -327,25 +327,3 @@ pub async fn record_gap(db: &SqlitePool, gap: JobGap) -> Result<(), sqlx::Error>
     .await?;
     Ok(())
 }
-
-#[derive(serde::Serialize, ts_rs::TS, sqlx::FromRow)]
-pub struct EventPlan {
-    pub id: String,
-    pub name: String,
-    pub event_name: String,
-    pub prompt_template: String,
-    pub enabled: bool,
-    pub last_status: Option<String>,
-}
-
-pub async fn event_plans(
-    db: &SqlitePool,
-    user: &str,
-    conversation: &str,
-) -> Result<Vec<EventPlan>, sqlx::Error> {
-    sqlx::query_as("SELECT h.id,h.name,h.event_name,h.prompt_template,h.enabled,
-      (SELECT COALESCE(t.status,d.status) FROM webhook_deliveries d LEFT JOIN turns t ON t.id=d.turn_id
-       WHERE d.webhook_id=h.id ORDER BY d.created_at DESC,d.rowid DESC LIMIT 1) AS last_status
-      FROM webhooks h WHERE h.user_id=? AND h.conversation_id=? AND h.event_name IS NOT NULL
-      ORDER BY h.created_at DESC").bind(user).bind(conversation).fetch_all(db).await
-}

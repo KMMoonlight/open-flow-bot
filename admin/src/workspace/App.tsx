@@ -23,7 +23,6 @@ const BotsPage = lazy(() => import("@/pages/Bots").then(m => ({ default: m.BotsP
 const JobsPage = lazy(() => import("@/pages/Jobs").then(m => ({ default: m.JobsPage })));
 const McpPage = lazy(() => import("@/pages/Mcp").then(m => ({ default: m.McpPage })));
 const SkillsPage = lazy(() => import("@/pages/Skills").then(m => ({ default: m.SkillsPage })));
-const WebhooksPage = lazy(() => import("@/pages/Webhooks").then(m => ({ default: m.WebhooksPage })));
 const SnapshotsPage = lazy(() => import("@/pages/Snapshots").then(m => ({ default: m.SnapshotsPage })));
 const HooksPage = lazy(() => import("@/pages/Hooks").then(m => ({ default: m.HooksPage })));
 const AccountPage = lazy(() => import("@/pages/Account").then(m => ({ default: m.AccountPage })));
@@ -83,8 +82,8 @@ export function WorkspaceApp() {
       <Route path="skills" element={<SkillsPage />} />
       <Route path="goals" element={<Navigate to="/jobs" replace />} />
       <Route path="hooks" element={<Navigate to="/settings/hooks" replace />} />
+      <Route path="webhooks" element={<Navigate to="/settings" replace />} />
       <Route element={<SettingsLayout />}>
-        <Route path="webhooks" element={<WebhooksPage />} />
         <Route path="snapshots" element={<SnapshotsPage />} />
         <Route path="settings" element={<SettingsPage />}>
           <Route path="hooks" element={<HooksPage />} />

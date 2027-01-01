@@ -8,12 +8,12 @@ import type { UsageDay } from "@/api-types/UsageDay";
 import { useAsync } from "@/hooks";
 import { Button, Card, CardHeader, ErrorBanner, LoadingRows, Tabs, cn } from "@/components/ui";
 
-type Metric = Exclude<keyof UsageDay, "date">;
+type Metric = Exclude<keyof UsageDay, "date" | "turns">;
 const periods = [
   { value: "7", get label() { return tr("近 7 天"); } },
   { value: "30", get label() { return tr("近 30 天"); } },
+  { value: "all", get label() { return tr("全部"); } },
 ];
-const gatewayPeriods = [...periods, { value: "all", get label() { return tr("全部"); } }];
 
 function display(metric: Metric, value: number) {
   return metric === "cost_usd"
@@ -138,8 +138,7 @@ function Ranking({ data, total }: { data: AdminUsage; total: number }) {
   );
 }
 
-export function UsagePanel({ gateway, refreshing, onRefresh }: {
-  gateway: boolean;
+export function UsagePanel({ refreshing, onRefresh }: {
   refreshing: boolean;
   onRefresh: () => void;
 }) {
@@ -157,13 +156,10 @@ export function UsagePanel({ gateway, refreshing, onRefresh }: {
   const labels: Record<Metric, string> = {
     tokens: tr("Token 用量"),
     active_users: tr("活跃用户"),
-    turns: tr("对话轮次"),
     requests: tr("推理请求"),
-    cost_usd: gateway ? tr("已结算费用") : tr("估算费用"),
+    cost_usd: tr("已结算费用"),
   };
-  const metrics: Metric[] = gateway
-    ? ["tokens", "requests", "active_users", "cost_usd"]
-    : ["tokens", "turns", "requests", "active_users", "cost_usd"];
+  const metrics: Metric[] = ["tokens", "requests", "active_users", "cost_usd"];
   const total = (key: Metric) => key === "active_users" ? data?.active_users ?? 0 :
     data?.daily.reduce((sum, day) => sum + day[key], 0) ?? 0;
   return (
@@ -173,7 +169,7 @@ export function UsagePanel({ gateway, refreshing, onRefresh }: {
           {data && <span className="mr-2 text-meta tabular-nums text-ink-muted">
             {data.daily[0].date}{data.daily.length > 1 && tr(" 至 {0}", data.daily.at(-1)?.date)} UTC
           </span>}
-          <Tabs ariaLabel={tr("统计周期")} items={gateway ? gatewayPeriods : periods} value={days} onChange={setDays} />
+          <Tabs ariaLabel={tr("统计周期")} items={periods} value={days} onChange={setDays} />
           <Button size="sm" icon={RefreshCw} loading={loading || refreshing} onClick={() => { reload(); onRefresh(); }}>{tr("刷新")}</Button>
         </>
       } />
@@ -181,7 +177,7 @@ export function UsagePanel({ gateway, refreshing, onRefresh }: {
       {loading && !data && <LoadingRows rows={5} columns={4} />}
       {data && !error && (
         <>
-          <div role="group" aria-label={tr("趋势指标")} className={cn("grid divide-x divide-hairline border-b border-hairline", gateway ? "grid-cols-4" : "grid-cols-5")}>
+          <div role="group" aria-label={tr("趋势指标")} className="grid grid-cols-4 divide-x divide-hairline border-b border-hairline">
             {metrics.map(key => {
               const value = total(key);
               const exact = display(key, value);

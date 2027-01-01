@@ -21,10 +21,9 @@ use personal_agent_backend::services::users;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    dotenvy::dotenv().ok();
+    dotenvy::from_filename(".env.gateway").ok();
     let args: Vec<String> = std::env::args().collect();
-    let config = Config::from_env()?;
-    config.ensure_dirs()?;
+    let config = Config::gateway_env()?;
     if args.get(1).map(String::as_str) == Some("restore") {
         let Some(source) = args.get(2) else {
             eprintln!("usage: admin restore <backup-dir|backup.zip|backup.wba>");
@@ -140,16 +139,9 @@ async fn main() -> anyhow::Result<()> {
                 if let Some((revoked, cancelled)) =
                     db::account_limits::suspend(&pool, user_id).await?
                 {
-                    let stopped = users::sync_execution(
-                        &pool,
-                        &personal_agent_backend::agent::executor_client::ExecutorClient::new(
-                            &config,
-                        ),
-                        user_id,
-                    )
-                    .await;
+                    db::account_limits::clear_pending(&pool, user_id).await?;
                     println!(
-                        "disabled ({revoked} device tokens revoked, {cancelled} turns cancelled, stopped process groups: {stopped:?})"
+                        "disabled ({revoked} device tokens revoked, {cancelled} turns cancelled)"
                     );
                 } else {
                     println!("user not found or already disabled");
@@ -161,14 +153,7 @@ async fn main() -> anyhow::Result<()> {
                     std::process::exit(2);
                 };
                 if users::enable_user(&pool, user_id).await? {
-                    let _ = users::sync_execution(
-                        &pool,
-                        &personal_agent_backend::agent::executor_client::ExecutorClient::new(
-                            &config,
-                        ),
-                        user_id,
-                    )
-                    .await;
+                    db::account_limits::clear_pending(&pool, user_id).await?;
                     println!("enabled");
                 } else {
                     println!("user not found or already active");

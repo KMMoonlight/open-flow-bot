@@ -20,7 +20,7 @@ import { JobRunStatus } from "./JobRunStatus";
 const triggers: Record<string, string> = localizedLabels({
   manual: "手动运行",
   schedule: "按计划运行",
-  webhook: "事件触发",
+  webhook: "外部触发",
 });
 
 function RunDetails({ turn, token, close }: { turn: string; token: string; close: () => void }) {

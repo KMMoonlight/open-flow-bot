@@ -21,10 +21,8 @@ pub async fn admin_usage(
 ) -> ApiResult<Json<AdminUsage>> {
     let today = chrono::Utc::now().date_naive();
     if query.all {
-        if !state.config.gateway_only || query.days.is_some() {
-            return Err(ApiError::BadRequest(
-                "全部用量仅限网关，请单独使用 all=true".into(),
-            ));
+        if query.days.is_some() {
+            return Err(ApiError::BadRequest("请单独使用 all=true".into()));
         }
         return Ok(Json(
             crate::db::metrics::gateway_usage_all(&state.db, today).await?,
@@ -34,8 +32,7 @@ pub async fn admin_usage(
     if !matches!(days, 7 | 30) {
         return Err(ApiError::BadRequest("请选择近 7 天或近 30 天".into()));
     }
-    let usage =
-        crate::db::metrics::admin_usage(&state.db, state.config.gateway_only, today, days).await?;
+    let usage = crate::db::metrics::admin_usage(&state.db, today, days).await?;
     Ok(Json(usage))
 }
 

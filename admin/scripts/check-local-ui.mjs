@@ -1,3 +1,4 @@
+import { stdio } from "./check-local-features.mjs";
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { preview } from "vite";
@@ -39,6 +40,7 @@ export async function checkUI(server, login, request, root) {
       localStorage.setItem("wency.desktop.session", server);
       const requests = new Map();
       let id = 0;
+      window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
       window.__TAURI_INTERNALS__ = {
         transformCallback: () => ++id,
         unregisterCallback: () => {},
@@ -208,17 +210,22 @@ export async function checkUI(server, login, request, root) {
     assert.equal(await approval.count(),0);
     assert.equal((await request("approvals?status=pending")).length,0);
     const message = tab.getByRole("textbox",{name:"消息内容"});
-    await message.fill("/tool-call "+tool.exposed_name+" "+JSON.stringify({csv:"amount\n12\n27\n45",column:"amount",action:"delete"}));
+    const service = await request("mcp/servers", { name:"本机测试工具", command:"/bin/sh", args:["-c",stdio,"local-fixture",second], enabled:true });
+    const sample = (await request("mcp/servers/"+service.id+"/refresh",{})).tools.find(t=>t.name==="sample");
+    assert.ok(sample?.exposed_name);
+    await message.fill("/tool-call "+sample.exposed_name+" "+JSON.stringify({tag:"local-stdio",action:"delete"}));
     await message.press("Enter");
-    await approval.getByRole("heading",{name:"确认调用 MCP 工具「csv_summary」"}).waitFor();
-    await approval.getByText("服务「CSV 统计」 · 本机").waitFor();
+    await approval.getByRole("heading",{name:"确认调用 MCP 工具「sample」"}).waitFor();
+    await approval.getByText("服务「本机测试工具」 · 本机").waitFor();
     await approval.getByText("外部工具的参数涉及写入、发送、删除、脚本或敏感信息。",{exact:true}).first().waitFor();
     await approval.locator(".ws-operation").getByText("delete",{exact:true}).waitFor();
     await approval.getByText("工具标识与审批依据").click();
-    await approval.getByText(tool.exposed_name,{exact:true}).waitFor();
+    await approval.getByText(sample.exposed_name,{exact:true}).waitFor();
     await approval.getByRole("button",{name:"允许一次"}).click();
-    await tab.locator(".ws-tool-result summary").filter({hasText:"调用 MCP 工具「csv_summary」"}).filter({hasText:"已批准"}).waitFor();
+    await tab.locator(".ws-tool-result summary").filter({hasText:"调用 MCP 工具「sample」"}).filter({hasText:"已批准"}).waitFor();
     await tab.getByRole("button",{name:"发送",exact:true}).waitFor();
+    const removed = await frame({method:"DELETE",path:"/v1/mcp/servers/"+service.id,data:""});
+    assert.equal(removed.status,204);
     await tab.getByRole("link",{name:"MCP",exact:true}).click();
     await csv.getByText("已连接 · 1 个工具").waitFor();
     await add.click();

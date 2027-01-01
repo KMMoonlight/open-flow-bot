@@ -4,8 +4,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --no-fund --no-audit
 COPY . .
-ARG WEB_MODE=production
-RUN npm run build -- --mode "$WEB_MODE"
+RUN npm run build
 
 FROM nginx:1.29-alpine
 

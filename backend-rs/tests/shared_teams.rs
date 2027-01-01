@@ -4,7 +4,7 @@ use personal_agent_backend::{
     auth,
     config::Config,
     db, routes,
-    state::{AppState, build_state},
+    state::{AppState, build_gateway},
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -23,11 +23,10 @@ impl Test {
         cfg.model_provider = "mock".into();
         cfg.openai_api_key = None;
         cfg.openai_key_pool.clear();
-        cfg.gateway_only = true;
         cfg.bot_teams_enabled = true;
         cfg.bot_teams_user_ids.clear();
         cfg.user_storage_quota_bytes = 1024;
-        let state = build_state(cfg).await.unwrap();
+        let state = build_gateway(cfg).await.unwrap();
         sqlx::query("INSERT INTO users(id,name,created_at) VALUES ('owner','Alpha','t'),('member','Beta','t'),('reader','Gamma','t')")
             .execute(&state.db).await.unwrap();
         for (token, user) in [
@@ -840,7 +839,6 @@ async fn shared_teams_live_inference_stops_without_owner_polling() {
         let messages = personal_agent_backend::desktop::Gateway::group_messages(&claim);
         let model = std::sync::Arc::new(Waiting::default());
         t.state
-            .runtime
             .providers
             .register("waiting", model.clone(), Some("test".into()));
         let request = json!({"protocol":1,"request_id":"inflight","model_id":"waiting/test","purpose":"group",

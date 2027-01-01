@@ -2,7 +2,7 @@
 
 **2026-12-30 · UX01、UX05 · 本地 Web 版**
 
-[升级手册](product-upgrade-v2.md#p0) · [复验步骤](#trial) · [验收结果](#checks) · [接口契约](reference.md#execution-records) · [开关与回退](../DEPLOY.md#turn-review)
+[升级手册](product-upgrade-v2.md#p0) · [复验步骤](#trial) · [验收结果](#checks) · [接口契约](reference.md#execution-records) · [开关与回退](../DEPLOY.md)
 
 ## 用户现在能怎么用
 
@@ -36,7 +36,7 @@
 <a id="trial"></a>
 ## 按用户路径复验
 
-日常问答用默认设置即可。复验历史签收时，为同一账号启用 `EXECUTION_RECORDS_ENABLED=1` 和 `TASK_REVIEW_ENABLED=1`，核对两份账号名单。工作区文件使用执行器保留的快照。详见[单账号试用与回退](../DEPLOY.md#turn-review)。
+日常问答用默认设置即可。复验历史签收时，为同一账号启用 `EXECUTION_RECORDS_ENABLED=1` 和 `TASK_REVIEW_ENABLED=1`，核对两份账号名单。工作区文件使用执行器保留的快照。详见[单账号试用与回退](../DEPLOY.md)。
 
 复验使用临时账号 A、同一账号的另一台设备 A2，以及对照账号 B。按需启用队列、暂停、浏览器接管、任务板和模拟投递。自动化脚本在独立临时目录配置这些能力。
 
@@ -62,7 +62,7 @@
 - `GET /v1/executions/decisions` 是当前账号、当前设备可处理的决定列表，`review_only=true` 返回签收子集。旧 `/v1/executions` 按回合返回。两个口径可用于不同问题，数量分开计算。
 - 已读、工具授权、验收、外送及送达回执分别记录。项目和周报沿用现有模拟目标，确认后的投递跟随授权设备。列表只提供定位，原资源在提交时复核权限与版本。
 - 刷新、重连和其他设备先完成时，原卡片、审批页、执行记录和通知读取同一决定。列表在前台定期更新。多个设备同时提交时，以服务端写入结果为准。
-- [0064 迁移](../backend-rs/migrations/0064_explicit_signoff.sql)保留原记录并增加签收关联与查询视图。[0065 迁移](../backend-rs/migrations/0065_chat_outputs.sql)记录文件来源。旧记录沿用附件和交付详情。试用和回退使用[已有开关](../DEPLOY.md#turn-review)。部署前按原流程检查备份、账号名单和客户端版本。
+- [0064 迁移](../backend-rs/migrations/0064_explicit_signoff.sql)保留原记录并增加签收关联与查询视图。[0065 迁移](../backend-rs/migrations/0065_chat_outputs.sql)记录文件来源。旧记录沿用附件和交付详情。试用和回退使用[已有开关](../DEPLOY.md)。部署前按原流程检查备份、账号名单和客户端版本。
 - 审阅账号每条消息最多展示 3 个工作区文件快捷入口，适用于本次成功写入、发生新增或修改、有可用版本的文件，单份上限 8 MiB。有其他文件时从抽屉底部查看完整清单。下载时再次核对归属和保留状态。若快照过期，按实际保留的记录提供原有附件或详情。
 
 ## 验收范围
@@ -112,7 +112,7 @@
 
 ```sh
 cd backend-rs
-cargo build --locked --bin api --bin executor --bin admin
+cargo build --locked --bin api --examples --bin admin
 cd ../admin
 npm run build
 WEB_TEST_PREVIEW=1 npm run test:decisions

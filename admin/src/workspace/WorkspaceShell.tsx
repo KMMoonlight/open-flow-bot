@@ -1,8 +1,7 @@
 import { tr } from "@/i18n";
-import { PRODUCT_NAME } from "@/brand";
 import { animateList } from "@/components/listMotion";
 import { Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate, useNavigationType } from "react-router-dom";
+import { Link, NavLink, Outlet, useLocation, useNavigate, useNavigationType } from "react-router-dom";
 import {
   Users,
   ArrowUpRight,
@@ -19,7 +18,6 @@ import {
   X,
 } from "lucide-react";
 import { OpenFlowLogo } from "@/components/BrandMark";
-import { LogoutButton } from "@/components/LogoutButton";
 import { enterNavigation, useIdentityMotion, usePageMotion, usePanelShift } from "@/components/motion";
 import { useDevMode } from "@/devMode";
 import { desktop as desktopClient, windowDragRegion } from "@/desktop/bridge";
@@ -33,7 +31,7 @@ import { RunIndicator } from "./RunIndicator";
 import { WorkspaceProvider, useWorkspace } from "./WorkspaceContext";
 import { unreadByBot } from "./recentConversations";
 import { UnreadCount } from "./UnreadCount";
-import { isSharedRoom, onDesktop, type ListedTeam } from "./sharedTeams";
+import { isSharedRoom, type ListedTeam } from "./sharedTeams";
 import { WorkspaceSearch } from "./WorkspaceSearch";
 import { FilePanel, useFilePanel } from "./FileDrawer";
 import { DetailModelContext, type DetailModel } from "./ModelSelection";
@@ -72,7 +70,7 @@ function Navigation({ onNavigate: leave, onSearch }: { onNavigate?: () => void; 
   const inJobs = location.pathname.startsWith("/jobs");
   const inProjects = location.pathname.startsWith("/projects");
   const inTeams = location.pathname.startsWith("/teams");
-  const createTeam = me?.bot_teams_enabled && (!me.capabilities?.includes("desktop_gateway") || onDesktop());
+  const createTeam = me?.bot_teams_enabled;
   const teamsEnabled = !!(me?.bot_teams_enabled || me?.has_bot_teams);
   const projectsEnabled = !!me?.capabilities?.some(
     (c) => c === "project_sharing" || c === "project_history",
@@ -552,37 +550,10 @@ function Shell() {
   );
 }
 
-function SharedShell() {
-  const { me } = useAuth();
-  const { pathname } = useLocation();
-  const room = /^\/teams\/st-[a-zA-Z0-9_-]+\/?$/.test(pathname);
-  if (!room && pathname !== "/teams") return <Navigate to="/teams" replace />;
-  return <div className="workspace-app ws-app">
-    <aside className="ws-sidebar">
-      <div className="flex h-full flex-col items-start gap-4 p-4">
-        <Brand />
-        <Link to="/teams" className="btn btn-ghost">{tr("共享群聊")}</Link>
-        <details className="up-meta">
-          <summary>{tr("{0} 桌面端", PRODUCT_NAME)}</summary>
-          <p>{tr("个人助手和本机项目在桌面端使用。")}</p>
-        </details>
-        <span className="mt-auto">{me?.user.name}</span>
-        <LogoutButton className="btn btn-ghost" />
-      </div>
-    </aside>
-    <section className="ws-main-column">
-      <main className={room ? "workspace-main ws-main ws-main-chat" : "workspace-main ws-main ws-main-page"}>
-        <Suspense fallback={<p role="status">{tr("正在打开群聊…")}</p>}><PageContent /></Suspense>
-      </main>
-    </section>
-  </div>;
-}
-
 export function WorkspaceShell() {
-  const { me } = useAuth();
   return (
     <WorkspaceProvider>
-      {me?.capabilities?.includes("desktop_gateway") && !onDesktop() ? <SharedShell /> : <Shell />}
+      <Shell />
     </WorkspaceProvider>
   );
 }

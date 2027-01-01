@@ -411,7 +411,7 @@ async fn user_quota_migration_preserves_users_and_removes_deleted_accounts_limit
     .await
     .unwrap();
     sqlx::migrate!("./migrations").run(&pool).await.unwrap();
-    let rows = db::users::list_with_usage(&pool, false).await.unwrap();
+    let rows = db::users::list_with_usage(&pool).await.unwrap();
     assert_eq!(rows.len(), 2);
     for row in rows {
         assert_eq!(row.quota.concurrency, None);

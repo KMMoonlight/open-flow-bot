@@ -13,6 +13,7 @@
     "test:shared-teams": "node scripts/check-shared-teams.mjs",
     "desktop:preview": "vite preview --mode desktop",
     "build": "tsc --noEmit && vite build",
+    "build:fixture": "vite build --mode fixture",
     "typecheck": "tsc --noEmit",
     "preview": "vite preview",
     "test:desktop": "node scripts/check-desktop.mjs",

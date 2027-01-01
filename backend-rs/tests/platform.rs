@@ -15,10 +15,9 @@ async fn setup() -> (TempDir, AppState, String) {
     let mut config = Config::build(dir.path().to_path_buf()).unwrap();
     config.turn_inline = true;
     config.model_provider = "mock".into();
-    config.executor_url = "http://127.0.0.1:9".into();
     let state = build_state(config).await.unwrap();
     let code = create_pairing_code(&state.db, 10).await.unwrap();
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
     let response = app
         .oneshot(
             Request::builder()
@@ -44,7 +43,7 @@ async fn call(
     uri: &str,
     body: Option<Value>,
 ) -> (StatusCode, Value) {
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
     let mut builder = Request::builder().method(method).uri(uri);
     if let Some(token) = token {
         builder = builder.header("authorization", format!("Bearer {token}"));
@@ -206,132 +205,6 @@ async fn notifications_deliver_webhooks_without_forwarding_native_tokens() {
 }
 
 #[tokio::test]
-async fn webhook_triggers_turn() {
-    let (_dir, state, token) = setup().await;
-    let (status, hook) = call(
-        &state,
-        Some(&token),
-        "POST",
-        "/v1/webhooks",
-        Some(json!({"enabled": true,
-            "name": "echo-hook",
-            "prompt_template": "/echo hook-ok"
-        })),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED);
-    let secret = hook["secret"].as_str().unwrap();
-    let (status, result) = call(
-        &state,
-        None,
-        "POST",
-        &format!("/v1/hooks/{secret}"),
-        Some(json!({"text": "hello"})),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(result["status"], "accepted");
-    let conversation_id = result["conversation_id"].as_str().unwrap();
-    let messages: Vec<(String, String)> = sqlx::query_as(
-        "SELECT role, content FROM messages WHERE conversation_id = ? ORDER BY seq ASC",
-    )
-    .bind(conversation_id)
-    .fetch_all(&state.db)
-    .await
-    .unwrap();
-    assert_eq!(messages[0].0, "user");
-    assert!(messages[0].1.contains("hook-ok"));
-    assert!(
-        messages
-            .iter()
-            .any(|(role, content)| role == "assistant" && content == "hook-ok")
-    );
-}
-
-#[tokio::test]
-async fn webhook_triggers_a_scheduled_job() {
-    let (_dir, state, token) = setup().await;
-    let (status, job) = call(
-        &state,
-        Some(&token),
-        "POST",
-        "/v1/jobs",
-        Some(json!({
-            "name": "hooked",
-            "schedule": "every 1h",
-            "prompt": "/echo job-hook-ok"
-        })),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED);
-    let job_id = job["id"].as_str().unwrap();
-
-    let (status, hook) = call(
-        &state,
-        Some(&token),
-        "POST",
-        "/v1/webhooks",
-        Some(json!({"enabled": true, "name": "job-hook", "job_id": job_id})),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED);
-    assert_eq!(hook["job_id"], job_id);
-    let secret = hook["secret"].as_str().unwrap();
-    let (blocked, _) = call(
-        &state,
-        None,
-        "POST",
-        &format!("/v1/hooks/{secret}"),
-        Some(json!({"text":"paused"})),
-    )
-    .await;
-    assert_eq!(blocked, StatusCode::CONFLICT);
-    let (_, runs) = call(
-        &state,
-        Some(&token),
-        "GET",
-        &format!("/v1/jobs/{job_id}/runs"),
-        None,
-    )
-    .await;
-    assert_eq!(runs, json!([]));
-    let (activated, _) = call(
-        &state,
-        Some(&token),
-        "PATCH",
-        &format!("/v1/jobs/{job_id}"),
-        Some(json!({"enabled":true})),
-    )
-    .await;
-    assert_eq!(activated, StatusCode::OK);
-
-    let (status, result) = call(
-        &state,
-        None,
-        "POST",
-        &format!("/v1/hooks/{secret}"),
-        Some(json!({"text": "go"})),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(result["status"], "accepted");
-    assert_eq!(result["job_id"], job_id);
-    assert_eq!(result["run"]["status"], "completed");
-    let conversation_id = result["conversation_id"].as_str().unwrap();
-    let messages: Vec<(String, String)> = sqlx::query_as(
-        "SELECT role, content FROM messages WHERE conversation_id = ? ORDER BY seq ASC",
-    )
-    .bind(conversation_id)
-    .fetch_all(&state.db)
-    .await
-    .unwrap();
-    assert!(messages.iter().any(|(role, content)| role == "assistant"
-        && content.starts_with("job-hook-ok")
-        && content.contains("Trigger payload")
-        && content.contains("\"text\": \"go\"")));
-}
-
-#[tokio::test]
 async fn metrics_and_heartbeat() {
     let (_dir, state, token) = setup().await;
     let (status, metrics) = call(&state, Some(&token), "GET", "/v1/metrics", None).await;
@@ -345,174 +218,9 @@ async fn metrics_and_heartbeat() {
 }
 
 #[tokio::test]
-async fn paused_scheduler_rejects_webhook_job_runs_but_allows_manual_runs() {
-    let (_dir, state, token) = setup().await;
-    let (status, job) = call(
-        &state,
-        Some(&token),
-        "POST",
-        "/v1/jobs",
-        Some(json!({
-            "name": "paused-hook", "enabled":true,
-            "schedule": "every 1h",
-            "prompt": "/echo paused-ok"
-        })),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED);
-    let job_id = job["id"].as_str().unwrap();
-
-    let (status, hook) = call(
-        &state,
-        Some(&token),
-        "POST",
-        "/v1/webhooks",
-        Some(json!({"enabled": true, "name": "paused-hook", "job_id": job_id})),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED);
-    let hook_id = hook["id"].as_str().unwrap().to_string();
-    let secret = hook["secret"].as_str().unwrap().to_string();
-
-    let (status, settings) = call(
-        &state,
-        Some(&token),
-        "PUT",
-        "/v1/settings",
-        Some(json!({"values": {"scheduler_paused": true}})),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(settings["scheduler_paused"], true);
-
-    let (status, _) = call(
-        &state,
-        None,
-        "POST",
-        &format!("/v1/hooks/{secret}"),
-        Some(json!({"text": "go"})),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CONFLICT);
-
-    let (status, deliveries) = call(
-        &state,
-        Some(&token),
-        "GET",
-        &format!("/v1/webhooks/{hook_id}/deliveries"),
-        None,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert!(
-        deliveries["deliveries"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|delivery| delivery["status"] == "rejected"
-                && delivery["error"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .contains("scheduler is paused")),
-        "expected a rejected delivery: {deliveries}"
-    );
-
-    let (status, run) = call(
-        &state,
-        Some(&token),
-        "POST",
-        &format!("/v1/jobs/{job_id}/run"),
-        None,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(run["status"], "completed");
-}
-
-#[tokio::test]
-async fn webhook_signature_is_required_when_enabled() {
-    use hmac::{Hmac, Mac};
-    use sha2::Sha256;
-
-    let (_dir, state, token) = setup().await;
-    let (status, hook) = call(
-        &state,
-        Some(&token),
-        "POST",
-        "/v1/webhooks",
-        Some(json!({"enabled": true,
-            "name": "signed-hook",
-            "prompt_template": "/echo signed-ok",
-            "signature_required": true
-        })),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED);
-    let secret = hook["secret"].as_str().unwrap();
-
-    let (status, _) = call(
-        &state,
-        None,
-        "POST",
-        &format!("/v1/hooks/{secret}"),
-        Some(json!({"text": "unsigned"})),
-    )
-    .await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
-
-    let body = json!({"text": "signed"}).to_string();
-    let timestamp = chrono::Utc::now().timestamp();
-    let nonce = "nonce-1";
-    type HmacSha256 = Hmac<Sha256>;
-    let mut mac = HmacSha256::new_from_slice(secret.as_bytes()).unwrap();
-    mac.update(format!("{timestamp}.{nonce}.").as_bytes());
-    mac.update(body.as_bytes());
-    let signature = mac
-        .finalize()
-        .into_bytes()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
-    let app = routes::app(state.clone());
-    let response = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri(format!("/v1/hooks/{secret}"))
-                .header("content-type", "application/json")
-                .header("x-webhook-timestamp", timestamp.to_string())
-                .header("x-webhook-nonce", nonce)
-                .header("x-webhook-signature", format!("sha256={signature}"))
-                .body(Body::from(body.clone()))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-
-    let response = app
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri(format!("/v1/hooks/{secret}"))
-                .header("content-type", "application/json")
-                .header("x-webhook-timestamp", timestamp.to_string())
-                .header("x-webhook-nonce", nonce)
-                .header("x-webhook-signature", format!("sha256={signature}"))
-                .body(Body::from(body))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-}
-
-#[tokio::test]
 async fn admin_usage_requires_current_role_and_valid_window() {
-    let (_dir, mut state, token) = setup().await;
-    for gateway in [false, true] {
-        std::sync::Arc::make_mut(&mut state.config).gateway_only = gateway;
+    let (_dir, state, token) = setup().await;
+    {
         let read = |token, path| call(&state, token, "GET", path, None);
         assert_eq!(read(None, "/v1/users").await.0, StatusCode::UNAUTHORIZED);
         assert_eq!(
@@ -531,14 +239,12 @@ async fn admin_usage_requires_current_role_and_valid_window() {
             assert_eq!(usage["top_users"], json!([]));
         }
         let (status, all) = read(Some(&token), "/v1/admin/usage?all=true").await;
-        if gateway {
+        {
             assert_eq!(status, StatusCode::OK);
             assert_eq!(all["daily"].as_array().unwrap().len(), 1);
             assert_eq!(all["daily"][0]["tokens"], 0);
             assert_eq!(all["active_users"], 0);
             assert_eq!(all["top_users"], json!([]));
-        } else {
-            assert_eq!(status, StatusCode::BAD_REQUEST);
         }
         assert_eq!(
             read(Some(&token), "/v1/admin/usage?all=true&days=7")
@@ -572,7 +278,7 @@ async fn admin_usage_requires_current_role_and_valid_window() {
 #[tokio::test]
 async fn admin_usage_groups_utc_days_and_counts_only_settled_inference_cost() {
     use personal_agent_backend::db::metrics::admin_usage;
-    let (_dir, mut state, token) = setup().await;
+    let (_dir, state, token) = setup().await;
     let today = chrono::NaiveDate::from_ymd_opt(2026, 1, 3).unwrap();
     sqlx::raw_sql(
         "INSERT INTO conversations(id,title,created_at,updated_at) VALUES('c','test','2025-12-20','2026-01-03');
@@ -590,19 +296,7 @@ async fn admin_usage_groups_utc_days_and_counts_only_settled_inference_cost() {
          ('other','b','d','b','b','m','p','m','failed','unresolved',1,1,4000000,50,2,1,'2026-01-03T12:00:00Z'),
          ('default','c','d','c','c','m','p','m','completed','adjusted',1,1,250000,0,4,6,'2026-01-03T13:00:00Z');"
     ).execute(&state.db).await.unwrap();
-    let usage = admin_usage(&state.db, false, today, 7).await.unwrap();
-    assert_eq!(usage.active_users, 2);
-    assert_eq!(usage.daily[0].date, "2025-12-28");
-    assert_eq!(usage.daily[0].tokens, 15);
-    assert!(usage.daily[1..6].iter().all(|day| day.tokens == 0));
-    assert_eq!(usage.daily[6].active_users, 2);
-    assert_eq!(usage.daily[6].turns, 1);
-    assert_eq!(usage.daily[6].tokens, 108);
-    assert_eq!(usage.daily[6].cost_usd, 2.0);
-    assert_eq!(usage.top_users[0].name, "Other");
-    assert_eq!(usage.top_users[0].tokens, 68);
-    assert_eq!(usage.top_users[1].tokens, 55);
-    let gateway = admin_usage(&state.db, true, today, 7).await.unwrap();
+    let gateway = admin_usage(&state.db, today, 7).await.unwrap();
     assert_eq!(gateway.daily[0].tokens, 0);
     assert_eq!(gateway.daily[6].turns, 0);
     assert_eq!(gateway.daily[6].requests, 3);
@@ -620,17 +314,13 @@ async fn admin_usage_groups_utc_days_and_counts_only_settled_inference_cost() {
     assert_eq!(all.daily[400].requests, 0);
     assert_eq!(all.active_users, 2);
     assert_eq!(all.top_users[0].tokens, 68);
-    for gateway in [false, true] {
-        std::sync::Arc::make_mut(&mut state.config).gateway_only = gateway;
+    {
         let (status, list) = call(&state, Some(&token), "GET", "/v1/users", None).await;
         assert_eq!(status, StatusCode::OK, "{list}");
         let users = list["users"].as_array().unwrap();
         let account = |id: &str| users.iter().find(|user| user["id"] == id).unwrap();
-        assert_eq!(account("default")["tokens"], if gateway { 10 } else { 164 });
-        assert_eq!(
-            account("default")["cost_usd"],
-            if gateway { 0.25 } else { 2.25 }
-        );
+        assert_eq!(account("default")["tokens"], 10);
+        assert_eq!(account("default")["cost_usd"], 0.25);
         assert_eq!(account("other")["tokens"], 68);
         assert_eq!(account("other")["cost_usd"], 1.0);
     }
@@ -656,7 +346,7 @@ async fn admin_usage_lists_current_storage_once_per_user_and_includes_empty_acco
     let users = list["users"].as_array().unwrap();
     assert_eq!(users.len(), 3);
     for (id, tokens, cost, size) in [
-        ("default", 25, 0.5, 48),
+        ("default", 0, 0.0, 48),
         ("other", 0, 0.0, 112),
         ("empty", 0, 0.0, 0),
     ] {
@@ -686,21 +376,23 @@ async fn admin_usage_limits_ranking_without_truncating_site_totals() {
             .execute(&state.db)
             .await
             .unwrap();
-        sqlx::query("INSERT INTO conversations(id,user_id,title,created_at,updated_at) VALUES(?1,?1,'test','2026-01-01','2026-01-31')")
-            .bind(&user)
-            .execute(&state.db)
-            .await
-            .unwrap();
-        sqlx::query("INSERT INTO turns(id,conversation_id,user_id,status,total_tokens,created_at) VALUES(?1,?1,?1,'completed',?2,'2026-01-20T00:00:00Z')")
+        sqlx::query(
+            "INSERT INTO model_charges(id,user_id,day,amount_micros) VALUES(?1,?1,'2026-01-20',0)",
+        )
+        .bind(&user)
+        .execute(&state.db)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO inference_requests(user_id,request_id,device_id,request_hash,charge_id,model_id,provider,model,status,settlement,price_input,price_output,amount_micros,token_hold,input_tokens,output_tokens,created_at) VALUES(?1,?1,'d',?1,?1,'m','p','m','completed','settled',0,0,0,0,?2,0,'2026-01-20T00:00:00Z')")
             .bind(&user)
             .bind(tokens)
             .execute(&state.db)
             .await
             .unwrap();
     }
-    let week = admin_usage(&state.db, false, today, 7).await.unwrap();
+    let week = admin_usage(&state.db, today, 7).await.unwrap();
     assert!(week.top_users.is_empty());
-    let month = admin_usage(&state.db, false, today, 30).await.unwrap();
+    let month = admin_usage(&state.db, today, 30).await.unwrap();
     assert_eq!(month.active_users, 7);
     assert_eq!(month.daily.iter().map(|day| day.tokens).sum::<i64>(), 220);
     assert_eq!(
@@ -721,10 +413,9 @@ async fn admin_usage_limits_ranking_without_truncating_site_totals() {
 
 #[tokio::test]
 async fn user_quotas_are_individual_validated_and_reversible() {
-    for gateway in [false, true] {
+    {
         let (_dir, mut state, token) = setup().await;
         let config = std::sync::Arc::make_mut(&mut state.config);
-        config.gateway_only = gateway;
         config.max_concurrent_turns_per_user = 3;
         config.user_storage_quota_bytes = 1024;
         sqlx::query("INSERT INTO users(id,name,created_at) VALUES('other','Other','2027-01-01')")

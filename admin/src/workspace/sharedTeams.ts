@@ -21,7 +21,7 @@ export type RoomPage = TeamPage & {
 
 export async function teamSources(token: string, signal: AbortSignal, gateway: boolean) {
   const sources: Array<Promise<ListedTeam[]>> = [];
-  if (!gateway || onDesktop()) sources.push(api.get<ListedTeam[]>("/v1/teams", token, undefined, signal));
+  sources.push(api.get<ListedTeam[]>("/v1/teams", token, undefined, signal));
   if (gateway) sources.push(api.get<ListedTeam[]>(sharedRoot, token, undefined, signal));
   const results = await Promise.allSettled(sources);
   const failed = results.find(result => result.status === "rejected");

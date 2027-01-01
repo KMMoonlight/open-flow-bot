@@ -15,11 +15,6 @@ use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 
 pub(crate) fn writable(state: &AppState, user: &str) -> ApiResult<()> {
-    if state.config.runs_on_desktop(user) {
-        return Err(ApiError::Forbidden(
-            "群主已切换到本机工作区，请使用共享群聊".into(),
-        ));
-    }
     shared_writable(state, user)
 }
 
@@ -340,22 +335,4 @@ async fn run(state: &AppState, user: &str, job: &mut Job) -> Result<Option<Strin
         }
     }
     Ok(reply.text.map(|s| s.chars().take(12000).collect()))
-}
-
-#[cfg(test)]
-mod transition_tests {
-    use super::*;
-    use crate::{config::Config, state::build_state};
-
-    #[tokio::test]
-    async fn migrated_owner_only_accepts_shared_traffic() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut config = Config::build(dir.path().into()).unwrap();
-        config.desktop_users = vec!["owner".into()];
-        config.bot_teams_enabled = true;
-        let state = build_state(config).await.unwrap();
-        assert!(writable(&state, "other").is_ok());
-        assert!(writable(&state, "owner").is_err());
-        assert!(shared_writable(&state, "owner").is_ok());
-    }
 }

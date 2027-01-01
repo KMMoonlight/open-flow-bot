@@ -1,6 +1,5 @@
 use std::time::Duration;
 
-use reqwest::Client;
 use serde_json::{Value, json};
 
 use crate::config::Config;
@@ -22,26 +21,30 @@ fn encode_query(value: &str) -> String {
 pub struct ExecutorClient {
     local: Option<axum::Router>,
     desktop_catalog: bool,
-    disabled: bool,
-    base_url: String,
     token: String,
-    client: Client,
     timeout: Duration,
 }
 
 impl ExecutorClient {
+    pub(crate) fn sandbox(&self) -> Option<(axum::Router, String)> {
+        self.local
+            .clone()
+            .map(|router| (router, self.token.clone()))
+    }
+
     pub(crate) fn has_desktop_catalog(&self) -> bool {
         self.desktop_catalog && crate::desktop::grants::enabled()
     }
 
     pub fn new(config: &Config) -> Self {
         Self {
-            local: None,
+            local: config.sandbox.as_ref().map(|(router, _)| router.clone()),
             desktop_catalog: false,
-            disabled: config.gateway_only,
-            base_url: config.executor_url.trim_end_matches('/').to_string(),
-            token: config.executor_token.clone(),
-            client: Client::new(),
+            token: config
+                .sandbox
+                .as_ref()
+                .map(|(_, key)| key.clone())
+                .unwrap_or_default(),
             timeout: Duration::from_secs(130),
         }
     }
@@ -57,38 +60,43 @@ impl ExecutorClient {
         Self {
             local: Some(router),
             desktop_catalog,
-            disabled: false,
-            base_url: "http://executor.invalid".into(),
             token,
-            client: Client::new(),
             timeout: Duration::from_secs(130),
         }
     }
 
     async fn dispatch(
         &self,
-        builder: reqwest::RequestBuilder,
-    ) -> Result<reqwest::Response, String> {
+        path: &str,
+        payload: Option<Vec<u8>>,
+        timeout: Duration,
+    ) -> Result<axum::http::Response<Vec<u8>>, String> {
         use axum::body::{Body, to_bytes};
         use tower::ServiceExt;
-        if self.disabled {
-            return Err("网关未启用执行器".into());
-        }
-        let Some(router) = &self.local else {
-            return builder.send().await.map_err(|e| e.to_string());
-        };
-        let req = builder.build().map_err(|e| e.to_string())?;
-        let timeout = req.timeout().copied().unwrap_or(self.timeout);
+        let router = self.local.as_ref().ok_or("本机工作区未启动")?;
         let mut request = axum::http::Request::builder()
-            .method(req.method())
-            .uri(&req.url().as_str()[self.base_url.len()..]);
-        *request.headers_mut().unwrap() = req.headers().clone();
-        let data = req
-            .body()
-            .and_then(|b| b.as_bytes())
-            .unwrap_or_default()
-            .to_vec();
-        let request = request.body(Body::from(data)).map_err(|e| e.to_string())?;
+            .uri(path)
+            .header("x-executor-token", &self.token);
+        if payload.is_some() {
+            request = request
+                .method("POST")
+                .header("content-type", "application/json");
+            if matches!(
+                path,
+                "/exec"
+                    | "/execute-code"
+                    | "/mcp/action"
+                    | "/browser/action"
+                    | "/process/wait"
+                    | "/process/start"
+            ) && let Ok(id) = crate::agent::turn::execute::REQUEST_ID.try_with(Clone::clone)
+            {
+                request = request.header("x-wency-operation", id);
+            }
+        }
+        let request = request
+            .body(Body::from(payload.unwrap_or_default()))
+            .map_err(|e| e.to_string())?;
         let response = tokio::time::timeout(timeout, router.clone().oneshot(request))
             .await
             .map_err(|_| "本机执行超时".to_owned())?
@@ -97,7 +105,7 @@ impl ExecutorClient {
         let bytes = to_bytes(body, 64 * 1024 * 1024)
             .await
             .map_err(|e| e.to_string())?;
-        Ok(axum::http::Response::from_parts(parts, bytes).into())
+        Ok(axum::http::Response::from_parts(parts, bytes.to_vec()))
     }
 
     async fn post(&self, path: &str, body: Value) -> Result<Value, String> {
@@ -118,29 +126,9 @@ impl ExecutorClient {
     ) -> Result<Value, String> {
         let response = self
             .dispatch(
-                self.client
-                    .post(format!("{}{}", self.base_url, path))
-                    .header("x-executor-token", &self.token)
-                    .header(
-                        "x-wency-operation",
-                        if matches!(
-                            path,
-                            "/exec"
-                                | "/execute-code"
-                                | "/mcp/action"
-                                | "/browser/action"
-                                | "/process/wait"
-                                | "/process/start"
-                        ) {
-                            crate::agent::turn::execute::REQUEST_ID
-                                .try_with(Clone::clone)
-                                .unwrap_or_default()
-                        } else {
-                            String::new()
-                        },
-                    )
-                    .timeout(timeout)
-                    .json(&body),
+                path,
+                Some(serde_json::to_vec(&body).map_err(|e| e.to_string())?),
+                timeout,
             )
             .await
             .map_err(|error| format!("executor is unreachable: {error}"))?;
@@ -152,9 +140,7 @@ impl ExecutorClient {
             .and_then(|v| v.parse::<u64>().ok())
             .map(|s| format!(" retry-after={s}"))
             .unwrap_or_default();
-        let value: Value = response
-            .json()
-            .await
+        let value: Value = serde_json::from_slice(response.body())
             .map_err(|error| format!("executor returned invalid JSON: {error}"))?;
         if !status.is_success() {
             return Err(format!("executor returned {status}{delay}: {value}"));
@@ -171,16 +157,14 @@ impl ExecutorClient {
             || ApiError::ServiceUnavailable("正在等待工作区执行器，请稍后刷新。".into());
         let res = self
             .dispatch(
-                self.client
-                    .post(format!("{}/workbench", self.base_url))
-                    .header("x-executor-token", &self.token)
-                    .timeout(Duration::from_secs(120))
-                    .json(op),
+                "/workbench",
+                Some(serde_json::to_vec(op).map_err(|_| unavailable())?),
+                Duration::from_secs(120),
             )
             .await
             .map_err(|_| unavailable())?;
         let status = res.status().as_u16();
-        let value = res.json::<Value>().await.map_err(|_| unavailable())?;
+        let value = serde_json::from_slice::<Value>(res.body()).map_err(|_| unavailable())?;
         let message = || {
             value["detail"]
                 .as_str()
@@ -515,18 +499,11 @@ impl ExecutorClient {
 
     async fn get(&self, path: &str) -> Result<Value, String> {
         let response = self
-            .dispatch(
-                self.client
-                    .get(format!("{}{}", self.base_url, path))
-                    .header("x-executor-token", &self.token)
-                    .timeout(self.timeout),
-            )
+            .dispatch(path, None, self.timeout)
             .await
             .map_err(|error| format!("executor is unreachable: {error}"))?;
         let status = response.status();
-        let value: Value = response
-            .json()
-            .await
+        let value: Value = serde_json::from_slice(response.body())
             .map_err(|error| format!("executor returned invalid JSON: {error}"))?;
         if !status.is_success() {
             return Err(format!("executor returned {status}: {value}"));
@@ -624,17 +601,13 @@ impl ExecutorClient {
 
     pub async fn health_details(&self) -> Option<Value> {
         let response = self
-            .dispatch(
-                self.client
-                    .get(format!("{}/health", self.base_url))
-                    .timeout(Duration::from_secs(5)),
-            )
+            .dispatch("/health", None, Duration::from_secs(5))
             .await
             .ok()?;
         if !response.status().is_success() {
             return None;
         }
-        response.json::<Value>().await.ok()
+        serde_json::from_slice(response.body()).ok()
     }
 
     pub async fn health(&self) -> bool {

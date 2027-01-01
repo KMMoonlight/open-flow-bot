@@ -58,7 +58,7 @@ async fn authorized_menu(
 ) -> ApiResult<model_choices::ModelMenu> {
     let mut menu = model_choices::menu(state, db, user, "", None).await?;
     let profiles = crate::db::model_profiles::list(&mut *db).await?;
-    let providers = &state.runtime.providers;
+    let providers = &state.providers;
     menu.options.retain(|option| {
         let name = &option.provider;
         let model = &option.model;
@@ -104,7 +104,7 @@ struct InferenceModels {
 }
 
 async fn models(State(state): State<AppState>, device: Device) -> ApiResult<Json<InferenceModels>> {
-    state.runtime.providers.refresh_models(false).await;
+    state.providers.refresh_models(false).await;
     let mut db = state.db.acquire().await?;
     let menu = authorized_menu(&state, &mut db, &device.user_id).await?;
     let policy = policy()?;
@@ -304,7 +304,6 @@ async fn infer(
     req.options.max_output_tokens = Some(output);
     req.options.validated_effort = req.options.reasoning_effort.is_some();
     req.options.adaptive = state
-        .runtime
         .providers
         .capabilities(&option.provider, &option.model)
         .adaptive;
@@ -321,7 +320,6 @@ async fn infer(
         .await?;
     }
     let provider = state
-        .runtime
         .providers
         .exact(&option.provider)
         .ok_or_else(|| ApiError::Conflict("请刷新模型列表".into()))?;

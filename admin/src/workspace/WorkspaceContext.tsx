@@ -56,14 +56,13 @@ const Context = createContext<WorkspaceState | null>(null);
 
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const { token, me } = useAuth();
-  const groupsOnly = !!me?.capabilities?.includes("desktop_gateway") && !desktop?.local;
-  const trackExecutions = !groupsOnly && !!me?.execution_records_enabled;
+  const trackExecutions = !!me?.execution_records_enabled;
   const gateway = !!me?.capabilities?.includes("desktop_gateway");
   const teamsEnabled = !!(me?.bot_teams_enabled || me?.has_bot_teams);
-  const projectsEnabled = !groupsOnly && !!me?.capabilities?.some(
+  const projectsEnabled = !!me?.capabilities?.some(
     (c) => c === "project_sharing" || c === "project_history",
   );
-  const { feed: activity, popups, dismiss } = useActivity(groupsOnly ? "" : token!, !!me?.capabilities?.includes("web_push"), trackExecutions, me!.user.id);
+  const { feed: activity, popups, dismiss } = useActivity(token!, !!me?.capabilities?.includes("web_push"), trackExecutions, me!.user.id);
   const toast = useToast();
   const location = useLocation();
   const navigate = useNavigate();
@@ -90,8 +89,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     }
   });
   const bots = useAsync(
-    (signal) => groupsOnly ? Promise.resolve([] as Bot[]) : api.get<Bot[]>("/v1/bots", token!, undefined, signal),
-    [token, groupsOnly],
+    (signal) => api.get<Bot[]>("/v1/bots", token!, undefined, signal),
+    [token],
     "bots",
   );
   const teams = useAsync(
@@ -114,13 +113,13 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const summaryOnly = location.pathname === "/jobs/runs" || params.has("turn");
   const conversations = useAsync(
     (signal) =>
-      groupsOnly ? Promise.resolve([] as ConversationSummary[]) : api.get<ConversationSummary[]>(
+      api.get<ConversationSummary[]>(
         "/v1/conversations",
         token!,
         { limit: 200, pinned_first: true, summary_only: summaryOnly || undefined },
         signal,
       ),
-    [token, summaryOnly, groupsOnly],
+    [token, summaryOnly],
     "conversations",
   );
   const activeFeed = useAsync(

@@ -41,7 +41,6 @@ export function UsersPage() {
 function UsersList() {
   const { token: authToken, me } = useAuth();
   const token = authToken!;
-  const gateway = me?.capabilities?.includes("gateway_only");
   const toast = useToast();
 
   const users = useAsync(
@@ -125,10 +124,7 @@ function UsersList() {
       setDisableTarget(null);
       users.reload();
       const revoked = tr("账号已停用，已撤销 {0} 台设备", changes.revoked_devices ?? 0);
-      const execution = changes.execution_pending
-        ? tr("执行器恢复连接后将继续清理。")
-        : tr("已停止 {0} 组进程。", changes.stopped_processes ?? 0);
-      toast.push(gateway ? revoked : tr("{0}，取消 {1} 个任务。{2}", revoked, changes.cancelled_turns ?? 0, execution));
+      toast.push(revoked);
     } catch (error) {
       toast.push(errorMessage(error), "error");
     } finally {
@@ -151,7 +147,7 @@ function UsersList() {
   }
 
   const rows = users.data?.users ?? [];
-  const costLabel = gateway ? tr("累计已结算费用") : tr("累计估算费用");
+  const costLabel = tr("累计已结算费用");
 
   return (
     <div>
@@ -432,7 +428,7 @@ function UsersList() {
             <strong className="font-semibold text-ink">
               {deleteTarget?.name}
             </strong>{" "}
-            {gateway ? tr(" 的账号和网关上的个人数据将被永久删除。本机工作区保留在原设备上。") : tr(" 及其助手、会话和文件等数据将被永久删除。")}
+            {tr(" 的账号和网关上的个人数据将被永久删除。本机工作区保留在原设备上。")}
           </>
         }
         confirmLabel={tr("永久删除")}
@@ -457,8 +453,7 @@ function UserQuotaDialog({ user, defaults, onClose, onSaved }: {
   onClose: () => void;
   onSaved: () => void;
 }) {
-  const { token, me } = useAuth();
-  const gateway = me?.capabilities?.includes("gateway_only");
+  const { token } = useAuth();
   const { concurrency, storage_bytes: bytes } = user.quota;
   const [unit, setUnit] = useState(() => bytes
     ? storageUnits.find(item => bytes % item.bytes === 0)!.bytes
@@ -499,13 +494,13 @@ function UserQuotaDialog({ user, defaults, onClose, onSaved }: {
       <form id="user-quota" className="space-y-4" onSubmit={event => { event.preventDefault(); void save(); }}>
         <p className="text-[13px] text-ink-muted">{tr("留空沿用系统默认值。")}</p>
         <div>
-          <Field label={gateway ? tr("并发推理请求上限") : tr("并发对话轮次上限")}>
+          <Field label={tr("并发推理请求上限")}>
             <Input data-autofocus type="number" min={1} max={64} step={1} value={limit} disabled={pending}
               placeholder={tr("默认 {0}", defaults.concurrency || tr("不限"))} aria-describedby="concurrency-help"
               onChange={event => setLimit(event.target.value)} />
           </Field>
           <p id="concurrency-help" className="mt-1 text-meta text-ink-muted">
-            {gateway ? tr("1–64 的整数。所有设备共用，单台最多并发 4 个请求。") : tr("1–64 的整数。调低后，已开始的对话将继续。")}
+            {tr("1–64 的整数。所有设备共用，单台最多并发 4 个请求。")}
           </p>
         </div>
         <div>

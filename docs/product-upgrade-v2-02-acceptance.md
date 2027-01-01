@@ -20,7 +20,7 @@
 1. 在测试账号打开两个会话。用另一个浏览器或手机登录同一账号，另备一个独立账号核对归属。选用可以停在工具操作、模型回复和审批三个阶段的任务。本地脚本提供了这三个可重复的停点。
 2. 草稿和基础状态随 Web 客户端提供。需要在执行中选择发送方式时，为同一账号启用 `CONVERSATION_QUEUE_ENABLED` 和 `TURN_INSTRUCTIONS_ENABLED`。在「偏好设置 → 任务执行中发送消息」选择默认值。
 3. 完整进度和审阅分别使用 `EXECUTION_RECORDS_ENABLED` 与 `TASK_REVIEW_ENABLED`。后者需要前者。暂停与侧问按 `TURN_PAUSE_ENABLED`、`SIDE_QUESTIONS_ENABLED` 开放。文档渲染依赖 `FILE_REVIEW_ENABLED`、受支持的格式及读取组件。团队合并样例使用已开放任务板和返工的测试群。各开关沿用原账号名单。
-4. 按[部署说明](../DEPLOY.md#task-progress)更新服务和客户端。查阅[发送与审阅接口](reference.md#draft-recovery)。本批沿用迁移 0065，无新增数据库迁移。
+4. 按[部署说明](../DEPLOY.md)更新服务和客户端。查阅[发送与审阅接口](reference.md#draft-recovery)。本批沿用迁移 0065，无新增数据库迁移。
 
 <a id="ux02"></a>
 ## UX02 · 继续输入、切走、回来
@@ -158,7 +158,7 @@
 
 ```sh
 cd backend-rs
-cargo build --locked --bin api --bin executor --bin admin
+cargo build --locked --bin api --examples --bin admin
 cargo test --locked --all-targets --no-fail-fast
 cargo test --locked --doc
 cd ../admin

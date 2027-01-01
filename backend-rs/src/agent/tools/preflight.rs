@@ -303,7 +303,7 @@ impl ToolRegistry {
                 }
             }
             ("subagent",_) if args.get("tasks").is_none() => required(args,&["goal"])?,
-            ("read_tool_result",_) if !args["ref"].as_u64().is_some_and(|n| n>0) => return Err("ref must be a positive integer".into()),
+            ("read_tool_result",_) if args["ref"].as_u64().is_none_or(|n| n == 0) => return Err("ref must be a positive integer".into()),
             ("skill_view",_) => required(args,&["name"])?,
             ("video_generate",_) if matches!(args["operation"].as_str(),Some("edit"|"extend")) => {
                 if !self.video_uses_xai() {return Err("video editing is unavailable".into());}

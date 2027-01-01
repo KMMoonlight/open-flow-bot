@@ -235,3 +235,11 @@ pub async fn rebase_files(
     pool.close().await;
     Ok(())
 }
+
+pub async fn clear_pending(db: &sqlx::SqlitePool, user: &str) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM execution_sync WHERE user_id=?")
+        .bind(user)
+        .execute(db)
+        .await?;
+    Ok(())
+}

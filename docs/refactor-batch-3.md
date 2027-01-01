@@ -8,11 +8,11 @@
 
 | 相对 `backend-rs/src/` 的路径 | 调用数 |
 | --- | ---: |
-| `routes/` | 77 |
+| `routes/` | 76 |
 | `services/` | 50 |
 | `agent/` | 79 |
 | `bin/admin.rs` | 16 |
-| `db/` | 815 |
+| `db/` | 801 |
 | `auth.rs` 和 `config_center.rs` | 0 |
 
 - 迁移中的[独立共享群协议](../backend-rs/src/routes/shared_teams.rs)在路由模块内维护成员关系、消息和指派的事务。[网关概览](../backend-rs/src/routes/gateway.rs)统计推理用量和群消息数量。现有群聊的[群文件](../backend-rs/src/db/teams/files.rs)查询在数据库层。
@@ -24,7 +24,7 @@
 
 1. 在[迁移目录](../backend-rs/migrations/)新增顺序编号的 SQL 文件。已发布迁移的文件内容参与 SQLx 校验，后续改动使用新版本。
 2. 更新相关的行结构体、显式列清单和导出字段。新增回合状态时，同时检查活动回合唯一索引、状态转换、重启恢复和旧库升级。
-3. 分别验证空库初始化和旧库升级。部署前在备份副本上复验，见[更新步骤](../DEPLOY.md#9-更新)。
+3. 分别验证空库初始化和旧库升级。部署前在备份副本上复验，见[更新步骤](../DEPLOY.md#更新)。
 
 启动时，[数据库连接代码](../backend-rs/src/db/mod.rs)对清除历史 SQL 注释前的数据库兼容[已知的版本和校验值组合](../backend-rs/src/db/legacy_migration_checksums.csv)。应用保留原有迁移记录，其他校验差异仍会阻止启动。
 

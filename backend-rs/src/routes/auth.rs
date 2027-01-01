@@ -313,45 +313,44 @@ pub async fn me(State(state): State<AppState>, device: Device) -> ApiResult<Json
     let avatar = crate::db::settings::value(&state.db, &user_id, "user_avatar")
         .await?
         .unwrap_or_default();
-    let mut capabilities = state.config.capabilities_for(&user_id);
-    if crate::db::projects::history(&state.db, &user_id).await? {
-        capabilities.push("project_history".into());
-    }
-    if crate::db::workbench::history(&state.db, &user_id).await? {
-        capabilities.push("workbench_history".into());
-    }
-    if crate::db::web_push::active(&state.db, &user_id)
-        .await?
-        .iter()
-        .any(|row| row.device_id == device.id)
-    {
-        capabilities.push("push_history".into());
-    }
-    if crate::db::memory_control::managed(&state.db, &user_id).await? {
-        capabilities.push("memory_history".into());
-    }
-    if crate::db::library::has(&state.db, &user_id).await? {
-        capabilities.push("skill_history".into());
-    }
-    if !state.secrets.enabled() {
-        capabilities.retain(|k| k != "browser_places");
-    }
-    if crate::db::handoff::history(&state.db, &user_id).await? {
-        capabilities.push("browser_history".into());
-    }
-    let (reports, documents) = crate::db::reports::history(&state.db, &user_id).await?;
-    if reports {
-        capabilities.push("report_history".into());
-    }
-    if documents {
-        capabilities.push("document_history".into());
-    }
-    if state.config.gateway_only {
-        capabilities.push("gateway_only".into());
-    }
-    if state.config.runs_on_desktop(&user_id) {
-        capabilities.push("desktop_gateway".into());
-    }
+    let capabilities = if state.is_gateway() {
+        vec!["gateway_only".into(), "desktop_gateway".into()]
+    } else {
+        let mut capabilities = state.config.capabilities_for(&user_id);
+        if crate::db::projects::history(&state.db, &user_id).await? {
+            capabilities.push("project_history".into());
+        }
+        if crate::db::workbench::history(&state.db, &user_id).await? {
+            capabilities.push("workbench_history".into());
+        }
+        if crate::db::web_push::active(&state.db, &user_id)
+            .await?
+            .iter()
+            .any(|row| row.device_id == device.id)
+        {
+            capabilities.push("push_history".into());
+        }
+        if crate::db::memory_control::managed(&state.db, &user_id).await? {
+            capabilities.push("memory_history".into());
+        }
+        if crate::db::library::has(&state.db, &user_id).await? {
+            capabilities.push("skill_history".into());
+        }
+        if !state.secrets.enabled() {
+            capabilities.retain(|k| k != "browser_places");
+        }
+        if crate::db::handoff::history(&state.db, &user_id).await? {
+            capabilities.push("browser_history".into());
+        }
+        let (reports, documents) = crate::db::reports::history(&state.db, &user_id).await?;
+        if reports {
+            capabilities.push("report_history".into());
+        }
+        if documents {
+            capabilities.push("document_history".into());
+        }
+        capabilities
+    };
     Ok(Json(MeResponse {
         capabilities,
         busy_send_mode: crate::services::settings::types::busy_send_mode(mode.as_deref())
@@ -361,7 +360,8 @@ pub async fn me(State(state): State<AppState>, device: Device) -> ApiResult<Json
             &user_id,
         ),
         turn_instructions_enabled: state.config.instructions_for(&user_id),
-        has_turn_instructions: crate::db::instructions::has_any(&state.db, &user_id).await?,
+        has_turn_instructions: !state.is_gateway()
+            && crate::db::instructions::has_any(&state.db, &user_id).await?,
         execution_records_enabled: state.config.executions_for(&user_id),
         turn_pause_enabled: state.config.pause_for(&user_id),
         side_questions_enabled: state.config.side_questions_for(&user_id),
@@ -369,7 +369,8 @@ pub async fn me(State(state): State<AppState>, device: Device) -> ApiResult<Json
         branch_redo_enabled: state.config.redo_for(&user_id),
         snapshot_restore_enabled: state.config.restore_for(&user_id),
         bot_teams_enabled: state.config.teams_for(&user_id),
-        has_bot_teams: crate::db::teams::has_history(&state.db, &user_id).await?,
+        has_bot_teams: !state.is_gateway()
+            && crate::db::teams::has_history(&state.db, &user_id).await?,
         device_id: device.id,
         user: MeUser {
             id: user_id,

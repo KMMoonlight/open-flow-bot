@@ -68,9 +68,9 @@ async function start(name, env, health) {
   await once(reserve, 'listening');
   const addr = `127.0.0.1:${reserve.address().port}`;
   await new Promise(resolve => reserve.close(resolve));
-  const bin = process.env.EVAL_BIN_DIR ? join(process.env.EVAL_BIN_DIR,name) : fileURLToPath(new URL(`../backend-rs/target/debug/${name}`, import.meta.url));
+  const bin = process.env.EVAL_BIN_DIR ? join(process.env.EVAL_BIN_DIR,name) : fileURLToPath(new URL(`../backend-rs/target/debug/examples/${name}`, import.meta.url));
   const child = spawn(bin, [], { cwd: scratch, stdio: 'ignore', env: {
-    PATH: process.env.PATH, HOME: scratch, ADDR: addr, FILES_DIR: join(scratch, 'files'),
+    PATH: process.env.PATH, HOME: scratch, TMPDIR: tmpdir(), WENCY_TEST_FIXTURE: "1", ADDR: addr, FILES_DIR: join(scratch, 'files'),
     EXECUTOR_TOKEN: token, SNAPSHOTS_ENABLED: '0', ...env,
   } });
   await once(child, 'spawn');
@@ -243,20 +243,20 @@ function report(rows) {
 }
 
 try {
-  const { url: executor } = await start('executor', {
+  const { url: executor } = await start('sandbox-fixture', {
     WORKSPACE_DIR: workspace, SNAPSHOTS_DIR: join(scratch, 'snapshots'), SANDBOX_MODE: 'none',
   }, '/health');
   const gate = await listen(fileOnly(executor));
   const base = live ? process.env[prefix + '_BASE_URL'] : (await listen(scripted)) + '/v1';
   const apiEnv = {
-    DATA_DIR: join(scratch, 'data'), EXECUTOR_URL: gate, MODEL_PROVIDER: provider,
+    DATA_DIR: join(scratch, 'data'), TEST_SANDBOX_URL: gate, MODEL_PROVIDER: provider,
     [prefix + '_MODEL']: model, [prefix + '_API_KEY']: key, ...(base && { [prefix + '_BASE_URL']: base }),
     TURN_INLINE: stability ? '0' : '1', AUTO_MEMORY: '0', PROVIDER_RETRIES: '1', SCHEDULER_ENABLED: '0',
     BACKUP_ENABLED: '0', BROWSER_ENABLED: '0', RATE_LIMIT_ENABLED: '0',
   };
   let apiProcess;
   async function launchApi() {
-    const service = await start('api', apiEnv, '/v1/setup/status');
+    const service = await start('workspace-fixture', apiEnv, '/v1/setup/status');
     apiProcess = service.child;
     apiUrl = service.url;
   }

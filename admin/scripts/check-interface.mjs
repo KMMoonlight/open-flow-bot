@@ -66,7 +66,7 @@ async function settingsNavigation(ctx) {
   await settings.press('Enter');
   await heading('偏好设置');
   await visible(tab, '读取偏好失败');
-  assert.deepEqual(await nav.getByRole('group', { name: '工作空间' }).getByRole('link').allTextContents(), ['偏好设置', '历史对话', '事件触发']);
+  assert.deepEqual(await nav.getByRole('group', { name: '工作空间' }).getByRole('link').allTextContents(), ['偏好设置', '历史对话']);
   assert.deepEqual(await nav.getByRole('group', { name: '个人账号' }).getByRole('link').allTextContents(), ['账号与安全', '登录设备']);
   await button(theme, '深色').click();
   assert.equal(await tab.locator('html').getAttribute('data-theme'), 'dark');
@@ -89,6 +89,13 @@ async function settingsNavigation(ctx) {
   assert.equal(await link('工作区快照').count(), 0);
   await developer.click();
   await link('工作区快照').waitFor();
+  assert.deepEqual(await nav.getByRole('group', { name: '工作空间' }).getByRole('link').allTextContents(), ['偏好设置', '历史对话', '工作区快照', '服务与凭证']);
+  await button(tab, 'English').click();
+  const english = tab.getByRole('navigation', { name: 'Settings categories' });
+  await english.getByRole('link', { name: 'Preferences' }).waitFor();
+  assert.deepEqual(await english.getByRole('group', { name: 'Workspace' }).getByRole('link').allTextContents(), ['Preferences', 'Chat history', 'Workspace snapshots', 'Connections & credentials']);
+  assert.ok(await english.evaluate(el => el.scrollWidth <= el.clientWidth));
+  await button(tab, '简体中文').click();
   await link('服务与凭证').click();
   await heading('服务与凭证');
   await link('偏好设置').click();
@@ -694,7 +701,7 @@ function seedUsage(ctx) {
   }
 }
 
-async function usageCharts(ctx, tab, gateway) {
+async function usageCharts(ctx, tab, mode) {
   const slider = tab.getByRole('slider');
   const period = tab.getByRole('group', { name: '统计周期' });
   const metrics = tab.getByRole('group', { name: '趋势指标' });
@@ -703,9 +710,9 @@ async function usageCharts(ctx, tab, gateway) {
   assert.equal(data.top_users[0].name, 'Alpha');
   const tokens = data.daily.reduce((sum, day) => sum + day.tokens, 0);
   await button(metrics, 'Token 用量 ' + tokens.toLocaleString('zh-CN')).waitFor();
-  assert.equal(await metrics.getByRole('button').count(), gateway ? 4 : 5);
+  assert.equal(await metrics.getByRole('button').count(), 4);
   assert.equal(await tab.getByRole('listitem').first().getByText('Alpha', { exact: true }).count(), 1);
-  assert.equal(await button(period, '全部').count(), gateway ? 1 : 0);
+  assert.equal(await button(period, '全部').count(), 1);
   await capture(ctx, tab, 'admin-overview-' + mode, 'main');
   assert.ok(await tab.evaluate(() => document.documentElement.scrollHeight <= innerHeight));
   await slider.press('Home');
@@ -727,13 +734,12 @@ async function usageCharts(ctx, tab, gateway) {
   await metrics.getByRole('button', { name: /^活跃用户/ }).click();
   await visible(tab, '活跃用户趋势');
   await metrics.getByRole('button', { name: /费用/ }).click();
-  await visible(tab, gateway ? '已结算费用趋势' : '估算费用趋势');
+  await visible(tab, '已结算费用趋势');
   await capture(ctx, tab, 'admin-period-' + mode, 'main');
   const refreshed = tab.waitForResponse(r => r.url().endsWith('/v1/admin/usage?days=30'));
   await button(tab, '刷新').click();
   assert.ok((await refreshed).ok());
   assert.equal(await button(period, '近 30 天').getAttribute('aria-pressed'), 'true');
-  if (!gateway) return;
   const summary = await ctx.request('/gateway/summary', undefined, ctx.owner);
   await button(period, '全部').click();
   await metrics.getByRole('button', { name: /^Token 用量/ }).click();
@@ -770,10 +776,10 @@ async function usageCharts(ctx, tab, gateway) {
   assert.ok(await slider.locator('path').evaluateAll(paths => paths.every(p => !/NaN|Infinity/.test(p.getAttribute('d')))));
 }
 
-async function individualQuota(ctx, tab, gateway) {
+async function individualQuota(ctx, tab, mode) {
   const trigger = button(tab, '设置 Alpha 的配额');
   const dialog = tab.getByRole('dialog', { name: '设置 Alpha 的配额' });
-  const limit = dialog.getByRole('spinbutton', { name: gateway ? '并发推理请求上限' : '并发对话轮次上限' });
+  const limit = dialog.getByRole('spinbutton', { name: '并发推理请求上限' });
   const size = dialog.getByRole('spinbutton', { name: '文件存储上限' });
   const unit = dialog.getByRole('combobox', { name: '单位' });
   const save = button(dialog, '保存配额');
@@ -814,11 +820,6 @@ async function individualQuota(ctx, tab, gateway) {
   const usage = await ctx.request(path + '/resources', undefined, ctx.owner);
   assert.equal(usage.files_bytes, 1536);
   assert.equal(usage.files_limit, 1024);
-  if (!gateway) {
-    const form = new FormData();
-    form.append('file', new Blob(['extra'], { type: 'text/plain' }), '新增文件.txt');
-    await ctx.request('/files', form, { ...ctx.alice, status: 413 });
-  }
   await tab.reload();
   await trigger.click();
   assert.equal(await limit.inputValue(), '2');
@@ -830,22 +831,19 @@ async function individualQuota(ctx, tab, gateway) {
   await save.click();
   await dialog.waitFor({ state: 'hidden' });
   assert.deepEqual((await read()).users.find(user => user.id === ctx.alice.user_id).quota, inherited);
-  if (!gateway) {
-    const file = await ctx.upload('恢复后上传.txt', 'extra');
-    await ctx.request('/files/' + file.id, null, { method: 'DELETE' });
-  }
 }
 
-async function adminModes(ctx) {
+async function adminGateway(ctx) {
   seedUsage(ctx);
   await ctx.upload('用量样例.txt', 'a'.repeat(1536));
   await ctx.upload('用量副本.txt', 'a'.repeat(1536));
   await ctx.request('/config', { values: { BACKUP_KEEP: '12', OPENAI_API_KEY: randomUUID() } }, { ...ctx.owner, method: 'PUT' });
-  for (const gateway of [false, true]) {
-    mode = gateway ? 'gateway' : 'full';
+  useGateway = true;
+  for (const theme of ['light', 'dark']) {
+    const mode = 'gateway-' + theme;
     await ctx.restart();
     const tab = await ctx.page('/admin/', false, false, ctx.owner, desktop);
-    await tab.emulateMedia({ reducedMotion: 'reduce', colorScheme: gateway ? 'dark' : 'light' });
+    await tab.emulateMedia({ reducedMotion: 'reduce', colorScheme: theme });
     const requests = [];
     const writes = [];
     tab.on('request', req => {
@@ -881,9 +879,9 @@ async function adminModes(ctx) {
     const services = tab.getByRole('status', { name: '服务状态' });
     const service = label => services.getByText(label, { exact: true }).locator('..');
     const overview = async () => {
-      await check('总览', gateway ? '网关总览' : '总览');
+      await check('总览', '网关总览');
       await visible(service('实例服务'), '正常');
-      if (gateway) {
+      {
         const state = tab.getByRole('region', { name: '网关状态' });
         await visible(state, '正在推理');
         await visible(state, '待核对用量');
@@ -894,12 +892,12 @@ async function adminModes(ctx) {
         assert.equal(await tab.getByText(/累计推理|累计用量|累计已结算/).count(), 0);
       }
       assert.deepEqual(await services.locator(':scope > div').allTextContents(),
-        gateway ? ['实例服务正常'] : ['实例服务正常', '数据库正常', '执行器正常']);
+        ['实例服务正常']);
       assert.equal(await tab.getByText(/当前账号用量|实例运行时间|对话准备情况|浏览器服务|运行正常|服务降级/).count(), 0);
-      assert.equal(await tab.locator('.ui-page-header').innerText(), gateway ? '网关总览' : '总览');
+      assert.equal(await tab.locator('.ui-page-header').innerText(), '网关总览');
     };
     const home = await nav.getByRole('link', { name: '总览' }).evaluate(link => link.href);
-    if (gateway) await tab.evaluate(() => localStorage.setItem('wency.admin.density', 'compact'));
+    if (theme === 'dark') await tab.evaluate(() => localStorage.setItem('wency.admin.density', 'compact'));
     await tab.route('**/v1/health', route => route.fulfill({ status: 503, json: { detail: '实例状态暂时不可用' } }), { times: 1 });
     await tab.reload();
     await visible(tab, '实例状态暂时不可用');
@@ -909,28 +907,27 @@ async function adminModes(ctx) {
     await button(sidebar, '主题：跟随系统').click();
     await button(sidebar, '主题：深色').click();
     await button(sidebar, '主题：浅色').click();
-    await tab.locator(gateway ? 'html[data-theme="dark"]' : 'html[data-theme="light"]').waitFor();
+    await tab.locator( 'html[data-theme="' + theme + '"]' ).waitFor();
     for (const path of ['backups', 'plugins', 'audit', 'api-docs']) {
       await tab.goto(new URL('/admin/' + path + '?old=1', tab.url()).href);
       await tab.waitForURL(home);
       await overview();
     }
-    await usageCharts(ctx, tab, gateway);
+    await usageCharts(ctx, tab, mode);
     const chart = await tab.getByRole('slider').boundingBox();
     const row = await services.boundingBox();
     assert.ok(row.y > chart.y + chart.height && row.y + row.height <= desktop.height);
-    if (!gateway) {
+    {
       await tab.route('**/v1/health', async route => {
         const response = await route.fetch();
-        await route.fulfill({ response, json: { ...await response.json(), version: '1.2.3-rc.1', status: 'degraded', executor: false, browser: false } });
+        await route.fulfill({ response, json: { ...await response.json(), version: '1.2.3-rc.1', status: 'degraded' } });
       }, { times: 1 });
       await button(tab, '刷新').click();
       await visible(service('实例服务'), '降级');
       await visible(sidebar, 'v1.2.3-rc.1');
-      await visible(service('执行器'), '离线');
       assert.equal(await tab.getByText(/浏览器服务/).count(), 0);
-      assert.equal(await tab.locator('.ui-page-header').innerText(), '总览');
-      assert.deepEqual(await services.locator(':scope > div').allTextContents(), ['实例服务降级', '数据库正常', '执行器离线']);
+      assert.equal(await tab.locator('.ui-page-header').innerText(), '网关总览');
+      assert.deepEqual(await services.locator(':scope > div').allTextContents(), ['实例服务降级']);
       await button(tab, '刷新').click();
       await overview();
     }
@@ -942,7 +939,7 @@ async function adminModes(ctx) {
     const alpha = table.getByRole('row').filter({ hasText: 'Alpha' });
     await visible(alpha, '1.5 KB');
     assert.deepEqual(await table.getByRole('columnheader').allTextContents(), [
-      '用户', '角色', '状态', '累计 Token 用量', gateway ? '累计已结算费用' : '累计估算费用', '文件占用', '创建时间', '操作',
+      '用户', '角色', '状态', '累计 Token 用量', '累计已结算费用', '文件占用', '创建时间', '操作',
     ]);
     assert.deepEqual((await alpha.getByRole('cell').allTextContents()).slice(3, 6), ['2.09M', '$2.79', '1.5 KB']);
     for (const [name, short, exact] of [['Default', '837.9K', '837,900'], ['Alpha', '2.09M', '2,094,750'], ['Beta', '1.25B', '1,251,256,850']]) {
@@ -980,7 +977,7 @@ async function adminModes(ctx) {
     await ime.detach();
     await tab.keyboard.press('Escape');
     await button(tab, '新建用户').and(tab.locator(':focus')).waitFor();
-    await individualQuota(ctx, tab, gateway);
+    await individualQuota(ctx, tab, mode);
     for (const [action, title] of [['设置密码', '设置 Alpha 的密码'], ['禁用', '停用用户'], ['删除', '删除用户']]) {
       const trigger = button(alpha, action);
       await trigger.click();
@@ -1040,8 +1037,8 @@ async function adminModes(ctx) {
     await visible(editor, 'OpenRouter 路由偏好');
     await capture(ctx, tab, 'admin-routing-' + mode);
     assert.equal(await editor.getByText(/辅助模型|图像与视频/).count(), 0);
-    assert.equal(await editor.getByLabel('回退 Provider').count(), gateway ? 0 : 1);
-    const order = gateway ? 'price' : 'latency';
+    assert.equal(await editor.getByLabel('回退 Provider').count(), 0);
+    const order = theme === 'dark' ? 'price' : 'latency';
     const initial = await sort.inputValue();
     await sort.selectOption(order);
     await button(editor, '取消').click();
@@ -1083,7 +1080,7 @@ async function adminModes(ctx) {
     await button(tab, '保存 (1)').click();
     assert.ok(await limit.evaluate(el => document.activeElement === el && el.validity.rangeUnderflow));
     assert.equal(writes.length, 0);
-    const value = gateway ? '3' : '2';
+    const value = theme === 'dark' ? '3' : '2';
     await limit.fill(value);
     await tab.getByText(new RegExp('任意 ' + value + ' 秒 内最多请求 240 次')).waitFor();
     await tab.route('**/v1/config', route => route.fulfill({ status: 503, json: { detail: '配置暂时无法保存' } }), { times: 1 });
@@ -1114,10 +1111,10 @@ async function adminModes(ctx) {
     assert.ok(await button(tab, '保存').isDisabled());
     const config = await ctx.request('/config', undefined, ctx.owner);
     const fields = config.sections.flatMap(section => section.groups.flatMap(group => group.fields));
-    assert.equal(fields.find(field => field.key === 'BACKUP_KEEP').value, '12');
+    assert.equal(fields.some(field => field.key === 'BACKUP_KEEP'), false);
     assert.ok(fields.find(field => field.key === 'OPENAI_API_KEY').overridden);
     assert.deepEqual(requests.filter(path => /^\/v1\/(audit|backups|plugins|openapi\.json|config\/restart)/.test(path)), []);
-    if (gateway) assert.deepEqual(requests.filter(path => /^\/v1\/(workspace|metrics|heartbeat)/.test(path)), []);
+    assert.deepEqual(requests.filter(path => /^\/v1\/(workspace|metrics|heartbeat)/.test(path)), []);
     await confirmLogout(tab, button(sidebar, '退出登录'), '/admin/login');
     await tab.close();
     await ctx.request('/config', { values: { API_RATE_WINDOW_SECONDS: null } }, { ...ctx.owner, method: 'PUT' });
@@ -1125,7 +1122,7 @@ async function adminModes(ctx) {
   }
 }
 
-let mode = 'full';
+let useGateway = false;
 await fixture(async ctx => {
   if (process.env.WENCY_TEST_BOTS_ONLY) return assistantList(ctx);
   if (process.env.WENCY_TEST_CHAT_ONLY) return navigation(ctx);
@@ -1134,7 +1131,7 @@ await fixture(async ctx => {
       await password(ctx);
       await roles(ctx);
     }
-    await adminModes(ctx);
+    await adminGateway(ctx);
     return;
   }
   await settingsNavigation(ctx);
@@ -1155,5 +1152,5 @@ await fixture(async ctx => {
   await navigation(ctx);
   await assistantList(ctx);
   await lists(ctx);
-  await adminModes(ctx);
-}, true, { apiEnv: () => ({ WENCY_SERVER_MODE: mode }), releaseAll() {}, async onRequest() { return false; } });
+  await adminGateway(ctx);
+}, true, { gateway: () => useGateway, releaseAll() {}, async onRequest() { return false; } });

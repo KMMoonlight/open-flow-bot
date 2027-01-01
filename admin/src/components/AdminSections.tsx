@@ -120,9 +120,8 @@ function SectionForm({ model, config, drafts, setDrafts }: DraftProps & {
   config: ReturnType<typeof useAdminConfig>;
   model?: ModelConfigProps;
 }) {
-  const { token: authToken, me } = useAuth();
+  const { token: authToken } = useAuth();
   const token = authToken!;
-  const gateway = !!me?.capabilities?.includes("gateway_only");
   const toast = useToast();
   const [busy, setBusy] = useState(false);
   const [restarting, setRestarting] = useState(false);
@@ -136,8 +135,6 @@ function SectionForm({ model, config, drafts, setDrafts }: DraftProps & {
     visibleGroups.push(rateGroup(config.data?.sections.flatMap(item => item.groups) ?? []));
   } else if (routing) {
     const group = model.group;
-    const fallback = group.fields.filter(field => field.key === "MODEL_FALLBACK");
-    if (!gateway && fallback.length) visibleGroups.push({ ...group, id: "fallback", label: tr("对话备用服务"), fields: fallback });
     visibleGroups.push({ ...group, label: tr("OpenRouter 路由偏好"), fields: group.fields.filter(field => field.key !== "MODEL_FALLBACK") });
   } else {
     visibleGroups.push(model.group);

@@ -41,23 +41,15 @@ pub(super) const USAGE_CTE: &str = "usage(at, user_id, turns, requests, tokens, 
            SELECT created_at, user_id, 0, 1, input_tokens+output_tokens,
              CASE WHEN settlement IN ('settled','adjusted') THEN amount_micros/1000000.0 ELSE 0 END
              FROM inference_requests
-           UNION ALL SELECT created_at, user_id, 1, 0, total_tokens, cost_usd FROM turns WHERE NOT ?1
-           UNION ALL SELECT created_at, user_id, 0, 0, input_tokens+output_tokens, cost_usd FROM side_questions WHERE NOT ?1
-           UNION ALL SELECT created_at, user_id, 0, 0, input_tokens+output_tokens, cost_usd FROM comparison_usage WHERE token_hold=0 AND NOT ?1
-           UNION ALL SELECT created_at, user_id, 0, 0, input_tokens+output_tokens, cost_usd FROM team_assignments WHERE NOT ?1
-           UNION ALL SELECT i.updated_at, p.owner, 0, 0, i.tokens, i.cost_usd FROM project_items i JOIN projects p ON p.id=i.project WHERE NOT ?1
-           UNION ALL SELECT created_at, actor, 0, 0, tokens, cost_usd FROM project_session_log WHERE NOT ?1
-           UNION ALL SELECT created_at, user_id, 0, 0, tokens, cost_usd FROM board_runs WHERE NOT ?1
          )";
 
 pub async fn admin_usage(
     pool: &SqlitePool,
-    gateway: bool,
     today: NaiveDate,
     days: u8,
 ) -> Result<AdminUsage, sqlx::Error> {
     let first = today - Days::new(u64::from(days - 1));
-    usage_range(pool, gateway, first, today).await
+    usage_range(pool, first, today).await
 }
 
 pub async fn gateway_usage_all(
@@ -68,12 +60,11 @@ pub async fn gateway_usage_all(
         sqlx::query_scalar("SELECT substr(min(created_at),1,10) FROM inference_requests")
             .fetch_one(pool)
             .await?;
-    usage_range(pool, true, first.unwrap_or(today).min(today), today).await
+    usage_range(pool, first.unwrap_or(today).min(today), today).await
 }
 
 async fn usage_range(
     pool: &SqlitePool,
-    gateway: bool,
     first: NaiveDate,
     today: NaiveDate,
 ) -> Result<AdminUsage, sqlx::Error> {
@@ -91,11 +82,10 @@ async fn usage_range(
          SELECT substr(at,1,10) AS day, u.id, u.name, sum(turns) AS turns, sum(requests) AS requests,
                 sum(tokens) AS tokens, total(cost) AS cost
          FROM usage JOIN users u ON u.id=usage.user_id
-         WHERE at>=?2 AND at<?3 AND (turns>0 OR requests>0 OR tokens>0 OR cost>0)
+         WHERE at>=?1 AND at<?2 AND (turns>0 OR requests>0 OR tokens>0 OR cost>0)
          GROUP BY day, u.id"
     );
     let mut rows = sqlx::query_as::<_, UserDay>(&sql)
-        .bind(gateway)
         .bind(first)
         .bind(today + Days::new(1))
         .fetch(pool);

@@ -8,8 +8,10 @@ const fs = require('fs').promises;
 const { chromium } = require('playwright');
 const { inspectEffect } = require('./effects');
 
-const PORT = Number(process.env.PORT || 8091);
-const desktop = process.env.WENCY_DESKTOP_BROWSER === '1';
+const fixture = require.main?.filename === require('node:path').join(__dirname, 'fixture.cjs');
+const PORT = fixture ? Number(process.env.PORT) : 0;
+const desktop = !fixture;
+if (desktop && process.env.WENCY_DESKTOP_BROWSER !== '1') throw Error('Start the browser from OpenFlow on Mac');
 const TOKEN = desktop ? crypto.randomBytes(32).toString('hex') : process.env.BROWSER_TOKEN || '';
 const MAX_SESSIONS = Math.max(1, Number(process.env.BROWSER_MAX_SESSIONS || 8));
 const IDLE_MS = Math.max(60_000, Number(process.env.BROWSER_IDLE_MS || 30 * 60 * 1000));
@@ -30,20 +32,6 @@ const MAX_EXEC_CODE_CHARS = Math.max(1_000, Number(process.env.BROWSER_MAX_EXEC_
 const MAX_CDP_RESULT_CHARS = Math.max(
   1_000,
   Number(process.env.BROWSER_MAX_CDP_RESULT_CHARS || 200_000),
-);
-
-const BROWSER_PROVIDER = (process.env.BROWSER_PROVIDER || 'local').trim().toLowerCase();
-const BROWSER_CDP_URL = (process.env.BROWSER_CDP_URL || '').trim();
-const BROWSERBASE_API_KEY = (process.env.BROWSERBASE_API_KEY || '').trim();
-const BROWSERBASE_PROJECT_ID = (process.env.BROWSERBASE_PROJECT_ID || '').trim();
-const BROWSERBASE_BASE_URL = (
-  process.env.BROWSERBASE_BASE_URL || 'https://api.browserbase.com'
-)
-  .trim()
-  .replace(/\/+$/, '');
-const BROWSERBASE_TIMEOUT_MS = Math.max(
-  5_000,
-  Number(process.env.BROWSERBASE_TIMEOUT_MS || 30_000),
 );
 
 const CDP_METHODS = new Set([
@@ -85,7 +73,6 @@ const badRequest = (message) => new HttpError(400, message);
 const notFound = (message) => new HttpError(404, message);
 
 let browser = null;
-let remoteSessionId = null;
 const sessions = new Map();
 const handoff = require('./handoff');
 const dnsCache = new Map();
@@ -308,9 +295,8 @@ async function launchLocal() {
   const proxyPort = await ensureEgressProxy();
   return chromium.launch({
     headless: true,
-    ...(desktop ? { channel: 'chrome', chromiumSandbox: true } : {}),
+    channel: 'chrome', chromiumSandbox: true,
     args: [
-      ...(desktop ? [] : ['--no-sandbox']),
       '--disable-dev-shm-usage',
       '--disable-gpu',
       '--disable-background-networking',
@@ -326,68 +312,9 @@ async function launchLocal() {
   });
 }
 
-async function connectCdp() {
-  if (!BROWSER_CDP_URL) {
-    throw new HttpError(500, 'BROWSER_CDP_URL is required when BROWSER_PROVIDER=cdp');
-  }
-  return chromium.connectOverCDP(BROWSER_CDP_URL, {
-    timeout: BROWSERBASE_TIMEOUT_MS,
-  });
-}
-
-async function connectBrowserbase() {
-  if (!BROWSERBASE_API_KEY || !BROWSERBASE_PROJECT_ID) {
-    throw new HttpError(
-      500,
-      'BROWSERBASE_API_KEY and BROWSERBASE_PROJECT_ID are required when BROWSER_PROVIDER=browserbase',
-    );
-  }
-  const response = await fetch(`${BROWSERBASE_BASE_URL}/v1/sessions`, {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      'x-bb-api-key': BROWSERBASE_API_KEY,
-    },
-    body: JSON.stringify({ projectId: BROWSERBASE_PROJECT_ID }),
-    signal: AbortSignal.timeout(BROWSERBASE_TIMEOUT_MS),
-  });
-  const text = await response.text();
-  if (!response.ok) {
-    throw new HttpError(
-      502,
-      `browserbase session request returned ${response.status}: ${text.slice(0, 500)}`,
-    );
-  }
-  let payload;
-  try {
-    payload = JSON.parse(text);
-  } catch (error) {
-    throw new HttpError(502, `browserbase returned invalid JSON: ${error.message}`);
-  }
-  if (!payload.connectUrl) {
-    throw new HttpError(502, 'browserbase did not return a connectUrl');
-  }
-  remoteSessionId = payload.id || null;
-  return chromium.connectOverCDP(payload.connectUrl, {
-    timeout: BROWSERBASE_TIMEOUT_MS,
-  });
-}
-
 async function getBrowser() {
   if (browser && browser.isConnected()) return browser;
-  remoteSessionId = null;
-  if (BROWSER_PROVIDER === 'browserbase') {
-    browser = await connectBrowserbase();
-  } else if (BROWSER_PROVIDER === 'cdp') {
-    browser = await connectCdp();
-  } else if (BROWSER_PROVIDER === 'local') {
-    browser = await launchLocal();
-  } else {
-    throw new HttpError(
-      500,
-      `unsupported BROWSER_PROVIDER '${BROWSER_PROVIDER}' (expected local, cdp or browserbase)`,
-    );
-  }
+  browser = await launchLocal();
   return browser;
 }
 
@@ -1168,7 +1095,7 @@ async function handleAction(body, signal) {
   const current = sessions.get(sessionId);
   if (current?.owner && current.owner !== body.owner) throw notFound('browser session unavailable');
   if (action === 'user_handoff') {
-    if (!current || BROWSER_PROVIDER !== 'local') return { role:'missing' };
+    if (!current) return { role:'missing' };
     if (body.operation === 'clear') {
       if (body.if_place && current.place?.id!==body.if_place) return { role:'missing' };
       if (current.owner !== body.owner || (body.task && body.task!==current.task)) return { role:'missing' };
@@ -1231,7 +1158,7 @@ async function handleAction(body, signal) {
     if (body.environment) {
       const {id,site,until}=body.environment;
       const expiry=Date.parse(until);
-      if (BROWSER_PROVIDER!=='local'||!id||!site?.startsWith('https://')||!(expiry>Date.now())||
+      if (!id||!site?.startsWith('https://')||!(expiry>Date.now())||
           (!session.place && (action!=='open'||!body.saved?.cookies?.length||body.saved.site!==site))||
           (body.url && new URL(body.url).origin!==site)) throw badRequest('check the selected site and login');
       session.place={id, site, until:expiry};
@@ -1322,8 +1249,7 @@ const server = http.createServer(async (req, res) => {
     return send(res, 200, {
       status: 'ok',
       service: 'browser',
-      provider: BROWSER_PROVIDER,
-      remote_session_id: remoteSessionId,
+      provider: 'local',
       sessions: sessions.size,
       browser: Boolean(browser && browser.isConnected()),
     });
@@ -1362,30 +1288,11 @@ const sweeper = setInterval(() => {
 }, 60_000);
 sweeper.unref();
 
-async function releaseBrowserbaseSession() {
-  if (BROWSER_PROVIDER !== 'browserbase' || !remoteSessionId) return;
-  const id = remoteSessionId;
-  remoteSessionId = null;
-  await fetch(`${BROWSERBASE_BASE_URL}/v1/sessions/${encodeURIComponent(id)}`, {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      'x-bb-api-key': BROWSERBASE_API_KEY,
-    },
-    body: JSON.stringify({
-      projectId: BROWSERBASE_PROJECT_ID,
-      status: 'REQUEST_RELEASE',
-    }),
-    signal: AbortSignal.timeout(BROWSERBASE_TIMEOUT_MS),
-  }).catch(() => {});
-}
-
 async function shutdown() {
   server.close();
   if (egressProxy) egressProxy.close();
   await Promise.all([...sessions.keys()].map((id) => closeSession(id)));
   if (browser) await browser.close().catch(() => {});
-  await releaseBrowserbaseSession();
   process.exit(0);
 }
 
@@ -1413,7 +1320,7 @@ if (desktop && process.argv.includes("--check-desktop")) {
     process.stdin.once('end', shutdown);
     process.stdin.resume();
   }
-  server.listen(desktop ? 0 : PORT, desktop ? '127.0.0.1' : process.env.BROWSER_BIND || '0.0.0.0', () => {
+  server.listen(PORT, '127.0.0.1', () => {
     if (desktop) {
       console.log(JSON.stringify({ port: server.address().port, token: TOKEN }));
       return;

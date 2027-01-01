@@ -9,14 +9,11 @@ pub(crate) const DEFAULT_MAX_STEPS: i64 = 200;
 
 #[derive(Clone, Debug)]
 pub struct Config {
-    pub gateway_only: bool,
-    pub desktop_users: Vec<String>,
+    pub sandbox: Option<(axum::Router, String)>,
     pub data_dir: PathBuf,
     pub files_dir: PathBuf,
     pub plugins_dir: PathBuf,
     pub database_url: String,
-    pub executor_url: String,
-    pub executor_token: String,
     pub execute_code_bridge_host: String,
     pub model_provider: String,
     pub openai_api_key: Option<String>,
@@ -146,10 +143,6 @@ pub struct Config {
 }
 
 impl Config {
-    pub fn runs_on_desktop(&self, user: &str) -> bool {
-        self.gateway_only || self.desktop_users.iter().any(|id| id == user)
-    }
-
     pub fn permits(&self, name: &str, user: &str) -> bool {
         self.capabilities
             .get(name)
@@ -210,6 +203,13 @@ impl Config {
         self.execution_records_enabled
             && (self.execution_records_user_ids.is_empty()
                 || self.execution_records_user_ids.iter().any(|id| id == user))
+    }
+
+    pub fn gateway_env() -> Result<Self> {
+        let data_dir = std::env::var_os("DATA_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("data-gateway"));
+        Self::build(data_dir)
     }
 
     pub fn from_env() -> Result<Self> {
@@ -289,18 +289,11 @@ impl Config {
         let secrets_key = load_or_create_secrets_key(&data_dir)?;
 
         Ok(Self {
-            desktop_users: env_list("WENCY_DESKTOP_USERS"),
-            gateway_only: match std::env::var("WENCY_SERVER_MODE").as_deref() {
-                Ok("gateway") => true,
-                Ok("full") | Err(std::env::VarError::NotPresent) => false,
-                _ => anyhow::bail!("WENCY_SERVER_MODE 必须为 full 或 gateway"),
-            },
+            sandbox: None,
             data_dir,
             files_dir,
             plugins_dir,
             database_url,
-            executor_url: env_or("EXECUTOR_URL", "http://127.0.0.1:8090"),
-            executor_token: env_or("EXECUTOR_TOKEN", "dev-executor-token"),
             execute_code_bridge_host: env_or("EXECUTE_CODE_BRIDGE_HOST", "127.0.0.1"),
             model_provider: env_or("MODEL_PROVIDER", ""),
             openai_api_key,

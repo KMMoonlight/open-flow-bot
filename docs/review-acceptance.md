@@ -4,7 +4,7 @@
 
 > 本文记录第一轮的文件审阅。已有的待验收消息支持签收、引用纯文字原文返工和撤回验收。入口和复验路径见[第二轮 UX01、UX05](product-upgrade-v2-acceptance.md)。
 
-[升级手册](product-upgrade.md#control) · [按账号启用和停用](../DEPLOY.md#turn-review) · [接口](reference.md#turn-pause) · [场景日志](acceptance/review/scenarios.txt) · [回归汇总](acceptance/review/regression.txt) · [复验命令](#rerun)
+[升级手册](product-upgrade.md#control) · [按账号启用和停用](../DEPLOY.md) · [接口](reference.md#turn-pause) · [场景日志](acceptance/review/scenarios.txt) · [回归汇总](acceptance/review/regression.txt) · [复验命令](#rerun)
 
 **本地结论**　A5 和 B2 通过本地技术验收。首轮试用时三个入口默认关闭。当前预设见[键盘命令复验](#chat-commands)。使用临时数据库、真实 Rust API 和执行器、固定模型响应与 Chromium 设备模拟。生产部署、真实模型的回答质量及费用、真机和真人试用另行记录。
 
@@ -59,7 +59,7 @@
 
 **2027-01-01 键盘命令复验**　改动前，新对话输入 `/new` 后，模型请求的消息正文为 `/new`。改动后，用本地 Rust API 和执行器、临时 SQLite、脚本模型与 Chromium 1366 × 768 复验。标准预设启用侧问，显式关闭和账号名单优先。仅验证本地产物，真实模型、桌面安装包及目标部署待验证。
 
-- 在 `backend-rs/` 执行 `cargo +1.100.1 build --locked --offline --bin api --bin executor` 和 `cargo +1.100.1 test --locked --offline --lib services::side::`，命中转达单测 1 项，通过。在 `admin/` 执行 `npm run build`（独立输出目录）、`npm run lint` 和 `npm test -- src/workspace/slashCommands.test.ts src/workspace/delivery.test.ts src/workspace/recentConversations.test.ts src/workspace/followUp.test.ts src/workspace/drafts.test.ts`，43 项通过。
+- 在 `backend-rs/` 执行 `cargo +1.100.1 build --locked --offline --bin api --examples` 和 `cargo +1.100.1 test --locked --offline --lib services::side::`，命中转达单测 1 项，通过。在 `admin/` 执行 `npm run build`（独立输出目录）、`npm run lint` 和 `npm test -- src/workspace/slashCommands.test.ts src/workspace/delivery.test.ts src/workspace/recentConversations.test.ts src/workspace/followUp.test.ts src/workspace/drafts.test.ts`，43 项通过。
 - 通过 `WENCY_TEST_DIST` 和 `WENCY_TEST_API` 指向上述独立产物。执行 `WEB_TEST_PREVIEW=1 node scripts/check-review.mjs --commands-only`，验证页面直接按 `/`、鼠标选择、方向键、Tab、中文选词、Esc 回焦、无匹配、按标题和 ID 切换、草稿及附件隔离。筛选沿用工作空间加载的最多 200 条对话，按最近更新排序并排除当前对话。单独 `/new` 未创建空记录，带首条消息时只提交一次。通过按钮选择模型、暂停和停止任务，输入 `/resume` 恢复原任务。恢复受限时保留输入，解除限制后原文件只有一次状态查询和一次写入，已核对落盘正文。
 - 精简命令后，独立构建、`npm run lint`、`--commands-only` 和 `WEB_TEST_PREVIEW=1 WENCY_TEST_DECISIONS=chat node scripts/check-decisions.mjs --web-only` 均通过。启用协作和暂停时，首页内置菜单现有 `/new`、`/resume` 和 `/plan`，单聊可侧问时增加 `/btw`。在同一单聊依次输入 `/team`、`/model`、`/stop`、`/pause` 和带检索词的 `/history`，逐条核对提交和读回的原文。点「安排协作」再按 Esc 可回到草稿。运行 `npm test -- src/workspace/slashCommands.test.ts src/workspace/delegationDraft.test.ts src/workspace/delivery.test.ts`，31 项通过。
 - 侧问仅保留 `/btw` 和 `/side`。在 `admin/` 运行 `npm run build`、`npm run lint` 和 `npm test -- src/workspace/slashCommands.test.ts src/workspace/delivery.test.ts`，构建、检查和 25 项用例通过。`WEB_TEST_PREVIEW=1 node scripts/check-review.mjs --commands-only` 与 `WEB_TEST_PREVIEW=1 node scripts/check-review.mjs --side-only` 使用当前 `admin/dist` 在 1366 × 768 通过。核对中英文任务操作区、暂停与完成、无问题时打开侧栏、关闭后焦点、双窗口转达和撤权。两个输入框同时起草时分别核对各自的发送键，刷新后等待当前回合与指令可用再提交。
@@ -73,13 +73,13 @@
 - 在 `admin/` 用 `npm run build` 输出到独立目录，`npm run lint` 通过。运行 `npm test -- src/workspace/slashCommands.test.ts src/workspace/delivery.test.ts src/workspace/drafts.test.ts src/workspace/followUp.test.ts`，44 项通过。
 - 指定 `WENCY_TEST_DIST` 和 `WENCY_TEST_API`，运行 `WEB_TEST_PREVIEW=1 node scripts/check-review.mjs --plan-only`。点击命令后保留焦点，中文选词回车没有建会话。关闭普通审批后，脚本模型请求读写混合批次，执行器只收到读取，写文件、命令、定时任务、清单修改及委派均被拒绝，已配置的钩子没有投递。跨账号确认、未附版本的确认和排队执行均被拒绝。
 - 重启 API 后继续修改，拒绝过期版本、跳步和重复执行。重发同一请求取得相同回合。进度在第二步写文件前显示 1/2，展开和刷新后计数保持，结束时为 2/2，磁盘写入一次。另测澄清问题、取消、恢复普通消息、调用前撤权和执行时等待本人回答。实际模型能否稳定给出编号步骤及回报进度仍需实测。
-- 一并复验 `--commands-only` 和 `WENCY_TEST_DECISIONS=chat node scripts/check-decisions.mjs --web-only` 的命令菜单、技能、侧问及恢复。后端用 `cargo +1.100.1 build --locked --offline --bin api --bin executor` 构建，`cargo +1.100.1 test --locked --offline --lib -- services::chat_plans:: agent::turn:: db::turns:: services::hooks::` 通过 36 项。接口类型与 OpenAPI 一致，旧库升级、队列、审批、钩子、本轮补充和共享群聊专项通过。群聊输入 `/plan` 后按回车保留草稿，接口直发返回 400，群内没有新增消息。审批测试初次绑定回环端口被沙箱拒绝，允许本机监听后复验通过。
+- 一并复验 `--commands-only` 和 `WENCY_TEST_DECISIONS=chat node scripts/check-decisions.mjs --web-only` 的命令菜单、技能、侧问及恢复。后端用 `cargo +1.100.1 build --locked --offline --bin api --examples` 构建，`cargo +1.100.1 test --locked --offline --lib -- services::chat_plans:: agent::turn:: db::turns:: services::hooks::` 通过 36 项。接口类型与 OpenAPI 一致，旧库升级、队列、审批、钩子、本轮补充和共享群聊专项通过。群聊输入 `/plan` 后按回车保留草稿，接口直发返回 400，群内没有新增消息。审批测试初次绑定回环端口被沙箱拒绝，允许本机监听后复验通过。
 
 <a id="agent-loop"></a>
 
 **2027-01-01 Agent Loop 六项改动**　先验收 P0，再接入 P1。使用独立目录的生产前端、本机 Rust API 与执行器、隔离 SQLite、模拟模型和 1366 × 768 Chromium。每个浏览器脚本都用临时账号和独立工作区。入口及默认值见[接口参考](reference.md)，目标见[最初评估](agent-loop-assessment.md)。
 
-- 在 `backend-rs/` 运行 `cargo +1.100.1 build --locked --offline --bin api --bin executor`，在 `admin/` 运行 `npm run build -- --outDir <隔离目录>`、`npm run lint` 与 `npm test -- src/workspace/taskProgress.test.ts src/workspace/slashCommands.test.ts src/workspace/executionText.test.ts`，前端 20 项通过。下列脚本均从 `admin/` 运行，设置 `WEB_TEST_PREVIEW=1` 并用 `WENCY_TEST_DIST`、`WENCY_TEST_API` 指向相应产物。
+- 在 `backend-rs/` 运行 `cargo +1.100.1 build --locked --offline --bin api --examples`，在 `admin/` 运行 `npm run build -- --outDir <隔离目录>`、`npm run lint` 与 `npm test -- src/workspace/taskProgress.test.ts src/workspace/slashCommands.test.ts src/workspace/executionText.test.ts`，前端 20 项通过。下列脚本均从 `admin/` 运行，设置 `WEB_TEST_PREVIEW=1` 并用 `WENCY_TEST_DIST`、`WENCY_TEST_API` 指向相应产物。
 - `node scripts/check-review.mjs --loop-only` 验证同批先写后读、两个读取同时进行、同路径连续改写两版后移动再读回。执行器在写入后丢失回执时重启 API，普通继续、其他账号、过期请求和重复核对都被拒绝。发送「核对文件」后核对内容摘要，第一份文件只写一次，后续文件继续写入。模型在单元测试退出码 1 时仍声称完成，界面显示第 1 步受阻和退出码。刷新后修复测试，原对话发送「继续」，同一回合以退出码 0 验证完成。
 - `node scripts/check-review.mjs --plan-only` 覆盖只读限制、修改、版本、确认、审批、取消、中文输入和焦点。`node scripts/check-review.mjs --pause-only --api-only` 通过 P01 至 P08。多次改写的测试最初仅更新工具名单，其他设置恢复默认值，第二次覆盖被审批规则挡住。改为通过同一配置函数保留本场景的工具和审批设置，并断言全部四条回执成功。
 - `node scripts/check-review.mjs --harness-only` 验证长日志预览以外的错误只读取一次文件，通过关键词取回，跨会话拒绝。首次模拟服务将摘要误当作主模型请求，补充独立摘要响应后通过。相同读取连续三次或单次 Shell 额度耗尽时，实际调用数均符合上限。重启后打开执行详情，切换已保存步骤只读记录。中文输入后主动对比，除附加要求外输入与原模型一致。模型建议写入文件，执行器请求数、原记录和磁盘均未变化。核对越权、模型失效、错误步骤和 Esc 关闭。
@@ -91,7 +91,7 @@
 
 **2027-01-01 Agent Loop 第二轮九项**　[范围与实现](agent-loop-assessment.md#第二轮九项改动)。先完成 P0 的核验、取消、恢复和冲突保护，再接入 P1 的重规划、重试、交接、嵌套调用和评测。使用独立的 Cargo 目标目录、临时 SQLite、真实本机 API 和执行器、模拟模型和回环端口。浏览器使用 1366 × 768 生产前端。后端和执行器需要一同更新，启动时应用 [0100 迁移](../backend-rs/migrations/0100_task_state.sql)。
 
-- `backend-rs/` 使用 `cargo +1.100.1 build --locked --offline --bin api --bin executor`。`cargo +1.100.1 test --locked --offline --lib -- agent::turn:: db::turns:: services::chat_plans:: services::tokens:: services::task_budget services::model_budget services::review::evidence agent::tools::spec services::mcp::effect_tests` 最终通过 66 项。覆盖检查点、审批、取消通知的 MCP 会话与请求 ID、测试计数、授权和预算等。
+- `backend-rs/` 使用 `cargo +1.100.1 build --locked --offline --bin api --examples`。`cargo +1.100.1 test --locked --offline --lib -- agent::turn:: db::turns:: services::chat_plans:: services::tokens:: services::task_budget services::model_budget services::review::evidence agent::tools::spec services::mcp::effect_tests` 最终通过 66 项。覆盖检查点、审批、取消通知的 MCP 会话与请求 ID、测试计数、授权和预算等。
 - 集成测试按 `--test` 选择 `api`、`approvals`、`hooks`、`executor`、`tools`、`subagents`、`mcp`、`queue`、`queue_upgrade`、`api_types` 和 `openapi_schema`，共 151 项。首次 148 项通过。修复正常结束残留的检查点及交接摘要占用原始消息的问题后，三项原失败用例分别复验通过。后续补强嵌套调用、工作树合并、钩子及凭证检查后，按受影响路径复验，最后一组 15 项通过。子任务修改与主工作区有冲突时保留主文件，解决冲突后能合并。
 - `admin/` 执行 `npm run build -- --outDir <隔离目录>`、`npm run lint` 和 `npm test -- src/workspace/executionText.test.ts src/workspace/taskProgress.test.ts src/workspace/slashCommands.test.ts`，构建、检查和 19 个用例通过。以下场景用 `WEB_TEST_PREVIEW=1` 及 `WENCY_TEST_DIST`、`WENCY_TEST_API`、`WENCY_TEST_EXECUTOR` 指向独立产物，运行 `node scripts/check-review.mjs` 加对应参数。
 - `--durable-only` 用真实 Python 进程验证零项测试和测试后文件变更均触发修正。变更范围后继承已完成的测试证据，在下一步写入文件后强制再跑一次测试，文件只写一次。用户改写同一路径时保护新版，撤销恢复先前内容，再次发生外部修改时保留用户版本。分别手动停止和设置 `TASK_MAX_SECONDS=3`，核对进程退出及后续文件未生成。
@@ -117,7 +117,7 @@
 | P2 | 桌面端已有审批结果、旧服务配置失效 | 在隔离数据库模拟审批落库后退出。重启先恢复网关模型，再执行命令，追加结果只有一行 |
 | P2 | 普通消息、`/new 消息`、排队讨论与侧问 | 发送前展示参与者、共享范围和计量提示。侧问保持独立。鼠标、回车、中文选词、焦点和页面宽度检查通过 |
 
-- 后端使用 `cargo +1.100.1 build --locked --offline --bin api --bin executor --bin desktop-host`。`cargo +1.100.1 test --locked --offline --lib -- agent::turn:: db::turns:: services::chat_plans:: services::tokens:: services::task_budget services::model_budget services::review::evidence services::replay:: agent::tools::spec db::metrics:: services::conversation_queue:: services::subagents:: db::messages:: desktop::` 覆盖 75 项。首次遇到外层沙箱阻止 Seatbelt，独立复验通过。新增中文连写用例发现两个文件名合并，修正后按 `agent::turn::acceptance::` 和 `agent::turn::planning::` 重跑 6 项通过。另对四处已有格式差异涉及的文件做换行和模块排序调整，`cargo +1.90.0 fmt --all -- --check` 通过。最后复验执行循环、回合存储、验收证据与预算共 55 项，三个后端程序重新构建通过。集成测试用 `--test` 选择 `api`、`approvals`、`instructions`、`queue`、`queue_upgrade`、`subagents`，合计 83 项通过。
+- 后端使用 `cargo +1.100.1 build --locked --offline --bin api --examples --bin desktop-host`。`cargo +1.100.1 test --locked --offline --lib -- agent::turn:: db::turns:: services::chat_plans:: services::tokens:: services::task_budget services::model_budget services::review::evidence services::replay:: agent::tools::spec db::metrics:: services::conversation_queue:: services::subagents:: db::messages:: desktop::` 覆盖 75 项。首次遇到外层沙箱阻止 Seatbelt，独立复验通过。新增中文连写用例发现两个文件名合并，修正后按 `agent::turn::acceptance::` 和 `agent::turn::planning::` 重跑 6 项通过。另对四处已有格式差异涉及的文件做换行和模块排序调整，`cargo +1.90.0 fmt --all -- --check` 通过。最后复验执行循环、回合存储、验收证据与预算共 55 项，三个后端程序重新构建通过。集成测试用 `--test` 选择 `api`、`approvals`、`instructions`、`queue`、`queue_upgrade`、`subagents`，合计 83 项通过。
 - 前端执行 `npm run build`、`npm run lint`。在 `admin/src/workspace/` 选取 `discussion`、`followUp`、`slashCommands`、`drafts`、`taskProgress`、`reviewText` 六个测试文件，49 项通过。使用 `WEB_TEST_PREVIEW=1 node scripts/check-review.mjs` 分别运行 `--harness-only`、`--adaptive-only`、`--durable-only`、`--loop-only`、`--plan-only`、`--commands-only` 和 `--pause-only --api-only`。另运行 `node scripts/check-local-runtime.mjs` 与生产预览下的 `node scripts/check-discussion.mjs`。撤销测试改为等待发送按钮恢复，讨论测试按实际回合 ID 等待完成后再发下一项，复验通过。
 - 根目录执行 `node --test eval/metrics.test.mjs`、`node eval/run.mjs` 和 `node eval/run.mjs --harness`，分别通过 3、30、5 项。复杂任务共 19 次工具调用，误报完成、重复副作用和工具错误均为 0。未调用真实计费模型或验证生产部署。文件名与指令识别按文本规则处理，范围见[接口参考](reference.md#turn-pause)。
 
@@ -199,13 +199,13 @@ U01、U02 使用 1366 × 768 电脑窗口，同一测试账号的两个窗口使
 
 **改动前基线**　对原测试服务发起暂停、侧问、已完成任务审阅，三个路径均返回 404。当前 [专项脚本](../admin/scripts/check-review.mjs)使用[隔离测试环境](../admin/scripts/queue-fixture.mjs)，在本机临时端口启动服务。每次建立新账号、独立文件目录和数据库。固定响应控制模型与工具的返回位置。模拟模型的密钥由脚本临时生成，测试流量留在本机。
 
-**执行范围**　测试执行器在临时目录用 `SANDBOX_MODE=none` 运行，代理将命令限制在 `printf "ready"`、`python3 -B merge.py` 和 `python3 -B -m unittest`。这是本机测试条件。Linux 隔离与容器部署由[沙箱检查](../scripts/verify-sandbox.sh)和 [CI](../.github/workflows/ci.yml)另行覆盖，本机缺少 Docker，尚未执行该环境验收。
+本机复验入口见 [Mac 工作区验证](tauri-local-agent-rollout.md#复验方法)。
 
 ```bash
 (
   set -e
   export RUSTUP_TOOLCHAIN=1.100.1
-  cargo build --locked --manifest-path backend-rs/Cargo.toml --bin api --bin executor
+  cargo build --locked --manifest-path backend-rs/Cargo.toml --bin api --examples
   cd admin
   npm run typecheck
   npm run lint
@@ -259,9 +259,9 @@ U01、U02 使用 1366 × 768 电脑窗口，同一测试账号的两个窗口使
 
 以下为部署人员的试用清单。上面的自动化验收使用临时环境，真实试用时另记版本、耗时、授权与用户反馈。
 
-1. 按[启用步骤](../DEPLOY.md#turn-review)保存数据库、用户文件和影子快照。先用副本核对升级与恢复。更新 API、执行器和 Web，保留当前可回退版本及原配置。
+1. 按[启用步骤](../DEPLOY.md)保存数据库、用户文件和影子快照。先用副本核对升级与恢复。更新 API、执行器和 Web，保留当前可回退版本及原配置。
 2. 用测试账号甲和对照账号乙分别登录。标准预设开启暂停、侧问和交付审阅。按名单只对甲开启暂停和侧问，加入主任务时同时启用回合补充。交付审阅要求执行记录一并开启，文件核对需要可用的快照目录。对照 `GET /v1/me` 和两端页面。
 3. 甲在两个电脑窗口打开同一段对话。写文件时暂停，确认另一个窗口能读到进度与并发占用。在主输入框输入 `/btw` 或 `/side` 打开侧问栏，先读摘要再发送一次侧问，记录价格、截止位置和用量。一次保留回答，一次输入“把你刚才的回答告诉主任务”，检查主任务收到的内容。恢复后核对文件和后续队列。
 4. 在专用测试目录复演[两份 CSV](#b2)。向用户确认他们如何判断是哪份文件、哪个版本、哪次验证。正确样例确认一次，错误样例要求修改一次。核对原任务、修改任务、原件和审批记录。记录采集前后任务耗时、快照占用和新增附件大小。
-5. 对照账号乙核对入口和数据归属。模拟停用时，先记录暂停、审批、侧问与修改任务的状态。按[停用顺序](../DEPLOY.md#turn-review)关闭入口，复核原暂停项仍可继续或停止，原对话与附件可读。已创建的修改任务有独立的停止入口。
+5. 对照账号乙核对入口和数据归属。模拟停用时，先记录暂停、审批、侧问与修改任务的状态。按[停用顺序](../DEPLOY.md)关闭入口，复核原暂停项仍可继续或停止，原对话与附件可读。已创建的修改任务有独立的停止入口。
 6. 将试用日期、账号范围、构建版本、是否存在重复写入、实际耗时、快照空间、模型费用、用户反馈和扩大范围的决定写到[任务记录](product-upgrade.md#record)中。

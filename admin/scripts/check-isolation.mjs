@@ -9,7 +9,7 @@ import {mkdir,readFile,symlink,realpath} from 'node:fs/promises';
 import {join} from 'node:path';
 import {fixture,until,complete,capture,visible,options} from './upgrade-fixture.mjs';
 
-const mode=process.platform==='darwin'?'seatbelt':'bwrap';
+const mode='seatbelt';
 let modelCalls=0;
 const engine={
   backupWorkspace:true,
@@ -73,8 +73,7 @@ async function limits(ctx,run,info){
   assert.notEqual(cpu.exit_code,0);assert.equal(cpu.timed_out,false);
   const hog=await run(a,`LC_ALL=C LANG=C /usr/bin/perl -e '$v="a"x(110*1024*1024);sleep 3'`);
   assert.notEqual(hog.exit_code,0,JSON.stringify(hog));
-  if(mode==='seatbelt')assert.equal(hog.limit,'memory_limit',JSON.stringify(hog));
-  else assert.match(hog.stderr,/memory|allocation|allocate/i);
+  assert.equal(hog.limit,'memory_limit',JSON.stringify(hog));
   const sleep=await start(a);
   const timeLimit=await until(async()=>{
     const row=await call('/process/status',{scope:a,id:sleep.id});

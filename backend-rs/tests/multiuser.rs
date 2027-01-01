@@ -43,7 +43,7 @@ async fn pair(state: &AppState, user_id: &str, device_name: &str) -> String {
     let code = create_pairing_code_for_user(&state.db, user_id, 10)
         .await
         .unwrap();
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
     let response = app
         .oneshot(
             Request::builder()
@@ -72,7 +72,7 @@ async fn call(
     uri: &str,
     body: Option<Value>,
 ) -> (StatusCode, Value) {
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
     let mut builder = Request::builder()
         .method(method)
         .uri(uri)
@@ -301,7 +301,7 @@ async fn files_are_scoped_to_their_owner() {
     let body = format!(
         "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"alice.txt\"\r\nContent-Type: text/plain\r\n\r\nalice-only\r\n--{boundary}--\r\n"
     );
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
     let response = app
         .oneshot(
             Request::builder()

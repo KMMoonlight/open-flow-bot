@@ -113,7 +113,7 @@ impl ProcessRegistry {
                 }
             }
         }
-        let mut sandbox = sandbox_args(config, scope, command, cwd, &[]);
+        let mut sandbox = sandbox_args(config, scope, command);
         if config.sandbox_mode == super::SandboxMode::Seatbelt
             && seconds.is_some()
             && std::env::var("DEV_CLI_COMMAND").is_ok_and(|preset| preset.trim() == command)
@@ -123,11 +123,11 @@ impl ProcessRegistry {
         }
         let mut schema = None;
         let mut process = if let Some(cli) = agent {
-            let (command, file) = cli.command(config, sandbox.as_deref())?;
+            let (command, file) = cli.command(sandbox.as_deref())?;
             schema = file;
             command
         } else if let Some(args) = &sandbox {
-            let mut process = Command::new(&config.bwrap_bin);
+            let mut process = Command::new(super::seatbelt::BIN);
             process.args(args);
             process
         } else {
@@ -136,13 +136,7 @@ impl ProcessRegistry {
             process
         };
         process
-            .current_dir(
-                if sandbox.is_some() && config.sandbox_mode != super::SandboxMode::Seatbelt {
-                    Path::new("/")
-                } else {
-                    cwd
-                },
-            )
+            .current_dir(cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -462,7 +456,6 @@ mod tests {
             egress_proxy_url: None,
             sandbox_mode: SandboxMode::None,
             sandbox_network: false,
-            bwrap_bin: "bwrap".into(),
         }
     }
 

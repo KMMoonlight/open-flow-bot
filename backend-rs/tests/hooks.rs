@@ -1,3 +1,5 @@
+#[path = "support/sandbox.rs"]
+mod sandbox;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -95,7 +97,6 @@ async fn setup() -> Setup {
         egress_proxy_url: None,
         sandbox_mode: personal_agent_backend::executor::SandboxMode::None,
         sandbox_network: true,
-        bwrap_bin: "bwrap".into(),
     };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -113,14 +114,16 @@ async fn setup() -> Setup {
     let mut config = Config::build(data.path().to_path_buf()).unwrap();
     config.turn_inline = true;
     config.model_provider = "mock".into();
-    config.executor_url = format!("http://{addr}");
-    config.executor_token = "exec-token".into();
+    config.sandbox = Some(sandbox::fixture(
+        format!("http://{addr}"),
+        "exec-token".into(),
+    ));
     config.allow_private_urls = true;
     config.approval_enabled = false;
     config.secrets_key = Some(base64::engine::general_purpose::STANDARD.encode([7u8; 32]));
     let state = build_state(config).await.unwrap();
     let code = create_pairing_code(&state.db, 10).await.unwrap();
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
     let response = app
         .oneshot(
             axum::http::Request::builder()
@@ -157,7 +160,7 @@ async fn call(
     uri: &str,
     body: Option<Value>,
 ) -> (StatusCode, Value) {
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
     let mut builder = axum::http::Request::builder()
         .method(method)
         .uri(uri)

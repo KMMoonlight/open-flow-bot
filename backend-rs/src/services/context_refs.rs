@@ -385,8 +385,7 @@ mod tests {
     #[tokio::test]
     async fn reports_unreadable_references_inline() {
         let dir = tempfile::TempDir::new().unwrap();
-        let mut config = crate::config::Config::build(dir.path().to_path_buf()).unwrap();
-        config.executor_url = "http://127.0.0.1:9".into();
+        let config = crate::config::Config::build(dir.path().to_path_buf()).unwrap();
         let executor = crate::agent::executor_client::ExecutorClient::new(&config);
         let expanded = expand("check @missing.txt", "scope", &executor, &config).await;
         assert!(expanded.contains("CONTEXT"), "{expanded}");
@@ -412,15 +411,9 @@ mod tests {
             }))
         }
         let app = Router::new().route("/read", post(read));
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            let _ = axum::serve(listener, app).await;
-        });
-
         let dir = tempfile::TempDir::new().unwrap();
         let mut config = crate::config::Config::build(dir.path().to_path_buf()).unwrap();
-        config.executor_url = format!("http://{addr}");
+        config.sandbox = Some((app, String::new()));
         let executor = crate::agent::executor_client::ExecutorClient::new(&config);
 
         let expanded = expand("look @a.txt and @b.txt", "scope", &executor, &config).await;

@@ -7,8 +7,8 @@ import {json} from "node:stream/consumers";
 import {fixture, button, capture, complete, until} from "./upgrade-fixture.mjs";
 
 const secret="custom-"+randomUUID();
-const sample=await readFile(new URL("../../.env.example",import.meta.url),"utf8");
-const preset=sample.match(/^WENCY_CHAT_PRESET=(\w+)$/m)[1];
+const sample=await readFile(new URL("../src-tauri/src/host.rs",import.meta.url),"utf8");
+const preset=sample.match(/\.env\("WENCY_CHAT_PRESET", "(\w+)"\)/)[1];
 assert.equal(preset,"standard");
 const switches=["CONVERSATION_QUEUE","TURN_INSTRUCTIONS","EXECUTION_RECORDS","TURN_PAUSE","SIDE_QUESTIONS","TASK_REVIEW"];
 const calls=new Map();
@@ -152,9 +152,6 @@ await fixture(async ctx=>{
   } finally{db.close();}
   assert.ok(!ctx.logs.some(log=>log().includes(secret)));
   console.log("PASS custom credential, command output, hook input and replacement, model history, split reply, stored logs");
-  const hook=await request("/webhooks",{name:"发布事件",prompt_template:"汇总"});
-  assert.equal(hook.enabled,false);
-  await request("/hooks/"+hook.secret,{}, {status:404});
   const alerts=async (who)=>(await request("/notifications",undefined,who)).entries.filter(n=>n.type==="alert.job");
   const broken=await request("/jobs",{name:"检查失败",command:"echo failure",schedule:"every 1h",max_retries:1});
   const run=async status=>{
@@ -210,7 +207,7 @@ await fixture(async ctx=>{
   await request("/notifications/read-all",{});
   assert.equal((await request("/notifications")).unread_count,0);
   assert.ok(!JSON.stringify(await request("/jobs/"+broken.id+"/runs")).includes(secret));
-  console.log("PASS two failures, one scoped alert, history links and recovery, disabled trigger");
+  console.log("PASS two failures, one scoped alert, history links and recovery");
   for(const [width,height] of [[1440, 1000], [1366, 768]]){
     const act=el=>el.click();
     const tab=await page("/jobs?runs=removed&src=inbox",false,false,ctx.alice,{width,height});
@@ -283,44 +280,8 @@ await fixture(async ctx=>{
     await dialog.waitFor({state:"hidden"});
     assert.ok(await run.evaluate(el=>el===document.activeElement));
     await tab.close();
-
-    const hooks=await page("/webhooks",false,false,ctx.alice,{width,height});
-    const modal=hooks.getByRole("dialog");
-    const event="页面触发"+width;
-    await act(button(hooks,"新建事件任务"));
-    await modal.getByText("启用触发器",{exact:true}).waitFor();
-    await modal.getByPlaceholder(/GitHub 推送/).fill(event);
-    await modal.getByLabel("执行方式").selectOption({label:name});
-    assert.equal(await modal.getByPlaceholder(/收到请求后/).count(),0);
-    await modal.getByLabel("执行方式").selectOption("");
-    await modal.getByPlaceholder(/收到请求/).fill("核对发布版本");
-    await act(button(modal,"创建为已暂停"));
-    const control=hooks.getByRole("switch",{name:"启用 "+event});
-    await control.waitFor();
-    const item=hooks.locator("tbody tr").filter({has:control});
-    const actions=item.locator(".webhook-actions button");
-    assert.deepEqual(await actions.allInnerTexts(),["编辑","记录","轮换","删除"]);
-    const boxes=await actions.evaluateAll(buttons=>buttons.map(b=>b.getBoundingClientRect().toJSON()));
-    assert.equal(new Set(boxes.map(b=>b.y)).size,1,"事件操作同排");
-    await act(button(item,"记录"));
-    await hooks.getByRole("dialog",{name:"触发记录",exact:true}).waitFor();
-    await modal.getByText("触发记录为空",{exact:true}).waitFor();
-    await act(button(modal,"关闭").last());
-    await modal.waitFor({state:"hidden"});
-    await act(control);
-    await capture(ctx,hooks,"automation-hook-"+width,'[role="dialog"]');
-    await modal.getByRole("heading",{name:"启用「"+event+"」？"}).waitFor();
-    assert.equal((await modal.innerText()).replace(/\s/g,""),"启用「"+event+"」？取消启用触发器");
-    assert.equal(await modal.getAttribute("aria-describedby"),null);
-    await act(button(modal,"取消"));
-    await modal.waitFor({state:"hidden"});
-    assert.equal((await request("/webhooks")).find(h=>h.name===event).enabled,false);
-    await act(control);
-    await act(button(modal,"启用触发器"));
-    await hooks.getByRole("switch",{name:"暂停 "+event}).waitFor();
-    await hooks.close();
   }
-  console.log("PASS job and webhook creation, cancellation and activation with keyboard and mouse");
+  console.log("PASS job creation, cancellation and activation with keyboard and mouse");
   const limit=value=>request("/settings",{values:{daily_token_budget:value}},{method:"PUT"});
   const budget=async ()=>(await request("/notifications")).entries.filter(n=>n.type==="alert.budget");
   const testChat=await conversation("预算检查");

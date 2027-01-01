@@ -32,7 +32,7 @@ if (process.env.WENCY_BROWSER_CHECK) {
     stdio: "inherit",
   });
 }
-const api = spawn(join(dir,"api"),[],{cwd:remote,env:{...environment,ADDR:addr,DATA_DIR:remote,WENCY_SERVER_MODE:"gateway",MODEL_PROVIDER:"mock",RUST_LOG:"warn"},stdio:["ignore","inherit","inherit"]});
+const api = spawn(join(dir,"api"),[],{cwd:remote,env:{...environment,ADDR:addr,DATA_DIR:remote,MODEL_PROVIDER:"mock",RUST_LOG:"warn"},stdio:["ignore","inherit","inherit"]});
 let child;
 const until = async (task,what) => {
   const deadline=Date.now()+35000;

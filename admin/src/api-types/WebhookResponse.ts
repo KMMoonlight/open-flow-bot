@@ -1,1 +1,0 @@
-export type WebhookResponse = { event_name: string | null, id: string, user_id: string, bot_id: string, name: string, secret: string, prompt_template: string, conversation_id: string | null, job_id: string | null, enabled: boolean, signature_required: boolean, created_at: string, };

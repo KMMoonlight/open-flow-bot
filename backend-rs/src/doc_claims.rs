@@ -38,12 +38,6 @@ mod tests {
     }
 
     #[test]
-    fn embedding_input_limits_match_the_docs() {
-        assert_eq!(crate::routes::openai::MAX_EMBEDDING_INPUTS, 64);
-        assert_eq!(crate::routes::openai::MAX_EMBEDDING_CHARS, 200_000);
-    }
-
-    #[test]
     fn plugin_quotas_match_the_docs() {
         assert_eq!(crate::services::plugins::MAX_HOOKS_PER_PLUGIN, 16);
         assert_eq!(crate::services::plugins::MAX_TOOLS_PER_PLUGIN, 32);

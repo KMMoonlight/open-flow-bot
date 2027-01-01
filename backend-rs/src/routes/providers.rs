@@ -127,7 +127,7 @@ pub async fn create(
         .await
         .map_err(ApiError::BadRequest)?;
     provider_connections::register_row(
-        &state.runtime.providers,
+        &state.providers,
         &state.secrets,
         &state.config,
         &row,
@@ -181,7 +181,7 @@ pub async fn update(
         .await
         .map_err(ApiError::BadRequest)?;
     provider_connections::register_row(
-        &state.runtime.providers,
+        &state.providers,
         &state.secrets,
         &state.config,
         &row,
@@ -219,7 +219,7 @@ pub async fn delete(
                 ApiError::BadRequest(error)
             }
         })?;
-    state.runtime.providers.unregister(&row.name);
+    state.providers.unregister(&row.name);
     let _ = audit::record(
         &state.db,
         Some(&admin.0.id),

@@ -1,3 +1,5 @@
+#[path = "support/sandbox.rs"]
+mod sandbox;
 use std::net::SocketAddr;
 use std::time::Duration;
 
@@ -50,10 +52,13 @@ async fn setup_with_executor(executor_url: &str) -> (TempDir, AppState, String) 
     let mut config = Config::build(dir.path().to_path_buf()).unwrap();
     config.turn_inline = true;
     config.model_provider = "mock".into();
-    config.executor_url = executor_url.into();
+    config.sandbox = Some(sandbox::fixture(
+        executor_url.into(),
+        "dev-executor-token".into(),
+    ));
     let state = build_state(config).await.unwrap();
     let code = create_pairing_code(&state.db, 10).await.unwrap();
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
     let response = app
         .oneshot(
             Request::builder()
@@ -79,7 +84,7 @@ async fn call(
     uri: &str,
     body: Option<Value>,
 ) -> (StatusCode, Value) {
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
     let mut builder = Request::builder()
         .method(method)
         .uri(uri)
@@ -758,53 +763,6 @@ async fn no_agent_job_respects_command_denylist() {
             .as_str()
             .unwrap_or_default()
             .contains("denylist")
-    );
-}
-
-#[tokio::test]
-async fn webhook_payload_reaches_no_agent_job_environment() {
-    let addr = mock_executor().await;
-    let (_dir, state, token) = setup_with_executor(&format!("http://{addr}")).await;
-    let (status, job) = call(
-        &state,
-        &token,
-        "POST",
-        "/v1/jobs",
-        Some(json!({"enabled": true,
-            "name": "hooked script",
-            "schedule": "every 1h",
-            "command": "echo cron"
-        })),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED);
-    let job_id = job["id"].as_str().unwrap();
-
-    let (status, hook) = call(
-        &state,
-        &token,
-        "POST",
-        "/v1/webhooks",
-        Some(json!({"enabled": true, "name": "script-hook", "job_id": job_id})),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED);
-    let secret = hook["secret"].as_str().unwrap();
-
-    let (status, result) = call(
-        &state,
-        &token,
-        "POST",
-        &format!("/v1/hooks/{secret}"),
-        Some(json!({"text": "go", "count": 2})),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(result["run"]["status"], "completed");
-    let output = result["run"]["output"].as_str().unwrap_or_default();
-    assert!(
-        output.contains("WEBHOOK_PAYLOAD=") && output.contains("\"text\":\"go\""),
-        "payload should be exported to the command: {output}"
     );
 }
 

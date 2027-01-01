@@ -4,7 +4,7 @@
 
 OpenFlow 是面向个人和可信小团队的自托管 AI 工作空间。你可以让助手读文件、改代码、运行测试、查网页，把重复的工作设成定时任务。助手把结果和文件发回原对话，你可以边预览边提修改要求。
 
-你可以让任务在 Linux 服务器上持续运行，也可以让助手在 Mac 上处理你授权的文件夹。两种方式都能自行选择模型供应商、管理账号和用量。
+助手在 Mac 上执行任务，按授权读写工作文件夹。服务端网关负责账号、模型推理、用量和共享群。浏览器打开管理后台。
 
 ![OpenFlow 工作空间中，左侧是助手列表，中间是上传的 CSV 和回复文件，右侧打开了含两周对比表的周报](docs/readme/workspace-zh.png)
 
@@ -18,51 +18,21 @@ OpenFlow 是面向个人和可信小团队的自托管 AI 工作空间。你可�
 
 ## 快速开始
 
-**已有账号？** 如果团队使用完整部署，直接用电脑浏览器打开服务器根地址。使用 [macOS 客户端](admin/README.md#macos-桌面版)时，填写服务器根地址（如 `https://bot.example.com`），登录后选择助手。界面默认使用简体中文，可在登录页或「设置 → 偏好设置」切换到英文。
+**已有账号？** 打开 [Mac 客户端](admin/README.md#macos-桌面版)，填写网关根地址，例如 `https://bot.example.com`，登录后选择助手。界面默认使用简体中文，可在登录页或偏好设置中切换到英文。
 
-### 1. 选择任务在哪里运行
+### 1. 部署网关
 
-| 对比项 | 完整部署 | 独立网关 + macOS 客户端 |
-| --- | --- | --- |
-| 适合 | 用浏览器工作，或让任务全天运行 | 在 Mac 上读写项目文件，团队共用模型和群聊 |
-| 用户入口 | 电脑浏览器访问 `/`，也可连接桌面客户端 | OpenFlow 桌面客户端。浏览器访问 `/` 会转到管理后台 |
-| 关闭窗口后 | 服务器继续执行任务 | 应用在菜单栏继续运行。完全退出后，本机任务和计划停止 |
-| 数据位置 | 服务器上的 `data-rs/` | 个人记录和工作区在 Mac，账号、用量和共享群数据在服务器的 `data-gateway/` |
-
-网页端支持 1366 × 768 及以上的电脑视口。本机执行需要搭载 Apple 芯片、运行 macOS 14 或更高版本的 Mac。已有完整部署可[按账号迁移或回退](docs/tauri-local-agent-rollout.md#部署切换与回退)。
-
-### 2. 启动服务
-
-以下命令用于新建 HTTPS 站点。将域名解析到 Linux 服务器，开放 TCP 80、443，准备 Bash、Python 3.8+、curl、Docker Engine 24+ 和 Compose v2。完整部署至少需要 2 核 CPU、4 GB 内存、20 GB 磁盘，容器需支持用户命名空间。
-
-在服务器的仓库根目录，将 `bot.example.com` 换成你的域名，按上表选一条命令。
-
-**完整部署**
+将域名解析到服务器，开放 TCP 80、443，准备 Bash、Python 3.8+、curl、Docker 和 Compose v2。在服务器仓库根目录执行以下命令，替换示例域名。
 
 ```bash
 bash scripts/deploy.sh --domain bot.example.com
 ```
 
-**独立网关**
+按提示设置管理员密码。经 SSH 部署、自定义端口及升级步骤见[部署指南](DEPLOY.md)。
 
-```bash
-bash scripts/deploy.sh --gateway --domain bot.example.com
-```
+### 2. 连接 Mac 客户端
 
-首次部署时按提示设置管理员密码。脚本生成配置、构建并启动服务，检查 `/v1/ready`，最后打印管理后台和客户端地址。完整部署使用 `.env`，网关使用 `.env.gateway`。如需先编辑配置，在对应命令末尾加 `--init-only`，编辑后再运行原命令。
-
-<details>
-<summary>从本机通过 SSH 部署到全新 Ubuntu 24.04</summary>
-
-在本机仓库根目录运行下方命令。两端需有 tar，本机需有 SSH。将 `--remote` 放在第一项，替换 SSH 目标和域名。
-
-```bash
-bash scripts/deploy.sh --remote user@server --domain bot.example.com --install-docker
-```
-
-脚本将当前工作区的构建文件（含未提交的源码）上传到服务器 `~/wency-bot`，保留服务器现有配置和数据。安装 Docker 需要 root 或 sudo 权限。已装好 Docker 时可省略 `--install-docker`。
-
-</details>
+使用 macOS 14 或更高版本的 Apple 芯片 Mac。打开 OpenFlow，输入 HTTPS 根地址，省略 `/admin/`。关闭窗口后应用仍在菜单栏运行，完全退出后本机任务和计划停止。Mac 休眠或断网可能中断定时任务。
 
 ### 3. 接入模型并创建账号
 
@@ -70,7 +40,7 @@ bash scripts/deploy.sh --remote user@server --domain bot.example.com --install-d
 2. 在「模型 → 添加供应商」接入 OpenAI 兼容服务、Anthropic、Gemini 等。若列表为空，可手动输入模型 ID。点模型行的星标设置**当前账号**的默认模型。
 3. 在「用户」创建账号并设置密码。用新账号登录工作空间，在输入框右下角选择模型，试发上面的周报任务。
 
-脚本报错时，请按提示检查[部署日志和常见问题](DEPLOY.md#11-排错)，修复后重新运行同一条命令。服务就绪但无法对话时，先检查[模型连接和工具调用能力](docs/reference.md#接真实模型)。
+脚本报错时，请按提示检查[部署日志和常见问题](DEPLOY.md#排错)，修复后重新运行同一条命令。服务就绪但无法对话时，先检查[模型连接和工具调用能力](docs/reference.md#接真实模型)。
 
 ## 在对话里完成工作
 
@@ -80,10 +50,10 @@ bash scripts/deploy.sh --remote user@server --domain bot.example.com --install-d
 
 [助手讨论](docs/reference.md#bot-discussion)需要开启群聊，并允许相关助手使用 `bot_message`。每位助手按各自模型计量。参与者能看到本次讨论内容，系统不会自动转发整段私聊、记忆或附件。
 
-- **修改代码**　用 `@` 引用文件，让助手定位问题、改代码、跑测试。展开「执行过程」检查工具结果，点回复里的文件，再从「文件操作」中选「查看差异」。本机执行时，从「添加与工具 → 工作文件夹」授权项目目录。
-- **查找资料**　让助手搜索网页、比较文档或提取 PDF 正文。从侧栏「MCP」连接外部服务。图片与视频分析需要支持相应能力的模型，扫描页文字识别需[配置 OCR](DEPLOY.md#upgrade-trials)。
+- **修改代码**　用 `@` 引用文件，让助手定位问题、改代码、跑测试。展开「执行过程」检查工具结果，点回复里的文件，再从「文件操作」中选「查看差异」。从「添加与工具 → 工作文件夹」授权项目目录。
+- **查找资料**　让助手搜索网页、比较文档或提取 PDF 正文。从侧栏「MCP」连接外部服务。图片与视频分析需要支持相应能力的模型。
 - **复用工作步骤**　在「技能」里从 GitHub 安装技能、导入本机的 `SKILL.md`，或编写个人技能。
-- **按时执行**　在「定时任务」安排每周生成报告，或在完整部署中用 Webhook 触发任务。新建定时任务和 Webhook 默认暂停，核对时间、内容和权限后再启用。运行结果见「定时任务 → 执行记录」。
+- **按时执行**　在「定时任务」安排每周生成报告。手动新建的任务默认暂停，核对时间、内容和权限后再启用。运行结果见「定时任务 → 执行记录」。
 
 <a id="chat-commands"></a>
 
@@ -103,24 +73,22 @@ bash scripts/deploy.sh --remote user@server --domain bot.example.com --install-d
 
 **查看进度与恢复任务**　从「添加与工具 → 执行详情」查看步骤、耗时和用量。输入框为空时可点右侧的暂停键。暂停或中断后，单独发送「继续」可从有效检查点恢复。若操作结果不明，先核对文件或外部服务回执。恢复会再次请求模型，可能产生费用。
 
-[完整部署的标准配置](.env.example)默认开启排队、执行中补充、执行记录、暂停、侧问和交付审阅。升级保留已有开关和账号偏好。普通回复可直接阅读和追问，只有约定的交付才需要验收。
+[Mac 客户端的标准预设](admin/src-tauri/src/host.rs)默认开启排队、执行中补充、执行记录、暂停、侧问和交付审阅。升级保留已有开关和账号偏好。普通回复可直接阅读和追问，只有约定的交付才需要验收。
 
 ## 管理与数据
 
 管理员在「总览」查看用量趋势和服务状态，在「用户」设置配额，在「模型」管理供应商。本文截图均使用本地演示数据和模拟模型，图中的用量与费用仅作示例。
 
-![完整部署的管理后台显示近七天的 Token 用量、用户排行、估算费用和服务状态](docs/readme/overview-zh.png)
-
 - **模型与数据**　上游模型密钥保存在服务端。推理时，必要的对话内容、工具结果和引用的文件内容会发送给所选模型服务。本机执行也会通过网关发送这些内容。
-- **权限与隔离**　各账号有独立的文件和凭证。同一账号下的助手各有对话和记忆，可以共享工作区。完整部署默认用 Bubblewrap 隔离本地命令，工具权限和[审批规则](docs/reference.md#审批)决定哪些操作需要本人确认。
-- **运行与备份**　每套部署只运行[一个 API 实例](docs/reference.md#single-instance)。完整部署按[备份指南](DEPLOY.md#10-备份)保存数据和密钥。网关配置、网关数据和各台 Mac 的[个人数据](docs/tauri-local-agent-rollout.md#数据和权限)需分别备份。
+- **权限与隔离**　各账号有独立的文件和凭证。同一账号下的助手各有对话和记忆，可以共享工作区。Mac 使用 Seatbelt 隔离本机命令，工具权限和[审批规则](docs/reference.md#审批)决定哪些操作需要本人确认。
+- **运行与备份**　每套部署只运行[一个 API 实例](docs/reference.md#single-instance)。网关配置、网关数据和各台 Mac 的[个人数据](docs/tauri-local-agent-rollout.md#数据和权限)需分别备份。
 
 ## 开发与参考
 
 | 目标 | 入口 |
 | --- | --- |
-| 部署与维护 | [部署、升级与排错](DEPLOY.md) · [独立网关](DEPLOY.md#桌面本机执行与精简部署) · [功能开关](DEPLOY.md#ux06-18) |
-| 本地开发 | [启动 Rust API 与执行器](docs/reference.md#本地开发不用-docker) · [启动 React 与 Vite](admin/README.md#本地开发) · [构建 macOS 客户端](admin/README.md#macos-桌面版) |
+| 部署与维护 | [部署、升级与排错](DEPLOY.md) · [数据备份](DEPLOY.md#备份) |
+| 本地开发 | [启动网关与本机工作区](docs/reference.md#本地开发不用-docker) · [启动 React 与 Vite](admin/README.md#本地开发) · [构建 macOS 客户端](admin/README.md#macos-桌面版) |
 | 理解实现 | [服务端](backend-rs/README.md) · [浏览器服务](browser/README.md) · [两层架构](design/two-tier-architecture.md) · [前端规范](DESIGN.md) |
-| 接入完整部署 | [REST 与 WebSocket](docs/reference.md#api-速览) · [OpenAI 兼容接口](docs/reference.md#openai-兼容入口) · [OpenAPI](backend-rs/openapi.json)（实例路径 `/v1/openapi.json`） |
+| 接入网关 | [REST 与 WebSocket](docs/reference.md#api-速览) · 实例的公开契约位于 `/v1/openapi.json` |
 | 扩展与验证 | [技能安装与管理](docs/reference.md#skill-market) · [工程维护清单](docs/backlog.md) · [文件任务评测](eval/README.md) · [交互验收记录](docs/product-upgrade-v2-03-07-acceptance.md) |

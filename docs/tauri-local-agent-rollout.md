@@ -1,14 +1,14 @@
-# open flow bot 本机运行与共享群试点
+# Mac 本机工作区与共享群
 
-本次实现对应[六阶段方案](../design/tauri-local-agent.md#delivery)。适用 Apple 芯片 Mac、macOS 14 及以上。已有安装升级后默认仍沿用原运行方式。新部署用独立网关，旧部署可以按账号迁移。
+适用于 Apple 芯片 Mac、macOS 14 及以上。所有账号使用[同一条运行路径](../design/two-tier-architecture.md)。
 
 ## 用户怎么操作
 
-1. 打开 OpenFlow，填写服务器根地址，登录。服务器按账号返回运行方式。桌面端先验证服务器、设备和协议，再为这个服务器与账号启动独立 Host。上游模型密钥留在服务器。
+1. 打开 OpenFlow，填写服务器根地址，登录。桌面端先验证服务器、设备和协议，再为这个服务器与账号启动独立 Host。上游模型密钥留在服务器。
 2. 直接开始对话即可使用默认工作区。需要处理本机目录时，在对话输入框的「添加与工具 → 工作文件夹」中选择目录。默认临时授权只读副本，可改为长期授权。长期可修改副本需要手动「写回项目」。选择「直接读写」需在原生弹窗核对原目录和期限。默认使用「帮我批准」。普通读取、本机内置 CSV 统计和时区换算可直接执行。部分命令由当前模型结合请求独立审查，需要本人决定的高风险命令仅批准一次。聊天、文件、进度、批准、停止和恢复沿用原入口。
 3. 只和助手讨论时使用个人群。邀请同事时核对拟公开的群名、助手名、头像、分工和角色，点击「建群并邀请」。原群私有历史和附件留在本机。私人群默认由协调者回复。新共享群默认仅真人成员可读文件，若要让助手处理附件，在「群设置」中允许指定助手读取文件，再勾选对应助手的「阅读资料」。对方在桌面客户端连接同一服务并接受邀请，从加入后开始收取新消息。观察者只能阅读，执行者可以发言、分享文本附件和点名助手。
 4. 群主在「共享群设置」中查看或更换绑定设备。执行者点名需要群主批准。群主设备退出时，真人消息照常收发，获批指派等待设备上线，超过期限停止。群助手只根据指定发言、引用、公开职责和获准共享材料生成文字，使用网关默认模型，用量计入群主。更换设备后需要重新选择本机助手。
-5. 关闭窗口保留菜单栏运行。完全退出、电脑休眠或账号失效会影响本机任务。重开后先核对执行记录和外部结果。需要全天在线的账号可先保留原部署。
+5. 关闭窗口保留菜单栏运行。完全退出、电脑休眠或账号失效会影响本机任务。重开后先核对执行记录和外部结果。
 
 ### 工作文件夹与 MCP
 
@@ -25,74 +25,29 @@
 | Tauri 与 Host | 钥匙串保存登录凭据。个人数据库、项目副本、附件和工作记录在 `~/Library/Application Support/app.wency.desktop/accounts/` 下按服务器与账号分开。没有个人库跨机同步。更换域名也会选择不同目录。应独立备份本机数据 |
 | 本机工具 | Host 使用私有标准输入输出管道。工具通过进程内路由执行。macOS Seatbelt 限制终端及受管命令的读写和网络。项目授权按助手划分，同账号的个人附件可被本机工具只读访问。浏览器使用单独的本机回环进程和临时凭证。浏览器及显式配置的网络服务仍可联网 |
 | 工作副本 | 最多 5000 项、合计 256 MiB、单文件 64 MiB。跳过隐藏项、`node_modules`、`target` 和 `__pycache__`。写回时检查源文件变化，新增和修改可写回，副本内删除不会删除原件。冲突时保留副本并核对原文件。移除副本会停止对应任务并丢弃未写回修改 |
-| 模型网关 | 为推理接收模型输入、工具定义、必要的对话和工具结果。文件内容若进入上下文，也会发送到网关和上游。服务保留请求标识、状态、用量和核算摘要。网关模式不提供私聊回合、项目或执行器接口 |
+| 模型网关 | 为推理接收模型输入、工具定义、必要的对话和工具结果。文件内容若进入上下文，也会发送到网关和上游。服务保留请求标识、状态、用量和核算摘要。网关不提供私聊回合、项目或执行器接口 |
 | 共享群 | 服务器保存公开身份、成员关系、共享消息、文件、指派和回执。私有助手 ID 的映射在本机维护。服务端核对输入、设备、租期、成员资格和模型输出摘要，拒绝过期和重复回写 |
 
-## 部署、切换与回退
+## 部署与数据迁移
 
-**新服务**　按[网关部署步骤](../DEPLOY.md)使用 `--gateway`。单个 API 独占数据目录，Compose 启动 Caddy、admin 和 api。独立备份 `data-gateway/`、配置与密钥。网关未运行旧版定时备份、执行器、浏览器、搜索服务或个人任务调度。健康检查访问 `/v1/ready`，预期 `gateway_only=true`、`executor=null` 和 `status=ready`。配置模型后用试点账号核对模型列表和第一轮对话。
-
-**已有用户**　保留原域名和账号标识的试点顺序如下。
-
-1. 先备份并升级完整部署，保留原库和对应文件。核对进行中任务、待审批、队列和外部操作。完成或停止后冻结旧端写入和调度，按[迁移说明](../scripts/desktop-migration.md)对一致的离线快照做预检、导出和清单核对。
-2. 完整部署使用 `WENCY_SERVER_MODE=full`，在其 `.env` 内设置 `WENCY_DESKTOP_USERS`，填写逗号分隔的账号 ID，重建 API 容器使其生效。指定账号的旧个人记录保留查询，服务器端写入、队列、计划、MCP 启动刷新和旧群派发受限。其他账号继续使用原服务。该过渡模式仍需原部署组件。
-3. 在目标 Mac 登录一次初始化账号目录，完全退出。按迁移说明执行 `import` 和 `verify`，确认记录、附件摘要、历史用量及中断数。重开后核对代表性对话和文件，重新授权目录、按需确认记忆并启用技能和计划。命令型计划、工具凭据、工作区原文件、草稿和在途执行状态均需单独处理。迁移包为明文，限授权人员和受控存储使用。
-4. 旧真人群单独在两份同实例的离线副本间按群预检、确认和转换。核对省略的消息、入群界限和附件数。切换前确保账号标识和源实例一致，重新绑定设备。另建的空网关不会自动继承旧账号、设备、历史或模型设置。保留旧数据时要控制访问并执行原有留存策略。
-5. 仅当所有待切换账号都不再依赖旧执行服务，且备份、群转换和回退演练通过后，再考虑停旧实例并切换域名入口。避免两个 API 同时打开同一份数据库。
-
-**回退个人导入**　退出应用，按迁移说明对同一清单执行 `rollback`。先保留切换后数据库和本次新增的附件，再恢复导入前记录并暂停旧计划。保留回执中的备份路径，人工核对期间新增的消息和已生效的外部操作。检测到 `.desktop-import.json` 时应用会拒绝启动该工作区，先用同一包和参数重跑原操作完成核对。
-
-**回退到服务器执行**　先停止本机任务、停用计划、备份并完全退出。核对旧端队列、旧计划与已产生的副作用，再从原完整部署的 `WENCY_DESKTOP_USERS` 移除该账号并重建 API。确认站点仍是预期服务器，重新登录时选择「在服务器运行」。取消会保留本机运行选择。桌面端不会自动把新增本机数据上传到旧库，恢复旧群和新共享群的消息也需要单独处理。
-
-## 分阶段审查与验证
-
-每阶段完成后分别启动了独立审查。以下是依据审查和联调修正后的行为。
-
-| 阶段 | 代码入口 | 验证和修复重点 |
-| --- | --- | --- |
-| P0 | [Tauri Host](../admin/src-tauri/src/host.rs) · [本机探针](../backend-rs/src/desktop/probe.rs) | 私有管道有版本、帧长和启动结果检查。签名应用用临时目录验证旧库升级、沙箱越界和联网拒绝、统计结果 23、模拟模型调用一次、网关无新增私聊回合 |
-| P1 | [网关路由](../backend-rs/src/routes/gateway.rs) · [推理](../backend-rs/src/routes/inference.rs) · [账本](../backend-rs/src/db/account_limits/inference.rs) | 冷启动、模型目录、请求 ID 去重、并发预留、取消、未结算与修正。只有完整流中的合法工具调用可交给桌面。上游状态未知时先查单，管理员通过未结算记录核对 |
-| P2 | [工作区](../backend-rs/src/desktop/runtime.rs) · [目录授权](../backend-rs/src/desktop/grants.rs) · [桌面请求](../admin/src/desktop/local.ts) | 会话切换、迟到响应和撤权隔离。项目副本只读、越界、链接替换、写回重试与重开。真实终端经批准统计测试表。核对远端个人会话、回合、消息、文件均为零 |
-| P3 | [共享群](../backend-rs/src/routes/shared_teams.rs) · [发布和绑定](../admin/src/workspace/SharedTeamEditor.tsx) | 旧邀请和旧身份失效，检查发件箱、跨页补收、断网重发、刷新、撤权、入群边界和附件。两账号联调中普通消息没有产生推理 |
-| P4 | [本机应答](../backend-rs/src/desktop/groups.rs) · [服务端指派](../backend-rs/src/routes/shared_teams/assignments.rs) | 本机绑定检查、审批、竞争领取、过期、撤回、设备轮换和回复核对。只允许指定群上下文和无工具推理。群主重开后一次点名产生一条回复 |
-| P5 | [本机功能检查](../admin/scripts/check-local-features.mjs) · [迁移](../scripts/desktop-migration.md) · [部署](../docker-compose.gateway.yml) | 记忆、技能、计划手动运行、子助手、清单、暂停恢复、停止排队、MCP stdio。修正迁移失败残留附件、历史中断锁死、回退计划重放、旧群绕过和回退提示，复查后补齐只读状态和未完成迁移的启动检查 |
+按[部署说明](../DEPLOY.md)部署网关。已有网关使用原配置和数据库。个人历史记录可以从一致的离线快照按[迁移工具说明](../scripts/desktop-migration.md)导入。迁移中断时先按回执恢复，再重新登录。恢复工作区前核对域名、账号和未完成操作。
 
 ## 复验方法
 
-**网关网页入口更新**　使用 `npm run build -- --mode gateway` 只生成后台入口与资源。旧版试点的网页群聊记录适用于当时的双入口构建。本轮运行 `npm run lint` 和 `python3 -B scripts/check-deploy.py`，静态检查与 10 项部署用例通过。Vite 预览与 Nginx 实测均确认网关的根地址和旧群聊链接进入后台，完整部署仍提供工作空间与后台。桌面构建保留工作空间单入口。
+从仓库根目录执行。测试使用独立目录、模拟模型和 Chromium，连接真正的网关及 Mac Host。发布前另行检查签名包、钥匙串、浏览器和真实站点。
 
-在公网网关使用 1366 × 768 的 Chromium 复验。根地址和 `/teams` 返回 302 到 `/admin/`，未登录时进入后台登录页，登录后到达网关总览。用户页和模型页可用，刷新模型页保留位置，退出后回到后台登录页。旧工作空间脚本返回 404。共享群列表、设备能力和 WebSocket 握手通过，撤销测试设备后访问个人资料返回 401。本轮未调用上游模型。
-
-在仓库根目录使用下列入口。依赖和打包见[桌面说明](../admin/README.md)。本机检查使用 macOS、Rust 1.100.1、支持 `node:sqlite` 的 Node.js、Playwright Chromium 和临时账号。使用自定义 Cargo 构建目录时将下列路径换成相应的调试产物位置。生产预览前保持对应的资源构建不变。
-
-```sh
-python3 -B -W error scripts/test_desktop_migrate.py -v
-python3 -B -W error scripts/test_shared_teams_migrate.py -v
-python3 -B scripts/check-deploy.py
-bash -n scripts/deploy.sh
-cd backend-rs
-cargo +1.100.1 build --locked --bin api --bin admin --bin desktop-host --bin executor
-cargo +1.100.1 test --locked --test gateway --test inference --test inference_tools --test shared_teams --test openapi_schema --test api_types
-cargo +1.100.1 test --locked --lib desktop::grants::tests
-cargo +1.100.1 test --locked --lib transition_tests
-cd ../admin
-npm run lint
-npm test -- src/desktop/native.test.ts src/desktop/local.test.ts src/workspace/sharedTeams.test.ts src/api.test.ts
+```bash
+cargo build --locked --manifest-path backend-rs/Cargo.toml --bins --examples
+cd admin
 npm run desktop:assets
+WENCY_UI_CHECK=1 WENCY_FEATURE_CHECK=1 npm run test:local-runtime
 npm run test:desktop
 npm run test:shared-teams
-WENCY_FEATURE_CHECK=1 WENCY_UI_CHECK=1 npm run test:local-runtime
 ```
-
-[桌面联调脚本](../admin/scripts/check-local-runtime.mjs)也可传入调试二进制目录和应用包内的 `Contents/MacOS/desktop-host` 路径。另加 `WENCY_BROWSER_CHECK=1` 会用应用包内资源在独立 Chrome 会话中点击测试按钮。已修复打包漏带浏览器模块配置导致的启动失败。网页检查使用 1366 × 768 的 Chromium 并模拟 Tauri 接口。共享群页面另用模拟个人群和真实网关。[本机项目截图](acceptance/v2-03/local-workspace.png)和[共享群截图](acceptance/v2-03/shared-groups.png)使用合成数据。
-
-**回归结果**　16 组 Rust 集成测试共 136 项通过，另有原生目录与迁移群主权限两项专项通过。前端 4 组 32 项通过，Web 与桌面资源构建、静态检查、旧桌面登录和旧群 API 兼容检查通过。个人迁移 11 项、群迁移 5 项和部署脚本 8 项通过。使用独立配置检查两次网关初始化和一次原模式初始化。只读挂载本轮生成的 `Wency-Local-Agent-arm64.dmg` 后校验应用签名并复验包内 Host、Chrome、本机项目和群聊。自检返回数据库版本 93、沙箱联网被拒、结果 23、1 次推理和 0 个远端私聊回合。镜像 SHA-256 为 `74977a3b709dbb98601026fa83f725697ba88905940339055f75df34e7fcb3a5`。
-
-**本机 Docker 抽样**　构建了网关 API 与管理前端镜像。用临时容器、回环端口、内存文件系统和模拟模型运行[负载脚本](../admin/scripts/check-gateway-load.mjs)。脚本会初始化空实例管理员，仅用于隔离的空测试实例。两路推理共 20 次，另有 20 次同 ID 重发，六路群列表共 60 次。一次抽样的推理完成 P95 为 46 ms，群列表 P95 为 9 ms，容器检查时内存 27.6 MiB。私聊接口返回 404。该数据只反映本机短时模拟请求，实际容量取决于上游延迟、上下文、并发、数据库和带宽。
 
 ## 本机 Docker 与真实模型联调
 
-使用独立的 Wency Pilot 应用包、隔离账号和合成订单。旧完整服务继续使用 80 端口。新网关只监听回环地址，HTTP 入口为 `http://127.0.0.1:18080`。实测返回 `gateway_only=true`、`executor=null`，工作空间与管理后台均返回 HTTP 200。部署脚本原来会误认旧入口的就绪响应，已改用 Compose 的实际发布端口并核对模式。修复后在本机分别验证两个入口，部署脚本 9 项用例通过。
+以下为早期隔离账号的联调记录，使用临时签名应用和合成订单。
 
 | 操作 | 复验结果 |
 | --- | --- |

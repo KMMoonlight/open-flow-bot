@@ -46,40 +46,17 @@ pub(super) async fn git(
     args: &[&str],
 ) -> Result<std::process::Output> {
     let workspace = guard::scoped_root(&config.workspace_dir, scope)?;
-    let relative = root.strip_prefix(&workspace)?;
+    root.strip_prefix(&workspace)?;
     let mut command = if config.sandbox_mode == SandboxMode::None {
         let mut git = Command::new("git");
         git.current_dir(root);
         git
-    } else if config.sandbox_mode == SandboxMode::Seatbelt {
+    } else {
         let mut git = Command::new(super::seatbelt::BIN);
         git.current_dir(root)
             .args(super::seatbelt::args(config, scope, false))
             .arg("/Library/Developer/CommandLineTools/usr/bin/git");
         git
-    } else {
-        let mut bwrap = Command::new(&config.bwrap_bin);
-        bwrap
-            .args(super::runner::sandbox_base(config.sandbox_mode))
-            .arg("--bind")
-            .arg(&workspace)
-            .arg("/workspace")
-            .arg("--chdir")
-            .arg(Path::new("/workspace").join(relative))
-            .args([
-                "--setenv",
-                "GIT_CONFIG_NOSYSTEM",
-                "1",
-                "--setenv",
-                "GIT_CONFIG_GLOBAL",
-                "/dev/null",
-                "--setenv",
-                "GIT_ATTR_NOSYSTEM",
-                "1",
-                "--",
-                "/usr/bin/git",
-            ]);
-        bwrap
     };
     super::runner::local_child_env(&mut command);
     if config.sandbox_mode == SandboxMode::Seatbelt {

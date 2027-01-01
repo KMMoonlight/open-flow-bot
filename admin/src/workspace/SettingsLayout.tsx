@@ -1,5 +1,5 @@
 import { tr } from "@/i18n";
-import { Camera, History, KeyRound, Laptop, SlidersHorizontal, UserRound, Webhook } from "lucide-react";
+import { Camera, History, KeyRound, Laptop, SlidersHorizontal, UserRound } from "lucide-react";
 import { NavLink, Outlet } from "react-router-dom";
 import { useAuth } from "@/auth";
 import { LogoutButton } from "@/components/LogoutButton";
@@ -16,7 +16,6 @@ export function settingsGroups(devMode: boolean, capabilities: string[] = []) {
       links: [
         { label: tr("偏好设置"), to: "/settings", icon: SlidersHorizontal },
         { label: tr("历史对话"), to: "/conversations", icon: History },
-        { label: tr("事件触发"), to: "/webhooks", icon: Webhook },
         ...(devMode ? [{ label: tr("工作区快照"), to: "/snapshots", icon: Camera }] : []),
         ...(connections ? [{ label: tr("服务与凭证"), to: "/connections", icon: KeyRound }] : []),
       ],

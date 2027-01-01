@@ -73,8 +73,7 @@ pub async fn action(config: &ExecutorConfig, body: Value) -> Result<Value, Strin
         .unwrap_or_default();
 
     let mut process = if config.sandbox_mode != SandboxMode::None {
-        let local =
-            config.sandbox_mode == SandboxMode::Seatbelt && crate::desktop::grants::enabled();
+        let local = crate::desktop::grants::enabled();
         let executable = if local && command == "wency-mcp" {
             if !matches!(args.as_slice(), [id] if matches!(id.as_str(), "csv" | "time"))
                 || !env_pairs.is_empty()
@@ -108,8 +107,8 @@ pub async fn action(config: &ExecutorConfig, body: Value) -> Result<Value, Strin
             .map(shell_quote)
             .collect::<Vec<_>>()
             .join(" ");
-        let mut sandbox = sandbox_args(config, scope, &command_line, &cwd, &env_pairs)
-            .ok_or("bubblewrap sandbox is unavailable")?;
+        let mut sandbox =
+            sandbox_args(config, scope, &command_line).ok_or("请重新打开应用以启动本机沙箱")?;
         if let Some(program) = executable {
             let profile = sandbox
                 .iter()
@@ -121,13 +120,11 @@ pub async fn action(config: &ExecutorConfig, body: Value) -> Result<Value, Strin
                 "\n(allow file-read* file-map-executable (literal {literal}))"
             ));
         }
-        let mut process = Command::new(&config.bwrap_bin);
+        let mut process = Command::new(super::seatbelt::BIN);
         super::runner::local_child_env(&mut process);
         process.args(sandbox);
-        if config.sandbox_mode == SandboxMode::Seatbelt {
-            process.current_dir(&cwd);
-            super::seatbelt::env(&mut process, config, scope, &env_pairs);
-        }
+        process.current_dir(&cwd);
+        super::seatbelt::env(&mut process, config, scope, &env_pairs);
         process
     } else {
         let mut process = Command::new(command);

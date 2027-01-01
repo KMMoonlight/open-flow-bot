@@ -50,7 +50,7 @@ pub async fn update(
     device: Device,
     Json(body): Json<UpdateRequest>,
 ) -> ApiResult<Json<crate::services::settings::types::UserSettingsView>> {
-    if state.config.gateway_only {
+    if state.is_gateway() {
         let admin = crate::auth::user_is_admin(&state, &device.user_id).await?;
         for name in body.values.keys() {
             if name != "user_avatar"
@@ -114,7 +114,7 @@ pub async fn update(
 
     if let Some(value) = body.values.get("model_provider") {
         let provider = value.as_str().ok_or("model_provider must be a string")?;
-        if !state.runtime.providers.is_available(provider) {
+        if !state.providers.is_available(provider) {
             let message = match provider {
                 "openai" => "OPENAI_API_KEY is not configured on the server".to_string(),
                 "openai_responses" => {
@@ -124,7 +124,7 @@ pub async fn update(
                 "anthropic" => "ANTHROPIC_API_KEY is not configured on the server".to_string(),
                 _ => format!(
                     "model_provider must be one of: {}",
-                    state.runtime.providers.names().join(", ")
+                    state.providers.names().join(", ")
                 ),
             };
             return Err(ApiError::BadRequest(message));
@@ -133,12 +133,11 @@ pub async fn update(
         if !body.values.contains_key("model") {
             let current = raw.get("model").map(String::as_str).unwrap_or("");
             let unset = current.is_empty() || current == "mock-1";
-            let belongs_to_other = state.runtime.providers.names().iter().any(|name| {
-                name != provider
-                    && state.runtime.providers.default_model(name).as_deref() == Some(current)
+            let belongs_to_other = state.providers.names().iter().any(|name| {
+                name != provider && state.providers.default_model(name).as_deref() == Some(current)
             });
             if (unset || belongs_to_other)
-                && let Some(default) = state.runtime.providers.default_model(provider)
+                && let Some(default) = state.providers.default_model(provider)
             {
                 normalized.push("model", &default);
             }

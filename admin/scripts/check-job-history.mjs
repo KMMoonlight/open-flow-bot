@@ -125,13 +125,19 @@ await fixture(async ctx => {
   await tab.goto(new URL("/goals", tab.url()).href);
   await tab.waitForURL("**/jobs");
   await management.waitFor();
-  await tab.getByRole("link", { name: "设置", exact: true }).click();
-  await main.getByRole("navigation", { name: "设置分类" }).getByRole("link", { name: "事件触发" }).click();
-  await main.getByRole("heading", { name: "事件触发" }).waitFor();
+  const webhookRequests = [];
+  tab.on("request", req => {
+    if (new URL(req.url()).pathname.startsWith("/v1/webhooks")) webhookRequests.push(req.url());
+  });
+  await tab.goto(new URL("/webhooks", tab.url()).href);
+  await tab.waitForURL("**/settings");
+  await main.getByRole("heading", { name: "偏好设置" }).waitFor();
+  assert.equal(await main.locator('a[href="/webhooks"]').count(), 0);
   await tab.goto(new URL("/jobs?trigger=event", tab.url()).href);
-  await tab.waitForURL("**/webhooks");
-  await main.getByRole("heading", { name: "事件触发" }).waitFor();
-  assert.equal(await nav.count(), 0);
+  await tab.waitForURL("**/jobs");
+  await management.waitFor();
+  assert.equal(await management.getAttribute("aria-current"), "page");
+  assert.deepEqual(webhookRequests, []);
   await tab.goto(new URL("/jobs?runs=" + script.id, tab.url()).href);
   const all = tab.getByRole("link", { name: "查看全部执行记录" });
   await all.click();

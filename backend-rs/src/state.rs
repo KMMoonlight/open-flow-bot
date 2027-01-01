@@ -7,7 +7,7 @@ use sqlx::SqlitePool;
 
 use crate::agent::executor_client::ExecutorClient;
 use crate::agent::providers::ProviderRouter;
-use crate::agent::runtime::AgentRuntime;
+use crate::agent::runtime::{AgentRuntime, InProcessQueue, TurnQueue};
 use crate::agent::tools::{ToolContext, ToolRegistry};
 use crate::config::Config;
 use crate::db;
@@ -24,34 +24,63 @@ use crate::services::skills::SkillStore;
 
 #[derive(Clone)]
 pub struct AppState {
+    pub providers: Arc<ProviderRouter>,
+    workspace: Option<Arc<WorkspaceServices>>,
     pub config: Arc<Config>,
     pub db: SqlitePool,
     pub bus: EventBus,
-    pub runtime: Arc<AgentRuntime>,
-    pub scheduler: Arc<Scheduler>,
-    pub executor: ExecutorClient,
-    pub(crate) browser_control: Arc<crate::services::handoff::LiveControl>,
-    pub mcp: McpHub,
     pub rate_limiter: Arc<RateLimiter>,
     pub secrets: SecretStore,
     pub otel: OtelExporter,
-    pub memories: MemoryService,
     pub config_restart_pending: Arc<AtomicBool>,
     pub config_save_lock: Arc<tokio::sync::Mutex<()>>,
     pub version: &'static str,
     pub started_at: Instant,
 }
 
+pub struct WorkspaceServices {
+    pub runtime: Arc<AgentRuntime>,
+    pub scheduler: Arc<Scheduler>,
+    pub executor: ExecutorClient,
+    pub(crate) browser_control: Arc<crate::services::handoff::LiveControl>,
+    pub mcp: McpHub,
+    pub memories: MemoryService,
+}
+
+impl std::ops::Deref for AppState {
+    type Target = WorkspaceServices;
+
+    fn deref(&self) -> &Self::Target {
+        self.workspace.as_deref().expect("需要本机工作区")
+    }
+}
+
+pub async fn build_gateway(mut config: Config) -> Result<AppState> {
+    config.sandbox = None;
+    config.browser_enabled = false;
+    config.scheduler_enabled = false;
+    config.backup_enabled = false;
+    initialize(config, None).await
+}
+
 pub async fn build_state(config: Config) -> Result<AppState> {
+    build_state_with_queue(config, Arc::new(InProcessQueue)).await
+}
+
+pub async fn build_state_with_queue(config: Config, queue: Arc<dyn TurnQueue>) -> Result<AppState> {
     let executor = ExecutorClient::new(&config);
-    let state = build_with_executor(config, executor).await?;
+    let state = initialize(config, Some((executor, queue))).await?;
     state.restore_work().await?;
     Ok(state)
 }
 
 impl AppState {
+    pub fn is_gateway(&self) -> bool {
+        self.workspace.is_none()
+    }
+
     pub(crate) async fn restore_work(&self) -> Result<()> {
-        if !self.config.gateway_only {
+        if !self.is_gateway() {
             crate::agent::turn::recovery::restore_approvals(&self.runtime).await?;
             crate::services::subagents::restore_background(&self.runtime).await?;
         }
@@ -63,10 +92,22 @@ pub(crate) async fn build_with_executor(
     config: Config,
     executor: ExecutorClient,
 ) -> Result<AppState> {
-    config.ensure_dirs()?;
+    initialize(config, Some((executor, Arc::new(InProcessQueue)))).await
+}
+
+async fn initialize(
+    mut config: Config,
+    local: Option<(ExecutorClient, Arc<dyn TurnQueue>)>,
+) -> Result<AppState> {
+    if let Some((executor, _)) = &local {
+        config.ensure_dirs()?;
+        config.sandbox = executor.sandbox();
+    } else {
+        std::fs::create_dir_all(config.files_dir())?;
+    }
     let config = Arc::new(config);
     let db = db::connect(&config).await?;
-    if !config.gateway_only {
+    if local.is_some() {
         crate::services::plugins::load(&config).await;
         let recovered = crate::agent::runtime::recover_turns(&db).await?;
         db::queue::pause_interrupted(&db).await?;
@@ -105,36 +146,49 @@ pub(crate) async fn build_with_executor(
             "registered console provider connections"
         );
     }
-    let memory = MemoryStore::new(config.memory_path(), None);
     let otel = OtelExporter::new(&config);
     if config.secrets_key.is_some() && !secrets.enabled() {
         tracing::warn!("SECRETS_KEY is invalid; secret vault is disabled");
     }
-    let mcp =
-        McpHub::new(db.clone(), secrets.clone(), executor.clone()).with_config(config.clone());
-    let memories = MemoryService::new(db.clone(), config.clone());
-    let skills = SkillStore::new(config.skills_dir());
-    let registry = Arc::new(ToolRegistry::new(ToolContext {
-        config: config.clone(),
-        db: db.clone(),
-        executor: executor.clone(),
-        memory,
-        skills,
-        mcp: mcp.clone(),
-    }));
-    let runtime = AgentRuntime::new(
-        db.clone(),
-        config.clone(),
-        bus.clone(),
-        providers,
-        otel.clone(),
-        registry.clone(),
-    );
-    let host: Arc<dyn crate::agent::tools::ToolHost> = runtime.clone();
-    registry.attach_host(host)?;
-    let scheduler = Scheduler::new(db.clone(), runtime.clone(), config.clone());
-    let scheduler_handle: Arc<dyn crate::agent::tools::SchedulerHandle> = scheduler.clone();
-    registry.attach_scheduler(scheduler_handle)?;
+    let workspace = if let Some((executor, queue)) = local {
+        let memory = MemoryStore::new(config.memory_path(), None);
+        let mcp =
+            McpHub::new(db.clone(), secrets.clone(), executor.clone()).with_config(config.clone());
+        let memories = MemoryService::new(db.clone(), config.clone());
+        let skills = SkillStore::new(config.skills_dir());
+        let registry = Arc::new(ToolRegistry::new(ToolContext {
+            config: config.clone(),
+            db: db.clone(),
+            executor: executor.clone(),
+            memory,
+            skills,
+            mcp: mcp.clone(),
+        }));
+        let runtime = AgentRuntime::with_queue(
+            db.clone(),
+            config.clone(),
+            bus.clone(),
+            providers.clone(),
+            otel.clone(),
+            registry.clone(),
+            queue,
+        );
+        let host: Arc<dyn crate::agent::tools::ToolHost> = runtime.clone();
+        registry.attach_host(host)?;
+        let scheduler = Scheduler::new(db.clone(), runtime.clone(), config.clone());
+        let scheduler_handle: Arc<dyn crate::agent::tools::SchedulerHandle> = scheduler.clone();
+        registry.attach_scheduler(scheduler_handle)?;
+        Some(Arc::new(WorkspaceServices {
+            runtime,
+            scheduler,
+            executor,
+            browser_control: Default::default(),
+            mcp,
+            memories,
+        }))
+    } else {
+        None
+    };
     let rate_limiter = Arc::new(RateLimiter::new(
         config.rate_limit_enabled,
         config.pair_rate_limit,
@@ -143,18 +197,14 @@ pub(crate) async fn build_with_executor(
         std::time::Duration::from_secs(config.api_rate_window_seconds.max(1)),
     ));
     Ok(AppState {
+        workspace,
+        providers,
         config,
         db,
         bus,
-        runtime,
-        scheduler,
-        executor,
-        browser_control: Default::default(),
-        mcp,
         rate_limiter,
         secrets,
         otel,
-        memories,
         config_restart_pending: Arc::new(AtomicBool::new(false)),
         config_save_lock: Arc::new(tokio::sync::Mutex::new(())),
         version: env!("CARGO_PKG_VERSION"),

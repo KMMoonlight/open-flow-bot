@@ -11,7 +11,7 @@ use personal_agent_backend::{
     desktop::Gateway,
     executor::{ExecutorConfig, SandboxMode, runner::run_command},
     routes,
-    state::build_state,
+    state::build_gateway,
 };
 use serde_json::{Value, json};
 use sqlx::{Connection, SqliteConnection};
@@ -158,12 +158,10 @@ async fn gateway(root: &Path, total: u32) -> Result<(i64, usize)> {
         config.data_dir.display()
     );
     config.model_provider = "mock".into();
-    config.gateway_only = true;
-    let state = build_state(config).await?;
+    let state = build_gateway(config).await?;
     let db = state.db.clone();
     let provider = Arc::new(ProbeProvider::default());
     state
-        .runtime
         .providers
         .register("mock", provider.clone(), Some("mock-1".into()));
     let token = Uuid::new_v4().to_string();

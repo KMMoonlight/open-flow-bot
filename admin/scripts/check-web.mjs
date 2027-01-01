@@ -86,16 +86,16 @@ try {
   const apiPort = await freePort();
   const webPort = await freePort();
   const base = `http://127.0.0.1:${webPort}`;
-  const backend = start(path.resolve(adminDir, '../backend-rs/target/debug/api'), [], {
+  const backend = start(path.resolve(adminDir, '../backend-rs/target/debug/examples/workspace-fixture'), [], {
     cwd: scratch,
     env: { ...process.env, CONVERSATION_QUEUE_ENABLED: '0', ADDR: `127.0.0.1:${apiPort}`, DATA_DIR: path.join(scratch, 'data'),
       MODEL_PROVIDER: 'mock', TURN_INLINE: '1', SCHEDULER_ENABLED: '0', BACKUP_ENABLED: '0',
-      RATE_LIMIT_ENABLED: '0', BROWSER_ENABLED: '0', EXECUTOR_URL: 'http://127.0.0.1:9',
+      RATE_LIMIT_ENABLED: '0', BROWSER_ENABLED: '0', WENCY_TEST_FIXTURE: '1', TEST_SANDBOX_URL: 'http://127.0.0.1:9',
       ALLOW_PRIVATE_URLS: '1', RUST_LOG: 'warn', PUBLIC_BASE_URL: base,
     },
   });
   await ready(`http://127.0.0.1:${apiPort}/v1/setup/status`, backend);
-  const frontend = start(process.execPath, [path.join(adminDir, 'node_modules/vite/bin/vite.js'), ...(process.env.WEB_TEST_PREVIEW ? ['preview'] : []), '--host', '127.0.0.1', '--port', String(webPort), '--strictPort'], {
+  const frontend = start(process.execPath, [path.join(adminDir, 'node_modules/vite/bin/vite.js'), ...(process.env.WEB_TEST_PREVIEW ? ['preview'] : []), '--mode', 'fixture', '--host', '127.0.0.1', '--port', String(webPort), '--strictPort'], {
     cwd: adminDir, env: { ...process.env, VITE_API_PROXY: `http://127.0.0.1:${apiPort}` },
   });
   await ready(base, frontend);
@@ -119,7 +119,7 @@ try {
   await page.getByLabel('密码', { exact: true }).fill('admin-smoke-password');
   await page.getByLabel('确认密码', { exact: true }).fill('admin-smoke-password');
   await page.getByRole('button', { name: '保存并进入' }).click();
-  await page.getByRole('heading', { name: '总览', exact: true }).waitFor();
+  await page.getByRole('heading', { name: '网关总览', exact: true }).waitFor();
   assert.equal(await page.evaluate(() => document.documentElement.dataset.app), 'admin');
   await page.getByText('OpenFlow', { exact: true }).waitFor();
   assert.equal(await page.title(), 'OpenFlow');
@@ -379,7 +379,7 @@ try {
   assert.equal(await page.evaluate(() => document.getAnimations().length), 0, 'Reduced motion must disable UI animation, including loading indicators');
   await page.emulateMedia({ reducedMotion: 'no-preference' });
 
-  const workspacePaths = ['/', '/bots', '/conversations', '/connections/credentials', '/connections', '/account', '/settings', '/jobs', '/files', '/memories', '/skills', '/jobs/runs', '/snapshots', '/webhooks', '/hooks', '/devices'];
+  const workspacePaths = ['/', '/bots', '/conversations', '/connections/credentials', '/connections', '/account', '/settings', '/jobs', '/files', '/memories', '/skills', '/jobs/runs', '/snapshots', '/hooks', '/devices'];
   const adminPaths = ['/admin/', '/admin/users', '/admin/models'];
   let totalChecked = 0;
   for (const [width, height] of [[1366, 768], [1440, 1000]]) {

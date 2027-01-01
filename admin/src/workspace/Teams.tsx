@@ -56,7 +56,7 @@ export function Teams() {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const gateway = !!me?.capabilities?.includes("desktop_gateway");
-  const canCreate = !!me?.bot_teams_enabled && (!gateway || onDesktop());
+  const canCreate = !!me?.bot_teams_enabled;
   const creating = params.get("new") === "1" && canCreate;
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);

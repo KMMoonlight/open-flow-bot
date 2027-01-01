@@ -34,20 +34,24 @@ pub async fn get(
     State(state): State<AppState>,
     _admin: Admin,
 ) -> ApiResult<Json<config_center::ConfigDescription>> {
-    let overrides = config_center::load_overrides(&state.db, &state.secrets)
+    let mut overrides = config_center::load_overrides(&state.db, &state.secrets)
         .await
         .map_err(ApiError::Internal)?;
+    if state.is_gateway() {
+        overrides.retain(|key, _| config_center::gateway_key(key));
+    }
     let config = Config::build_with(state.config.data_dir.clone(), &overrides)
         .map_err(|error| ApiError::Internal(error.to_string()))?;
     let pending = state
         .config_restart_pending
         .load(std::sync::atomic::Ordering::Relaxed);
-    Ok(Json(config_center::describe(
-        &config,
-        &overrides,
-        pending,
-        state.secrets.enabled(),
-    )))
+    let description =
+        config_center::describe(&config, &overrides, pending, state.secrets.enabled());
+    Ok(Json(if state.is_gateway() {
+        description.gateway()
+    } else {
+        description
+    }))
 }
 
 pub async fn update(
@@ -55,6 +59,14 @@ pub async fn update(
     admin: Admin,
     Json(body): Json<UpdateRequest>,
 ) -> ApiResult<Json<config_center::ConfigDescription>> {
+    if state.is_gateway()
+        && body
+            .values
+            .keys()
+            .any(|key| !config_center::gateway_key(key))
+    {
+        return Err(ApiError::BadRequest("请选择网关支持的配置项".into()));
+    }
     if body.values.is_empty() {
         return Err(ApiError::BadRequest("请至少设置一项配置".into()));
     }
@@ -62,21 +74,19 @@ pub async fn update(
     let changed = config_center::save_overrides(&state.db, &state.secrets, &body.values)
         .await
         .map_err(ApiError::BadRequest)?;
-    let overrides = config_center::load_overrides(&state.db, &state.secrets)
+    let mut overrides = config_center::load_overrides(&state.db, &state.secrets)
         .await
         .map_err(ApiError::Internal)?;
+    if state.is_gateway() {
+        overrides.retain(|key, _| config_center::gateway_key(key));
+    }
     let config = Config::build_with(state.config.data_dir.clone(), &overrides)
         .map_err(|error| ApiError::Internal(error.to_string()))?;
 
-    state.runtime.providers.reload_static(&config);
+    state.providers.reload_static(&config);
     if state.secrets.enabled() {
-        provider_connections::register_all(
-            &state.runtime.providers,
-            &state.db,
-            &state.secrets,
-            &config,
-        )
-        .await;
+        provider_connections::register_all(&state.providers, &state.db, &state.secrets, &config)
+            .await;
     }
     if !config_center::all_hot(&changed) {
         state
@@ -95,12 +105,13 @@ pub async fn update(
     let pending = state
         .config_restart_pending
         .load(std::sync::atomic::Ordering::Relaxed);
-    Ok(Json(config_center::describe(
-        &config,
-        &overrides,
-        pending,
-        state.secrets.enabled(),
-    )))
+    let description =
+        config_center::describe(&config, &overrides, pending, state.secrets.enabled());
+    Ok(Json(if state.is_gateway() {
+        description.gateway()
+    } else {
+        description
+    }))
 }
 
 pub async fn restart(

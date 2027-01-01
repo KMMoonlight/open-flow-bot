@@ -1,3 +1,5 @@
+#[path = "support/sandbox.rs"]
+mod sandbox;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -90,12 +92,15 @@ async fn setup() -> (TempDir, AppState, String) {
 async fn setup_with_executor(executor: SocketAddr) -> (TempDir, AppState, String) {
     let dir = TempDir::new().unwrap();
     let mut config = Config::build(dir.path().to_path_buf()).unwrap();
-    config.executor_url = format!("http://{executor}");
+    config.sandbox = Some(sandbox::fixture(
+        format!("http://{executor}"),
+        "dev-executor-token".into(),
+    ));
     config.turn_inline = true;
     config.model_provider = "mock".into();
     let state = build_state(config).await.unwrap();
     let code = create_pairing_code(&state.db, 10).await.unwrap();
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
     let response = app
         .oneshot(
             axum::http::Request::builder()
@@ -115,7 +120,7 @@ async fn setup_with_executor(executor: SocketAddr) -> (TempDir, AppState, String
 }
 
 async fn create_conversation(state: &AppState, token: &str) -> String {
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
     let response = app
         .oneshot(
             axum::http::Request::builder()
@@ -142,7 +147,7 @@ async fn send_turn(
     text: &str,
     id: &str,
 ) -> Value {
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
     let response = app
         .oneshot(
             axum::http::Request::builder()
@@ -162,7 +167,7 @@ async fn send_turn(
 }
 
 async fn pending(state: &AppState, token: &str) -> Vec<Value> {
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
     let response = app
         .oneshot(
             axum::http::Request::builder()
@@ -191,7 +196,7 @@ async fn tool_messages(state: &AppState, conversation_id: &str) -> Vec<Value> {
 }
 
 async fn decide(state: &AppState, token: &str, approval_id: &str, decision: &str) -> Value {
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
     let response = app
         .oneshot(
             axum::http::Request::builder()
@@ -217,7 +222,7 @@ async fn decide_with_answer(
     decision: &str,
     answer: &str,
 ) -> Value {
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
     let response = app
         .oneshot(
             axum::http::Request::builder()
@@ -237,7 +242,7 @@ async fn decide_with_answer(
 }
 
 async fn update_settings(state: &AppState, token: &str, values: Value) -> Value {
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
     let response = app
         .oneshot(
             axum::http::Request::builder()
@@ -324,7 +329,7 @@ async fn approved_mutations_of_the_same_target_wait_for_the_previous_receipt() {
         assert_eq!(decided["status"], "allowed");
     }
 
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
     let response = app
         .oneshot(
             axum::http::Request::builder()
@@ -371,7 +376,7 @@ async fn dangerous_command_waits_for_approval() {
     .await;
     assert_eq!(approval["status"], "allowed");
 
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
     let response = app
         .oneshot(
             axum::http::Request::builder()
@@ -428,7 +433,7 @@ async fn approval_switch_controls_prompts() {
     .await;
     assert_eq!(approval["status"], "allowed");
 
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
     let response = app
         .oneshot(
             axum::http::Request::builder()
@@ -458,7 +463,7 @@ async fn deny_completes_without_execution() {
     .await;
     let approvals = pending(&state, &token).await;
     decide(&state, &token, approvals[0]["id"].as_str().unwrap(), "deny").await;
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
     let response = app
         .oneshot(
             axum::http::Request::builder()
@@ -559,7 +564,7 @@ async fn ask_user_waits_for_answer_and_resumes() {
     assert_eq!(approval["status"], "allowed");
     assert_eq!(approval["answer"], "Tokyo");
 
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
     let response = app
         .oneshot(
             axum::http::Request::builder()
@@ -574,7 +579,7 @@ async fn ask_user_waits_for_answer_and_resumes() {
     let final_turn: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(final_turn["status"], "completed");
 
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
     let response = app
         .oneshot(
             axum::http::Request::builder()
@@ -632,7 +637,7 @@ async fn ask_user_answers_multiple_questions() {
     .await;
     assert_eq!(approval["status"], "allowed");
 
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
     let response = app
         .oneshot(
             axum::http::Request::builder()
@@ -673,7 +678,7 @@ async fn ask_user_can_be_skipped() {
     let approval = decide(&state, &token, approval_id, "skip").await;
     assert_eq!(approval["status"], "skipped");
 
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
     let response = app
         .oneshot(
             axum::http::Request::builder()
@@ -720,7 +725,7 @@ async fn expired_approval_resumes_turn_with_denial() {
 
     assert!(pending(&state, &token).await.is_empty());
 
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
     let response = app
         .oneshot(
             axum::http::Request::builder()

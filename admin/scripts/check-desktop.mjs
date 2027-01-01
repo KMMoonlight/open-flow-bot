@@ -28,7 +28,7 @@ try {
   await fixture(async ({ api, loginThroughForm, conversation, calls, output }) => {
     const errors = [];
     const requests = [];
-    const sockets = [];
+    const localPaths = [];
     const tab = await browser.newPage({ viewport: { width: 1366, height: 768 } });
     await tab.emulateMedia({ reducedMotion: "reduce" });
     const checkDragPoint = async (x, y) => {
@@ -48,9 +48,15 @@ try {
     };
     tab.setDefaultTimeout(8000);
     tab.on("pageerror", e => errors.push(e.message));
-    tab.on("websocket", socket => socket.on("framereceived", ({ payload }) => {
-      if (JSON.parse(payload).type === "hello") sockets.push(socket.url());
-    }));
+    await tab.exposeFunction("workspaceRequest", async (token, frame) => {
+      localPaths.push(frame.path);
+      const headers = { authorization: "Bearer " + token };
+      if (frame.contentType) headers["content-type"] = frame.contentType;
+      const result = await fetch(api + frame.path, {
+        method: frame.method, headers, body: frame.data ? Buffer.from(frame.data, "base64") : undefined,
+      });
+      return { status: result.status, headers: Object.fromEntries(result.headers), data: Buffer.from(await result.arrayBuffer()).toString("base64") };
+    });
     const keychain = new Map();
     await tab.exposeFunction("session", (server, token) => {
       if (token !== undefined) keychain.set(server, token);
@@ -60,16 +66,26 @@ try {
       assert.equal(new URL(url).origin, api);
       requests.push(method + " " + new URL(url).pathname);
       const response = await fetch(url, { method, headers: Object.fromEntries(headers), body: bytes.length ? Buffer.from(bytes) : undefined });
+      if (new URL(url).pathname === "/v1/me" && response.ok) {
+        const profile = await response.json();
+        profile.capabilities = ["desktop_gateway", "gateway_only"];
+        return { status: 200, url, headers: [...response.headers], bytes: [...Buffer.from(JSON.stringify(profile))] };
+      }
       return { status: response.status, url, headers: [...response.headers], bytes: [...new Uint8Array(await response.arrayBuffer())] };
     });
     await tab.addInitScript(api => {
       const pending = new Map();
       const update = window.updateFixture = { checks: 0, downloads: 0, installs: 0, version: "0.2.0", mode: "choose" };
       let id = 0;
+      window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
       window.__TAURI_INTERNALS__ = {
         transformCallback: () => ++id,
         unregisterCallback: () => {},
         async invoke(cmd, args, options) {
+          if (cmd.startsWith("plugin:event|")) return ++id;
+          if (cmd === "workspace_open") return args.token;
+          if (cmd === "workspace_close") return;
+          if (cmd === "workspace_request") return window.workspaceRequest(args.session, args.frame);
           if (cmd === "set_tray_locale") {
             window.trayLocale = args.locale;
             return;
@@ -224,7 +240,8 @@ try {
     assert.equal(calls.length, 0);
     await input.press("Enter");
     await tab.getByText("完成 桌面重连", { exact: true }).waitFor();
-    assert.deepEqual(sockets, [api.replace("http:", "ws:") + "/v1/stream"]);
+    assert.ok(localPaths.some(path => path.startsWith("/v1/conversations")));
+    assert.ok(!requests.some(path => path.includes("/v1/conversations")));
     assert.deepEqual(calls, ["桌面重连"]);
     await input.fill("未发送草稿");
     await tab.reload();
@@ -347,7 +364,7 @@ try {
     await username.waitFor();
     assert.equal(keychain.get(api), null);
     assert.deepEqual(errors, []);
-    console.log("PASS desktop connection, recovery, 1366x768 and 1440x1000, logout, server switch, login, WebSocket, draft and single send");
+    console.log("PASS desktop connection, recovery, 1366x768 and 1440x1000, logout, gateway switch, login, local requests, draft and single send");
   });
 } finally {
   await browser.close();

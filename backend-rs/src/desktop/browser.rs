@@ -35,7 +35,6 @@ pub async fn launch(config: &mut ExecutorConfig, root: &Path) -> Option<Child> {
         .env("TMPDIR", &home)
         .env("PATH", "/usr/bin:/bin")
         .env("WENCY_DESKTOP_BROWSER", "1")
-        .env("BROWSER_PROVIDER", "local")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .kill_on_drop(true)

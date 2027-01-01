@@ -358,11 +358,11 @@ P1 按现有能力复用和前置关系排序。每项都以用户能独立完�
 <a id="ux12"></a>
 ### UX12 · 将一次性要求、个人偏好、技能和例行工作分开　优化与补齐
 
-**升级前**　已有本地自编技能、可纠正的记忆、定时任务、心跳、Webhook 和授权。由成果提炼的受控技能版本当前围绕三类固定模板。
+**升级前**　已有本地自编技能、可纠正的记忆、定时任务、心跳和授权。由成果提炼的受控技能版本当前围绕三类固定模板。
 
 - [x] 当用户说“这次这样做”，只调整本次。希望长期生效时，提供“记住偏好”，展示适用助手、项目、期限和纠正入口。清除旧偏好时同步更新后续使用。
 - [x] “再按这个方式做一次”复用步骤和检查规则，让用户选择本次资料。保存为技能时先展示可编辑草稿，分开列出输入、产出、可调整项、所需权限与示例，排除原始私密资料、凭证及历史授权。
-- [x] 对话中时间和内容明确的定时要求随发送直接创建并启用，回复标明下次执行时间和时区。按事件触发的任务可配置事件名称和接收对话。重复事件合并，错过执行时说明范围和补办选择。
+- [x] 对话中时间和内容明确的定时要求随发送直接创建并启用，回复标明下次执行时间和时区。错过执行时说明范围和补办选择。
 - [x] 在原对话直接改期、暂停或恢复。说“取消”即暂停，无需确认，保留任务和历史记录。只有运行中才显示「停止本次执行」，后续调度保持原样。执行结果回到原对话。「定时任务」统一展示任务和运行记录。连接失效或持续异常时只呈现一个可处理原因。
 
 **完成条件**　一次修改可以只影响本次。再次使用时能够换材料、沿用规则、检查权限。周期工作平稳运行时保持安静，异常时可以定位、修正和继续。
@@ -533,9 +533,9 @@ P1 按现有能力复用和前置关系排序。每项都以用户能独立完�
 | --- | --- | --- |
 | UX01、05 | 执行、签收与操作授权分开管理，记录按回合查，待办按决定计 | [本批验收](product-upgrade-v2-acceptance.md) · [决定查询](../backend-rs/src/db/decisions.sql) · [执行记录](../backend-rs/src/services/executions.rs) · [原处处理](../admin/src/workspace/PendingActions.tsx) · [原回复](../admin/src/workspace/MessageView.tsx) |
 | UX02、03 | 队列、跟进、暂停、侧问、恢复和分支 | [草稿](product-upgrade-v2-02-acceptance.md#ux02) · [进展和恢复](product-upgrade-v2-02-acceptance.md#ux03) · [排队](queue-acceptance.md) · [发送](progress-acceptance.md#a4) · [暂停](review-acceptance.md#a5) · [跟进选择](../admin/src/workspace/followUp.ts) · [输入框](../admin/src/workspace/Composer.tsx) |
-| UX04、09 | 交付快照、文件、搜索、反馈和恢复 | [原处修改和版本](product-upgrade-v2-02-acceptance.md#ux04) · [审阅](../admin/src/workspace/TaskReview.tsx) · [文件](../admin/src/pages/Files.tsx) · [历史搜索](../admin/src/pages/Search.tsx) · [分支与恢复](branch-team-acceptance.md#b3) |
+| UX04、09 | 交付快照、文件、搜索、反馈和恢复 | [原处修改和版本](product-upgrade-v2-02-acceptance.md#ux04) · [审阅](../admin/src/workspace/TaskReview.tsx) · [文件](../admin/src/pages/Files.tsx) · [历史搜索](../admin/src/workspace/WorkspaceSearch.tsx) · [分支与恢复](branch-team-acceptance.md#b3) |
 | UX05、06 | 站内通知、设备推送、授权与回到原位置 | [通知入口](../admin/src/workspace/TaskPopups.tsx) · [系统推送](../admin/public/worker.js) · [通知分发](../backend-rs/src/services/push.rs) · [移动端](upgrade-acceptance.md#e3) |
-| UX07、08、10 | 账号、助手、首页、配置、预算和附件 | [首页](../admin/src/workspace/Home.tsx) · [侧栏](../admin/src/workspace/WorkspaceShell.tsx) · [设置](../admin/src/pages/Settings.tsx) · [部署开关](../DEPLOY.md#upgrade-trials) |
+| UX07、08、10 | 账号、助手、首页、配置、预算和附件 | [首页](../admin/src/workspace/Home.tsx) · [侧栏](../admin/src/workspace/WorkspaceShell.tsx) · [设置](../admin/src/pages/Settings.tsx) · [部署开关](../DEPLOY.md) |
 | UX11、12、16 | WebDAV 独立读写与模拟群分列。个人方法和受控模板分开 | [投递](../backend-rs/src/services/reports/delivery.rs) · [接管](upgrade-acceptance.md#d2) · [受控技能](upgrade-acceptance.md#e1) · [记忆](upgrade-acceptance.md#e2) |
 | UX13、14、18 | 只读群聊、并行子代理、受控任务板和真人项目有不同权限 | [群聊](branch-team-acceptance.md#c1) · [子代理](../backend-rs/src/services/subagents.rs) · [任务板](upgrade-acceptance.md#c2) · [项目](upgrade-acceptance.md#e5) |
-| UX15、17 | 工作树、差异、预设 CLI、手机网页及通知 | [开发工作台](upgrade-acceptance.md#d6) · [设备](upgrade-acceptance.md#e3) · [部署范围](upgrade-acceptance.md#e4) · [新能力的开放与回退](../DEPLOY.md#ux06-18) |
+| UX15、17 | 工作树、差异、预设 CLI、手机网页及通知 | [开发工作台](upgrade-acceptance.md#d6) · [设备](upgrade-acceptance.md#e3) · [部署范围](upgrade-acceptance.md#e4) · [新能力的开放与回退](../DEPLOY.md) |

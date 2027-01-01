@@ -120,7 +120,11 @@ function RunsModal({
 export function JobsPage({ history = false }: { history?: boolean }) {
   const [params] = useSearchParams();
   const [query, setQuery] = useState("");
-  if (params.get("trigger") === "event") return <Navigate replace to="/webhooks" />;
+  if (params.get("trigger") === "event") {
+    const next = new URLSearchParams(params);
+    next.delete("trigger");
+    return <Navigate replace to={{ search: next.toString() }} />;
+  }
   return (
     <div className="animate-fade-up">
       {history ? <JobHistory /> : <ScheduledJobs query={query} setQuery={setQuery} />}

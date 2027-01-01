@@ -107,7 +107,7 @@ pub struct UserUpdated {
 }
 
 pub async fn list(State(state): State<AppState>, _admin: Admin) -> ApiResult<Json<UserList>> {
-    let users = crate::db::users::list_with_usage(&state.db, state.config.gateway_only).await?;
+    let users = crate::db::users::list_with_usage(&state.db).await?;
     let default_quota = UserQuota {
         concurrency: Some(state.config.max_concurrent_turns_per_user as i64),
         storage_bytes: Some(state.config.user_storage_quota_bytes),
@@ -258,11 +258,8 @@ pub async fn update(
         } else if users::enable_user(&state.db, &user_id).await? {
             changes.disabled = Some(false);
         }
-        let stopped = if state.config.gateway_only {
-            sqlx::query("DELETE FROM execution_sync WHERE user_id=?")
-                .bind(&user_id)
-                .execute(&state.db)
-                .await?;
+        let stopped = if state.is_gateway() {
+            account_limits::clear_pending(&state.db, &user_id).await?;
             Some(0)
         } else {
             users::sync_execution(&state.db, &state.executor, &user_id).await
@@ -378,19 +375,24 @@ pub async fn resources(
     users::get_user(&state.db, &user_id)
         .await?
         .ok_or_else(|| ApiError::NotFound("请核对账号。".into()))?;
-    let pending = crate::db::account_limits::pending_for(&state.db, &user_id)
-        .await?
-        .is_some();
-    let execution = state
-        .executor
-        .resources(&user_id, "status")
-        .await
-        .ok()
-        .and_then(|v| serde_json::from_value(v).ok());
+    let pending = !state.is_gateway()
+        && crate::db::account_limits::pending_for(&state.db, &user_id)
+            .await?
+            .is_some();
+    let execution = if state.is_gateway() {
+        None
+    } else {
+        state
+            .executor
+            .resources(&user_id, "status")
+            .await
+            .ok()
+            .and_then(|v| serde_json::from_value(v).ok())
+    };
     let policy = crate::services::model_budget::Policy::read().map_err(ApiError::internal)?;
     Ok(Json(UserResources {
         execution,
-        execution_pending: pending && !state.config.gateway_only,
+        execution_pending: pending,
         files_bytes: crate::db::files::used_bytes(&state.db, &user_id).await?,
         files_limit: account_limits::storage_limit(
             &state.db,

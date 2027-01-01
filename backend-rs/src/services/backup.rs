@@ -138,7 +138,7 @@ pub fn parse_key(raw: &str) -> Option<[u8; 32]> {
 }
 
 fn hex_decode(value: &str) -> Result<Vec<u8>, ()> {
-    if value.len() % 2 != 0 {
+    if !value.len().is_multiple_of(2) {
         return Err(());
     }
     let mut out = Vec::with_capacity(value.len() / 2);

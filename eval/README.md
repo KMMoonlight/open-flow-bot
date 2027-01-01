@@ -3,7 +3,7 @@
 需要 Node.js 22+ 和 Rust。从仓库根目录运行以下命令。
 
 ```bash
-cargo build --locked --manifest-path backend-rs/Cargo.toml --bin api --bin executor
+cargo build --locked --manifest-path backend-rs/Cargo.toml --bin api --examples
 node eval/run.mjs > /tmp/open-flow-bot-smoke.json
 ```
 
@@ -46,7 +46,7 @@ node eval/run.mjs --stability 100
 
 ## 真实模型
 
-若当前 shell 已配置后端的模型环境变量，显式加上 `--live` 才会发送真实请求。支持 `MODEL_PROVIDER=openai`、`anthropic` 或 `gemini`，只转交对应前缀的 `*_MODEL`、`*_API_KEY` 和可选的 `*_BASE_URL`。请先核对服务地址和计费方式。配置不全会退出。脚本不读取项目的 `.env`、管理后台配置、生产数据库或用户文件。
+若当前 shell 已配置后端的模型环境变量，显式加上 `--live` 才会发送真实请求。支持 `MODEL_PROVIDER=openai`、`anthropic` 或 `gemini`，只转交对应前缀的 `*_MODEL`、`*_API_KEY` 和可选的 `*_BASE_URL`。请先核对服务地址和计费方式。配置不全会退出。脚本不读取项目的 `.env.gateway`、管理后台配置、生产数据库或用户文件。
 
 ```bash
 node eval/run.mjs --live --limit 1

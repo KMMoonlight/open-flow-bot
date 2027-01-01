@@ -1,3 +1,5 @@
+#[path = "support/sandbox.rs"]
+mod sandbox;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -104,7 +106,10 @@ async fn shell_tool_calls_executor() {
     let dir = TempDir::new().unwrap();
     let addr = mock_executor().await;
     let mut config = Config::build(dir.path().to_path_buf()).unwrap();
-    config.executor_url = format!("http://{addr}");
+    config.sandbox = Some(sandbox::fixture(
+        format!("http://{addr}"),
+        "dev-executor-token".into(),
+    ));
     let pool = db::connect(&config).await.unwrap();
     let executor = ExecutorClient::new(&config);
     let memory = MemoryStore::new(config.memory_path(), None);
@@ -138,7 +143,10 @@ async fn browser_tool_uses_conversation_session() {
     let dir = TempDir::new().unwrap();
     let addr = mock_executor().await;
     let mut config = Config::build(dir.path().to_path_buf()).unwrap();
-    config.executor_url = format!("http://{addr}");
+    config.sandbox = Some(sandbox::fixture(
+        format!("http://{addr}"),
+        "dev-executor-token".into(),
+    ));
     config.browser_enabled = true;
     config.allow_private_urls = true;
     let pool = db::connect(&config).await.unwrap();
@@ -329,8 +337,7 @@ async fn browser_tool_uses_conversation_session() {
 #[tokio::test]
 async fn memory_tool_roundtrip() {
     let dir = TempDir::new().unwrap();
-    let mut config = Config::build(dir.path().to_path_buf()).unwrap();
-    config.executor_url = "http://127.0.0.1:9".into();
+    let config = Config::build(dir.path().to_path_buf()).unwrap();
     let pool = db::connect(&config).await.unwrap();
     let executor = ExecutorClient::new(&config);
     let memory = MemoryStore::new(config.memory_path(), None);
@@ -380,7 +387,10 @@ async fn shell_turn_runs_through_registry() {
     let dir = TempDir::new().unwrap();
     let addr = mock_executor().await;
     let mut config = Config::build(dir.path().to_path_buf()).unwrap();
-    config.executor_url = format!("http://{addr}");
+    config.sandbox = Some(sandbox::fixture(
+        format!("http://{addr}"),
+        "dev-executor-token".into(),
+    ));
     config.turn_inline = true;
     config.model_provider = "mock".into();
     let state = personal_agent_backend::state::build_state(config)
@@ -390,7 +400,7 @@ async fn shell_turn_runs_through_registry() {
         let code = personal_agent_backend::services::pairing::create_pairing_code(&state.db, 10)
             .await
             .unwrap();
-        let app = personal_agent_backend::routes::app(state.clone());
+        let app = personal_agent_backend::routes::workspace(state.clone());
         let response = app
             .oneshot(
                 axum::http::Request::builder()
@@ -408,7 +418,7 @@ async fn shell_turn_runs_through_registry() {
         let value: Value = serde_json::from_slice(&bytes).unwrap();
         value["token"].as_str().unwrap().to_string()
     };
-    let app = personal_agent_backend::routes::app(state);
+    let app = personal_agent_backend::routes::workspace(state);
     let auth = format!("Bearer {token}");
     let response = app
         .clone()
@@ -469,7 +479,10 @@ async fn todo_tool_manages_conversation_tasks() {
     let dir = TempDir::new().unwrap();
     let addr = mock_executor().await;
     let mut config = Config::build(dir.path().to_path_buf()).unwrap();
-    config.executor_url = format!("http://{addr}");
+    config.sandbox = Some(sandbox::fixture(
+        format!("http://{addr}"),
+        "dev-executor-token".into(),
+    ));
     let pool = db::connect(&config).await.unwrap();
     let executor = ExecutorClient::new(&config);
     let memory = MemoryStore::new(config.memory_path(), None);
@@ -590,7 +603,10 @@ async fn send_file_registers_and_attaches_artifact() {
     std::fs::write(&export_path, b"quarterly report").unwrap();
     let addr = mock_export_executor(export_path).await;
     let mut config = Config::build(dir.path().to_path_buf()).unwrap();
-    config.executor_url = format!("http://{addr}");
+    config.sandbox = Some(sandbox::fixture(
+        format!("http://{addr}"),
+        "dev-executor-token".into(),
+    ));
     let pool = db::connect(&config).await.unwrap();
     let executor = ExecutorClient::new(&config);
     let memory = MemoryStore::new(config.memory_path(), None);
@@ -657,8 +673,7 @@ async fn send_file_registers_and_attaches_artifact() {
 #[tokio::test]
 async fn cronjob_tool_manages_scoped_jobs() {
     let dir = TempDir::new().unwrap();
-    let mut config = Config::build(dir.path().to_path_buf()).unwrap();
-    config.executor_url = "http://127.0.0.1:9".into();
+    let config = Config::build(dir.path().to_path_buf()).unwrap();
     let pool = db::connect(&config).await.unwrap();
     let executor = ExecutorClient::new(&config);
     let memory = MemoryStore::new(config.memory_path(), None);
@@ -814,7 +829,10 @@ async fn goal_tool_manages_conversation_goals() {
     let dir = TempDir::new().unwrap();
     let addr = mock_executor().await;
     let mut config = Config::build(dir.path().to_path_buf()).unwrap();
-    config.executor_url = format!("http://{addr}");
+    config.sandbox = Some(sandbox::fixture(
+        format!("http://{addr}"),
+        "dev-executor-token".into(),
+    ));
     let pool = db::connect(&config).await.unwrap();
     let executor = ExecutorClient::new(&config);
     let memory = MemoryStore::new(config.memory_path(), None);
@@ -953,7 +971,10 @@ async fn file_mutation_tools_dispatch_to_executor() {
 
     let dir = TempDir::new().unwrap();
     let mut config = Config::build(dir.path().to_path_buf()).unwrap();
-    config.executor_url = format!("http://{addr}");
+    config.sandbox = Some(sandbox::fixture(
+        format!("http://{addr}"),
+        "dev-executor-token".into(),
+    ));
     let pool = db::connect(&config).await.unwrap();
     let executor = ExecutorClient::new(&config);
     let memory = MemoryStore::new(config.memory_path(), None);
@@ -1020,7 +1041,10 @@ async fn multimodal_tools_use_the_configured_provider_and_image_backend() {
     let dir = TempDir::new().unwrap();
     let addr = mock_executor().await;
     let mut config = Config::build(dir.path().to_path_buf()).unwrap();
-    config.executor_url = format!("http://{addr}");
+    config.sandbox = Some(sandbox::fixture(
+        format!("http://{addr}"),
+        "dev-executor-token".into(),
+    ));
     config.openai_api_key = Some("test-key".into());
     config.openai_base_url = format!("http://{addr}");
     config.video_generation_url = Some(format!("http://{addr}/video-gen"));

@@ -36,7 +36,6 @@ async fn every_column_constant_matches_the_schema() {
         ("approvals", APPROVAL_COLUMNS),
         ("files", FILE_COLUMNS),
         ("devices", DEVICE_COLUMNS),
-        ("webhooks", WEBHOOK_COLUMNS),
         ("lifecycle_hooks", HOOK_COLUMNS),
         ("mcp_servers", MCP_SERVER_COLUMNS),
         ("goals", GOAL_COLUMNS),

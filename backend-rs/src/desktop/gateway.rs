@@ -44,7 +44,9 @@ impl Gateway {
         };
         gateway.identity = gateway.get("/v1/capabilities").await?;
         ensure!(
-            gateway.identity["protocol"] == 1
+            gateway.identity["mode"] == "gateway"
+                && gateway.identity["local_agent"] == true
+                && gateway.identity["protocol"] == 1
                 && gateway.identity["inference"] == 1
                 && gateway.identity["user_id"].is_string(),
             "请更新网关或桌面应用"

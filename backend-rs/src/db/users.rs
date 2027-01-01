@@ -129,10 +129,7 @@ pub struct UserListEntry {
     pub quota: super::account_limits::UserQuota,
 }
 
-pub async fn list_with_usage(
-    db: &SqlitePool,
-    gateway: bool,
-) -> Result<Vec<UserListEntry>, sqlx::Error> {
+pub async fn list_with_usage(db: &SqlitePool) -> Result<Vec<UserListEntry>, sqlx::Error> {
     use super::files::ACCOUNT_FILES_CTE;
     use super::metrics::USAGE_CTE;
 
@@ -154,7 +151,6 @@ pub async fn list_with_usage(
          LEFT JOIN storage s ON s.user_id=u.id
          ORDER BY u.created_at ASC"
     ))
-    .bind(gateway)
     .fetch_all(db)
     .await
 }

@@ -1,5 +1,5 @@
 use personal_agent_backend::{
-    agent::types::ProviderEvent, config::Config, db, desktop::Gateway, routes, state::build_state,
+    agent::types::ProviderEvent, config::Config, db, desktop::Gateway, routes, state::build_gateway,
 };
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -9,10 +9,8 @@ use uuid::Uuid;
 async fn isolated_gateway_roundtrip() {
     let temp = tempfile::tempdir().unwrap();
     let mut config = Config::build(temp.path().into()).unwrap();
-    config.gateway_only = true;
     config.model_provider = "mock".into();
-    config.executor_url = "http://127.0.0.1:1".into();
-    let state = build_state(config).await.unwrap();
+    let state = build_gateway(config).await.unwrap();
     let token = Uuid::new_v4().to_string();
     db::devices::create(
         &state.db,
@@ -40,13 +38,78 @@ async fn isolated_gateway_roundtrip() {
         .unwrap();
     assert_eq!(ready["status"], "ready");
     assert!(ready["executor"].is_null());
+    assert_eq!(ready["gateway_only"], true);
+    for folder in ["workspace", "skills", "memory", "snapshots"] {
+        assert!(!temp.path().join(folder).exists(), "{folder}");
+    }
+    let spec: Value = client
+        .get(format!("{server}/openapi.json"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(spec["paths"]["/v1/inference/requests"].is_object());
+    assert!(spec["paths"]["/v1/jobs"].is_null());
+    assert!(spec["paths"]["/v1/chat/completions"].is_null());
+    assert!(spec["components"]["schemas"]["JobResponse"].is_null());
+    assert!(spec["paths"]["/v1/model-choices"]["post"].is_null());
+    for endpoint in [
+        "models",
+        "model-choices",
+        "inference/models",
+        "me",
+        "users/default/resources",
+        "config",
+    ] {
+        let result = client
+            .get(format!("{server}/v1/{endpoint}"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(result.status(), 200, "{endpoint}");
+        if endpoint == "models" {
+            let models: Value = result.json().await.unwrap();
+            assert_eq!(models["object"], "list");
+            for id in ["mock", "wency"] {
+                assert!(
+                    models["data"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|item| item["id"] == id)
+                );
+            }
+        } else if endpoint == "config" {
+            let fields = result.text().await.unwrap();
+            assert!(fields.contains("API_RATE_LIMIT"));
+            assert!(!fields.contains("BACKUP_KEEP"));
+        }
+    }
+    let invalid = client
+        .put(format!("{server}/v1/config"))
+        .bearer_auth(&token)
+        .json(&json!({"values":{"SCHEDULER_ENABLED":true}}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(invalid.status(), 400);
     for uri in [
+        "embeddings",
         "conversations",
         "jobs",
         "chat/completions",
         "workspace/start",
         "files",
         "mcp/call",
+        "webhooks",
+        "hooks/test",
+        "browser/environments",
+        "backups",
+        "snapshots",
+        "workspace",
     ] {
         let r = client
             .post(format!("{server}/v1/{uri}"))
@@ -99,13 +162,12 @@ async fn isolated_gateway_roundtrip() {
 }
 
 #[tokio::test]
-async fn migrated_account_can_read_legacy_history_but_not_write() {
+async fn gateway_rejects_private_reads_and_writes() {
     use axum::{body::Body, http::Request};
     use tower::ServiceExt;
     let tmp = tempfile::tempdir().unwrap();
-    let mut config = Config::build(tmp.path().into()).unwrap();
-    config.desktop_users = vec!["default".into()];
-    let state = build_state(config).await.unwrap();
+    let config = Config::build(tmp.path().into()).unwrap();
+    let state = build_gateway(config).await.unwrap();
     db::devices::create(
         &state.db,
         "one",
@@ -118,7 +180,7 @@ async fn migrated_account_can_read_legacy_history_but_not_write() {
     .await
     .unwrap();
     let app = routes::app(state);
-    for (method, status) in [("POST", 409), ("GET", 200)] {
+    for method in ["POST", "GET"] {
         let response = app
             .clone()
             .oneshot(
@@ -132,6 +194,6 @@ async fn migrated_account_can_read_legacy_history_but_not_write() {
             )
             .await
             .unwrap();
-        assert_eq!(response.status(), status);
+        assert_eq!(response.status(), 404);
     }
 }

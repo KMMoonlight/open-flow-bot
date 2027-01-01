@@ -156,25 +156,6 @@ pub struct DeviceRow {
     pub revoked_at: Option<String>,
 }
 
-pub const WEBHOOK_COLUMNS: &str = "id, user_id, bot_id, name, secret, prompt_template, \
-conversation_id, job_id, enabled, signature_required, created_at, event_name";
-
-#[derive(Debug, sqlx::FromRow)]
-pub struct WebhookRow {
-    pub event_name: Option<String>,
-    pub id: String,
-    pub user_id: String,
-    pub bot_id: String,
-    pub name: String,
-    pub secret: String,
-    pub prompt_template: String,
-    pub conversation_id: Option<String>,
-    pub job_id: Option<String>,
-    pub enabled: i64,
-    pub signature_required: i64,
-    pub created_at: String,
-}
-
 pub const FILE_COLUMNS: &str = "id, user_id, sha256, name, mime, size, path, created_at";
 
 #[derive(Debug, sqlx::FromRow)]

@@ -104,7 +104,11 @@ pub async fn menu(
     bot: &str,
     conversation: Option<&str>,
 ) -> Result<ModelMenu, QueueError> {
-    let row = db::bots::get_bot(&mut *db, bot).await?;
+    let row = if bot.is_empty() {
+        None
+    } else {
+        db::bots::get_bot(&mut *db, bot).await?
+    };
     if !bot.is_empty()
         && !row
             .as_ref()
@@ -115,9 +119,9 @@ pub async fn menu(
     let mut raw = db::settings::all_global(&mut *db).await?;
     raw.extend(db::settings::all_for_user(&mut *db, user).await?);
     let layers = settings::layers(settings::UserSettings::from_raw(raw), row);
-    let (provider, model) = TurnPlan::bot_route(&s.runtime, &layers, None, None);
+    let (provider, model) = TurnPlan::resolve_route(&s.config, &s.providers, &layers, None, None);
     let profiles = db::model_profiles::list(&mut *db).await?;
-    let providers = &s.runtime.providers;
+    let providers = &s.providers;
     let mut options = Vec::<ModelOption>::new();
     let mut seen = std::collections::HashSet::new();
     let mut add = |p: &str, m: &str, entry: Option<&Model>| {

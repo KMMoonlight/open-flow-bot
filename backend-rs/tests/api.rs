@@ -1,3 +1,5 @@
+#[path = "support/sandbox.rs"]
+mod sandbox;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
@@ -41,7 +43,7 @@ fn request(method: &str, uri: &str, token: Option<&str>, body: Option<Value>) ->
 
 async fn pair(state: &AppState) -> String {
     let code = create_pairing_code(&state.db, 10).await.unwrap();
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
     let response = app
         .oneshot(request(
             "POST",
@@ -65,7 +67,7 @@ async fn pair(state: &AppState) -> String {
 #[tokio::test]
 async fn health_and_pairing_work() {
     let (_dir, state) = test_state().await;
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
     let response = app
         .clone()
         .oneshot(request("GET", "/v1/health", None, None))
@@ -89,7 +91,7 @@ async fn health_and_pairing_work() {
 async fn conversation_and_echo_turn_work() {
     let (_dir, state) = test_state().await;
     let token = pair(&state).await;
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
 
     let response = app
         .clone()
@@ -139,7 +141,7 @@ async fn conversation_and_echo_turn_work() {
 async fn reasoning_is_persisted_and_returned_with_messages() {
     let (_dir, state) = test_state().await;
     let token = pair(&state).await;
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
 
     let response = app
         .clone()
@@ -188,7 +190,7 @@ async fn reasoning_is_persisted_and_returned_with_messages() {
 #[tokio::test]
 async fn auth_is_required() {
     let (_dir, state) = test_state().await;
-    let app = routes::app(state);
+    let app = routes::workspace(state);
     let response = app
         .oneshot(request("GET", "/v1/conversations", None, None))
         .await
@@ -200,7 +202,7 @@ async fn auth_is_required() {
 async fn settings_roundtrip_and_validation() {
     let (_dir, state) = test_state().await;
     let token = pair(&state).await;
-    let app = routes::app(state);
+    let app = routes::workspace(state);
 
     let response = app
         .clone()
@@ -253,7 +255,7 @@ async fn automatic_memory_is_not_a_user_or_bot_setting() {
         .await
         .unwrap()
     );
-    let app = routes::app(state);
+    let app = routes::workspace(state);
     for (uri, body) in [
         (
             "/v1/settings",
@@ -293,7 +295,7 @@ async fn fresh_install_has_no_default_model() {
     config.model_provider = String::new();
     let state = build_state(config).await.unwrap();
     let token = pair(&state).await;
-    let app = routes::app(state);
+    let app = routes::workspace(state);
 
     let response = app
         .clone()
@@ -342,7 +344,7 @@ async fn fresh_install_has_no_default_model() {
 async fn deny_commands_blocks_matching_shell_calls() {
     let (_dir, state) = test_state().await;
     let token = pair(&state).await;
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
 
     let response = app
         .clone()
@@ -460,7 +462,7 @@ async fn deny_commands_blocks_matching_shell_calls() {
 async fn sync_returns_messages_and_cursor() {
     let (_dir, state) = test_state().await;
     let token = pair(&state).await;
-    let app = routes::app(state);
+    let app = routes::workspace(state);
 
     let response = app
         .clone()
@@ -505,7 +507,7 @@ async fn sync_returns_messages_and_cursor() {
 async fn files_upload_download_and_range() {
     let (_dir, state) = test_state().await;
     let token = pair(&state).await;
-    let app = routes::app(state);
+    let app = routes::workspace(state);
 
     let boundary = "TEST-BOUNDARY";
     let body = format!(
@@ -565,7 +567,7 @@ async fn files_upload_download_and_range() {
 async fn files_upload_accepts_bodies_over_the_multipart_default() {
     let (_dir, state) = test_state().await;
     let token = pair(&state).await;
-    let app = routes::app(state);
+    let app = routes::workspace(state);
 
     let boundary = "BIG-BOUNDARY";
     let payload = "x".repeat(3 * 1024 * 1024);
@@ -596,7 +598,7 @@ async fn files_upload_accepts_bodies_over_the_multipart_default() {
 async fn active_turn_blocks_a_second_turn() {
     let (_dir, state) = test_state().await;
     let token = pair(&state).await;
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
 
     let response = app
         .clone()
@@ -686,7 +688,7 @@ async fn recovery_interrupts_unfinished_turns() {
 async fn messages_expose_streaming_draft() {
     let (_dir, state) = test_state().await;
     let token = pair(&state).await;
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
     let response = app
         .clone()
         .oneshot(request(
@@ -734,7 +736,7 @@ async fn pairing_is_rate_limited_by_ip() {
     config.pair_rate_limit = 2;
     config.pair_rate_window_seconds = 60;
     let state = build_state(config).await.unwrap();
-    let app = routes::app(state);
+    let app = routes::workspace(state);
 
     for attempt in 0..3 {
         let response = app
@@ -775,7 +777,7 @@ async fn authenticated_api_is_rate_limited_per_device() {
     config.api_rate_window_seconds = 60;
     let state = build_state(config).await.unwrap();
     let token = pair(&state).await;
-    let app = routes::app(state);
+    let app = routes::workspace(state);
 
     let first = app
         .clone()
@@ -795,7 +797,7 @@ async fn authenticated_api_is_rate_limited_per_device() {
 async fn audit_log_lists_security_events() {
     let (_dir, state) = test_state().await;
     let token = pair(&state).await;
-    let app = routes::app(state);
+    let app = routes::workspace(state);
 
     let response = app
         .clone()
@@ -828,7 +830,7 @@ async fn audit_log_lists_security_events() {
 async fn legacy_turn_budget_is_ignored_and_usage_is_recorded() {
     let (_dir, state) = test_state().await;
     let token = pair(&state).await;
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
 
     personal_agent_backend::db::settings::set(&state.db, "default", "max_turn_tokens", "1000")
         .await
@@ -879,7 +881,7 @@ async fn legacy_turn_budget_is_ignored_and_usage_is_recorded() {
 async fn daily_token_budget_blocks_new_turns() {
     let (_dir, state) = test_state().await;
     let token = pair(&state).await;
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
 
     let response = app
         .clone()
@@ -943,7 +945,7 @@ async fn daily_token_budget_blocks_new_turns() {
 async fn openapi_notifications_and_prometheus_are_available() {
     let (_dir, state) = test_state().await;
     let token = pair(&state).await;
-    let app = routes::app(state);
+    let app = routes::workspace(state);
 
     let response = app
         .clone()
@@ -1039,7 +1041,7 @@ async fn cancel_stops_a_streaming_turn() {
     config.model_provider = "mock".into();
     let state = build_state(config).await.unwrap();
     let token = pair(&state).await;
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
 
     let response = app
         .clone()
@@ -1109,7 +1111,7 @@ async fn secret_vault_roundtrip() {
     config.secrets_key = Some(base64::engine::general_purpose::STANDARD.encode([9u8; 32]));
     let state = build_state(config).await.unwrap();
     let token = pair(&state).await;
-    let app = routes::app(state);
+    let app = routes::workspace(state);
 
     let response = app
         .clone()
@@ -1171,7 +1173,7 @@ async fn otel_exports_turn_spans() {
     config.otel_endpoint = Some(format!("http://{addr}"));
     let state = build_state(config).await.unwrap();
     let token = pair(&state).await;
-    let app = routes::app(state);
+    let app = routes::workspace(state);
 
     let response = app
         .clone()
@@ -1207,7 +1209,7 @@ async fn otel_exports_turn_spans() {
 async fn device_token_can_be_rotated() {
     let (_dir, state) = test_state().await;
     let token = pair(&state).await;
-    let app = routes::app(state);
+    let app = routes::workspace(state);
 
     let response = app
         .clone()
@@ -1249,7 +1251,7 @@ async fn device_token_can_be_rotated() {
 async fn conversation_lifecycle_rename_archive_branch_delete() {
     let (_dir, state) = test_state().await;
     let token = pair(&state).await;
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
 
     let response = app
         .clone()
@@ -1392,7 +1394,7 @@ async fn conversation_lifecycle_rename_archive_branch_delete() {
 async fn goals_crud_and_scope() {
     let (_dir, state) = test_state().await;
     let token = pair(&state).await;
-    let app = routes::app(state);
+    let app = routes::workspace(state);
 
     let response = app
         .clone()
@@ -1467,7 +1469,7 @@ async fn goals_crud_and_scope() {
 async fn regenerate_rewinds_and_reruns() {
     let (_dir, state) = test_state().await;
     let token = pair(&state).await;
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
     let response = app
         .clone()
         .oneshot(request(
@@ -1546,7 +1548,7 @@ async fn regenerate_rewinds_and_reruns() {
 async fn memories_add_list_search_delete() {
     let (_dir, state) = test_state().await;
     let token = pair(&state).await;
-    let app = routes::app(state);
+    let app = routes::workspace(state);
 
     let response = app
         .clone()
@@ -1598,7 +1600,7 @@ async fn memories_add_list_search_delete() {
 async fn admin_user_management_covers_create_patch_and_delete() {
     let (_dir, state) = test_state().await;
     let token = pair(&state).await;
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
 
     let response = app
         .clone()
@@ -1731,7 +1733,7 @@ async fn admin_user_management_covers_create_patch_and_delete() {
 async fn non_admin_devices_cannot_manage_users() {
     let (_dir, state) = test_state().await;
     let admin = pair(&state).await;
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
 
     let created = body_json(
         app.clone()
@@ -1777,7 +1779,7 @@ async fn non_admin_devices_cannot_manage_users() {
 async fn backups_can_be_created_listed_and_verified() {
     let (_dir, state) = test_state().await;
     let token = pair(&state).await;
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
 
     let response = app
         .clone()
@@ -1837,7 +1839,7 @@ async fn muted_notification_types_skip_the_inbox() {
 
     let (_dir, state) = test_state().await;
     let token = pair(&state).await;
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
 
     let response = app
         .clone()
@@ -1919,7 +1921,7 @@ async fn muted_notification_types_skip_the_inbox() {
 async fn multi_round_tool_call_completes_the_turn() {
     let (_dir, state) = test_state().await;
     let token = pair(&state).await;
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
 
     let response = app
         .clone()
@@ -2004,10 +2006,13 @@ async fn cancel_during_tool_execution_stops_the_turn() {
     let mut config = Config::build(dir.path().to_path_buf()).unwrap();
     config.turn_inline = false;
     config.model_provider = "mock".into();
-    config.executor_url = format!("http://{addr}");
+    config.sandbox = Some(sandbox::fixture(
+        format!("http://{addr}"),
+        "dev-executor-token".into(),
+    ));
     let state = build_state(config).await.unwrap();
     let token = pair(&state).await;
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
 
     let response = app
         .clone()
@@ -2107,7 +2112,7 @@ async fn resume_after_restart_keeps_completed_tool_and_claims_once() {
         Arc::new(PauseAfterTool(ready.clone())),
         Some("mock-1".into()),
     );
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
     let conv = body_json(
         app.clone()
             .oneshot(request(
@@ -2140,7 +2145,7 @@ async fn resume_after_restart_keeps_completed_tool_and_claims_once() {
     assert!(before.total_tokens > 0);
     state.db.close().await;
     let state = build_state((*state.config).clone()).await.unwrap();
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
     let path = format!("/v1/turns/{id}");
     let interrupted = body_json(
         app.clone()
@@ -2180,7 +2185,7 @@ async fn resume_after_restart_keeps_completed_tool_and_claims_once() {
 async fn resume_rejects_unsafe_or_superseded_turns() {
     let (_dir, state) = test_state().await;
     let token = pair(&state).await;
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
     let conv = body_json(
         app.clone()
             .oneshot(request(
@@ -2258,7 +2263,7 @@ async fn pending_inputs_are_versioned_durable_and_idempotent() {
     config.conversation_queue_dispatch = false;
     let state = build_state(config.clone()).await.unwrap();
     let token = pair(&state).await;
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
     let create = app
         .clone()
         .oneshot(request(
@@ -2367,7 +2372,7 @@ async fn pending_inputs_are_versioned_durable_and_idempotent() {
     state.db.close().await;
     config.conversation_queue_enabled = false;
     let state = build_state(config).await.unwrap();
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
     let restored = body_json(
         app.clone()
             .oneshot(request("GET", &path, Some(&token), None))
@@ -2421,7 +2426,7 @@ async fn pause_retains_slot_checks_permissions_budget_and_message_frontier_on_re
     cfg.max_concurrent_turns_per_user = 1;
     let state = build_state(cfg.clone()).await.unwrap();
     let token = pair(&state).await;
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
     db::conversations::create(
         &state.db,
         "pause-here",
@@ -2500,7 +2505,7 @@ async fn pause_retains_slot_checks_permissions_budget_and_message_frontier_on_re
         .unwrap();
     cfg.turn_pause_enabled = false;
     let restarted = build_state(cfg).await.unwrap();
-    let app = routes::app(restarted.clone());
+    let app = routes::workspace(restarted.clone());
     let resume = || {
         app.clone()
             .oneshot(request("POST", "/v1/turns/pt/resume", Some(&token), None))
@@ -2518,7 +2523,7 @@ async fn pause_retains_slot_checks_permissions_budget_and_message_frontier_on_re
 async fn cancelling_paused_task_supersedes_resume_even_with_rollout_off() {
     let (_dir, state) = test_state().await;
     let token = pair(&state).await;
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
     sqlx::raw_sql("INSERT INTO conversations(id,title,created_at,updated_at) VALUES ('locked','test','t','t');
       INSERT INTO turns(id,conversation_id,status,origin,created_at,pending_calls_json)
       VALUES('aborted','locked','paused','interactive','t','{\"next_step_v1\":{},\"after_seq\":1}');")
@@ -2551,7 +2556,7 @@ async fn login_and_setup_share_twice_the_pairing_limit_per_ip() {
     config.rate_limit_enabled = true;
     config.pair_rate_limit = 1;
     config.pair_rate_window_seconds = 600;
-    let app = routes::app(build_state(config).await.unwrap());
+    let app = routes::workspace(build_state(config).await.unwrap());
     for (path, ip, expected) in [
         ("/v1/pair", "203.0.113.9", StatusCode::UNAUTHORIZED),
         ("/v1/auth/login", "203.0.113.9", StatusCode::UNAUTHORIZED),

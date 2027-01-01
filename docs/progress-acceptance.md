@@ -4,7 +4,7 @@
 
 > 本文保留第一轮复验时的界面和数据。当前版本的通知与历史入口见[工作空间任务通知](product-upgrade-v2-03-07-acceptance.md#task-popups)。
 
-[升级手册](product-upgrade.md#control) · [启用与停用](../DEPLOY.md#task-progress) · [接口约定](reference.md#turn-instructions) · [场景日志](acceptance/progress/scenarios.txt) · [回归汇总](acceptance/progress/regression.txt) · [复验命令](#rerun)
+[升级手册](product-upgrade.md#control) · [启用与停用](../DEPLOY.md) · [接口约定](reference.md#turn-instructions) · [场景日志](acceptance/progress/scenarios.txt) · [回归汇总](acceptance/progress/regression.txt) · [复验命令](#rerun)
 
 **验收结论**　A4 和 B1 通过本地技术验收，可以在一个测试账号上试用。试用开关保持默认关闭。验证使用本机临时数据、真实 Rust 服务、模拟模型与浏览器设备模拟。生产发布、付费模型效果、真机和真人试用另行记录。
 
@@ -117,7 +117,7 @@
 
 ```bash
 set -e
-cargo build --locked --manifest-path backend-rs/Cargo.toml --bin api --bin executor
+cargo build --locked --manifest-path backend-rs/Cargo.toml --bin api --examples
 cargo test --locked --manifest-path backend-rs/Cargo.toml --all-targets --no-fail-fast
 (
   cd backend-rs
@@ -147,12 +147,12 @@ node eval/run.mjs --stability 100
 
 ## 6. 单账号试用与停用
 
-1. 按[部署说明](../DEPLOY.md#task-progress)填写单个试用账号 ID，启用队列、自动派发、直接执行和执行记录。确认对照账号保持原行为。
+1. 按[部署说明](../DEPLOY.md)填写单个试用账号 ID，启用队列、自动派发、直接执行和执行记录。确认对照账号保持原行为。
 2. 在可使用读取工具的测试会话中发送「先读取测试材料，整理一份摘要」。读取期间发送「再写一封邮件草稿」。请试用者说出哪一条会先执行，并在输入框上方核对待发列表。
 3. 在「偏好设置」中选「补充本轮」，点击「保存偏好」，启动另一项多步任务。执行时补充「只列三点」，对照补充记录、对话标记和实际回答。任务先结束时核对保留状态，再自行选择编辑或发送。
 4. 换一台设备，在执行中临时排队一条，核对下一条恢复为「补充本轮」。从「待我处理」进入提问、提交回答。从「待验收」打开结果，再定位一条较早的对话。
 5. 记录操作者能否独立完成、误解发生在哪个入口、对应任务 ID 和观察到的结果。分别记录消息确实加入模型请求、模型是否遵循要求、用户是否接受结果。
-6. 完成当次工作后停用直接执行和执行记录，核对历史可读。关闭队列时先停自动派发再停入口。按[回退说明](../DEPLOY.md#conversation-queue)检查已有待发项和备份副本。
+6. 完成当次工作后停用直接执行和执行记录，核对历史可读。关闭队列时先停自动派发再停入口。按[回退说明](../DEPLOY.md)检查已有待发项和备份副本。
 
 ## 7. 长任务用量与模型上下文
 

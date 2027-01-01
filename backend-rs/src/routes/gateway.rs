@@ -2,12 +2,9 @@ use super::*;
 use axum::{Json, extract::State};
 use serde_json::{Value, json};
 
-pub async fn capabilities(
-    State(state): State<AppState>,
-    device: crate::auth::Device,
-) -> Json<Value> {
+pub async fn capabilities(device: crate::auth::Device) -> Json<Value> {
     Json(
-        json!({"mode":if state.config.gateway_only {"gateway"}else{"full"},"local_agent":state.config.runs_on_desktop(&device.user_id),"protocol":1,"inference":1,"shared_teams":1,"user_id":device.user_id,"device_id":device.id}),
+        json!({"mode":"gateway","local_agent":true,"protocol":1,"inference":1,"shared_teams":1,"user_id":device.user_id,"device_id":device.id}),
     )
 }
 
@@ -46,11 +43,34 @@ async fn summary(
     }))
 }
 
+fn collect_references(value: &Value, names: &mut std::collections::BTreeSet<String>) {
+    match value {
+        Value::Object(fields) => {
+            if let Some(name) = fields
+                .get("$ref")
+                .and_then(Value::as_str)
+                .and_then(|s| s.strip_prefix("#/components/schemas/"))
+            {
+                names.insert(name.to_owned());
+            }
+            for child in fields.values() {
+                collect_references(child, names);
+            }
+        }
+        Value::Array(items) => {
+            for child in items {
+                collect_references(child, names);
+            }
+        }
+        _ => {}
+    }
+}
+
 async fn spec() -> Json<Value> {
     let mut doc: Value = serde_json::from_str(include_str!("../../openapi.json")).expect("OpenAPI");
     if let Some(paths) = doc["paths"].as_object_mut() {
         paths.retain(|name, _| {
-            if name == "/v1/admin/usage" {
+            if matches!(name.as_str(), "/v1/admin/usage" | "/v1/model-choices") {
                 return true;
             }
             matches!(
@@ -66,7 +86,6 @@ async fn spec() -> Json<Value> {
                     | "pair"
                     | "me"
                     | "models"
-                    | "model-choices"
                     | "settings"
                     | "avatars"
                     | "model-profiles"
@@ -81,15 +100,29 @@ async fn spec() -> Json<Value> {
                     | "shared-teams"
                     | "gateway"
             ) && !name.ends_with("/push")
-                && name != "/v1/model-choices/effects"
         });
         if let Some(choices) = paths
             .get_mut("/v1/model-choices")
-            .and_then(|v| v.as_object_mut())
+            .and_then(Value::as_object_mut)
         {
-            choices.retain(|k, _| k == "get");
+            choices.retain(|key, _| key == "get");
         }
     }
+    let mut pending = std::collections::BTreeSet::new();
+    collect_references(&doc["paths"], &mut pending);
+    if let Some(schemas) = doc["components"]["schemas"].as_object_mut() {
+        let mut available = std::mem::take(schemas);
+        while let Some(name) = pending.pop_first() {
+            if let Some(schema) = available.remove(&name) {
+                collect_references(&schema, &mut pending);
+                schemas.insert(name, schema);
+            }
+        }
+    }
+    if let Some(object) = doc.as_object_mut() {
+        object.remove("tags");
+    }
+    doc["info"]["description"] = json!("OpenFlow 网关提供账号、推理、共享群和管理接口。");
     Json(doc)
 }
 
@@ -109,7 +142,7 @@ pub fn app(state: AppState) -> Router {
         .route("/v1/pair", post(auth::pair))
         .route("/v1/pair/codes", post(auth::create_code))
         .route("/v1/me", get(auth::me))
-        .route("/v1/models", get(openai::models))
+        .route("/v1/models", get(models::models))
         .route("/v1/model-choices", get(model_choices::list))
         .route("/v1/settings", get(settings::get).put(settings::update))
         .route("/v1/gateway/summary", get(summary))

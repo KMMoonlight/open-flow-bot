@@ -12,7 +12,7 @@ use personal_agent_backend::{
     config::Config,
     db, routes,
     services::pairing::create_pairing_code,
-    state::{AppState, build_state},
+    state::{AppState, build_gateway},
 };
 use serde_json::{Value, json};
 use std::{
@@ -88,11 +88,10 @@ async fn setup() -> (TempDir, AppState, String) {
     let dir = TempDir::new().unwrap();
     let mut config = Config::build(dir.path().to_path_buf()).unwrap();
     config.model_provider = "mock".into();
-    config.gateway_only = true;
     config.openai_api_key = None;
     config.openai_key_pool.clear();
     config.max_concurrent_turns_per_user = 1;
-    let s = build_state(config).await.unwrap();
+    let s = build_gateway(config).await.unwrap();
     let token = pair(&s).await;
     (dir, s, token)
 }
@@ -198,8 +197,7 @@ impl Provider for Meter {
 
 fn metered(s: &AppState) -> Arc<Meter> {
     let meter = Arc::new(Meter::default());
-    s.runtime
-        .providers
+    s.providers
         .register("meter", meter.clone(), Some("test".into()));
     meter
 }

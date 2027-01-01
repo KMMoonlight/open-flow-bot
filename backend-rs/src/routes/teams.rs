@@ -56,7 +56,7 @@ pub async fn get(
     )
     .await?;
     let owner = store::owner_of(&state.db, &device.user_id, &id, false).await?;
-    if teams::writable(&state, &owner).is_err() || state.config.runs_on_desktop(&device.user_id) {
+    if teams::writable(&state, &owner).is_err() {
         page.can_send = false;
     }
     Ok(Json(page))

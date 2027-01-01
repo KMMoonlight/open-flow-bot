@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID, createHmac } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fixture, button, field, capture, complete, gate, until } from "./upgrade-fixture.mjs";
@@ -8,7 +8,7 @@ const requests = [];
 let pendingRun;
 await fixture(
   async (ctx) => {
-    const { request, dev, bob, conversation, page, root, api } = ctx;
+    const { request, dev, bob, conversation, page, root } = ctx;
     const chat = await conversation("季度工作");
     const ready = (id) =>
       until(async () => {
@@ -130,56 +130,9 @@ await fixture(
     assert.equal((await request("/jobs")).length, 2);
     await settings(["cronjob", "read_file"]);
     console.log("UX12.2 PASS direct weekly and monthly jobs, replay, timezone, pause, edit, disabled tool and ambiguous requests");
-    await phone.evaluate(() => localStorage.setItem("wency.devMode", "1"));
-    await phone.goto(new URL("/webhooks", phone.url()).href);
-    await button(phone, "新建事件任务").first().click();
-    const p = phone.getByRole("dialog");
-    await p.getByPlaceholder(/GitHub 推送/).fill("文档更新");
-    await p.getByPlaceholder(/收到请求/).fill("检查更新 {{payload}}");
-    await p.getByPlaceholder(/file.updated/).fill("file.updated");
-    await p.getByLabel("接收对话").selectOption(job.conversation_id);
-    await capture(ctx, phone, "ux12-event", '[role="dialog"]');
-    await button(p, "创建为已暂停").click();
-    await phone.getByRole("switch", { name: "启用 文档更新" }).click();
-    await button(p, "启用触发器").click();
-    const pause = phone.getByRole("switch", { name: "暂停 文档更新" });
-    await pause.waitFor();
-    const hook = (await request("/webhooks"))[0];
-    assert.ok(hook.signature_required);
     const list = () => request(chat + "/routines");
-    assert.ok(!JSON.stringify(await list()).includes(hook.secret));
+    assert.equal("events" in await list(), false);
     await request(chat + "/routines", undefined, { ...bob, status: 404 });
-    const emit = async (event, id) => {
-      const nonce = randomUUID(),
-        ts = Math.floor(Date.now() / 1000),
-        body = JSON.stringify({ event, id });
-      const signature = createHmac("sha256", hook.secret)
-        .update(ts + "." + nonce + "." + body)
-        .digest("hex");
-      const r = await fetch(api + "/v1/hooks/" + hook.secret, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-webhook-nonce": nonce,
-          "x-webhook-timestamp": String(ts),
-          "x-webhook-signature": "sha256=" + signature,
-        },
-        body,
-      });
-      assert.ok(r.ok, "事件返回 " + r.status);
-      return r.json();
-    };
-    assert.equal((await emit("another", "first")).status, "ignored");
-    const [a, b] = await Promise.all([emit("file.updated", "event1"), emit("file.updated", "event1")]);
-    assert.ok(a.turn_id);
-    assert.equal(a.turn_id, b.turn_id);
-    await ready(a.turn_id);
-    assert.equal((await emit("file.updated", "event1")).turn_id, a.turn_id);
-    await pause.click();
-    await phone.getByRole("switch", { name: "启用 文档更新" }).waitFor();
-    console.log(
-      "UX12.3 PASS 1366px event plan, scoped signed conditions, concurrent and subsequent duplicate delivery returns same turn"
-    );
     const db = new DatabaseSync(join(root, "data/db/agent.db"));
     try {
       db.prepare("UPDATE jobs SET schedule='every 1h',kind='interval',enabled=1,next_run_at=? WHERE id=?").run(
@@ -191,7 +144,7 @@ await fixture(
     }
     await until(async () => (await list()).gaps[0]?.missed === 3, "三个错过时段");
     await phone.goto(new URL("/jobs?runs=" + job.id, phone.url()).href);
-    await button(p, "起草补办要求").click();
+    await button(phone.getByRole("dialog"), "起草补办要求").click();
     await until(async () => /补办.*核对项目进度/.test(await field(phone, "消息内容").inputValue()), "补办草稿");
     const g = (await list()).gaps[0];
     await request("/jobs/" + job.id + "/gaps", { through_at: g.through_at }, { ...bob, status: 409 });

@@ -1,3 +1,5 @@
+#[path = "support/sandbox.rs"]
+mod sandbox;
 use std::net::SocketAddr;
 use std::time::Duration;
 
@@ -44,10 +46,13 @@ async fn setup() -> (TempDir, AppState, String) {
     let mut config = Config::build(dir.path().to_path_buf()).unwrap();
     config.turn_inline = true;
     config.model_provider = "mock".into();
-    config.executor_url = format!("http://{}", mock_executor().await);
+    config.sandbox = Some(sandbox::fixture(
+        format!("http://{}", mock_executor().await),
+        "dev-executor-token".into(),
+    ));
     let state = build_state(config).await.unwrap();
     let code = create_pairing_code(&state.db, 10).await.unwrap();
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
     let response = app
         .oneshot(
             Request::builder()
@@ -73,7 +78,7 @@ async fn call(
     uri: &str,
     body: Option<Value>,
 ) -> (StatusCode, Value) {
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
     let mut builder = Request::builder()
         .method(method)
         .uri(uri)

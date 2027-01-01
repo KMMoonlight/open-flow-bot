@@ -1,3 +1,5 @@
+#[path = "support/sandbox.rs"]
+mod sandbox;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
@@ -19,12 +21,11 @@ async fn setup_with_executor(executor_url: String) -> (TempDir, AppState, String
     let mut config = Config::build(dir.path().to_path_buf()).unwrap();
     config.turn_inline = true;
     config.model_provider = "mock".into();
-    config.executor_url = executor_url;
-    config.executor_token = "exec-token".into();
+    config.sandbox = Some(sandbox::fixture(executor_url, "exec-token".into()));
     config.subagent_worktree_isolation = true;
     let state = build_state(config).await.unwrap();
     let code = create_pairing_code(&state.db, 10).await.unwrap();
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
     let response = app
         .oneshot(
             Request::builder()
@@ -50,7 +51,7 @@ async fn call(
     uri: &str,
     body: Option<Value>,
 ) -> (StatusCode, Value) {
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
     let mut builder = Request::builder()
         .method(method)
         .uri(uri)
@@ -386,7 +387,6 @@ async fn worktree_isolation_gives_child_its_own_checkout() {
         egress_proxy_url: None,
         sandbox_mode: personal_agent_backend::executor::SandboxMode::None,
         sandbox_network: true,
-        bwrap_bin: "bwrap".into(),
     };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();

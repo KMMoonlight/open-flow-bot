@@ -69,8 +69,8 @@ describe("desktop workspace", () => {
     expect(streamUrl()).toBe("wss://wency.example:8443/v1/stream");
     const signal = new AbortController().signal;
     vi.mocked(nativeFetch).mockResolvedValueOnce(new Response("{}"));
-    await request("/v1/me", { token: "test", signal });
-    expect(nativeFetch).toHaveBeenCalledWith(new URL(origin + "/v1/me"), expect.objectContaining({
+    await request("/v1/capabilities", { token: "test", signal });
+    expect(nativeFetch).toHaveBeenCalledWith(new URL(origin + "/v1/capabilities"), expect.objectContaining({
       signal, maxRedirections: 0, headers: expect.objectContaining({ authorization: "Bearer test" }),
     }));
     for (const url of [origin + "/admin/", origin + "/v1/../admin/", "https://other.example/v1/me"]) {

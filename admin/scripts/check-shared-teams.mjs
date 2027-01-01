@@ -19,7 +19,6 @@ const env = {
   HOME: process.env.HOME,
   DATA_DIR: tmp,
   ADDR: addr,
-  WENCY_SERVER_MODE: "gateway",
   MODEL_PROVIDER: "mock",
   BOT_TEAMS_ENABLED: "1",
 };
@@ -62,6 +61,7 @@ try {
   assert(me.capabilities.includes("desktop_gateway"));
   process.env.VITE_API_PROXY = base;
   app = await createViteServer({
+    mode: "fixture",
     server: { port: 0, host: "127.0.0.1", hmr: false },
     cacheDir: tmp + "/vite",
     logLevel: "error",
@@ -194,7 +194,7 @@ try {
   const room = new URL(owner.url()).pathname.split("/").at(-1);
   console.log("published clean", room);
   await check(owner);
-  guest = await open(g, false);
+  guest = await open(g, true);
   await button(guest, "接受邀请").click();
   const input = guest.getByLabel("群消息", { exact: true });
   await input.waitFor();
@@ -210,7 +210,7 @@ try {
   await owner.locator(".ws-user-text").filter({ hasText: "同事消息" }).waitFor();
   await check(guest);
   await check(owner);
-  console.log("web and desktop share", guest.viewportSize());
+  console.log("desktop accounts share", guest.viewportSize());
   await guest
     .getByLabel("添加群资料")
     .setInputFiles({ name: "budget.csv", mimeType: "text/csv", buffer: Buffer.from("a,b\n1,2") });

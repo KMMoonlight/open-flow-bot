@@ -17,7 +17,7 @@ open flow bot 早已不是简单聊天壳，已经吸收并落地了不少 Grok 
 | 维度 | open flow bot 现状（事实） | Grok Bot 范式 | 差距程度 |
 | --- | --- | --- | --- |
 | **执行可靠性底座** | 单 API 实例 + SQLite + 进程内队列；重启标记任务中断并取消待审批 | Durable Workflow（Temporal）+ 独立 Child Workflow；重启与长等待不丢进度 | **高** |
-| **执行环境与浏览器** | 按次拉起 Bubblewrap 沙箱；仅 Web Playwright + 1.1s 轮询截图；无桌面 GUI | 每用户一台持久 Firecracker microVM；空闲休眠唤醒；实时观看接管 + Computer Use | **高** |
+| **执行环境与浏览器** | Mac 本机 Seatbelt 沙箱；仅 Web Playwright + 1.1s 轮询截图；无桌面 GUI | 每用户一台持久 Firecracker microVM；空闲休眠唤醒；实时观看接管 + Computer Use | **高** |
 | **接入渠道与生态** | 纯 Web 入口；无原生 IM/邮件/桌面移动 App；周报外发为模拟端；MCP OAuth 需手填 | 桌面/移动瘦客户端 + 独立 Slack App + Agent Email + X `@bot` + 一键企业 OAuth | **高** |
 | **工作台与技能教学** | 浏览器/代码工作台/侧问未合并为统一右侧分栏；大量新能力默认关闭；无录屏教学 | 左对话 + 右实时云电脑；Teach a task 录屏 10 分钟生成 Skill；活页面可持续修改 | **中-高** |
 | **上下文与记忆工程** | 动态记忆/技能直接拼进 System Prompt 易破缓存；被动压缩；浏览器大文本直入上下文 | 稳定前缀 + 冻结快照保缓存；Idle Compaction；大输出外存 Artifact；三层记忆治理 | **中-高** |
@@ -32,7 +32,7 @@ open flow bot 早已不是简单聊天壳，已经吸收并落地了不少 Grok 
 1. **数据与密钥完全自持**：会话、文件、记忆、模型密钥均留在自有服务器，无数据托管与合规锁死风险（[README.md](../README.md)）。
 2. **模型与路由完全自由**：支持多 Provider、自定义模型配置与本地模型，不绑定单一厂商服务组合。
 3. **深度开发与精确审阅工作台**：已具备 Git Worktree、开发工作台、Codex CLI 会话续接、表格单元格/代码行/文档区域级精准反馈与版本差异，在工程与文档精修场景的细粒度控制力很强。
-4. **开源可改、部署轻量**：单机 Docker Compose 即可跑起完整闭环，维护门槛远低于自建多租户 microVM 集群。
+4. **开源可改、部署轻量**：Docker Compose 部署网关，Mac 客户端运行助手，维护门槛远低于自建多租户 microVM 集群。
 
 ---
 
@@ -43,14 +43,14 @@ open flow bot 早已不是简单聊天壳，已经吸收并落地了不少 Grok 
 - **现状事实**：
   - 系统当前明确为**单 API 实例 + SQLite + 进程内队列 `InProcessQueue`**（[README.md](../README.md)、[runtime.rs](../backend-rs/src/agent/runtime.rs)）。
   - 服务重启或崩溃时，`recover_turns` 会将所有运行中的 Turn 和 `subagent_runs` 直接标记为 `interrupted`，并调用 `cancel_pending_approvals_for_live_turns` **取消所有活跃回合的待处理审批**（[runtime.rs](../backend-rs/src/agent/runtime.rs)）。重启后需用户手动从有效检查点恢复，继续执行会重新请求模型。
-  - 幂等键目前仅覆盖 OpenAI 兼容接口（[openai.rs](../backend-rs/src/routes/openai.rs)）、Webhook 入口（[webhooks.rs](../backend-rs/src/routes/webhooks.rs)）和周报投递草稿（[delivery.rs](../backend-rs/src/services/reports/delivery.rs)），**缺少工具执行层通用的外部副作用幂等表**（如 `tool_effects`）。
+  - [周报投递草稿](../backend-rs/src/services/reports/delivery.rs)已有独立的去重检查，**缺少工具执行层通用的外部副作用幂等表**（如 `tool_effects`）。
 - **Grok Bot 对照**：以 Temporal 类 Durable Workflow 承接 Agent Loop 外的等待点、重试与取消传播；Worker 重启、发版或等待人工审批数小时均不丢状态、不作废待审请求；已完成 Activity 的结果在 replay 时直接复用，子任务通过独立 Child Workflow 隔离失败恢复。
 - **影响**：只要服务端升级、容器重启或长任务等待人工确认期间发生波动，任务链路就会中断，难以真正做到“交给它跑一整个晚上或几天”。
 
 ### 3.2 “持久云电脑”与浏览器能力：无状态按次沙箱 + 轮询截图 vs 持久云机 + 实时屏幕
 
 - **现状事实**：
-  - 命令执行采用**按次拉起的 Bubblewrap 进程沙箱**（[runner.rs](../backend-rs/src/executor/runner.rs)），共享宿主机内核与 executor 容器镜像，并非每用户独立的持久化 VM；没有“空闲休眠（hibernation）→ 唤醒续用”的持久化系统运行态，也因此只能面向受信任用户开放命令执行（[README.md](../README.md)）。
+  - 命令在 Mac 本机的 [Seatbelt 沙箱](../backend-rs/src/executor/seatbelt.rs)内执行，工作区和文件保存在本机。
   - 浏览器侧车仅提供 Playwright DOM/文本快照与标准网页操作，**没有桌面 GUI / Computer Use 能力**。
   - 人工登录接管并非实时视频流（VNC / WebRTC），而是前端 [BrowserPanel.tsx](../admin/src/workspace/BrowserPanel.tsx) 通过 **1.1 秒定时轮询 `POST /v1/turns/{turn_id}/browser` 拉帧** 实现；单次查看上限 10 分钟、空闲 20 秒即回收，Cookie 持久化上限 24 小时（项目级复用上限 7 天，见 [browser/README.md](../browser/README.md)）。默认浏览器并发上下文上限为 8，跨会话默认不继承整机登录态。
 - **Grok Bot 对照**：每用户分配一台持久 Linux Firecracker microVM（带持久磁盘、独立桌面/浏览器/终端，空闲自动休眠、唤醒续用）；同一账号下多个 Bot 共享该电脑的登录态和 `/workspace`，支持浏览器 + 桌面 Computer Use，且在会话旁可实时观看和接管。
@@ -62,7 +62,7 @@ open flow bot 早已不是简单聊天壳，已经吸收并落地了不少 Grok 
   - **纯 Web 入口**：无原生桌面端和 iOS/Android 客户端；语音依赖浏览器端能力，离线提醒依赖 Web Push，在移动端后台及弱网环境下触达可靠性受限。
   - **缺少主流 IM 与邮件原生渠道**：代码库中没有 Slack、邮件收发（Agent Email）、飞书/钉钉、Telegram、Discord 等消息网关。
   - **核心外发仍带模拟性质，SaaS 接入偏极客化**：[README.md](../README.md) 明确注明“周报外发使用模拟接收端”；第三方外部服务连接器未提供开箱一键 OAuth，用户需在 [Mcp.tsx](../admin/src/pages/Mcp.tsx) 手动配置 `oauth_token_url`、`client_id`、`client_secret`、`refresh_token` 等参数。
-  - **缺少开箱的业务事件触发与主动性（Initiative）**：虽然支持 Cron 定时任务和通用 Webhook，但缺少针对 Gmail / Calendar / Slack / GitHub 通知等高频应用事件的原生触发器，也缺少连接失效或巡检异常时的主动建议流。
+  - **缺少开箱的业务事件触发与主动性（Initiative）**：虽然支持 Cron 定时任务，但缺少针对 Gmail / Calendar / Slack / GitHub 通知等高频应用事件的原生触发器，也缺少连接失效或巡检异常时的主动建议流。
 - **Grok Bot 对照**：提供跨平台桌面/移动瘦客户端、每个 Team Bot 自动创建独立 Slack App、可认领专属 Agent Email 收发邮件、X 平台 `@bot` 唤起、内置 Google Workspace / M365 / Salesforce / Slack / GitHub 企业连接器，以及业务事件驱动 Routine。
 - **影响**：用户必须主动打开网页才能协作；离开浏览器后容易失联，且把助手接到真实办公工具的门槛过高。
 
@@ -86,7 +86,7 @@ open flow bot 早已不是简单聊天壳，已经吸收并落地了不少 Grok 
 
 - **现状事实**：
   - **动态 Secret 脱敏存在盲区**：[redact.rs](../backend-rs/src/services/redact.rs) 目前仅对 5 类固定正则（Bearer / `sk-` / `AKIA` / `gh*_` / 私钥块）和 3 个服务端环境变量（`OPENAI_API_KEY`、`EXECUTOR_TOKEN`、`BROWSER_TOKEN`）做脱敏，**未将用户在凭证库中保存的自定义 Secret 值动态纳入命令输出与日志脱敏管道**。
-  - **网络出口控制偏粗粒度**：Executor 目前仅支持全局 `SANDBOX_NETWORK` 开关和单一 `EGRESS_PROXY_URL`（[docker-compose.yml](../docker-compose.yml)），缺少 Grok Bot 的三档动态域名白名单（Allow All / Defaults + Team Allowlist / Team Allowlist Only，分钟级热更新）以及面向私网服务的桌面流量转发或 Tailscale 集成指引。
+  - **网络出口控制偏粗粒度**：[Mac 本机沙箱](../backend-rs/src/executor/seatbelt.rs)默认隔离命令网络，缺少 Grok Bot 的三档动态域名白名单（Allow All / Defaults + Team Allowlist / Team Allowlist Only，分钟级热更新）以及面向私网服务的桌面流量转发或 Tailscale 集成指引。
   - **团队协作与企业身份深度不足**：用户体系仅支持本地账号密码（[Users.tsx](../admin/src/pages/Users.tsx)），无 SAML 2.0 SSO、SCIM、分层策略继承；也缺少 Grok Bot 的 **Team Bot 会话级路由**（团队统一维护插件、密钥和技能，成员私聊跑个人隔离环境与私有记忆，频道/群聊跑共享环境）。
   - **Auto Review 覆盖面与可观测性可进一步完善**：`ApprovalMode::Smart`（[approval.rs](../backend-rs/src/agent/turn/approval.rs)）已具备模型自动放行/拒绝/询问的雏形，但尚未系统覆盖“修改 Routine/触发器”和“子代理委派”等自动化写操作；可观测性方面虽已有 Audit Log 与 OTel Span（[otel.rs](../backend-rs/src/services/otel.rs)），但缺少独立、可按时间线回放的 **Action Recording**（含导航、截图、文件传输记录）及管理后台趋势/配额仪表盘。
 

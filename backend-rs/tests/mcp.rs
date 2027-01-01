@@ -1,3 +1,5 @@
+#[path = "support/sandbox.rs"]
+mod sandbox;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -78,13 +80,12 @@ async fn setup_inner(vault: bool) -> (TempDir, AppState, String) {
     let mut config = Config::build(dir.path().to_path_buf()).unwrap();
     config.turn_inline = true;
     config.model_provider = "mock".into();
-    config.executor_url = "http://127.0.0.1:9".into();
     if vault {
         config.secrets_key = Some("00".repeat(32));
     }
     let state = build_state(config).await.unwrap();
     let code = create_pairing_code(&state.db, 10).await.unwrap();
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
     let response = app
         .oneshot(
             Request::builder()
@@ -110,7 +111,7 @@ async fn call(
     uri: &str,
     body: Option<Value>,
 ) -> (StatusCode, Value) {
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
     let mut builder = Request::builder()
         .method(method)
         .uri(uri)
@@ -337,7 +338,6 @@ for line in sys.stdin:
         egress_proxy_url: None,
         sandbox_mode: personal_agent_backend::executor::SandboxMode::None,
         sandbox_network: true,
-        bwrap_bin: "bwrap".into(),
     };
     let executor_app = executor_routes::app(ExecutorState {
         config: std::sync::Arc::new(executor_config),
@@ -352,8 +352,10 @@ for line in sys.stdin:
     let mut config = Config::build(dir.path().to_path_buf()).unwrap();
     config.turn_inline = true;
     config.model_provider = "mock".into();
-    config.executor_url = format!("http://{executor_addr}");
-    config.executor_token = "exec-token".into();
+    config.sandbox = Some(sandbox::fixture(
+        format!("http://{executor_addr}"),
+        "exec-token".into(),
+    ));
     config.secrets_key = Some(base64::engine::general_purpose::STANDARD.encode([4u8; 32]));
     let state = build_state(config).await.unwrap();
     state
@@ -362,7 +364,7 @@ for line in sys.stdin:
         .await
         .unwrap();
     let code = create_pairing_code(&state.db, 10).await.unwrap();
-    let app = routes::app(state.clone());
+    let app = routes::workspace(state.clone());
     let response = app
         .oneshot(
             Request::builder()

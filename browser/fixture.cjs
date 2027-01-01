@@ -13,7 +13,7 @@ const login='<!doctype html><meta charset="utf-8"><style>body{margin:16px;font:1
   '<button id="move">Other site</button><script>document.querySelector("#submit").onclick=()=>{console.log(document.querySelector("#code").value); if(document.querySelector("#pw").value && document.querySelector("#code").value) location.href="/done"};'+
   'document.querySelector("#move").onclick=()=>location.href="https://example.org/change";</script>';
 chromium.launch=async options=>{
-  const browser=await launch({...options,executablePath:process.env.TEST_CHROMIUM_BINARY});
+  const browser=await launch({...options,channel:undefined,chromiumSandbox:false,executablePath:process.env.TEST_CHROMIUM_BINARY});
   const create=browser.newContext.bind(browser);
   browser.newContext=async settings=>{
     const context=await create(settings);

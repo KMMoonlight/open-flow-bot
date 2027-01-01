@@ -1,6 +1,5 @@
 import { tr } from "@/i18n";
 import { invoke } from "@tauri-apps/api/core";
-import { ask } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
 import type { FolderOptions, FolderStatus } from "./bridge";
 import type { Me } from "@/types";
@@ -19,7 +18,6 @@ function encode(bytes: Uint8Array) {
 export class LocalWorkspace {
   private id?: string;
   private token?: string;
-  private full = false;
   private pending = Promise.resolve();
   private off?: () => void;
   private generation = 0;
@@ -54,7 +52,6 @@ export class LocalWorkspace {
     const session = this.id;
     this.id = undefined;
     this.token = undefined;
-    this.full = false;
     this.off?.();
     this.off = undefined;
     this.listeners.clear();
@@ -93,28 +90,11 @@ export class LocalWorkspace {
   async profile(server: string, token: string, response: Response, current: number, signal?: AbortSignal | null) {
     const me = await response.clone().json() as Me;
     this.check(current, signal);
-    const key = "wency.desktop.local:" + JSON.stringify([server, me.user?.id]);
-    if (!me.capabilities?.includes("desktop_gateway")) {
-      if (this.id && this.token === token) {
-        this.close();
-        throw Error(tr("此账号使用本机工作区，请重新登录以确认运行方式"));
-      }
-      if (localStorage.getItem(key) === "1") {
-        if (!Array.isArray(me.capabilities) || !me.device_id) throw Error(tr("请检查服务器版本后重试"));
-        const confirmed = await ask(
-          tr("服务器 {0} 已将账号 {1} 切换到服务器运行。继续后，新对话、附件和任务将交给服务器。本机工作区保留在这台电脑上。", server, me.user.id),
-          { title: tr("切换工作区"), okLabel: tr("在服务器运行"), cancelLabel: tr("保留本机工作区") },
-        );
-        this.check(current, signal);
-        if (!confirmed) throw Error(tr("已保留本机工作区，请连接支持本机运行的网关"));
-        localStorage.removeItem(key);
-      }
-      if (this.token !== token) this.release();
-      this.full = Boolean(me.user?.id);
-      this.token = token;
-      return response;
+    if (!me.user?.id || !me.device_id || !Array.isArray(me.capabilities) ||
+        !me.capabilities.includes("desktop_gateway") || !me.capabilities.includes("gateway_only")) {
+      this.release();
+      throw Error(tr("请连接支持本机工作区的网关"));
     }
-    localStorage.setItem(key, "1");
     if (this.token !== token || !this.id) {
       this.release();
       const open = this.pending.then(() => this.open(server, token, me, current, signal));
@@ -132,7 +112,7 @@ export class LocalWorkspace {
   routes(url: URL, init: RequestInit) {
     if (serverRoute.test(url.pathname)) return false;
     if (!this.token || new Headers(init.headers).get("authorization") !== "Bearer " + this.token) return true;
-    if (this.full || url.pathname.startsWith("/v1/avatars/")) return false;
+    if (url.pathname.startsWith("/v1/avatars/")) return false;
     if (url.pathname === "/v1/settings" && init.method === "PUT" && typeof init.body === "string") {
       const body = JSON.parse(init.body);
       if (typeof body?.values?.user_avatar === "string") {

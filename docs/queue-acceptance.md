@@ -2,7 +2,7 @@
 
 **2026-12-29 · S0 / A1 / A2 / A3 · 单实例、自托管 Web**
 
-[升级手册](product-upgrade.md#control) · [接口约定](reference.md#conversation-queue) · [试用开关和回退](../DEPLOY.md#conversation-queue) · [复验命令](#rerun) · [场景输出](acceptance/queue/scenarios.txt)
+[升级手册](product-upgrade.md#control) · [接口约定](reference.md#conversation-queue) · [试用开关和回退](../DEPLOY.md) · [复验命令](#rerun) · [场景输出](acceptance/queue/scenarios.txt)
 
 **结论**　本地隔离环境的 Q01–Q10 已通过。Q01、Q02、Q06、Q08 按首次发布标准各重复 20 轮。可以进入单账号试用准备。总开关仍为关闭，未部署生产、未调用付费模型、未邀请外部用户。
 
@@ -96,7 +96,7 @@
 
 在临时实例使用 Alpha 的用户 ID 限定试用，验证 Beta 无权新增。先关闭自动派发，核对待发项仍在。再关闭排队，确认不能新增，手机能查看和撤回，原审批、普通发送和已中断回合的检查点恢复都可用。重新仅向 Alpha 开放，已撤回的任务没有再次出现。
 
-恢复生产备份前应先关闭派发，核对历史回执和实际外部操作。未暂停的待发项重新启用后可能立即执行。优先用[开关停用](../DEPLOY.md#conversation-queue)，不要让缺少 0046 迁移的旧程序直接接管已升级的库。
+恢复生产备份前应先关闭派发，核对历史回执和实际外部操作。未暂停的待发项重新启用后可能立即执行。优先用[开关停用](../DEPLOY.md)，不要让缺少 0046 迁移的旧程序直接接管已升级的库。
 
 ## 6 · 回归结果
 
@@ -121,7 +121,7 @@
 ```bash
 (
   set -e
-  cargo build --locked --manifest-path backend-rs/Cargo.toml --bin api --bin executor
+  cargo build --locked --manifest-path backend-rs/Cargo.toml --bin api --examples
   cargo test --locked --manifest-path backend-rs/Cargo.toml \
     --test queue --test queue_upgrade --test api --test multiuser --test approvals --test ws
   cd admin
@@ -135,7 +135,7 @@
 ```
 
 1. 先看 `PASS S0`。桌面和手机都只有停止入口，旧接口对同一标识返回原回合。
-2. 构建版运行完成须退出码为 0，逐行对照[通过记录](acceptance/queue/scenarios.txt)。测试临时目录会自动清理，新截图在 `admin/test-results/`。复验无需改动实际的 `.env`。
+2. 构建版运行完成须退出码为 0，逐行对照[通过记录](acceptance/queue/scenarios.txt)。测试临时目录会自动清理，新截图在 `admin/test-results/`。复验无需改动实际的 `.env.gateway`。
 3. 失败时保留第一条断言、步骤、轮次以及不含真实数据的截图。在 `admin/` 下分别加 `--api-only` 或 `--web-only` 缩小范围。修复后重跑完整命令，单项通过不能替代组合测试。
 4. 全量回归另按[手册](product-upgrade.md#checks)运行，恢复压力测试使用 `node eval/run.mjs --stability 100`。[CI](../.github/workflows/ci.yml)的 Web 任务已加入一轮构建版专项测试。首发前仍单独跑 20 轮。
 
@@ -154,7 +154,7 @@
 
 ## 8 · 单账号试用清单
 
-**尚未真人试用。** 以下步骤用于下一次放行判断。选择隔离的单实例，确认有可恢复的备份，同时更新 API 和 Web。按[部署说明](../DEPLOY.md#conversation-queue)将 `CONVERSATION_QUEUE_USER_IDS` 设为一个实际测试用户 ID。开启总开关时，留空会对所有用户开放。先让 `CONVERSATION_QUEUE_ENABLED=1`、`CONVERSATION_QUEUE_DISPATCH=0`，验证只保存和撤回。清空试验数据后再打开派发。每次修改配置都要重建 API 容器。
+**尚未真人试用。** 以下步骤用于下一次放行判断。选择隔离的单实例，确认有可恢复的备份，同时更新 API 和 Web。按[部署说明](../DEPLOY.md)将 `CONVERSATION_QUEUE_USER_IDS` 设为一个实际测试用户 ID。开启总开关时，留空会对所有用户开放。先让 `CONVERSATION_QUEUE_ENABLED=1`、`CONVERSATION_QUEUE_DISPATCH=0`，验证只保存和撤回。清空试验数据后再打开派发。每次修改配置都要重建 API 容器。
 
 征得试用者同意后仅使用测试文本。首轮不给操作提示，交替使用旧版与试用版。每人记录独立完成情况、耗时、误触停止次数、实际执行结果和对下一步的预测。
 

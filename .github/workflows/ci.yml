@@ -39,7 +39,7 @@ jobs:
           node-version: 22
       - name: Agent evaluation (offline, scripted responses)
         run: |
-          cargo build --locked --bin api --bin executor
+          cargo build --locked --bin api --examples
           node --test ../eval/metrics.test.mjs
           node ../eval/run.mjs
           node ../eval/run.mjs --harness
@@ -82,15 +82,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: backend-rs
-      - run: cargo build --locked --manifest-path backend-rs/Cargo.toml --bin api --bin executor
+      - run: cargo build --locked --manifest-path backend-rs/Cargo.toml --bin api --examples
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: admin/package-lock.json
-      - run: npm ci && npm run build
+      - run: npm ci && npm run build && npm run build:fixture
         working-directory: admin
-      - run: tar -cf desktop-fixtures.tar backend-rs/target/debug/api backend-rs/target/debug/executor admin/dist
+      - run: tar -cf desktop-fixtures.tar backend-rs/target/debug/api backend-rs/target/debug/examples/workspace-fixture backend-rs/target/debug/examples/sandbox-fixture admin/dist-fixture admin/dist
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-fixtures
@@ -187,9 +187,14 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: admin/package-lock.json
-      - run: cargo build --locked --manifest-path backend-rs/Cargo.toml --bin api --bin executor --bin admin
-      - run: npm ci && npx playwright install chromium && npm run build
+      - run: cargo build --locked --manifest-path backend-rs/Cargo.toml --bin api --examples --bin admin --bin desktop-host
+      - run: npm ci && npx playwright install chromium && npm run build && npm run build:fixture && npm run desktop:assets
         working-directory: admin
+      - run: python3 -B scripts/check-deploy.py
+      - run: npm run test:local-runtime && npm run test:desktop && npm run test:shared-teams
+        working-directory: admin
+        env:
+          WENCY_UI_CHECK: "1"
       - run: npm run test:isolation && npm run test:workbench
         working-directory: admin
         env:
@@ -199,14 +204,3 @@ jobs:
         with:
           name: workspace-checks
           path: admin/test-results/
-
-  sandbox:
-    name: Linux executor isolation and workbench
-    runs-on: ubuntu-latest
-    env:
-      WENCY_TEST_APPARMOR: open-flow-ci
-    steps:
-      - uses: actions/checkout@v4
-      - run: sudo apparmor_parser -r scripts/ci-executor.apparmor
-      - run: bash scripts/verify-sandbox.sh
-      - run: bash scripts/verify-workbench.sh

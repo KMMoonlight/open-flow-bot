@@ -52,7 +52,3 @@ tokio-tungstenite = "0.29"
 [[bin]]
 name = "api"
 path = "src/bin/api.rs"
-
-[[bin]]
-name = "executor"
-path = "src/bin/executor.rs"

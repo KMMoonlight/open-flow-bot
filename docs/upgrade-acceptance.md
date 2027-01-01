@@ -18,7 +18,7 @@
 | Linux 容器 | 在 ARM64 临时虚拟机中核对 Compose 配置。默认和开启文件检查的 API 镜像分别与独立执行器完成工作台验收。服务端转换、OCR、双账号隔离、资源上限及进程清理通过。见 [Linux 记录](acceptance/upgrade/release/linux.txt) |
 | 交付 | 检查 7 种文件格式和扫描件识别，逐项核对 CSV 五条结果、原件、双设备修订与周报模拟回执。[文件检查](#d5) · [周报](#d4) |
 
-**发布建议**　可在独立副本按[试用说明](../DEPLOY.md#upgrade-trials)为指定账号逐项开启。保留个人和可信小团队的使用范围。独立周报已停用。保留旧记录与回执核对，周期工作统一从定时任务安排。
+**发布建议**　可在独立副本按[试用说明](../DEPLOY.md)为指定账号逐项开启。保留个人和可信小团队的使用范围。独立周报已停用。保留旧记录与回执核对，周期工作统一从定时任务安排。
 
 **试用边界**　技术验收覆盖开关、授权、回退与合成任务。真实模型质量和费用、线上 GitHub 仓库、企业群投递、跨主机 SSH、实体手机推送与拍照、真人体验均未测。旧模拟投递仅保留历史与回执核对。
 
@@ -83,7 +83,7 @@
 - DOCX 和 PPTX 使用独立配置目录导出 PDF，再逐页渲染。PDF 检查文本框边界、可提取字形、文字覆盖、页数与空白页。此类检查用于发现问题，视觉质量由用户复阅。扫描件单列 OCR 需求。启用 [Tesseract OCR](https://tesseract-ocr.github.io/tessdoc/Installation.html) 后按页记录置信度，低于 85 标出。本机用临时安装的 5.5.6 及英文、简体中文语言包，在同一份双页图像型 PDF 上验证关闭和开启两种状态。关闭时两页均无文本，开启后识别到英文标题和数字 502，平均置信度分别为 89% 与 89.4%，原件摘要相同。测试内容使用合成英文样本，中文识别质量另行评阅。
 - HTML 按允许列表重建文本、表格、图表和展开交互，使用独立沙箱及 CSP。脚本、远端资源与事件属性在重建时移除。预览总上限 12 MB、24 页、两项同时进行。转换器读取临时副本，结果随请求返回，保留现有原件与快照生命周期。
 
-[七种格式实测](acceptance/upgrade/files/checks.txt)覆盖损坏、超限、跨账号、五行 CSV、缓存错误、溢出、扫描、空白、整体及单格式停用。[审阅选区](acceptance/upgrade/files/review.txt) · [手机分页](acceptance/upgrade/files/files-pages.png) · [溢出页](acceptance/upgrade/files/files-overflow.png) · [隔离交互](acceptance/upgrade/files/files-interactive.png)。本机检查使用 Python 3.12、LibreOfficeDev 26.8 与 Poppler。Linux 构建从[生产 API Dockerfile](../backend-rs/Dockerfile.api)开启 `INSTALL_FILE_REVIEW=true`，使用 Python 3.13.5、LibreOffice 26.8.3.1、Poppler 25.03.0、Tesseract 5.5.0。运行 [`bash scripts/verify-file-review.sh`](../scripts/verify-file-review.sh) 验证只读根目录、无外网、2 GiB 内存容器内的登录、上传、七种格式和逐字节下载。两页扫描件置信度为 92.6% 和 92.4%。另在同一运行层直接核对文件检查进程的网络套接字返回 `EPERM`，Unix 域套接字可用。[Linux 记录](acceptance/upgrade/release/linux.txt)
+本机复验入口见 [Mac 工作区验证](tauri-local-agent-rollout.md#复验方法)。
 
 <a id="d2"></a>
 ## D2 · 浏览器接管
@@ -170,9 +170,9 @@
 | 浏览器、记忆、外部凭证 | 浏览器按任务、账号、设备和租约授权。记忆按 Bot 和成员授权。连接凭证按账号命名空间加密 | D2、D3、E2、E3 分别检查接管、撤销、搜索、推送与敏感标记。外部提供商与宿主机仍需独立授权和配置 |
 | 模型预算 | 每账号 UTC 日额度，按管理员单价、输入字节和输出上限预留。数据库原子扣减，收到用量后结算。群、任务板、侧问、重试、辅助请求和兼容接口共用 | 未确认的请求保留预留。多模态、供应商内部重试、工具服务与外部 CLI 实际账单另在提供方限额和对账。该预算衡量应用侧请求 |
 
-从 `backend-rs` 构建 `cargo build --locked --bin api --bin executor --bin admin`。从 `admin` 运行 `WEB_TEST_PREVIEW=1 npm run test:isolation`。[六项记录](acceptance/upgrade/isolation/checks.txt) · [资源用量](acceptance/upgrade/isolation/isolation-usage.png) · [手机](acceptance/upgrade/isolation/isolation-mobile.png)。两用户、一名管理员，macOS 本机显式 `seatbelt`，网络关闭。CPU 1 秒、内存 96 MiB、工作目录与附件 1 MiB、账号文件 4096 字节、2 个执行位、墙钟 5 秒、合成日额度 0.10 美元。检查两并发上传仅一次成功、跨账号访问、重启后的调度、残留进程数、费用拒绝、跨目录恢复及内容逐字节比对。备份时跳过符号链接。还原到空目录后重定位附件。
+从 `backend-rs` 构建 `cargo build --locked --bin api --examples --bin admin`。从 `admin` 运行 `WEB_TEST_PREVIEW=1 npm run test:isolation`。[六项记录](acceptance/upgrade/isolation/checks.txt) · [资源用量](acceptance/upgrade/isolation/isolation-usage.png) · [手机](acceptance/upgrade/isolation/isolation-mobile.png)。两用户、一名管理员，macOS 本机显式 `seatbelt`，网络关闭。CPU 1 秒、内存 96 MiB、工作目录与附件 1 MiB、账号文件 4096 字节、2 个执行位、墙钟 5 秒、合成日额度 0.10 美元。检查两并发上传仅一次成功、跨账号访问、重启后的调度、残留进程数、费用拒绝、跨目录恢复及内容逐字节比对。备份时跳过符号链接。还原到空目录后重定位附件。
 
-[内核限制](https://man7.org/linux/man-pages/man2/getrlimit.2.html)按进程执行。macOS 内存和目录总量每 250 毫秒采样，瞬时峰值可能超额。Linux 执行器使用 [Bubblewrap 的目录和 procfs 选项](https://github.com/containers/bubblewrap/blob/main/bwrap.xml)。本轮 ARM64 Linux 的容器内核限制嵌套挂载，执行器启用 `sandbox_proc=empty`，验证 `/proc` 中没有宿主机信息，Git、Python、rg 和 jq 各自运行成功。再以 CPU 2 秒、内存 96 MiB、存储 1 MiB、并发 1、墙钟 5 秒核对超限处置和账号停用。部署前在目标机器用 [`bash scripts/verify-sandbox.sh`](../scripts/verify-sandbox.sh) 检查用户命名空间和实际的 `sandbox_proc`，见 [Linux 记录](acceptance/upgrade/release/linux.txt)。多实例、脱离进程组、网络代理、远程终端、恶意本机代码和内核隔离均需单独评审。扩大使用范围前配置[容器硬限制](https://docs.docker.com/engine/containers/resource_constraints/)、每用户磁盘额度、专用凭证与网络策略，并在目标主机重验。
+本机复验入口见 [Mac 工作区验证](tauri-local-agent-rollout.md#复验方法)。
 
 <a id="d6"></a>
 ## D6 · 任务旁的开发工作台
@@ -184,7 +184,7 @@
 - Ctrl + 反引号打开命令输入，执行器以管道提供命令和标准输入。测试与外部 CLI 使用部署方预设的命令。运行卡列出位置、CLI 账号计价说明和停止入口。终端独立于模型工具进程列表。保留最近 25 条结束记录，输出脱敏截取，停止、到时、撤销设备、功能关闭或删除任务触发清理。默认 600 秒。执行器的账号配额和恢复锁同时生效。
 - 开发预览服务只读取明确选择的单个 HTML 入口，使用带随机凭证的临时回环端口。每个账号最多两个，页面使用隔离框架展示静态结构和样式。当前覆盖静态入口，完整前端热更新、多资源站点和厂商远端运行属于另行配置与评审范围。
 
-从 `admin` 运行 `WEB_TEST_PREVIEW=1 npm run test:workbench`。真实 Git 仓库、独立本机 API / 执行器、两棵工作树、不同账号和设备。外部 CLI 默认用系统 Git，另用 `WENCY_TEST_CLI` 指向已安装的 Codex CLI 做断网版本检查，标准输入输出以合成进程测试。另在 Linux ARM64 运行 [`bash scripts/verify-workbench.sh`](../scripts/verify-workbench.sh)，默认 API 镜像与执行器使用独立文件系统，只共享回环网络。通过 API 从工作树对话引用刚写入的文件，核对测试输出、命令输入与停止、预览、确认提交、快进后的主分支和文件内容。使用可选的文件检查镜像重复验证。见[跨容器记录](acceptance/upgrade/release/linux.txt)。跨机器 SSH、供应商登录与实际账单未测。[记录](acceptance/upgrade/workbench/checks.txt) · [编辑](acceptance/upgrade/workbench/dev-edit.png) · [提交](acceptance/upgrade/workbench/dev-change.png) · [终端](acceptance/upgrade/workbench/dev-terminal.png) · [预览](acceptance/upgrade/workbench/dev-preview.png) · [手机](acceptance/upgrade/workbench/dev-mobile.png)
+本机复验入口见 [Mac 工作区验证](tauri-local-agent-rollout.md#复验方法)。
 
 <a id="e5"></a>
 ## E5 · 协作项目与真人角色
