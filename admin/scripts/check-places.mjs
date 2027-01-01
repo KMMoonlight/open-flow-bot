@@ -42,7 +42,9 @@ await fixture(
       return { t, act };
     }
     const first = await paused(ctx);
-    const tab = await page(first.path + "?turn=" + first.turn.id + "&browser=1", false, false);
+    const tab = await page("/", false, false);
+    await tab.clock.install();
+    await tab.goto(new URL(first.path + "?turn=" + first.turn.id + "&browser=1", tab.url()).href);
     await button(tab, "接管浏览器").click();
     const live = button(tab, "当前浏览器页面");
     const click = async (x, y) => {
@@ -75,7 +77,14 @@ await fixture(
     const result = await released;
     assert.ok(result.ok(), "Handback status " + result.status());
     assert.equal((await result.json()).role, "released");
+    const afterRelease = [];
+    tab.on("request", req => {
+      if (req.url().endsWith(first.base + "/browser") && req.method() === "POST") afterRelease.push(req.postDataJSON().operation);
+    });
+    await tab.getByText("已保存此站点登录", { exact: true }).waitFor();
+    await tab.clock.fastForward(2000);
     await button(tab, "继续当前任务").click();
+    assert.deepEqual(afterRelease, []);
     await first.state("completed");
     await tab.close();
     const state = await list(first.id);

@@ -45,29 +45,29 @@ export function BrowserPanel({ turn,close,refresh,resume,enabled }: {
     let done = false;
     let timer: number;
     const request = (operation: string,data?: Access) => api.post<BrowserView>(path+"/browser",token!,{operation,...data});
-    async function poll() {
-      if (done) return;
+    async function poll(grant: Access | null) {
+      if (done || grant!==access.current) return;
       if (lock.current || document.hidden || !navigator.onLine) {
-        timer=window.setTimeout(poll,500);
+        timer=window.setTimeout(()=>void poll(grant),500);
         return;
       }
       try {
-        if (!access.current) {
+        if (!grant) {
           const v=await request("view");
-          if (done) return;
+          if (done || grant!==access.current) return;
           setRemember(false);retain({});
           setView(v);
-          if (v.ticket && v.site) access.current={ticket:v.ticket,site:v.site};
-          if (!access.current) return;
+          if (!v.ticket || !v.site) return;
+          grant={ticket:v.ticket,site:v.site};
+          access.current=grant;
         }
-        const grant=access.current;
         const next=await request("frame",grant);
-        if (done) return;
-        if (grant===access.current && !lock.current) setView(next);
+        if (done || grant!==access.current) return;
+        if (!lock.current) setView(next);
         if (!["bot","manual","review","paused"].includes(next.role)) return;
-        timer=window.setTimeout(poll,1100);
+        timer=window.setTimeout(()=>void poll(grant),1100);
       }catch (e) {
-        if (!done && !lock.current) { setView(undefined); setError(errorMessage(e)); }
+        if (!done && grant===access.current && !lock.current) { setView(undefined); setError(errorMessage(e)); }
       }
     }
     function leave() {
@@ -81,7 +81,7 @@ export function BrowserPanel({ turn,close,refresh,resume,enabled }: {
       setError(tr("连接已暂停，联网后可重新连接"));
       if (text.current) text.current.value="";
     }
-    if (enabled) void poll();
+    if (enabled) void poll(null);
     window.addEventListener("offline",off);
     window.addEventListener("pagehide",leave);
     return ()=>{

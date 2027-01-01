@@ -19,6 +19,10 @@
 
 本地使用 Rust 1.100.1、Node.js 25.6、Chromium、临时数据库和模拟模型。复验队列、进度、交付、文件预览、计划、委派、站点恢复与连贯操作。交付测试保留失败退出码、空测试和版本变化，先核对系统阻止错误完成声明，再由用户明确要求保留当前结果。离线评测及两轮异常恢复通过。GitHub 的运行结果见[各次检查](https://github.com/KMMoonlight/open-flow-bot/actions/workflows/ci.yml)。
 
+在隔离的 macOS 工作树用 Rust 1.101.0 运行 `cargo fmt --all -- --check`、`cargo clippy --locked --all-targets -- -D warnings` 和 `cargo test --locked --all-targets --no-fail-fast`。43 个测试目标、668 项测试通过。使用该版本的 API 和执行器、生产预览与临时账号，`test:progress -- --web-only` 通过。模拟任务状态晚于补充回执返回，核对独立草稿保留且只发送一次。
+
+在 1366 × 768 的 Chromium 中用合成站点复现交还浏览器后旧预览刷新覆盖继续按钮。修复后 `npm run build`、`npm run lint`、`WEB_TEST_PREVIEW=1 npm run test:places` 和 `WEB_TEST_PREVIEW=1 npm run test:handoff -- --web-only` 通过。推进浏览器测试时钟跨过刷新周期，确认交还后没有新的预览请求，首次点击继续可完成任务。另核对重新接管、账号隔离、到期失效、撤权及清除登录。未连接真实站点账号。
+
 ## 2027-01-01 · 中英文界面
 
 参照 [ChatGPT 的语言设置](https://help.openai.com/en/articles/8357869-how-to-change-your-language-setting-in-chatgpt)，在[工作空间的偏好设置](acceptance/v2-03/settings-language-en.png)提供「界面语言」。为保持已有用户的使用习惯，首次打开仍显示简体中文。登录页、桌面连接页和管理后台侧栏也可选择 English。选择在当前客户端即时生效，浏览器同源标签页同步。用户输入、助手名称、消息和模型回复保留原文。
