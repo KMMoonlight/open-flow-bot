@@ -551,7 +551,7 @@ PROJECT_SHARING_USER_IDS=OWNER_ID,MEMBER_ID
 | D5 | `FILE_REVIEW` | 启用文件检查前安装下述依赖。原件来自我的文件、已授权的任务板，或同时开通 `EXECUTION_RECORDS`、`TASK_REVIEW` 的交付记录。 |
 | D6 | `WORKBENCH`、`WORKBENCH_WRITE`、`DEV_PREVIEW`、`DEV_TERMINAL`、`DEV_CLI` | 先开查看，再选择静态预览和写入。测试、终端和编程 CLI 需要写入与 shell 权限，终端和 CLI 各有独立开关。每次提交和合并都由用户核对版本。 |
 | E1 | `SKILL_VERSIONS` | 从已验收的任务或任务板生成草稿。已有技能版本可试跑、授权、锁定和回退。 |
-| E2 | `MEMORY_CONTROL` | 在记忆页核对来源、期限与共享对象。自动学习独立配置，默认 `AUTO_MEMORY=1`，可能额外调用模型。已有部署保留环境变量中的显式值，重启 API 后按新默认值和账号、助手各自的设置生效。群内共享依赖 `BOT_TEAMS`。 |
+| E2 | `MEMORY_CONTROL` | 自动学习默认常开，可能额外调用模型。仅部署环境可通过 `AUTO_MEMORY=0` 停用，重启 API 生效。旧账号与助手的 `auto_memory` 设置失效。`MEMORY_CONTROL` 控制版本、期限和共享授权，群内共享依赖 `BOT_TEAMS`。 |
 | E3 | `WEB_PUSH`、`VOICE_PLAYBACK`、`CAMERA_CAPTURE` | HTTPS 下由用户在自己的浏览器授权。设置 `WEB_PUSH_SUBJECT=mailto:ops@example.com` 或使用本站 HTTPS `PUBLIC_BASE_URL`。推送订阅与设备 Webhook 分开。回复播报和相机支持按终端实际能力验证。 |
 | E5 | `PROJECT_SHARING` | 先按下节配置 E4。一个负责人和一个受邀账号开始验证。核对文件预览、队列审批、复核和交接。 |
 

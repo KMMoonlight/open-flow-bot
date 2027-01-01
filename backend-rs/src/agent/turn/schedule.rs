@@ -370,6 +370,7 @@ impl AgentRuntime {
             ),
         };
         Ok(Some(ProviderCall {
+            route: None,
             masked_arguments: true,
             message_id,
             message_seq,

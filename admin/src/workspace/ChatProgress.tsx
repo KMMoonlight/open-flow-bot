@@ -1,7 +1,7 @@
 import { tr } from "@/i18n";
-import { Loader2 } from "lucide-react";
 import type { Turn } from "@/types";
 import type { ProgressFacts } from "./taskProgress";
+import { RunIndicator } from "./RunIndicator";
 import "./chatProgress.css";
 
 type Props = {
@@ -25,12 +25,12 @@ export function ChatProgress({ facts, turn, cancelling, resuming, pending, showS
       </button>}
     </section>;
   }
-  if (status === "waiting_approval" || showSide ||
-    (facts.streaming && !turn.pause_requested && !cancelling && !resuming)) return null;
+  if (status === "waiting_approval" || showSide) return null;
+  if (facts.streaming && !turn.pause_requested && !cancelling && !resuming) return <RunIndicator label={current} />;
   return <section className="ws-turn-progress" aria-label={tr("本次进度")} data-turn-id={turn.id}>
     <div className="ws-progress-row">
       <div className="ws-progress-line" role="status">
-        {!paused && <Loader2 size={16} strokeWidth={1.5} className="animate-spin"/>}
+        {!paused && <RunIndicator size={24} />}
         <span title={current}>{current}</span>
       </div>
       {paused && !can_resume && facts.effects && <button type="button" className="ws-progress-button"

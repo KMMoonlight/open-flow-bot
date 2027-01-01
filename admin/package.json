@@ -38,6 +38,7 @@
     "test:web": "node scripts/check-web.mjs",
     "test:queue": "node scripts/check-queue.mjs",
     "test:progress": "node scripts/check-progress.mjs",
+    "test:approvals": "node scripts/check-approval-flow.mjs && node scripts/check-effects.mjs && node scripts/check-smart-approval.mjs",
     "test:decisions": "node scripts/check-decisions.mjs",
     "test:review": "node scripts/check-review.mjs",
     "test:boards": "node scripts/check-boards.mjs",

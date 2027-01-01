@@ -6,10 +6,10 @@ import { callsOf } from "./toolHistory";
 
 export async function findEarlierQuestion(token: string, chat: string, turn: string, id: string,
   messages: Message[], hasMore: boolean, signal: AbortSignal) {
-  const missing = tr("原提问已移除或访问权限已变化");
+  const missing = tr("原记录已移除或访问权限已变化");
   if (![turn, id].every(value => /^[a-zA-Z0-9_-]{1,128}$/.test(value))) throw new Error(missing);
   const action = await api.get<Approval>("/v1/approvals/" + id, token, undefined, signal);
-  if (action.turn_id !== turn || action.tool !== "ask_user") throw new Error(missing);
+  if (action.turn_id !== turn) throw new Error(missing);
   const task = await api.get<Turn>("/v1/turns/" + turn, token, undefined, signal);
   if (task.conversation_id !== chat) throw new Error(missing);
   const matches = (m: Message) => m.turn_id === turn && m.role === "assistant" &&

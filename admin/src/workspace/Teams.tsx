@@ -27,10 +27,10 @@ import type { TeamMessage } from "@/api-types/TeamMessage";
 import type { TeamAssignment } from "@/api-types/TeamAssignment";
 import type { TeamPerson } from "@/api-types/TeamPerson";
 import type { MeUser } from "@/api-types/MeUser";
-import { MemoryUse } from "./MemoryCenter";
 import { useProgressRefresh } from "./useProgressRefresh";
 import { useTeamEvents } from "./useTeamEvents";
 import { Markdown } from "./MessageView";
+import { RunIndicator } from "./RunIndicator";
 import { BotAvatar, GroupAvatar, UserAvatar } from "./BotAvatar";
 import { usePresence } from "./usePresence";
 import { TeamEditor } from "./TeamEditor";
@@ -429,7 +429,6 @@ function Message({
         <time>{formatDate(message.created_at)}</time>
         {canQuote && <button type="button" onClick={quote}><Quote size={16} strokeWidth={1.5} />{tr("引用")}</button>}
       </footer>
-      {reply && !remote && <MemoryUse task={reply.id} />}
       {isHuman && pendingApproval.length > 0 && <div className="ws-team-approval" role="region" aria-label={tr("助手执行审批")}>
         <span>
           {remote ? tr("待群主批准回复，模型用量计入群主账号 ") : tr("待群主批准执行：")}{pendingApproval.map(t => `@${memberName(t.display_name, t.bot_id)}`).join(" ")}
@@ -445,6 +444,7 @@ function Message({
       </div>}
       {isHuman && !!pending.length && <div className="ws-team-tasks" aria-live="polite">
         {pending.map(task => <span key={task.id} data-status={task.status} title={task.role}>
+          {task.status === "running" && <RunIndicator />}
           {memberName(task.display_name, task.bot_id)} · {remote && task.status === "queued" && task.approval !== "rejected" ? tr("等待助手设备上线") : deliveryName(task)}
         </span>)}
       </div>}

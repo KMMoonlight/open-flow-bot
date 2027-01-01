@@ -67,7 +67,6 @@ pub async fn update(
         "model",
         "approval_mode",
         "approval_enabled",
-        "auto_memory",
         "max_steps",
         "max_context_tokens",
         "daily_token_budget",
@@ -165,7 +164,6 @@ pub async fn update(
         "approval_enabled",
         "approval_enabled must be a boolean",
     )?;
-    normalized.flag(&body, "auto_memory", "auto_memory must be a boolean")?;
     normalized.int(
         &body,
         "max_steps",
@@ -536,7 +534,7 @@ mod tests {
     fn flags_normalize_to_text() {
         let body = body(&[
             ("approval_enabled", json!(true)),
-            ("auto_memory", json!(false)),
+            ("scheduler_paused", json!(false)),
         ]);
         let mut d = draft();
         d.flag(
@@ -545,13 +543,17 @@ mod tests {
             "approval_enabled must be a boolean",
         )
         .unwrap();
-        d.flag(&body, "auto_memory", "auto_memory must be a boolean")
-            .unwrap();
+        d.flag(
+            &body,
+            "scheduler_paused",
+            "scheduler_paused must be a boolean",
+        )
+        .unwrap();
         assert_eq!(
             d.into_inner(),
             vec![
                 ("approval_enabled".to_string(), "true".to_string()),
-                ("auto_memory".to_string(), "false".to_string()),
+                ("scheduler_paused".to_string(), "false".to_string()),
             ]
         );
     }

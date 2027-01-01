@@ -542,7 +542,9 @@ async function web(ctx) {
   assert.equal((await notices(ctx)).find(n=>n.data.approval_id===ask.id).data.approval_status,"allowed");
   await button(byId(chat,write),"拒绝").click();
   await status(ctx,mixed);
-  await byId(list,write).waitFor({state:"detached",timeout:10000});
+  await list.locator('.ws-pending-action[data-approval-id="'+write.id+'"]').waitFor({state:"detached",timeout:10000});
+  await byId(list,write).locator(".ws-call-state",{hasText:"已拒绝"}).waitFor({timeout:10000});
+  assert.equal(await byId(list,write).getByRole("button").count(),0);
   await chat.locator(".ws-call-state",{hasText:"已回答"}).waitFor();
   await chat.locator(".ws-call-state",{hasText:"已拒绝"}).waitFor();
   assert.equal(await chat.locator(".ws-tool-result").count(),2);

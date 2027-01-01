@@ -12,7 +12,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 vi.mock("@tauri-apps/plugin-dialog", () => ({ save: vi.fn() }));
 
 const current = "0.1.0";
-const release = { version: "0.1.1", name: "OpenFlow-0.1.1-macOS-arm64.dmg", size: 300, url: "https://github.com/KMMoonlight/wency-bot/releases/tag/v0.1.1" };
+const release = { version: "0.1.1", name: "OpenFlow-0.1.1-macOS-arm64.dmg", size: 300, url: "https://github.com/KMMoonlight/open-flow-bot/releases/tag/v0.1.1" };
 const path = "/tmp/update.dmg";
 
 beforeEach(() => {

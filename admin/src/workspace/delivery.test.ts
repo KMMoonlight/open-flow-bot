@@ -104,11 +104,11 @@ describe("tool receipts", () => {
     const receipt = message(2,"a","tool");
     const next = { ...message(3,"a","assistant"), reasoning:[{thinking:"复核"}] };
     const draft = { ...message(5,"a","assistant"), is_draft:true, draft_content:"答复", tool_calls:null };
-    expect(toolHistory([first],"a").latest).toBe(first);
+    expect(toolHistory([first],"a").latest).toEqual(["查找"]);
     const history = toolHistory([first,receipt],"a");
     expect(history.latest).toBe(history.groups.get(callsOf(first)[0]));
     const rows = [first,receipt,next,{...message(4,"a","tool"),approval:{id:"q",status:"allowed"}},draft];
-    expect(toolHistory(rows,"a").latest).toBe(next);
+    expect(toolHistory(rows,"a").latest).toEqual(["复核"]);
     expect(toolHistory(rows,"b").latest).toBeUndefined();
     expect(toolHistory(rows).latest).toBeUndefined();
   });
@@ -142,9 +142,31 @@ describe("tool receipts", () => {
       approval:i%2 ? {id:call.id,status:i===1?status:"allowed"} : undefined,
     })).reverse()];
     const { groups, pairs }=toolHistory(rows);
-    expect([...groups.values()]).toEqual([[calls[0]],[calls[2]],[calls[4]]]);
+    expect([...groups.values()]).toEqual([calls.slice(0,3),[calls[3]],[calls[4]]]);
+    expect([...toolHistory(rows,"a").groups.values()]).toEqual(calls.map(call=>[call]));
     expect(pairs.get(calls[1])?.approval?.status).toBe(status);
     expect(pairs.get(calls[3])?.approval?.status).toBe("allowed");
+  });
+  it("folds reasoning, receipts and approvals in order through the final answer only after the turn ends", () => {
+    const first = {...message(1,"a","assistant"),reasoning:[{text:"查找"}]};
+    const second = {...message(3,"a","assistant"),reasoning:[{thinking:"核对"}]};
+    const answer = {...message(5,"a","assistant"),reasoning:[{text:"整理"}],content:"结果",tool_calls:null};
+    const rows = [first,message(2,"a","tool"),second,
+      {...message(4,"a","tool"),approval:{id:"p",status:"allowed"}},answer];
+    const [read,write] = rows.flatMap(callsOf);
+    expect([...toolHistory(rows,"a").groups.values()]).toEqual([["查找"],[read],["核对"],[write],["整理"]]);
+    const {groups} = toolHistory(rows,"b");
+    expect(groups.size).toBe(1);
+    expect(groups.get(first)).toEqual(["查找",read,"核对",write,"整理"]);
+  });
+  it("keeps pending decisions, intervening text and separate turns outside a finished group", () => {
+    const rows = [message(1,"a","assistant"),message(2,"a","tool"),
+      {...message(3,"a","assistant"),reasoning:[{text:"检查"}],content:"进展"},
+      {...message(4,"a","tool"),approval:{id:"p",status:"pending"}},
+      {...message(5,"a","assistant"),reasoning:[{type:"redacted_thinking",text:"隐藏"}]},
+      {...message(6,"b","assistant"),reasoning:[{text:"新任务"}],tool_calls:null}];
+    const [first,pending,last] = rows.flatMap(callsOf);
+    expect([...toolHistory(rows).groups.values()]).toEqual([[first,"检查"],[pending],[last],["新任务"]]);
   });
   it("keeps visible results, attachments, user and system messages between groups", () => {
     const file={id:"file",name:"a.txt",mime:"text/plain",size:1,sha256:"abc"};

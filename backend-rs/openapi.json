@@ -10832,9 +10832,6 @@
           "approval_mode": {
             "type": "string"
           },
-          "auto_memory": {
-            "type": "boolean"
-          },
           "busy_send_mode": {
             "type": "string"
           },
@@ -10885,7 +10882,6 @@
           "model",
           "approval_mode",
           "approval_enabled",
-          "auto_memory",
           "max_steps",
           "max_context_tokens",
           "daily_token_budget",

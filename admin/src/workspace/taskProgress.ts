@@ -22,7 +22,7 @@ function pendingFile(call: ToolCall) {
 }
 const operation = (tool?: string | null) => {
   const label = toolName(tool ?? null);
-  return !tool || tool === "other" || label === tool ? tr("处理请求") : label;
+  return !tool || tool === "other" || tool === "memory" || label === tool ? tr("处理请求") : label;
 };
 
 export function taskProgress(turn: Context, messages: Message[], history: History, info?: ExecutionDetail | null) {
@@ -32,7 +32,7 @@ export function taskProgress(turn: Context, messages: Message[], history: Histor
     !!(last.draft_content || last.content)?.trim();
   const actual = info?.summary.id === turn.id ? info : null;
   const steps = actual?.steps ?? [];
-  const done = steps.filter(s => s.kind === "tool.finished" && s.result === "ok").map(s => operation(s.tool));
+  const done = steps.filter(s => s.kind === "tool.finished" && s.result === "ok" && s.tool !== "memory").map(s => operation(s.tool));
   const completed = [...new Set(done)].slice(-3).join(tr("、"));
   const summary = actual?.summary.status === turn.status ? actual.summary : null;
   const active = summary?.action === "tool_started" ? summary.tool : null;

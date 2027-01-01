@@ -106,6 +106,18 @@
 <a id="e2"></a>
 ## E2 · 长期记忆的来源、范围与纠正
 
+### 后台自动记忆
+
+2027-01-01 在 1366 × 768 下复现了从助手详情进入长期记忆页、空状态引导开启自动记忆、保存关闭状态后持续停用的旧行为。按本次产品要求，工作空间移除普通与管理两种记忆页、偏好开关、任务和群聊里的使用清单。旧链接回到首页，浏览器后退能返回原对话。此前的管理页操作记录仅适用于旧版。
+
+自动学习沿用部署默认值 `AUTO_MEMORY=1`，旧库里实例、账号和助手保存的 `auto_memory=false` 均不再覆盖它。模拟升级后重启，验证了新偏好自动写入、旧约定跨对话使用及其他偏好保持。保留记忆读写接口、原始工具证据、删除审批和工具权限边界。临时要求和“不要记住”仅跳过当轮学习。自动提取可能额外调用模型。
+
+在 `backend-rs/` 用 `cargo +1.100.1 build --locked --bin api` 构建。`cargo +1.100.1 test --locked --lib --test api --test tools --test prompt_cache -- memory memories services::settings::types settings_roundtrip_and_validation routes::settings::tests` 的相关用例通过。沙箱限制本地监听的四项在允许本机端口后通过。`cargo +1.100.1 test --locked --test api_types --test openapi_schema` 通过，验证了旧字段移除后的接口契约。
+
+在 `admin/` 运行 `npm run build`、`npm run lint` 和执行进度、工具回执、国际化单测。设置 `WEB_TEST_PREVIEW=1` 后，运行 `npm run test:memory`、`WENCY_TEST_MEMORY_ONLY=1 npm run test:routines`、`WENCY_TEST_SETTINGS_ONLY=1 npm run test:interface`、`npm run test:team-files` 和 `npm run test:web`。本机 Chromium 使用隔离数据库和模拟模型、执行器、向量及外部记忆服务。覆盖中英文偏好、失败重试、中文组词、焦点恢复、带条目编号的旧链接、助手详情、群聊回复与执行详情。Web 回归中 1366 × 768 和 1440 × 1000 共 38 个页面与视口组合通过。未验证真实供应商、实体输入法或目标部署。
+
+补验时，进度单测复现了“正在管理记忆”和“已开始管理记忆”。修复后，记忆工具调用默认折叠，手动展开仍能核对原始回执。英文偏好检查误把模拟模型名称 `memory-demo` 当作界面标签，改用中性名称后保留原断言。生产预览分开运行 `npm run test:memory -- --web-only`、`npm run test:memory -- --api-only` 和 `npm run test:progress -- --process-only`，核对上述行为、后台读写和普通操作顺序。
+
 ### 对话与任务自动记忆
 
 2026-12-31 参照 [Hermes Agent 持久记忆](https://hermesagent.com/docs/user-guide/features/memory)的主动写入和跨会话使用方式。open flow bot 沿用按账号、助手隔离的存储。模型可以在执行中直接记住重要信息。未调用记忆写入工具时，成功回复后另做一次提取，弥补漏调工具的情况。普通和管理两种记忆页均移除手动新增入口。已有编辑、删除、共享和冲突核对流程保留。

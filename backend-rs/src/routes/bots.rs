@@ -42,6 +42,7 @@ fn parse_settings(row: &users::BotRow) -> Value {
     let mut settings = serde_json::from_str::<serde_json::Map<String, Value>>(&row.settings_json)
         .unwrap_or_default();
     settings.remove("max_turn_tokens");
+    settings.remove("auto_memory");
     Value::Object(settings)
 }
 
@@ -230,7 +231,6 @@ const BOT_SETTING_KEYS: &[&str] = &[
     "model",
     "approval_mode",
     "approval_enabled",
-    "auto_memory",
     "max_steps",
     "max_context_tokens",
     "daily_token_budget",
@@ -304,7 +304,7 @@ fn validate_bot_settings(
                     ));
                 }
             }
-            "approval_enabled" | "auto_memory" => {
+            "approval_enabled" => {
                 if !value.is_boolean() {
                     return Err(ApiError::BadRequest(format!("{key} must be a boolean")));
                 }

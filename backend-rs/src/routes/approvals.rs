@@ -80,6 +80,11 @@ impl From<&ApprovalRow> for ApprovalResponse {
         if let Some(fields) = action.as_object_mut() {
             fields.remove("_wency_once");
             let effect = fields.remove("_wency_effect");
+            if row.tool_name == "memory"
+                && let Some(count) = effect.as_ref().and_then(|e| e["count"].as_u64())
+            {
+                fields.insert("matched_count".into(), json!(count));
+            }
             if row.tool_name == "manage_catalog"
                 && let Some(package) = effect
             {
@@ -205,6 +210,27 @@ pub async fn decide(
             clarification::check_answer(&action, answer).map_err(ApiError::BadRequest)?;
         }
     }
+    if body.decision == "allow_always" {
+        let turn = crate::db::turns::get_for_user(&state.db, &row.turn_id, &device.user_id)
+            .await?
+            .ok_or_else(|| ApiError::NotFound("turn not found".into()))?;
+        let call = crate::agent::types::ToolCall {
+            id: row.tool_call_id.clone(),
+            name: row.tool_name.clone(),
+            arguments: serde_json::from_str(&row.action_json).unwrap_or_default(),
+            raw_arguments: row.action_json.clone(),
+        };
+        if !state
+            .runtime
+            .can_save_approval(&turn, &call, &row.action_json)
+            .await
+            .unwrap_or(false)
+        {
+            return Err(ApiError::Conflict(
+                "操作对象或权限已变化，请重新核对。".into(),
+            ));
+        }
+    }
     let status = match body.decision.as_str() {
         "deny" => ApprovalStatus::Denied,
         "skip" => ApprovalStatus::Skipped,
@@ -228,27 +254,6 @@ pub async fn decide(
     .await?;
     if !won {
         return Err(ApiError::Conflict("审批已更新，请查看最新结果".into()));
-    }
-
-    if body.decision == "allow_always"
-        && let Ok(action) = serde_json::from_str::<Value>(&row.action_json)
-        && let Some(key) = crate::agent::policy::approval_allow_key(&row.tool_name, &action)
-    {
-        let current =
-            crate::db::settings::value(&state.db, &device.user_id, "always_allow_commands").await?;
-        let mut values: Vec<String> = current
-            .and_then(|raw| serde_json::from_str(&raw).ok())
-            .unwrap_or_default();
-        if !values.iter().any(|item| item == &key) {
-            values.push(key);
-        }
-        crate::db::settings::set(
-            &state.db,
-            &device.user_id,
-            "always_allow_commands",
-            &serde_json::to_string(&values).unwrap_or_else(|_| "[]".into()),
-        )
-        .await?;
     }
 
     let _ = audit::record(

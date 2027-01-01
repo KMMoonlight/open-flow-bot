@@ -304,7 +304,7 @@ impl ToolRegistry {
             .filter(|row| row.user_id == context.user_id && row.bot_id == context.bot_id)
             .ok_or_else(|| "job not found".to_string())?;
         if let Some(expected) = arguments.get("current_plan") {
-            let mut current = jobs::serialize_job(&job);
+            let mut current = jobs::approval_scope(&job);
             guard.clean(&mut current);
             if current != *expected {
                 return Err("计划已变更，请重新核对。".into());

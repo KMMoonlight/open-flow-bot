@@ -6,7 +6,6 @@ import { api, ApiError } from "@/api";
 import type { ExecutionDetail } from "@/api-types/ExecutionDetail";
 import type { ExecutionSummary } from "@/api-types/ExecutionSummary";
 import { ReplayPanel } from "./ReplayPanel";
-import { MemoryUse } from "./MemoryCenter";
 import { useAuth } from "@/auth";
 import { ErrorBanner, Modal } from "@/components/ui";
 import { useAsync } from "@/hooks";
@@ -128,7 +127,6 @@ export function ExecutionDialog({ info, close, inChat }: {
         <p>{tr("输入 {0} · 输出 {1} tokens", data.input_tokens.toLocaleString(getLocale()), data.output_tokens.toLocaleString(getLocale()))}</p>
       </details>
       <ReplayPanel key={item.id} turn={item.id} />
-      <MemoryUse task={item.id} />
       {data.participants.length > 0 && <>
         <h4>{tr("参与者")}</h4>
         <ul><li>{tr("主助手 · {0}", item.bot)}</li>

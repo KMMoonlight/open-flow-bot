@@ -2,6 +2,7 @@ import type { Attachment, Message } from "@/types";
 import { messageBody, reasoningText } from "./messageText";
 
 export type ToolCall = { id?: string; name?: string; arguments?: unknown; function?: { name?: string; arguments?: unknown } };
+type ProcessStep = string | ToolCall;
 export function callsOf(message: Message): ToolCall[] {
   return Array.isArray(message.tool_calls) ? message.tool_calls as ToolCall[] : [];
 }
@@ -37,36 +38,51 @@ export function toolHistory(messages: Message[], activeTurn?: string) {
       pairs.set(call,message);
     }
   }
-  const groups = new Map<ToolCall, ToolCall[]>();
-  let latest: Message | ToolCall[] | undefined;
-  let group: ToolCall[] | undefined;
+  const groups = new Map<Message | ToolCall, ProcessStep[]>();
+  let latest: ProcessStep[] | undefined;
+  let group: ProcessStep[] | undefined;
   let turn: string | null = null;
+  function append(anchor: Message | ToolCall, step: ProcessStep) {
+    if (!group) {
+      group = [];
+      groups.set(anchor, group);
+    }
+    group.push(step);
+    return group;
+  }
   for (const message of messages) {
     if (message.turn_id !== turn) group = undefined;
     turn = message.turn_id;
     if (message.role === "tool" && matched.has(message.seq) && !message.attachments?.length) continue;
-    if (!turn || message.role !== "assistant") {
+    if (message.role !== "assistant") {
       group = undefined;
       continue;
     }
+    const active = turn === activeTurn;
+    if (!turn || message.revisions?.length) group = undefined;
     const reasoning = reasoningText(message.reasoning);
-    if (turn === activeTurn && reasoning) latest = message;
-    if (messageBody(message) || reasoning || message.attachments?.length || message.revisions?.length) {
+    if (reasoning && active) {
+      latest = [reasoning];
+      groups.set(message, latest);
+      group = undefined;
+    } else if (reasoning) {
+      append(message, reasoning);
+    }
+    if (messageBody(message) || message.attachments?.length) {
       group = undefined;
     }
     for (const call of callsOf(message)) {
-      if (pairs.get(call)?.approval) {
+      const approval = pairs.get(call)?.approval;
+      const name = call.name || call.function?.name;
+      if (!turn || (active && name === "memory") || (approval && (active || approval.status === "pending" || name === "ask_user"))) {
         group = undefined;
+        groups.set(call, [call]);
         continue;
       }
-      if (!group) {
-        group = [];
-        groups.set(call, group);
-      }
-      group.push(call);
-      if (turn === activeTurn && pairs.has(call)) latest = group;
+      const section = append(call, call);
+      if (active && pairs.has(call)) latest = section;
     }
-    if (message.delivery || message.outputs?.length) group = undefined;
+    if (message.delivery || message.outputs?.length || message.revisions?.length) group = undefined;
   }
   return { pairs, matched, groups, latest, sent };
 }

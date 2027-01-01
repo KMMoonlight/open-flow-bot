@@ -4,6 +4,7 @@ use std::os::unix::fs::symlink;
 
 fn test_release(bytes: &[u8]) -> Release {
     Release {
+        repository_url: "https://github.com/KMMoonlight/open-flow-bot".into(),
         tag: format!("v{}", env!("CARGO_PKG_VERSION")),
         name: "OpenFlow.dmg".into(),
         size: bytes.len() as u64,

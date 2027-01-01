@@ -245,7 +245,12 @@ impl ToolRegistry {
                     .and_then(Value::as_str)
                     .unwrap_or_default();
                 let removed = memories
-                    .remove(&context.user_id, &context.bot_id, substring)
+                    .remove_checked(
+                        &context.user_id,
+                        &context.bot_id,
+                        substring,
+                        arguments.get("_wency_effect"),
+                    )
                     .await?;
                 Ok(json!({"removed": removed}))
             }

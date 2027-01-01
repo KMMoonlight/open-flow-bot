@@ -142,18 +142,16 @@ impl AgentRuntime {
         for (index, call) in pending.iter().enumerate() {
             let approval = approvals.iter().find(|row| row.tool_call_id == call.id);
             let mut blocked_reason = blocked.get(&call.id).cloned();
-            if (matches!(
-                call.name.as_str(),
-                "cronjob" | "subagent" | "skill_manage" | "shell" | "process"
-            ) || call.arguments.get("_wency_effect").is_some())
+            if call.name != "ask_user"
                 && (approval.is_some_and(|row| row.status == ApprovalStatus::Allowed)
                     || auto.contains(&call.id))
                 && blocked_reason.is_none()
                 && !self
-                    .automation_still_allowed(
+                    .check_approval_scope(
                         &turn,
                         call,
                         approval.map(|row| row.action_json.as_str()),
+                        progress.smart_allowed.contains(&call.id),
                     )
                     .await
                     .unwrap_or(false)
@@ -236,6 +234,7 @@ impl AgentRuntime {
                     status,
                     ApprovalStatus::Denied | ApprovalStatus::Expired | ApprovalStatus::Cancelled
                 ) {
+                    progress.declined.push(super::approval::fingerprint(&call));
                     self.record_denial(&turn, &call, status.as_str()).await?;
                 } else if status != ApprovalStatus::Allowed {
                     self.record_denial(&turn, &call, "approval state is incomplete")
@@ -422,10 +421,17 @@ impl AgentRuntime {
             } else {
                 Vec::new()
             };
+            let mut excluded = disabled_tools.clone();
+            excluded.extend(progress.unavailable.iter().cloned());
+            if !supports_images {
+                excluded.push("view_image".into());
+            }
             let mut tools = if model_profile.supports_tools == Some(false) {
                 Vec::new()
             } else {
-                self.registry.schemas(&turn.user_id)
+                self.registry
+                    .offered(&turn.user_id, &allowed_tools, &excluded)
+                    .await
             };
             let mut briefing = false;
             if let Some(scope) = &discussion {
@@ -484,6 +490,13 @@ impl AgentRuntime {
                 return Ok(());
             };
             let mut messages = step.messages;
+            let offered = |name: &str| tools.iter().any(|s| s["function"]["name"] == name);
+            if offered("web_extract") {
+                messages[0].content.push_str("\nFor public webpages use web_extract once per URL. On success the result already contains the page title (title), source address (url) and body (text). Answer from these fields. Copy title and url exactly for citations. For web-only requests do not read local files or run commands.");
+            }
+            if !tools.is_empty() && !offered("web_search") {
+                messages[0].content.push_str("\nPublic search is unavailable. Use known public URLs only with an available web tool. If no source can be verified, say so. Never inspect environment variables or credentials to find missing tools.");
+            }
             super::handoff::refresh(self, &turn, proposal.as_ref(), &progress, &mut messages)
                 .await?;
             crate::services::tokens::trim_messages(&mut messages, message_budget);
@@ -633,6 +646,7 @@ impl AgentRuntime {
                 call.text.clear();
             }
             let crate::agent::turn::stream::ProviderCall {
+                route,
                 message_id,
                 message_seq,
                 text,
@@ -656,6 +670,16 @@ impl AgentRuntime {
                     self.park_requested(&turn, &progress).await?;
                 }
                 return Ok(());
+            }
+            if !replaying {
+                for call in &mut calls {
+                    if crate::agent::tools::normalize_workspace_paths(
+                        &call.name,
+                        &mut call.arguments,
+                    ) {
+                        call.raw_arguments = call.arguments.to_string();
+                    }
+                }
             }
             let report = reporting && planning::is_report(&calls);
             let preface = if let Some(d) = &saved {
@@ -736,7 +760,7 @@ impl AgentRuntime {
                 output_price,
             };
             if interactive && !replaying {
-                let data = json!({"step":progress.steps_used,"seq":message_seq,"blocked":hook_blocked,"approved":hook_approved,"requested":requested});
+                let data = json!({"route":route,"step":progress.steps_used,"seq":message_seq,"blocked":hook_blocked,"approved":hook_approved,"requested":requested});
                 sqlx::query("INSERT INTO task_state(turn_id,phase,data) VALUES(?,'decision',?) ON CONFLICT(turn_id) DO UPDATE SET phase=excluded.phase,data=excluded.data").bind(&turn.id).bind(data.to_string()).execute(&self.db).await?;
             }
             if !replaying
@@ -819,9 +843,11 @@ impl AgentRuntime {
                 approval_enabled,
                 approval_mode,
                 always_allow: &always_allow,
-                provider: &primary_provider,
-                model: &model,
+                provider: route.as_ref().map_or(&primary_provider, |r| &r.0),
+                model: route.as_ref().map_or(&model, |r| &r.1),
                 max_steps,
+                available: &tools,
+                model_generated: route.is_some(),
                 hook_blocked,
                 hook_approved: &hook_approved,
             };
@@ -837,7 +863,8 @@ impl AgentRuntime {
                 crate::agent::turn::Resolved::Retry => continue,
             };
 
-            refresh_usage = calls.iter().any(|call| call.name == discussion::TOOL);
+            refresh_usage = approval_mode == crate::services::settings::ApprovalMode::Smart
+                || calls.iter().any(|call| call.name == discussion::TOOL);
             match self
                 .execute_calls(&turn, calls, &hook_blocked, &mut progress)
                 .await?

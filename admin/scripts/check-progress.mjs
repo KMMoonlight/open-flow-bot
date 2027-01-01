@@ -654,12 +654,24 @@ async function uiLiveProcess(env,engine) {
   const {path,turn}=await start('逐项核对材料后向我确认范围');
   await read.wait();
   const tab=await env.page(path,false,true,env.alice,{width:1366,height:768});
-  const processes=tab.locator('.ws-reasoning, .ws-tool-history');
+  const processes=tab.locator('.ws-message-content > :is(.ws-reasoning, .ws-tool-history)');
+  const indicator=tab.locator('.ws-message-flow .ws-run-indicator');
+  const line=tab.locator('.ws-progress-line');
+  const animated=element=>element.getAnimations({subtree:true}).some(animation=>
+    animation.playState==='running' && animation.effect.getTiming().iterations===Infinity);
   const check=async expected=>{
     await processes.nth(expected.length-1).waitFor();
     assert.deepEqual(await processes.evaluateAll(nodes=>nodes.map(node=>node.open)),expected);
   };
   await check([true]);
+  await line.getByText('正在读取文件',{exact:true}).waitFor();
+  await until(()=>indicator.evaluate(animated),'tool activity is animated');
+  assert.equal(await indicator.getAttribute('aria-hidden'),'true');
+  await tab.emulateMedia({reducedMotion:'reduce'});
+  await until(()=>line.evaluate(el=>el.getAnimations({subtree:true}).length===0),'reduced motion stops the indicator and highlight');
+  assert.equal(await line.innerText(),'正在读取文件');
+  await tab.emulateMedia({reducedMotion:'no-preference'});
+  await until(()=>indicator.evaluate(animated),'motion resumes without a reload');
   const tail=tab.getByText('核对材料第 28 项',{exact:true});
   await tail.waitFor();
   await tab.waitForFunction(()=>{
@@ -681,6 +693,7 @@ async function uiLiveProcess(env,engine) {
   await question.wait();
   await tab.getByText('执行过程 · 2 项',{exact:true}).waitFor();
   await check([false,true]);
+  assert.ok(await indicator.evaluate(animated));
   await capture(env,tab,'latest-tools');
   await processes.first().locator('summary').press('Enter');
   await check([true,false]);
@@ -688,6 +701,7 @@ async function uiLiveProcess(env,engine) {
   await waitStatus(turn,'waiting_approval');
   const answer=tab.getByRole('textbox',{name:'要继续核对吗？',exact:true});
   await answer.waitFor();
+  assert.equal(await indicator.count(),0);
   await check([false,false,true]);
   await tab.reload();
   await answer.waitFor();
@@ -697,18 +711,30 @@ async function uiLiveProcess(env,engine) {
   await stream.wait();
   const reply=tab.getByText('已按确认的范围整理完毕',{exact:true});
   await reply.waitFor();
+  await tab.getByRole('img',{name:'正在回复',exact:true}).waitFor();
+  assert.equal(await line.count(),0);
+  assert.ok(await indicator.evaluate(animated));
   await check([false,false,true]);
   await capture(env,tab,'latest-reasoning');
   stream.release();
   await waitStatus(turn,'completed');
   await button(tab,'复制回复').waitFor();
-  await check([false,false,false]);
+  await tab.getByText('执行过程 · 4 项',{exact:true}).waitFor();
+  assert.equal(await indicator.count(),0);
+  await check([false]);
+  await tab.getByRole('region',{name:'提问记录'}).getByText('继续',{exact:true}).waitFor();
   await capture(env,tab,'latest-complete');
-  await processes.first().locator('summary').press('Enter');
-  await check([true,false,false]);
+  const summary=processes.locator(':scope > summary');
+  const top=await summary.evaluate(el=>el.getBoundingClientRect().top);
+  await summary.press('Enter');
+  await check([true]);
+  await processes.locator('.ws-reasoning > summary').first().press('Space');
+  await tail.waitFor();
+  await capture(env,tab,'long-reasoning');
+  assert.equal(await summary.evaluate(el=>el.getBoundingClientRect().top),top);
   await tab.reload();
   await reply.waitFor();
-  await check([false,false,false]);
+  await check([false]);
   await tab.close();
   console.log('PASS: only the latest process opens through tools, questions, reload and streaming, then collapses');
 }
@@ -716,61 +742,89 @@ async function uiLiveProcess(env,engine) {
 async function uiProcessOrder(env,engine) {
   await uiLiveProcess(env,engine);
   const {start,waitStatus}=tools(env);
+  const settings='/bots/'+env.dev.id+'/settings';
+  const {settings:defaults}=await env.request(settings);
+  await env.request(settings,{...defaults,allowed_tools:['read_file','ask_user','shell'],approval_enabled:true,approval_mode:'strict'},{method:'PUT'});
+  let executions=0;
+  engine.http=(req,res)=>{
+    if(req.url!=='/exec') return false;
+    executions++;
+    res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({stdout:'42',stderr:'',exit_code:0}));
+    return true;
+  };
   engine.plan([
     {delta:{reasoning_content:'查找材料',...calls('read_file')}},
     {delta:calls('read_file')},
     {delta:{reasoning_content:'复核材料',tool_calls:[{
+      index:0,id:randomUUID(),type:'function',function:{name:'shell',arguments:JSON.stringify({command:'python3 -c "print(42)"'})},
+    }]}},
+    {delta:{tool_calls:[{
       index:0,id:randomUUID(),type:'function',function:{name:'read_file',arguments:JSON.stringify({path:'input.txt',limit:10})},
     }]}},
     {delta:{reasoning_content:'整理结果',content:'材料核对完毕'}}
   ]);
   const {path,turn}=await start('核对材料并整理结果');
-  await waitStatus(turn,'completed');
   const desktops=[{width:1366,height:768},{width:1440,height:1000}];
+  await waitStatus(turn,'waiting_approval');
+  const live=await env.page(path,false,true,env.alice,desktops[0]);
+  await button(live,'允许一次').click();
+  await waitStatus(turn,'completed');
+  await live.getByText('执行过程 · 7 项',{exact:true}).waitFor();
+  await live.close();
+  await env.request(settings,defaults,{method:'PUT'});
+  delete engine.http;
   for(const viewport of desktops){
     const tab=await env.page(path,false,true,env.alice,viewport);
-    const rows=tab.locator('.ws-message-content > details > summary');
-    const checkOrder=async()=>{
+    const summary=tab.locator('.ws-message-content > details > summary');
+    const rows=tab.locator('.ws-tool-history > details > summary');
+    const checkFolded=async label=>{
       await tab.getByText('材料核对完毕',{exact:true}).waitFor();
-      assert.deepEqual(await rows.allTextContents(),['思考过程','执行过程 · 2 项','思考过程','执行过程 · 1 项','思考过程']);
-      assert.deepEqual(await tab.locator('.ws-reasoning .transcript-md').allTextContents(),['查找材料','复核材料','整理结果']);
+      assert.deepEqual(await summary.allTextContents(),[label]);
+      assert.equal(await summary.evaluate(el=>el.getBoundingClientRect().height),32);
+      assert.equal(await rows.first().isVisible(),false);
+      assert.equal(await tab.locator('.ws-message-bot .ws-avatar').count(),1);
     };
-    await checkOrder();
-    const measure=()=>rows.evaluateAll(items=>items.map(item=>{
+    await checkFolded('执行过程 · 7 项');
+    if(viewport.width===1366) await capture(env,tab,'folded');
+    await summary.click();
+    await rows.first().waitFor();
+    if(viewport.width===1366) await capture(env,tab,'expanded');
+    assert.deepEqual(await rows.allTextContents(),['思考过程','读取文件','读取文件','思考过程','运行命令已批准','读取文件','思考过程']);
+    assert.deepEqual(await tab.locator('.ws-reasoning .transcript-md').allTextContents(),['查找材料','复核材料','整理结果']);
+    const initial=await rows.evaluateAll(items=>items.map(item=>{
       const {top,height}=item.getBoundingClientRect();
       return {top,height};
     }));
-    const atBottom=()=>tab.waitForFunction(()=>{
-      const viewport=document.querySelector('.ws-chat-scroll');
-      return viewport.scrollTop+viewport.clientHeight===viewport.scrollHeight;
-    });
-    await atBottom();
-    const initial=await measure();
-    assert.deepEqual(initial.map(row=>row.height),Array(5).fill(32));
-    assert.deepEqual(initial.slice(1).map((row,i)=>row.top-initial[i].top-initial[i].height),[8,8,8,8]);
-    for(const count of [2,1]){
-      const history=tab.getByText('执行过程 · '+count+' 项',{exact:true});
-      const toggle=()=>history.press('Enter');
-      await toggle();
-      const records=tab.locator('.ws-tool-history[open] .ws-call');
-      await records.first().waitFor();
-      assert.equal(await records.count(),count);
-      await atBottom();
-      await toggle();
-      await records.first().waitFor({state:'hidden'});
-      await atBottom();
-      assert.deepEqual(await measure(),initial);
-    }
+    assert.deepEqual(initial.map(row=>row.height),Array(7).fill(32));
+    assert.deepEqual(initial.slice(1).map((row,i)=>row.top-initial[i].top-initial[i].height),Array(6).fill(8));
+    await rows.nth(4).press('Enter');
+    await tab.getByRole('link',{name:'查看处理记录'}).waitFor();
+    await tab.locator('.ws-call[open] pre').filter({hasText:'print(42)'}).waitFor();
+    await summary.press('Space');
+    await checkFolded('执行过程 · 7 项');
     await tab.reload();
-    await checkOrder();
+    await checkFolded('执行过程 · 7 项');
+    await tab.evaluate(()=>{
+      localStorage.setItem('wency.locale','en-US');
+      localStorage.setItem('wency.theme','dark');
+    });
+    await tab.reload();
+    await checkFolded('Activity · 7 steps');
+    await summary.press('Enter');
+    await rows.last().waitFor();
+    assert.deepEqual(await rows.allTextContents(),['Reasoning','Read file','Read file','Reasoning','Run commandApproved','Read file','Reasoning']);
+    await rows.last().click();
+    await tab.getByText('整理结果',{exact:true}).waitFor();
+    assert.ok(await summary.evaluate(el=>document.documentElement.scrollWidth<=innerWidth && el.closest('.ws-chat-scroll').scrollWidth<=el.closest('.ws-chat-scroll').clientWidth));
     await tab.close();
   }
-  console.log('PASS: consecutive calls, reasoning order, spacing, expand, collapse and reload');
+  assert.equal(executions,1);
+  console.log('PASS: one finished group, reasoning and approved calls in order, expand, collapse and reload in both languages');
 
   const finish=engine.gate();
   const requests=engine.plan([
     {delta:{content:'按顺序核对',...calls('read_file','ask_user','read_file')}},
-    {hold:finish,text:'已完成两次读取'},
+    {hold:finish,delta:{reasoning_content:'汇总两次读取',content:'已完成两次读取'}},
   ]);
   const mixed=await start('核对材料并确认');
   await waitStatus(mixed.turn,'waiting_approval');
@@ -782,20 +836,28 @@ async function uiProcessOrder(env,engine) {
   await tabs[0].getByRole('textbox',{name:'要继续核对吗？',exact:true}).fill('继续');
   await button(tabs[0],'提交回答').click();
   await finish.wait();
-  const checkMixed=async tab=>{
+  const checkMixed=async (tab,finished)=>{
     await tab.getByRole('region',{name:'提问记录'}).getByText('已回答').waitFor();
     const parts=tab.locator('.ws-message-bot .ws-message-content').filter({hasText:'按顺序核对'});
-    await parts.getByText('执行过程 · 1 项',{exact:true}).nth(1).waitFor();
+    const last=finished?'执行过程 · 2 项':'执行过程 · 1 项';
+    await parts.getByText(last,{exact:true}).nth(finished?0:1).waitFor();
     assert.deepEqual(await parts.locator(':scope > .ws-message-bubble,:scope > details > summary,:scope > .ws-approval-record > [role=status]').allTextContents(),
-      ['按顺序核对','执行过程 · 1 项','已回答','查看提问原始记录','执行过程 · 1 项']);
+      ['按顺序核对','执行过程 · 1 项','已回答','查看提问原始记录',last]);
+    if(finished) {
+      const history=parts.locator('.ws-tool-history').last();
+      assert.equal(await history.getAttribute('open'),null);
+      await history.locator(':scope > summary').click();
+      await history.locator('.ws-reasoning > summary').click();
+      await history.getByText('汇总两次读取',{exact:true}).waitFor();
+    }
   };
-  for(const tab of tabs) await checkMixed(tab);
+  for(const tab of tabs) await checkMixed(tab,false);
   finish.release();
   await waitStatus(mixed.turn,'completed');
   for(const tab of tabs){
     await tab.getByText('已完成两次读取',{exact:true}).waitFor();
     await tab.reload();
-    await checkMixed(tab);
+    await checkMixed(tab,true);
   }
   assert.equal(requests.length,2);
   engine.plan([{text:'已收到追问'}]);
@@ -804,7 +866,7 @@ async function uiProcessOrder(env,engine) {
   for(const tab of tabs){
     await tab.goto(new URL(mixed.path+'?turn='+mixed.turn.id,tab.url()).href);
     await tab.getByRole('region',{name:'历史任务原消息'}).waitFor();
-    await checkMixed(tab);
+    await checkMixed(tab,true);
     await tab.close();
   }
   console.log('PASS: in-batch question stays between both tool groups during execution, reload and archive');

@@ -17,12 +17,13 @@ use tauri_plugin_http::reqwest::{Client, Response, StatusCode, redirect::Policy}
 use tokio::sync::watch;
 use xattr::FileExt;
 
-const REPOSITORY: &str = "KMMoonlight/wency-bot";
+const LATEST_RELEASE_URL: &str = "https://api.github.com/repositories/1426357465/releases/latest";
 const MAX_SIZE: u64 = 512 * 1024 * 1024;
 type Result<T> = std::result::Result<T, &'static str>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Release {
+    repository_url: String,
     tag: String,
     name: String,
     size: u64,
@@ -30,6 +31,17 @@ struct Release {
 }
 
 impl Release {
+    fn notes_url(&self) -> String {
+        format!("{}/releases/tag/{}", self.repository_url, self.tag)
+    }
+
+    fn download_url(&self) -> String {
+        format!(
+            "{}/releases/download/{}/{}",
+            self.repository_url, self.tag, self.name
+        )
+    }
+
     fn verify(&self, size: u64, hash: Sha256) -> Result<()> {
         let digest: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
         if size != self.size || digest != self.digest {
@@ -83,6 +95,20 @@ fn select_release(body: &Value, current: &Version, arch: &str) -> Result<Option<
     if !version.cmp_precedence(current).is_gt() {
         return Ok(None);
     }
+    let repository_url = body["html_url"]
+        .as_str()
+        .and_then(|url| url.strip_suffix(&format!("/releases/tag/{tag}")))
+        .ok_or("invalid")?;
+    let repository = repository_url
+        .strip_prefix("https://github.com/KMMoonlight/")
+        .ok_or("invalid")?;
+    if matches!(repository, "" | "." | "..")
+        || !repository
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+    {
+        return Err("invalid");
+    }
     let targets = match arch {
         "aarch64" => ["aarch64", "arm64", "universal"],
         "x86_64" => ["x64", "x86_64", "universal"],
@@ -111,6 +137,7 @@ fn select_release(body: &Value, current: &Version, arch: &str) -> Result<Option<
             .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
             .ok_or("invalid")?;
         return Ok(Some(Release {
+            repository_url: repository_url.into(),
             tag: tag.into(),
             name,
             size,
@@ -146,18 +173,21 @@ fn client(timeout: u64, policy: Policy) -> Result<Client> {
 }
 
 async fn latest(current: &Version) -> Result<Option<Release>> {
-    let mut response = client(15, Policy::none())?
-        .get(format!(
-            "https://api.github.com/repos/{REPOSITORY}/releases/latest"
-        ))
+    let response = client(15, Policy::none())?
+        .get(LATEST_RELEASE_URL)
         .header("Accept", "application/vnd.github+json")
         .send()
         .await
         .map_err(|_| "network")?;
+    read_latest(response, current).await
+}
+
+async fn read_latest(mut response: Response, current: &Version) -> Result<Option<Release>> {
     match response.status() {
         StatusCode::OK => {}
         StatusCode::NOT_FOUND => return Err("unpublished"),
         StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS => return Err("limited"),
+        status if status.is_redirection() => return Err("invalid"),
         _ => return Err("network"),
     }
     let mut bytes = Vec::new();
@@ -187,7 +217,7 @@ pub async fn check_update(app: AppHandle) -> Value {
                     "version":item.tag.trim_start_matches('v'),
                     "name":item.name,
                     "size":item.size,
-                    "url":format!("https://github.com/{REPOSITORY}/releases/tag/{}",item.tag)
+                    "url":item.notes_url()
                 });
             }
             {
@@ -270,10 +300,7 @@ async fn download(item: &Release, path: &Path, progress: Channel<u8>) -> Result<
         }
     });
     let response = client(900, policy)?
-        .get(format!(
-            "https://github.com/{REPOSITORY}/releases/download/{}/{}",
-            item.tag, item.name
-        ))
+        .get(item.download_url())
         .send()
         .await
         .map_err(|_| "download")?;
@@ -369,6 +396,7 @@ mod tests {
     fn release() -> Value {
         json!({
             "tag_name":"v0.10.0","draft":false,"prerelease":false,
+            "html_url":"https://github.com/KMMoonlight/open-flow-bot/releases/tag/v0.10.0",
             "assets":(["universal","x64","aarch64"].map(|arch| json!({
                 "state":"uploaded","name":format!("OpenFlow_0.10.0_{arch}.dmg"),
                 "size":3,"digest":format!("sha256:{DIGEST}")
@@ -378,6 +406,83 @@ mod tests {
 
     fn select(body: &Value) -> Result<Option<Release>> {
         select_release(body, &Version::new(0, 9, 0), "aarch64")
+    }
+
+    #[tokio::test]
+    #[ignore = "requires access to the public GitHub API"]
+    async fn checks_live_github_release() {
+        let current = Version::parse(env!("CARGO_PKG_VERSION")).unwrap();
+        let result = latest(&current).await;
+        println!("{result:?}");
+        assert!(matches!(
+            result,
+            Ok(_) | Err("unpublished" | "incompatible")
+        ));
+        if result == Err("unpublished") {
+            let response = client(15, Policy::none())
+                .unwrap()
+                .get(LATEST_RELEASE_URL.trim_end_matches("/latest"))
+                .query(&[("per_page", 1)])
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+        }
+    }
+
+    #[tokio::test]
+    async fn resolves_release_links_after_a_repository_rename() {
+        let current = Version::new(0, 9, 0);
+        for name in ["open-flow-bot", "renamed"] {
+            let mut body = release();
+            let repository = format!("https://github.com/KMMoonlight/{name}");
+            body["html_url"] = json!(format!("{repository}/releases/tag/v0.10.0"));
+            let response = tauri::http::Response::new(body.to_string()).into();
+            let item = read_latest(response, &current).await.unwrap().unwrap();
+            assert_eq!(item.notes_url(), body["html_url"]);
+            assert_eq!(
+                item.download_url(),
+                format!("{repository}/releases/download/v0.10.0/{}", item.name)
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_untrusted_release_links_and_mismatched_tags() {
+        let mut body = release();
+        for url in [
+            "http://github.com/KMMoonlight/open-flow-bot/releases/tag/v0.10.0",
+            "https://github.com.example/KMMoonlight/open-flow-bot/releases/tag/v0.10.0",
+            "https://github.com/other/open-flow-bot/releases/tag/v0.10.0",
+            "https://github.com/KMMoonlight/../other/releases/tag/v0.10.0",
+            "https://github.com/KMMoonlight/%2e%2e/releases/tag/v0.10.0",
+            "https://github.com/KMMoonlight/open-flow-bot/releases/tag/v1.0.0",
+        ] {
+            body["html_url"] = json!(url);
+            assert_eq!(select(&body), Err("invalid"), "{url}");
+        }
+    }
+
+    #[tokio::test]
+    async fn distinguishes_unpublished_releases_from_redirects_and_outages() {
+        for (status, issue) in [
+            (404, "unpublished"),
+            (301, "invalid"),
+            (302, "invalid"),
+            (403, "limited"),
+            (429, "limited"),
+            (503, "network"),
+        ] {
+            let response = tauri::http::Response::builder()
+                .status(status)
+                .body("")
+                .unwrap()
+                .into();
+            assert_eq!(
+                read_latest(response, &Version::new(0, 1, 1)).await,
+                Err(issue)
+            );
+        }
     }
 
     #[test]
@@ -395,6 +500,8 @@ mod tests {
             "OpenFlow_0.10.0_x64.dmg"
         );
         body["tag_name"] = json!("0.10.0");
+        body["html_url"] =
+            json!("https://github.com/KMMoonlight/open-flow-bot/releases/tag/0.10.0");
         body["assets"][2]["name"] = json!("OpenFlow-0.10.0-macOS-arm64.dmg");
         assert_eq!(
             select(&body).unwrap().unwrap().name,

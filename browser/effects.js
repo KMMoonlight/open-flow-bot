@@ -3,7 +3,7 @@
 const { createHash } = require('node:crypto');
 
 const consequential = /(?:删除|清空|移除|发送|发布|付款|支付|下单|购买|确认|提交|授权|允许|转账|登录|注销|退订|订阅|邀请|共享|分享|上传|保存更改|执行|撤销|拒绝|同意)|\b(?:delete|remove|clear|erase|send|post|publish|pay|payment|checkout|order|purchase|buy|confirm|authorize|grant|allow|transfer|login|logout|sign in|sign out|unsubscribe|subscribe|invite|share|upload|save changes|execute|revoke|deny|approve|accept|cancel|destroy|reset)\b/i;
-const sensitive = /密码|口令|验证码|卡号|安全码|password|passcode|one-time-code|otp|cvv|cc-|credit.card|card.number|secret|api.key/i;
+const sensitive = /密码|口令|验证码|卡号|安全码|password|passcode|one-time-code|(?:^|[^a-z])(?:otp|cvv)(?:$|[^a-z])|cc-|credit.card|card.number|secret|api.key/i;
 
 function classify(op, body, m) {
   const key = op === 'press' ? body.key : '';
@@ -17,7 +17,12 @@ function classify(op, body, m) {
   }
   if (op === 'press' && !['Enter', 'Space'].includes(key)) return 'unknown';
   const target = decodeURIComponentSafe(m.href || m.destination || '');
-  const label = (m.label + ' ' + target).replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]/g, ' ');
+  const link = m.local && m.href && !m.submit && !m.handler;
+  const route = link ? new URL(m.href) : null;
+  const path = route ? decodeURIComponentSafe(route.pathname).replace(/\/(post|order)\/(?=[0-9]+(?:\/|$))/gi, '/') : target;
+  const destination = route ? path + ' ' + route.search + ' ' + route.hash : path;
+  const control = link ? m.label.replace(/已(?:发送|删除|发布|付款|支付|提交|购买|确认|授权|订阅|分享|上传|撤销|拒绝|同意)/g, '') : m.label;
+  const label = (control + ' ' + decodeURIComponentSafe(destination)).replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]/g, ' ');
   if (consequential.test(label) || m.handler) return 'commit';
   const submitting = Boolean(body.submit || m.submit || (key === 'Enter' && m.editable));
   if (submitting) return m.search && op !== 'download' ? 'search' : 'submit';

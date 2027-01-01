@@ -341,15 +341,26 @@ impl MemoryService {
         bot_id: &str,
         substring: &str,
     ) -> Result<u64, String> {
+        self.remove_checked(user_id, bot_id, substring, None).await
+    }
+
+    pub(crate) async fn remove_checked(
+        &self,
+        user_id: &str,
+        bot_id: &str,
+        substring: &str,
+        expected: Option<&serde_json::Value>,
+    ) -> Result<u64, String> {
         if self.controlled(user_id).await.map_err(|e| e.to_string())? {
-            return Err("请在记忆页选择要删除的条目".into());
+            return Err("请通过管理接口按条目编号删除。".into());
         }
         if substring.trim().is_empty() {
             return Err("substring is required".into());
         }
-        let ids = crate::db::memories::delete_matching(&self.db, user_id, bot_id, substring)
-            .await
-            .map_err(|error| error.to_string())?;
+        let ids =
+            crate::db::memories::delete_matching(&self.db, user_id, bot_id, substring, expected)
+                .await
+                .map_err(|error| error.to_string())?;
         let affected = ids.len() as u64;
         if self.provider.enabled() {
             for id in ids {

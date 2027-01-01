@@ -1,3 +1,5 @@
+mod command;
+pub(crate) use command::environment_probe;
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -99,6 +101,9 @@ pub fn hardline_violation(tool_name: &str, arguments: &Value) -> Option<String> 
         return None;
     }
     let command = arguments.get("command").and_then(Value::as_str)?;
+    if matches!(command::classify(command), Some(OperationRisk::Low)) {
+        return None;
+    }
     HARDLINE_PATTERNS
         .iter()
         .find(|pattern| pattern.regex.is_match(command))
@@ -216,6 +221,13 @@ pub fn approval_allow_key(tool_name: &str, arguments: &Value) -> Option<String> 
         return None;
     }
     match tool_name {
+        "shell" | "process"
+            if arguments["cwd"]
+                .as_str()
+                .is_some_and(|s| !s.trim().is_empty() && s != ".") =>
+        {
+            None
+        }
         "shell" => arguments
             .get("command")
             .and_then(Value::as_str)
@@ -487,6 +499,9 @@ fn command_risk(args: &Value) -> OperationRisk {
         return High("工作目录可能含有凭证或私钥。");
     }
     let command = args["command"].as_str().unwrap_or_default().trim();
+    if let Some(risk) = command::classify(command) {
+        return risk;
+    }
     let mut words = command.split_whitespace();
     let binary = words.next().unwrap_or_default();
     let program = binary.rsplit('/').next().unwrap_or_default();
@@ -506,7 +521,7 @@ fn command_risk(args: &Value) -> OperationRisk {
     if let Some(reason) = command_blocker(command) {
         return High(reason);
     }
-    if command.contains(['$', '`'])
+    if command.contains(['$', '`', '>', '<', ';', '&', '\n', '\r', '(', ')'])
         || command.contains(" -exec")
         || command.contains(" -ok ")
         || (matches!(program, "node" | "python" | "python3" | "ruby" | "perl")
@@ -637,7 +652,9 @@ pub(crate) fn operation_risk(tool: &str, args: &Value) -> OperationRisk {
         "manage_catalog" => Low,
         "read_file" | "write_file" | "patch" | "send_file" | "view_image" | "vision_analyze"
         | "video_analyze"
-            if args["path"].as_str().is_some_and(sensitive_path) =>
+            if ["path", "image_path"]
+                .iter()
+                .any(|&key| args[key].as_str().is_some_and(sensitive_path)) =>
         {
             High("将访问可能含有凭证或私钥的文件。")
         }
@@ -715,7 +732,7 @@ pub(crate) fn operation_risk(tool: &str, args: &Value) -> OperationRisk {
             High("将向 MCP 服务发送参数，服务端可能更改外部数据。")
         }
         "tool_call" => High("将调用外部工具，可能更改外部数据。"),
-        _ => Low,
+        _ => High("无法判断此工具的操作范围。"),
     }
 }
 
@@ -1203,6 +1220,11 @@ mod tests {
             ("process", json!({"action":"write","data":"y"}), "high"),
             ("read_file", json!({"path":"docs/.env.example"}), "low"),
             ("read_file", json!({"path":".ssh/id_ed25519"}), "high"),
+            (
+                "vision_analyze",
+                json!({"image_path":".ssh/key.png"}),
+                "high",
+            ),
             ("shell", json!({"command":"git push origin main"}), "high"),
             (
                 "shell",
@@ -1361,6 +1383,43 @@ mod strict_tests {
             &[key],
         );
         assert!(!required);
+    }
+
+    #[test]
+    fn pipeline_distinguishes_data_from_actions() {
+        let probe = r#"env | grep -i -E "searx|search|proxy|api" | sed 's/=.*/=<set>/'"#;
+        for name in ["shell", "process"] {
+            let risk =
+                |command: &str| operation_risk(name, &json!({"action":"start","command":command}));
+            assert!(
+                matches!(risk(probe), OperationRisk::High(reason) if reason.contains("环境变量"))
+            );
+            for command in [
+                r#"grep -E "shutdown|reboot" log | wc -l"#,
+                "cat notes | sed 's/=.*/=<set>/'",
+                "grep 'npm install' notes",
+                "printf '%s' '>'",
+            ] {
+                assert_eq!(risk(command).level(), "low", "{command}");
+                assert!(
+                    hardline_violation(name, &json!({"action":"start","command":command}))
+                        .is_none()
+                );
+            }
+            for command in [
+                "cat notes 2> errors",
+                "cat notes | tee copy",
+                "cat notes | sh",
+                "cat notes | sed -i s/x/y/ file",
+                "cat notes | sed 's/x/y/w output'",
+                "cat notes | printenv",
+                "cat notes >> file",
+                "grep hello '.env'",
+                "cat notes | python3 -c 'pass'",
+            ] {
+                assert_eq!(risk(command).level(), "high", "{command}");
+            }
+        }
     }
 
     #[test]

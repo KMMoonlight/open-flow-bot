@@ -225,22 +225,29 @@ pub async fn summaries(
     .await
 }
 
-pub async fn enable_by_id_or_name(
+pub async fn enable_target(
     pool: &SqlitePool,
     user_id: &str,
     target: &str,
+) -> Result<Option<(String, String)>, sqlx::Error> {
+    let mut rows:Vec<(String,String,i64)>=sqlx::query_as("SELECT id,updated_at,enabled FROM mcp_servers WHERE user_id=? AND (id=? OR name=?) ORDER BY (id=?) DESC LIMIT 2")
+        .bind(user_id).bind(target).bind(target).bind(target).fetch_all(pool).await?;
+    if rows.is_empty() || rows[0].2 != 0 || (rows.len() > 1 && rows[0].0 != target) {
+        return Ok(None);
+    }
+    let (id, updated, _) = rows.swap_remove(0);
+    Ok(Some((id, updated)))
+}
+
+pub async fn enable_checked(
+    pool: &SqlitePool,
+    user_id: &str,
+    id: &str,
+    expected: &str,
     updated_at: &str,
 ) -> Result<bool, sqlx::Error> {
-    let result = sqlx::query(
-        "UPDATE mcp_servers SET enabled = 1, updated_at = ? WHERE user_id = ? AND (id = ? OR name = ?)",
-    )
-    .bind(updated_at)
-    .bind(user_id)
-    .bind(target)
-    .bind(target)
-    .execute(pool)
-    .await?;
-    Ok(result.rows_affected() > 0)
+    Ok(sqlx::query("UPDATE mcp_servers SET enabled=1,updated_at=? WHERE user_id=? AND id=? AND enabled=0 AND updated_at=?")
+        .bind(updated_at).bind(user_id).bind(id).bind(expected).execute(pool).await?.rows_affected()==1)
 }
 
 #[cfg(test)]
@@ -276,6 +283,29 @@ mod tests {
             oauth_token_auth: "body".to_string(),
             enabled: true,
         }
+    }
+
+    #[tokio::test]
+    async fn enabling_requires_one_unchanged_connection() {
+        let (_dir, pool) = pool().await;
+        let mut server = input("same", "http");
+        server.enabled = false;
+        for id in ["a", "b"] {
+            create(&pool, id, "u", &server, "v1").await.unwrap();
+        }
+        assert!(enable_target(&pool, "u", "same").await.unwrap().is_none());
+        let (id, v) = enable_target(&pool, "u", "a").await.unwrap().unwrap();
+        update(&pool, &id, "u", &server, "v2").await.unwrap();
+        assert!(!enable_checked(&pool, "u", &id, &v, "v3").await.unwrap());
+        assert!(enable_checked(&pool, "u", &id, "v2", "v3").await.unwrap());
+        assert_eq!(
+            find_for_user(&pool, "b", "u")
+                .await
+                .unwrap()
+                .unwrap()
+                .enabled,
+            0
+        );
     }
 
     #[tokio::test]

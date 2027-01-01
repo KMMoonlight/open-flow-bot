@@ -6,6 +6,24 @@ use super::{ToolCallContext, ToolRegistry};
 use crate::agent::types::ToolCall;
 
 impl ToolRegistry {
+    async fn permitted_mcp(&self, context: &ToolCallContext) -> Result<Vec<McpTool>, String> {
+        let (allow, deny) = crate::agent::policy::tool_permissions(
+            &self.context.db,
+            &context.user_id,
+            &context.bot_id,
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+        Ok(self
+            .context
+            .mcp
+            .tools(&context.user_id)
+            .await
+            .into_iter()
+            .filter(|t| crate::agent::policy::tool_permitted(&t.exposed_name, &allow, &deny))
+            .collect())
+    }
+
     pub(super) async fn tool_search(
         &self,
         arguments: &Value,
@@ -26,7 +44,7 @@ impl ToolRegistry {
             .clamp(1, 25) as usize;
         let terms = search_terms(query);
         let mut scored: Vec<(i64, McpTool)> = vec![];
-        for tool in self.context.mcp.tools(&context.user_id).await {
+        for tool in self.permitted_mcp(context).await? {
             let score = tool_search_score(&tool, &terms);
             if score > 0 {
                 scored.push((score, tool));
@@ -68,7 +86,7 @@ impl ToolRegistry {
         if names.len() > 25 {
             return Err("at most 25 tools can be described at once".into());
         }
-        let tools = self.context.mcp.tools(&context.user_id).await;
+        let tools = self.permitted_mcp(context).await?;
         let mut found = vec![];
         let mut missing = vec![];
         for name in names {

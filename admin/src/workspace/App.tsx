@@ -21,7 +21,6 @@ import { FilesPage } from "@/pages/Files";
 const FilePage = lazy(() => import("./OutputPreview").then(m => ({ default: m.FilePage })));
 const BotsPage = lazy(() => import("@/pages/Bots").then(m => ({ default: m.BotsPage })));
 const JobsPage = lazy(() => import("@/pages/Jobs").then(m => ({ default: m.JobsPage })));
-const MemoriesPage = lazy(() => import("@/pages/Memories").then(m => ({ default: m.MemoriesPage })));
 const McpPage = lazy(() => import("@/pages/Mcp").then(m => ({ default: m.McpPage })));
 const SkillsPage = lazy(() => import("@/pages/Skills").then(m => ({ default: m.SkillsPage })));
 const WebhooksPage = lazy(() => import("@/pages/Webhooks").then(m => ({ default: m.WebhooksPage })));
@@ -79,7 +78,7 @@ export function WorkspaceApp() {
       <Route path="secrets" element={<Navigate to="/connections?type=credentials" replace />} />
       <Route path="approvals/:id" element={<ApprovalRoute />} />
       <Route path="notifications/open/:at" element={<OpenActivity />} />
-      <Route path="memories" element={<MemoriesPage />} />
+      <Route path="memories" element={<Navigate to="/" replace />} />
       <Route path="skills/library" element={<Alias to="/skills" field="tab" value="templates" />} />
       <Route path="skills" element={<SkillsPage />} />
       <Route path="goals" element={<Navigate to="/jobs" replace />} />

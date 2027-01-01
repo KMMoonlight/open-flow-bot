@@ -50,8 +50,8 @@ export function nextAction(item: ExecutionSummary) {
     case "pausing": return tr("等待当前操作结束");
     case "approval": return tr("等待你确认 {0} 项操作", item.pending_approvals);
     case "question": return tr("等待你回答提问");
-    case "tool_started": return tr("已开始{0}", toolName(item.tool));
-    case "tool_finished": return tr("{0}已返回结果", toolName(item.tool));
+    case "tool_started": return item.tool === "memory" ? "" : tr("已开始{0}", toolName(item.tool));
+    case "tool_finished": return item.tool === "memory" ? "" : tr("{0}已返回结果", toolName(item.tool));
     case "model": return tr("正在生成回复");
     case "sending": return tr("等待模型确认收到补充");
     default: return "";

@@ -40,6 +40,19 @@ describe("in-chat progress",()=>{
     });
     expect(show(info)).not.toHaveProperty("next");
   });
+  it("keeps background memory out of live progress and leaves the receipt folded",()=>{
+    const info=data("tool_started","memory");
+    expect(show(info).current).toBe("正在处理请求");
+    info.steps.push({kind:"tool.finished",tool:"memory",result:"ok",created_at:"",duration_ms:1});
+    expect(show(info).completed).toBe("");
+    const call={id:"x",function:{name:"memory"}};
+    const request={turn_id:"t",role:"assistant",tool_calls:[call]} as Message;
+    const receipt={turn_id:"t",role:"tool",tool_call_id:"x",seq:2} as Message;
+    const history=toolHistory([request,receipt],"t");
+    expect(history.pairs.get(call)).toBe(receipt);
+    expect(history.groups.get(call)).toEqual([call]);
+    expect(history.latest).toBeUndefined();
+  });
   it("summarizes model server errors and preserves other reasons",()=>{
     const failed = {...running,status:"failed"};
     const reason = (error:string) => taskProgress({...failed,error},[],toolHistory([])).current;

@@ -38,14 +38,7 @@ impl ToolRegistry {
             return Err("video_url is required for edit or extend".into());
         }
         let image_url = arguments.get("image_url").and_then(Value::as_str);
-        let use_xai = match self.context.config.video_provider.as_str() {
-            "xai" => true,
-            "generic" => false,
-            _ => {
-                self.context.config.xai_api_key.is_some()
-                    && self.context.config.video_generation_url.is_none()
-            }
-        };
+        let use_xai = self.video_uses_xai();
         if !use_xai && let Ok(id)=crate::agent::turn::execute::REQUEST_ID.try_with(Clone::clone) &&
             sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM tool_runs WHERE request_id=? AND turn_id=? AND remote_job IS NOT NULL)").bind(id).bind(&context.turn_id).fetch_one(&self.context.db).await.map_err(|e|e.to_string())?{
             return Err("视频服务配置已更改，请恢复原服务后核对已有任务。".into())

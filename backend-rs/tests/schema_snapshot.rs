@@ -17,6 +17,11 @@ async fn schemas(browser_enabled: bool) -> String {
     let mut config = Config::build(dir.path().to_path_buf()).unwrap();
     config.browser_enabled = browser_enabled;
     config.tool_search_enabled = true;
+    config.searxng_url = Some("https://search.test".into());
+    config.openai_api_key = Some("fixture".into());
+    config.image_provider = "openai".into();
+    config.video_provider = "generic".into();
+    config.video_generation_url = Some("https://video.test".into());
     let pool = db::connect(&config).await.unwrap();
     let executor = ExecutorClient::new(&config);
     let mcp = McpHub::new(

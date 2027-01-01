@@ -2,17 +2,14 @@ import { tr } from "@/i18n";
 import { PRODUCT_NAME } from "@/brand";
 import { animateList } from "@/components/listMotion";
 import { Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { DesktopProject } from "./DesktopProject";
 import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate, useNavigationType } from "react-router-dom";
 import {
   Users,
   ArrowUpRight,
-  ChevronRight,
   Clock3,
   FolderKanban,
   Blocks,
   Cable,
-  Loader2,
   Menu,
   MessageCircleQuestion,
   Plus,
@@ -32,6 +29,7 @@ import { formatRelative } from "@/api";
 import { useAuth } from "@/auth";
 import { useDialog } from "@/components/useDialog";
 import { BotAvatar, GroupAvatar, UserAvatar, botName } from "./BotAvatar";
+import { RunIndicator } from "./RunIndicator";
 import { WorkspaceProvider, useWorkspace } from "./WorkspaceContext";
 import { unreadByBot } from "./recentConversations";
 import { UnreadCount } from "./UnreadCount";
@@ -185,9 +183,7 @@ function Navigation({ onNavigate: leave, onSearch }: { onNavigate?: () => void; 
                   {live?.state === "approval" && (
                     <ShieldCheck className="shrink-0 text-warning" size={16} strokeWidth={1.5} role="img" aria-label={tr("待确认")} />
                   )}
-                  {live?.state === "running" && (
-                    <Loader2 className="shrink-0 animate-spin text-primary-active" size={16} strokeWidth={1.5} role="img" aria-label={tr("运行中")} />
-                  )}
+                  {live?.state === "running" && <RunIndicator label={tr("运行中")} />}
                 </button>
                 {unread && (
                   <Link to={`/conversations/${unread.conversationId}`} onClick={leave}
@@ -549,13 +545,6 @@ function Shell() {
               <span>{tr("职责与提示词")}</span>
               <p>{activeBot.system_prompt}</p>
             </div>}
-            {onDesktop() && activeBot && <DesktopProject key={activeBot.id} bot={activeBot.id} />}
-            <nav className="ws-detail-links">
-              <Link to="/memories" onClick={() => setDetails(false)}>
-                {tr("记忆")}
-                <ChevronRight size={16} strokeWidth={1.5} />
-              </Link>
-            </nav>
           </aside>
         </>
       )}

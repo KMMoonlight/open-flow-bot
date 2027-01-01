@@ -12,9 +12,6 @@ import type { SecretResponse } from "./api-types/SecretResponse";
 import type { BotResponse } from "./api-types/BotResponse";
 import type { FileTextResponse } from "./api-types/FileTextResponse";
 import type { JobResponse } from "./api-types/JobResponse";
-import type { MemoryHit } from "./api-types/MemoryHit";
-import type { MemoryList } from "./api-types/MemoryList";
-import type { MemorySearch } from "./api-types/MemorySearch";
 import type { TurnResponse } from "./api-types/TurnResponse";
 import type { HookResponse } from "./api-types/HookResponse";
 import type { McpServerResponse } from "./api-types/McpServerResponse";
@@ -113,12 +110,6 @@ export interface JobRunResult {
   status: string;
   run?: JobRun | null;
 }
-
-export type MemoryEntry = MemoryHit;
-
-export type MemoriesResponse = MemoryList;
-
-export type MemorySearchResponse = MemorySearch;
 
 export type Approval = ApprovalResponse;
 

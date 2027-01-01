@@ -231,6 +231,9 @@ function Chat() {
       const card = viewport.querySelector<HTMLElement>(selector);
       if (!card) return;
       observer.disconnect();
+      for (let parent = card.parentElement; parent && parent !== viewport; parent = parent.parentElement) {
+        if (parent instanceof HTMLDetailsElement) parent.open = true;
+      }
       const tall = card.offsetHeight > viewport.clientHeight;
       const field = card.querySelector<HTMLElement>("textarea:enabled, input:enabled, button:enabled");
       const focus = matchMedia("(pointer: coarse)").matches || tall ? card : field ?? card;
@@ -528,6 +531,11 @@ function Chat() {
     !message.id.startsWith("instruction-"));
   const trackedId = tracked ? feed.turn?.id : null;
   const openDetail = trackedId ? () => setDetailTurn(trackedId) : undefined;
+  const trackReading = (viewport: HTMLDivElement, bottomMargin = 64) => {
+    reading.current.top = viewport.scrollTop;
+    pinned.current = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < bottomMargin;
+    if (pinned.current) setUnread(false);
+  };
   const inspect = () => {
     const panels = Array.from(scroll.current?.querySelectorAll<HTMLDetailsElement>("[data-operations]") ?? [])
       .filter(panel => panel.dataset.operations === feed.turn?.id);
@@ -571,10 +579,10 @@ function Chat() {
           ?.scrollIntoView({ behavior: "smooth", block: "start" });
       }}
     />
-    <div ref={scroll} className="ws-chat-scroll" onScroll={({currentTarget: viewport}) => {
-      reading.current.top = viewport.scrollTop;
-      pinned.current = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 64;
-      if (pinned.current) setUnread(false);
+    <div ref={scroll} className="ws-chat-scroll" onScroll={event => trackReading(event.currentTarget)} onClick={event => {
+      if (!(event.target instanceof Element && event.target.closest(".ws-tool-history:not([name]) summary"))) return;
+      pinned.current = false;
+      requestAnimationFrame(() => { if (scroll.current) trackReading(scroll.current, 1); });
     }}>
       <div className="ws-chat-column">
         {branch?.source_id && <div className="ws-branch-origin">
@@ -593,7 +601,7 @@ function Chat() {
                     <InlineReview key={shown.turn_id} turn={shown.turn_id} token={token} refresh={feed.refresh}
                       onEdit={target=>void targetResult(shown,{ ...target, edition })}/>
                   </Suspense>} />
-              {earlier.data?.anchor === message.id && earlier.data.action.status !== "pending" &&
+              {earlier.data?.anchor === message.id && earlier.data.action.tool === "ask_user" && earlier.data.action.status !== "pending" &&
                 <AnsweredQuestion item={earlier.data.action} />}
               {message.role==="user"&&message.id.startsWith(askPrefix)&&message.id!==askPrefix+focusDelegation&&
                 <Delegated chat={id} board={message.id.slice(askPrefix.length)} refresh={feed.refresh}/>}</Fragment>
@@ -602,7 +610,7 @@ function Chat() {
           {waiting && feed.turn && <PendingActions key={feed.turn.id} turnId={feed.turn.id} token={token} onJobRemoval={showJobRemoval}
             target={approvalTurn === feed.turn.id && !recorded ? approval : null}
             onDone={feed.refresh} />}
-          {earlierId && earlier.loading && <p role="status">{tr("正在定位原提问…")}</p>}
+          {earlierId && earlier.loading && <p role="status">{tr("正在定位处理记录…")}</p>}
           {earlier.error && <ErrorBanner message={earlier.error} onRetry={earlier.reload} />}
           {!waiting && progress}
         </div>

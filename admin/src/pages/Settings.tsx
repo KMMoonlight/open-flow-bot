@@ -75,7 +75,6 @@ interface EditState extends Record<Limit["key"], string> {
   model_provider: string;
   busy_send_mode: Settings["busy_send_mode"];
   approval_mode: string;
-  auto_memory: boolean;
   system_prompt: string;
   always_allow_commands: string;
   deny_commands: string;
@@ -87,7 +86,6 @@ function toEdit(settings: Settings): EditState {
     model: settings.model,
     model_provider: settings.model_provider,
     busy_send_mode: settings.busy_send_mode,
-    auto_memory: settings.auto_memory,
     max_steps: String(settings.max_steps),
     daily_token_budget: String(settings.daily_token_budget),
     input_cost_per_million: String(settings.input_cost_per_million),
@@ -95,9 +93,28 @@ function toEdit(settings: Settings): EditState {
     system_prompt: settings.system_prompt,
     scheduler_paused: settings.scheduler_paused,
     approval_mode: settings.approval_enabled ? settings.approval_mode : "off",
-    always_allow_commands: settings.always_allow_commands.join("\n"),
-    deny_commands: settings.deny_commands.join("\n"),
+    always_allow_commands: formatRules(settings.always_allow_commands),
+    deny_commands: formatRules(settings.deny_commands),
   };
+}
+
+function formatRules(rules: string[]) {
+  return rules.map(rule => /[\r\n]|^"/.test(rule) ? JSON.stringify(rule) : rule).join("\n");
+}
+
+function parseRules(value: string) {
+  return value.split("\n").map(line => {
+    const rule = line.trim();
+    if (rule.startsWith('"')) {
+      try {
+        const decoded: unknown = JSON.parse(rule);
+        if (typeof decoded === "string") return decoded;
+      } catch {
+        return rule;
+      }
+    }
+    return rule;
+  }).filter(Boolean);
 }
 
 const policies: Record<string, string> = localizedLabels({
@@ -113,7 +130,6 @@ function savedMessage(changes: Partial<Settings>, settings: Settings) {
   if (changes.approval_mode) labels.push(tr("工具审批已设置为「{0}」", policies[settings.approval_mode]));
   if (changes.system_prompt !== undefined) labels.push(tr("系统提示词已保存"));
   if (changes.model !== undefined) labels.push(tr("账号偏好模型已更新"));
-  if (changes.auto_memory !== undefined) labels.push(settings.auto_memory ? tr("自动记忆已开启") : tr("自动记忆已关闭"));
   if (changes.scheduler_paused !== undefined) labels.push(settings.scheduler_paused ? tr("定时调度已暂停") : tr("定时调度已恢复"));
   if (changes.always_allow_commands || changes.deny_commands) labels.push(tr("命令规则已保存"));
   if (changes.daily_token_budget !== undefined) labels.push(settings.daily_token_budget
@@ -191,16 +207,9 @@ export function SettingsPage() {
     try {
       const values: Partial<Settings> = {
         ...(followUps ? { busy_send_mode: form.busy_send_mode } : {}),
-        auto_memory: form.auto_memory,
         system_prompt: form.system_prompt,
-        always_allow_commands: form.always_allow_commands
-          .split("\n")
-          .map((line) => line.trim())
-          .filter(Boolean),
-        deny_commands: form.deny_commands
-          .split("\n")
-          .map((line) => line.trim())
-          .filter(Boolean),
+        ...(form.always_allow_commands !== saved.always_allow_commands ? { always_allow_commands: parseRules(form.always_allow_commands) } : {}),
+        ...(form.deny_commands !== saved.deny_commands ? { deny_commands: parseRules(form.deny_commands) } : {}),
         scheduler_paused: form.scheduler_paused,
       };
       for (const { key } of limits) values[key] = Number(form[key]);
@@ -302,27 +311,17 @@ export function SettingsPage() {
                   {Object.entries(policies).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                 </Select>
               </Field>
-              <div className="mt-2 divide-y divide-hairline sm:mt-0 sm:flex sm:gap-8 sm:divide-y-0">
-                <Toggle
-                  checked={form.auto_memory}
-                  onChange={(value) => set("auto_memory", value)}
-                  label={tr("自动记忆")}
-                />
-                <Toggle
-                  checked={form.scheduler_paused}
-                  onChange={(value) => set("scheduler_paused", value)}
-                  label={tr("暂停调度器")}
-                />
-              </div>
+              <Toggle
+                checked={form.scheduler_paused}
+                onChange={(value) => set("scheduler_paused", value)}
+                label={tr("暂停调度器")}
+              />
             </div>
             {form.approval_mode === "smart" && (
               <p id="smart-review-help" className="mt-2 text-[13px] text-ink-muted">
                 {tr("普通搜索和读取直接执行。部分操作会额外调用模型，涉及敏感权限或判断不明确时请你确认。")}
               </p>
             )}
-            <p className="mt-2 text-[13px] text-ink-muted">
-              {tr("自动记忆可能额外调用模型。关闭后仍可使用已有记忆。")}
-            </p>
           </section>
 
           <NotificationSettings />
@@ -353,17 +352,17 @@ export function SettingsPage() {
               </Field>
               {devMode && (
                 <div className="grid gap-2 sm:grid-cols-2">
-                  <Field label={tr("自动放行的命令")}>
+                  <Field label={tr("自动放行（精确匹配）")}>
                     <Textarea
                       value={form.always_allow_commands}
                       onChange={(event) =>
                         set("always_allow_commands", event.target.value)
                       }
-                      placeholder={"git status\nls *"}
+                      placeholder={"git push origin main"}
                       className="min-h-20 font-mono text-[12px]"
                     />
                   </Field>
-                  <Field label={tr("自动拦截的命令")}>
+                  <Field label={tr("自动拦截（支持通配符）")}>
                     <Textarea
                       value={form.deny_commands}
                       onChange={(event) => set("deny_commands", event.target.value)}

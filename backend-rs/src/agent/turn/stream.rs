@@ -36,6 +36,7 @@ pub(crate) struct StreamInputs<'a> {
 
 #[derive(Clone)]
 pub(crate) struct ProviderCall {
+    pub route: Option<(String, String)>,
     pub message_id: String,
     pub message_seq: i64,
     pub text: String,
@@ -520,6 +521,7 @@ impl AgentRuntime {
         let mut calls: Vec<ToolCall> = vec![];
         let mut reasoning: Vec<Value> = vec![];
         let mut provider_error: Option<String> = None;
+        let mut route = None;
         'providers: for (provider_index, provider_name) in provider_names.iter().enumerate() {
             let mut plan = self.plan_attempt(&inputs, provider_name, messages).await?;
             if let Some(effort) = pinned.and_then(|(choice, _)| choice.effort.as_ref())
@@ -590,6 +592,7 @@ impl AgentRuntime {
                 calls = run.calls;
                 reasoning = run.reasoning;
                 if run.error.is_none() {
+                    route = Some((plan.name.clone(), plan.model.clone()));
                     if let Some((input_tokens, output_tokens)) = run.usage {
                         *input_tokens_total += input_tokens;
                         *output_tokens_total += output_tokens;
@@ -693,6 +696,7 @@ impl AgentRuntime {
         }
 
         Ok(Some(ProviderCall {
+            route,
             masked_arguments: draft.masked_arguments,
             message_id,
             message_seq,

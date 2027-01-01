@@ -33,6 +33,12 @@ struct TurnProgress {
     requested_job_call: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     direct_reads_after: Option<usize>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    declined: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    smart_allowed: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    unavailable: Vec<String>,
     in_batch: bool,
     memory_handled: bool,
     observed_tools: Vec<String>,

@@ -236,6 +236,56 @@ async fn settings_roundtrip_and_validation() {
 }
 
 #[tokio::test]
+async fn automatic_memory_is_not_a_user_or_bot_setting() {
+    let (_dir, state) = test_state().await;
+    let token = pair(&state).await;
+    personal_agent_backend::db::settings::set(&state.db, "default", "auto_memory", "false")
+        .await
+        .unwrap();
+    assert!(
+        personal_agent_backend::db::bots::set_settings_json(
+            &state.db,
+            "default",
+            "default",
+            r#"{"auto_memory":false,"max_steps":7}"#,
+            &personal_agent_backend::db::now_iso(),
+        )
+        .await
+        .unwrap()
+    );
+    let app = routes::app(state);
+    for (uri, body) in [
+        (
+            "/v1/settings",
+            serde_json::json!({"values":{"auto_memory":false}}),
+        ),
+        (
+            "/v1/bots/default/settings",
+            serde_json::json!({"auto_memory":false}),
+        ),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(request("GET", uri, Some(&token), None))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let value = body_json(response).await;
+        let settings = value.get("settings").unwrap_or(&value);
+        assert!(settings.get("auto_memory").is_none());
+        if uri.contains("/bots/") {
+            assert_eq!(settings["max_steps"], 7);
+        }
+        let response = app
+            .clone()
+            .oneshot(request("PUT", uri, Some(&token), Some(body)))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+}
+
+#[tokio::test]
 async fn fresh_install_has_no_default_model() {
     let dir = TempDir::new().unwrap();
     let mut config = Config::build(dir.path().to_path_buf()).unwrap();

@@ -13,6 +13,28 @@
 | 需要多人协作 | 点名后选择「安排协作」，或打开协作项目 | 原对话中的汇总、按版本反馈、轮流接手 |
 | 需要沿用已有现场 | 工作台或项目登录 | 同一编程会话、指定站点 |
 
+## 2027-01-01 工具审批与恢复
+
+使用隔离的本地 API、执行器、临时账号和数据目录。前端为生产预览，Chromium 视口 1366 × 768。原问题在命令风险测试中复现，带引号的替换文本被当成了文件重定向。整改覆盖工具可用性、参数与权限、实际后果、审批决定和恢复执行，规则见[审批](reference.md#审批)。
+
+| 场景 | 验收结果 |
+| --- | --- |
+| 搜索未配置时查阅新闻 | 在严格模式重放截图中的完整命令。服务端退回未请求的环境探测，没有执行命令或产生审批。网页提取直连 Python 官网成功。模拟搜索端点返回 503 后，下一步改用网页提取，新回合恢复搜索入口 |
+| 主动检查环境与只读管道 | 主动要求检查环境时显示凭证、私钥或环境变量风险，中英文均核对。拒绝后命令未执行。日志中匹配 reboot 和 shutdown 的管道实际返回 2 次，无审批 |
+| 失败和恢复 | 十个无效调用没有产生审批或写入。第二个浏览器会话拒绝删除，同轮用另一种路径写法重试仍只有一条审批，原文件保留。旧链接能定位拒绝回执。并发保存两条授权均保留，工具撤权后旧审批不能执行 |
+| 有副作用的操作 | 真实文件创建、追加、覆盖、移动、版本变化和伪造参数，技能创建和重名，待办清空，计划运行，后台进程输入，以及本地测试站点的密码输入、提交、下载和拒绝均通过。模型及服务故障由测试脚本控制 |
+| 桌面恢复 | macOS Seatbelt、本地网关和桌面宿主配合模拟模型，重启后已批准命令执行一次，私聊文件汇总、群主重开与重复回复检查通过 |
+
+后端在 `backend-rs/` 使用 Rust 1.100.1、`CARGO_PROFILE_DEV_DEBUG=0` 和 `CARGO_TARGET_DIR=/private/tmp/wency-approval-build`。执行 `cargo +1.100.1 test --locked --offline --no-fail-fast --lib --test approvals --test hooks --test mcp --test jobs --test tools --test inference_tools --test subagents --test tool_host --test schema_snapshot --test providers`，341 项单元测试和 100 项集成测试通过。注册表测试遍历 38 个内置工具的 87 个工具与动作组合，检查默认风险、可用范围、参数和审批模式。新增路径归一化和图片路径兼容检查后，定向复验 43 项单元测试及 51 项集成测试通过，重叠项未累加。
+
+在 `admin/` 执行 `npm test -- src/workspace/approvalText.test.ts src/workspace/executionText.test.ts src/workspace/delivery.test.ts`，30 项通过。`npm run lint`、`npm run build -- --outDir /private/tmp/wency-approval-dist2` 及仓库根目录的 `node --test browser/effects.test.cjs` 通过。使用 Playwright 的 Chromium，配置 `WEB_TEST_PREVIEW=1`，`WENCY_TEST_DIST` 指向上述构建，`WENCY_TEST_API` 和 `WENCY_TEST_EXECUTOR` 指向上述构建目录中 `debug/api` 和 `debug/executor`。运行 `WENCY_CHECK_PUBLIC_WEB=1 npm run test:approvals` 与 `node scripts/check-local-runtime.mjs /private/tmp/wency-approval-build/debug` 通过。
+
+调整网页工具选择后复验 `npm run test:decisions -- --web-only`、`WENCY_CHECK_PUBLIC_WEB=1 node scripts/check-approval-flow.mjs`、`node scripts/check-smart-approval.mjs`。确认两台电脑上的提问和授权相互独立，拒绝后按钮消失、回执仍可定位，过期后提交无效。旧用例把回执和操作按钮当成同一条待处理项，已分别检查按钮移除和拒绝记录保留。
+
+真实模型验收使用本地 MLX 和 Qwen3-1.7B-4bit，开启推理，温度为 0，使用临时模型端口运行 `WENCY_TEST_MODEL_PORT=<端口> node scripts/check-approval-live.mjs`，非默认模型名通过 `WENCY_TEST_MODEL_NAME` 传入。首轮模型把工作区文件拼成固定绝对路径，网页任务也曾误用文件工具。统一工作区路径并明确区分网页与本地工具后，模型读取合成订单文件一次，正确回复 K-26。未配置搜索服务时，另一个会话只调用一次网页提取，返回的标题和完整网址与实际抓取结果逐项一致。两次请求的审批记录均为零，页面刷新后核对回复并截图，保存到 `admin/test-results/approval-live-orders.png` 和 `admin/test-results/approval-live-news.png`。
+
+本地小模型在关闭推理时曾重复请求网页并输出工具调用文本。开启推理后也曾误解标题问题，补充网页返回字段的说明后，同一标题请求通过。最终验证覆盖上述场景，不能保证任意模型、脚本和网站均能正确判断。外部工具使用受控服务和契约测试，未连接生产账号或逐个调用收费供应商，未发布到生产。
+
 ## 2027-01-01 电脑端 CI 复验
 
 [CI 工作流](../.github/workflows/ci.yml)的界面验收以 1366 × 768 为最低视口。用独立电脑浏览器会话检查草稿、跨会话恢复、暂停和停止。旧记录中的手机视口不再是验收条件。前端构建和后端测试、离线评测、Linux 隔离与 macOS 工作台仍独立验收。
@@ -337,6 +359,20 @@
 参考 [Codex 的逐题回答交互](https://github.com/openai/codex/blob/main/codex-rs/tui/src/bottom_pane/request_user_input/mod.rs)，将选项与自填分开，最后一题统一提交。在 390 × 844 下，「手机确认一下方向」的双选项单选卡从 257px 降到 186px，选项整行可点，高度至少 44px。权限审批沿用原交互。
 
 隔离构建和 `npm run lint` 通过。本地 Rust API、模拟模型和 Chromium 生产预览复验了桌面键盘、手机触控、自填切换、前后翻题、跳过、提交失败重试、另一端回答后重新联网和单独批准写入。320 × 395 仅用于检查矮窗口可操作性。真机键盘和线上环境待验证。
+
+#### 助手运行提示 · 2027-01-01
+
+原先等待时仅显示转圈图标，正文开始输出后聊天区没有运行标记。现在等待时使用 24px 旋转图案和当前动作，正文输出时保留 16px 图案。运行标记用两组交替伸缩的图形表现进度，操作按钮仍用原图标。侧栏、群聊和侧问复用小号图案。系统切换到「减少动态效果」时，图案和文字立即静止。
+
+在 `admin/` 运行 `npm run lint`、`npm run build -- --outDir "$WENCY_TEST_DIST"`、`npm test -- src/workspace/delivery.test.ts src/workspace/taskProgress.test.ts src/workspace/turnState.test.ts`（29 项）、`WEB_TEST_PREVIEW=1 npm run test:progress -- --process-only` 和 `WEB_TEST_PREVIEW=1 node scripts/check-conversation-menu.mjs` 通过。使用本地 Rust API、临时账号、模拟模型与执行器及 Chromium 生产预览。1366 × 768 下检查深浅主题、中英文、读取文件、等待回答、流式输出、停止、结束折叠、侧栏未读和动态偏好切换。另从输入框发送侧问和群聊点名，核对开始和回复后图案的显隐。未验证真实模型、原生客户端或线上部署。
+
+#### 运行结束后合并过程记录 · 2027-01-01
+
+在原用例中复现三段思考和三次工具调用结束后仍占五行。加入一次命令审批后，七项过程收在一行「执行过程」里，展开后按原顺序查看思考、命令、审批结果和工具回执。运行中继续跟随最新一段。正文和提问记录留在原处。刷新和查看历史任务时默认收起。
+
+在 `f0c831d` 上叠加本次改动的隔离副本中，使用本地 Rust API、临时账号、模拟模型与执行器、Chromium 生产预览。在 `admin/` 运行 `npm run lint`、`npm run build -- --outDir "$WENCY_TEST_DIST"`、`npm test -- src/workspace/delivery.test.ts src/workspace/taskProgress.test.ts`（25 项）和 `WEB_TEST_PREVIEW=1 npm run test:progress -- --process-only` 通过。1366 × 768 和 1440 × 1000 下检查中英文、鼠标、键盘、处理记录、同批提问和历史任务。展开和刷新后模拟命令执行次数仍为一次。
+
+1366 × 768 下另用模拟消息复现展开 18 项过程后自动滚到底部，修复后标题位置保持不变。模拟回复中断，点击「操作结果待核对」能直接展开并聚焦缺少回执的写入。未验证真实模型、原生客户端和线上部署。
 
 #### 输出中跟随最新过程 · 2027-01-01
 

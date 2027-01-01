@@ -41,7 +41,7 @@ function ProcessDetails({ name, label, latest, size, children, ...props }: React
   </details>;
 }
 
-function ToolRecord({ call, result, active }: { call:ToolCall; result?:Message; active:boolean }) {
+function ToolRecord({ call, result, active, standalone }: { call:ToolCall; result?:Message; active:boolean; standalone:boolean }) {
   const name = call.name || call.function?.name || tr("工具调用");
   const args = call.arguments ?? call.function?.arguments ?? {};
   const receipt = result?.approval;
@@ -52,7 +52,8 @@ function ToolRecord({ call, result, active }: { call:ToolCall; result?:Message; 
   </>;
   return <>
     {question && <QuestionRecord id={receipt.id} status={receipt.status} action={args} output={result.content} />}
-    <details className="ws-tool-result ws-call" data-operations={receipt && result?.turn_id}
+    <details className="ws-tool-result ws-call" data-approval-id={question ? undefined : receipt?.id}
+      tabIndex={receipt && !question ? -1 : undefined} data-operations={standalone ? result?.turn_id : undefined}
       data-write={mayWrite(call) ? result ? "recorded" : "pending" : undefined}>
       <summary><Wrench size={16} strokeWidth={1.5}/><span title={name.startsWith("mcp__") ? name : undefined}>{question ? tr("查看提问原始记录") : toolName(name)}</span>
         {!question && (receipt || !result) && <span className="ws-call-state">{receipt ? approvalLabel(receipt.status,false) :
@@ -65,7 +66,7 @@ function ToolRecord({ call, result, active }: { call:ToolCall; result?:Message; 
     </details>
   </>;
 }
-import { messageBody, outputText, reasoningText, userText } from "./messageText";
+import { messageBody, outputText, userText } from "./messageText";
 import { Speak } from "./Voice";
 
 export type ReplyAction = (message: Message) => void;
@@ -88,7 +89,6 @@ export function MessageView({ message:original, bot, botName, token, results, ac
   const raw = messageBody(message);
   const content = message.role === "user" ? userText(raw, message.attachments) : outputText(raw);
   const calls = callsOf(message);
-  const reasoning = reasoningText(message.reasoning);
   const processName = active ? "process-" + message.turn_id : undefined;
   async function copy() {
     try { await navigator.clipboard.writeText(content); toast.push(tr("已复制")); }
@@ -106,19 +106,30 @@ export function MessageView({ message:original, bot, botName, token, results, ac
   const attached = completed || inline ? null : attachments;
   const showBubble = Boolean(content || attached);
   const supplement = message.role === "user" && message.id.startsWith("instruction-");
-  const record = (call: ToolCall, index: number) =>
-    <ToolRecord key={index} call={call} result={results.pairs.get(call)} active={active} />;
-  const operations = calls.map((call, index) => {
-    if (!message.turn_id || results.pairs.get(call)?.approval) return record(call, index);
-    const group = results.groups.get(call);
+  const renderProcess = (anchor: Message | ToolCall, index: string | number) => {
+    const group = results.groups.get(anchor);
     if (!group) return null;
-    const rows = group.map((item, i) => !active || results.pairs.has(item) ? record(item, i) : null).filter(Boolean);
+    const first = group[0];
+    const standalone = group.length === 1 && (typeof first === "string" || !message.turn_id || !!results.pairs.get(first)?.approval);
+    const rows = group.map((step, i) => {
+      const key = standalone ? index : i;
+      if (typeof step === "string") return <ProcessDetails key={key} className="ws-reasoning" name={processName}
+        label={tr("思考过程")} latest={results.latest === group} size={step.length}>
+        <Markdown>{step}</Markdown>
+      </ProcessDetails>;
+      const result = results.pairs.get(step);
+      if (active && !result) return null;
+      return <ToolRecord key={key} call={step} result={result} active={active} standalone={standalone} />;
+    }).filter(Boolean);
     if (!rows.length) return null;
+    if (standalone) return rows[0];
     return <ProcessDetails key={index} className="ws-tool-history" data-operations={message.turn_id}
       name={processName} label={tr("执行过程 · {0} 项", rows.length)} latest={results.latest === group} size={rows.length}>
       {rows}
     </ProcessDetails>;
-  }).filter(Boolean);
+  };
+  const reasoning = !selected && renderProcess(original, "reasoning");
+  const operations = calls.map(renderProcess).filter(Boolean);
   const reply = message.role === "assistant" && !message.is_draft &&
     (!!message.delivery || !!outputs.length || (!calls.length && showBubble));
   if (message.role==="assistant" && !reply && !showBubble && !reasoning && !operations.length) return null;
@@ -176,10 +187,7 @@ export function MessageView({ message:original, bot, botName, token, results, ac
         </div>}
         {last.more && <Link to={taskLink(last)}>{tr("查看后续版本")}</Link>}
       </section>}
-      {reasoning && <ProcessDetails className="ws-reasoning" name={processName}
-        label={tr("思考过程")} latest={results.latest === message} size={reasoning.length}>
-        <Markdown>{reasoning}</Markdown>
-      </ProcessDetails>}
+      {reasoning}
       {showBubble && <div className="ws-message-bubble">
         {content ? message.role === "assistant" ? <Markdown>{content}</Markdown> : <p className="ws-user-text">{content}</p> : null}
         {attached}

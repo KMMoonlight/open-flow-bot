@@ -142,6 +142,91 @@ impl SkillStore {
         read_skill(&directory).ok_or_else(|| "skill could not be read back".to_string())
     }
 
+    pub(crate) fn change_scope(
+        &self,
+        args: &serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        let name = args["name"].as_str().unwrap_or_default();
+        let action = args["action"].as_str().unwrap_or_default();
+        if !valid_name(name) || self.installed_exists(name) {
+            return Err("请核对个人技能名称。".into());
+        }
+        let root = self.root.join(name);
+        if root.is_symlink() {
+            return Err("invalid skill path".into());
+        }
+        let mut current = Vec::new();
+        if action == "update" {
+            let previous = if root.join("SKILL.md").is_file() {
+                let raw = self.read_file(name, "SKILL.md")?;
+                document::split(&raw)
+                    .ok()
+                    .map(|(head, _)| document::stored_header(head))
+            } else {
+                None
+            };
+            document::render(
+                name,
+                args["description"].as_str().unwrap_or_default(),
+                args["content"].as_str().unwrap_or_default(),
+                args["pinned"].as_bool(),
+                previous,
+            )?;
+        }
+        if action == "write_file" && args["content"].as_str().is_some_and(|s| s.len() > 200_000) {
+            return Err("skill file is larger than 200KB".into());
+        }
+        if !root.is_dir() && action != "update" {
+            return Err("skill not found".into());
+        }
+        if matches!(action, "delete_file" | "write_file") {
+            let (_, path) = self.skill_target(name, args["path"].as_str().unwrap_or_default())?;
+            if path.is_file() || action == "delete_file" {
+                current.push(path);
+            } else if path.exists() {
+                return Err("not a file".into());
+            }
+        } else if action == "delete" {
+            let mut dirs = vec![root.clone()];
+            while let Some(dir) = dirs.pop() {
+                for entry in std::fs::read_dir(dir).map_err(|e| e.to_string())? {
+                    let path = entry.map_err(|e| e.to_string())?.path();
+                    if path.is_symlink() {
+                        return Err("invalid skill path".into());
+                    }
+                    if path.is_dir() {
+                        dirs.push(path);
+                    } else {
+                        current.push(path);
+                    }
+                }
+            }
+        } else if root.join("SKILL.md").exists() {
+            current.push(root.join("SKILL.md"));
+        }
+        current.sort();
+        let mut states = Vec::new();
+        for path in current {
+            let metadata = path.symlink_metadata().map_err(|e| e.to_string())?;
+            if !metadata.is_file()
+                || !path
+                    .canonicalize()
+                    .map_err(|e| e.to_string())?
+                    .starts_with(root.canonicalize().map_err(|e| e.to_string())?)
+            {
+                return Err("invalid skill file".into());
+            }
+            use sha2::{Digest, Sha256};
+            let mut hash = Sha256::new();
+            let mut file = std::fs::File::open(&path).map_err(|e| e.to_string())?;
+            std::io::copy(&mut file, &mut hash).map_err(|e| e.to_string())?;
+            states.push((path, format!("{:x}", hash.finalize())));
+        }
+        Ok(
+            serde_json::json!({"kind":action,"version":crate::auth::hash_token(&serde_json::json!([root.exists(),states]).to_string())}),
+        )
+    }
+
     pub fn archive(&self, name: &str) -> Result<bool, String> {
         if !valid_name(name) {
             return Err("invalid skill name".into());

@@ -50,3 +50,9 @@ it("shows the reviewed skill and its bundled files in the installation approval"
     "brief", "对话附件", "2", "read_file", "scripts/render.py", "requirements.txt", "3",
   ]);
 });
+
+it("keeps the target and effect visible in confirmation summaries", () => {
+  expect(operationFields({ action:"write",id:"p1",data:"yes" },"process").map(f=>f.text)).toEqual(["p1","yes","write"]);
+  expect(operationFields({ action:"remove",substring:"旧地址",matched_count:3 },"memory").map(f=>f.text)).toEqual(["3","旧地址","remove"]);
+  expect(operationFields({ action:"press",key:"Enter",selector:"#send" },"browser").map(f=>f.text)).toEqual(["#send","Enter","press"]);
+});

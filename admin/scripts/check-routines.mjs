@@ -20,7 +20,7 @@ await fixture(
     const content = "这次对比 私人客户甲.csv 和乙，列三点，注明来源";
     await request(
       "/bots/" + dev.id + "/settings",
-      { model_provider: "openai", model: "memory-demo", auto_memory: true, allowed_tools: ["memory", "read_file"] },
+      { model_provider: "openai", model: "memory-demo", allowed_tools: ["memory", "read_file"] },
       { method: "PUT" }
     );
     await ask(content);
@@ -31,14 +31,14 @@ await fixture(
     await request("/routines/skill", {}, {status:404});
     await ask("我习惯先看结论再核对出处");
     await until(async () => (await request("/memory-control")).entries.some(m => m.entry.source === "auto" && m.state === "active"), "自动记忆生效");
-    const memory = await page("/memories", false, false, ctx.alice, {width:1366,height:768});
-    await memory.getByText("今后优先给结论再列出处", {exact:true}).waitFor();
-    assert.equal(await button(memory, "添加记忆").count(), 0);
-    await button(memory, "纠正或共享").click();
-    await memory.getByLabel("到期时间").fill("2099-01-01T01:02");
-    await button(memory, "保存范围").click();
-    await button(memory, "纠正或共享").waitFor();
-    await memory.close();
+    const pending = await request("/memory-control");
+    assert.equal(pending.entries.length, 1);
+    const saved = pending.entries[0];
+    assert.equal(saved.entry.content, "今后优先给结论再列出处");
+    await request("/memory-control", {
+      action: "edit", bot_id: dev.id, id: saved.entry.id, revision: saved.revision,
+      content: saved.entry.content, confirm: true, expires_at: "2099-01-01T01:02:00Z",
+    });
     const center = await request("/memory-control");
     assert.equal(center.entries.length, 1);
     const m = center.entries[0];
@@ -375,7 +375,7 @@ await fixture(
   true,
   {
     features: ["memory_control"],
-    apiEnv: () => ({ SCHEDULER_ENABLED: "1", SCHEDULER_INTERVAL_SECONDS: "1" }),
+    apiEnv: () => ({ AUTO_MEMORY: undefined, SCHEDULER_ENABLED: "1", SCHEDULER_INTERVAL_SECONDS: "1" }),
     releaseAll() { pendingRun?.release(); },
     async onRequest(messages, res, payload) {
       if (messages[0]?.content.startsWith("You extract durable")) {

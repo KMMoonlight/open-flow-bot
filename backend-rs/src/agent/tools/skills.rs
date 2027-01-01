@@ -104,6 +104,11 @@ impl ToolRegistry {
             .get("name")
             .and_then(Value::as_str)
             .unwrap_or_default();
+        if let Some(expected) = arguments.get("_wency_effect")
+            && &skills.change_scope(arguments)? != expected
+        {
+            return Err("技能已变化，请重新核对。".into());
+        }
         let result = match action {
             "create" | "update" => {
                 let description = arguments

@@ -171,6 +171,7 @@ impl AgentRuntime {
         let message_id = uuid::Uuid::new_v4().simple().to_string();
         let message_seq = self.begin_assistant_draft(t, &message_id).await?;
         Ok(Some(ProviderCall {
+            route: None,
             masked_arguments: true,
             message_id,
             message_seq,

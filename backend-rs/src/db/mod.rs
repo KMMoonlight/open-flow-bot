@@ -167,13 +167,6 @@ async fn seed_settings(pool: &SqlitePool, config: &Config) -> Result<()> {
     .bind(&config.approval_mode)
     .execute(pool)
     .await?;
-    sqlx::query(
-        "INSERT INTO settings(key, value) VALUES('auto_memory', ?)
-         ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE settings.value<>excluded.value",
-    )
-    .bind(config.auto_memory.to_string())
-    .execute(pool)
-    .await?;
     Ok(())
 }
 

@@ -32,6 +32,8 @@ describe("execution text", () => {
 
   it("reports a question and an approval with their own entry points", () => {
     expect(nextAction(sample)).toBe("已开始读取文件");
+    expect(nextAction({ ...sample, tool: "memory" })).toBe("");
+    expect(nextAction({ ...sample, action: "tool_finished", tool: "memory" })).toBe("");
     const waiting = { ...sample, status: "waiting_approval", pending_approvals: 2, action: "approval" };
     expect(live(waiting)).toBe(true);
     expect(nextAction(waiting)).toBe("等待你确认 2 项操作");

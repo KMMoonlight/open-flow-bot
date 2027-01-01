@@ -57,6 +57,8 @@ export function clarification(action: unknown) {
 }
 
 const fieldNames: Record<string,string> = localizedLabels({
+  matched_count:"匹配条数", data:"写入内容", substring:"匹配内容", selector:"网页控件", key:"按键", site:"站点", submit:"同时提交",
+  operation:"操作类型", method:"方法", code:"代码",
   command:"命令", cwd:"运行目录", path:"路径", from:"来源", to:"目标", url:"网址", target:"目标",
   recipient:"接收人", recipients:"接收人", channel:"接收群", subject:"主题", action:"操作",
   body:"正文", text:"正文", content:"内容", attachments:"附件", scope:"范围",
@@ -93,6 +95,9 @@ export function operationFields(action: unknown, tool?: string): OperationField[
     });
   }
   const fields = fieldsFor(args, tool);
+  if (tool === "process" && typeof args.id === "string") {
+    fields.unshift({ key: "id", name: tr("进程编号"), text: args.id });
+  }
   if (tool !== "cronjob" || !args.current_plan || typeof args.current_plan !== "object") return fields;
   const current = args.current_plan as Record<string, unknown>;
   const previous = fieldsFor(current).filter(({ key }) => {

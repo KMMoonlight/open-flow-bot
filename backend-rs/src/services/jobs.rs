@@ -104,6 +104,23 @@ pub fn serialize_job(row: &JobRow) -> Value {
     serde_json::to_value(JobResponse::from(row)).unwrap_or(Value::Null)
 }
 
+pub(crate) fn approval_scope(row: &JobRow) -> Value {
+    let mut scope = serialize_job(row);
+    if let Some(fields) = scope.as_object_mut() {
+        for key in [
+            "active_run_id",
+            "retry_count",
+            "next_run_at",
+            "last_run_at",
+            "last_status",
+            "updated_at",
+        ] {
+            fields.remove(key);
+        }
+    }
+    scope
+}
+
 pub struct JobInput<'a> {
     pub user_id: &'a str,
     pub bot_id: &'a str,

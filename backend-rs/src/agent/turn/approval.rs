@@ -23,6 +23,8 @@ pub(crate) struct ApprovalInputs<'a> {
     pub provider: &'a str,
     pub model: &'a str,
     pub max_steps: usize,
+    pub available: &'a [serde_json::Value],
+    pub model_generated: bool,
     pub hook_blocked: HashMap<String, String>,
     pub hook_approved: &'a HashMap<String, String>,
 }
@@ -38,7 +40,104 @@ pub(crate) enum Resolved {
 
 pub(super) const CHANGED: &str = "操作对象、权限或预算已变化，请核对后重新发起。";
 
+pub(super) fn fingerprint(call: &ToolCall) -> String {
+    let mut args = call.arguments.clone();
+    let mut name = call.name.as_str();
+    if let Some(fields) = args.as_object_mut() {
+        for key in ["_wency_effect", "_wency_once", "_expected_version"] {
+            fields.remove(key);
+        }
+        if name == "cronjob" {
+            fields.remove("current_plan");
+        }
+        if name == "shell"
+            || (name == "process" && fields.get("action").is_some_and(|v| v == "start"))
+        {
+            name = "shell";
+            let command = fields
+                .get("command")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .trim();
+            let cwd = fields
+                .get("cwd")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .trim();
+            let cwd = cwd.trim_end_matches('/').trim_end_matches("/.");
+            args = json!([command, if cwd == "." { "" } else { cwd }]);
+        }
+    }
+    crate::auth::hash_token(&json!([name, args]).to_string())
+}
+
+fn context(turn: &TurnRow) -> crate::agent::tools::ToolCallContext {
+    crate::agent::tools::ToolCallContext {
+        conversation_id: turn.conversation_id.clone(),
+        turn_id: turn.id.clone(),
+        user_id: turn.user_id.clone(),
+        bot_id: turn.bot_id.clone(),
+        workspace_subdir: turn.workspace_subdir.clone(),
+    }
+}
+
 impl AgentRuntime {
+    async fn preflight(&self, turn: &TurnRow, call: &ToolCall) -> Result<(), String> {
+        self.registry
+            .validate_call(&call.name, &call.arguments, &context(turn))
+            .await?;
+        if (call.name == "shell" || call.name == "process" && call.arguments["action"] == "start")
+            && call.arguments["command"]
+                .as_str()
+                .is_some_and(crate::agent::policy::environment_probe)
+        {
+            let requests = crate::db::messages::turn_user_inputs(&self.db, &turn.id)
+                .await
+                .map_err(|e| e.to_string())?;
+            let explicit = requests.iter().any(|s| {
+                let request = crate::services::memories::user_request(s).to_lowercase();
+                request.starts_with("/shell ")
+                    || request.starts_with("/process ")
+                    || request
+                        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                        .any(|s| matches!(s, "env" | "printenv" | "searxng_url"))
+                    || [
+                        "环境变量",
+                        "环境配置",
+                        "代理配置",
+                        "环境设置",
+                        "environment variable",
+                        "environment config",
+                    ]
+                    .iter()
+                    .any(|key| request.contains(key))
+            });
+            if !explicit {
+                return Err("The user did not request environment inspection. Use the offered tools directly, or explain the missing capability. Do not retry this probe.".into());
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn can_save_approval(
+        &self,
+        turn: &TurnRow,
+        call: &ToolCall,
+        snapshot: &str,
+    ) -> Result<bool> {
+        let layers =
+            crate::services::settings::load_layers(&self.db, &turn.user_id, &turn.bot_id).await?;
+        let policy = super::plan::ApprovalPolicy::load(self, &layers.merged);
+        if !policy.enabled
+            || matches!(policy.mode, ApprovalMode::Strict | ApprovalMode::Off)
+            || (self.shell_once() && matches!(call.name.as_str(), "shell" | "process"))
+        {
+            return Ok(false);
+        }
+        self.automation_still_allowed(turn, call, Some(snapshot))
+            .await
+    }
+
     pub(super) fn shell_once(&self) -> bool {
         self.config.approve_all_shell || crate::desktop::grants::enabled()
     }
@@ -63,7 +162,7 @@ impl AgentRuntime {
                     .filter(|job| job.user_id == turn.user_id && job.bot_id == turn.bot_id);
                 let mut current = job
                     .as_ref()
-                    .map(crate::services::jobs::serialize_job)
+                    .map(crate::services::jobs::approval_scope)
                     .unwrap_or_default();
                 let guard =
                     crate::services::redact::Redactor::load(&self.db, &self.config, &turn.user_id)
@@ -74,13 +173,7 @@ impl AgentRuntime {
             }
         }
         if call.name != "cronjob" {
-            let context = crate::agent::tools::ToolCallContext {
-                conversation_id: turn.conversation_id.clone(),
-                turn_id: turn.id.clone(),
-                user_id: turn.user_id.clone(),
-                bot_id: turn.bot_id.clone(),
-                workspace_subdir: turn.workspace_subdir.clone(),
-            };
+            let context = context(turn);
             self.registry
                 .prepare_effect(&call.name, &mut action, &context)
                 .await;
@@ -99,6 +192,16 @@ impl AgentRuntime {
         call: &ToolCall,
         action: Option<&str>,
     ) -> Result<bool> {
+        self.check_approval_scope(turn, call, action, false).await
+    }
+
+    pub(super) async fn check_approval_scope(
+        &self,
+        turn: &TurnRow,
+        call: &ToolCall,
+        action: Option<&str>,
+        smart_allowed: bool,
+    ) -> Result<bool> {
         let layers =
             crate::services::settings::load_layers(&self.db, &turn.user_id, &turn.bot_id).await?;
         if layers
@@ -109,19 +212,23 @@ impl AgentRuntime {
             return Ok(false);
         }
         let settings = layers.merged;
+        let policy = super::plan::ApprovalPolicy::load(self, &settings);
         if action.is_none()
-            && matches!(call.name.as_str(), "shell" | "process")
-            && settings.approval_enabled
             && requires_approval(
                 &call.name,
                 &call.arguments,
-                true,
-                settings.approval_mode,
+                policy.enabled,
+                policy.mode,
                 self.shell_once(),
-                &settings.always_allow_commands,
+                &policy.always_allow,
             )
             .0
-            && settings.approval_mode != ApprovalMode::Smart
+            && !(smart_allowed
+                && policy.mode == ApprovalMode::Smart
+                && matches!(call.name.as_str(), "shell" | "process")
+                && call.arguments["command"]
+                    .as_str()
+                    .is_some_and(crate::agent::policy::smart_command_allowed))
         {
             return Ok(false);
         }
@@ -145,7 +252,21 @@ impl AgentRuntime {
                 return Ok(false);
             }
         }
+        if self.preflight(turn, call).await.is_err()
+            || crate::agent::policy::hardline_violation(&call.name, &call.arguments).is_some()
+            || crate::agent::policy::deny_list_violation(
+                &call.name,
+                &call.arguments,
+                &settings.deny_commands,
+            )
+            .is_some()
+        {
+            return Ok(false);
+        }
         let current = self.approval_action(turn, call).await?;
+        if crate::agent::tools::effect_error(&call.name, &current).is_some() {
+            return Ok(false);
+        }
         Ok(match action {
             Some(saved) => {
                 let mut snapshot = serde_json::from_str::<serde_json::Value>(saved)?;
@@ -165,6 +286,7 @@ impl AgentRuntime {
         mut inputs: ApprovalInputs<'_>,
         progress: &mut TurnProgress,
     ) -> Result<Resolved> {
+        progress.smart_allowed.clear();
         let mut permitted = Vec::with_capacity(calls.len());
         for call in calls {
             if tool_permitted(&call.name, inputs.allowed_tools, inputs.disabled_tools) {
@@ -193,47 +315,66 @@ impl AgentRuntime {
             }
         }
         let mut calls = permitted;
+        let mut pending = std::collections::HashSet::new();
+        let mut decisions = Vec::with_capacity(calls.len());
         for call in &mut calls {
-            if !inputs.hook_blocked.contains_key(&call.id) {
-                call.arguments = self.approval_action(turn, call).await?;
-            }
-        }
-
-        let deny_patterns = inputs.settings.deny_commands.clone();
-        let mut decisions: Vec<(bool, Option<String>)> = calls
-            .iter()
-            .map(|call| {
-                if crate::agent::policy::deny_list_violation(
+            let blocked = inputs.hook_blocked.contains_key(&call.id)
+                || crate::agent::policy::deny_list_violation(
                     &call.name,
                     &call.arguments,
-                    &deny_patterns,
+                    &inputs.settings.deny_commands,
                 )
                 .is_some()
-                {
-                    return (false, None);
-                }
-                if crate::agent::policy::hardline_violation(&call.name, &call.arguments).is_some() {
-                    return (false, None);
-                }
-                requires_approval(
-                    &call.name,
-                    &call.arguments,
-                    inputs.approval_enabled,
-                    inputs.approval_mode,
-                    self.shell_once(),
-                    inputs.always_allow,
+                || crate::agent::policy::hardline_violation(&call.name, &call.arguments).is_some();
+            if blocked {
+                decisions.push((false, None));
+                continue;
+            }
+            let key = fingerprint(call);
+            let mut error = if progress.unavailable.contains(&call.name) {
+                Some("This service is unavailable for this turn. Use another offered tool or report the limitation.".to_owned())
+            } else if progress.declined.contains(&key) {
+                Some("Already declined in this turn. Do not retry the same action. Use a safer approach or report the limitation.".to_owned())
+            } else if let Err(message) = self.preflight(turn, call).await {
+                Some(message)
+            } else if inputs.model_generated
+                && !inputs.available.iter().any(|s| {
+                    s["function"]["name"] == call.name
+                        || (call.name.starts_with("mcp__") && s["function"]["name"] == "tool_call")
+                })
+            {
+                Some(
+                    "This tool is unavailable in the current step. Use an offered alternative."
+                        .into(),
                 )
-            })
-            .collect();
-        for (index, call) in calls.iter().enumerate() {
-            if inputs.hook_blocked.contains_key(&call.id) {
-                decisions[index] = (false, None);
-            } else if decisions[index].0
+            } else {
+                call.arguments = self.approval_action(turn, call).await?;
+                crate::agent::tools::effect_error(&call.name, &call.arguments)
+            };
+            let mut decision = requires_approval(
+                &call.name,
+                &call.arguments,
+                inputs.approval_enabled,
+                inputs.approval_mode,
+                self.shell_once(),
+                inputs.always_allow,
+            );
+            if error.is_none() && decision.0 && !pending.insert(key) {
+                error =
+                    Some("Duplicate approval request in this batch. See the first result.".into());
+            }
+            if let Some(message) = error {
+                inputs
+                    .hook_blocked
+                    .insert(call.id.clone(), format!("preflight: {message}"));
+                decision = (false, None);
+            } else if decision.0
                 && call.name != "ask_user"
                 && let Some(message) = inputs.hook_approved.get(&call.id)
             {
-                decisions[index].1 = Some(message.clone());
+                decision.1 = Some(message.clone());
             }
+            decisions.push(decision);
         }
         if inputs.approval_enabled
             && inputs.approval_mode == ApprovalMode::Smart
@@ -255,27 +396,6 @@ impl AgentRuntime {
                     reviewed_decisions.push(decision);
                     continue;
                 }
-                hooks::emit(
-                    self.db.clone(),
-                    self.config.clone(),
-                    self.registry.executor().clone(),
-                    hooks::HookEvent {
-                        user_id: turn.user_id.clone(),
-                        bot_id: Some(turn.bot_id.clone()),
-                        scope: turn_scope(turn),
-                        event: "pre_approval_request",
-                        data: json!({
-                            "tool_name": call.name,
-                            "args": call.arguments,
-                            "command": call.arguments.get("command"),
-                            "reason": decision.1,
-                            "mode": "smart",
-                            "tool_call_id": call.id,
-                            "turn_id": turn.id,
-                            "session_id": turn.conversation_id,
-                        }),
-                    },
-                );
                 let verdict = self.smart_review(turn, &call, &inputs, can_redirect).await;
                 let choice = match verdict {
                     SmartVerdict::Allow => Some("allow"),
@@ -284,6 +404,27 @@ impl AgentRuntime {
                     SmartVerdict::Ask => None,
                 };
                 if let Some(choice) = choice {
+                    hooks::emit(
+                        self.db.clone(),
+                        self.config.clone(),
+                        self.registry.executor().clone(),
+                        hooks::HookEvent {
+                            user_id: turn.user_id.clone(),
+                            bot_id: Some(turn.bot_id.clone()),
+                            scope: turn_scope(turn),
+                            event: "pre_approval_request",
+                            data: json!({
+                                "tool_name": call.name,
+                                "args": call.arguments,
+                                "command": call.arguments.get("command"),
+                                "reason": decision.1,
+                                "mode": "smart",
+                                "tool_call_id": call.id,
+                                "turn_id": turn.id,
+                                "session_id": turn.conversation_id,
+                            }),
+                        },
+                    );
                     hooks::emit(
                         self.db.clone(),
                         self.config.clone(),
@@ -308,7 +449,7 @@ impl AgentRuntime {
                 match verdict {
                     SmartVerdict::Allow => {
                         if !self
-                            .automation_still_allowed(turn, &call, None)
+                            .check_approval_scope(turn, &call, None, true)
                             .await
                             .unwrap_or(false)
                         {
@@ -327,11 +468,13 @@ impl AgentRuntime {
                             json!({"tool": &call.name, "reason": &decision.1}),
                         )
                         .await;
+                        progress.smart_allowed.push(call.id.clone());
                         reviewed_calls.push(call);
                         reviewed_decisions.push((false, None));
                     }
                     SmartVerdict::Deny | SmartVerdict::Direct => {
                         let direct = verdict == SmartVerdict::Direct;
+                        progress.declined.push(fingerprint(&call));
                         if direct {
                             progress.direct_reads_after = Some(progress.steps_used);
                         }

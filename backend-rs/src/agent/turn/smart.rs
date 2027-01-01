@@ -1,5 +1,5 @@
 use super::ApprovalInputs;
-use crate::agent::policy::{smart_approval_blocker, smart_command_allowed, tool_permitted};
+use crate::agent::policy::{smart_approval_blocker, smart_command_allowed};
 use crate::agent::runtime::AgentRuntime;
 use crate::agent::types::{Message, ProviderEvent, ToolCall};
 use crate::db::{messages, models::TurnRow};
@@ -68,7 +68,10 @@ fn review_input(
     (text.chars().count() <= 8_000).then(|| format!("[smart-approval]\n{text}"))
 }
 
-async fn collect_reply(mut rx: mpsc::Receiver<ProviderEvent>) -> Option<String> {
+async fn collect_reply(
+    mut rx: mpsc::Receiver<ProviderEvent>,
+    usage: &mut Option<(i64, i64)>,
+) -> Option<String> {
     let mut text = String::new();
     let mut done = false;
     while let Some(event) = rx.recv().await {
@@ -77,7 +80,11 @@ async fn collect_reply(mut rx: mpsc::Receiver<ProviderEvent>) -> Option<String> 
                 text.push_str(&delta);
             }
             ProviderEvent::Done if !done => done = true,
-            ProviderEvent::Usage { .. } | ProviderEvent::Reasoning(_) => {}
+            ProviderEvent::Usage {
+                input_tokens,
+                output_tokens,
+            } => *usage = Some((input_tokens.max(0), output_tokens.max(0))),
+            ProviderEvent::Reasoning(_) => {}
             _ => return None,
         }
     }
@@ -95,7 +102,12 @@ impl AgentRuntime {
         let script = call.name == "execute_code";
         let reads: Vec<_> = READ_TOOLS
             .into_iter()
-            .filter(|name| tool_permitted(name, inputs.allowed_tools, inputs.disabled_tools))
+            .filter(|name| {
+                inputs
+                    .available
+                    .iter()
+                    .any(|s| s["function"]["name"] == **name)
+            })
             .collect();
         if script {
             let code = call.arguments["code"].as_str().unwrap_or_default();
@@ -127,13 +139,39 @@ impl AgentRuntime {
             "tool":call.name, "args":call.arguments, "turn_id":turn.id, "session_id":turn.conversation_id,
         }));
         let (tx, rx) = mpsc::channel(32);
+        let mut usage = None;
+        let estimate = crate::services::tokens::estimate_messages(&messages);
         let review = async {
             tokio::join!(
                 provider.stream(messages, vec![], inputs.model, tx),
-                collect_reply(rx)
+                collect_reply(rx, &mut usage)
             )
         };
-        let (status, verdict) = match tokio::time::timeout(Duration::from_secs(20), review).await {
+        let result = tokio::time::timeout(Duration::from_secs(20), review).await;
+        if usage.is_none()
+            && let Ok((Ok(()), Some(text))) = &result
+        {
+            usage = Some((estimate, crate::services::tokens::estimate(text)));
+        }
+        if let Some((input, output)) = usage {
+            let Ok(Some(current)) = crate::db::turns::get(&self.db, &turn.id).await else {
+                return SmartVerdict::Ask;
+            };
+            if self
+                .update_usage(
+                    &current,
+                    current.input_tokens.saturating_add(input),
+                    current.output_tokens.saturating_add(output),
+                    inputs.settings.input_cost_per_million,
+                    inputs.settings.output_cost_per_million,
+                )
+                .await
+                .is_err()
+            {
+                return SmartVerdict::Ask;
+            }
+        }
+        let (status, verdict) = match result {
             Ok((Ok(()), Some(text))) => {
                 let verdict = match parse_smart_verdict(&text) {
                     SmartVerdict::Allow
@@ -226,7 +264,7 @@ mod tests {
                 tx.send(ProviderEvent::Done).await.unwrap();
             }
             drop(tx);
-            assert!(collect_reply(rx).await.is_none());
+            assert!(collect_reply(rx, &mut None).await.is_none());
         }
     }
 }

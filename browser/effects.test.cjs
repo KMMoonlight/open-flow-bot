@@ -15,6 +15,7 @@ test('classify the actual control, form and origin without submitting or exposin
       '<form action="/message" method="post"><input id="msg"><button id="ok">发送</button></form>' +
       '<input type="password" id="pw" value="sensitive"><textarea id="draft"></textarea>' +
       '<a href="/test.exe" id="binary">软件</a><input id="direct" onchange="alert(1)">' +
+      '<a id="article" href="/post/123">已发送邮件</a><input id="hotpot">' +
       '<a href="/guide" id="nav">指南</a><a href="/download/report.pdf" download id="pdf">下载</a>' +
       '<a href="https://other.test/report.pdf" download id="other">下载</a>' +
       '<a href="/delete?id=2" id="link">详情</a><button type="button" id="opaque">下一步</button>' +
@@ -30,6 +31,8 @@ test('classify the actual control, form and origin without submitting or exposin
     return effect;
   };
   for (const [op, selector, body, expected] of [
+    ['click', '#article', {}, 'navigate'],
+    ['type', '#hotpot', {}, 'edit'],
     ['click', '#nav', {}, 'navigate'],
     ['click', '#binary', {}, 'external_download'],
     ['type', '#direct', {}, 'commit'],

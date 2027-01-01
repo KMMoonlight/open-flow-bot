@@ -273,7 +273,7 @@ export function BotsPage() {
         message={
           <>
             <strong className="font-semibold text-ink">{botName(archiveTarget, botNames)}</strong>{" "}
-            {tr("将移入归档，保留会话与记忆。")}
+            {tr("将移入归档，保留会话。")}
           </>
         }
         confirmLabel={tr("归档")}

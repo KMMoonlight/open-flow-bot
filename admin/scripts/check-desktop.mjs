@@ -80,7 +80,7 @@ try {
             const current = "0.1.0";
             if (update.issue || !version) return { current, issue: update.issue };
             return { current, release: { version, name: "OpenFlow_" + version + "_aarch64.dmg",
-              url: "https://github.com/KMMoonlight/wency-bot/releases/tag/v" + version, size: 31457280 } };
+              url: "https://github.com/KMMoonlight/open-flow-bot/releases/tag/v" + version, size: 31457280 } };
           }
           if (cmd === "plugin:dialog|save") {
             update.name = args.options.defaultPath;
@@ -258,7 +258,7 @@ try {
     await tab.waitForFunction(() => window.trayLocale === "zh-CN");
     await tab.getByRole("button", { name: "跟随系统", exact: true }).click();
     await panel.getByRole("link", { name: "更新说明" }).click();
-    await tab.waitForFunction(() => window.updateFixture.opened === "https://github.com/KMMoonlight/wency-bot/releases/tag/v0.2.0");
+    await tab.waitForFunction(() => window.updateFixture.opened === "https://github.com/KMMoonlight/open-flow-bot/releases/tag/v0.2.0");
     await download.click();
     assert.equal(await tab.evaluate(() => window.updateFixture.downloads), 0);
     await updateState({ mode: "hold" });
@@ -317,10 +317,16 @@ try {
     await updateState({ issue: "unpublished" });
     await check.click();
     await panel.getByText("GitHub 暂无可访问的公开正式版").waitFor();
+    assert.equal(await panel.getByText("连接 GitHub 失败，请检查网络后重试").count(), 0);
     assert.equal(await download.count(), 0);
+    await tab.getByRole("button", { name: "English", exact: true }).click();
+    await englishPanel.getByText("No public release is available on GitHub yet.").waitFor();
+    assert.ok(await englishPanel.evaluate(el => el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth));
+    await tab.getByRole("button", { name: "简体中文", exact: true }).click();
     await updateState({ issue: null, version: null });
     await check.press("Enter");
     await panel.getByText("已是最新版本").waitFor();
+    assert.equal(await panel.getByText("GitHub 暂无可访问的公开正式版").count(), 0);
     assert.equal(await tab.evaluate(() => window.updateFixture.checks), 5);
     assert.equal(requests.filter(r => r.startsWith("PUT /v1/settings")).length, 0);
     console.log("PASS desktop updates at 1366x768, manual and automatic checks, dismissal, download, cancellation, integrity failure, Finder, install, rollback and restart retry");

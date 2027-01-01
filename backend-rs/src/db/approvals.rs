@@ -91,6 +91,7 @@ pub async fn decide(
     decided_at: &str,
     guard: Option<(&crate::auth::Device, &ApprovalRow)>,
 ) -> Result<bool, sqlx::Error> {
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let result = sqlx::query(
         "UPDATE approvals SET status = ?, decision = ?, answer = ?, decided_at = ? \
          WHERE id = ? AND status = 'pending' \
@@ -108,9 +109,37 @@ pub async fn decide(
     .bind(guard.map(|(d,_)|&d.id)).bind(guard.map(|(_,r)|&r.action_json)).bind(guard.map(|(_,r)|&r.tool_call_id))
     .bind(guard.map(|(_,r)|&r.expires_at)).bind(guard.map(|(_,r)|&r.turn_id)).bind(guard.map(|(_,r)|&r.tool_name))
     .bind(guard.map(|(d,_)|&d.token_hash))
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
-    Ok(result.rows_affected() == 1)
+    if result.rows_affected() != 1 {
+        return Ok(false);
+    }
+    if decision == "allow_always" {
+        let row = guard.ok_or(sqlx::Error::RowNotFound)?.1;
+        let action =
+            serde_json::from_str(&row.action_json).map_err(|e| sqlx::Error::Decode(Box::new(e)))?;
+        let key = crate::agent::policy::approval_allow_key(&row.tool_name, &action)
+            .ok_or(sqlx::Error::RowNotFound)?;
+        let existing: Option<sqlx::types::Json<Vec<String>>> = sqlx::query_scalar(
+            "SELECT value FROM user_settings WHERE user_id=? AND key='always_allow_commands'",
+        )
+        .bind(user_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let mut rules = existing.map(|j| j.0).unwrap_or_default();
+        if !rules.contains(&key) {
+            rules.push(key);
+            super::settings::set(
+                &mut *tx,
+                user_id,
+                "always_allow_commands",
+                &serde_json::json!(rules).to_string(),
+            )
+            .await?;
+        }
+    }
+    tx.commit().await?;
+    Ok(true)
 }
 
 pub async fn reload(pool: &SqlitePool, approval_id: &str) -> Result<ApprovalRow, sqlx::Error> {

@@ -51,7 +51,6 @@ pub struct UserSettings {
     pub model: String,
     pub approval_mode: ApprovalMode,
     pub approval_enabled: bool,
-    pub auto_memory: bool,
     pub max_steps: i64,
     pub max_context_tokens: i64,
     pub daily_token_budget: i64,
@@ -74,7 +73,6 @@ pub struct UserSettingsView {
     pub model: String,
     pub approval_mode: String,
     pub approval_enabled: bool,
-    pub auto_memory: bool,
     pub max_steps: i64,
     pub max_context_tokens: i64,
     pub daily_token_budget: i64,
@@ -103,7 +101,6 @@ impl UserSettings {
             model: String::new(),
             approval_mode: ApprovalMode::default(),
             approval_enabled: true,
-            auto_memory: true,
             max_steps: DEFAULT_MAX_STEPS,
             max_context_tokens: 12_000,
             daily_token_budget: 0,
@@ -169,7 +166,6 @@ impl UserSettings {
                 .map(str::to_owned)
                 .unwrap_or_else(|| self.approval_mode.to_string()),
             approval_enabled: self.approval_enabled,
-            auto_memory: self.auto_memory,
             max_steps: self.max_steps,
             max_context_tokens: self.max_context_tokens,
             daily_token_budget: self.daily_token_budget,
@@ -195,7 +191,6 @@ impl UserSettings {
             .map(ApprovalMode::parse)
             .unwrap_or_default();
         self.approval_enabled = self.flag("approval_enabled", true);
-        self.auto_memory = self.flag("auto_memory", true);
         self.max_steps = parse_i64(self.raw("max_steps")).unwrap_or(DEFAULT_MAX_STEPS);
         self.max_context_tokens = parse_i64(self.raw("max_context_tokens")).unwrap_or(12_000);
         self.daily_token_budget = parse_i64(self.raw("daily_token_budget")).unwrap_or(0);
@@ -348,15 +343,6 @@ mod tests {
             .get("output_cost_per_million")
             .and_then(|value| value.parse().ok())
             .unwrap_or(0.0);
-        let auto_memory = raw
-            .get("auto_memory")
-            .map(|value| {
-                matches!(
-                    value.to_ascii_lowercase().as_str(),
-                    "1" | "true" | "yes" | "on"
-                )
-            })
-            .unwrap_or(true);
         let approval_enabled = raw
             .get("approval_enabled")
             .map(|value| {
@@ -375,7 +361,6 @@ mod tests {
             "model": raw.get("model").cloned().unwrap_or_default(),
             "approval_mode": raw.get("approval_mode").cloned().unwrap_or_else(|| "smart".into()),
             "approval_enabled": approval_enabled,
-            "auto_memory": auto_memory,
             "max_steps": max_steps,
             "max_context_tokens": max_context_tokens,
             "daily_token_budget": daily_token_budget,
@@ -407,13 +392,13 @@ mod tests {
     }
 
     #[test]
-    fn defaults_enable_automatic_memory() {
+    fn defaults_match_account_preferences() {
         let settings = UserSettings::from_raw(HashMap::new());
         assert_eq!(settings.max_steps, 200);
         assert_eq!(settings.max_context_tokens, 12_000);
         assert_eq!(settings.daily_token_budget, 0);
         assert!(settings.approval_enabled);
-        assert!(settings.auto_memory);
+        assert!(settings.to_json().get("auto_memory").is_none());
         assert_eq!(settings.approval_mode, ApprovalMode::Smart);
         assert_eq!(settings.view().approval_mode, "smart");
         assert!(settings.system_prompt.is_empty());

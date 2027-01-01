@@ -51,10 +51,21 @@ impl ToolRegistry {
                     .map(str::trim)
                     .filter(|value| !value.is_empty())
                     .ok_or("name is required for enable")?;
-                let enabled = crate::db::mcp::enable_by_id_or_name(
+                let (id, version) =
+                    crate::db::mcp::enable_target(&self.context.db, &context.user_id, target)
+                        .await
+                        .map_err(|e| e.to_string())?
+                        .ok_or("连接不存在、已启用或名称不唯一，请按连接编号核对。")?;
+                if let Some(effect) = arguments.get("_wency_effect")
+                    && (effect["id"] != id || effect["version"] != version)
+                {
+                    return Err("连接已变化，请重新核对。".into());
+                }
+                let enabled = crate::db::mcp::enable_checked(
                     &self.context.db,
                     &context.user_id,
-                    target,
+                    &id,
+                    &version,
                     &now_iso(),
                 )
                 .await

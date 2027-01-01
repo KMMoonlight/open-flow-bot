@@ -98,13 +98,34 @@ pub async fn update_content(
     Ok(result.rows_affected() > 0)
 }
 
+pub(crate) async fn matching_scope<'e>(
+    db: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    user_id: &str,
+    bot_id: &str,
+    substring: &str,
+) -> Result<serde_json::Value, sqlx::Error> {
+    let matches:Vec<(String,String,String)>=sqlx::query_as("SELECT id,updated_at,content FROM memories WHERE user_id=? AND bot_id=? AND instr(content,?)>0 ORDER BY id")
+        .bind(user_id).bind(bot_id).bind(substring).fetch_all(db).await?;
+    Ok(
+        serde_json::json!({"kind":"remove","count":matches.len(),"version":crate::auth::hash_token(&serde_json::json!(matches).to_string())}),
+    )
+}
+
 pub async fn delete_matching(
     db: &SqlitePool,
     user_id: &str,
     bot_id: &str,
     substring: &str,
+    expected: Option<&serde_json::Value>,
 ) -> Result<Vec<String>, sqlx::Error> {
-    let mut tx = db.begin().await?;
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+    if let Some(snapshot) = expected
+        && matching_scope(&mut *tx, user_id, bot_id, substring).await? != *snapshot
+    {
+        return Err(sqlx::Error::Protocol(
+            "匹配的记忆已变化，请重新核对。".into(),
+        ));
+    }
     let rows: Vec<MemoryRow> = sqlx::query_as(
         "DELETE FROM memories WHERE user_id = ? AND bot_id = ? AND instr(content, ?) > 0 RETURNING *",
     )

@@ -30,6 +30,7 @@ pub(super) async fn decision(
     let d: Value = serde_json::from_str(&data)?;
     Ok(Some(Decision {
         call: ProviderCall {
+            route: serde_json::from_value(d["route"].clone()).unwrap_or_default(),
             masked_arguments: true,
             message_id,
             message_seq,

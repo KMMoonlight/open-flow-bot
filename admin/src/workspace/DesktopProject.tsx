@@ -24,13 +24,13 @@ export function FolderChip({ bot, open }: { bot: string; open: () => void }) {
   );
 }
 
-type Props = { bot: string; close?: () => void };
+type Props = { bot: string; close: () => void };
 
 export function DesktopProject({ bot, close }: Props) {
   const current = useFolders(bot);
   const toast = useToast();
   const [access, setAccess] = useState<LocalFolder["access"]>("read");
-  const [temporary, setTemporary] = useState(!!close);
+  const [temporary, setTemporary] = useState(true);
   const [adding, setAdding] = useState(false);
   const [pending, setPending] = useState<{ action: "save" | "revoke"; folder: LocalFolder }>();
   const [busy, setBusy] = useState(false);
@@ -55,7 +55,7 @@ export function DesktopProject({ bot, close }: Props) {
       else if (action === "revoke") toast.push(tr("已移除文件夹授权"));
       else {
         toast.push(value.name ? tr("正在使用「{0}」", value.name) : tr("已切回默认工作区"));
-        close?.();
+        close();
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -223,7 +223,7 @@ export function DesktopProject({ bot, close }: Props) {
       )}
     </div>
   );
-  return close ? (
+  return (
     <Modal
       open
       title={tr("工作文件夹")}
@@ -234,10 +234,5 @@ export function DesktopProject({ bot, close }: Props) {
     >
       {content}
     </Modal>
-  ) : (
-    <div className="ws-detail-section">
-      <span>{tr("工作文件夹")}</span>
-      {content}
-    </div>
   );
 }

@@ -24,13 +24,21 @@ impl AgentRuntime {
         disabled_tools: &[String],
         literal_marker_requested: bool,
     ) -> Result<PreToolOutcome> {
-        self.registry.expand_bridge_calls(&turn.user_id, calls);
+        if tool_permitted("tool_call", allowed_tools, disabled_tools) {
+            self.registry.expand_bridge_calls(&turn.user_id, calls);
+        }
         let mut outcome = PreToolOutcome::default();
         if calls.is_empty() {
             return Ok(outcome);
         }
+        let mut ids:std::collections::HashSet<String> = sqlx::query_scalar::<_,String>("SELECT tool_call_id FROM messages WHERE turn_id=? AND tool_call_id IS NOT NULL UNION SELECT tool_call_id FROM approvals WHERE turn_id=?")
+            .bind(&turn.id).bind(&turn.id).fetch_all(&self.db).await?.into_iter().collect();
         let scope = turn_scope(turn);
         for call in calls.iter_mut() {
+            if call.id.trim().is_empty() || !ids.insert(call.id.clone()) {
+                call.id = format!("call_{}", uuid::Uuid::new_v4().simple());
+                ids.insert(call.id.clone());
+            }
             if !tool_permitted(&call.name, allowed_tools, disabled_tools) {
                 continue;
             }

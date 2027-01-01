@@ -3,12 +3,13 @@ import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 import { mkdir,writeFile,readFile } from 'node:fs/promises';
-import { fixture,until,complete,options,rounds,button,field,capture,visible } from './upgrade-fixture.mjs';
+import { fixture,until,complete,options,rounds,button,field,capture,visible,gate } from './upgrade-fixture.mjs';
 
 const path='/memory-control',friday='每周五提交',thursday='每周四提交',secret='测试偏好-FOREIGN-42';
 const sent=[],external=[],embeds=[],extractions=[],tools=[];
 const fridayRequest='我的周报固定在每周五提交', correction='以后改成每周四提交周报';
 const preference='我习惯先看结论，再看数据', task='检查项目的构建方式', project='本项目使用 pnpm 构建';
+const explicit='项目的周报沿用周五的提交时间',afterSave=gate();
 const desktop={width:1366,height:768};
 let offline=false;
 const engine={features:['memory_control'],teams:true,releaseAll(){},beforeRead(){},
@@ -39,19 +40,20 @@ const engine={features:['memory_control'],teams:true,releaseAll(){},beforeRead()
    sent.push(messages);
    const index=messages.findLastIndex(m=>m.role==='user');
    const text=messages[index]?.content;
-   if(['尝试重新提取','项目的周报沿用周五的提交时间',task].includes(text)&&!messages.slice(index+1).some(m=>m.role==='tool')){
+   if(['尝试重新提取',explicit,task].includes(text)&&!messages.slice(index+1).some(m=>m.role==='tool')){
      const fn=text===task?{name:'read_file',arguments:JSON.stringify({path:'input.txt'})}:{name:'memory',arguments:JSON.stringify({action:'add',content:friday})};
      const choices=[{index:0,delta:{tool_calls:[{index:0,id:randomUUID(),type:'function',function:fn}]},finish_reason:'tool_calls'}];
      res.writeHead(200,{'content-type':'text/event-stream'});
      res.end('data: '+JSON.stringify({choices})+'\n\ndata: [DONE]\n\n');return true;
    }
+   if(text===explicit)await afterSave.hold();
    complete(res,text===task?project:'已完成任务');return true;
  },
 };
 async function setup(ctx){
  const {dev,request}=ctx;
  const review=(await request('/bots')).find(b=>b.name==='审查');
- for(const b of [dev,review])await request('/bots/'+b.id+'/settings',{model_provider:'openai',model:'memory-demo',allowed_tools:['memory','read_file']},{method:'PUT'});
+ for(const b of [dev,review])await request('/bots/'+b.id+'/settings',{model_provider:'openai',model:'demo-model',allowed_tools:['memory','read_file']},{method:'PUT'});
  const page=()=>request(path);
  const entry=async id=>(await page()).entries.find(r=>r.entry.id===id);
  const add=async content=>(await request(path,{action:'create',content,bot_id:dev.id})).id;
@@ -174,9 +176,9 @@ async function api(ctx){
 }
 
 async function ui(ctx){
- const {entry,add,center,dispatch,conversation}=ctx;
+ const {center,dispatch,conversation}=ctx;
  const c=await conversation('周报约定');
- assert.equal((await ctx.request('/settings')).auto_memory,true);
+ assert.ok(!Object.hasOwn(await ctx.request('/settings'),'auto_memory'));
  const before=extractions.length;
  await dispatch(c,'这次用英文');
  assert.ok(!tools.at(-1).some(t=>t.function.name==='memory'));
@@ -192,41 +194,45 @@ async function ui(ctx){
  const second=await conversation('第二份周报');
  assert.ok((await dispatch(second,correction)).prompt.includes(friday));
  await until(async()=>(await center()).entries.some(m=>m.state==='pending'&&m.replaces_id===id),'保留冲突待核对');
- const pc=await ctx.page('/memories',false,false,ctx.alice,desktop);
- await visible(pc,friday);
- assert.equal(await button(pc,'添加记忆').count(),0);
- await button(pc,'核对建议').click();
- await capture(ctx,pc,'memory-review');
- await button(pc,'确认替换').click();
- await until(async()=>(await entry(id)).entry.content===thursday,'new preference');
- const other=await ctx.page('/memories',false,false,ctx.alice,desktop);
- await button(other,'纠正或共享').click();
- await other.getByRole('checkbox',{name:'审查',exact:true}).check();
- await capture(ctx,other,'memory-scope');
- await button(other,'保存范围').click();
- await visible(other,'已生效');
- await until(async()=>(await entry(id)).scope.length===1,'sharing saved');
- await other.getByText('来源和变更',{exact:true}).click();
- await capture(ctx,other,'memory-history');
- await button(other,'删除').click();
- await button(other,'确认删除').click();
- await until(async()=>!(await center()).entries.length,'removal');
- await add('演练中的字体偏好');
- const memoryChat=await ctx.conversation('记忆使用记录');
- const turn=await ctx.dispatch(memoryChat);
- await ctx.dispatch(memoryChat,'结束核对');
- const history=await ctx.page(memoryChat+'?turn='+turn.id,false,false,ctx.alice,desktop);
+ const turn=await dispatch(second,'核对当前偏好');
+ assert.ok((await ctx.uses(turn.id)).some(m=>m.content===friday));
+ await dispatch(second,'结束核对');
+ const history=await ctx.page(second+'?turn='+turn.id,false,false,ctx.alice,desktop);
  await button(history.locator('.ws-exec-dock'),'执行详情').click();
- await button(history,'本次使用的记忆').click();
- await visible(history,'演练中的字体偏好');
- await capture(ctx,history,'memory-uses');
- await history.getByRole('link',{name:'纠正',exact:true}).click();
- await field(history,'偏好内容').fill('确认演示字体偏好');
- await button(history,'确认替换').click();
- await visible(history,'确认演示字体偏好');
- await history.close();await pc.close();await other.close();
- console.log('PASS E2.4 learning, cross-chat recall, conflict review, sharing, attribution and deletion on desktop');
+ const details=history.getByRole('dialog');
+ await visible(details,'主任务用量');
+ assert.equal(await button(details,'本次使用的记忆').count(),0);
+ assert.equal(await details.locator('a[href^="/memories"]').count(),0);
+ await history.keyboard.press('Escape');
+ await details.waitFor({state:'hidden'});
+ await checkBookmark(history,'/memories?id='+id);
+ const {dev,review,request}=ctx;
+ const team=await request('/teams',{name:'项目组',coordinator_id:dev.id,members:[dev,review].map(b=>({bot_id:b.id,role:b.name,allow_files:false}))});
+ const room='/teams/'+team.id;
+ await request(room+'/messages',{text:'核对进展',mentions:[dev.id],revision:1,client_msg_id:randomUUID()});
+ await history.goto(new URL(room,history.url()).href);
+ await visible(history.locator('.ws-team-message'),'已完成任务');
+ assert.equal(await button(history,'本次使用的记忆').count(),0);
+ assert.equal(await history.locator('a[href^="/memories"]').count(),0);
+ await history.close();
+ console.log('PASS E2.4 automatic learning, cross-chat recall, pending correction and hidden usage in execution details and team replies');
 }
+
+async function checkBookmark(tab,path){
+ const reads=[];
+ const record=req=>{
+   const url=new URL(req.url());
+   if(/^\/v1\/(memories|memory-control)(\/|$)/.test(url.pathname))reads.push(url.pathname);
+ };
+ tab.on('request',record);
+ await tab.goto(new URL(path,tab.url()).href);
+ await tab.waitForURL(url=>url.pathname==='/'&&!url.search);
+ await tab.getByRole('heading',{name:'开始一项工作',exact:true}).waitFor();
+ assert.deepEqual(reads,[]);
+ assert.equal(await tab.locator('a[href^="/memories"]').count(),0);
+ tab.off('request',record);
+}
+
 async function local(ctx){
  const {dev,review,dispatch,request,page,alice,conversation,restart}=ctx;
  const list=async(bot=dev)=>(await request('/memories?bot_id='+bot.id)).entries;
@@ -245,26 +251,22 @@ async function local(ctx){
  assert.match(tools.at(-1).find(t=>t.function.name==='memory').function.description,/Proactively remember/);
  assert.equal((await list())[0].source,'auto');
  assert.deepEqual(await list(review),[]);
- const mem=await page('/memories',false,false,alice,desktop);
- await visible(mem,preference);
- assert.equal(await mem.getByRole('button',{name:/添加记忆|新增记忆/}).count(),0);
- assert.equal(await mem.getByRole('link',{name:'来源对话'}).getAttribute('href'),chat);
- await capture(ctx,mem,'memory-learned');
- const edit=mem.getByTitle('编辑',{exact:true});
- await edit.click();
- const dialog=mem.getByRole('dialog');
- const content=field(dialog,'内容');
- await until(()=>content.evaluate(el=>document.activeElement===el),'记忆编辑焦点');
- await content.fill('临时草稿');
- await content.press('Escape');
- await dialog.waitFor({state:'hidden'});
- assert.ok(await edit.evaluate(el=>document.activeElement===el));
- await edit.press('Enter');
- assert.equal(await content.inputValue(),preference);
+ const saved=(await list())[0];
+ assert.equal(saved.source_conversation_id,chat.split('/').at(-1));
+ const open=button(tab,'查看助手详情');
+ await open.click();
+ const details=tab.getByRole('complementary',{name:'助手详情'});
+ await details.getByRole('link',{name:'编辑助手与头像'}).waitFor();
+ assert.equal(await details.locator('a[href^="/memories"]').count(),0);
+ await capture(ctx,tab,'assistant-details');
+ await button(details,'关闭详情').click();
+ await open.and(tab.locator(':focus')).waitFor();
+ await checkBookmark(tab,'/memories');
+ await tab.goBack();
+ await input.waitFor();
+ assert.equal(new URL(tab.url()).pathname,chat);
  const revised='偏好先读摘要，再看数据';
- await content.fill(revised);
- await button(dialog,'保存').click();
- await visible(mem,revised);
+ await request('/memories/'+saved.id,{bot_id:dev.id,content:revised},{method:'PATCH'});
  const next=await conversation('新项目');
  const recalled=await dispatch(next,task);
  assert.ok(recalled.prompt.includes(revised)&&!recalled.prompt.includes(preference));
@@ -273,39 +275,65 @@ async function local(ctx){
  assert.deepEqual(evidence.successful_tools,['read_file']);
  assert.equal(evidence.task_report,project);
  assert.ok(!JSON.stringify(evidence).includes('fixture-read-ok'));
- await button(mem,'刷新记忆').click();
- await visible(mem,project);
- await mem.getByRole('row').filter({hasText:revised}).getByTitle('删除').click();
- await button(dialog,'删除').click();
- await dialog.waitFor({state:'hidden'});
- await mem.getByRole('row').filter({hasText:revised}).waitFor({state:'hidden'});
+ await request('/memories/'+saved.id+'?bot_id='+dev.id,undefined,{method:'DELETE'});
  assert.ok(!(await dispatch(next,preference)).prompt.includes(revised));
- const explicit='项目的周报沿用周五的提交时间';
- await dispatch(next,explicit);
+ await input.fill(explicit);
+ await input.press('Enter');
+ const process=tab.locator('.ws-tool-history').filter({has:tab.getByText('管理记忆',{exact:true})});
+ try{
+   await process.waitFor();
+   await tab.locator('.ws-turn-progress').waitFor();
+   assert.equal(await process.getAttribute('open'),null);
+   assert.doesNotMatch(await tab.locator('main').innerText(),/管理记忆/);
+ }finally{afterSave.release();}
+ await tab.locator('.ws-turn-progress').waitFor({state:'hidden'});
+ await process.locator(':scope > summary').click();
+ await process.getByText('管理记忆',{exact:true}).click();
+ await process.locator('pre').filter({hasText:friday}).first().waitFor();
+ await process.locator(':scope > summary').click();
  assert.equal((await list()).find(m=>m.content===friday)?.source,'auto');
  await dispatch(next,'不要记住我的地址');
  assert.ok(!tools.at(-1).some(t=>t.function.name==='memory'));
  await dispatch(next,explicit);
  assert.deepEqual((await list()).map(m=>m.content).sort(),[friday,project].sort());
- await mem.goto(new URL('/settings',mem.url()).href);
- const toggle=mem.getByRole('switch',{name:'自动记忆'});
- await toggle.waitFor();
- assert.equal(await toggle.getAttribute('aria-checked'),'true');
- await toggle.click();
- await button(mem,'保存偏好').click();
- await until(async()=>!(await request('/settings')).auto_memory,'关闭自动记忆');
- await capture(ctx,mem,'memory-settings');
+ await tab.getByRole('link',{name:'设置',exact:true}).click();
+ const scheduler=tab.getByRole('switch',{name:'暂停调度器'});
+ await scheduler.waitFor();
+ assert.equal(await tab.getByRole('switch',{name:'自动记忆'}).count(),0);
+ assert.doesNotMatch(await tab.locator('main').innerText(),/记忆/);
+ await scheduler.press('Enter');
+ const put=tab.waitForRequest(r=>r.method()==='PUT'&&r.url().endsWith('/v1/settings'));
+ await button(tab,'保存偏好').click();
+ assert.deepEqual((await put).postDataJSON().values,{scheduler_paused:true});
+ await visible(tab,'定时调度已暂停');
+ await button(tab,'English').click();
+ await tab.getByRole('switch',{name:'Pause scheduler'}).waitFor();
+ await tab.reload();
+ assert.equal(await tab.getByRole('switch',{name:'Pause scheduler'}).getAttribute('aria-checked'),'true');
+ assert.equal(await tab.getByRole('switch',{name:'Automatic memory'}).count(),0);
+ assert.doesNotMatch(await tab.locator('main').innerText(),/memor(y|ies)/i);
+ await capture(ctx,tab,'settings-background-memory-en');
  await tab.close();
- await mem.close();
+ const db=new DatabaseSync(join(ctx.root,'data/db/agent.db'));
+ try{
+   db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('auto_memory','false')").run();
+   db.prepare("INSERT OR REPLACE INTO user_settings(user_id,key,value) VALUES(?,'auto_memory','false')").run(alice.user_id);
+   assert.equal(db.prepare("UPDATE bots SET settings_json=json_set(settings_json,'$.auto_memory',json('false')) WHERE id=?").run(dev.id).changes,1);
+ }finally{db.close();}
  await restart();
- const off=await dispatch(await conversation('关闭后回访'),fridayRequest);
- assert.ok(off.prompt.includes(project));
- assert.ok(!tools.at(-1).some(t=>t.function.name==='memory'));
+ const settings=await request('/settings');
+ assert.ok(!Object.hasOwn(settings,'auto_memory'));
+ assert.equal(settings.scheduler_paused,true);
+ assert.ok(!Object.hasOwn((await request('/bots')).find(b=>b.id===dev.id).settings,'auto_memory'));
+ const after=await dispatch(await conversation('升级后回访'),correction);
+ assert.ok(after.prompt.includes(project));
+ assert.ok(tools.at(-1).some(t=>t.function.name==='memory'));
+ await until(async()=>(await list()).some(m=>m.content===thursday&&m.source==='auto'),'旧设置不影响自动提取');
  assert.ok(!extractions.some(e=>e.user.includes(explicit)||e.user.includes('不要记住我的地址')));
- assert.deepEqual((await list()).map(m=>m.content).sort(),[friday,project].sort());
- console.log('PASS E2.5 desktop chat, automatic tool and task learning, source, correction, suppression, opt-out and restart');
+ assert.deepEqual((await list()).map(m=>m.content).sort(),[friday,project,thursday].sort());
+ console.log('PASS E2.5 desktop chat, hidden preferences, bookmark recovery, automatic tool and task learning, suppression and old settings after restart');
 }
-const localEngine={...engine,features:[],apiEnv:()=>({AUTO_MEMORY:undefined}),
+const localEngine={...engine,features:[],apiEnv:()=>({AUTO_MEMORY:undefined}),releaseAll:afterSave.release,
  async http(req,res){
    if(req.url!=='/v1/embeddings')return false;
    req.resume();

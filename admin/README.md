@@ -38,7 +38,7 @@ RUSTUP_TOOLCHAIN=1.100.1 CI=true npm run desktop:build
 
 `npm run desktop:assets` 只生成桌面资源。`npm run desktop:preview` 仅预览页面，原生连接需在 Tauri 内运行。构建资源后可用 `npm run test:desktop` 检查连接和登录流程，需已构建的本地 Rust API 及 Playwright Chromium。该脚本使用隔离数据库、模拟模型和模拟的 Tauri 通信接口，直接连接本地 API 的 WebSocket。原生钥匙串、文件保存和菜单栏另在 macOS 验证。
 
-本机浏览器工具另需安装在 `/Applications/Google Chrome.app` 的 Chrome，以及位于 `/opt/homebrew/bin/node` 或 `/usr/local/bin/node` 的 Node.js。缺少依赖时仍可使用私聊和文件工具。普通聊天默认使用助手工作区。在对话的「添加与工具 → 工作文件夹」临时授权，或从「查看助手详情 → 工作文件夹」长期授权。支持多个文件夹，按助手切换、移除和切回默认。可选只读副本、长期可修改副本或直接读写。直接读写需确认具体路径，前台操作成功后自动写回新增和修改。
+本机浏览器工具另需安装在 `/Applications/Google Chrome.app` 的 Chrome，以及位于 `/opt/homebrew/bin/node` 或 `/usr/local/bin/node` 的 Node.js。缺少依赖时仍可使用私聊和文件工具。普通聊天默认使用助手工作区。在对话的「添加与工具 → 工作文件夹」中管理授权，默认临时，可选择长期。支持多个文件夹，按助手切换、移除和切回默认。可选只读副本、长期可修改副本或直接读写。直接读写需确认具体路径，前台操作成功后自动写回新增和修改。
 
 从侧栏「MCP」查看和管理当前账号已添加的服务。使用「添加服务」粘贴 JSON、通过链接连接或手动填写。远端服务走 HTTP。自定义命令运行在离线沙箱内，需要提前准备依赖。
 
@@ -46,7 +46,7 @@ RUSTUP_TOOLCHAIN=1.100.1 CI=true npm run desktop:build
 
 ### 桌面版更新
 
-登录后，OpenFlow 在进入工作空间时和运行期间每 6 小时检查一次 [GitHub Releases](https://github.com/KMMoonlight/wency-bot/releases)。有适配本机的新版时，点击侧栏账号行上方的版本提示，或从「设置 → 偏好设置 → 桌面版更新」手动检查、查看更新说明和下载。侧栏的关闭按钮只隐藏本机当前这条版本提示。检查和下载直接访问 GitHub，无需提供 GitHub 凭证，也不发送工作空间登录信息。仓库私有或尚未发布正式版时，设置显示「GitHub 暂无可访问的公开正式版」。
+登录后，OpenFlow 在进入工作空间时和运行期间每 6 小时检查一次 [GitHub Releases](https://github.com/KMMoonlight/open-flow-bot/releases)。有适配本机的新版时，点击侧栏账号行上方的版本提示，或从「设置 → 偏好设置 → 桌面版更新」手动检查、查看更新说明和下载。侧栏的关闭按钮只隐藏本机当前这条版本提示。检查和下载直接访问 GitHub，无需提供 GitHub 凭证，也不发送工作空间登录信息。仓库私有或尚未发布正式版时，设置显示「GitHub 暂无可访问的公开正式版」。
 
 选择保存位置后可切回对话，侧栏持续显示进度。取消、下载中断或校验失败时保留原文件，可在原处重试。校验通过后，点侧栏的「已下载」回到设置。等本机任务完成，点「安装并重启」即可更新并重新打开 OpenFlow。重启会中断仍在运行的本机任务。macOS 可能要求确认打开新版。
 
@@ -58,7 +58,9 @@ RUSTUP_TOOLCHAIN=1.100.1 CI=true npm run desktop:build
 
 1. 在 `src-tauri/tauri.conf.json` 将 `version` 改为更高的三段式版本号，例如 `0.1.2`。同步 `src-tauri/Cargo.toml` 和 `src-tauri/Cargo.lock` 中桌面包的版本。按上文构建、签名和公证，核对应用版本。保留新版启动时与旧版的交接流程。
 2. 在项目的公开 GitHub 仓库新建 Release，使用对应标签，例如 `v0.1.2` 或 `0.1.2`。附上更新说明和 DMG，上传完成后发布为 Latest 正式版。Apple 芯片包可直接使用 `OpenFlow_0.1.2_aarch64.dmg`，也可沿用 `OpenFlow-0.1.2-macOS-arm64.dmg`。Intel 对应 `x64` 或 `x86_64`，通用包对应 `universal`。优先匹配特定架构，单包上限 512 MiB。
-3. 核对 [最新正式版接口](https://api.github.com/repos/KMMoonlight/wency-bot/releases/latest) 返回的标签和安装包文件名。客户端使用 GitHub 返回的 `size` 和 `digest`（SHA-256）校验下载。用较早且已具备一键安装功能的客户端检查、下载并点「安装并重启」，核对重启后版本、工作区和更新提示。
+3. 核对[最新正式版接口](https://api.github.com/repositories/1426357465/releases/latest)返回的标签和安装包文件名。客户端按仓库 ID 查询，从 `html_url` 核对 GitHub 域名、所有者 `KMMoonlight` 和版本标签，用当次返回的仓库名生成更新说明和下载链接。下载后用 `size` 和 `digest`（SHA-256）校验。用较早且已具备一键安装功能的客户端检查、下载并点「安装并重启」，核对重启后版本、工作区和更新提示。
+
+仓库改名前打包的客户端仍会访问旧地址。首次升级需手动安装修复版，之后可继续在「桌面版更新」检查新版。
 
 ## 用户工作空间
 
@@ -66,7 +68,7 @@ RUSTUP_TOOLCHAIN=1.100.1 CI=true npm run desktop:build
 
 点侧栏底部账号行进入「设置」。「工作空间」包含偏好设置、历史对话、事件触发和按能力显示的服务与凭证。开启开发者选项后还会显示工作区快照。外观主题在偏好设置顶部选择，立即生效。「个人账号」包含账号与安全、登录设备。更换头像和修改密码都在「账号与安全」中操作。
 
-新对话首次发送时创建。点「添加与工具」直接选择文件。在输入框右下角选择模型和思考程度，当前对话沿用选择。选「默认」恢复跟随助手。可在输入框粘贴文字、链接或图片。草稿仅在本机保留。桌面 Enter 发送，Shift+Enter 换行，触屏 Enter 换行。普通回复可直接阅读、复制和追问。单击已发附件或回复文件，在右侧只读预览。点面板右上角的下载图标保存原件，在「文件操作」菜单切换预览、源码或差异。「更多」按权限提供分享与交接、文档投递。从侧栏进入技能、MCP 或定时任务，从助手详情进入记忆，开发模式下可从「设置 → 工作区快照」进入快照列表。
+新对话首次发送时创建。点「添加与工具」直接选择文件。在输入框右下角选择模型和思考程度，当前对话沿用选择。选「默认」恢复跟随助手。可在输入框粘贴文字、链接或图片。草稿仅在本机保留。桌面 Enter 发送，Shift+Enter 换行，触屏 Enter 换行。普通回复可直接阅读、复制和追问。单击已发附件或回复文件，在右侧只读预览。点面板右上角的下载图标保存原件，在「文件操作」菜单切换预览、源码或差异。「更多」按权限提供分享与交接、文档投递。从侧栏进入技能、MCP 或定时任务，开发模式下可从「设置 → 工作区快照」进入快照列表。
 
 消息与交互支持：
 
@@ -98,10 +100,10 @@ RUSTUP_TOOLCHAIN=1.100.1 CI=true npm run desktop:build
 | 协作与交接 | `/projects`、`/projects/:id`、`/projects/:id?exchange=:exchangeId` |
 | 服务与凭证 | `/connections`，可按 `type=services`、`credentials`、`reports` 或 `browser` 筛选 |
 | 追问与审批 | `/conversations/:id?turn=:turnId&approval=:approvalId`，兼容 `/approvals/:approvalId` |
-| 旧列表链接 | `/executions`、`/subagents`、`/notifications` 和 `/approvals` 回到历史对话 |
+| 旧列表链接 | `/executions`、`/subagents`、`/notifications` 和 `/approvals` 回到历史对话，`/memories` 回到首页 |
 | 账号与安全 | `/account` |
 | 偏好设置、登录设备 | `/settings`、`/devices` |
-| 更多工具 | `/memories`、`/snapshots`、`/settings/hooks` |
+| 更多工具 | `/snapshots`、`/settings/hooks` |
 
 在「定时任务」中选定运行对话，可以勾选「仅在对话空闲时运行」。对话忙时任务等待，空闲后执行一次。在「执行记录」中按任务筛选，查看运行时间、状态、输出和失败原因。旧地址 `/goals` 返回任务管理。
 
@@ -249,7 +251,7 @@ WEB_TEST_PREVIEW=1 npm run test:branch-teams -- --rounds 20
 
 `npm run lint` 运行 ESLint 零警告检查与[正向文案检查](scripts/check-copy.mjs)。通用交互沿用[项目规范](../DESIGN.md)。单元测试覆盖账号切换、请求取消、按资源刷新列表、发送方式选择、回执和执行状态文案。分页、重连、中文输入法与跨端操作在浏览器回归中验证。
 
-浏览器检查使用临时 mock 后端与本地 MCP 服务，覆盖双入口、初始化失败重试、保存设置期间继续编辑、搜索后修改记忆、用户创建和登录、多助手对话、凭证连接、普通用户后台拦截、深层链接刷新，以及用户端与管理端的页面布局。消息专项回归还覆盖真实增量回复与停止、延迟读取、发送失败重试、思考与 Markdown、追问和拒绝审批、私有媒体预览、断线恢复、超过 200 条消息的分页及滚动。测试数据运行后清理，截图输出到 Git 忽略的 `test-results/`。可用 `PLAYWRIGHT_CHROMIUM_EXECUTABLE` 指定已有 Chromium。
+浏览器检查使用临时 mock 后端与本地 MCP 服务，覆盖双入口、初始化失败重试、保存设置期间继续编辑、旧记忆链接返回首页、用户创建和登录、多助手对话、凭证连接、普通用户后台拦截、深层链接刷新，以及用户端与管理端的页面布局。消息专项回归还覆盖真实增量回复与停止、延迟读取、发送失败重试、思考与 Markdown、追问和拒绝审批、私有媒体预览、断线恢复、超过 200 条消息的分页及滚动。测试数据运行后清理，截图输出到 Git 忽略的 `test-results/`。可用 `PLAYWRIGHT_CHROMIUM_EXECUTABLE` 指定已有 Chromium。
 
 ## 目录
 

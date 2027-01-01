@@ -1,4 +1,4 @@
-import { tr } from "@/i18n";
+import { tr, translateLabel } from "@/i18n";
 import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useProgressRefresh, useApprovalClock } from "./useProgressRefresh";
@@ -22,7 +22,7 @@ function McpDestination({ item, token, serverId }: { item: Approval; token: stri
   return <>
     {server ? <p>{tr("服务「{0}」 · ", server.name)}{bundled ? tr("本机内置工具") : server.transport === "http" ? tr("远程 HTTP") : desktop?.local ? tr("本机") : tr("服务器")}</p>
       : <p>{servers.loading ? tr("正在核对服务…") : tr("服务标识 ") + serverId}</p>}
-    {!bundled && <p>{item.reason}</p>}
+    {!bundled && item.reason && <p>{translateLabel(item.reason)}</p>}
     <details><summary>{tr("工具标识与审批依据")}</summary><pre>{item.tool}</pre><p>{item.reason}</p></details>
   </>;
 }
@@ -35,7 +35,7 @@ export function Operation({ item, token }: { item: Approval; token?: string }) {
   return <>
     {mcp && token ? <McpDestination item={item} token={token} serverId={mcp.server} /> : <>
       {mcp && <p title={item.tool}>{toolName(item.tool)}</p>}
-      {item.reason && !technical && <p>{item.reason}</p>}
+      {item.reason && !technical && <p>{translateLabel(item.reason)}</p>}
     </>}
     {fields.length ? <dl className="ws-operation">
       {fields.map(field => <div key={field.key}><dt>{field.name}</dt><dd>{field.text}</dd></div>)}
@@ -101,7 +101,7 @@ export function PendingAction({ item, token, onDone, disabled, allowRule, onJobR
           <p>{tr("请在 {0} 前确认", formatDate(item.expires_at))}</p>
           <pre>{JSON.stringify(item.action, null, 2)}</pre>
         </details>
-        <p>{item.reason || tr("删除后将停止执行，任务和运行记录都会移除。")}</p>
+        <p>{item.reason ? translateLabel(item.reason) : tr("删除后将停止执行，任务和运行记录都会移除。")}</p>
       </> : <Operation item={item} token={token} />}
       {error && <ErrorBanner message={error} />}
       <div className="ws-pending-buttons">

@@ -485,6 +485,7 @@ async fn execute_code_bridge(
         );
     }
     let mut arguments = arguments;
+    super::normalize_workspace_paths(name, &mut arguments);
     let (allowed, disabled) = match crate::agent::policy::tool_permissions(
         &bridge.registry.context.db,
         &bridge.context.user_id,
@@ -540,10 +541,26 @@ async fn execute_code_bridge(
             axum::Json(json!({"error": "hook produced invalid arguments"})),
         );
     }
+    if let Err(error) = bridge
+        .registry
+        .validate_call(name, &arguments, &bridge.context)
+        .await
+    {
+        return (
+            StatusCode::OK,
+            axum::Json(json!({"result":{"error":error}})),
+        );
+    }
     bridge
         .registry
         .prepare_effect(name, &mut arguments, &bridge.context)
         .await;
+    if let Some(error) = super::effect_error(name, &arguments) {
+        return (
+            StatusCode::OK,
+            axum::Json(json!({"result":{"error":error}})),
+        );
+    }
     let count = bridge
         .calls
         .fetch_add(1, std::sync::atomic::Ordering::SeqCst);

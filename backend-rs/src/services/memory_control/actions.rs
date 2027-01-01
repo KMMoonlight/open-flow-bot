@@ -70,9 +70,7 @@ impl MemoryService {
         }
         if let Some(item) = rows.iter().find(|r| r.row.content == content) {
             if explicit && end != item.expires_at {
-                return Err(ApiError::Conflict(
-                    "已保存这条偏好，可在记忆中调整期限".into(),
-                ));
+                return Err(ApiError::Conflict("这条偏好已保存，期限保持不变".into()));
             }
             return store::one(&mut tx, u, &item.row.id).await;
         }

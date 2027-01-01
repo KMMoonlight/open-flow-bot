@@ -11,7 +11,19 @@
 .ws-live-actions { max-width: 820px; margin: 0 auto; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; }
 .ws-live-actions:not(:empty) { margin-bottom: 8px; }
 .ws-progress-line span { text-overflow: ellipsis; white-space: nowrap; min-width: 0; overflow: hidden; }
-.ws-progress-line svg { flex: none; color: var(--color-primary); }
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .ws-progress-line .ws-run-indicator + span {
+    background: linear-gradient(105deg, var(--color-ink-muted) 35%, var(--color-primary-active) 47%, var(--color-ink) 53%, var(--color-ink-muted) 65%);
+    background-size: 320% 100%;
+    background-clip: text;
+    color: transparent;
+    animation: ws-run-highlight 2.4s var(--ws-ease-out) infinite;
+  }
+}
+@keyframes ws-run-highlight {
+  from { background-position: 100% 0; }
+  to { background-position: 0 0; }
+}
 .ws-progress-row .ws-progress-button { padding: 0 8px; min-height: 32px; justify-content: center; border-radius: 8px; font-size: 12px; color: var(--color-ink-muted); }
 .ws-progress-button:hover { color: var(--color-ink); }
 .ws-progress-facts {

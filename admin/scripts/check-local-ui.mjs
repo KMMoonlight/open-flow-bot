@@ -73,12 +73,24 @@ export async function checkUI(server, login, request, root) {
     await tab.goto(base);
     const input=tab.getByRole("textbox",{name:"任务内容"});
     await input.waitFor();
-    await tab.getByRole("button",{name:"查看助手详情"}).click();
-    await tab.locator(".ws-details").getByText("project · 可修改副本").waitFor();
-    await tab.getByRole("button",{name:"移除副本",exact:true}).click();
-    await tab.keyboard.press("Escape");
-    assert.equal(await tab.locator(".ws-details").getByText("project · 可修改副本").count(),1);
-    await tab.getByRole("button",{name:"关闭详情"}).click();
+    const details=tab.getByRole("complementary",{name:/^(助手详情|Assistant details)$/});
+    const showDetails=tab.getByRole("button",{name:/^(查看助手详情|View assistant details)$/});
+    const checkDetails=async()=>{
+      await showDetails.click();
+      await details.getByRole("link",{name:/编辑助手与头像|Edit assistant and avatar/}).waitFor();
+      await details.locator(".ws-detail-value").waitFor();
+      assert.doesNotMatch(await details.innerText(),/工作文件夹|默认工作区|文件夹权限|文件访问权限|授权期限|project ·|Working folder|Default workspace|Folder permissions|File access|Access duration/i);
+      assert.ok(await details.evaluate(el=>el.scrollWidth<=el.clientWidth && el.scrollHeight<=el.clientHeight));
+    };
+    const closeDetails=async()=>{
+      await details.getByRole("button",{name:/^(关闭详情|Close details)$/}).click();
+      await showDetails.and(tab.locator(":focus")).waitFor();
+      await details.waitFor({state:"hidden"});
+    };
+    const project=tab.locator(".ws-folder-chip").getByText("project · 可修改副本");
+    await project.waitFor();
+    await checkDetails();
+    await closeDetails();
     const openFolders=async()=>{
       await tab.getByRole("button",{name:"添加与工具"}).click();
       await tab.getByRole("button",{name:"工作文件夹",exact:true}).click();
@@ -86,6 +98,14 @@ export async function checkUI(server, login, request, root) {
     const folders=tab.getByRole("dialog",{name:"工作文件夹"});
     await input.fill("切换后保留草稿");
     await openFolders();
+    const remove=folders.getByRole("button",{name:"移除副本",exact:true});
+    await remove.click();
+    const confirm=tab.getByRole("dialog",{name:"移除「project」？"});
+    await confirm.waitFor();
+    await tab.keyboard.press("Escape");
+    await confirm.waitFor({state:"hidden"});
+    await remove.and(tab.locator(":focus")).waitFor();
+    await folders.getByText("project · 可修改副本").waitFor();
     await folders.getByRole("button",{name:"添加文件夹"}).click();
     assert.equal(await folders.getByLabel("授权期限").inputValue(),"session");
     assert.equal(await folders.getByLabel("文件夹权限").inputValue(),"read");
@@ -95,9 +115,11 @@ export async function checkUI(server, login, request, root) {
     await openFolders();
     await folders.getByRole("button",{name:"切回默认"}).click();
     await tab.locator(".ws-folder-chip").waitFor({state:"hidden"});
+    await checkDetails();
+    await closeDetails();
     await openFolders();
     await folders.getByRole("region",{name:"project"}).getByRole("button",{name:"切换"}).click();
-    await tab.locator(".ws-folder-chip").getByText("project · 可修改副本").waitFor();
+    await project.waitFor();
     await input.fill("/echo 本机界面验证");
     await input.dispatchEvent("keydown",{key:"Enter",isComposing:true});
     assert.equal(await input.inputValue(),"/echo 本机界面验证");
@@ -110,8 +132,8 @@ export async function checkUI(server, login, request, root) {
     assert.deepEqual(errors,[]);
     await tab.getByRole("button",{name:"发送",exact:true}).waitFor();
     await tab.getByText("等待服务响应",{exact:true}).waitFor({state:"hidden"});
-    await tab.getByRole("button",{name:"查看助手详情"}).click();
-    await tab.locator(".ws-details").getByText("project · 可修改副本").waitFor();
+    await project.waitFor();
+    await checkDetails();
     assert.equal(await tab.getByText("本机界面验证",{exact:true}).count(),1);
     await tab.waitForFunction(() => {
       const panel = document.querySelector(".ws-details");
@@ -121,9 +143,19 @@ export async function checkUI(server, login, request, root) {
         (!name || getComputedStyle(name).opacity === "1") &&
         button.getBoundingClientRect().right <= panel.getBoundingClientRect().left;
     });
-    assert.ok(await tab.getByRole("button", {name:"写回项目",exact:true}).isVisible());
     await tab.screenshot({path:join(root,"workspace.png"),animations:"disabled"});
-    await tab.getByRole("button",{name:"关闭详情"}).click();
+    await closeDetails();
+    await project.click();
+    await folders.getByRole("button",{name:"写回项目",exact:true}).waitFor();
+    await tab.keyboard.press("Escape");
+    await folders.waitFor({state:"hidden"});
+    await tab.evaluate(()=>localStorage.setItem("wency.locale","en-US"));
+    await tab.reload();
+    await tab.locator(".ws-folder-chip").getByText("project · Editable copy").waitFor();
+    await checkDetails();
+    await closeDetails();
+    await tab.evaluate(()=>localStorage.setItem("wency.locale","zh-CN"));
+    await tab.reload();
     await tab.getByRole("link",{name:"MCP", exact:true}).click();
     const empty = tab.getByText("尚未添加 MCP 服务",{exact:true});
     await empty.waitFor();

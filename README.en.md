@@ -80,7 +80,7 @@ If deployment fails, check the [logs and troubleshooting guide](DEPLOY.md#11-排
 
 - **Work on a project.** Reference a file with `@`, ask for a fix, and have the assistant run tests. Expand **Activity** to inspect tool results or open a file in the reply and choose **File actions → View diff**. For local execution, authorize a folder under **Add files and tools → Working folder**.
 - **Research a topic.** Search the web, compare documents, or extract text from PDFs. Connect external services under **MCP**. Image and video analysis depend on the selected model. Scanned pages require [OCR setup](DEPLOY.md#upgrade-trials).
-- **Reuse a workflow.** Install skills from GitHub or a local `SKILL.md` under **Skills**, or write your own. Open **Memory** in the assistant's details to review, correct, or remove saved preferences.
+- **Reuse a workflow.** Install skills from GitHub or a local `SKILL.md` under **Skills**, or write your own.
 - **Schedule a task.** Set up a weekly report under **Scheduled tasks**. Full deployments can also trigger tasks with webhooks. New schedules and webhooks start paused. Check their timing, instructions, and permissions before enabling them. View results under **Scheduled tasks → Run history**.
 
 ## Chat commands

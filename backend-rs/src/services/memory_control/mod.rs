@@ -173,7 +173,7 @@ impl MemoryService {
     pub async fn center(&self, d: &Device) -> ApiResult<MemoryCenter> {
         let u = &d.user_id;
         if !self.controlled(u).await? {
-            return Err(ApiError::Forbidden("请在记忆页管理当前 Bot".into()));
+            return Err(ApiError::Forbidden("当前账号未启用记忆管理接口".into()));
         }
         for b in db::bots::list_bots(&self.db, u, false).await? {
             self.init_memory(u, &b.id).await?;

@@ -223,7 +223,7 @@ impl ToolRegistry {
             .config
             .searxng_url
             .as_ref()
-            .ok_or("web_search is not configured; set SEARXNG_URL")?;
+            .ok_or(super::preflight::SEARCH_UNAVAILABLE)?;
         let count = arguments
             .get("count")
             .and_then(Value::as_u64)
@@ -238,14 +238,27 @@ impl ToolRegistry {
             .query(&[("q", query), ("format", "json")])
             .send()
             .await
-            .map_err(|error| format!("web_search failed: {error}"))?;
+            .map_err(|error| {
+                format!(
+                    "web_search failed: {}. {}",
+                    error.without_url(),
+                    super::preflight::SEARCH_UNAVAILABLE
+                )
+            })?;
         if !response.status().is_success() {
-            return Err(format!("web_search returned {}", response.status()));
+            return Err(format!(
+                "web_search returned {}. {}",
+                response.status(),
+                super::preflight::SEARCH_UNAVAILABLE
+            ));
         }
-        let data: Value = response
-            .json()
-            .await
-            .map_err(|error| format!("web_search returned invalid JSON: {error}"))?;
+        let data: Value = response.json().await.map_err(|error| {
+            format!(
+                "web_search returned invalid JSON: {}. {}",
+                error.without_url(),
+                super::preflight::SEARCH_UNAVAILABLE
+            )
+        })?;
         let results: Vec<Value> = data
             .get("results")
             .and_then(Value::as_array)

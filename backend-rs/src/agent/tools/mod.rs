@@ -25,6 +25,8 @@ mod images;
 mod jobs_tools;
 mod manage;
 mod mcp;
+mod preflight;
+pub(crate) use preflight::{effect_error, normalize_workspace_paths};
 mod media;
 mod results;
 mod schema;
@@ -284,6 +286,9 @@ impl ToolRegistry {
         };
         match result {
             Ok(value) => value.to_string(),
+            Err(error) if name == "web_search" && error.contains(preflight::SEARCH_UNAVAILABLE) => {
+                json!({"error":error,"unavailable":true}).to_string()
+            }
             Err(error) => json!({"error": error}).to_string(),
         }
     }

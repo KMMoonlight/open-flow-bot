@@ -299,10 +299,10 @@ async function developerOptions(ctx, viewport) {
   const heading = tab.getByRole('heading', { name: '自动化钩子', level: 1 });
   const prompt = tab.getByLabel('系统提示词');
   await toggle.waitFor();
-  const memory = tab.getByRole('switch', { name: '自动记忆' });
+  assert.equal(await tab.getByRole('switch', { name: '自动记忆' }).count(), 0);
   const scheduler = tab.getByRole('switch', { name: '暂停调度器' });
   const policy = await tab.getByLabel('审批模式').elementHandle();
-  for (const control of [memory, scheduler, toggle]) {
+  for (const control of [scheduler, toggle]) {
     const name = await control.getAttribute('aria-label');
     const label = await tab.getByText(name, { exact: true }).elementHandle();
     const [box, text, select] = await control.evaluate((el, elements) =>

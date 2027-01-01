@@ -154,7 +154,7 @@ try {
   });
   const saveRequest = page.waitForRequest(req => req.method() === 'PUT' && req.url().endsWith('/v1/settings'));
   await page.getByRole('button', { name: '保存偏好' }).click();
-  await saveRequest;
+  assert.deepEqual((await saveRequest).postDataJSON().values, { system_prompt: 'submitted setting' });
   await prompt.fill('next edit');
   releaseSave();
   await page.getByText('系统提示词已保存', { exact: true }).waitFor();
@@ -162,25 +162,11 @@ try {
   await page.unroute('**/v1/settings');
   console.log('PASS: late settings response preserves the next unsaved edit');
 
-  await api(page, 'POST', `${base}/v1/memories`, { content: 'memory-check before' });
-  await page.goto(`${base}/memories`);
-  await page.getByText('memory-check before', { exact: true }).waitFor();
-  const searchResults = page.waitForResponse(res => res.url().includes('/v1/memories/search?'));
-  await page.getByPlaceholder('搜索记忆').fill('memory-check');
-  await searchResults;
-  await page.getByTitle('编辑', { exact: true }).click();
-  const memory = page.getByRole('dialog').getByLabel('内容');
-  assert.equal(await memory.inputValue(), 'memory-check before');
-  await memory.fill('memory-check after');
-  await page.getByRole('dialog').getByRole('button', { name: '保存', exact: true }).click();
-  await closeDialog(page);
-  await page.getByText('memory-check after', { exact: true }).waitFor();
-  await page.getByRole('button', { name: '清除搜索' }).click();
-  await page.getByText('语义搜索', { exact: true }).waitFor({ state: 'hidden' });
-  await page.getByText('memory-check after', { exact: true }).waitFor();
-  assert.equal(await page.getByText('memory-check before', { exact: true }).count(), 0);
-  assert.equal(await page.locator('main').getByRole('combobox').count(), 0);
-  console.log('PASS: editing a memory refreshes both search and the unfiltered list');
+  await page.goto(`${base}/memories?id=old`);
+  await page.waitForURL(base + '/');
+  await page.getByRole('heading', { name: '开始一项工作' }).waitFor();
+  assert.equal(await page.locator('a[href^="/memories"]').count(), 0);
+  console.log('PASS: retired memory links return to the workspace');
 
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto(`${base}/bots`);
@@ -266,19 +252,6 @@ try {
   await uploaded.evaluate(img => img.decode());
   assert.deepEqual(await uploaded.evaluate(img => [img.naturalWidth, img.naturalHeight]), [128, 128]);
   console.log('PASS: invalid avatar recovery, image crop, upload and reload');
-  const defaultMemory = await api(page, 'GET', `${base}/v1/memories`);
-  const memoryBots = await api(page, 'GET', `${base}/v1/bots`);
-  await page.goto(`${base}/memories`);
-  const memoryFilter = page.getByRole('combobox', { name: '按助手筛选记忆' });
-  await page.getByText('memory-check after', { exact: true }).waitFor();
-  assert.equal(await memoryFilter.inputValue(), defaultMemory.bot_id);
-  assert.deepEqual(await memoryFilter.locator('option').evaluateAll(options => options.map(o => o.value)), memoryBots.map(b => b.id));
-  await memoryFilter.selectOption({ label: '写作 Bot' });
-  await page.getByText('暂无长期记忆', { exact: true }).waitFor();
-  await memoryFilter.selectOption(defaultMemory.bot_id);
-  await page.getByText('memory-check after', { exact: true }).waitFor();
-  console.log('PASS: memory filter hides for one assistant, selects the default and switches between real assistants');
-
   await page.goto(base);
   await page.getByRole('heading', { name: '开始一项工作' }).waitFor();
   assert.equal(await page.evaluate(() => document.documentElement.dataset.app), 'workspace');

@@ -19,7 +19,33 @@ impl ToolRegistry {
         }
         let action = args["action"].as_str().unwrap_or_default();
         let snapshot = match (name, action) {
+            ("manage_connections", "enable") => {
+                let target = args["name"].as_str().unwrap_or_default().trim();
+                crate::db::mcp::enable_target(&self.context.db, &ctx.user_id, target)
+                    .await
+                    .ok()
+                    .flatten()
+                    .map(|(id, updated)| json!({"kind":"enable","id":id,"version":updated}))
+            }
             ("manage_catalog", "install") => Some(self.catalog_effect(args, ctx).await),
+            ("memory", "remove") => crate::db::memories::matching_scope(
+                &self.context.db,
+                &ctx.user_id,
+                &ctx.bot_id,
+                args["substring"].as_str().unwrap_or_default(),
+            )
+            .await
+            .ok(),
+            ("skill_manage", "update" | "delete" | "write_file" | "delete_file") => {
+                let skills = crate::services::skills::SkillStore::new(
+                    self.context.config.skills_dir_for_user(&ctx.user_id),
+                );
+                Some(
+                    skills
+                        .change_scope(args)
+                        .unwrap_or_else(|error| json!({"kind":"unavailable","error":error})),
+                )
+            }
             ("todo", "clear") => {
                 crate::db::todos::list_for_conversation(&self.context.db, &ctx.conversation_id)
                     .await
@@ -35,13 +61,25 @@ impl ToolRegistry {
                     .executor()
                     .process_status(&ctx.executor_scope(), id)
                     .await;
-                status.ok().map(|p| {
+                status.ok().filter(|p| p["status"] == "running").map(|p| {
                     let command = p["command"].as_str().unwrap_or_default();
                     let safe = p["status"] == "running" && policy::text_process(command);
                     let version = hash_token(&json!([id, command, p["started_at"]]).to_string());
                     let kind = if safe { "text_input" } else { "interactive" };
                     json!({"kind":kind, "version":version})
                 })
+            }
+            ("browser", "vault")
+                if matches!(args["operation"].as_str(), Some("fill" | "delete")) =>
+            {
+                let cfg = &self.context.config;
+                let secrets = crate::services::secrets::SecretStore::new(
+                    self.context.db.clone(),
+                    cfg.secrets_key.as_deref(),
+                    cfg.secrets_key_previous.as_deref(),
+                );
+                let site = args["site"].as_str().unwrap_or_default();
+                crate::services::browser_credentials::get(&secrets,&ctx.user_id,site).await.ok().flatten().map(|item| json!({"kind":"credentials","version":hash_token(&json!(item).to_string())}))
             }
             ("browser", "press") if policy::navigation_key(args) => return,
             ("browser", "click" | "press" | "download" | "type") => {

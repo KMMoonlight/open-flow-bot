@@ -9,6 +9,7 @@ import { invalidate, useAsync } from "@/hooks";
 import { instructionStatus } from "./InstructionPanel";
 import { live, nextAction, price, stamp, statusNames } from "./executionText";
 import { useProgressRefresh } from "./useProgressRefresh";
+import { RunIndicator } from "./RunIndicator";
 import type { ProgressFacts } from "./taskProgress";
 
 type Question = { client_msg_id: string; through_seq: number; quote: string; question: string; reply_to?: string };
@@ -103,7 +104,7 @@ export function SideQuestions({ token, draft, edit, close, target, active, progr
     <div className="ws-side-history" ref={transcript} aria-live="polite">
       {data?.items.map(item => <article key={item.id}>
         <h3 title={tr("截至消息 #{0} · {1}", item.through_seq, stamp(item.through_at, false))}>{item.question}</h3>
-        {item.answer ? <p>{item.answer}</p> : !item.instruction_status && <p role="status">{item.status === "running" ? tr("正在回答…") :
+        {item.answer ? <p>{item.answer}</p> : !item.instruction_status && <p role="status">{item.status === "running" ? <><RunIndicator />{tr("正在回答…")}</> :
           item.status === "interrupted" ? tr("回答已中断，问题已保留") : tr("回答生成失败，可重新提问")}</p>}
         {(item.input_tokens > 0 || item.output_tokens > 0) && <small>
           {item.estimated ? tr("约 ") : ""}{item.input_tokens + item.output_tokens} tokens · {price(item.cost_usd)}

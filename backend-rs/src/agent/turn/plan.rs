@@ -16,6 +16,29 @@ pub(crate) struct ApprovalPolicy {
     pub disabled_tools: Vec<String>,
 }
 
+impl ApprovalPolicy {
+    pub(super) fn load(runtime: &AgentRuntime, settings: &UserSettings) -> Self {
+        let approval_enabled = settings
+            .raw("approval_enabled")
+            .map(|value| {
+                crate::services::settings::parse_bool(value, runtime.config.approval_enabled)
+            })
+            .unwrap_or(runtime.config.approval_enabled);
+        let approval_mode = ApprovalMode::parse(
+            settings
+                .raw("approval_mode")
+                .unwrap_or(&runtime.config.approval_mode),
+        );
+        Self {
+            enabled: approval_enabled,
+            mode: approval_mode,
+            always_allow: settings.always_allow_commands.clone(),
+            allowed_tools: settings.allowed_tools.clone(),
+            disabled_tools: settings.disabled_tools.clone(),
+        }
+    }
+}
+
 pub(crate) struct TurnPlan {
     pub settings: UserSettings,
     pub provider: String,
@@ -100,35 +123,18 @@ impl TurnPlan {
             .raw("max_steps")
             .and_then(|value| value.trim().parse::<usize>().ok())
             .unwrap_or(runtime.config.max_steps.max(1) as usize);
-        let approval_enabled = settings
-            .raw("approval_enabled")
-            .map(|value| {
-                crate::services::settings::parse_bool(value, runtime.config.approval_enabled)
-            })
-            .unwrap_or(runtime.config.approval_enabled);
-        let approval_mode = ApprovalMode::parse(
-            settings
-                .raw("approval_mode")
-                .unwrap_or(&runtime.config.approval_mode),
-        );
         let user_message =
             crate::db::messages::last_user_content(&runtime.db, &turn.conversation_id)
                 .await?
                 .unwrap_or_default();
-        if !settings.auto_memory
+        if !runtime.config.auto_memory
             || crate::services::memories::temporary_request(
                 crate::services::memories::user_request(&user_message),
             )
         {
             settings.disabled_tools.push("memory".into());
         }
-        let approval = ApprovalPolicy {
-            enabled: approval_enabled,
-            mode: approval_mode,
-            always_allow: settings.always_allow_commands.clone(),
-            allowed_tools: settings.allowed_tools.clone(),
-            disabled_tools: settings.disabled_tools.clone(),
-        };
+        let approval = ApprovalPolicy::load(runtime, &settings);
         let daily_token_budget = settings.daily_token_budget;
         let input_price = settings.input_cost_per_million;
         let output_price = settings.output_cost_per_million;
