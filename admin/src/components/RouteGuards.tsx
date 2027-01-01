@@ -14,9 +14,7 @@ export function ProtectedRoute({ admin = false }: { admin?: boolean }) {
   </div></div>;
   if (admin && me.user.role !== "admin") return <div className="grid min-h-dvh place-items-center p-5"><div className="max-w-sm space-y-4 text-center">
     <h1 className="text-xl font-semibold">使用管理员账号进入管理后台</h1>
-    <p className="text-sm text-ink-muted">你的账号可以使用个人工作空间。</p>
-    <a className="btn btn-primary" href="/">进入用户端</a>
-    <Button onClick={logout}>切换账号</Button>
+    <Button variant="primary" onClick={logout}>切换账号</Button>
   </div></div>;
   return <Outlet key={me.user.id} />;
 }

@@ -77,7 +77,7 @@ impl MemoryProvider {
             })?;
         let mut request = client
             .post(format!("{}{path}", self.base_url()))
-            .header("user-agent", "wency-memory/1")
+            .header("user-agent", "open-flow-bot-memory/1")
             .json(&body);
         if let Some(key) = self
             .config

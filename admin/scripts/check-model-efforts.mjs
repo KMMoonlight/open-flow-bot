@@ -61,6 +61,39 @@ await fixture(async ctx => {
   await request("/model-profiles", { ...route, reasoning_effort: "none" }, { method: "PUT", status: 403 });
   await request("/model-choices", select(null));
   const chosen = () => request("/model-choices?conversation_id=" + id);
+  async function checkAdmin(sizes) {
+    for (const [width, height] of sizes) {
+      const admin = await page("/admin/models", width < 1024, false, owner, { width, height });
+      if (width < 1024) {
+        await admin.getByText("在桌面端打开管理后台", { exact: true }).waitFor();
+      } else {
+        await button(admin, "查看 " + provider + " 的模型").click();
+        await button(admin, "配置模型 " + model).click();
+        const dialog = admin.getByRole("dialog", { name: "模型设置" });
+        const input = dialog.getByLabel("思考程度");
+        assert.deepEqual(await input.locator("option").allTextContents(), ["默认", ...labels]);
+        if (width === 1440) {
+          await input.selectOption("low");
+          await button(dialog, "保存").click();
+          await dialog.waitFor({ state: "hidden" });
+          assert.deepEqual(active(await menu()), { ...active(first), effort: "low" });
+          assert.equal((await chosen()).selected.effort, "max");
+        } else {
+          assert.equal(await input.inputValue(), "low");
+          await button(dialog, "清除").click();
+          await dialog.waitFor({ state: "hidden" });
+          assert.deepEqual(active(await menu()), active(first));
+        }
+      }
+      await admin.close();
+    }
+  }
+  if (process.env.WENCY_TEST_ADMIN_ONLY) {
+    await request("/model-choices", select("max"));
+    await checkAdmin([[1440, 1000], [1366, 768]]);
+    console.log("PASS admin can change and clear reasoning defaults without overriding a conversation");
+    return;
+  }
   const picker = tab => tab.getByRole("region", { name: "选择模型" });
   const levelGroup = tab => picker(tab).getByRole("group", { name: "思考程度" });
   const saved = (tab, label) => tab.locator('.ws-model-chip[aria-busy="false"] .ws-model-level')
@@ -128,30 +161,7 @@ await fixture(async ctx => {
   await button(picker(home), "默认").tap();
   await saved(home, "高");
   await home.close();
-  for (const [width, height] of [[1440, 1000], [1024, 768], [390, 844]]) {
-    const admin = await page("/admin/models", width < 1024, false, owner, { width, height });
-    if (width < 1024) {
-      await admin.getByText("在桌面端打开管理后台", { exact: true }).waitFor();
-    } else {
-      await button(admin.getByRole("row").filter({ hasText: model }), "配置").click();
-      const dialog = admin.getByRole("dialog", { name: "模型设置" });
-      const input = dialog.getByLabel("思考程度");
-      assert.deepEqual(await input.locator("option").allTextContents(), ["默认", ...labels]);
-      if (width === 1440) {
-        await input.selectOption("low");
-        await button(dialog, "保存").click();
-        await dialog.waitFor({ state: "hidden" });
-        assert.deepEqual(active(await menu()), { ...active(first), effort: "low" });
-        assert.equal((await chosen()).selected.effort, "max");
-      } else {
-        assert.equal(await input.inputValue(), "low");
-        await button(dialog, "清除").click();
-        await dialog.waitFor({ state: "hidden" });
-        assert.deepEqual(active(await menu()), active(first));
-      }
-    }
-    await admin.close();
-  }
+  await checkAdmin([[1440, 1000], [1366, 768], [390, 844]]);
   console.log("PASS changing and clearing admin default, scoped choices, unsupported models, mobile drafts and reset");
   const fallback = await conversation("默认思考");
   for (const effort of ["none", "max"]) {

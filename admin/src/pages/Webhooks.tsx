@@ -416,7 +416,7 @@ export function WebhooksPage() {
                   setDraft({ ...draft, signature_required: next })
                 }
               />
-              要求 HMAC 签名（X-Wency-Signature）
+              要求 HMAC 签名（X-Webhook-Signature）
             </label>
           </div>
         ) : null}

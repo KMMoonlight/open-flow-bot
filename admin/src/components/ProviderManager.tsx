@@ -1,5 +1,8 @@
-import { useState } from "react";
-import { Pencil, Plus, Trash2 } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { useSearchParams } from "react-router-dom";
+import { ModelConfigDialog, useAdminConfig } from "@/components/AdminSections";
+import type { ProviderConnectionResult } from "@/api-types/ProviderConnectionResult";
+import { Pencil, Plus, Power, RefreshCw, Route, Trash2 } from "lucide-react";
 import { useAuth } from "@/auth";
 import { api, ApiError, errorMessage } from "@/api";
 import { useAsync } from "@/hooks";
@@ -12,7 +15,9 @@ import {
   ConfirmDialog,
   ErrorBanner,
   Field,
+  IconButton,
   Input,
+  PageHeader,
   LoadingRows,
   Modal,
   Select,
@@ -36,7 +41,7 @@ const STATIC_NAMES: Record<string, string> = {
   azure: "azure_openai",
 };
 
-const RESERVED_NAMES = new Set([...Object.values(STATIC_NAMES), "wency"]);
+const RESERVED_NAMES = new Set([...Object.values(STATIC_NAMES), "wency", "mock"]);
 
 const FALLBACK_KIND: ProviderKind = {
   value: "openai",
@@ -111,54 +116,111 @@ function staticModel(group: ConfigGroup): string {
   return group.fields.find((field) => field.key.endsWith("_MODEL"))?.value ?? "";
 }
 
+interface ProviderRow {
+  name: string;
+  type: string;
+  endpoint: string;
+  model: string;
+  active: boolean;
+  connection?: ProviderConnection;
+  group?: ConfigGroup;
+}
+
 export function ProviderManager({
-  groups,
-  vaultEnabled,
-  showAllStatic,
-  onConfigureStatic,
+  inventory, counts, preferred, loading, reload, children,
 }: {
-  groups: ConfigGroup[];
-  vaultEnabled: boolean;
-  showAllStatic: boolean;
-  onConfigureStatic: (groupId: string) => void;
+  inventory: ModelsResponse | null;
+  counts: Map<string, number>;
+  preferred: string;
+  loading: boolean;
+  reload: (refresh?: boolean) => void;
+  children: (name: string, active: boolean, label: string) => ReactNode;
 }) {
   const token = useAuth().token!;
   const toast = useToast();
+  const [params, setParams] = useSearchParams();
+  const config = useAdminConfig();
   const providers = useAsync(
-    () => api.get<ProvidersResponse>("/v1/providers", token),
+    signal => api.get<ProvidersResponse>("/v1/providers", token, undefined, signal),
     [token],
   );
+  const [configId, setConfigId] = useState(() => params.get("tab") === "routing" ? "routing" : "");
+  const groups = config.data?.sections.flatMap(section => section.groups) ?? [];
+  const dialogGroup = groups.find(group => group.id === configId);
+  const vaultEnabled = providers.data?.vault_enabled && config.data?.vault_enabled;
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<ProviderConnection | null>(null);
   const [deleting, setDeleting] = useState<ProviderConnection | null>(null);
   const [form, setForm] = useState<FormState>(() => emptyForm(undefined));
   const [manual, setManual] = useState(false);
-  const inventory = useAsync(
-    signal => providers.data?.connections.some(connection => connection.enabled)
-      ? api.get<ModelsResponse>("/v1/models", token, undefined, signal) : Promise.resolve(null),
-    [token, providers.data],
-  );
   const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [rowBusy, setRowBusy] = useState<string | null>(null);
 
   const kinds = providers.data?.kinds ?? [];
   const connections = providers.data?.connections ?? [];
-  const visibleGroups = showAllStatic
-    ? groups
-    : groups.filter((group) => staticStatus(group));
+  const rows: ProviderRow[] = connections.map(connection => ({
+    name: connection.name,
+    type: kinds.find(kind => kind.value === connection.kind)?.label ?? connection.kind,
+    endpoint: connection.base_url,
+    model: connection.model,
+    active: connection.enabled && connection.configured,
+    connection,
+  }));
+  const unused: ConfigGroup[] = [];
+  for (const group of groups) {
+    const name = STATIC_NAMES[group.id];
+    if (!name) continue;
+    const active = staticStatus(group) || Boolean(counts.get(name));
+    if (!active && !counts.has(name) && !group.fields.some(field => field.overridden)) {
+      unused.push(group);
+      continue;
+    }
+    rows.push({ name, type: group.label, endpoint: staticEndpoint(group), model: staticModel(group), active, group });
+  }
+  for (const [name, count] of counts) {
+    if (!rows.some(row => row.name === name)) {
+      rows.push({ name, type: "", endpoint: "", model: "", active: count > 0 });
+    }
+  }
+  const selected = rows.find(row => row.name === params.get("provider"))
+    ?? rows.find(row => row.name === preferred && row.active)
+    ?? rows.find(row => row.active) ?? rows[0];
+  const fetching = providers.loading || config.loading;
+  const locked = busy || !!rowBusy || fetching;
+  const select = (name: string) => setParams({ provider: name }, { replace: true });
+  const closeConfig = () => {
+    setConfigId("");
+    if (params.has("tab")) setParams(selected ? { provider: selected.name } : {}, { replace: true });
+  };
+
+  function refresh() {
+    providers.reload();
+    config.reload();
+    reload(true);
+  }
+
+  function updateConnection(connection: ProviderConnection) {
+    if (!providers.data) return;
+    const updated = connections.some(item => item.name === connection.name)
+      ? connections.map(item => item.name === connection.name ? connection : item)
+      : [connection, ...connections];
+    providers.setData({ ...providers.data, connections: updated });
+    reload();
+  }
+
   const currentKind = kinds.find((kind) => kind.value === form.kind);
 
   const sameService = editing && editing.kind === form.kind && editing.base_url === form.base_url.trim() && !form.api_key.trim();
-  const options = (inventory.data?.data ?? [])
+  const options = (inventory?.data ?? [])
     .filter(item => item.owned_by === editing?.name && item.discovered)
     .map(item => ({ id: item.id.slice(item.owned_by.length + 1), name: item.name }));
   const useExisting = sameService && editing.enabled;
   const chooseModel = useExisting && options.length > 0;
-  const enterModel = manual || currentKind?.needs_api_version || (useExisting && !inventory.loading && !chooseModel);
+  const enterModel = manual || currentKind?.needs_api_version || (useExisting && !loading && !chooseModel);
 
   function set<K extends keyof FormState>(key: K, value: FormState[K]) {
-    if (key === "model") setFormError(null);
+    if (key === "model" || key === "name") setFormError(null);
     if (key === "base_url" || key === "api_key") {
       setManual(false);
       setFormError(null);
@@ -175,7 +237,6 @@ export function ProviderManager({
   }
 
   function openEdit(connection: ProviderConnection) {
-    if (connection.enabled && !inventory.loading) inventory.reload();
     setCreating(false);
     setForm({
       name: connection.name,
@@ -194,6 +255,7 @@ export function ProviderManager({
   function closeForm() {
     setCreating(false);
     setEditing(null);
+    setForm(emptyForm(undefined));
     setFormError(null);
   }
 
@@ -228,6 +290,18 @@ export function ProviderManager({
   }
 
   async function submit(retry = false) {
+    if (busy) return;
+    if (creating) {
+      const name = form.name.trim().toLowerCase();
+      if (!/^[a-z0-9][a-z0-9_-]{1,39}$/.test(name)) {
+        setFormError("名称需用字母或数字开头，可含连字符和下划线，共 2 到 40 个英文字符。");
+        return;
+      }
+      if (RESERVED_NAMES.has(name) || connections.some(item => item.name === name)) {
+        setFormError("名称已被使用，请换一个名称。");
+        return;
+      }
+    }
     setBusy(true);
     setFormError(null);
     try {
@@ -243,11 +317,13 @@ export function ProviderManager({
       const path = editing
         ? `/v1/providers/${encodeURIComponent(editing.name)}`
         : "/v1/providers";
-      if (editing) await api.put(path, token, body);
-      else await api.post(path, token, body);
-      toast.push(creating ? "Provider 已添加" : "Provider 已更新");
+      const { connection } = editing
+        ? await api.put<ProviderConnectionResult>(path, token, body)
+        : await api.post<ProviderConnectionResult>(path, token, body);
+      updateConnection(connection);
+      if (creating) select(connection.name);
+      toast.push(creating ? "供应商已添加" : "供应商已更新");
       closeForm();
-      providers.reload();
     } catch (caught) {
       if (caught instanceof ApiError && caught.status === 409) {
         setManual(true);
@@ -260,9 +336,10 @@ export function ProviderManager({
   }
 
   async function toggle(connection: ProviderConnection) {
+    if (locked) return;
     setRowBusy(connection.name);
     try {
-      await api.put(`/v1/providers/${encodeURIComponent(connection.name)}`, token, {
+      const result = await api.put<ProviderConnectionResult>(`/v1/providers/${encodeURIComponent(connection.name)}`, token, {
         kind: connection.kind,
         base_url: connection.base_url,
         model: connection.model,
@@ -270,7 +347,8 @@ export function ProviderManager({
         api_version: connection.api_version,
         enabled: !connection.enabled,
       });
-      providers.reload();
+      updateConnection(result.connection);
+      toast.push(connection.name + (result.connection.enabled ? " 已启用" : " 已停用"));
     } catch (caught) {
       toast.push(errorMessage(caught), "error");
     } finally {
@@ -279,16 +357,21 @@ export function ProviderManager({
   }
 
   async function remove() {
-    if (!deleting) return;
+    if (!deleting || busy) return;
     setBusy(true);
     try {
       await api.delete(
         `/v1/providers/${encodeURIComponent(deleting.name)}`,
         token,
       );
-      toast.push("Provider 已删除");
+      toast.push("供应商已删除");
+      if (deleting.name === selected?.name) {
+        const next = rows.find(row => row.name !== deleting.name && row.active);
+        setParams(next ? { provider: next.name } : {}, { replace: true });
+      }
       setDeleting(null);
       providers.reload();
+      reload();
     } catch (caught) {
       toast.push(errorMessage(caught), "error");
     } finally {
@@ -296,159 +379,106 @@ export function ProviderManager({
     }
   }
 
+  const loadError = providers.error ?? config.error;
   return (
     <>
+      <PageHeader title="模型" actions={
+        <Button variant="primary" icon={Plus} onClick={openCreate} disabled={locked || !vaultEnabled || !!loadError}>
+          添加供应商
+        </Button>
+      } />
+      {loadError && <ErrorBanner message={loadError} onRetry={refresh} />}
+      {!loadError && !fetching && !vaultEnabled &&
+        <ErrorBanner message="启用密钥保存功能需要数据目录写权限或 SECRETS_KEY。" />}
       <Card className="overflow-hidden">
-        <CardHeader
-          title="Provider"
-          action={
-            <Button
-              variant="primary"
-              icon={Plus}
-              size="sm"
-              onClick={openCreate}
-              disabled={!vaultEnabled || !providers.data}
-              title={!vaultEnabled ? "凭证库待启用" : undefined}
-            >
-              添加 Provider
-            </Button>
-          }
-        />
-        {providers.error ? (
-          <div className="p-3">
-            <ErrorBanner message={providers.error} onRetry={providers.reload} />
-          </div>
-        ) : providers.loading && !providers.data ? (
-          <LoadingRows rows={4} columns={5} />
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="table-shell">
-              <thead>
+        <CardHeader title="供应商列表" className="py-2" action={<>
+          <IconButton icon={RefreshCw} label="刷新供应商和模型" disabled={locked || loading}
+            aria-busy={fetching || loading} onClick={refresh} />
+          {groups.some(group => group.id === "routing") &&
+            <IconButton icon={Route} label="模型路由" disabled={locked} onClick={() => setConfigId("routing")} />}
+        </>} />
+        {fetching && (!providers.data || !config.data) ? <LoadingRows rows={2} columns={5} /> : (
+          <div className="max-h-60 overflow-y-auto">
+            <table aria-label="供应商列表" className="table-shell table-fixed [&_td]:py-2">
+              <thead className="sticky top-0 z-[var(--z-sticky)]">
                 <tr>
-                  <th>Provider</th>
-                  <th>类型</th>
+                  <th className="w-[30%]">供应商</th>
                   <th>默认模型</th>
-                  <th>状态</th>
-                  <th className="w-[220px] text-right">操作</th>
+                  <th className="w-28">模型数</th>
+                  <th className="w-32">状态</th>
+                  <th className="w-36 text-right">操作</th>
                 </tr>
               </thead>
               <tbody>
-                {connections.map((connection) => (
-                  <tr key={connection.name}>
-                    <td>
-                      <div className="font-medium text-ink">{connection.name}</div>
-                      <div className="mt-1 max-w-[360px] truncate text-[12px] text-ink-faint">
-                        {connection.base_url}
-                      </div>
-                    </td>
-                    <td className="text-ink-secondary">
-                      {kinds.find((kind) => kind.value === connection.kind)?.label ??
-                        connection.kind}
-                    </td>
-                    <td>
-                      <span className="code">
-                        {modelTitle(connection.model, inventory.data?.data.find(item => item.id === connection.name + "/" + connection.model)?.name)}
-                      </span>
-                    </td>
-                    <td>
-                      {!connection.enabled ? (
-                        <Badge tone="neutral">已停用</Badge>
-                      ) : connection.configured ? (
-                        <Badge tone="green">已启用</Badge>
-                      ) : (
-                        <Badge tone="orange">缺少密钥</Badge>
-                      )}
-                    </td>
-                    <td>
-                      <div className="flex items-center justify-end gap-1">
-                        <button
-                          type="button"
-                          onClick={() => openEdit(connection)}
-                          className="btn btn-ghost h-8 gap-2 px-2 text-[13px]"
-                        >
-                          <Pencil size={16} strokeWidth={1.5} />
-                          编辑
+                {rows.map(({ name, type, endpoint, model, active, connection, group }) => {
+                  const chosen = selected?.name === name;
+                  const label = group?.label || name;
+                  const details = [group ? name : type, endpoint].filter(Boolean).join(" · ");
+                  const displayModel = inventory?.data.find(item => item.id === name + "/" + model)?.name?.trim() || model;
+                  return (
+                    <tr key={name} className="cursor-pointer data-[selected=true]:bg-primary-wash" onClick={event => {
+                      if (!(event.target as Element).closest("button")) select(name);
+                    }} data-selected={chosen}>
+                      <td className={chosen ? "shadow-[inset_2px_0_0_var(--color-primary)]" : ""}>
+                        <button type="button" aria-pressed={chosen} aria-controls="provider-models"
+                          aria-label={`查看 ${label} 的模型`} aria-description={details || undefined}
+                          title={details ? `${label} · ${details}` : label} onClick={() => select(name)}
+                          className={`block w-full truncate rounded-sm text-left font-medium ${chosen ? "text-primary-active" : "text-ink"}`}>
+                          {label}
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => toggle(connection)}
-                          disabled={rowBusy === connection.name}
-                          className="btn btn-ghost h-8 px-2 text-[13px] disabled:opacity-40"
-                        >
-                          {connection.enabled ? "停用" : "启用"}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDeleting(connection)}
-                          aria-label="删除"
-                          title="删除"
-                          className="btn btn-ghost h-8 w-8 p-0 text-ink-faint hover:bg-danger-wash hover:text-danger"
-                        >
-                          <Trash2 size={16} strokeWidth={1.5} />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-                {visibleGroups.map((group) => (
-                  <tr key={`static:${group.id}`}>
-                    <td>
-                      <div className="font-medium text-ink">
-                        {STATIC_NAMES[group.id] ?? group.id}
-                      </div>
-                      {staticEndpoint(group) ? (
-                        <div className="mt-1 max-w-[360px] truncate text-[12px] text-ink-faint">
-                          {staticEndpoint(group)}
+                      </td>
+                      <td><span className="block truncate" title={modelTitle(model, displayModel)}>{displayModel || "—"}</span></td>
+                      <td className="tabular-nums">{active && inventory ? counts.get(name) ?? 0 : "—"}</td>
+                      <td>
+                        {connection && !connection.enabled ? <Badge tone="neutral">已停用</Badge>
+                          : active ? <Badge tone="green">{connection ? "已启用" : "已配置"}</Badge>
+                          : <Badge tone="orange">{connection ? "缺少密钥" : "待连接"}</Badge>}
+                      </td>
+                      <td>
+                        <div className="flex justify-end gap-1">
+                          {group && <IconButton icon={Pencil} label={`配置 ${label}`} disabled={locked}
+                            onClick={() => setConfigId(group.id)} />}
+                          {connection && <>
+                            <IconButton icon={Pencil} label={`编辑 ${name}`} disabled={locked} onClick={() => openEdit(connection)} />
+                            <IconButton icon={Power} label={`${connection.enabled ? "停用" : "启用"} ${name}`}
+                              disabled={locked} aria-busy={rowBusy === name} onClick={() => void toggle(connection)} />
+                            <IconButton icon={Trash2} label={`删除 ${name}`} disabled={locked} onClick={() => setDeleting(connection)}
+                              className="hover:bg-danger-wash hover:text-danger" />
+                          </>}
                         </div>
-                      ) : null}
-                    </td>
-                    <td className="text-ink-secondary">{group.label}</td>
-                    <td>
-                      <span className="code">{staticModel(group) || "—"}</span>
-                    </td>
-                    <td>
-                      {staticStatus(group) ? (
-                        <Badge tone="green">已配置</Badge>
-                      ) : (
-                        <Badge tone="neutral">待配置</Badge>
-                      )}
-                    </td>
-                    <td>
-                      <div className="flex justify-end">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => onConfigureStatic(group.id)}
-                        >
-                          配置
-                        </Button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-                {!connections.length && !visibleGroups.length ? (
-                  <tr>
-                    <td colSpan={5} className="text-center text-[12px] text-ink-faint">
-                      暂无 Provider
-                    </td>
-                  </tr>
-                ) : null}
+                      </td>
+                    </tr>
+                  );
+                })}
+                {!rows.length && !loadError && (
+                  <tr><td colSpan={5} className="text-center text-ink-muted">添加供应商后，可在这里查看和管理模型。</td></tr>
+                )}
               </tbody>
             </table>
           </div>
         )}
       </Card>
+      <div id="provider-models" className="mt-5">
+        {selected && providers.data && config.data && children(selected.name, selected.active, selected.group?.label || selected.name)}
+      </div>
+
+      {dialogGroup && <ModelConfigDialog group={dialogGroup} config={config} onClose={closeConfig}
+        onSaved={() => {
+          closeConfig();
+          if (STATIC_NAMES[dialogGroup.id]) select(STATIC_NAMES[dialogGroup.id]);
+          reload();
+        }} />}
 
       <Modal
         open={creating || Boolean(editing)}
         onClose={() => { if (!busy) closeForm(); }}
-        title={creating ? "添加 Provider" : "编辑 Provider"}
+        title={creating ? "添加供应商" : `编辑 ${editing?.name}`}
         footer={
           <>
             <Button variant="ghost" onClick={closeForm} disabled={busy}>
               取消
             </Button>
-            <Button variant="primary" onClick={() => submit()} loading={busy} disabled={Boolean(useExisting && inventory.loading)}>
+            <Button variant="primary" onClick={() => submit()} loading={busy} disabled={Boolean(useExisting && loading)}>
               {creating ? "添加" : "保存"}
             </Button>
           </>
@@ -456,6 +486,7 @@ export function ProviderManager({
       >
         <fieldset className="min-w-0 space-y-3" disabled={busy}>
           {formError && !manual ? <ErrorBanner message={formError} /> : null}
+          <p className="text-[13px] text-ink-muted">启用后，所有用户都可以使用该供应商的模型。</p>
           <Field label="名称">
             <Input
               value={form.name}
@@ -468,7 +499,13 @@ export function ProviderManager({
           <Field label="类型">
             <Select
               value={form.kind}
-              onChange={(event) => chooseKind(event.target.value)}
+              onChange={event => {
+                const next = event.target.value;
+                if (next.startsWith("preset:")) {
+                  closeForm();
+                  setConfigId(next.slice(7));
+                } else chooseKind(next);
+              }}
             >
               {groupedKinds(kinds).map((group) => (
                 <optgroup key={group.key} label={group.label}>
@@ -479,6 +516,11 @@ export function ProviderManager({
                   ))}
                 </optgroup>
               ))}
+              {creating && unused.length > 0 && (
+                <optgroup label="配置预置连接">
+                  {unused.map(group => <option key={group.id} value={"preset:" + group.id}>{group.label}（预置）</option>)}
+                </optgroup>
+              )}
             </Select>
           </Field>
           <Field label="Base URL">
@@ -529,7 +571,7 @@ export function ProviderManager({
             </div>
           ) : (
             <p className="text-[13px] text-ink-secondary" role="status">
-              {busy || (useExisting && inventory.loading) ? "正在获取模型…" :
+              {busy || (useExisting && loading) ? "正在获取模型…" :
                 sameService ? `默认模型为 ${form.model}` :
                   editing ? "保存时重新获取模型列表，优先沿用原默认模型。" : "保存时自动获取模型列表，首个可用模型将作为默认模型。"}
             </p>
@@ -544,14 +586,14 @@ export function ProviderManager({
 
       <ConfirmDialog
         open={Boolean(deleting)}
-        onClose={() => setDeleting(null)}
+        onClose={() => { if (!busy) setDeleting(null); }}
         onConfirm={remove}
-        title="删除 Provider？"
+        title="删除供应商？"
         message={
           <>
             将删除{" "}
             <strong className="font-semibold text-ink">{deleting?.name}</strong>
-            ，已使用它的模型配置需要重新选择。
+             的连接和密钥。所有用户都需要改用其他连接。
           </>
         }
         confirmLabel="删除"

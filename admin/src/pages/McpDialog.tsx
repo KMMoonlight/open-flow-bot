@@ -1,3 +1,4 @@
+import { PRODUCT_NAME } from "@/brand";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { api, errorMessage } from "@/api";
@@ -212,7 +213,7 @@ export function McpDialog({ server, onClose, onSaved }: {
                 {!!server?.env_keys.length && (
                   <p className="text-meta text-ink-muted [overflow-wrap:anywhere]">沿用环境变量 {server.env_keys.join("、")}</p>
                 )}
-                <p className="text-meta text-ink-muted">{desktop?.local ? "命令在本机离线沙箱内运行，请先准备好命令和依赖。" : "启用后，Wency 将在你的工作空间执行上述命令并读取工具列表。"}</p>
+                <p className="text-meta text-ink-muted">{desktop?.local ? "命令在本机离线沙箱内运行，请先准备好命令和依赖。" : `启用后，${PRODUCT_NAME} 将在你的工作空间执行上述命令并读取工具列表。`}</p>
               </> : <>
                 {!link && urlField}
                 <Field label="认证方式">

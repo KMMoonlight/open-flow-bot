@@ -437,41 +437,6 @@ html[data-app="workspace"][data-theme="dark"] {
     padding-bottom: 1.5rem;
   }
 
-  .ui-quota-track {
-    height: 6px;
-    width: 100%;
-    overflow: hidden;
-    border-radius: var(--radius-pill);
-    background: var(--color-canvas-deep);
-  }
-
-  .ui-quota-fill {
-    height: 100%;
-    border-radius: var(--radius-pill);
-    background: var(--color-primary);
-    transition: width var(--duration-normal) var(--ease-out);
-  }
-
-  .ui-quota-fill[data-tone="warning"] {
-    background: var(--color-warning);
-  }
-
-  .ui-quota-fill[data-tone="danger"] {
-    background: var(--color-danger);
-  }
-
-  html[data-density="compact"] .table-shell th,
-  html[data-density="compact"] .table-shell td {
-    padding: 8px 12px;
-  }
-
-  html[data-density="compact"] .admin-nav-item {
-    min-height: 32px;
-    padding-top: 4px;
-    padding-bottom: 4px;
-    font-size: 13px;
-  }
-
   .ws-outline {
     display: none;
   }
@@ -1391,6 +1356,27 @@ html[data-app="workspace"][data-theme="dark"] {
   transform-origin: left center;
 }
 
+.admin-models .btn[aria-label]:focus-visible {
+  position: relative;
+}
+
+.admin-models .btn[aria-label]:focus-visible::after {
+  content: attr(aria-label);
+  position: absolute;
+  z-index: var(--z-popover);
+  right: calc(100% + 8px);
+  width: max-content;
+  max-width: 28rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-radius: 6px;
+  padding: 4px 8px;
+  background: var(--color-ink);
+  color: var(--color-surface);
+  font-size: var(--text-meta);
+  pointer-events: none;
+}
+
 .admin-navigation .nav-selection { background: var(--color-primary-wash); }
 .ui-tabs-segmented .nav-selection { background: var(--color-surface); box-shadow: var(--shadow-soft); }
 .ui-tabs-segmented button { transition-property: color; }
@@ -1549,7 +1535,7 @@ html[data-app="workspace"][data-theme="dark"] {
   .dialog-panel a,
   .ws-app .ws-icon,
   .error-retry,
-  .config-tabs button,
+  .app-main .ui-tabs-segmented button,
   .app-main summary {
     min-width: 44px;
     min-height: 44px;

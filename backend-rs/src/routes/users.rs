@@ -3,6 +3,7 @@ use axum::extract::{Path, Query, State};
 use serde::Deserialize;
 
 use crate::auth::Admin;
+use crate::db::account_limits::{self, UserQuota};
 use crate::error::{ApiError, ApiResult};
 use crate::services::audit;
 use crate::services::password;
@@ -17,7 +18,17 @@ pub struct CreateUser {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct QuotaInput {
+    #[serde(deserialize_with = "serde::Deserialize::deserialize")]
+    concurrency: Option<i64>,
+    #[serde(deserialize_with = "serde::Deserialize::deserialize")]
+    storage_bytes: Option<i64>,
+}
+
+#[derive(Deserialize)]
 pub struct PatchUser {
+    pub quota: Option<QuotaInput>,
     pub role: Option<String>,
     pub disabled: Option<bool>,
     pub password: Option<String>,
@@ -55,7 +66,8 @@ impl From<&users::UserRow> for UserResponse {
 
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct UserList {
-    pub users: Vec<UserResponse>,
+    pub default_quota: UserQuota,
+    pub users: Vec<crate::db::users::UserListEntry>,
 }
 
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
@@ -65,6 +77,8 @@ pub struct UserCreated {
 
 #[derive(Debug, Default, serde::Serialize, ts_rs::TS)]
 pub struct UserChanges {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quota: Option<UserQuota>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub role: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -93,9 +107,14 @@ pub struct UserUpdated {
 }
 
 pub async fn list(State(state): State<AppState>, _admin: Admin) -> ApiResult<Json<UserList>> {
-    let rows = users::list_users(&state.db).await?;
+    let users = crate::db::users::list_with_usage(&state.db, state.config.gateway_only).await?;
+    let default_quota = UserQuota {
+        concurrency: Some(state.config.max_concurrent_turns_per_user as i64),
+        storage_bytes: Some(state.config.user_storage_quota_bytes),
+    };
     Ok(Json(UserList {
-        users: rows.iter().map(UserResponse::from).collect(),
+        users,
+        default_quota,
     }))
 }
 
@@ -154,6 +173,22 @@ pub async fn update(
     Path(user_id): Path<String>,
     Json(body): Json<PatchUser>,
 ) -> ApiResult<Json<UserUpdated>> {
+    if let Some(quota) = &body.quota {
+        if body.role.is_some() || body.disabled.is_some() || body.password.is_some() {
+            return Err(ApiError::BadRequest("请单独保存用户配额".into()));
+        }
+        if quota.concurrency.is_some_and(|n| !(1..=64).contains(&n)) {
+            return Err(ApiError::BadRequest("并发上限为 1 到 64 的整数".into()));
+        }
+        if quota
+            .storage_bytes
+            .is_some_and(|n| !(0..=1_000_000_000_000_000).contains(&n))
+        {
+            return Err(ApiError::BadRequest(
+                "文件配额为 0 到 1,000,000,000,000,000 的整数字节".into(),
+            ));
+        }
+    }
     let password_hash = body
         .password
         .as_deref()
@@ -172,6 +207,14 @@ pub async fn update(
     };
     let self_id = admin.0.user_id.as_str();
     let mut changes = UserChanges::default();
+    if let Some(input) = body.quota {
+        let quota = UserQuota {
+            concurrency: input.concurrency,
+            storage_bytes: input.storage_bytes,
+        };
+        account_limits::set_quota(&state.db, &user_id, quota).await?;
+        changes.quota = Some(quota);
+    }
 
     if let Some(role) = body.role.as_deref() {
         if role != "admin" && role != "user" {
@@ -349,7 +392,12 @@ pub async fn resources(
         execution,
         execution_pending: pending && !state.config.gateway_only,
         files_bytes: crate::db::files::used_bytes(&state.db, &user_id).await?,
-        files_limit: state.config.user_storage_quota_bytes,
+        files_limit: account_limits::storage_limit(
+            &state.db,
+            &user_id,
+            state.config.user_storage_quota_bytes,
+        )
+        .await?,
         daily_micros: policy.daily,
         reserved_and_spent_micros: crate::db::account_limits::spent(&state.db, &user_id).await?,
         input_per_ktok: policy.input,

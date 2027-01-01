@@ -58,11 +58,12 @@ await fixture(async ctx => {
   assert.equal((await menu("chat-custom")).supports_reasoning, null);
   await request("/model-profiles", { provider, model: "lab-text", reasoning_effort: "low" },
     { ...owner, method: "PUT", status: 400 });
-  const admin = await page("/admin/models", false, false, owner, { width: 1440, height: 1000 });
-  const row = name => admin.getByRole("row").filter({ hasText: name });
+  const admin = await page("/admin/models", false, false, owner, { width: 1366, height: 768 });
+  await admin.emulateMedia({ reducedMotion: "reduce" });
+  const row = name => admin.getByRole("table", { name: "OpenAI 兼容 的模型列表" }).getByRole("row").filter({ has: button(admin, "配置模型 " + name) });
   const dialog = admin.getByRole("dialog", { name: "模型设置" });
   const open = async name => {
-    await button(row(name), "配置").click();
+    await button(row(name), "配置模型 " + name).click();
     await dialog.waitFor();
   };
   const save = async () => {
@@ -71,16 +72,19 @@ await fixture(async ctx => {
   };
   await row("lab-text").getByText("固定", { exact: true }).waitFor();
   await row("deepseek-flash").getByText("DeepSeek-V4.1-Flash", { exact: true }).waitFor();
-  assert.equal(await row("deepseek-flash").locator(".code").textContent(), "deepseek-flash");
+  const modelCell = row("deepseek-flash").getByRole("cell").first();
+  assert.equal(await modelCell.innerText(), "DeepSeek-V4.1-Flash");
+  assert.equal(await modelCell.locator("span").getAttribute("title"), "DeepSeek-V4.1-Flash · deepseek-flash");
   await row("deepseek-flash").getByText("1,048,576", { exact: true }).waitFor();
   await row("deepseek-flash").getByText("关闭、低、高、最高", { exact: true }).waitFor();
-  for (const [width, height] of [[1440, 1000], [1024, 768]]) {
+  for (const [width, height] of [[1366, 768], [1440, 1000]]) {
     await admin.setViewportSize({ width, height });
     await capture(ctx, admin, "ux10-capabilities-" + width, ".table-shell");
     assert.ok(await admin.locator("tbody td").evaluateAll(cells => cells.every(cell =>
       cell.scrollWidth <= cell.clientWidth + 1 && cell.getBoundingClientRect().right <= innerWidth
     )));
   }
+  await admin.setViewportSize({ width: 1366, height: 768 });
   await open("lab-text");
   assert.ok(await dialog.getByLabel("图片输入").isDisabled());
   assert.ok(await dialog.getByLabel("工具调用").isDisabled());
@@ -89,8 +93,11 @@ await fixture(async ctx => {
   await dialog.waitFor({ state: "hidden" });
   await open("deepseek-flash");
   await dialog.getByText("DeepSeek-V4.1-Flash", { exact: true }).waitFor();
+  await dialog.getByText("deepseek-flash", { exact: true }).waitFor();
   assert.equal(await dialog.getByLabel("工具调用").locator("option:checked").textContent(), "自动 · 支持");
   assert.equal(await dialog.getByLabel("最大输出").getAttribute("placeholder"), "自动 · 393,216");
+  await dialog.getByLabel("上下文长度").and(admin.locator(":focus")).waitFor();
+  assert.equal(await dialog.evaluate(element => getComputedStyle(element).opacity), "1");
   await capture(ctx, admin, "ux10-capabilities-detail");
   await dialog.getByLabel("最大输出").fill("500000");
   await button(dialog, "保存").click();
@@ -151,6 +158,7 @@ await fixture(async ctx => {
   assert.equal(custom.supports_images, true);
   assert.equal(custom.supports_tools, false);
   assert.equal(custom.effort, "low");
+  if (process.env.WENCY_TEST_ADMIN_ONLY) return;
   const mobile = await page(await conversation("能力切换"), true, true, alice, { width: 320, height: 395 });
   const picker = mobile.getByRole("region", { name: "选择模型" });
   await button(mobile, "选择模型").tap();
@@ -167,7 +175,7 @@ await fixture(async ctx => {
   Object.assign(service[3], { supports_reasoning: false, supports_images: false, max_output_tokens: 1024 });
   const [refreshed] = await Promise.all([
     admin.waitForResponse(response => response.url().endsWith("/v1/models?refresh=true")),
-    button(admin, "刷新").click(),
+    button(admin, "刷新供应商和模型").click(),
   ]);
   assert.equal(refreshed.status(), 200);
   assert.equal((await refreshed.json()).data.find(item => item.id === provider + "/chat-custom").max_output_tokens, 1024);

@@ -1,8 +1,8 @@
-# WencyBot 后端参考
+# open flow bot 后端参考
 
 [Rust 后端](../backend-rs/README.md)支持多个用户。每个用户可以创建多个 Bot，各自拥有身份、会话和记忆。同一账号下的 Bot 共享工作区、文件、技能与 MCP 配置。
 
-仓库提供用户工作空间 `/` 和管理后台 `/admin/`（[Web 说明](../admin/README.md)）。用户端用于 Bot 对话、任务、文件与个人凭证，管理端用于用户、模型、实例配置和运维；两个应用共享后端 API。
+仓库提供用户工作空间 `/` 和管理后台 `/admin/`（[Web 说明](../admin/README.md)）。用户端用于 Bot 对话、任务、文件与个人凭证，管理端提供总览、用户和模型。两个应用共享后端 API。
 
 ## 架构
 
@@ -63,7 +63,7 @@ research/         模块调研与原始笔记
 
 ### 网页登录与设备配对
 
-脚本部署后，在 `/admin/login` 使用 `Default` 和部署时设置的密码登录。手动部署时在该页设置初始密码。管理员在后台创建账号并设置密码，用户访问 `/login` 登录。两个 Web 入口共享同源登录状态。详见[登录与初始化](../admin/README.md#登录与初始化)。
+脚本部署后，在 `/admin/login` 使用 `Default` 和部署时设置的密码登录。手动部署时在该页设置初始密码。管理员在后台创建账号并设置密码，用户在桌面客户端填写服务器根地址并登录。详见[登录与初始化](../admin/README.md#登录与初始化)。
 
 API 客户端也可以用一次性配对码取得设备令牌。先运行 `docker compose exec api admin user list`，将目标账号的 ID 赋给 `USER_ID`，再运行以下命令。
 
@@ -71,7 +71,7 @@ API 客户端也可以用一次性配对码取得设备令牌。先运行 `docke
 docker compose exec api admin pair --user "$USER_ID"
 ```
 
-已登录的用户也可在「账号与安全 → 登录设备 → 添加设备」生成配对码（`POST /v1/pair/codes`，10 分钟有效）。
+已登录的用户也可在「设置 → 登录设备 → 添加设备」生成配对码（`POST /v1/pair/codes`，10 分钟有效）。
 
 输出类似：
 
@@ -101,17 +101,17 @@ docker compose exec api admin revoke <device_id>
 
 ## 接真实模型
 
-在管理后台打开 **配置 → Provider → 添加 Provider**，填写名称、类型、Base URL 和 API Key。预设类型自带服务地址，也可选择「OpenAI 兼容（自定义）」。点「添加」后，服务端请求 `GET {base_url}/models`，自动列出可用模型。新连接默认使用返回的首个可用模型，编辑时可从列表更换。更换地址或类型需要输入对应的 API Key。凭证加密保存。Azure OpenAI 使用部署名称。
+在管理后台打开 **模型 → 添加供应商**，填写名称、类型、Base URL 和 API Key。预设类型自带服务地址，也可选择「OpenAI 兼容（自定义）」。点「添加」后，服务端请求 `GET {base_url}/models`，自动列出可用模型。新连接默认使用返回的首个可用模型，编辑时可从列表更换。更换地址或类型需要输入对应的 API Key。凭证加密保存。Azure OpenAI 使用部署名称。
 
-获取失败或列表为空时，表单保留已填内容，可重新获取或输入模型 ID 后保存。**模型** 页面可切换默认模型、刷新列表，查看每个模型的上下文、最大输出、推理能力、思考强度、图片输入和工具调用。自动发现的列表在同一服务进程中缓存 5 分钟。获取失败后保留上一次成功结果，30 秒后可再次自动获取。管理员点击「刷新」可以立即重试。停用、删除和更换连接时清除旧缓存。
+获取失败或列表为空时，表单保留已填内容，可重新获取或输入模型 ID 后保存。在**模型**页点击供应商行，下方只列出该连接的模型。列表右上角可刷新或打开全站路由设置。供应商行的铅笔图标可编辑连接，自定义连接还可启停和删除。下方模型行的星标只更改当前账号的默认模型。模型列表显示上下文、最大输出、推理能力、思考强度、图片输入和工具调用。自动发现的列表在同一服务进程中缓存 5 分钟。获取失败后保留上一次成功结果，30 秒后可再次自动获取。管理员点击「刷新」可以立即重试。停用、删除和更换连接时清除旧缓存。
 
 [模型能力解析](../backend-rs/src/agent/model_capabilities.rs)读取 [DeepSeek](https://api-docs.deepseek.com/api/list-models/) 的上下文、输出限制和输入类型，[Gemini](https://ai.google.dev/api/models) 的输入和输出 token 上限，[Claude](https://platform.claude.com/docs/en/api/models/list) 的能力标记，以及 [OpenRouter](https://openrouter.ai/docs/api/api-reference/models/list-all-models-and-their-properties) 的上下文、输入类型、输出上限和支持的参数。只有模型 ID 时，使用已知的上下文窗口、思考档位和工具调用能力。仍未知的能力显示「未声明」，可在「配置」补充。推理能力和思考强度单独识别。支持推理且强度固定时，聊天菜单省去调档入口。
 
 模型列表优先显示服务返回的 `name`，也兼容 `display_name` 和 `displayName`。Gemini 的 `name` 作为资源标识时，用 `displayName` 展示名称。展开聊天菜单可查看原始模型 ID。名称变更后，已有选择仍按服务和模型 ID 生效。
 
-工具调用优先采用服务声明的支持状态或支持的参数列表，缺少声明时按已知的模型 ID 匹配。以 [DeepSeek 工具调用能力表](https://api-docs.deepseek.com/quick_start/pricing/) 为例，`deepseek-flash` 和 `deepseek-v4-pro` 支持工具调用。网关明确禁用时按禁用处理。无法匹配时可在「模型 → 配置 → 工具调用」补充。
+工具调用优先采用服务声明的支持状态或支持的参数列表，缺少声明时按已知的模型 ID 匹配。以 [DeepSeek 工具调用能力表](https://api-docs.deepseek.com/quick_start/pricing/) 为例，`deepseek-flash` 和 `deepseek-v4-pro` 支持工具调用。网关明确禁用时按禁用处理。无法匹配时可在「模型 → 模型列表 → 配置 → 工具调用」补充。
 
-「配置」可设更小的上下文或输出限制，关闭图片输入或工具调用。服务明确给出的上限和关闭状态始终生效。未声明的图片和工具能力沿用原有的发送行为。保存其他设置时，选择「自动」的字段继续跟随服务。清除配置后恢复自动识别。升级时保留已关闭的图片输入，旧版默认开启的图片输入改为跟随服务。
+模型行的滑杆图标打开全站模型设置，可设更小的上下文或输出限制，关闭图片输入或工具调用。服务明确给出的上限和关闭状态始终生效。未声明的图片和工具能力沿用原有的发送行为。保存其他设置时，选择「自动」的字段继续跟随服务。清除配置后恢复自动识别。升级时保留已关闭的图片输入，旧版默认开启的图片输入改为跟随服务。
 
 在输入框右下角选择模型后可以调整当前对话的思考程度。后台「默认思考程度」留在「默认」也会显示支持的档位。优先采用[模型列表](https://api-docs.deepseek.com/api/list-models/)声明的 `effort.supported_levels` 和 `effort.default_level`。缺少档位信息时，按接口协议和模型 ID 查询[模型能力表](../backend-rs/src/agent/reasoning.rs)。缺少档位时，管理员可在「思考强度」中选择「指定档位」。服务连接可以自定义名称。以 [DeepSeek 思考模式](https://api-docs.deepseek.com/zh-cn/guides/thinking_mode/) 为例，`deepseek-flash` 默认选「高」，可选关闭、低、高、最高。关闭在 Chat Completions 使用 `thinking.type=disabled`，开启时使用 `thinking.type=enabled` 和 `reasoning_effort=low/high/max`。旧的 `medium` 按「高」读取。
 
@@ -189,7 +189,7 @@ Compose 默认只在容器网络中提供浏览器侧车端口。使用 Compose 
 |---|---|---|
 | GET | `/v1/health` | 健康检查（DB + executor + browser） |
 | GET | `/v1/ready` | 数据库或执行器不可用，或浏览器明确报告故障时返回 503 |
-| GET | `/v1/openapi.json` | OpenAPI 3.1 文档；控制台「API 文档」页把它渲染成可检索的网页（参数、示例、curl） |
+| GET | `/v1/openapi.json` | 当前部署的 OpenAPI 3.1 接口定义 |
 | GET | `/v1/setup/status` | 查询首次初始化状态 |
 | POST | `/v1/auth/password/setup` | 首次设置管理员密码 |
 | POST | `/v1/auth/login` | 账号密码登录并创建 Web 设备 |
@@ -273,8 +273,8 @@ Compose 默认只在容器网络中提供浏览器侧车端口。使用 Compose 
 | PUT/DELETE | `/v1/secrets/{name}` | 创建/更新/删除加密凭证 |
 | POST | `/v1/secrets/rotate` | 用当前主密钥重加密当前用户的凭证 |
 | POST | `/v1/devices/{id}/rotate` | 轮换设备 token，旧 token 立即失效 |
-| GET/POST | `/v1/users` | 管理员：用户列表/新建（首个用户自动成为管理员） |
-| PATCH/DELETE | `/v1/users/{user_id}` | 管理员：改角色、启用/停用（停用会撤销其设备）、删除（`?confirm=delete`）；不能降级或删除自己与最后一个管理员 |
+| GET/POST | `/v1/users` | 管理员查看[含累计用量的用户列表](#admin-usage)或新建用户（首个用户自动成为管理员） |
+| PATCH/DELETE | `/v1/users/{user_id}` | 管理员可单独设置账号配额、改角色、启用、停用或删除（`?confirm=delete`）。停用会撤销设备。禁止降级或删除自己与最后一个管理员 |
 | GET/POST | `/v1/backups` | 列出/立即创建备份（`VACUUM INTO` + 工作区/文件目录 + `manifest.json`，可 AES-256-GCM 加密，按保留数清理） |
 | GET | `/v1/backups/{name}/verify` | 校验备份文件的 `PRAGMA integrity_check`；恢复仍只走 CLI（`admin restore`） |
 | GET/POST | `/v1/jobs` | 定时任务，prompt 中的 `@` 引用会在每次运行时展开。用 `PATCH/DELETE /v1/jobs/{id}` 修改或删除，`POST /v1/jobs/{id}/run` 立即运行，`POST /v1/jobs/{id}/runs/{run_id}/stop` 停止本次执行 |
@@ -300,7 +300,8 @@ Compose 默认只在容器网络中提供浏览器侧车端口。使用 Compose 
 | POST | `/v1/webhooks/{id}/rotate-secret` | 轮换签名密钥；旧密钥立即失效 |
 | GET | `/v1/webhooks/{id}/deliveries?limit=&offset=` | 投递记录（accepted/rejected 及错误） |
 | GET | `/v1/audit?limit=&action=&since_id=` | 审计日志 |
-| GET | `/v1/metrics` | 计数指标、累计 token/cost |
+| GET | `/v1/admin/usage` | 管理员查看[全站每日用量与用户 Token 排行](#admin-usage) |
+| GET | `/v1/metrics` | 当前账号计数指标、累计 token/cost |
 | GET | `/v1/metrics/prometheus` | Prometheus 文本指标 |
 | GET | `/v1/heartbeat` | 心跳 |
 | WS | `/v1/stream` | 事件流 |
@@ -337,9 +338,26 @@ WebSocket 首帧：
 
 恢复在同一事务中认领原回合并删除该回合未完成的回答草稿。并发请求只有一个能认领，状态变化返回 409，超过并发限制返回 429。已完成的工具结果、已用步数、验证进度及已记录的用量保留。恢复会重新准备上下文并调用模型，相关钩子可能再次触发，模型也可能决定发起新的操作。未返回用量的中断请求仍可能被提供商计费。
 
-同一会话同时只允许一个 active turn（`queued/running/waiting_approval/paused`）。直接发送成功或以相同内容重试已创建的请求时返回 `202` 和原回合。忙时提交新请求返回 `409`。同一用户默认最多 4 个并发 active turn，可用 `MAX_CONCURRENT_TURNS_PER_USER` 调整。
+同一会话同时只允许一个 active turn（`queued/running/waiting_approval/paused`）。直接发送成功或以相同内容重试已创建的请求时返回 `202` 和原回合。忙时提交新请求返回 `409`。同一用户默认最多 4 个并发 active turn。可用 `MAX_CONCURRENT_TURNS_PER_USER` 调整默认值，管理员可在用户列表中单独设置账号上限。
 
 <a id="conversation-queue"></a>
+
+<a id="admin-usage"></a>
+### 管理后台用量统计
+
+`GET /v1/admin/usage?days=7` 仅向管理员开放。可选 7 或 30，默认 7，按 UTC 自然日计算，含当天。返回[每日统计、活跃账号数和 Token 排行](../admin/src/api-types/AdminUsage.ts)。无记录的日期记为零。每日活跃账号独立去重，周期内的活跃账号按整个周期去重。
+
+- 网关统计推理请求、输入和输出 Token。费用只计入已结算和已调整的金额，按请求创建日期归属。
+- 完整部署另计服务端对话轮次，以及侧问、群任务、项目、项目会话和任务板的 Token 和估算费用。项目条目按更新时间归属，其余按创建时间。这里的推理请求数仅计入经过推理接口的请求。
+- 活跃账号包括有推理请求、对话轮次或产生 Token、费用记录的账号。排行仅列出 Token 用量大于零的前五个账号，百分比以同期全站 Token 为分母。统计基于服务器现存记录。桌面本地历史和文件内容不参与统计。
+
+`GET /v1/users` 仅向管理员返回[用户列表](../admin/src/api-types/UserListEntry.ts)，顶层 `default_quota` 为运行中实例的默认并发和存储上限。每个账号随列表返回以下数据。没有用量记录时用量为零，停用账号保留在列表中。
+
+- `tokens` 和 `cost_usd` 按上述部署口径累计统计所有现存记录，不受总览的时间范围和排行名次限制。费用以美元为单位。
+- `files_bytes` 是当前计入服务器文件配额的字节数。账号内重复的普通文件按内容去重，另计仍保留内容的群文件和有效的共享群暂存文件。桌面工作区的本机文件不计入。
+- `quota` 记录账号的个人设置。`concurrency` 为并发上限，完整部署按执行中的对话轮次统计，网关按该账号各设备的并发推理请求合计，单设备仍最多 4 个。`storage_bytes` 为服务器文件存储上限。值为 `null` 的项动态沿用实例默认值。
+
+管理员通过「用户 → 用户列表 → 配额」或 `PATCH /v1/users/{user_id}` 单独提交 `{"quota":{"concurrency":2,"storage_bytes":5368709120}}`。两项都要传。并发可填 1 到 64 的整数，文件上限可填 0 到 1,000,000,000,000,000 的整数字节，0 表示不限。两项均填 `null` 恢复默认。保存后对该账号后续请求和新增文件生效，已有任务继续，已有文件保留。其他用户与实例默认值保持原样。
 
 ### 交互会话的待发消息
 
@@ -604,7 +622,7 @@ Content-Type: application/json
 | `/turns/{turn_id}/browser` | POST，字段 `operation` | 用 `view` 和 `frame` 查看。暂停后 `take`，设备票据用于 `click`、`type`、`press` 和 `scroll`。`prepare` 核对交还站点，`release` 交还，任务另行继续。`leave` 释放设备控制，`clear` 清理。 |
 | `/browser/logins` | GET 列表，DELETE `/browser/logins/{conversation_id}` | 当前账号主动保存的登录范围和期限，清除按对话执行。 |
 | `/reports`、`/reports/connections` | GET 汇总，POST 连接 | WebDAV 文档目录支持 `connect`、`test`、`disconnect`。历史 GitHub 和模拟连接仅支持断开。周期任务统一使用 `/jobs`。 |
-| `/reports/drafts/{id}` | POST `DraftChange` | 文档支持 `edit`、`confirm`、`send`、`reconcile`、`cancel`。旧周报仅在投递结果未知时允许 `reconcile`，核对已有回执。 |
+| `/reports/drafts/{id}` | POST `DraftChange` | 文档支持 `edit`、`confirm`、`send`、`reconcile`、`cancel`。新 WebDAV 文件以 `open-flow-bot-` 开头。核对回执时，若新文件名返回 404，再按旧前缀 `Wency-` 只读核对同一版本。旧周报仅在投递结果未知时允许 `reconcile`，核对已有回执。 |
 | `/file-checks`、`/file-checks/download` | POST `CheckFile`，GET 同名查询字段 | `kind=upload` 对应本人上传 ID，`turn` 对应交付回合和文件键，`board` 对应任务板和运行 ID。下载携带检查返回的 `sha256`。 |
 | `/turns/{turn_id}/workbench` | GET 面板，POST `DevAction` | `read`、`fork`、`save`、`check`、`commit`、`merge`、`terminal`、`cli`、`preview`、`status`、`input`、`stop`。写入带版本，提交与合并还需 `confirm` 匹配版本。运行位置由执行器决定。 |
 | `/skill-library` | GET 本账号版本记录，兼容字段 `templates` 为空数组。POST `SkillDraft` 需指定已验收的 `turn_id` 或 `board_id` | `POST /skill-library/{skill_id}` 支持 `repair`、`update`、`test`、`activate`、`disable`。试跑和授权后选择版本，`POST /skill-library/{skill_id}/run` 校验锁定版本和输入范围。 |
@@ -647,122 +665,123 @@ curl -sS https://agent.example.com/v1/chat/completions \
 
 ## 配置键与覆盖层
 
-[实例配置](../backend-rs/src/config.rs)先从环境读取，管理后台支持的配置项还可以由 `config_overrides` 覆盖。[账号与 Bot 设置](../backend-rs/src/services/settings/)和[回合计划](../backend-rs/src/agent/turn/plan.rs)分别处理用户偏好、Bot 设置及允许逐轮覆盖的参数。下表只列出管理后台的配置项。部署开关与账号名单见[部署指南](../DEPLOY.md#2-配置-env)。
+[实例配置](../backend-rs/src/config.rs)先从环境读取，通过 `/v1/config` 保存的 `config_overrides` 优先于环境值。[账号与 Bot 设置](../backend-rs/src/services/settings/)和[回合计划](../backend-rs/src/agent/turn/plan.rs)分别处理用户偏好、Bot 设置及允许逐轮覆盖的参数。下表列出服务端配置接口支持的键。「后台显示」标明可在哪种部署中编辑，横线表示通过配置接口或部署环境维护。部署开关与账号名单见[部署指南](../DEPLOY.md#2-配置-env)。
 
 - [config_center.rs](../backend-rs/src/config_center.rs) 中，`apply_one` 应用配置，`field_value` 读取展示值。104 个键在这两处各有一个分支。
-- 这 104 个键都出现在控制台。修改字段后请同步检查界面分组、高级选项和热更新标记。
+- [管理后台](../admin/src/components/AdminSections.tsx)的「用户 → 请求限流」提供 5 个键。用户列表的「配额」写入个人设置，实例默认值由部署环境或配置接口维护。「模型」页提供 30 个预置连接键，「模型路由」在完整部署提供 8 个键，在网关提供 7 个键。两种部署分别合计 43 和 42 个键，含高级选项。
+- 工具、执行器和调度等运行参数通过部署环境维护。旧的覆盖值继续生效。若需某项恢复环境值，先核对 `GET /v1/config` 中的 `overridden` 和目标环境值，再由管理员向 `PUT /v1/config` 提交仅含该键的请求，例如 `{"values":{"SCHEDULER_ENABLED":null}}`。按响应的 `restart_pending` 提示重启 API。
 
 - `refresh_derived` 只处理 4 组派生（responses API 继承 openai 的 key / base_url /
   model，以及 key pool 取第一个当单 key）。
 - 行为护栏：`tests/config_specs.rs` 对 104 个键 × 3 个探针值做"应用 → 读回"快照，
   改动 `apply_one` / `field_value` 时先看它。
 
-| 键 | env | 控制台 | 派生 |
+| 键 | env | 后台显示 | 派生 |
 | --- | --- | --- | --- |
-| `ALLOW_PRIVATE_URLS` | env | 控制台 | — |
-| `ANTHROPIC_API_KEY` | env | 控制台 | — |
-| `ANTHROPIC_API_KEYS` | env | 控制台 | — |
-| `ANTHROPIC_BASE_URL` | env | 控制台 | — |
-| `ANTHROPIC_CACHE_TTL` | env | — | — |
-| `ANTHROPIC_MAX_TOKENS` | env | — | — |
-| `ANTHROPIC_MODEL` | env | 控制台 | — |
-| `ANTHROPIC_THINKING_BUDGET_TOKENS` | env | — | — |
-| `API_RATE_LIMIT` | env | — | — |
-| `API_RATE_WINDOW_SECONDS` | env | — | — |
-| `APPROVE_ALL_SHELL` | env | 控制台 | — |
-| `AWS_ACCESS_KEY_ID` | env | 控制台 | — |
-| `AWS_REGION` | env | 控制台 | — |
-| `AWS_SECRET_ACCESS_KEY` | env | 控制台 | — |
-| `AWS_SESSION_TOKEN` | env | 控制台 | — |
-| `AZURE_OPENAI_API_KEY` | env | 控制台 | — |
-| `AZURE_OPENAI_API_KEYS` | env | 控制台 | — |
-| `AZURE_OPENAI_API_VERSION` | env | 控制台 | — |
-| `AZURE_OPENAI_BASE_URL` | env | 控制台 | — |
-| `AZURE_OPENAI_MODEL` | env | 控制台 | — |
-| `BACKUP_DIR` | env | 控制台 | — |
-| `BACKUP_ENABLED` | env | 控制台 | — |
-| `BACKUP_ENCRYPTION_KEY` | env | 控制台 | — |
+| `ALLOW_PRIVATE_URLS` | env | — | — |
+| `ANTHROPIC_API_KEY` | env | 两种部署 | — |
+| `ANTHROPIC_API_KEYS` | env | 两种部署 | — |
+| `ANTHROPIC_BASE_URL` | env | 两种部署 | — |
+| `ANTHROPIC_CACHE_TTL` | env | 两种部署 | — |
+| `ANTHROPIC_MAX_TOKENS` | env | 两种部署 | — |
+| `ANTHROPIC_MODEL` | env | 两种部署 | — |
+| `ANTHROPIC_THINKING_BUDGET_TOKENS` | env | 两种部署 | — |
+| `API_RATE_LIMIT` | env | 两种部署 | — |
+| `API_RATE_WINDOW_SECONDS` | env | 两种部署 | — |
+| `APPROVE_ALL_SHELL` | env | — | — |
+| `AWS_ACCESS_KEY_ID` | env | 两种部署 | — |
+| `AWS_REGION` | env | 两种部署 | — |
+| `AWS_SECRET_ACCESS_KEY` | env | 两种部署 | — |
+| `AWS_SESSION_TOKEN` | env | 两种部署 | — |
+| `AZURE_OPENAI_API_KEY` | env | 两种部署 | — |
+| `AZURE_OPENAI_API_KEYS` | env | 两种部署 | — |
+| `AZURE_OPENAI_API_VERSION` | env | 两种部署 | — |
+| `AZURE_OPENAI_BASE_URL` | env | 两种部署 | — |
+| `AZURE_OPENAI_MODEL` | env | 两种部署 | — |
+| `BACKUP_DIR` | env | — | — |
+| `BACKUP_ENABLED` | env | — | — |
+| `BACKUP_ENCRYPTION_KEY` | env | — | — |
 | `BACKUP_INTERVAL_HOURS` | env | — | — |
-| `BACKUP_KEEP` | env | 控制台 | — |
-| `BEDROCK_MODEL` | env | 控制台 | — |
-| `BROWSER_ENABLED` | env | 控制台 | — |
-| `COMPRESSION_FALLBACK_MODEL` | env | 控制台 | — |
-| `COMPRESSION_FALLBACK_PROVIDER` | env | 控制台 | — |
-| `COMPRESSION_MODEL` | env | 控制台 | — |
-| `COMPRESSION_PROVIDER` | env | 控制台 | — |
-| `EMBEDDING_MODEL` | env | 控制台 | — |
+| `BACKUP_KEEP` | env | — | — |
+| `BEDROCK_MODEL` | env | 两种部署 | — |
+| `BROWSER_ENABLED` | env | — | — |
+| `COMPRESSION_FALLBACK_MODEL` | env | — | — |
+| `COMPRESSION_FALLBACK_PROVIDER` | env | — | — |
+| `COMPRESSION_MODEL` | env | — | — |
+| `COMPRESSION_PROVIDER` | env | — | — |
+| `EMBEDDING_MODEL` | env | — | — |
 | `EVENT_RETENTION_DAYS` | env | — | — |
-| `EXECUTE_CODE_BRIDGE_HOST` | env | 控制台 | — |
-| `EXECUTOR_URL` | env | 控制台 | — |
-| `FAL_BASE_URL` | env | 控制台 | — |
-| `FAL_IMAGE_MODEL` | env | 控制台 | — |
-| `FAL_KEY` | env | 控制台 | — |
-| `GEMINI_API_KEY` | env | 控制台 | — |
-| `GEMINI_API_KEYS` | env | 控制台 | — |
-| `GEMINI_BASE_URL` | env | 控制台 | — |
-| `GEMINI_MODEL` | env | 控制台 | — |
-| `IMAGE_PROVIDER` | env | 控制台 | — |
+| `EXECUTE_CODE_BRIDGE_HOST` | env | — | — |
+| `EXECUTOR_URL` | env | — | — |
+| `FAL_BASE_URL` | env | — | — |
+| `FAL_IMAGE_MODEL` | env | — | — |
+| `FAL_KEY` | env | — | — |
+| `GEMINI_API_KEY` | env | 两种部署 | — |
+| `GEMINI_API_KEYS` | env | 两种部署 | — |
+| `GEMINI_BASE_URL` | env | 两种部署 | — |
+| `GEMINI_MODEL` | env | 两种部署 | — |
+| `IMAGE_PROVIDER` | env | — | — |
 | `JOB_RUN_RETENTION_DAYS` | env | — | — |
 | `MAX_CONCURRENT_JOBS` | env | — | — |
 | `MAX_CONCURRENT_TURNS_PER_USER` | env | — | — |
-| `MAX_SUBAGENT_DEPTH` | env | 控制台 | — |
+| `MAX_SUBAGENT_DEPTH` | env | — | — |
 | `MAX_SUBAGENT_RUNS_PER_TURN` | env | — | — |
-| `MEMORY_PROVIDER` | env | 控制台 | — |
-| `MEMORY_PROVIDER_KEY` | env | 控制台 | — |
+| `MEMORY_PROVIDER` | env | — | — |
+| `MEMORY_PROVIDER_KEY` | env | — | — |
 | `MEMORY_PROVIDER_TIMEOUT_SECONDS` | env | — | — |
-| `MEMORY_PROVIDER_URL` | env | 控制台 | — |
+| `MEMORY_PROVIDER_URL` | env | — | — |
 | `MEMORY_SNAPSHOT_SECONDS` | env | — | — |
-| `MESSAGE_EMBEDDINGS_ENABLED` | env | 控制台 | — |
-| `MODEL_FALLBACK` | env | 控制台 | — |
+| `MESSAGE_EMBEDDINGS_ENABLED` | env | — | — |
+| `MODEL_FALLBACK` | env | 完整部署 | — |
 | `NOTIFICATION_RETENTION_DAYS` | env | — | — |
-| `OPENAI_API_KEY` | env | 控制台 | — |
-| `OPENAI_API_KEYS` | env | 控制台 | — |
-| `OPENAI_BASE_URL` | env | 控制台 | — |
-| `OPENAI_IMAGE_MODEL` | env | 控制台 | — |
-| `OPENAI_MODEL` | env | 控制台 | — |
-| `OPENAI_RESPONSES_API_KEY` | env | 控制台 | 派生 |
-| `OPENAI_RESPONSES_API_KEYS` | env | 控制台 | 派生 |
-| `OPENAI_RESPONSES_BASE_URL` | env | 控制台 | 派生 |
-| `OPENAI_RESPONSES_MODEL` | env | 控制台 | 派生 |
-| `OPENAI_STREAM_USAGE` | env | 控制台 | — |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | env | 控制台 | — |
-| `PAIR_RATE_LIMIT` | env | — | — |
-| `PAIR_RATE_WINDOW_SECONDS` | env | — | — |
-| `PROVIDER_RETRIES` | env | 控制台 | — |
-| `PROVIDER_ROUTING_DATA_COLLECTION` | env | — | — |
-| `PROVIDER_ROUTING_IGNORE` | env | 控制台 | — |
-| `PROVIDER_ROUTING_MODELS` | env | 控制台 | — |
-| `PROVIDER_ROUTING_ONLY` | env | 控制台 | — |
-| `PROVIDER_ROUTING_ORDER` | env | 控制台 | — |
-| `PROVIDER_ROUTING_REQUIRE_PARAMETERS` | env | — | — |
-| `PROVIDER_ROUTING_SORT` | env | 控制台 | — |
-| `PUBLIC_BASE_URL` | env | 控制台 | — |
-| `PUSH_WEBHOOK_URL` | env | 控制台 | — |
-| `RATE_LIMIT_ENABLED` | env | 控制台 | — |
-| `SCHEDULER_ENABLED` | env | 控制台 | — |
+| `OPENAI_API_KEY` | env | 两种部署 | — |
+| `OPENAI_API_KEYS` | env | 两种部署 | — |
+| `OPENAI_BASE_URL` | env | 两种部署 | — |
+| `OPENAI_IMAGE_MODEL` | env | — | — |
+| `OPENAI_MODEL` | env | 两种部署 | — |
+| `OPENAI_RESPONSES_API_KEY` | env | 两种部署 | 派生 |
+| `OPENAI_RESPONSES_API_KEYS` | env | 两种部署 | 派生 |
+| `OPENAI_RESPONSES_BASE_URL` | env | 两种部署 | 派生 |
+| `OPENAI_RESPONSES_MODEL` | env | 两种部署 | 派生 |
+| `OPENAI_STREAM_USAGE` | env | 两种部署 | — |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | env | — | — |
+| `PAIR_RATE_LIMIT` | env | 两种部署 | — |
+| `PAIR_RATE_WINDOW_SECONDS` | env | 两种部署 | — |
+| `PROVIDER_RETRIES` | env | — | — |
+| `PROVIDER_ROUTING_DATA_COLLECTION` | env | 两种部署 | — |
+| `PROVIDER_ROUTING_IGNORE` | env | 两种部署 | — |
+| `PROVIDER_ROUTING_MODELS` | env | 两种部署 | — |
+| `PROVIDER_ROUTING_ONLY` | env | 两种部署 | — |
+| `PROVIDER_ROUTING_ORDER` | env | 两种部署 | — |
+| `PROVIDER_ROUTING_REQUIRE_PARAMETERS` | env | 两种部署 | — |
+| `PROVIDER_ROUTING_SORT` | env | 两种部署 | — |
+| `PUBLIC_BASE_URL` | env | — | — |
+| `PUSH_WEBHOOK_URL` | env | — | — |
+| `RATE_LIMIT_ENABLED` | env | 两种部署 | — |
+| `SCHEDULER_ENABLED` | env | — | — |
 | `SCHEDULER_INTERVAL_SECONDS` | env | — | — |
-| `SEARXNG_URL` | env | 控制台 | — |
+| `SEARXNG_URL` | env | — | — |
 | `SKILL_SNAPSHOT_SECONDS` | env | — | — |
 | `SNAPSHOT_RETENTION_DAYS` | env | — | — |
 | `SUBAGENT_RUN_RETENTION_DAYS` | env | — | — |
 | `SUBAGENT_WORKTREE_CLEANUP_DAYS` | env | — | — |
 | `SUBAGENT_WORKTREE_ISOLATION` | env | — | — |
-| `TOOL_SEARCH_ENABLED` | env | 控制台 | — |
-| `TURN_INLINE` | env | 控制台 | — |
+| `TOOL_SEARCH_ENABLED` | env | — | — |
+| `TURN_INLINE` | env | — | — |
 | `USER_STORAGE_QUOTA_BYTES` | env | — | — |
-| `VIDEO_GENERATION_API_KEY` | env | 控制台 | — |
-| `VIDEO_GENERATION_MODEL` | env | 控制台 | — |
-| `VIDEO_GENERATION_URL` | env | 控制台 | — |
-| `VIDEO_PROVIDER` | env | 控制台 | — |
-| `VISION_FALLBACK_MODEL` | env | 控制台 | — |
-| `VISION_FALLBACK_PROVIDER` | env | 控制台 | — |
-| `VISION_MODEL` | env | 控制台 | — |
-| `VISION_PROVIDER` | env | 控制台 | — |
+| `VIDEO_GENERATION_API_KEY` | env | — | — |
+| `VIDEO_GENERATION_MODEL` | env | — | — |
+| `VIDEO_GENERATION_URL` | env | — | — |
+| `VIDEO_PROVIDER` | env | — | — |
+| `VISION_FALLBACK_MODEL` | env | — | — |
+| `VISION_FALLBACK_PROVIDER` | env | — | — |
+| `VISION_MODEL` | env | — | — |
+| `VISION_PROVIDER` | env | — | — |
 | `WEBHOOK_DELIVERY_RETENTION_DAYS` | env | — | — |
-| `WEB_BLOCKLIST` | env | 控制台 | — |
-| `XAI_API_KEY` | env | 控制台 | — |
-| `XAI_BASE_URL` | env | 控制台 | — |
-| `XAI_VIDEO_MODEL` | env | 控制台 | — |
+| `WEB_BLOCKLIST` | env | — | — |
+| `XAI_API_KEY` | env | — | — |
+| `XAI_BASE_URL` | env | — | — |
+| `XAI_VIDEO_MODEL` | env | — | — |
 
 ## 审批
 
@@ -1172,7 +1191,7 @@ GET  /v1/snapshots/recoveries
 
 ## 限流、审计与预算
 
-- **限流**：默认配对 5 次 / 10 分钟 / IP，认证 API 240 次 / 分钟 / 设备。可用 `PAIR_RATE_LIMIT`、`PAIR_RATE_WINDOW_SECONDS`、`API_RATE_LIMIT`、`API_RATE_WINDOW_SECONDS` 调整，`RATE_LIMIT_ENABLED=0` 关闭。
+- **请求限流**　默认每台已登录设备每分钟 240 次 API 请求。每个来源 IP 每 10 分钟尝试配对 5 次，登录和首次设密另计，合计上限为配对的两倍。来源取 `X-Real-IP` 或 `X-Forwarded-For` 首项，缺少来源的请求共用同一计数。完整部署的 Webhook 按各自的密钥单独计数，使用 API 请求的上限和时长。超过上限返回 `429`。后台「用户 → 请求限流」对应 `PAIR_RATE_LIMIT`、`PAIR_RATE_WINDOW_SECONDS`、`API_RATE_LIMIT`、`API_RATE_WINDOW_SECONDS`，保存并重启 API 后生效。次数填 0 关闭对应限制，`RATE_LIMIT_ENABLED=0` 关闭全部上述限制。
 - **审计**：设备配对/撤销、会话、turn、工具执行、审批、文件、settings、模型配置、jobs、skills、MCP、webhook、snapshot、子代理都会写 `audit_log`；通过 `GET /v1/audit` 查询。
 - **上下文长度** 由当前请求使用的模型决定。优先使用服务返回的窗口和管理员设置中较小的一项。两者均为空时按模型 ID 查内置窗口。已覆盖 [DeepSeek Flash 和 V4 Pro](https://api-docs.deepseek.com/quick_start/pricing/)、[GPT-4o](https://developers.openai.com/api/docs/models/gpt-4o) 和 [mini](https://developers.openai.com/api/docs/models/gpt-4o-mini)、[GPT-4.1](https://developers.openai.com/api/docs/models/gpt-4.1) 和 [mini](https://developers.openai.com/api/docs/models/gpt-4.1-mini)、[GPT-5](https://developers.openai.com/api/docs/models/gpt-5)、[Claude Sonnet 5.5](https://platform.claude.com/docs/en/models/sonnet-5-5/overview)、[Gemini 2.5 Pro](https://aistudio.google.com/docs/models/gemini-2.5-pro)。未知模型回退到账户 `max_context_tokens`，默认 12,000。助手单独设定的更小窗口仍然生效。切换备用模型时按该模型的窗口重新检查。
 - **自动压缩** 每步请求前估算工具定义、系统消息、已有摘要和历史用量。历史达到可用空间的 80% 时，把较早内容合并进滚动摘要，保留当前问题和最近一次工具调用及其结果。摘要模型不可用时使用本地节选，过长的工具结果在发给模型时缩短。如果模型首次明确拒绝超长输入，且尚未返回内容、发起工具调用或投递本轮补充，系统在能缩短历史时自动重试一次。原始消息和执行记录保留在对话中。
@@ -1182,8 +1201,8 @@ GET  /v1/snapshots/recoveries
 - **审批恢复**：待审批记录保存已用步数、已修改路径和 `pre_verify` 返工次数。恢复时合并新批准的文件修改，验证钩子可看到整个回合的修改路径。服务重启后仍有待处理审批的回合保留这些进度。旧版记录缺少的进度按初始值处理，已记录的 token 和成本仍然保留。
 - **Tracing**：设置 `OTEL_EXPORTER_OTLP_ENDPOINT` 后，turn 和工具执行会以 OTLP/HTTP JSON 发送到 collector（`/v1/traces`）。
 - **保留策略**：后台每小时清理过期数据，默认 `EVENT_RETENTION_DAYS=90`、`JOB_RUN_RETENTION_DAYS=90`、`SUBAGENT_RUN_RETENTION_DAYS=90`、`NOTIFICATION_RETENTION_DAYS=30`、`WEBHOOK_DELIVERY_RETENTION_DAYS=30`；设为 0 关闭。`SNAPSHOT_RETENTION_DAYS` 默认 0。
-- **存储配额**：`USER_STORAGE_QUOTA_BYTES` 默认 0（不限）；超过时上传返回 `413 payload_too_large`。
-- **并发**：`MAX_CONCURRENT_TURNS_PER_USER` 默认 4；也适用于定时任务和 webhook 触发。
+- **存储配额**　没有个人设置时沿用 `USER_STORAGE_QUOTA_BYTES`，默认 0（不限）。新增文件超出账号上限时返回 `413 payload_too_large`。
+- **并发**　没有个人设置时沿用 `MAX_CONCURRENT_TURNS_PER_USER`，默认 4。该用户的对话轮次上限也适用于定时任务和 Webhook 触发。
 - **命令 denylist**：`deny_commands` 是 glob 列表（`*` / `?`），命中 `shell`、`process` start 或 `no_agent` job 的命令时直接拒绝，先于审批、`always_allow_commands` 和暂停设置生效。
 - **调度暂停**：`scheduler_paused=true` 停止该用户的新调度运行和 webhook→job 触发；不会打断 in-flight turn，手动 `POST /v1/jobs/{id}/run` 仍可用。全局 `settings` 表中的同名键为 true 时对所有用户生效。
 
@@ -1311,7 +1330,7 @@ POST /v1/devices/{device_id}/rotate
 
 ```bash
 PUT /v1/devices/{device_id}/push
-{"token":"https://notify.example.com/wency","provider":"webhook"}
+{"token":"https://notify.example.com/open-flow-bot","provider":"webhook"}
 ```
 
 普通回复和任务完成（`turn.completed`）、子任务完成（`subagent.completed`）计入对应对话的未读数。活动接口的 `conversation_unread` 按对话返回 `conversation` 和 `count`，只列出有未读结果的对话。普通对话完成时保留应用内弹窗和对话未读，浏览器推送继续跳过普通对话完成事件。设备 Webhook 沿用原订阅设置。
@@ -1344,7 +1363,7 @@ docker compose logs -f executor
 
 **备份与恢复**
 
-定时备份默认每 24 小时生成一份，保留最近 7 份。可通过 `BACKUP_INTERVAL_HOURS`、`BACKUP_KEEP` 和 `BACKUP_DIR` 调整。配置 `BACKUP_ENCRYPTION_KEY` 后，备份保存为加密的 `.wba` 文件。管理后台支持手动创建和校验。
+定时备份默认每 24 小时生成一份，保留最近 7 份。可通过 `BACKUP_INTERVAL_HOURS`、`BACKUP_KEEP` 和 `BACKUP_DIR` 调整。配置 `BACKUP_ENCRYPTION_KEY` 后，备份保存为加密的 `.wba` 文件。完整部署可用 `POST /v1/backups` 手动创建备份，用 `GET /v1/backups/{name}/verify` 校验。网关单独备份数据目录、配置和密钥。
 
 恢复前停止 API 和执行器的写入，使用 `admin backup` 输出的完整路径。备份、恢复和用户导出命令见[部署指南](../DEPLOY.md#10-备份)。数据库升级见[更新与迁移](../DEPLOY.md#9-更新)。
 
@@ -1416,7 +1435,7 @@ docker compose logs -f executor
 - 审计日志、通知收件箱、指标、Prometheus、readiness、OTLP tracing、心跳、SQLite WAL
 - 备份/恢复 CLI：`admin backup` / `admin restore`；`/v1/backups` 提供列表/创建/校验，恢复保持 CLI-only 并要求 `ADMIN_RESTORE_CONFIRM=1`
 - 管理员用户管理：`/v1/users` 建号/设置或重置网页登录密码/改角色/停用/删除，新用户名不区分大小写且不能重复；重置密码或停用会撤销设备，删除需二次确认且留审计。普通用户可通过 `POST /v1/auth/password` 修改自己的密码
-- Web 控制台覆盖运维面：用户、设备、备份、文件、快照、密钥与浏览器凭证、生命周期钩子、Webhook、插件、目标、子代理、全文/语义搜索
+- 管理后台提供总览、用户和模型。工作空间管理个人设备、文件与服务连接。完整部署的备份与插件通过运维接口管理
 - [CI 工作流](../.github/workflows/ci.yml)包括后端格式、测试、文档与 Clippy 检查，前端类型、Lint、测试与构建，以及浏览器回归和执行环境隔离检查。
 
 [试用入口与配置](../DEPLOY.md#upgrade-trials)包括 Bot 任务板、浏览器接管、文档投递、文件检查与可选本地 OCR、开发工作台、版本技能、记忆管理、浏览器通知与回复播报、多人协作项目。文件页按需识别扫描件，既有上传提取路径保持原有行为。
@@ -1458,9 +1477,9 @@ cargo llvm-cov --all-targets --summary-only
 
 侧栏「技能」的市场只显示 [skills.sh](https://skills.sh) 榜单。输入至少两个字符搜索，清空后回到榜单。外部服务中断时可在原处重试，也可使用已安装的技能、个人技能和本地导入。账号有版本记录时显示「技能版本」。`SKILL_VERSIONS_ENABLED` 控制已验收交付生成草稿和版本试跑、启用、更新。
 
-- 点击 skills.sh 结果标题查看原页面，点击「安装」直接添加。服务端读取 skills.sh 公开网页使用的榜单和搜索接口，首页缓存 5 分钟。榜单逐页加载，关键词搜索取前 100 条，保留来源为公开 GitHub 仓库且标识符合 Wency 命名规则的条目。安装从 `codeload.github.com` 读取默认分支，在仓库中按 SKILL.md 的 name 精确匹配。遇到同名目录时，改用 GitHub 目录链接指定目标。
+- 点击 skills.sh 结果标题查看原页面，点击「安装」直接添加。服务端读取 skills.sh 公开网页使用的榜单和搜索接口，首页缓存 5 分钟。榜单逐页加载，关键词搜索取前 100 条，保留来源为公开 GitHub 仓库且标识符合 open flow bot 命名规则的条目。安装从 `codeload.github.com` 读取默认分支，在仓库中按 SKILL.md 的 name 精确匹配。遇到同名目录时，改用 GitHub 目录链接指定目标。
 - 从 GitHub 安装可粘贴 `https://github.com/openai/skills`，在目录中选择 `skills/.curated/pdf`，或直接粘贴 [技能目录](https://github.com/openai/skills/tree/main/skills/.curated/pdf) 或对应的 SKILL.md 文件页。仓库根地址取默认分支，目录和文件链接使用地址中的单段分支、标签或提交号。私有仓库、名称含斜杠的分支或压缩后超过 32 MB 的仓库可改选本地技能文件夹。
 - 本地接受 UTF-8 的 SKILL.md、ZIP 和保留相对路径的文件夹。说明遵循 [Agent Skills 格式](https://agentskills.io/specification)，以 YAML 头部提供 name 和 description，正文最多 10 万字。单个技能限 256 个文件、解压后合计 12 MB，每个账号最多 128 个安装包。附带脚本和依赖清单按文件保存，安装仅写入技能文件，执行脚本、安装依赖和授权工具需另行操作。声明的工具是作者写明的要求。运行时仍需对应的环境、工具和审批，`skill_view` 可按相对路径读取 200 KB 以内的 UTF-8 附属文本。
 - 在对话里发送“从 skills.sh 搜索 find-skills”、技能详情链接、GitHub 链接或附上已上传的 SKILL.md 或 ZIP。助手经 `manage_catalog` 搜索或安装，本地技能搜索只返回个人技能和已启用的安装包，`kind=skills.sh` 查询外部目录。写入同时检查 `skill_manage` 权限。安装请求的 `items` 只含一项，kind 为 skill，id 取 skills.sh 详情链接、GitHub 链接或当前对话附件的 `file:<file_id>`，多技能包用 path 指定目录。外部安装按高风险操作处理，实际决策取决于账号审批设置。批准后复查权限和包内容，变更后重新发起。
-- 安装完成后，当前账号的助手在下一步看到新索引。输入 `/` 选择技能。「已安装」显示版本、来源和启用状态，点击「详情」查看正文、文件、脚本和声明的工具。更新从原来源检查，本地包重新选择同名文件或文件夹。原来从 Wency 安装的 `market:` 副本可查看、启停和卸载，已下架的来源不提供更新或重装。停用后从索引、技能调用和定时任务挂载中移除，重新启用即可恢复。定时任务已有引用时先解除引用再卸载。卸载删除已安装副本，原始附件仍遵循文件管理规则。
+- 安装完成后，当前账号的助手在下一步看到新索引。输入 `/` 选择技能。「已安装」显示版本、来源和启用状态，点击「详情」查看正文、文件、脚本和声明的工具。更新从原来源检查，本地包重新选择同名文件或文件夹。原来从 open flow bot 安装的 `market:` 副本可查看、启停和卸载，已下架的来源不提供更新或重装。停用后从索引、技能调用和定时任务挂载中移除，重新启用即可恢复。定时任务已有引用时先解除引用再卸载。卸载删除已安装副本，原始附件仍遵循文件管理规则。
 - 预览和安装使用 multipart/form-data。request 字段为序列化的 PackageRequest，source 为 `https://skills.sh/作者/仓库/技能名`、GitHub 链接或 `local`。本地上传用重复的 file 字段，filename 为相对路径。若响应包含 choices，则选定 path 再预览。首次安装 skills.sh 技能可仅提交 source。其余导入带回预览的 digest 和 path，更新还需原 revision。启停和卸载分别提交 action 为 `enable`、`disable` 或 `uninstall` 及当前 revision。安装包独立存放在账号技能目录的 `.installed` 下，旧版个人技能目录保持原样。默认 `GET /v1/skills` 包含已启用安装包，加 `?personal=true` 只列出自编技能。

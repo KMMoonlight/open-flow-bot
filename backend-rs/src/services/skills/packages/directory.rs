@@ -85,7 +85,7 @@ async fn fetch(query: &str, page: u32) -> ApiResult<DirectoryPage> {
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(15))
-        .user_agent("Wency-Skills")
+        .user_agent("open-flow-bot-skills")
         .build()
         .map_err(unavailable)?;
     let request = if query.is_empty() {

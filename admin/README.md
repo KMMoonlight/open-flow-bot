@@ -1,19 +1,19 @@
-# Wency Web
+# OpenFlow 客户端与管理后台
 
 这个目录包含两个独立的 React 应用，使用 TypeScript、Vite 和 Tailwind CSS，共享 API 客户端、认证和基础组件。
 
 | 应用 | 入口 | 用途 |
 | --- | --- | --- |
 | 用户工作空间 | `/`，登录页 `/login` | 和助手对话、处理任务、文件和个人服务连接 |
-| 管理后台 | `/admin/`，登录页 `/admin/login` | 管理用户、模型、实例配置与运维 |
+| 管理后台 | `/admin/`，登录页 `/admin/login` | 查看全站用量趋势，管理用户、配额和模型 |
 
 两个应用使用各自的 HTML、入口脚本、路由和导航。构建后分别输出 `dist/index.html` 与 `dist/admin/index.html`，共享资源放在 `dist/assets/`。
 
-两个入口共用[电脑端访问检查](src/renderDesktop.tsx)。手机和平板浏览器暂时只显示「请在电脑上打开 Wency」。页面保留原网址，跳过登录、账号请求和 Service Worker 注册。设备识别使用浏览器提供的标识与 iPadOS 多点触控信息，电脑缩窄窗口仍可使用工作空间。此限制只作用于 Web 界面，API 继续沿用现有认证与授权。
+两个入口共用[电脑端访问检查](src/renderDesktop.tsx)。手机和平板浏览器暂时只显示「请在电脑上打开 OpenFlow」。页面保留原网址，跳过登录、账号请求和 Service Worker 注册。设备识别使用浏览器提供的标识与 iPadOS 多点触控信息，电脑缩窄窗口仍可使用工作空间。此限制只作用于 Web 界面，API 继续沿用现有认证与授权。
 
 ## macOS 桌面版
 
-打开 DMG，把 Wency 拖入「应用程序」。首次启动填写服务器根地址，例如 `https://wency.example.com`。只填域名时自动使用 HTTPS，可指定端口。本机开发可用 `http://127.0.0.1:8080` 或 `http://localhost:8080`。连接成功后登录现有账号。要换服务器，在侧栏退出账号，在登录页点「更换服务器」。断线后可重新连接或返回登录。
+打开 DMG，把 OpenFlow 拖入「应用程序」。首次启动填写服务器根地址，例如 `https://openflow.example.com`。只填域名时自动使用 HTTPS，可指定端口。本机开发可用 `http://127.0.0.1:8080` 或 `http://localhost:8080`。连接成功后登录现有账号。要换服务器，先在「设置」里点「退出登录」，再在登录页点「更换服务器」。断线后可重新连接或返回登录。
 
 关闭窗口会保留菜单栏图标，点图标或 Dock 可以重新打开。按 ⌘Q 完全退出。接入网关或已切换账号时，Agent 在 Mac 上运行。关闭窗口后仍可执行，完全退出后本机任务和计划停止，其他在线成员仍可在共享群中收发消息。连接完整部署的未切换账号仍在服务器执行。「偏好设置 → 任务通知」可开启桌面提醒，应用运行时按服务器和账号记录选择。对话导出和文件下载由系统询问保存位置。后台入口与外部链接在默认浏览器中打开，浏览器使用自己的登录状态。
 
@@ -34,11 +34,13 @@ RUSTUP_TOOLCHAIN=1.100.1 CI=true npm run desktop:build
 
 从侧栏「MCP」打开市场和已安装列表。内置 CSV 统计与世界时间由包内 Host 通过 stdio 启动，无需下载运行时。远端服务走 HTTP。使用「添加服务」粘贴 JSON、通过链接连接或手动填写。自定义命令运行在离线沙箱内，需要提前准备依赖。
 
-签名包自检使用 `src-tauri/target/release/bundle/macos/Wency.app/Contents/MacOS/wency --check-local-runtime`。构建本机 Rust 的 `admin`、`api`、`desktop-host` 后，使用 `WENCY_FEATURE_CHECK=1 WENCY_UI_CHECK=1 node scripts/check-local-runtime.mjs` 和 `node scripts/check-shared-teams.mjs` 复验本机执行与多人通信。详见[试点、回退与验证记录](../docs/tauri-local-agent-rollout.md)。
+签名包自检使用 `"src-tauri/target/release/bundle/macos/OpenFlow.app/Contents/MacOS/open-flow-bot" --check-local-runtime`。构建本机 Rust 的 `admin`、`api`、`desktop-host` 后，使用 `WENCY_FEATURE_CHECK=1 WENCY_UI_CHECK=1 node scripts/check-local-runtime.mjs` 和 `node scripts/check-shared-teams.mjs` 复验本机执行与多人通信。详见[试点、回退与验证记录](../docs/tauri-local-agent-rollout.md)。
 
 ## 用户工作空间
 
-前端开发和验收必须遵守 [Wency 前端设计与交互规范](../DESIGN.md) 与[项目规则](../AGENTS.md)。布局沿用 [DS-Bot](https://github.com/Fei2411/DS-Bot) 的侧栏和单列对话结构。点侧栏助手名称回到进行中或最近的对话，点右侧「＋」与该助手开始新对话。鼠标悬停或键盘聚焦助手行时显示「＋」。在对话中点标题可打开操作菜单，点助手可查看详情。
+前端开发和验收必须遵守 [open flow bot 前端设计与交互规范](../DESIGN.md) 与[项目规则](../AGENTS.md)。布局沿用 [DS-Bot](https://github.com/Fei2411/DS-Bot) 的侧栏和单列对话结构。点侧栏助手名称回到进行中或最近的对话，点右侧「＋」与该助手开始新对话。鼠标悬停或键盘聚焦助手行时显示「＋」。在对话中点标题可打开操作菜单，点助手可查看详情。
+
+点侧栏底部账号行进入「设置」。「工作空间」包含偏好设置、历史对话和按能力显示的服务与凭证。外观主题在偏好设置顶部选择，立即生效。「个人账号」包含账号与安全、登录设备。更换头像和修改密码都在「账号与安全」中操作。
 
 新对话首次发送时创建。点「添加与工具」直接选择文件。在输入框右下角选择模型和思考程度，当前对话沿用选择。选「默认」恢复跟随助手。可在输入框粘贴文字、链接或图片。草稿仅在本机保留。桌面 Enter 发送，Shift+Enter 换行，触屏 Enter 换行。普通回复可直接阅读、复制和追问。「执行详情」可从回复直接打开。「更多」按权限提供分享与交接、文档投递。从侧栏进入技能、MCP 或定时任务，从助手详情进入记忆，开发模式下从对话菜单查看工作区快照。
 
@@ -58,7 +60,7 @@ RUSTUP_TOOLCHAIN=1.100.1 CI=true npm run desktop:build
 | 页面 | 路径 |
 | --- | --- |
 | 首页 | `/` |
-| 全部对话 | `/conversations`、`/conversations/:id` |
+| 历史对话和单条对话 | `/conversations`、`/conversations/:id` |
 | 任务与原消息 | `/conversations/:id?turn=:turnId` |
 | 交付审阅 | `/conversations/:id?turn=:turnId&review=1` |
 | 我的助手 | `/bots` |
@@ -72,7 +74,7 @@ RUSTUP_TOOLCHAIN=1.100.1 CI=true npm run desktop:build
 | 协作与交接 | `/projects`、`/projects/:id`、`/projects/:id?exchange=:exchangeId` |
 | 服务与凭证 | `/connections`，可按 `type=services`、`credentials`、`reports` 或 `browser` 筛选 |
 | 追问与审批 | `/conversations/:id?turn=:turnId&approval=:approvalId`，兼容 `/approvals/:approvalId` |
-| 旧列表链接 | `/executions`、`/subagents`、`/notifications` 和 `/approvals` 回到全部对话 |
+| 旧列表链接 | `/executions`、`/subagents`、`/notifications` 和 `/approvals` 回到历史对话 |
 | 账号与安全 | `/account` |
 | 偏好设置、登录设备 | `/settings`、`/devices` |
 | 更多工具 | `/memories`、`/snapshots`、`/settings/hooks` |
@@ -91,23 +93,25 @@ RUSTUP_TOOLCHAIN=1.100.1 CI=true npm run desktop:build
 
 | 页面 | 路径 | 能力 |
 | --- | --- | --- |
-| 总览 | `/admin/` | 健康状态、模型与服务状态、当前管理员活动 |
-| 用户 | `/admin/users` | 创建账号与登录密码、重置密码、角色、停用/启用、删除 |
-| 配置 | `/admin/config` | Provider 与凭证、实例运行时配置 |
-| 模型 | `/admin/models` | 模型目录、默认模型及模型参数 |
-| 备份 | `/admin/backups` | 创建、查看与校验备份 |
-| 插件 | `/admin/plugins` | 查看操作员安装的插件 |
-| 审计 | `/admin/audit` | 查看当前管理员可见的审计记录 |
-| 管理员账号 | `/admin/account` | 修改自己的密码 |
-| API 文档 | `/admin/api-docs` | 可搜索的接口、参数、schema 与 curl 示例 |
+| 总览 | `/admin/` | 全站用量趋势与用户 Token 排行。图表下方先列实例服务状态，完整部署另列数据库和执行器状态，网关另列推理、结算与共享群统计 |
+| 用户 | `/admin/users` | 列表显示累计 Token 用量、累计费用和当前文件占用。支持创建账号、管理角色、停用、启用与删除。在本人行修改密码，在其他用户行重置密码。在每行「配额」中设置该用户的并发与存储上限，留空沿用系统默认值，保存即生效。「请求限流」管理全站设备请求、配对和登录频率，保存并重启 API 后生效 |
+| 模型 | `/admin/models` | 顶部添加供应商，选中后在下方查看模型。悬停供应商名称可查看地址，悬停模型名称可查看模型 ID。铅笔编辑连接，自定义连接另有启停和删除。实心星标表示当前账号的默认模型，滑杆配置全站模型参数。供应商列表右上角的路由图标设置 OpenRouter 偏好，完整部署另有回退服务 |
 
-管理后台仅允许管理员访问。普通用户访问 `/admin/` 会看到权限提示，后端对管理 API 另行验证管理员角色。用户登录页和工作空间均不展示后台入口，管理员通过 `/admin/` 路由直接访问；后台可通过「打开用户端」进入自己的工作空间。
+总览按 UTC 显示近 7 天或近 30 天的全站数据。点击指标切换趋势，悬停或聚焦后按左右方向键逐日查看。右侧始终列出同期 Token 用量最高的五个账号及其占比。统计口径见[接口说明](../docs/reference.md#admin-usage)。
+
+实例服务显示 `/v1/health` 返回的整体健康状态。出现「降级」时，可通过该接口查看各服务的检查结果。
+
+用户列表按服务器现存记录累计统计。用户列表和网关总览中的累计 Token 用量自动使用 K（千）、M（百万）、B（十亿）和 T（万亿），鼠标悬停可查看完整数字。完整部署显示估算费用，网关显示已结算费用。文件占用显示当前计入账号配额的文件大小。点击「刷新」可更新整张表。
+
+原 `/admin/config` 链接进入「模型」。原模型路由书签打开同一页的路由弹窗。原管理员账号链接进入「用户」。原备份、插件、审计日志和 API 文档链接返回总览。查询审计记录用 `GET /v1/audit`，接口定义见 `/v1/openapi.json`。完整部署可通过 API 查看插件和管理备份，恢复步骤见[部署说明](../DEPLOY.md#10-备份)。页面精简保留已有配置和数据，详见[配置范围](../docs/reference.md#配置键与覆盖层)。
+
+管理员通过 `/admin/` 直接访问管理后台。普通账号或已撤销管理员权限的账号会看到权限提示，点击「切换账号」返回 `/admin/login`。后端对管理 API 另行验证管理员角色。
 
 ## 登录与初始化
 
-全新实例先访问 `/admin/login`，设置至少 8 位的管理员密码；默认用户名为 `Default`。然后配置 Provider 与默认模型，在用户页创建账号并设置密码。用户访问 `/login` 登录工作空间。
+全新实例先访问 `/admin/login`，设置至少 8 位的管理员密码，默认用户名为 `Default`。从「模型 → 添加供应商」接入服务，在用户页创建账号并设置密码。用户在桌面客户端连接服务器并登录。
 
-认证使用后端签发的设备 token，保存在同源浏览器的 `localStorage`。用户端与管理端共享登录状态，退出或切换账号会同步到同源的其他窗口。管理员重置密码后会撤销目标用户全部设备。
+认证使用后端签发的设备 token，保存在同源浏览器的 `localStorage`。用户端与管理端共享登录状态，退出或切换账号会同步到同源的其他窗口。管理员为他人重置密码时会撤销目标用户全部设备。本人修改密码需要验证当前密码，保留已有登录。
 
 ## 响应式
 
@@ -156,13 +160,14 @@ WEB_TEST_PREVIEW=1 npm run test:web
 
 使用上面的后端与生产构建，在 `admin` 执行 `WEB_TEST_PREVIEW=1 npm run test:interface`。[Web 持续集成](../.github/workflows/ci.yml)也会运行这项检查。脚本使用临时账号，覆盖以下场景。
 
+- 使用 `WEB_TEST_PREVIEW=1 WENCY_TEST_SETTINGS_ONLY=1 npm run test:interface` 可单独检查设置分类、外观、头像、设备、历史对话、退出登录、开发者选项和执行步数。
 - 偏好与密码分别保存，旧审批配置按实际策略回显。等待保存时可以继续编辑，清空预算会停在原字段，明确输入 0 才取消每日上限。
-- 管理员可取消角色变更或在失败后重试。对照当前账号用量、实例运行时间和审计详情，核对权限与实际请求。
+- 运行 `WEB_TEST_PREVIEW=1 WENCY_TEST_ADMIN_ONLY=1 npm run test:interface` 可单独复验管理端。将变量改为 `WENCY_TEST_ADMIN_ONLY=navigation` 可只检查双模式导航、图表与表单。1366 × 768 下检查两种部署的三个入口、旧书签、趋势与排行、模型路由、个人配额保存与恢复、账号隔离、限流说明、失败重试和保存期间编辑，以及本人修改密码、角色变更、撤权与用量隔离。
 - 用键盘和触屏切换同名助手与对话，回到原草稿。分别在开启与关闭执行详情时检查导航、提问和审批定位及任务弹窗。
 
-`test:web` 使用手机和平板浏览器标识检查两个入口的访问提示，另用电脑浏览器检查 29 个页面的主标题和整页宽度。下文专项中的手机场景沿用电脑浏览器标识，模拟窄屏和触摸操作。`test:lookup` 检查文件分页、固定筛选、检索条件和返回位置。Web 与 API 请配套更新，文件查找与组合筛选分别使用 `/v1/files` 的 `q`、`id` 和 `/v1/lookup` 的 `pinned_only`，见[接口约定](../docs/reference.md)。
+`test:web` 使用手机和平板浏览器标识检查两个入口的访问提示，另用电脑浏览器检查用户工作空间和三个后台页面的主标题和整页宽度。下文专项中的手机场景沿用电脑浏览器标识，模拟窄屏和触摸操作。`test:lookup` 检查文件分页、固定筛选、检索条件和返回位置。Web 与 API 请配套更新，文件查找与组合筛选分别使用 `/v1/files` 的 `q`、`id` 和 `/v1/lookup` 的 `pinned_only`，见[接口约定](../docs/reference.md)。
 
-再按影响范围选择 `test:models`、`test:materials`、`test:journey` 和以下专项。参见[当前界面验收记录](../docs/product-upgrade-v2-03-07-acceptance.md#interface)。
+用 `WEB_TEST_PREVIEW=1 WENCY_TEST_ADMIN_ONLY=1 npm run test:models` 可单独验证管理后台供应商操作、自动发现和手动填写模型、设置账号默认模型、调整与清除模型参数。再按影响范围选择 `test:models`、`test:materials`、`test:journey` 和以下专项。参见[当前界面验收记录](../docs/product-upgrade-v2-03-07-acceptance.md#interface)。
 
 ### 新装预设、计划和异常提醒
 
@@ -219,7 +224,7 @@ WEB_TEST_PREVIEW=1 npm run test:branch-teams -- --rounds 20
 
 `npm run lint` 运行 ESLint 零警告检查与[正向文案检查](scripts/check-copy.mjs)。通用交互沿用[项目规范](../DESIGN.md)。单元测试覆盖账号切换、请求取消、按资源刷新列表、发送方式选择、回执和执行状态文案。分页、重连、中文输入法与跨端操作在浏览器回归中验证。
 
-浏览器检查使用临时 mock 后端与本地 MCP 服务，覆盖双入口、初始化失败重试、保存设置期间继续编辑、搜索后修改记忆、用户创建和登录、多助手对话、凭证连接、普通用户后台拦截、深层链接刷新，以及 29 个页面在 320/390/768/1440px 下的布局。消息专项回归还覆盖真实增量回复与停止、延迟读取、发送失败重试、思考与 Markdown、追问和拒绝审批、私有媒体预览、断线恢复、超过 200 条消息的分页及滚动。测试数据运行后清理，截图输出到 Git 忽略的 `test-results/`。可用 `PLAYWRIGHT_CHROMIUM_EXECUTABLE` 指定已有 Chromium。
+浏览器检查使用临时 mock 后端与本地 MCP 服务，覆盖双入口、初始化失败重试、保存设置期间继续编辑、搜索后修改记忆、用户创建和登录、多助手对话、凭证连接、普通用户后台拦截、深层链接刷新，以及用户端与管理端的页面布局。消息专项回归还覆盖真实增量回复与停止、延迟读取、发送失败重试、思考与 Markdown、追问和拒绝审批、私有媒体预览、断线恢复、超过 200 条消息的分页及滚动。测试数据运行后清理，截图输出到 Git 忽略的 `test-results/`。可用 `PLAYWRIGHT_CHROMIUM_EXECUTABLE` 指定已有 Chromium。
 
 ## 目录
 

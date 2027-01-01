@@ -277,14 +277,14 @@ def deploy(args, values):
     subprocess.run([*compose, "ps"], check=True)
     check_entry(values["DOMAIN"], compose)
     public = values["PUBLIC_BASE_URL"].rstrip("/")
-    print(f"本机入口检查通过。\n管理后台 {public}/admin/\n用户工作空间 {public}/")
-    print("首次使用请在管理后台的「配置」添加模型服务，在「模型」选择默认模型。")
+    print(f"本机入口检查通过。\n管理后台 {public}/admin/\n桌面客户端服务器地址 {public}")
+    print("首次使用请在管理后台「模型」页点击「添加供应商」。选中供应商后，点击下方模型行的星标可设置当前账号的默认模型。")
 
 
 def main():
     parser = argparse.ArgumentParser(
         prog="bash scripts/deploy.sh",
-        description="部署 Wency Bot。远程执行时将 --remote user@server 放在第一个参数，目标目录为 ~/wency-bot。",
+        description="部署 open flow bot。远程执行时将 --remote user@server 放在第一个参数，目标目录为 ~/wency-bot。",
         allow_abbrev=False,
     )
     parser.add_argument("--domain", help="访问域名，内网 HTTP 使用 :80")

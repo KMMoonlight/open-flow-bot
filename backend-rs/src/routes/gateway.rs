@@ -50,6 +50,9 @@ async fn spec() -> Json<Value> {
     let mut doc: Value = serde_json::from_str(include_str!("../../openapi.json")).expect("OpenAPI");
     if let Some(paths) = doc["paths"].as_object_mut() {
         paths.retain(|name, _| {
+            if name == "/v1/admin/usage" {
+                return true;
+            }
             matches!(
                 name.trim_start_matches("/v1/")
                     .split('/')
@@ -110,6 +113,7 @@ pub fn app(state: AppState) -> Router {
         .route("/v1/model-choices", get(model_choices::list))
         .route("/v1/settings", get(settings::get).put(settings::update))
         .route("/v1/gateway/summary", get(summary))
+        .route("/v1/admin/usage", get(metrics::admin_usage))
         .route("/v1/avatars/{id}", get(settings::photo))
         .route(
             "/v1/model-profiles",

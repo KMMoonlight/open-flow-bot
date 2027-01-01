@@ -298,6 +298,7 @@ pub fn app(state: AppState) -> Router {
             get(files::download).delete(files::delete),
         )
         .route("/v1/files/{file_id}/text", get(files::text))
+        .route("/v1/admin/usage", get(metrics::admin_usage))
         .route("/v1/metrics", get(metrics::metrics))
         .route("/v1/metrics/prometheus", get(metrics::prometheus))
         .route("/v1/heartbeat", get(metrics::heartbeat))

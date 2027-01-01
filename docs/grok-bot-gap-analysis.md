@@ -1,20 +1,20 @@
-# WencyBot 对比 Grok Bot 差距分析与演进建议
+# open flow bot 对比 Grok Bot 差距分析与演进建议
 
 > **评估基线**：仓库主分支 `7e2867f`（2026-12-31）
 > **证据边界**：
-> - **WencyBot 现状（事实）**：全部来自当前仓库源码、配置与项目文档。
+> - **open flow bot 现状（事实）**：全部来自当前仓库源码、配置与项目文档。
 > - **Grok Bot 对照（外部资料）**：参考仓库内整理的官方文档笔记 [grok-bot.md](../research/notes/grok-bot.md) 与 [斯坦福CS146S_Grok_Bot_Always-on_Agent技术详解.docx](../斯坦福CS146S_Grok_Bot_Always-on_Agent技术详解.docx)。
-> - **取舍与优先级（推断/建议）**：结合 WencyBot“自托管、个人与可信小团队”的产品定位给出，不代表照搬云厂商全套重基建。
+> - **取舍与优先级（推断/建议）**：结合 open flow bot“自托管、个人与可信小团队”的产品定位给出，不代表照搬云厂商全套重基建。
 
 ---
 
 ## 1. 总结与对比总览
 
-WencyBot 早已不是简单聊天壳，已经吸收并落地了不少 Grok Bot 的关键理念：动态工具发现（`tool_search` / `tool_describe` / `tool_call`）、模型自动审批（`ApprovalMode::Smart`）、Anthropic Prompt Cache 标注、浏览器人工登录接管与项目级 Cookie 复用、工作区快照与回滚、OTel Span 导出、消息排队与执行中补充、暂停/侧问、双主题与全局命令面板等。
+open flow bot 早已不是简单聊天壳，已经吸收并落地了不少 Grok Bot 的关键理念：动态工具发现（`tool_search` / `tool_describe` / `tool_call`）、模型自动审批（`ApprovalMode::Smart`）、Anthropic Prompt Cache 标注、浏览器人工登录接管与项目级 Cookie 复用、工作区快照与回滚、OTel Span 导出、消息排队与执行中补充、暂停/侧问、双主题与全局命令面板等。
 
-但以 **Always-on Agent（7×24 常驻 AI 同事）** 为标尺，WencyBot 与 Grok Bot 在**持久可靠执行、持久云电脑执行环境、网页外接入生态、工作台一体化与开箱默认体验、上下文工程细节、安全与团队治理**六个维度上仍有明显差距。
+但以 **Always-on Agent（7×24 常驻 AI 同事）** 为标尺，open flow bot 与 Grok Bot 在**持久可靠执行、持久云电脑执行环境、网页外接入生态、工作台一体化与开箱默认体验、上下文工程细节、安全与团队治理**六个维度上仍有明显差距。
 
-| 维度 | WencyBot 现状（事实） | Grok Bot 范式 | 差距程度 |
+| 维度 | open flow bot 现状（事实） | Grok Bot 范式 | 差距程度 |
 | --- | --- | --- | --- |
 | **执行可靠性底座** | 单 API 实例 + SQLite + 进程内队列；重启标记任务中断并取消待审批 | Durable Workflow（Temporal）+ 独立 Child Workflow；重启与长等待不丢进度 | **高** |
 | **执行环境与浏览器** | 按次拉起 Bubblewrap 沙箱；仅 Web Playwright + 1.1s 轮询截图；无桌面 GUI | 每用户一台持久 Firecracker microVM；空闲休眠唤醒；实时观看接管 + Computer Use | **高** |
@@ -25,9 +25,9 @@ WencyBot 早已不是简单聊天壳，已经吸收并落地了不少 Grok Bot �
 
 ---
 
-## 2. WencyBot 已具备的差异化优势（需保持）
+## 2. open flow bot 已具备的差异化优势（需保持）
 
-在做减法和补短板前，应明确 WencyBot 相比闭源托管版 Grok Bot 的护城河：
+在做减法和补短板前，应明确 open flow bot 相比闭源托管版 Grok Bot 的护城河：
 
 1. **数据与密钥完全自持**：会话、文件、记忆、模型密钥均留在自有服务器，无数据托管与合规锁死风险（[README.md](../README.md)）。
 2. **模型与路由完全自由**：支持多 Provider、自定义模型配置与本地模型，不绑定单一厂商服务组合。
@@ -96,7 +96,7 @@ WencyBot 早已不是简单聊天壳，已经吸收并落地了不少 Grok Bot �
 
 ### 4.1 明确“不必照搬”的部分
 
-基于 WencyBot 自托管、面向个人与可信小团队的定位，以下 Grok Bot 平台能力投入产出比偏低，近期无需盲目对齐：
+基于 open flow bot 自托管、面向个人与可信小团队的定位，以下 Grok Bot 平台能力投入产出比偏低，近期无需盲目对齐：
 
 - **自建 Firecracker microVM Fleet 与复杂快照调度**：运维复杂度极高；若未来需要更强的用户级持久化隔离，优先演进为“每用户独立持久化 Docker 容器（带卷与资源配额）”，而不是直接上 microVM 编排。
 - **重型企业 IdP（SAML / SCIM）与多层级组织合规套件**：在未明确转向中大型 B2B 企业销售前，优先把小团队共享与权限做顺手。

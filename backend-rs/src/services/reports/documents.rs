@@ -33,7 +33,7 @@ fn client() -> ApiResult<reqwest::Client> {
         .timeout(Duration::from_secs(15))
         .connect_timeout(Duration::from_secs(5))
         .redirect(reqwest::redirect::Policy::none())
-        .user_agent("WencyBot-reports/1")
+        .user_agent("open-flow-bot-reports/1")
         .build()
         .map_err(|_| unavailable())
 }
@@ -278,10 +278,10 @@ impl Context {
 pub(super) fn digest(data: &[u8]) -> String {
     format!("{:x}", Sha256::digest(data))
 }
-pub(super) fn filename(d: &ReportDraft) -> String {
+fn filename(d: &ReportDraft, prefix: &str) -> String {
     let version = d.approved_version.unwrap_or(d.revision);
     let extension = if d.files.is_empty() { "md" } else { "zip" };
-    format!("Wency-{}-v{version}.{extension}", d.id)
+    format!("{prefix}-{}-v{version}.{extension}", d.id)
 }
 
 impl Context {
@@ -297,7 +297,7 @@ impl Context {
         let Ok(client) = client() else {
             return Unknown;
         };
-        let Ok(url) = endpoint(dest, &filename(d)) else {
+        let Ok(mut url) = endpoint(dest, &filename(d, "open-flow-bot")) else {
             return Unknown;
         };
         let Ok(secret) = self.token(user, dest).await else {
@@ -327,15 +327,26 @@ impl Context {
                 )
             });
         }
-        let Ok(res) = client
-            .get(url.clone())
-            .basic_auth(&dest.account, Some(&secret))
-            .header("Cache-Control", "no-cache")
-            .send()
-            .await
-        else {
+        let read = |url: &Url| {
+            client
+                .get(url.clone())
+                .basic_auth(&dest.account, Some(&secret))
+                .header("Cache-Control", "no-cache")
+                .send()
+        };
+        let Ok(mut res) = read(&url).await else {
             return Unknown;
         };
+        if check && res.status() == StatusCode::NOT_FOUND {
+            let Ok(legacy) = endpoint(dest, &filename(d, "Wency")) else {
+                return Unknown;
+            };
+            let Ok(response) = read(&legacy).await else {
+                return Unknown;
+            };
+            url = legacy;
+            res = response;
+        }
         match res.status() {
             StatusCode::OK => {
                 let Ok(body) = bounded(res, 18 * 1024 * 1024).await else {

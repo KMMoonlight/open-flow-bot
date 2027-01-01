@@ -2,7 +2,7 @@ use axum::Json;
 use axum::extract::{Path, State};
 use serde_json::json;
 
-use crate::agent::runtime::{active_turn_id, active_user_turn_count};
+use crate::agent::runtime::active_turn_id;
 use crate::agent::turn::Checkpoint;
 use crate::auth::Device;
 use crate::db::models::TurnRow;
@@ -206,13 +206,14 @@ pub async fn resume(
         ));
     }
     let limit = state.config.max_concurrent_turns_per_user;
-    if !paused
-        && limit > 0
-        && active_user_turn_count(&state.db, &device.user_id).await? >= limit as i64
-    {
-        return Err(ApiError::TooManyRequests(format!(
-            "user already has {limit} active turns"
-        )));
+    if !paused {
+        if let Some(limit) =
+            db::account_limits::reached_turn_limit(&state.db, &device.user_id, limit).await?
+        {
+            return Err(ApiError::TooManyRequests(format!(
+                "user already has {limit} active turns"
+            )));
+        }
     }
     let deleted = crate::db::turns::requeue_checkpoint(&state.db, &turn, checkpoint.after_seq)
         .await?

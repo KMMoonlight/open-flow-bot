@@ -460,7 +460,7 @@ export function HooksPage() {
                     onChange={(event) =>
                       setDraft({ ...draft, url: event.target.value })
                     }
-                    placeholder="https://example.com/hooks/wency"
+                    placeholder="https://example.com/hooks/open-flow-bot"
                   />
                 </Field>
                 <Field label="签名密钥（可选）">

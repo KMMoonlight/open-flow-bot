@@ -26,37 +26,36 @@ const model = { provider: "openai", model: "o3-mini", effort: "high" };
 const message = (text, choice) => ({ text, model_choice: choice, client_msg_id: randomUUID() });
 
 async function checkDefaultProvider({ page, owner }) {
-  const admin = await page("/admin/", false, false, owner);
+  const admin = await page("/admin/", false, false, owner, { width: 1366, height: 768 });
   await admin.route("**/v1/settings", route => route.fulfill({ json: { model_provider: "", model: "" } }));
   await admin.getByRole("link", { name: "模型", exact: true }).click();
-  const provider = admin.getByRole("combobox", { name: "Provider", exact: true });
-  const input = admin.getByPlaceholder("模型 ID");
-  const modelRows = () => admin.locator("tbody tr").evaluateAll(rows =>
-    rows.map(row => [row.cells[0].textContent, row.cells[1].querySelector(".code").textContent])
-  );
-  const available = [["openai", "通用模型"], ["openai_responses", "轻量模型"]];
-  await provider.waitFor();
-  assert.deepEqual(await provider.locator("option").allTextContents(), ["选择 Provider", "openai", "openai_responses"]);
-  assert.deepEqual(await modelRows(), available);
-  assert.ok(await input.isDisabled());
-  await provider.selectOption("openai");
-  assert.equal(await input.inputValue(), "通用模型");
-  assert.deepEqual(await modelRows(), available);
-  assert.equal(await button(admin, "设为默认").count(), 2);
-  await provider.selectOption("");
-  assert.equal(await input.inputValue(), "");
-  assert.ok(await button(admin, "应用").isDisabled());
-
+  const provider = name => button(admin, "查看 " + name + " 的模型");
+  const models = name => admin.getByRole("table", { name: name + " 的模型列表", exact: true });
+  const modelRows = name => models(name).locator("tbody td:first-child span[title]").allTextContents();
+  await models("OpenAI 兼容").getByText("通用模型", { exact: true }).waitFor();
+  assert.deepEqual(await modelRows("OpenAI 兼容"), ["通用模型"]);
+  assert.equal(await models("OpenAI Responses").count(), 0);
+  await provider("OpenAI Responses").click();
+  await models("OpenAI Responses").waitFor();
+  assert.deepEqual(await modelRows("OpenAI Responses"), ["轻量模型"]);
+  assert.equal(await models("OpenAI 兼容").count(), 0);
+  await provider("OpenAI 兼容").press("Enter");
+  await button(models("OpenAI 兼容"), "将 通用模型 设为我的默认模型").waitFor();
+  await button(admin, "手动指定 OpenAI 兼容 的账号默认模型").click();
+  const dialog = admin.getByRole("dialog");
+  assert.ok(await button(dialog, "设为我的默认模型").isDisabled());
+  await admin.keyboard.press("Escape");
   await admin.route("**/v1/model-profiles", route => route.fulfill({ json: { profiles: [
     { provider: "", model: "无服务" },
     { provider: "openai", model: "  " },
     { provider: "retired", model: "历史模型" },
   ] } }));
-  await button(admin, "刷新").click();
+  await button(admin, "刷新供应商和模型").click();
+  await provider("retired").click();
   const offline = admin.getByRole("row").filter({ hasText: "历史模型" });
   await offline.getByText("待连接", { exact: true }).waitFor();
-  assert.deepEqual(await modelRows(), [...available, ["retired", "历史模型"]]);
-  assert.equal(await button(offline, "设为默认").count(), 0);
+  assert.deepEqual(await modelRows("retired"), ["历史模型"]);
+  assert.equal(await offline.getByRole("button", { name: /设为我的默认模型/ }).count(), 0);
   await admin.close();
   console.log("PASS admin model rows exclude incomplete defaults and profiles, retain offline models");
 }
@@ -65,6 +64,7 @@ await fixture(
   async (ctx) => {
     const { request, page, conversation, dev, owner, bob, upload } = ctx;
     await checkDefaultProvider(ctx);
+    if (process.env.WENCY_TEST_ADMIN_ONLY) return;
     const config = () =>
       request(
         "/model-profiles",

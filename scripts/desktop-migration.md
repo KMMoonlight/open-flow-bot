@@ -1,4 +1,4 @@
-# 将旧账号的个人记录迁入 Wency 桌面端
+# 将旧账号的个人记录迁入 open flow bot 桌面端
 
 [迁移工具](desktop_migrate.py) 适用于已升级到当前表结构的 SQLite 离线快照。需要 Python 3.10+、带 FTS5 的 SQLite 和支持文件锁的本地文件系统。先在目标 Mac 上登录一次、打开个人工作区，再完全退出桌面端。工具会检查该账号的 `host.lock`。
 
@@ -14,11 +14,11 @@
 在仓库根目录执行。例子使用默认 Docker 数据卷的离线副本。保持源实例、账号 ID 和桌面端登录时的值完全一致。先停旧实例写入与任务调度，取得包含最新提交的 SQLite 一致性快照和对应文件目录。不要只复制仍在运行的 WAL 数据库主文件。
 
 ```sh
-SERVER='https://wency.example'
+SERVER='https://open-flow-bot.example'
 USER_ID='alice'
-SOURCE_DB="$HOME/wency-snapshot/db/agent.db"
-FILES_ROOT="$HOME/wency-snapshot/files"
-PACKAGE="$HOME/wency-transfer/alice"
+SOURCE_DB="$HOME/open-flow-bot-snapshot/db/agent.db"
+FILES_ROOT="$HOME/open-flow-bot-snapshot/files"
+PACKAGE="$HOME/open-flow-bot-transfer/alice"
 python3 scripts/desktop_migrate.py preflight --server "$SERVER" --user-id "$USER_ID" --source-db "$SOURCE_DB"
 python3 scripts/desktop_migrate.py export --server "$SERVER" --user-id "$USER_ID" --source-db "$SOURCE_DB" --files-root "$FILES_ROOT" --package "$PACKAGE"
 ```
@@ -61,7 +61,7 @@ python3 scripts/desktop_migrate.py rollback --server "$SERVER" --user-id "$USER_
 [群转换工具](shared_teams_migrate.py) 只用于同一实例的两份独立离线副本。源快照须具备群文件和入群边界表结构，目标副本须完成 `shared_teams` 迁移并已存在对应账号。先停止旧群写入与派发，核对在途任务，按群预检。保留原库用于查阅，转换后使用网关模式，避免旧端同时调度。
 
 ```sh
-TARGET_DB="$HOME/wency-gateway-copy/db/agent.db"
+TARGET_DB="$HOME/open-flow-bot-gateway-copy/db/agent.db"
 TEAM_ID='替换为原真人群 ID'
 python3 scripts/shared_teams_migrate.py preview --source-db "$SOURCE_DB" --target-db "$TARGET_DB" --team-id "$TEAM_ID"
 GROUP_MIGRATION_ID='替换为预检返回的迁移 ID'

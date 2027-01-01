@@ -1,6 +1,7 @@
 import { chromium } from 'playwright';
 import { readFile,writeFile } from 'node:fs/promises';
-const svg=await readFile(new URL('../public/favicon.svg',import.meta.url),'utf8');
+const svg=await readFile(new URL('../src/assets/openflow.svg',import.meta.url),'utf8');
+await writeFile(new URL('../public/favicon.svg',import.meta.url),svg);
 const browser=await chromium.launch({headless:true});
 try{
  const page=await browser.newPage();

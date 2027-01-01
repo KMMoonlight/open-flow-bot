@@ -2340,6 +2340,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "open-flow-bot"
+version = "0.1.0"
+dependencies = [
+ "security-framework",
+ "serde_json",
+ "sha2",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tauri-plugin-fs",
+ "tauri-plugin-http",
+ "tauri-plugin-notification",
+ "tauri-plugin-opener",
+ "tempfile",
+]
+
+[[package]]
 name = "option-ext"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4511,23 +4528,6 @@ dependencies = [
  "thiserror 2.0.28",
  "windows",
  "windows-core",
-]
-
-[[package]]
-name = "wency"
-version = "0.1.0"
-dependencies = [
- "security-framework",
- "serde_json",
- "sha2",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tauri-plugin-fs",
- "tauri-plugin-http",
- "tauri-plugin-notification",
- "tauri-plugin-opener",
- "tempfile",
 ]
 
 [[package]]

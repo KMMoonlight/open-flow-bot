@@ -64,10 +64,10 @@ const engine = {
 
 await fixture(async ctx => {
   const { request, owner, page, alice, conversation } = ctx;
-  const config = await page("/admin/config", false, false, owner, { width: 1440, height: 1000 });
+  const config = await page("/admin/models?tab=providers", false, false, owner, { width: 1366, height: 768 });
   const dialog = config.getByRole("dialog");
   const add = async (name, url) => {
-    await button(config, "添加 Provider").click();
+    await button(config, "添加供应商").click();
     await dialog.getByLabel("类型").selectOption("deepseek");
     await dialog.getByLabel("名称").fill(name);
     await dialog.getByLabel("Base URL").fill(url);
@@ -95,8 +95,10 @@ await fixture(async ctx => {
   await request("/models?refresh=true");
   assert.equal(calls().length, 1);
   const connection = config.getByRole("row").filter({ hasText: "auto-demo" });
-  await connection.getByText("DeepSeek-V4.1-Flash · deepseek-flash", { exact: true }).waitFor();
-  await button(connection, "编辑").click();
+  await connection.getByText("DeepSeek-V4.1-Flash", { exact: true }).waitFor();
+  assert.equal(await connection.getByRole("cell").first().innerText(), "auto-demo");
+  assert.ok((await button(connection, "查看 auto-demo 的模型").getAttribute("title")).includes(base));
+  await button(connection, "编辑 auto-demo").click();
   const select = dialog.getByRole("combobox", { name: "默认模型" });
   await select.waitFor();
   assert.deepEqual(await select.locator("option").allTextContents(), ["DeepSeek-V4.1-Flash · deepseek-flash", "lab/chat"]);
@@ -111,20 +113,65 @@ await fixture(async ctx => {
   const profile = { provider: "auto-demo", model: "lab/chat" };
   await request("/model-profiles", { ...profile, reasoning_effort: "medium" }, { ...owner, method: "PUT", status: 400 });
   await request("/model-profiles", { ...profile, reasoning_effort: "high" }, { ...owner, method: "PUT" });
-  const admin = await page("/admin/models", false, false, owner, { width: 1024, height: 768 });
-  await admin.getByLabel("Provider", { exact: true }).selectOption("auto-demo");
-  const current = admin.getByRole("combobox", { name: "模型", exact: true });
-  assert.equal(await current.locator('option[value="deepseek-flash"]').textContent(), "DeepSeek-V4.1-Flash · deepseek-flash");
-  await current.selectOption("lab/chat");
-  await button(admin, "应用").click();
-  await admin.getByText("默认模型已更新", { exact: true }).waitFor();
+  const admin = await page("/admin/models", false, false, owner, { width: 1366, height: 768 });
+  const catalog = admin.getByRole("table", { name: "auto-demo 的模型列表" });
+  await button(admin, "查看 auto-demo 的模型").click();
+  await catalog.getByText("DeepSeek-V4.1-Flash", { exact: true }).waitFor();
+  await button(catalog, "将 lab/chat 设为我的默认模型").click();
+  await admin.getByText("当前账号的默认模型已更新", { exact: true }).waitFor();
   extra = true;
-  await button(admin, "刷新").click();
-  await current.locator('option[value="deepseek-v4-pro"]').waitFor({ state: "attached" });
-  assert.equal(await current.inputValue(), "lab/chat");
-  await capture(ctx, admin, "ux10-discovered-models");
+  await button(admin, "刷新供应商和模型").click();
+  await catalog.getByText("deepseek-v4-pro", { exact: true }).waitFor();
+  await button(catalog, "lab/chat 是我的默认模型").waitFor();
+  assert.equal((await request("/settings", null, owner)).model, "lab/chat");
+  await admin.reload();
+  await button(catalog, "lab/chat 是我的默认模型").waitFor();
+  await button(admin, "刷新供应商和模型").and(admin.locator(":enabled")).waitFor();
+  assert.equal(await button(catalog, "lab/chat 是我的默认模型").evaluate(el => getComputedStyle(el).opacity), "1");
+  assert.deepEqual(await catalog.locator("tbody tr td:first-child").allInnerTexts(), ["DeepSeek-V4.1-Flash", "deepseek-v4-pro", "lab/chat"]);
+  assert.equal(await catalog.locator("tbody .code").count(), 0);
+  await admin.mouse.move(0, 0);
+  await capture(ctx, admin, "ux10-discovered-models", "main,.table-shell");
   await admin.close();
   console.log("PASS automatic provider creation, static models, cached list, saved default, admin refresh and effort metadata");
+  if (process.env.WENCY_TEST_ADMIN_ONLY) {
+    await button(config, "查看 OpenAI Responses 的模型").click();
+    const other = config.getByRole("table", { name: "OpenAI Responses 的模型列表" });
+    await other.getByText("static-chat", { exact: true }).waitFor();
+    await button(connection, "停用 auto-demo").click();
+    await button(connection, "启用 auto-demo").waitFor();
+    assert.equal((await saved("auto-demo")).enabled, false);
+    assert.ok(await other.isVisible());
+    await button(connection, "启用 auto-demo").click();
+    await button(connection, "停用 auto-demo").waitFor();
+    assert.equal((await saved("auto-demo")).enabled, true);
+    online = false;
+    await add("retry-demo", base);
+    await dialog.getByPlaceholder("模型 ID").waitFor();
+    assert.equal(await dialog.getByLabel("API Key").inputValue(), key);
+    assert.equal(await saved("retry-demo"), undefined);
+    online = true;
+    await button(dialog, "重新获取模型并保存").click();
+    await dialog.waitFor({ state: "hidden" });
+    await config.getByRole("table", { name: "retry-demo 的模型列表" }).getByText("lab/chat", { exact: true }).waitFor();
+    await button(config, "删除 retry-demo").click();
+    await button(dialog, "取消").click();
+    assert.ok(await saved("retry-demo"));
+    await button(config, "删除 retry-demo").click();
+    await button(dialog, "删除").click();
+    await dialog.waitFor({ state: "hidden" });
+    await button(config, "查看 retry-demo 的模型").waitFor({ state: "hidden" });
+    assert.equal(await saved("retry-demo"), undefined);
+    await add("manual-demo", base.replace("/v1", "/legacy"));
+    await dialog.getByPlaceholder("模型 ID").fill("private-chat");
+    await button(dialog, "添加").click();
+    await dialog.waitFor({ state: "hidden" });
+    await config.getByRole("table", { name: "manual-demo 的模型列表" }).getByText("private-chat", { exact: true }).waitFor();
+    assert.equal((await saved("manual-demo")).model, "private-chat");
+    await config.close();
+    console.log("PASS supplier selection, toggle isolation, discovery retry, delete confirmation and manual fallback");
+    return;
+  }
   for (const [width, height] of [[1280, 900], [390, 844], [320, 620], [320, 395]]) {
     const chat = await conversation("自动发现" + width);
     const touch = width < 640;
@@ -247,7 +294,7 @@ await fixture(async ctx => {
     assert.deepEqual(rows(await list(), name), []);
   }
   console.log("PASS Gemini and Claude authentication, pagination, access control and cache invalidation");
-  const narrow = await page("/admin/config", true, false, owner, { width: 390, height: 844 });
+  const narrow = await page("/admin/models?tab=providers", true, false, owner, { width: 390, height: 844 });
   await narrow.getByText("在桌面端打开管理后台", { exact: true }).waitFor();
   await narrow.close();
   console.log("PASS failed discovery keeps unsaved form, retry, empty-list manual entry, key isolation and removal");

@@ -432,7 +432,7 @@ async function ui(ctx) {
       legacy.package.source = "market:" + name;
       await writeFile(state, JSON.stringify(legacy));
       await page.reload();
-      await row.getByText(/Wency · 2/).waitFor();
+      await row.getByText(/OpenFlow · 2/).waitFor();
       assert.equal(await button(row, "更新").count(), 0);
       await button(row, "详情").click();
       await visible(dialog, "查看 SKILL.md");

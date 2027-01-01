@@ -271,7 +271,7 @@ await fixture(
     for (const path of ["/notifications","/approvals","/executions?filter=review","/subagents"]) {
       await prefs.goto(base+path);
       await prefs.waitForURL("**/conversations");
-      await prefs.getByRole("heading",{name:"全部对话",exact:true}).waitFor();
+      await prefs.getByRole("heading",{name:"历史对话",exact:true}).waitFor();
     }
     const search = prefs.getByRole("button",{name:"搜索工作空间"});
     await search.click();

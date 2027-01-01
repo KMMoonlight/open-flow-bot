@@ -553,7 +553,7 @@ pub(crate) async fn execute_checked(
                 .header("x-wency-event", "plugin_tool")
                 .header("x-wency-tool", &tool.full_name)
                 .header("x-wency-timestamp", timestamp.to_string())
-                .header("user-agent", "wency-plugins/1");
+                .header("user-agent", "open-flow-bot-plugins/1");
             if let Some(secret) = &tool.secret {
                 request = request.header(
                     "x-wency-signature",

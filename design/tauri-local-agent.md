@@ -1,4 +1,4 @@
-# Wency 桌面版改造方案
+# open flow bot 桌面版改造方案
 
 **Tauri 本地运行 Agent，Docker 提供模型与多人群聊服务**
 
@@ -6,7 +6,7 @@
 
 ## 1. 用户会看到什么变化
 
-用户登录 Wency，给助手选一个工作文件夹。此后对话、工具运行、文件变更和恢复记录都在这台电脑上。模型调用通过管理员配置的服务器。用户邀请同事进入群聊时，服务器才开始为这个群保存共享记录、投递消息和协调助手回复。个人电脑无需安装 Docker。
+用户登录 open flow bot，给助手选一个工作文件夹。此后对话、工具运行、文件变更和恢复记录都在这台电脑上。模型调用通过管理员配置的服务器。用户邀请同事进入群聊时，服务器才开始为这个群保存共享记录、投递消息和协调助手回复。个人电脑无需安装 Docker。
 
 | 操作 | 在用户电脑上做什么 | Docker 服务器收到什么 |
 | --- | --- | --- |
@@ -17,7 +17,7 @@
 | 同事点名群主的助手 | 群主授权的桌面接收指派，以群内身份生成回复 | 指派、审批、模型调用、最终回复。成员拿不到群主的目录权限 |
 | 群主的电脑关机 | 其他在线成员仍能聊天，点名请求显示“等待助手设备上线” | 保留帖子与待处理指派，服务器不代跑 Agent |
 
-**首版建议沿用当前 Apple 芯片 Mac、macOS 14+ 的桌面分发目标。** 同一 Wency 实例内的账号可以互邀。保留 Web 管理后台，Web 用户端能参加共享群聊。私聊跨设备同步、全自动云端接管、跨服务器联邦和 Windows 执行器单独立项。以下设计保留旧部署的过渡路径。
+**首版建议沿用当前 Apple 芯片 Mac、macOS 14+ 的桌面分发目标。** 同一 open flow bot 实例内的账号可以互邀。保留 Web 管理后台，Web 用户端能参加共享群聊。私聊跨设备同步、全自动云端接管、跨服务器联邦和 Windows 执行器单独立项。以下设计保留旧部署的过渡路径。
 
 建议把“个人能独立完成工作”和“多人能稳定交流”分两次交付。按一人开发估算，先用 6–10 人周打通本地私聊和工具，再用 4–6 人周完成共享群与设备回复。详细范围见[实施顺序](#delivery)。
 
@@ -43,12 +43,12 @@
 
 对照 [DS Bot v0.5.0 的桌面依赖](https://github.com/Fei-Craft/DS-Bot/blob/v0.5.0/app/package.json) 和对应的 DeepSeek Harness `dsh-v0.4.0-rc.1`。
 
-| 参考实现 | Wency 的选择和原因 |
+| 参考实现 | open flow bot 的选择和原因 |
 | --- | --- |
-| DS Bot 桌面进程拉起本机 Host，按配置加载 Harness。[主进程](https://github.com/Fei-Craft/DS-Bot/blob/v0.5.0/app/src/main.mjs#L1169-L1189) · [宿主配置](https://github.com/Fei-Craft/DS-Bot/blob/v0.5.0/app/src/profile.mjs#L7-L14) | 采用独立本地进程。Wency 已有 Rust 主循环和执行器，可直接复用，桌面无需引入 Node 版 Agent 框架 |
+| DS Bot 桌面进程拉起本机 Host，按配置加载 Harness。[主进程](https://github.com/Fei-Craft/DS-Bot/blob/v0.5.0/app/src/main.mjs#L1169-L1189) · [宿主配置](https://github.com/Fei-Craft/DS-Bot/blob/v0.5.0/app/src/profile.mjs#L7-L14) | 采用独立本地进程。open flow bot 已有 Rust 主循环和执行器，可直接复用，桌面无需引入 Node 版 Agent 框架 |
 | DS Bot 将权限预设应用到 Bot、群和具体会话，对额外目录的文件目标单独核验。[权限](https://github.com/Fei-Craft/DS-Bot/blob/v0.5.0/ds-bot/src/host/permissions.js#L45-L72) · [额外目录](https://github.com/Fei-Craft/DS-Bot/blob/v0.5.0/ds-bot/src/host/extra-folders.js#L102-L139) | 每次执行计算有效权限。私聊可选目录，真人群默认没有本机工具。越界时优先只开放需要的路径和动作 |
-| DSH 将文件工具和终端策略分开落实，macOS 主要限制写入。[进程策略](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-rc.1/docs/subsystems/sandbox.md) · [Seatbelt 实现](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-rc.1/packages/sandbox/sandbox-local/src/profiles.ts#L40-L47) | 复用 Wency 默认拒绝的 Seatbelt 规则，分别控制读、写和网络。保留显式运行环境依赖 |
-| DS Bot 区分助手私聊与群内会话，支持结构化分派，群首轮可带入私聊摘要。[群聊说明](https://github.com/Fei-Craft/DS-Bot/blob/v0.5.0/README.zh.md#群聊) | 真人群涉及其他账号，首轮也只使用已公开材料。多人通信、成员撤权和设备领取由 Wency 实现 |
+| DSH 将文件工具和终端策略分开落实，macOS 主要限制写入。[进程策略](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-rc.1/docs/subsystems/sandbox.md) · [Seatbelt 实现](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-rc.1/packages/sandbox/sandbox-local/src/profiles.ts#L40-L47) | 复用 open flow bot 默认拒绝的 Seatbelt 规则，分别控制读、写和网络。保留显式运行环境依赖 |
+| DS Bot 区分助手私聊与群内会话，支持结构化分派，群首轮可带入私聊摘要。[群聊说明](https://github.com/Fei-Craft/DS-Bot/blob/v0.5.0/README.zh.md#群聊) | 真人群涉及其他账号，首轮也只使用已公开材料。多人通信、成员撤权和设备领取由 open flow bot 实现 |
 
 <a id="runtime"></a>
 
@@ -65,7 +65,7 @@ Tauri 主进程 ── 原生目录选择、钥匙串、通知                 �
     ├─ GatewayProvider ── HTTPS 流式推理 ──┐              │
     └─ 群聊客户端 ── HTTPS / WSS ──────────┤              │
                                          ▼              ▼
-                              Docker · Wency API
+                              Docker · open flow bot API
                        账号与设备 │ 模型网关 │ 群聊通信
                              │          │          │
                           管理后台    模型服务商    群记录与共享附件
@@ -90,11 +90,11 @@ Tauri 主进程 ── 原生目录选择、钥匙串、通知                 �
 
 | 建议模块 | 代码来源和职责 | 禁止引入的依赖 |
 | --- | --- | --- |
-| `wency-protocol` | 提取消息、工具定义、模型事件、能力声明、群事件及版本化传输对象，给前端生成类型 | 数据库、HTTP 路由、Tauri 窗口 |
-| `wency-agent` | 从 `agent/runtime.rs`、`agent/turn/`、`agent/policy.rs` 提取循环、上下文、工具选择、暂停恢复和审批流程 | 上游密钥、Axum 状态、桌面窗口 |
-| `wency-local-store` | 复用 `db/messages`、`turns`、`queue`、`approvals` 等查询与事务，独立桌面迁移目录 | 服务器用户表、计费权威记录、部署密钥 |
-| `wency-executor` | 提取 `executor/` 的路径、文件、终端、快照、资源和平台实现 | 模型凭证、群令牌、Agent 数据库连接 |
-| `wency-desktop-host` | 本地进程入口。组合 Agent、存储、执行器、远程 Provider、群通信、托盘生命周期 | 服务端管理接口与服务器定时派发器 |
+| `open-flow-bot-protocol` | 提取消息、工具定义、模型事件、能力声明、群事件及版本化传输对象，给前端生成类型 | 数据库、HTTP 路由、Tauri 窗口 |
+| `open-flow-bot-agent` | 从 `agent/runtime.rs`、`agent/turn/`、`agent/policy.rs` 提取循环、上下文、工具选择、暂停恢复和审批流程 | 上游密钥、Axum 状态、桌面窗口 |
+| `open-flow-bot-local-store` | 复用 `db/messages`、`turns`、`queue`、`approvals` 等查询与事务，独立桌面迁移目录 | 服务器用户表、计费权威记录、部署密钥 |
+| `open-flow-bot-executor` | 提取 `executor/` 的路径、文件、终端、快照、资源和平台实现 | 模型凭证、群令牌、Agent 数据库连接 |
+| `open-flow-bot-desktop-host` | 本地进程入口。组合 Agent、存储、执行器、远程 Provider、群通信、托盘生命周期 | 服务端管理接口与服务器定时派发器 |
 | 现有 `backend-rs` | 提取账户、模型路由、计量与群服务共用状态。保留过渡期旧版 Agent 适配层 | 精简部署启动时不能依赖任何本机执行服务 |
 
 先在现有库内切开依赖，再按可独立编译的边界移动文件。第一步可保留同一套 SQLite 行模型和事务，生产代码只有一份主循环。将 `TurnPlan::prepare` 中的设置、路由和上下文读取拆开。把 `ToolContext.executor` 换成可注入的执行接口，把 `ToolHost.providers()` 和运行时对具体路由器的调用收敛到模型目录与推理接口。将 `ToolRegistry` 按运行环境注册，未上线的工具不出现在模型清单。桌面测试用模拟 Provider，过渡服务器继续使用原适配器。
@@ -247,9 +247,9 @@ Linux 后续复用 Bubblewrap。Windows 需验证受限令牌、ACL、进程树�
 ```mermaid
 sequenceDiagram
     participant B as 乙的客户端
-    participant S as Wency 群服务
+    participant S as open flow bot 群服务
     participant A as 甲的桌面 Host
-    participant G as Wency 模型网关
+    participant G as open flow bot 模型网关
     B->>S: 普通消息，附客户端消息 ID
     S-->>B: 已保存，返回消息 ID 和顺序
     S-->>A: 群有更新

@@ -7,9 +7,7 @@ use futures_util::StreamExt;
 use sqlx::SqlitePool;
 
 use crate::agent::executor_client::ExecutorClient;
-use crate::agent::runtime::{
-    AgentRuntime, TURN_CREATE_LOCK, active_turn_id, active_user_turn_count,
-};
+use crate::agent::runtime::{AgentRuntime, TURN_CREATE_LOCK, active_turn_id};
 use crate::config::Config;
 use crate::db::now_iso;
 use crate::events::record_event;
@@ -277,8 +275,9 @@ impl Scheduler {
                 .as_deref()
                 == Some(job.bot_id.as_str())
                 && active_turn_id(&self.db, id).await?.is_none()
-                && (limit == 0
-                    || active_user_turn_count(&self.db, &job.user_id).await? < limit as i64),
+                && crate::db::account_limits::reached_turn_limit(&self.db, &job.user_id, limit)
+                    .await?
+                    .is_none(),
         )
     }
 
@@ -725,9 +724,8 @@ impl Scheduler {
             anyhow::bail!("conversation already has an active turn: {active}");
         }
         let limit = self.config.max_concurrent_turns_per_user;
-        if limit > 0
-            && crate::agent::runtime::active_user_turn_count(&self.db, &job.user_id).await?
-                >= limit as i64
+        if let Some(limit) =
+            crate::db::account_limits::reached_turn_limit(&self.db, &job.user_id, limit).await?
         {
             anyhow::bail!("user already has {limit} active turns");
         }

@@ -330,3 +330,61 @@ async fn team_files_upgrade_keeps_existing_access_and_private_attachments() {
             .is_err()
     );
 }
+
+#[tokio::test]
+async fn user_quota_migration_preserves_users_and_removes_deleted_accounts_limits() {
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await
+        .unwrap();
+    let mut previous = sqlx::migrate!("./migrations");
+    previous.migrations.to_mut().retain(|m| m.version < 94);
+    previous.run(&pool).await.unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO users(id,name,created_at) VALUES('legacy','Legacy','t');
+         INSERT INTO files(id,user_id,sha256,name,mime,size,path,created_at)
+         VALUES('keep','default','digest','existing','text/plain',13,'existing','t');",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+    let rows = db::users::list_with_usage(&pool, false).await.unwrap();
+    assert_eq!(rows.len(), 2);
+    for row in rows {
+        assert_eq!(row.quota.concurrency, None);
+        assert_eq!(row.quota.storage_bytes, None);
+        assert_eq!(
+            row.files_bytes,
+            if row.user.id == "default" { 13 } else { 0 }
+        );
+    }
+    db::account_limits::set_quota(
+        &pool,
+        "legacy",
+        db::account_limits::UserQuota {
+            concurrency: Some(2),
+            storage_bytes: Some(100),
+        },
+    )
+    .await
+    .unwrap();
+    sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+    assert_eq!(
+        db::account_limits::storage_limit(&pool, "legacy", 50)
+            .await
+            .unwrap(),
+        100
+    );
+    sqlx::query("DELETE FROM users WHERE id='legacy'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        db::account_limits::storage_limit(&pool, "legacy", 50)
+            .await
+            .unwrap(),
+        50
+    );
+}

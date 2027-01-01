@@ -63,13 +63,14 @@ pub(crate) async fn allowed(
     device: &Device,
     per_user: usize,
 ) -> ApiResult<()> {
-    let active: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM users u JOIN devices d ON d.user_id=u.id
-         WHERE u.id=? AND d.id=? AND d.token_hash=? AND u.disabled_at IS NULL AND d.revoked_at IS NULL)")
-        .bind(&device.user_id).bind(&device.id).bind(&device.token_hash).fetch_one(&mut *db).await?;
-    if !active {
-        return Err(ApiError::Unauthorized("设备授权已失效，请重新登录".into()));
-    }
+    let per_user: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(q.concurrency, ?) FROM users u JOIN devices d ON d.user_id=u.id
+         LEFT JOIN user_quotas q ON q.user_id=u.id
+         WHERE u.id=? AND d.id=? AND d.token_hash=? AND u.disabled_at IS NULL AND d.revoked_at IS NULL")
+        .bind(per_user as i64)
+        .bind(&device.user_id).bind(&device.id).bind(&device.token_hash)
+        .fetch_optional(&mut *db).await?
+        .ok_or_else(|| ApiError::Unauthorized("设备授权已失效，请重新登录".into()))?;
     let (instance, user, this): (i64, i64, i64) = sqlx::query_as(
         "SELECT count(*), count(*) FILTER(WHERE user_id=?), count(*) FILTER(WHERE device_id=?)
          FROM inference_requests WHERE status='running'",
@@ -78,7 +79,7 @@ pub(crate) async fn allowed(
     .bind(&device.id)
     .fetch_one(db)
     .await?;
-    if instance >= 128 || user >= per_user as i64 || this >= 4 {
+    if instance >= 128 || user >= per_user || this >= 4 {
         return Err(ApiError::TooManyRequests(
             "正在推理的请求已满，请稍后重试".into(),
         ));

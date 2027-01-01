@@ -110,10 +110,6 @@ impl Stored {
     }
 }
 
-pub(crate) async fn capacity(db: &mut SqliteConnection, user: &str, limit: usize) -> Result<bool> {
-    Ok(limit == 0 || db::turns::count_active_for_user(db, user).await? < limit as i64)
-}
-
 pub(crate) async fn files_available(
     db: &mut SqliteConnection,
     ctx: &QueueContext,
@@ -256,7 +252,7 @@ async fn check_direct(
             "请使用排队入口，或先处理已有的待发消息".into(),
         ));
     }
-    if !capacity(db, &ctx.user_id, limit).await? {
+    if let Some(limit) = db::account_limits::reached_turn_limit(db, &ctx.user_id, limit).await? {
         return Err(QueueError::Capacity(limit));
     }
     Ok(None)

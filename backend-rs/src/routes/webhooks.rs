@@ -573,9 +573,8 @@ pub async fn trigger(
         .await);
     }
     let limit = state.config.max_concurrent_turns_per_user;
-    if limit > 0
-        && crate::agent::runtime::active_user_turn_count(&state.db, &row.user_id).await?
-            >= limit as i64
+    if let Some(limit) =
+        crate::db::account_limits::reached_turn_limit(&state.db, &row.user_id, limit).await?
     {
         return Err(refuse(
             &state,

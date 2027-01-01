@@ -1,4 +1,108 @@
+use chrono::{Days, NaiveDate};
+use futures_util::TryStreamExt;
 use sqlx::SqlitePool;
+use std::collections::HashMap;
+
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct AdminUsage {
+    pub daily: Vec<UsageDay>,
+    pub active_users: usize,
+    pub top_users: Vec<UsageAccount>,
+}
+
+#[derive(Debug, Default, serde::Serialize, ts_rs::TS)]
+pub struct UsageDay {
+    pub date: String,
+    pub active_users: usize,
+    pub turns: i64,
+    pub requests: i64,
+    pub tokens: i64,
+    pub cost_usd: f64,
+}
+
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct UsageAccount {
+    pub name: String,
+    pub tokens: i64,
+}
+
+#[derive(sqlx::FromRow)]
+struct UserDay {
+    day: NaiveDate,
+    id: String,
+    name: String,
+    turns: i64,
+    requests: i64,
+    tokens: i64,
+    cost: f64,
+}
+
+pub(super) const USAGE_CTE: &str = "usage(at, user_id, turns, requests, tokens, cost) AS (
+           SELECT created_at, user_id, 0, 1, input_tokens+output_tokens,
+             CASE WHEN settlement IN ('settled','adjusted') THEN amount_micros/1000000.0 ELSE 0 END
+             FROM inference_requests
+           UNION ALL SELECT created_at, user_id, 1, 0, total_tokens, cost_usd FROM turns WHERE NOT ?1
+           UNION ALL SELECT created_at, user_id, 0, 0, input_tokens+output_tokens, cost_usd FROM side_questions WHERE NOT ?1
+           UNION ALL SELECT created_at, user_id, 0, 0, input_tokens+output_tokens, cost_usd FROM team_assignments WHERE NOT ?1
+           UNION ALL SELECT i.updated_at, p.owner, 0, 0, i.tokens, i.cost_usd FROM project_items i JOIN projects p ON p.id=i.project WHERE NOT ?1
+           UNION ALL SELECT created_at, actor, 0, 0, tokens, cost_usd FROM project_session_log WHERE NOT ?1
+           UNION ALL SELECT created_at, user_id, 0, 0, tokens, cost_usd FROM board_runs WHERE NOT ?1
+         )";
+
+pub async fn admin_usage(
+    pool: &SqlitePool,
+    gateway: bool,
+    today: NaiveDate,
+    days: u8,
+) -> Result<AdminUsage, sqlx::Error> {
+    let first = today - Days::new(u64::from(days - 1));
+    let mut daily: Vec<_> = first
+        .iter_days()
+        .take(days.into())
+        .map(|day| UsageDay {
+            date: day.to_string(),
+            ..Default::default()
+        })
+        .collect();
+    let mut users = HashMap::new();
+    let sql = format!(
+        "WITH {USAGE_CTE}
+         SELECT substr(at,1,10) AS day, u.id, u.name, sum(turns) AS turns, sum(requests) AS requests,
+                sum(tokens) AS tokens, total(cost) AS cost
+         FROM usage JOIN users u ON u.id=usage.user_id
+         WHERE at>=?2 AND at<?3 AND (turns>0 OR requests>0 OR tokens>0 OR cost>0)
+         GROUP BY day, u.id"
+    );
+    let mut rows = sqlx::query_as::<_, UserDay>(&sql)
+        .bind(gateway)
+        .bind(first)
+        .bind(today + Days::new(1))
+        .fetch(pool);
+    while let Some(row) = rows.try_next().await? {
+        let day = &mut daily[(row.day - first).num_days() as usize];
+        day.active_users += 1;
+        day.turns += row.turns;
+        day.requests += row.requests;
+        day.tokens += row.tokens;
+        day.cost_usd += row.cost;
+        users
+            .entry(row.id)
+            .or_insert(UsageAccount {
+                name: row.name,
+                tokens: 0,
+            })
+            .tokens += row.tokens;
+    }
+    let active_users = users.len();
+    let mut top_users: Vec<_> = users.into_values().filter(|user| user.tokens > 0).collect();
+    top_users.sort_unstable_by(|a, b| b.tokens.cmp(&a.tokens).then_with(|| a.name.cmp(&b.name)));
+    top_users.truncate(5);
+    Ok(AdminUsage {
+        daily,
+        active_users,
+        top_users,
+    })
+}
 
 #[derive(Debug, Default)]
 pub struct UserCounts {

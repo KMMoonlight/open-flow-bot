@@ -1,6 +1,6 @@
 # Browser sidecar
 
-The WencyBot executor sends browser actions to a Playwright sidecar. Compose
+The open flow bot executor sends browser actions to a Playwright sidecar. Compose
 keeps its port on the internal network. For a local setup, follow the
 [development instructions](../docs/reference.md#本地开发不用-docker).
 

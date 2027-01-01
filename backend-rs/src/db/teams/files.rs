@@ -163,6 +163,7 @@ pub(super) async fn publish(
         return Err(ApiError::Conflict("请在共享群中发送群文件".into()));
     }
     let tid = &acc.team.id;
+    let quota = crate::db::account_limits::storage_limit(&mut *db, user, quota).await?;
     let boundary = audience(db, tid).await?;
     let mut files = Vec::new();
     let mut seen = HashSet::new();

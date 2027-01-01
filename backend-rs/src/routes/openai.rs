@@ -16,7 +16,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::{broadcast, mpsc};
 
 use crate::agent::providers::{Provider, RequestOptions};
-use crate::agent::runtime::{active_turn_id, active_user_turn_count};
+use crate::agent::runtime::active_turn_id;
 use crate::agent::turn::lifecycle::strip_images;
 use crate::agent::types::{ImageInput, Message, ProviderEvent, ToolCall};
 use crate::auth::Device;
@@ -1143,7 +1143,9 @@ async fn create_turn(
         )));
     }
     let limit = state.config.max_concurrent_turns_per_user;
-    if limit > 0 && active_user_turn_count(&state.db, &device.user_id).await? >= limit as i64 {
+    if let Some(limit) =
+        crate::db::account_limits::reached_turn_limit(&state.db, &device.user_id, limit).await?
+    {
         return Err(OpenAiError::too_many(format!(
             "user already has {limit} active turns"
         )));

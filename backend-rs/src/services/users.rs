@@ -14,7 +14,7 @@ pub use crate::db::users::{
     set_role,
 };
 
-#[derive(Clone, Debug, FromRow, Serialize)]
+#[derive(Clone, Debug, FromRow, Serialize, ts_rs::TS)]
 pub struct UserRow {
     pub id: String,
     pub name: String,

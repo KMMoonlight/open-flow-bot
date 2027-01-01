@@ -4,6 +4,7 @@ import { ToastProvider } from "@/components/ui";
 import { ProtectedRoute, NotFoundPage } from "@/components/RouteGuards";
 import { LoginPage } from "@/pages/Login";
 import { WorkspaceShell } from "./WorkspaceShell";
+import { SettingsLayout } from "./SettingsLayout";
 import { Discovery } from "./Discovery";
 import { WorkspaceHome } from "./Home";
 import { WorkspaceChat } from "./Chat";
@@ -52,7 +53,6 @@ export function WorkspaceApp() {
     <Route element={<ProtectedRoute />}><Route element={<WorkspaceShell />}>
       <Route index element={<WorkspaceHome />} />
       <Route path="share" element={<Navigate to="/" replace />} />
-      <Route path="conversations" element={<ConversationsPage />} />
       <Route path="conversations/:id" element={<WorkspaceChat />} />
       <Route path="bots" element={<BotsPage />} />
       <Route path="teams" element={<Teams />} />
@@ -68,7 +68,6 @@ export function WorkspaceApp() {
       <Route path="files/check/:id" element={<Alias to="/files" field="preview" value="" />} />
       <Route path="files/deliveries" element={<Reports />} />
       <Route path="files" element={<FilesPage />} />
-      <Route path="connections" element={<WorkspaceConnections />} />
       <Route path="connections/:section" element={<Alias to="/connections" field="type" />} />
       <Route path="mcp" element={<McpPage />} />
       <Route path="secrets" element={<Navigate to="/connections?type=credentials" replace />} />
@@ -83,10 +82,14 @@ export function WorkspaceApp() {
       <Route path="search/messages" element={<Alias to="/search" field="scope" value="messages" />} />
       <Route path="webhooks" element={<WebhooksPage />} />
       <Route path="hooks" element={<Navigate to="/settings/hooks" replace />} />
-      <Route path="account" element={<AccountPage workspace />} />
-      <Route path="devices" element={<DevicesPage />} />
-      <Route path="settings" element={<SettingsPage />}>
-        <Route path="hooks" element={<HooksPage />} />
+      <Route element={<SettingsLayout />}>
+        <Route path="settings" element={<SettingsPage />}>
+          <Route path="hooks" element={<HooksPage />} />
+        </Route>
+        <Route path="conversations" element={<ConversationsPage />} />
+        <Route path="connections" element={<WorkspaceConnections />} />
+        <Route path="account" element={<AccountPage />} />
+        <Route path="devices" element={<DevicesPage />} />
       </Route>
       <Route path="*" element={<NotFoundPage />} />
     </Route></Route>

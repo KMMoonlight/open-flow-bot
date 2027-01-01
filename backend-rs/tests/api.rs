@@ -902,6 +902,7 @@ async fn openapi_notifications_and_prometheus_are_available() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     let spec = body_json(response).await;
+    assert_eq!(spec["info"]["title"], "open flow bot API");
     for (path, name, kind) in [
         ("/v1/files", "q", "string"),
         ("/v1/files", "id", "string"),
@@ -2491,4 +2492,39 @@ async fn cancelling_paused_task_supersedes_resume_even_with_rollout_off() {
             .unwrap(),
         0
     );
+}
+
+#[tokio::test]
+async fn login_and_setup_share_twice_the_pairing_limit_per_ip() {
+    let dir = TempDir::new().unwrap();
+    let mut config = Config::build(dir.path().to_path_buf()).unwrap();
+    config.rate_limit_enabled = true;
+    config.pair_rate_limit = 1;
+    config.pair_rate_window_seconds = 600;
+    let app = routes::app(build_state(config).await.unwrap());
+    for (path, ip, expected) in [
+        ("/v1/pair", "203.0.113.9", StatusCode::UNAUTHORIZED),
+        ("/v1/auth/login", "203.0.113.9", StatusCode::UNAUTHORIZED),
+        (
+            "/v1/auth/password/setup",
+            "203.0.113.9",
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            "/v1/auth/login",
+            "203.0.113.9",
+            StatusCode::TOO_MANY_REQUESTS,
+        ),
+        ("/v1/auth/login", "203.0.113.10", StatusCode::UNAUTHORIZED),
+    ] {
+        let body = if path == "/v1/pair" {
+            serde_json::json!({"code":"AAAAAA","device_name":"test","platform":"macos"})
+        } else {
+            serde_json::json!({"username":"unknown","password":"x"})
+        };
+        let mut req = request("POST", path, None, Some(body));
+        req.headers_mut().insert("x-real-ip", ip.parse().unwrap());
+        let response = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(response.status(), expected, "{path}");
+    }
 }

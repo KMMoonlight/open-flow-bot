@@ -91,7 +91,7 @@ async fn fetch_url(config: &Config, url: &str) -> Result<String, String> {
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(20))
         .redirect(reqwest::redirect::Policy::none())
-        .user_agent("wency-context/1")
+        .user_agent("open-flow-bot-context/1")
         .build()
         .map_err(|error| error.to_string())?;
     let mut response = None;

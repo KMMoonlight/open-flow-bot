@@ -117,6 +117,48 @@ pub async fn list_users(db: &SqlitePool) -> Result<Vec<UserRow>, sqlx::Error> {
     .await
 }
 
+#[derive(Debug, sqlx::FromRow, serde::Serialize, ts_rs::TS)]
+pub struct UserListEntry {
+    #[sqlx(flatten)]
+    #[serde(flatten)]
+    pub user: UserRow,
+    pub tokens: i64,
+    pub cost_usd: f64,
+    pub files_bytes: i64,
+    #[sqlx(flatten)]
+    pub quota: super::account_limits::UserQuota,
+}
+
+pub async fn list_with_usage(
+    db: &SqlitePool,
+    gateway: bool,
+) -> Result<Vec<UserListEntry>, sqlx::Error> {
+    use super::files::ACCOUNT_FILES_CTE;
+    use super::metrics::USAGE_CTE;
+
+    sqlx::query_as(&format!(
+        "WITH {USAGE_CTE}, {ACCOUNT_FILES_CTE},
+         totals AS (
+             SELECT user_id, SUM(tokens) AS tokens, TOTAL(cost) AS cost_usd
+             FROM usage GROUP BY user_id
+         ),
+         storage AS (
+             SELECT user_id, SUM(size) AS files_bytes FROM account_files GROUP BY user_id
+         )
+         SELECT u.id, u.name, u.email, u.role, u.password_hash IS NOT NULL AS has_password,
+                u.created_at, u.disabled_at, q.concurrency, q.storage_bytes, COALESCE(t.tokens, 0) AS tokens,
+                COALESCE(t.cost_usd, 0.0) AS cost_usd, COALESCE(s.files_bytes, 0) AS files_bytes
+         FROM users u
+         LEFT JOIN user_quotas q ON q.user_id=u.id
+         LEFT JOIN totals t ON t.user_id=u.id
+         LEFT JOIN storage s ON s.user_id=u.id
+         ORDER BY u.created_at ASC"
+    ))
+    .bind(gateway)
+    .fetch_all(db)
+    .await
+}
+
 pub async fn create_user(
     db: &SqlitePool,
     name: &str,

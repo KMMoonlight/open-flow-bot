@@ -90,14 +90,13 @@ await fixture(
     console.log(
       "PASS UX07.2 workspace grant, another account denied, scoped list, workspace + attachment + editable prompt"
     );
-    const admin = await page("/admin/", false, false, ctx.owner);
-    await admin.getByText("对话准备情况", { exact: true }).waitFor();
-    assert.equal(await admin.getByText("近 7 天活动趋势").count(), 0);
-    await admin.getByText(/当前账号 ·/).click();
-    await admin.getByText("当前使用基础组合。", { exact: true }).waitFor();
+    const admin = await page("/admin/", false, false, ctx.owner, { width: 1366, height: 768 });
+    await admin.getByText("实例服务", { exact: true }).waitFor();
+    await admin.getByRole("slider", { name: /Token 用量趋势/ }).waitFor();
+    assert.equal(await admin.getByText(/当前账号用量|对话准备情况|当前使用基础组合/).count(), 0);
     await capture(ctx, admin, "ux07-admin");
     await admin.close();
-    console.log("PASS UX07.3 administrator readiness, preset defaults and explicit opt out");
+    console.log("PASS UX07.3 site usage and services stay separate from account presets");
   },
   true,
   harness

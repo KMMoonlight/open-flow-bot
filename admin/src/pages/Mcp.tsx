@@ -1,3 +1,4 @@
+import { PRODUCT_NAME } from "@/brand";
 import { useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Plus, Search } from "lucide-react";
@@ -210,7 +211,7 @@ export function McpPage({ title = "MCP", embedded = false }: { title?: string; e
                       )}
                     </h2>
                     <p>{item.summary}</p>
-                    <small>{item.service ? "Wency · 本机运行" : item.url}</small>
+                    <small>{item.service ? `${PRODUCT_NAME} · 本机运行` : item.url}</small>
                   </div>
                   {added ? (
                     <Link className="up-link shrink-0" to="/mcp?tab=installed" onClick={() => setQuery("")}>
@@ -241,7 +242,7 @@ export function McpPage({ title = "MCP", embedded = false }: { title?: string; e
                 <article className="skill-row" key={server.id} aria-label={server.name}>
                   <div className="skill-copy">
                     <h2>{server.name}</h2>
-                    <small>{builtin ? "Wency · 本机运行" : server.url || server.command}</small>
+                    <small>{builtin ? `${PRODUCT_NAME} · 本机运行` : server.url || server.command}</small>
                     <small role="status">
                       <StatusDot state={!server.enabled ? "idle" : server.connected ? "success" : "danger"} />
                       {!server.enabled

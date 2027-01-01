@@ -131,6 +131,7 @@ async function lifecycle({ctx,primary,other,a,one,src,git,updated,contents,other
  await primary.do('merge',rev,{confirm:v},{status:409});
  await primary.do('merge',rev,{confirm:rev});
  assert.equal(git('rev-parse','HEAD'),saved.commit);
+ assert.equal(git('show','-s','--format=%an','HEAD'),'open flow bot');
  assert.equal(git('show','HEAD:'+src),updated.trim());
  const v2=(await other.load()).workspace.revision;
  const branch=await other.do('commit',v2,{paths:[src],text:'alternative',confirm:v2});

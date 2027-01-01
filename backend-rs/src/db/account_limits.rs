@@ -2,6 +2,63 @@ use sqlx::SqlitePool;
 
 pub(crate) mod inference;
 
+#[derive(Debug, Clone, Copy, serde::Serialize, sqlx::FromRow, ts_rs::TS)]
+pub struct UserQuota {
+    pub concurrency: Option<i64>,
+    pub storage_bytes: Option<i64>,
+}
+
+pub async fn set_quota(db: &SqlitePool, user: &str, quota: UserQuota) -> Result<(), sqlx::Error> {
+    if quota.concurrency.is_none() && quota.storage_bytes.is_none() {
+        sqlx::query("DELETE FROM user_quotas WHERE user_id=?")
+            .bind(user)
+            .execute(db)
+            .await?;
+    } else {
+        sqlx::query(
+            "INSERT INTO user_quotas(user_id, concurrency, storage_bytes) VALUES(?,?,?)
+             ON CONFLICT(user_id) DO UPDATE SET concurrency=excluded.concurrency, storage_bytes=excluded.storage_bytes",
+        )
+        .bind(user)
+        .bind(quota.concurrency)
+        .bind(quota.storage_bytes)
+        .execute(db)
+        .await?;
+    }
+    Ok(())
+}
+
+pub async fn storage_limit<'e>(
+    db: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    user: &str,
+    default: i64,
+) -> Result<i64, sqlx::Error> {
+    let value: Option<i64> =
+        sqlx::query_scalar("SELECT storage_bytes FROM user_quotas WHERE user_id=?")
+            .bind(user)
+            .fetch_optional(db)
+            .await?
+            .flatten();
+    Ok(value.unwrap_or(default))
+}
+
+pub async fn reached_turn_limit<'e>(
+    db: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    user: &str,
+    default: usize,
+) -> Result<Option<usize>, sqlx::Error> {
+    let (limit, active): (i64, i64) = sqlx::query_as(&format!(
+        "SELECT COALESCE((SELECT concurrency FROM user_quotas WHERE user_id=?1), ?2),
+                COUNT(*) FROM turns WHERE user_id=?1 AND status IN {}",
+        super::turns::ACTIVE
+    ))
+    .bind(user)
+    .bind(default as i64)
+    .fetch_one(db)
+    .await?;
+    Ok((limit > 0 && active >= limit).then_some(limit as usize))
+}
+
 pub async fn active(db: &SqlitePool, user: &str) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users WHERE id=? AND disabled_at IS NULL)")
         .bind(user)

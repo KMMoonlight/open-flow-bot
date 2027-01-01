@@ -6,6 +6,7 @@ import {
   formatBytes,
   formatDuration,
   formatNumber,
+  formatTokenCount,
   formatUsd,
   request,
   storedToken,
@@ -149,6 +150,25 @@ describe("errorMessage", () => {
 });
 
 describe("formatters", () => {
+  it.each([
+    [undefined, "—"],
+    [null, "—"],
+    [0, "0"],
+    [999, "999"],
+    [1_000, "1K"],
+    [12_345, "12.35K"],
+    [999_994, "999.99K"],
+    [999_999, "1M"],
+    [1_000_000, "1M"],
+    [2_094_750, "2.09M"],
+    [999_999_999, "1B"],
+    [1_000_000_000, "1B"],
+    [1_250_000_000, "1.25B"],
+    [1_000_000_000_000, "1T"],
+  ] as const)("formats %s cumulative tokens as %s", (value, expected) => {
+    expect(formatTokenCount(value)).toBe(expected);
+  });
+
   it("renders bytes, durations, counts and money with a dash for missing values", () => {
     expect(formatBytes(0)).toBe("0 B");
     expect(formatBytes(1536)).toBe("1.5 KB");

@@ -91,17 +91,6 @@ impl ToolRegistry {
         let (file_id, name, size) = if let Some((id, existing_name, size)) = existing {
             (id, existing_name, size)
         } else {
-            let quota = self.context.config.user_storage_quota_bytes;
-            if quota > 0 {
-                let used = crate::db::files::used_bytes(&self.context.db, &context.user_id)
-                    .await
-                    .map_err(|error| error.to_string())?;
-                if used + data.len() as i64 > quota {
-                    return Err(format!(
-                        "user storage quota exceeded ({used}/{quota} bytes)"
-                    ));
-                }
-            }
             let stored = self.store_file(context, &name, mime, &data).await?;
             let id = stored
                 .get("id")

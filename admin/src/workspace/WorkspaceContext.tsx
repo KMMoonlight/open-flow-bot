@@ -1,3 +1,4 @@
+import { PRODUCT_NAME } from "@/brand";
 import { desktop } from "@/desktop/bridge";
 import { useBotNames } from "./useBotNames";
 import {
@@ -66,7 +67,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!desktop) return;
     const openError = () => toast.push("打开链接失败，请检查默认浏览器", "error");
-    const memory = () => toast.push("钥匙串保存失败，重新打开 Wency 时请再次登录", "error");
+    const memory = () => toast.push(`钥匙串保存失败，重新打开 ${PRODUCT_NAME} 时请再次登录`, "error");
     const stop = desktop.listen(navigate);
     window.addEventListener("wency:open-error", openError);
     window.addEventListener("wency:session-memory", memory);

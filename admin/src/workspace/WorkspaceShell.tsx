@@ -1,3 +1,4 @@
+import { PRODUCT_NAME } from "@/brand";
 import { animateList } from "@/components/listMotion";
 import { Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { DesktopProject } from "./DesktopProject";
@@ -7,7 +8,6 @@ import {
   ArrowUpRight,
   ChevronDown,
   ChevronRight,
-  ChevronsUpDown,
   Clock3,
   Moon,
   FolderKanban,
@@ -15,19 +15,19 @@ import {
   Cable,
   Brain,
   History,
-  LogOut,
   Menu,
   MessageSquare,
   Pin,
   Plus,
   Search,
+  Settings,
   Settings2,
   X,
 } from "lucide-react";
-import { BrandMark } from "@/components/BrandMark";
+import { OpenFlowLogo } from "@/components/BrandMark";
 import { enterMenu, enterNavigation, useIdentityMotion, usePageMotion, usePanelShift } from "@/components/motion";
 import { useDevMode } from "@/devMode";
-import { ThemeToggle, useTheme } from "@/theme";
+import { useTheme } from "@/theme";
 import { useRoutePanel } from "@/hooks";
 import { formatRelative } from "@/api";
 import { useAuth } from "@/auth";
@@ -38,21 +38,18 @@ import { UnreadCount } from "./UnreadCount";
 import { isSharedRoom, onDesktop, type ListedTeam } from "./sharedTeams";
 import { Results } from "./Discovery";
 import { usePresence } from "./usePresence";
-import { dismissMenu, useMenu } from "./dismissMenu";
+import { settingsGroups } from "./SettingsLayout";
 
 function Brand() {
   return (
     <Link to="/" className="ws-brand">
-      <span className="ws-brand-mark">
-        <BrandMark size={22} tone="ink" />
-      </span>
-      <span>Wency</span>
+      <OpenFlowLogo />
     </Link>
   );
 }
 
 function Navigation({ onNavigate }: { onNavigate?: () => void }) {
-  const { me, logout } = useAuth();
+  const { me } = useAuth();
   const { devMode } = useDevMode();
   const {
     bots,
@@ -71,7 +68,7 @@ function Navigation({ onNavigate }: { onNavigate?: () => void }) {
   const location = useLocation();
   const pinnedChats = recentChats.items.filter(chat => chat.pinned_at)
     .sort((a, b) => (b.pinned_at ?? "").localeCompare(a.pinned_at ?? ""));
-  const unreadChats = recentChats.items.filter(chat => chat.unreadCount && !chat.pinned_at);
+  const unreadChats = location.pathname === "/conversations" ? [] : recentChats.items.filter(chat => chat.unreadCount && !chat.pinned_at);
   const [query, setQuery] = useState("");
   const { cycle } = useTheme();
   const openSearch = useRef<HTMLButtonElement>(null);
@@ -84,9 +81,7 @@ function Navigation({ onNavigate }: { onNavigate?: () => void }) {
   const [moreBots, setMoreBots] = useState(false);
   const inSkills = location.pathname.startsWith("/skills");
   const inJobs = location.pathname.startsWith("/jobs");
-  const accountMenu = useMenu();
   function leave() {
-    accountMenu.current?.removeAttribute("open");
     if (searching) closeSearch();
     onNavigate?.();
   }
@@ -97,11 +92,8 @@ function Navigation({ onNavigate }: { onNavigate?: () => void }) {
   const projectsEnabled = !!me?.capabilities?.some(
     (c) => c === "project_sharing" || c === "project_history",
   );
-  const showConnections =
-    devMode ||
-    !!me?.capabilities?.some((c) =>
-      ["webdav_documents", "document_history", "report_history", "browser_handoff", "browser_history"].includes(c),
-    );
+  const settings = settingsGroups(devMode, me?.capabilities).flatMap(group => group.links);
+  const inSettings = settings.some(item => item.to === location.pathname) || location.pathname.startsWith("/settings/");
   const term = query.trim();
   const shortcuts = [
     { label: "新建对话", to: activeBot ? "/?bot=" + encodeURIComponent(activeBot.id) : "/", icon: Plus },
@@ -114,8 +106,7 @@ function Navigation({ onNavigate }: { onNavigate?: () => void }) {
     ...(devMode ? [{ label: "工作区快照", to: "/snapshots", icon: History }] : []),
     { label: "定时任务", to: "/jobs", icon: Clock3 },
     { label: "事件触发", to: "/webhooks", icon: Settings2 },
-    { label: "偏好设置", to: "/settings", icon: Settings2 },
-    ...(showConnections ? [{ label: "服务与凭证", to: "/connections", icon: Settings2 }] : []),
+    ...settings,
   ].filter(item => term ? item.label.toLowerCase().includes(term.toLowerCase()) : item.icon === Plus);
   const sortedBots = bots
     .map((bot) => {
@@ -372,16 +363,7 @@ function Navigation({ onNavigate }: { onNavigate?: () => void }) {
                   ))}
                 </nav>
               )}
-              <NavLink
-                to="/conversations"
-                end
-                onClick={leave}
-                className={({ isActive }) => `ws-channel-row ws-history-row ${isActive ? "is-active" : ""}`}
-              >
-                <History size={15} strokeWidth={1.5} />
-                <span>历史对话</span>
-              </NavLink>
-              {location.pathname !== "/conversations" && unreadChats.length > 0 && (
+              {unreadChats.length > 0 && (
                 <nav aria-label="未读对话">
                   {unreadChats.slice(0, 3).map(chat => (
                     <NavLink key={chat.id} to={`/conversations/${chat.id}`} onClick={leave}
@@ -398,38 +380,11 @@ function Navigation({ onNavigate }: { onNavigate?: () => void }) {
         )}
       </div>
       <div className="ws-side-footer">
-        <div className="ws-account-row">
-          <details className="ws-account-menu" ref={accountMenu} onKeyDown={dismissMenu}>
-            <summary className="ws-account-trigger" aria-label="账号与设置">
-              <UserAvatar user={me?.user} size="sm" />
-              <span className="ws-account-name">{me?.user.name}</span>
-              <ChevronsUpDown size={14} strokeWidth={1.5} className="ws-account-chevron" />
-            </summary>
-            <nav aria-label="账号菜单" className="ws-account-popover">
-              <Link to="/account?avatar=1" onClick={leave}>
-                更换我的头像
-              </Link>
-              <Link to="/account" onClick={leave}>
-                账号与安全
-              </Link>
-              {showConnections && (
-                <Link to="/connections" onClick={leave}>
-                  服务与凭证
-                </Link>
-              )}
-              <Link to="/devices" onClick={leave}>
-                登录设备
-              </Link>
-              <Link to="/settings" onClick={leave}>
-                偏好设置
-              </Link>
-            </nav>
-          </details>
-          <ThemeToggle />
-          <button type="button" className="ws-icon" onClick={logout} aria-label="退出" title="退出登录">
-            <LogOut size={16} strokeWidth={1.5} />
-          </button>
-        </div>
+        <Link to="/settings" onClick={leave} className="ws-account-trigger" aria-label="设置" aria-current={inSettings ? "location" : undefined}>
+          <UserAvatar user={me?.user} size="sm" />
+          <span className="ws-account-name">{me?.user.name}</span>
+          <span className="ws-account-settings"><Settings size={16} strokeWidth={1.5} aria-hidden="true" />设置</span>
+        </Link>
       </div>
     </div>
   );
@@ -705,7 +660,7 @@ function SharedShell() {
       <div className="flex h-full flex-col items-start gap-4 p-4">
         <Brand />
         <Link to="/teams" className="btn btn-ghost">共享群聊</Link>
-        <p className="up-meta">在 Wency 桌面端使用个人助手和本机项目。</p>
+        <p className="up-meta">在 {PRODUCT_NAME} 桌面端使用个人助手和本机项目。</p>
         <span className="mt-auto">{me?.user.name}</span>
         <button className="btn btn-ghost" onClick={() => logout()}>退出登录</button>
       </div>

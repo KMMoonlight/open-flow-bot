@@ -17,7 +17,7 @@ use tauri_plugin_http::reqwest::{Client, redirect::Policy};
 
 const ADDRESS_ERROR: &str = "请填写 HTTPS 服务器地址，本机可用 http://127.0.0.1 加端口";
 const CONNECTION_ERROR: &str = "连接失败，请检查服务器地址、网络和 HTTPS 证书后重试";
-const STATUS_ERROR: &str = "该地址未返回 Wency 服务状态，请检查服务器地址";
+const STATUS_ERROR: &str = "该地址未返回 OpenFlow 服务状态，请检查服务器地址";
 
 fn check_server(server: &str) -> Result<(), &'static str> {
     let url = Url::parse(server).map_err(|_| ADDRESS_ERROR)?;
@@ -76,7 +76,7 @@ async fn prepare_server(app: AppHandle, server: String, verify: bool) -> Result<
             .window("main")
             .permission_scoped("http:default", vec![format!("{server}/v1/*")], vec![]),
     )
-    .map_err(|_| "服务器连接配置失败，请重新打开 Wency")
+    .map_err(|_| "服务器连接配置失败，请重新打开 OpenFlow")
 }
 
 fn keychain_service(identifier: &str, local_binary: Option<&[u8]>) -> String {
@@ -106,7 +106,7 @@ fn session_service(app: &AppHandle) -> Result<&'static str, &'static str> {
             }
             let binary = std::env::current_exe()
                 .and_then(std::fs::read)
-                .map_err(|_| "无法识别本机应用版本，请重新打开 Wency")?;
+                .map_err(|_| "无法识别本机应用版本，请重新打开 OpenFlow")?;
             Ok(keychain_service(identifier, Some(&binary)))
         })
         .as_deref()
@@ -196,12 +196,12 @@ fn main() {
                 })
                 .on_new_window(|_, _| NewWindowResponse::Deny)
                 .build()?;
-            let open = MenuItem::with_id(app, "open", "打开 Wency", true, None::<&str>)?;
-            let quit = MenuItem::with_id(app, "quit", "退出 Wency", true, None::<&str>)?;
+            let open = MenuItem::with_id(app, "open", "打开 OpenFlow", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "退出 OpenFlow", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&open, &quit])?;
             TrayIconBuilder::new()
                 .icon(app.default_window_icon().unwrap().clone())
-                .tooltip("Wency")
+                .tooltip("OpenFlow")
                 .menu(&menu)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open" => show(app),
@@ -218,7 +218,7 @@ fn main() {
             }
         })
         .build(tauri::generate_context!())
-        .expect("Wency 启动失败")
+        .expect("OpenFlow 启动失败")
         .run(|app, event| {
             if let RunEvent::Exit = event {
                 app.state::<host::Session>().close(None);

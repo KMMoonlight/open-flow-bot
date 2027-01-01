@@ -58,7 +58,7 @@ async fn fetch(url: &str) -> ApiResult<Vec<u8>> {
     let mut res = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(25))
-        .user_agent("Wency-Skills")
+        .user_agent("open-flow-bot-skills")
         .build()
         .map_err(unavailable)?
         .get(url)

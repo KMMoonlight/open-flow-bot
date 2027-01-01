@@ -18,7 +18,13 @@ async function check({ page, conversation, request, alice, bob, otherDevice, out
   const title = tab.getByLabel("对话选项", { exact: true });
   const draft = tab.getByRole("textbox", { name: "消息内容" });
   const pins = tab.getByRole("navigation", { name: "置顶对话" });
-  const history = tab.getByRole("link", { name: "历史对话", exact: true });
+  const openHistory = async () => {
+    const sidebar = tab.locator(".ws-sidebar");
+    assert.equal(await sidebar.getByRole("link", { name: "历史对话", exact: true }).count(), 0);
+    await sidebar.getByRole("link", { name: "设置", exact: true }).click();
+    await tab.getByRole("navigation", { name: "设置分类" }).getByRole("link", { name: "历史对话" }).click();
+    await tab.getByRole("heading", { name: "历史对话", level: 1 }).waitFor();
+  };
   const dialog = tab.getByRole("dialog");
   const writes = [];
   tab.on("request", req => {
@@ -94,7 +100,7 @@ async function check({ page, conversation, request, alice, bob, otherDevice, out
   await focused(title);
   await tab.getByRole("navigation", { name: "助手列表" }).getByRole("button", { name: /开发/ }).click();
   await tab.waitForURL("**" + newest);
-  await history.click();
+  await openHistory();
   const rows = tab.locator(".ws-conversation-list a");
   await rows.first().getByText("已置顶").waitFor();
   assert.deepEqual(await rows.locator("strong").allTextContents(), ["今日行情", "下一段对话"]);
@@ -120,7 +126,7 @@ async function check({ page, conversation, request, alice, bob, otherDevice, out
   await button(menu, "取消置顶").click();
   await pins.waitFor({ state: "detached" });
   assert.equal((await request(path)).pinned_at, null);
-  await history.click();
+  await openHistory();
   await rows.first().getByText("下一段对话").waitFor();
   assert.equal(await rows.last().getAttribute("href"), path);
   await rows.last().click();

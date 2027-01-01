@@ -7,7 +7,7 @@ import {fileURLToPath} from 'node:url';
 import {setTimeout as delay} from 'node:timers/promises';
 import {mkdir,readFile,symlink,realpath} from 'node:fs/promises';
 import {join} from 'node:path';
-import {fixture,until,complete,capture,button,visible,options} from './upgrade-fixture.mjs';
+import {fixture,until,complete,capture,visible,options} from './upgrade-fixture.mjs';
 
 const mode=process.platform==='darwin'?'seatbelt':'bwrap';
 let modelCalls=0;
@@ -151,13 +151,12 @@ async function accounts(ctx,info){
  assert.equal((await request('/users/'+bob.user_id+'/resources',null,bob)).reserved_and_spent_micros,0);
  assert.equal((await request('/files/'+entry.id)),marker);
  if(!options['api-only']){
-   const tab=await page('/admin/users',false,false,owner);
-   await button(tab,'查看 Alpha 的资源').click();
-   await visible(tab,'运行中 · 0 / 2 组进程');
-   const section=tab.getByRole('region',{name:'账号资源'});
-   await until(async()=>(await section.boundingBox()).y>=24,'resources title visible');
+   const tab=await page('/admin/users',false,false,owner,{width:1366,height:768});
+   const row=tab.getByRole('row').filter({hasText:'Alpha'});
+   await visible(row,((marker.length+2300)/1024).toFixed(1)+' KB');
+   assert.equal(await row.locator('[data-label="文件占用"]').getAttribute('title'),(marker.length+2300).toLocaleString('zh-CN')+' B');
+   assert.equal(await tab.getByRole('button',{name:/资源/}).count(),0);
    await capture(ctx,tab,'isolation-usage');
-   await button(tab,'收起').click();
    await tab.close();
    const mobileTab=await page('/admin/users',true,false,owner);
    await visible(mobileTab,'在桌面端打开管理后台');

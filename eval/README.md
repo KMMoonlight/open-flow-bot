@@ -4,7 +4,7 @@
 
 ```bash
 cargo build --locked --manifest-path backend-rs/Cargo.toml --bin api --bin executor
-node eval/run.mjs > /tmp/wency-smoke.json
+node eval/run.mjs > /tmp/open-flow-bot-smoke.json
 ```
 
 默认模式 `scripted-smoke` 在本机模拟流式模型响应。脚本预先知道答案和调用顺序，用来验证 API、模型适配器、工具执行、消息落库和评分。CI 运行这组检查。即使全部通过，也不能据此推断模型的任务成功率。
@@ -25,7 +25,7 @@ node eval/run.mjs --stability 100
 
 ```bash
 node eval/run.mjs --live --limit 1
-node eval/run.mjs --live > /tmp/wency-live.json
+node eval/run.mjs --live > /tmp/open-flow-bot-live.json
 ```
 
 每题最多 6 个模型步骤，默认顺序运行全部 30 题。`--limit N` 只取前 N 题。每一次请求都可能产生费用。一次 turn 超过 120 秒或本地调用异常时停止后续任务，避免重复发起状态不明的请求。已经发出的请求仍可能计费。

@@ -1,3 +1,4 @@
+import { PRODUCT_NAME } from "@/brand";
 import { desktop } from "@/desktop/bridge";
 import {
   createContext,
@@ -107,7 +108,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         body: {
           username: username.trim(),
           password,
-          device_name: desktop ? "Wency Desktop · macOS" : "Web Console",
+          device_name: desktop ? `${PRODUCT_NAME} Desktop · macOS` : "Web Console",
         },
       });
       await loginWithToken(result.token);

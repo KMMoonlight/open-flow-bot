@@ -1,8 +1,11 @@
 [package]
-name = "personal-agent-backend"
+name = "open-flow-bot-backend"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.85"
+
+[lib]
+name = "personal_agent_backend"
 
 [dependencies]
 axum = { version = "0.8", features = ["ws", "multipart", "macros"] }

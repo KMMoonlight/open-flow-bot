@@ -1,10 +1,31 @@
 use axum::Json;
-use axum::extract::State;
+use axum::extract::{Query, State};
 
-use crate::auth::Device;
+use crate::auth::{Admin, Device};
+use crate::db::metrics::AdminUsage;
 use crate::db::now_iso;
-use crate::error::ApiResult;
+use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
+
+#[derive(serde::Deserialize)]
+pub struct UsageQuery {
+    days: Option<u8>,
+}
+
+pub async fn admin_usage(
+    State(state): State<AppState>,
+    _admin: Admin,
+    Query(query): Query<UsageQuery>,
+) -> ApiResult<Json<AdminUsage>> {
+    let days = query.days.unwrap_or(7);
+    if !matches!(days, 7 | 30) {
+        return Err(ApiError::BadRequest("请选择近 7 天或近 30 天".into()));
+    }
+    let today = chrono::Utc::now().date_naive();
+    let usage =
+        crate::db::metrics::admin_usage(&state.db, state.config.gateway_only, today, days).await?;
+    Ok(Json(usage))
+}
 
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct MetricsSummary {

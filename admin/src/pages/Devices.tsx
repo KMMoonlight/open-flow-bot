@@ -38,7 +38,7 @@ export function DevicesPage() {
   const [pairCode, setPairCode] = useState<string | null>(null);
   const [codeCopied, setCodeCopied] = useState(false);
   const [copied, setCopied] = useState(false);
-  useDocumentTitle("设备");
+  useDocumentTitle("登录设备");
 
   const devices = useAsync(
     () => api.get<Device[]>("/v1/devices", token),
@@ -129,7 +129,7 @@ export function DevicesPage() {
   return (
     <div className="animate-fade-up">
       <PageHeader
-        title="设备与访问"
+        title="登录设备"
         actions={
           <>
             <Button

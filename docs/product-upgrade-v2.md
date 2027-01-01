@@ -1,4 +1,4 @@
-# WencyBot 第二轮产品升级手册 · 从用户正在做的事出发
+# open flow bot 第二轮产品升级手册 · 从用户正在做的事出发
 
 **2026-12-30 · [第一批 UX01、UX05 本地验收通过](product-upgrade-v2-acceptance.md) · [第二批 UX02–04 本地验收通过](product-upgrade-v2-02-acceptance.md) · [第 03–07 批 UX06–18 本地验收](product-upgrade-v2-03-07-acceptance.md)**　适用于当前自托管的个人用户、可信小团队和部署管理者。与[第一轮升级记录](product-upgrade.md)分开维护。旧编号 S0–E5 描述已有能力，本轮使用 UX01–UX18 记录用户路径与验收结果。
 
@@ -160,11 +160,11 @@
 | 同事能接手一项具体工作 | 按版本分享、评论、指定复核和移交，角色与费用清楚 | 多人共控执行环境、细分项目资源 | [P1 · UX14](#ux14) |
 
 <a id="compare"></a>
-## 4. 对照 DS Bot、Grok Bot 和 Mira，选择适合 Wency 的做法
+## 4. 对照 DS Bot、Grok Bot 和 Mira，选择适合 open flow bot 的做法
 
 三家都覆盖多种工作。表内只摘取对这次决策有用的做法。DS Bot 采用 Fei-Craft 的 [v0.4.15 发布版](https://github.com/Fei-Craft/DS-Bot/releases/tag/v0.4.15)及[对应中文说明](https://github.com/Fei-Craft/DS-Bot/blob/v0.4.15/README.zh.md)。Grok Bot 和 Mira 以各自官方文档为准。功能视客户端、账号和授权条件而定。
 
-| 用户意图 | DS Bot | Grok Bot | Mira | Wency 的选择 |
+| 用户意图 | DS Bot | Grok Bot | Mira | open flow bot 的选择 |
 | --- | --- | --- | --- | --- |
 | 开始和继续 | 主 Bot 帮忙配置，按助手保持长期对话 | 按工作目标交给有职责的 Bot，提供具体起步范例 | 可直接进入会话，也能交给协调助手 | 保留多对话和分支。新用户有默认联系人，熟悉后能直接选人和回到旧工作 |
 | 边做边改 | 可插话、排队、独立侧问 | 直接消息可调整正在推进的方向 | 排队、引导和中断有明确区别，队列记住选择 | 保留账号默认和本条切换，把中断和停止分开，避免增加发送步骤 |
@@ -176,11 +176,11 @@
 
 **对应资料**
 
-- **DS Bot** 的主助手、群组、消息渠道、桌面及浏览器能力以版本文档为准。固定联系人适合延续上下文。Wency 保留不同工作之间的独立会话。[团队及客户端说明](https://github.com/Fei-Craft/DS-Bot/blob/v0.4.15/README.zh.md)
+- **DS Bot** 的主助手、群组、消息渠道、桌面及浏览器能力以版本文档为准。固定联系人适合延续上下文。open flow bot 保留不同工作之间的独立会话。[团队及客户端说明](https://github.com/Fei-Craft/DS-Bot/blob/v0.4.15/README.zh.md)
 - **Grok Bot** 把发起、查看工具活动、审阅外发草稿和修改结果放到对话附近。桌面端和移动端的可用动作有区别。[首次使用](https://docs.grok.com/grok-bot/get-started) · [对话和草稿](https://docs.grok.com/grok-bot/chat-and-collaboration) · [成果库](https://docs.grok.com/grok-bot/files-and-results) · [持续修改](https://docs.grok.com/grok-bot/make-and-share-a-page) · [移动端](https://docs.grok.com/grok-bot/mobile)
 - **Grok Bot** 的例行工作、应用事件和重连建议值得优先借鉴。浏览器演示教学按开放范围提供。[技能与例行工作](https://docs.grok.com/grok-bot/skills-routines-and-automations) · [触发条件](https://docs.grok.com/grok-bot/routine-triggers) · [主动建议](https://docs.grok.com/grok-bot/initiative) · [团队助手](https://docs.grok.com/grok-bot/team-bots) · [持续环境](https://docs.grok.com/grok-bot/computer-and-apps)
 - **Mira** 区分聊天与正式委派，提供会话控制与回到事项的入口。值得借鉴的是能自然从简要状态深入到细节。[首次使用](https://mira.pro/docs/zh/quickstart) · [助手和事项](https://mira.pro/docs/zh/bots) · [排队与引导](https://mira.pro/docs/zh/queue) · [自动化与目标](https://mira.pro/docs/zh/orchestrate)
-- **Mira** 的深度工作按需要启用。Wency 先让用户能从现有工作继续，再决定哪些专业入口值得常驻。[会话](https://mira.pro/docs/zh/sessions) · [工作区](https://mira.pro/docs/zh/workspace) · [窗格](https://mira.pro/docs/zh/layout) · [协作](https://mira.pro/docs/zh/team) · [移动端](https://mira.pro/docs/zh/surfaces) · [连接器](https://mira.pro/docs/zh/skills-tools) · [用量](https://mira.pro/docs/zh/usage)
+- **Mira** 的深度工作按需要启用。open flow bot 先让用户能从现有工作继续，再决定哪些专业入口值得常驻。[会话](https://mira.pro/docs/zh/sessions) · [工作区](https://mira.pro/docs/zh/workspace) · [窗格](https://mira.pro/docs/zh/layout) · [协作](https://mira.pro/docs/zh/team) · [移动端](https://mira.pro/docs/zh/surfaces) · [连接器](https://mira.pro/docs/zh/skills-tools) · [用量](https://mira.pro/docs/zh/usage)
 
 <a id="p0"></a>
 ## 5. P0 · 先把日常使用变简单
@@ -347,7 +347,7 @@ P1 按现有能力复用和前置关系排序。每项都以用户能独立完�
 **升级前**　已有 MCP、OAuth、凭证管理、浏览器接管和专用连接页。仓库读取已有实现，内置周报和项目外送使用本地模拟收件箱。通用接口可以扩展，真实渠道送达仍需补齐。
 
 - [x] 让用户在需要资料或发送结果时选择服务、身份、工作范围和目标。已授权可复用，缺少权限只补缺项。服务连接页负责集中查看、续接和撤销，技术参数留给需要配置的人。
-- [x] 先围绕实际使用频率最高、当前部署有条件授权的一个来源和一个接收渠道做完整路径。候选包括仓库、文档、邮件和即时通讯。优先复用已有接入，保留只在 Wency 内交付的选项。
+- [x] 先围绕实际使用频率最高、当前部署有条件授权的一个来源和一个接收渠道做完整路径。候选包括仓库、文档、邮件和即时通讯。优先复用已有接入，保留只在 open flow bot 内交付的选项。
 - [x] 发起写入或外送时，在原处呈现目标、正文、版本、附件和实际影响。用户只要求草稿时结束在草稿。授权、领取执行、平台接收和收件人已读按真实证据分别呈现。
 - [x] 对同一确认去重。回执不明确时先核对，明确失败时保留原文和重试入口。重连后从保留位置继续，换账号、目标、版本或附件时更新授权。模拟渠道在连接、草稿和记录中始终标识为模拟。
 
@@ -403,7 +403,7 @@ P1 按现有能力复用和前置关系排序。每项都以用户能独立完�
 
 | 编号 | 现在可以完成 | 后续按需要扩展 |
 | --- | --- | --- |
-| [UX15](#ux15) | 继续由 Wency 启动的 Codex 会话，在独立工作树查看建议、应用改动和本地提交 | 接续外部历史、分屏布局、远程 PR 和构建状态 |
+| [UX15](#ux15) | 继续由 open flow bot 启动的 Codex 会话，在独立工作树查看建议、应用改动和本地提交 | 接续外部历史、分屏布局、远程 PR 和构建状态 |
 | [UX16](#ux16) | 本人接管登录，选择项目和站点，跨任务续用、续期或撤销 | 持续更新页面、通过演示提炼技能和完整桌面环境 |
 | [UX17](#ux17) | 在目标对话中粘贴内容或手动添加文件，未发草稿仅在本机保留 | 原生客户端、实时语音和更多通信渠道 |
 | [UX18](#ux18) | 可信项目内轮流编辑和接手，使用本人助手做只读分析，核对额度、操作者和历史 | 组织级策略、多客户资源隔离和团队账单 |
@@ -411,12 +411,12 @@ P1 按现有能力复用和前置关系排序。每项都以用户能独立完�
 <a id="ux15"></a>
 ### UX15 · 长期编程会话和多工作区
 
-- **何时提前**　核心用户频繁在已有 CLI、编辑器和 Wency 之间复制同一任务，或需要同时盯多个仓库。开发者成为主要人群时升至 P1。
+- **何时提前**　核心用户频繁在已有 CLI、编辑器和 open flow bot 之间复制同一任务，或需要同时盯多个仓库。开发者成为主要人群时升至 P1。
 - [x] **先交付**　接通一种可恢复的编程代理。能导入或继续会话，识别所在目录、分支、工作树、等待原因和计费来源。保持差异、命令结果和变更提交的一致性。
 - [ ] **再扩展**　按需增加分屏、命名布局、多资源预览、远端提交、PR 与构建状态。普通聊天保留轻量布局。
 - **完成条件**　离开后能继续正确会话，定位一处改动、查对应证据、决定后续动作，切项目时保持各自的现场。
 
-**首项能力本地验收通过**　继续由 Wency 启动的本机 Codex CLI 会话。覆盖跨回合恢复、切分支、只读提议、工作树单处应用及独立提交。模型使用本地合成响应。[操作步骤、范围与证据](product-upgrade-v2-03-07-acceptance.md#ux15)
+**首项能力本地验收通过**　继续由 open flow bot 启动的本机 Codex CLI 会话。覆盖跨回合恢复、切分支、只读提议、工作树单处应用及独立提交。模型使用本地合成响应。[操作步骤、范围与证据](product-upgrade-v2-03-07-acceptance.md#ux15)
 
 <a id="ux16"></a>
 ### UX16 · 跨任务的浏览器和持续办公环境

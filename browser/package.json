@@ -1,8 +1,8 @@
 {
-  "name": "personal-agent-browser",
+  "name": "open-flow-bot-browser",
   "version": "0.1.0",
   "private": true,
-  "description": "Playwright browser sidecar for the personal-agent backend",
+  "description": "Playwright browser sidecar for the open flow bot backend",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"

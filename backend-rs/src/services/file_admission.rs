@@ -18,6 +18,7 @@ pub(crate) async fn reserve(
     len: usize,
 ) -> ApiResult<MutexGuard<'static, ()>> {
     let guard = lock(user).await;
+    let quota = crate::db::account_limits::storage_limit(db, user, quota).await?;
     if quota > 0 && !crate::db::files::exists_with_digest(db, user, digest).await? {
         let used = crate::db::files::used_bytes(db, user).await?;
         if used.saturating_add(len as i64) > quota {

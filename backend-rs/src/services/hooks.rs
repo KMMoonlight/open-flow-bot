@@ -1118,7 +1118,7 @@ pub async fn deliver_webhook(
             .header("x-wency-event", event)
             .header("x-wency-delivery", &delivery_id)
             .header("x-wency-timestamp", timestamp.to_string())
-            .header("user-agent", "wency-hooks/1");
+            .header("user-agent", "open-flow-bot-hooks/1");
         if let Some(signature) = &signature {
             request = request.header("x-wency-signature", format!("sha256={signature}"));
         }

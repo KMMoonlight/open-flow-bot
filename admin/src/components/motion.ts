@@ -92,7 +92,7 @@ export function followSelection(root: HTMLElement | null, selector: string) {
 }
 
 const enterPage = entrance((timeline, root) => {
-  const page = root.firstElementChild;
+  const page = (root.querySelector(".ws-settings-panel") ?? root).firstElementChild;
   if (!page || page.matches(".ws-home")) return;
   const chat = root.querySelector(".ws-chat-scroll");
   if (chat) {

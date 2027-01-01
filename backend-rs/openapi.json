@@ -98,6 +98,31 @@
         ],
         "type": "object"
       },
+      "AdminUsage": {
+        "properties": {
+          "active_users": {
+            "type": "number"
+          },
+          "daily": {
+            "items": {
+              "$ref": "#/components/schemas/UsageDay"
+            },
+            "type": "array"
+          },
+          "top_users": {
+            "items": {
+              "$ref": "#/components/schemas/UsageAccount"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "daily",
+          "active_users",
+          "top_users"
+        ],
+        "type": "object"
+      },
       "ApprovalDecision": {
         "properties": {
           "answer": {
@@ -10167,6 +10192,52 @@
         ],
         "type": "object"
       },
+      "UsageAccount": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "tokens": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "name",
+          "tokens"
+        ],
+        "type": "object"
+      },
+      "UsageDay": {
+        "properties": {
+          "active_users": {
+            "type": "number"
+          },
+          "cost_usd": {
+            "type": "number"
+          },
+          "date": {
+            "type": "string"
+          },
+          "requests": {
+            "type": "number"
+          },
+          "tokens": {
+            "type": "number"
+          },
+          "turns": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "date",
+          "active_users",
+          "turns",
+          "requests",
+          "tokens",
+          "cost_usd"
+        ],
+        "type": "object"
+      },
       "UsageLine": {
         "properties": {
           "calls": {
@@ -10281,6 +10352,16 @@
               "null"
             ]
           },
+          "quota": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UserQuota"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "revoked_devices": {
             "type": [
               "number",
@@ -10301,6 +10382,7 @@
           }
         },
         "required": [
+          "quota",
           "role",
           "disabled",
           "revoked_devices",
@@ -10335,15 +10417,97 @@
       },
       "UserList": {
         "properties": {
+          "default_quota": {
+            "$ref": "#/components/schemas/UserQuota"
+          },
           "users": {
             "items": {
-              "$ref": "#/components/schemas/UserResponse"
+              "$ref": "#/components/schemas/UserListEntry"
             },
             "type": "array"
           }
         },
         "required": [
+          "default_quota",
           "users"
+        ],
+        "type": "object"
+      },
+      "UserListEntry": {
+        "properties": {
+          "cost_usd": {
+            "type": "number"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "disabled_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "files_bytes": {
+            "type": "number"
+          },
+          "has_password": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "quota": {
+            "$ref": "#/components/schemas/UserQuota"
+          },
+          "role": {
+            "type": "string"
+          },
+          "tokens": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "tokens",
+          "cost_usd",
+          "files_bytes",
+          "quota",
+          "id",
+          "name",
+          "email",
+          "role",
+          "has_password",
+          "created_at",
+          "disabled_at"
+        ],
+        "type": "object"
+      },
+      "UserQuota": {
+        "properties": {
+          "concurrency": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "storage_bytes": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "concurrency",
+          "storage_bytes"
         ],
         "type": "object"
       },
@@ -10900,12 +11064,77 @@
     }
   },
   "info": {
-    "description": "Personal Agent Backend：自托管个人智能体的 HTTP 与 WebSocket 接口。\n\n**认证**：除标注为「公开」的接口外，都需要 `Authorization: Bearer <device_token>`。token 由 `POST /v1/pair`（一次性配对码）或控制台的设备页签发；管理员接口（`/v1/users`、`/v1/backups`）还要求用户 `role = admin`，否则返回 `403`。\n\n**错误**：失败响应统一是 `{\"code\": \"...\", \"detail\": \"...\"}`，`code` 稳定可用于分支，`detail` 是给人看的说明。\n\n**限流**：默认每设备 240 请求 / 60 秒（`API_RATE_LIMIT` / `API_RATE_WINDOW_SECONDS`），超限返回 `429` 并带 `retry_after`。\n\n**分页**：列表接口通常接受 `limit` / `offset`（默认 50 / 0），返回裸数组或 `{\"items\": [...]}`，取决于资源。\n\n**渲染**：这份 JSON 会在控制台的「API 文档」页渲染成可检索的网页，也可以直接喂给任何 OpenAPI 工具。",
-    "title": "Personal Agent Backend",
+    "description": "open flow bot 提供自托管个人智能体的 HTTP 与 WebSocket 接口。\n\n**认证**：除标注为「公开」的接口外，都需要 `Authorization: Bearer <device_token>`。token 由 `POST /v1/pair`（一次性配对码）或控制台的设备页签发；管理员接口（`/v1/users`、`/v1/backups`）还要求用户 `role = admin`，否则返回 `403`。\n\n**错误**：失败响应统一是 `{\"code\": \"...\", \"detail\": \"...\"}`，`code` 稳定可用于分支，`detail` 是给人看的说明。\n\n**限流**：默认每设备 240 请求 / 60 秒（`API_RATE_LIMIT` / `API_RATE_WINDOW_SECONDS`），超限返回 `429` 并带 `retry_after`。\n\n**分页**：列表接口通常接受 `limit` / `offset`（默认 50 / 0），返回裸数组或 `{\"items\": [...]}`，取决于资源。\n\n**渲染**：这份 JSON 会在控制台的「API 文档」页渲染成可检索的网页，也可以直接喂给任何 OpenAPI 工具。",
+    "title": "open flow bot API",
     "version": "0.1.0"
   },
   "openapi": "3.1.0",
   "paths": {
+    "/v1/admin/usage": {
+      "get": {
+        "description": "按 UTC 自然日统计，包含当天。网关仅统计推理请求，完整部署还统计对话及其他服务端任务。推理费用仅计已结算和已调整的金额。",
+        "parameters": [
+          {
+            "description": "统计天数，默认近 7 天",
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 7,
+              "enum": [
+                7,
+                30
+              ],
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminUsage"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "400": {
+            "description": "统计天数无效"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "请登录"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "需要管理员权限"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": {}
+          }
+        ],
+        "summary": "管理员查看全站每日用量和 Token 用量前五名",
+        "tags": [
+          "system"
+        ]
+      }
+    },
     "/v1/approvals": {
       "get": {
         "description": "按状态和回合筛选当前账号的提问与操作授权。pending 返回有效请求，all 包含历史决定和到期记录。",
@@ -27719,7 +27948,7 @@
         ]
       },
       "patch": {
-        "description": "可改 role 或 disabled，仅管理员可用。",
+        "description": "管理员可更改角色、启停账号或重置密码。设置个人配额时单独提交 quota，两个字段都需传入。null 表示跟随部署默认值，文件配额 0 表示不限。",
         "parameters": [
           {
             "description": "用户 id",
@@ -27746,6 +27975,9 @@
                     "minLength": 8,
                     "type": "string",
                     "writeOnly": true
+                  },
+                  "quota": {
+                    "$ref": "#/components/schemas/UserQuota"
                   },
                   "role": {
                     "enum": [

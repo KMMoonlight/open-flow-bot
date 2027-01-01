@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readdir } from "node:fs/promises";
+import { join } from "node:path";
 import { chromium } from "playwright";
 import { preview } from "vite";
 import { fixture } from "./queue-fixture.mjs";
@@ -13,11 +14,23 @@ const server = await preview({
 const base = "http://127.0.0.1:" + server.httpServer.address().port;
 const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined });
 try {
-  await fixture(async ({ api, loginThroughForm, conversation, calls }) => {
+  await fixture(async ({ api, loginThroughForm, conversation, calls, output }) => {
     const errors = [];
     const requests = [];
     const sockets = [];
     const tab = await browser.newPage({ viewport: { width: 1366, height: 768 } });
+    await tab.emulateMedia({ reducedMotion: "reduce" });
+    const checkBrand = async screen => {
+      assert.equal(await tab.title(), "OpenFlow");
+      const logo = tab.getByText("OpenFlow", { exact: true }).filter({ visible: true });
+      await logo.waitFor();
+      const icon = logo.locator("img");
+      await icon.evaluate(img => img.decode());
+      assert.match(await icon.getAttribute("src"), /openflow-.*\.svg$/);
+      assert.ok(await logo.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().height <= 32));
+      await tab.evaluate(() => document.fonts.ready);
+      await tab.screenshot({ path: join(output, "openflow-" + screen + ".png"), fullPage: true, animations: "disabled" });
+    };
     tab.setDefaultTimeout(8000);
     tab.on("pageerror", e => errors.push(e.message));
     tab.on("websocket", socket => socket.on("framereceived", ({ payload }) => {
@@ -79,6 +92,7 @@ try {
     const username = tab.getByLabel("用户名", { exact: true });
     await tab.goto(base);
     await address.waitFor();
+    await checkBrand("connect");
     assert.equal(requests.length, 0);
     for (const [width, height] of [[1440, 1000], [1366, 768]]) {
       await tab.setViewportSize({ width, height });
@@ -98,6 +112,7 @@ try {
     await address.fill(api);
     await connect.click();
     await username.waitFor();
+    await checkBrand("login");
     assert.equal(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     await change.click();
     await tab.getByRole("button", { name: "取消" }).click();
@@ -107,6 +122,8 @@ try {
     assert.equal(await tab.evaluate(() => localStorage.getItem("wency.desktop.server")), api);
     await loginThroughForm(tab);
     await tab.getByLabel("任务内容", { exact: true }).waitFor();
+    await tab.getByRole("link", { name: "OpenFlow", exact: true }).waitFor();
+    await checkBrand("workspace");
     assert.equal(requests.filter(r => r === "POST /v1/auth/login").length, 1);
     assert.equal(await tab.evaluate(() => localStorage.getItem("wency.console.token")), null);
     const path = await conversation("桌面端验收");
@@ -123,7 +140,9 @@ try {
     await input.fill("未发送草稿");
     await tab.reload();
     await tab.waitForFunction(() => document.querySelector('textarea[aria-label="消息内容"]')?.value === "未发送草稿");
-    await tab.getByRole("button", { name: "退出", exact: true }).click();
+    assert.equal(await tab.title(), "OpenFlow");
+    await tab.getByRole("link", { name: "设置", exact: true }).click();
+    await tab.getByRole("button", { name: "退出登录", exact: true }).click();
     await change.click();
     await address.fill("other.example");
     await connect.click();

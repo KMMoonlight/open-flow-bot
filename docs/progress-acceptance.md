@@ -1,6 +1,6 @@
 # 任务执行中发消息与查看执行记录
 
-**WencyBot · A4 / B1 · 2026-12-29 · 单实例 Web 本地验收**
+**open flow bot · A4 / B1 · 2026-12-29 · 单实例 Web 本地验收**
 
 > 本文保留第一轮复验时的界面和数据。当前版本的通知与历史入口见[工作空间任务通知](product-upgrade-v2-03-07-acceptance.md#task-popups)。
 
@@ -23,14 +23,14 @@
 
 ## 1. 采用哪些成熟交互
 
-| 官方参考 | 采用的做法 | Wency 中的落点 |
+| 官方参考 | 采用的做法 | open flow bot 中的落点 |
 | --- | --- | --- |
 | [OpenAI 后续消息偏好](https://learn.chatgpt.com/docs/reference/settings)和 [Codex 的 Queue 与 Steer](https://developers.openai.com/blog/mastering-codex-remote-for-engineering) | 把运行中发消息的默认行为放进设置，区分当前任务和下一任务 | [账号偏好](../admin/src/pages/Settings.tsx)和[本条选择](../admin/src/workspace/followUp.ts)。按已有队列习惯默认排队，直接执行对应 Steer |
 | [Claude Code 的工作中输入与排队](https://code.claude.com/docs/en/interactive-mode#queue-messages-while-claude-works) | 在执行期间继续用原输入框，用户能看到已提交内容 | [同一输入框](../admin/src/workspace/Composer.tsx)沿用桌面发送和换行习惯。运行时空输入显示暂停，输入后原位显示发送。停止在「对话选项」中 |
 | [Mira 排队与引导](https://mira.pro/docs/zh/queue) | 引导在运行中的下一步加入，消息历史可辨认，后续任务可单独调整 | [直接执行](../backend-rs/src/services/instructions.rs)在工具批次结束后加入，[消息视图](../admin/src/workspace/MessageView.tsx)直接显示原文，回执在补充记录中查看 |
 | [Codex Remote 的进度、审批与查看成果](https://developers.openai.com/blog/mastering-codex-remote-for-engineering) | 查看进度后能回到正在处理的工作，继续审批或查看结果 | [历史任务](../admin/src/workspace/ConversationExecution.tsx)和对话复用[任务卡](../admin/src/workspace/ExecutionCard.tsx)，审批继续使用原卡片 |
 
-各产品的具体投递时机有差异。Wency 的两种方式以「属于哪个任务」区分。前序成功后排队消息会创建新回合，直接执行的补充始终绑定原回合。发送一条补充只需在原输入框输入和发送。补充投递异常时，从输入框的「添加与工具」查看补充记录。在原消息处展开执行详情。
+各产品的具体投递时机有差异。open flow bot 的两种方式以「属于哪个任务」区分。前序成功后排队消息会创建新回合，直接执行的补充始终绑定原回合。发送一条补充只需在原输入框输入和发送。补充投递异常时，从输入框的「添加与工具」查看补充记录。在原消息处展开执行详情。
 
 [项目交互约定](../DESIGN.md)把查阅官方交互、复用已有入口和检查正向表达纳入后续功能评审。文案检查覆盖聊天、后台、空状态、说明、表单、无障碍标签和应用内 API 文档。实际费用、删除范围、审批、错误和中断状态保持明确。模型回复、用户输入、工具原文保持原样。
 

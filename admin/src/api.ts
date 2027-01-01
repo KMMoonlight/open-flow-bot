@@ -295,6 +295,15 @@ export function formatNumber(value?: number | null): string {
   return new Intl.NumberFormat("zh-CN", { notation: "compact" }).format(value);
 }
 
+const compactTokens = new Intl.NumberFormat("en-US", {
+  notation: "compact",
+  maximumFractionDigits: 2,
+});
+
+export function formatTokenCount(value?: number | null): string {
+  return value == null || !Number.isFinite(value) ? "—" : compactTokens.format(value);
+}
+
 export function formatUsd(value?: number | null): string {
   if (value === undefined || value === null) return "—";
   if (value === 0) return "$0.00";

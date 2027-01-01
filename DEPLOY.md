@@ -72,7 +72,7 @@ bash scripts/deploy.sh
 
 全新部署先在容器内部设置 `Default` 的密码，成功后才启动 Caddy。密码长度为 8–200 位，只通过标准输入传给内部接口，不写入 `.env`。自动化首次部署可用 `bash scripts/deploy.sh --domain bot.example.com --password-stdin < /受保护的密码文件`。密码文件放在仓库外，脚本只读第一行。
 
-部署结束会通过本机 Caddy 检查 `/v1/ready` 并打印两个入口。再从实际访问设备登录后台，配置 Provider 和默认模型，发送一条消息验证外网和模型服务。脚本失败时按提示处理后重跑相同命令。检查日志可用 `docker compose logs --tail 80`，使用 sudo 运行 Docker 的账号需相应加上 sudo。
+部署结束会通过本机 Caddy 检查 `/v1/ready` 并打印管理后台和桌面客户端使用的服务器地址。再从实际访问设备登录后台，配置 Provider 和默认模型，发送一条消息验证外网和模型服务。脚本失败时按提示处理后重跑相同命令。检查日志可用 `docker compose logs --tail 80`，使用 sudo 运行 Docker 的账号需相应加上 sudo。
 
 维护脚本时可在完整仓库执行 `python3 -B scripts/check-deploy.py`。离线检查使用临时配置和模拟命令，覆盖模板、重复部署、安装选项、管理员初始化和入口失败。实际容器、沙箱和 HTTPS 需在目标主机验证。
 
@@ -106,6 +106,8 @@ cp -n .env.example .env
 chmod 600 .env
 ```
 
+模型可在后台「模型」页设置，也可在 `.env` 指定启动默认值。完整部署的浏览器、执行器和任务调度等运行参数由部署环境维护。已有后台覆盖值继续优先，切换为环境值见[配置键与覆盖层](docs/reference.md#配置键与覆盖层)。
+
 首次安装时编辑服务器上的 `.env`。分别运行三次 `openssl rand -hex 32`，为执行器、浏览器和搜索服务设置独立随机值。
 
 ```ini
@@ -116,8 +118,6 @@ SEARXNG_SECRET=<第三个独立随机值>
 AGENT_UID=<id -u>
 AGENT_GID=<id -g>
 
-# 模型可在控制台「配置 → Provider」和「模型」页设置；
-# 也可以在这里指定启动默认（不设置则不使用任何模型）
 # MODEL_PROVIDER=openai
 OPENAI_API_KEY=
 OPENAI_BASE_URL=https://api.openai.com/v1
@@ -260,7 +260,7 @@ curl -fsS https://agent.example.com/v1/health
 
 ## 6. 初始化管理后台与创建用户
 
-通过脚本部署后，用 `Default` 和部署时设置的密码登录 `/admin/`。手动部署时，先限制入口仅自己可访问，在 `/admin/login` 设置至少 8 位的管理员密码，再开放访问。在后台配置 Provider 与模型，再到「用户」页创建账号并设置登录密码。用户在根地址 `/login` 登录自己的工作空间；管理员也可点击「打开用户端」使用自己的 Bot。
+通过脚本部署后，用 `Default` 和部署时设置的密码登录 `/admin/`。手动部署时，先限制入口仅自己可访问，在 `/admin/login` 设置至少 8 位的管理员密码，再开放访问。在「模型」页点击「添加供应商」接入服务，在「用户」页创建账号并设置登录密码。选中供应商后，点击下方模型行的星标可设置当前账号的默认模型。用户在[桌面客户端](admin/README.md)填写服务器根地址，用分配的账号和密码登录。
 
 后续需要给 API 客户端签发 token 时，也可以使用设备配对：
 

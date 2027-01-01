@@ -1,4 +1,4 @@
-# WencyBot Rust 后端
+# open flow bot Rust 后端
 
 服务端使用 Axum、Tokio 和 SQLx，数据保存在 SQLite。部署见[服务器指南](../DEPLOY.md)，开发入口见[本地运行](#本地运行)和[工程维护清单](../docs/backlog.md)。
 
@@ -35,7 +35,7 @@
 - **OpenAPI / 稳定错误码 / WS ack / readiness / Prometheus**
 - **加密凭证库 + MCP 认证头、可选 egress proxy**
 - **SSRF 防护**：`web_extract` 手动跟随重定向并逐跳校验目标，`browser open` 同样校验；默认阻止 loopback/私网/link-local/cloud metadata，`ALLOW_PRIVATE_URLS=1` 仅供本机或内网调试，`WEB_BLOCKLIST` 按域名（含子域）屏蔽站点
-- **备份**：`admin backup` / `admin restore` 走 CLI；`GET/POST /v1/backups` 让控制台列出与立即创建备份（`VACUUM INTO` + 工作区/文件目录 + `manifest.json`，可 AES-256-GCM 加密、按保留数清理），`GET /v1/backups/{name}/verify` 做 `PRAGMA integrity_check`。恢复必须停服替换数据库，因此**不提供 HTTP 接口**，只留 `admin restore`（需 `ADMIN_RESTORE_CONFIRM=1`）
+- **备份**：`admin backup` / `admin restore` 走 CLI；完整部署可用 `GET/POST /v1/backups` 列出与立即创建备份（`VACUUM INTO` + 工作区/文件目录 + `manifest.json`，可 AES-256-GCM 加密、按保留数清理），`GET /v1/backups/{name}/verify` 做 `PRAGMA integrity_check`。恢复必须停服替换数据库，因此**不提供 HTTP 接口**，只留 `admin restore`（需 `ADMIN_RESTORE_CONFIRM=1`）
 - **管理员用户管理**：`GET/POST /v1/users`、`PATCH/DELETE /v1/users/{user_id}`（`{role}`/`{disabled}`、删除需 `?confirm=delete`）。首个注册用户自动成为管理员；停用会撤销该用户全部设备；不能降级/停用自己或最后一个管理员
 - **浏览器侧车**：Playwright + Chromium，`BROWSER_PROVIDER=local|cdp|browserbase` 可选本地、远程 CDP 或 Browserbase 托管会话；`browser` 工具支持前进/后退、按键、滚动、控制台日志、图片列表、页面内 JS `exec`、CDP allowlist、对话框处理、加密凭证库自动填表（以及原有的打开/快照/点击/输入/截图/下载/多标签页）；`/v1/browser/credentials` 保存站点登录，密码不进入模型上下文，填表同时校验主机名、scheme 与端口
 - **图片与视频理解**：`view_image` 读取工作区图片或上传/生成的文件（含浏览器截图），以附件形式挂到 tool 消息；`vision_analyze` 用当前 provider/模型直接分析工作区或公网图片；`image_generate` 调 OpenAI Images 或 FAL（`IMAGE_PROVIDER=openai|fal`）生成/编辑并落盘；`video_analyze` 在 executor 用 ffmpeg 抽帧后逐帧分析；`video_generate` 调通用视频后端或 xAI（`VIDEO_PROVIDER=auto|generic|xai`，支持生成/编辑/延长与异步轮询），下载大小受限且逐跳 SSRF 校验。OpenAI 走 tool 后的合成 user 图片消息，Anthropic 走 `tool_result` 内 image block，历史回放时自动恢复多模态输入

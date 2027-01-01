@@ -1,6 +1,6 @@
 # 分支重做、工作区恢复和 Bot 群聊验收
 
-**WencyBot · B3 / C1 · 2026-12-29 · 单实例 Web**
+**open flow bot · B3 / C1 · 2026-12-29 · 单实例 Web**
 
 [升级手册](product-upgrade.md#delivery) · [单账号启用](../DEPLOY.md#branch-team) · [专项日志](acceptance/branch-team/scenarios.txt) · [回归结果](acceptance/branch-team/regression.txt) · [试用步骤](#trial) · [复验命令](#rerun)
 
@@ -48,7 +48,7 @@
 | 成熟做法 | 本项目的选择 |
 | --- | --- |
 | Codex 能从既有会话创建新对话，也可显式选用独立工作树。[Codex fork](https://learn.chatgpt.com/docs/developer-commands) | 在原消息旁展开历史和附件范围，随后进入标准输入框。分支共享账号工作区，在预览和分支内都标明范围。 |
-| Claude Code 的检查点可按用户输入定位，分别选择恢复会话、代码或两者。[Claude Code 检查点](https://code.claude.com/docs/en/checkpointing) | 「从这里分支」处理对话，「恢复预览」处理文件。Wency 的快照可能包含其他任务写入的文件，因此按实际工作区列出覆盖、还原和移除项，保存保护副本后再确认。 |
+| Claude Code 的检查点可按用户输入定位，分别选择恢复会话、代码或两者。[Claude Code 检查点](https://code.claude.com/docs/en/checkpointing) | 「从这里分支」处理对话，「恢复预览」处理文件。open flow bot 的快照可能包含其他任务写入的文件，因此按实际工作区列出覆盖、还原和移除项，保存保护副本后再确认。 |
 | DS-Bot 群聊默认由管理员回复，用户可点名多位成员。Bot 回复中的人名仅用于展示。[DS-Bot 群聊说明](https://github.com/Fei-Craft/DS-Bot/blob/main/README.zh.md) | 沿用协调者和 `@` 选择器。按 Bot ID 保存收件人。C1 每个账号串行调度群指派，以便派发前逐项复核成员权限和当日额度。 |
 | 专用代理可单独限定可用工具和权限。[Claude Code 子代理配置](https://code.claude.com/docs/en/sub-agents) | 每项指派有自己的子会话、Bot 和模型。模型只收当前消息、明确选择的引用和文本资料以及群内身份分工。资料由服务端核验后提供。工具执行属于后续 C2 范围。 |
 

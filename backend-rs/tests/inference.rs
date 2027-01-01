@@ -402,3 +402,38 @@ async fn reject_invalid_or_oversized_requests_before_reserving() {
     assert_eq!(count(&s, "inference_requests").await, 0);
     assert_eq!(count(&s, "model_charges").await, 0);
 }
+
+#[tokio::test]
+async fn user_quota_applies_to_new_inference_without_interrupting_existing_requests() {
+    let (_dir, state, token) = setup().await;
+    let meter = metered(&state);
+    let send = |id, text| request(&state, &token, REQUESTS, Some(upstream(id, text)));
+    let first = send("active", "hold").await;
+    await_started(&first, &meter).await;
+    assert_eq!(
+        send("full", "test").await.status(),
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    let quota = |concurrency| {
+        db::account_limits::set_quota(
+            &state.db,
+            "default",
+            db::account_limits::UserQuota {
+                concurrency,
+                storage_bytes: None,
+            },
+        )
+    };
+    quota(Some(2)).await.unwrap();
+    let second = send("allowed", "test").await;
+    await_started(&second, &meter).await;
+    second.into_body().collect().await.unwrap();
+    quota(None).await.unwrap();
+    assert_eq!(
+        send("reset", "test").await.status(),
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    meter.release.notify_one();
+    first.into_body().collect().await.unwrap();
+    assert_eq!(meter.calls.load(Ordering::SeqCst), 2);
+}

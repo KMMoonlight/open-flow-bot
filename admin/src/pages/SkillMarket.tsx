@@ -1,3 +1,4 @@
+import { PRODUCT_NAME } from "@/brand";
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { FolderOpen, GitBranch, Search, Upload } from "lucide-react";
@@ -29,7 +30,7 @@ import "./skillMarket.css";
 const base = "/v1/skill-packages";
 const retiredSource = (source: string) => source.startsWith("market:");
 const publisher = (source: string) =>
-  retiredSource(source) ? "Wency" : source === "local" ? "本地文件" : source.split("/").slice(3, 5).join("/");
+  retiredSource(source) ? PRODUCT_NAME : source === "local" ? "本地文件" : source.split("/").slice(3, 5).join("/");
 const matches = (query: string, ...fields: string[]) =>
   fields.join(" ").toLowerCase().includes(query.trim().toLowerCase());
 

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowRight } from "lucide-react";
 import { renderDesktop } from "@/renderDesktop";
-import { BrandMark } from "@/components/BrandMark";
+import { OpenFlowLogo } from "@/components/BrandMark";
 import { enterLogin } from "@/components/motion";
 import { Button, Input } from "@/components/ui";
 import { WorkspaceApp } from "@/workspace/App";
@@ -60,17 +60,14 @@ function Connect({ initialError }: { initialError: string }) {
 
   return <main className="grid min-h-dvh place-items-center bg-canvas px-4 py-6">
     <div ref={enterLogin} className="w-full max-w-[380px]">
-      <div className="mb-4 flex items-center gap-2">
-        <BrandMark size={24} tone="ink" />
-        <span className="text-[15px] font-semibold text-ink">Wency</span>
-      </div>
+      <div className="mb-4"><OpenFlowLogo /></div>
       <form className="card space-y-4 p-6" onSubmit={connect}>
         <h1 className="text-page font-semibold text-ink">连接工作空间</h1>
         <label className="block">
           <span className="label">服务器地址</span>
           <Input ref={input} value={address} onChange={event => { setAddress(event.target.value); setError(""); }}
             readOnly={busy} inputMode="url" autoCapitalize="none" autoComplete="url" spellCheck={false}
-            placeholder="https://wency.example.com" autoFocus required
+            placeholder="https://openflow.example.com" autoFocus required
             aria-invalid={!!error} aria-describedby={error ? "connection-error" : undefined} />
         </label>
         {error && <p role="alert" id="connection-error" className="text-sm text-danger">{error}</p>}

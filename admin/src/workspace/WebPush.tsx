@@ -1,3 +1,4 @@
+import { PRODUCT_NAME } from "@/brand";
 import { desktop, notificationKey } from "@/desktop/bridge";
 import { useEffect, useState } from "react";
 import { api, formatDate } from "@/api";
@@ -90,14 +91,14 @@ function DesktopAlerts() {
   const { busy, run, error } = useAction();
   async function toggle() {
     if (!enabled && !await desktop?.enableNotifications()) {
-      throw new Error("可在 macOS 系统设置中允许 Wency 发送通知");
+      throw new Error(`可在 macOS 系统设置中允许 ${PRODUCT_NAME} 发送通知`);
     }
     localStorage.setItem(key, enabled ? "off" : "on");
     setEnabled(!enabled);
   }
   return <div className="up-page py-2">
     <div className="up-row up-spread">
-      <span>Wency 在后台运行时提醒我</span>
+      <span>{PRODUCT_NAME} 在后台运行时提醒我</span>
       <Button type="button" loading={busy} onClick={() => run(toggle)}>{enabled ? "关闭桌面通知" : "开启桌面通知"}</Button>
     </div>
     {error && <ErrorBanner message={error} />}

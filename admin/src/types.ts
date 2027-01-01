@@ -1,5 +1,4 @@
 import type { ApprovalResponse } from "./api-types/ApprovalResponse";
-import type { UserResponse } from "./api-types/UserResponse";
 import type { WebhookDeliveryResponse } from "./api-types/WebhookDeliveryResponse";
 import type { AuthResult } from "./api-types/AuthResult";
 import type { DeviceResponse } from "./api-types/DeviceResponse";
@@ -35,32 +34,8 @@ export interface Health {
   status: "ok" | "degraded";
   version: string;
   database: boolean;
-  executor: boolean;
+  executor: boolean | null;
   browser: boolean | Record<string, unknown> | null;
-}
-
-export interface Metrics {
-  server_time: string;
-  version: string;
-  uptime_seconds: number;
-  devices_active: number;
-  conversations: number;
-  messages: number;
-  turns: number;
-  approvals_pending: number;
-  jobs_enabled: number;
-  subagent_runs: number;
-  mcp_servers: number;
-  total_tokens: number;
-  total_cost_usd: number;
-  audit_events: number;
-}
-
-export interface Heartbeat {
-  status: "ok" | "degraded";
-  time: string;
-  version: string;
-  database: boolean;
 }
 
 export interface ModelInfo extends Partial<Omit<ModelOption, "provider" | "model">> {
@@ -146,19 +121,6 @@ export type MemoriesResponse = MemoryList;
 export type MemorySearchResponse = MemorySearch;
 
 export type Approval = ApprovalResponse;
-
-export interface AuditEntry {
-  id: number;
-  device_id: string | null;
-  action: string;
-  target: string | null;
-  detail: unknown;
-  created_at: string;
-}
-
-export interface AuditResponse {
-  entries: AuditEntry[];
-}
 
 export type McpServer = McpServerResponse;
 
@@ -279,29 +241,6 @@ export interface ProvidersResponse {
   vault_enabled: boolean;
 }
 
-export type AdminUser = UserResponse;
-
-export interface UsersResponse {
-  users: AdminUser[];
-}
-
-export interface BackupEntry {
-  name: string;
-  path: string;
-  encrypted: boolean;
-  bytes: number;
-  created_at: string | null;
-  integrity: string | null;
-}
-
-export interface BackupsResponse {
-  root: string;
-  enabled: boolean;
-  interval_hours: number;
-  keep: number;
-  backups: BackupEntry[];
-}
-
 export interface StoredFile {
   id: string;
   name: string;
@@ -363,18 +302,6 @@ export type Webhook = WebhookResponse;
 
 export type WebhookDelivery = WebhookDeliveryResponse;
 
-export interface PluginInfo {
-  name: string;
-  description: string;
-  source: string;
-  hooks: string[];
-  tools: string[];
-}
-
-export interface PluginsResponse {
-  plugins: PluginInfo[];
-}
-
 export interface SearchHit {
   seq: number;
   conversation_id: string;
@@ -388,18 +315,4 @@ export interface SearchResponse {
   query: string;
   mode: string;
   hits: SearchHit[];
-}
-
-export interface BackupSummary {
-  path: string;
-  encrypted: boolean;
-  bytes: number;
-  integrity: string;
-  pruned: string[];
-}
-
-export interface BackupVerify {
-  name: string;
-  integrity: string;
-  detail?: string;
 }

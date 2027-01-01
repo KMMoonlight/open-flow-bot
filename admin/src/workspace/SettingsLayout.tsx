@@ -1,0 +1,61 @@
+import { History, KeyRound, Laptop, LogOut, SlidersHorizontal, UserRound } from "lucide-react";
+import { NavLink, Outlet } from "react-router-dom";
+import { useAuth } from "@/auth";
+import { enterNavigation } from "@/components/motion";
+import { useDevMode } from "@/devMode";
+
+export function settingsGroups(devMode: boolean, capabilities: string[] = []) {
+  const connections = devMode || capabilities.some(key =>
+    ["webdav_documents", "document_history", "report_history", "browser_handoff", "browser_history"].includes(key),
+  );
+  return [
+    {
+      title: "工作空间",
+      links: [
+        { label: "偏好设置", to: "/settings", icon: SlidersHorizontal },
+        { label: "历史对话", to: "/conversations", icon: History },
+        ...(connections ? [{ label: "服务与凭证", to: "/connections", icon: KeyRound }] : []),
+      ],
+    },
+    {
+      title: "个人账号",
+      links: [
+        { label: "账号与安全", to: "/account", icon: UserRound },
+        { label: "登录设备", to: "/devices", icon: Laptop },
+      ],
+    },
+  ];
+}
+
+export function SettingsLayout() {
+  const { me, logout } = useAuth();
+  const { devMode } = useDevMode();
+  return (
+    <div className="grid gap-8 lg:grid-cols-[160px_minmax(0,1fr)]">
+      <nav ref={enterNavigation} aria-label="设置分类" className="relative isolate self-start lg:sticky lg:top-6">
+        <span aria-hidden="true" className="nav-selection" />
+        <div className="flex min-h-10 items-center px-3 text-xl font-semibold">设置</div>
+        {settingsGroups(devMode, me?.capabilities).map(({ title, links }) => (
+          <div key={title} role="group" aria-label={title} className="mt-6 space-y-1">
+            <div className="px-3 pb-1 text-meta font-medium text-ink-muted">{title}</div>
+            {links.map(({ to, label, icon: Icon }) => (
+              <NavLink key={to} to={to} className={({ isActive }) => isActive ? "ws-hub-link is-active" : "ws-hub-link"}>
+                <Icon size={16} strokeWidth={1.5} aria-hidden="true" />
+                {label}
+              </NavLink>
+            ))}
+          </div>
+        ))}
+        <div className="mt-4 border-t border-hairline pt-4">
+          <button type="button" className="ws-hub-link w-full" onClick={logout}>
+            <LogOut size={16} strokeWidth={1.5} aria-hidden="true" />
+            退出登录
+          </button>
+        </div>
+      </nav>
+      <div className="ws-settings-panel min-w-0">
+        <Outlet />
+      </div>
+    </div>
+  );
+}

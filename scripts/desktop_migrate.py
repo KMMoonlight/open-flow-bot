@@ -603,7 +603,7 @@ def migrate(operation, package, account, app_data, migration_id):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="按账号迁移 Wency 离线快照与附件")
+    parser = argparse.ArgumentParser(description="按账号迁移 open flow bot 离线快照与附件")
     commands = parser.add_subparsers(dest="operation", required=True)
     for name in ("preflight","export","import","verify","rollback"):
         sub = commands.add_parser(name)

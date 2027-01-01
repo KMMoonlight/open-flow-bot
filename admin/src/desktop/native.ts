@@ -1,3 +1,4 @@
+import { PRODUCT_NAME } from "@/brand";
 import { invoke } from "@tauri-apps/api/core";
 import { fetch as nativeFetch } from "@tauri-apps/plugin-http";
 import { save } from "@tauri-apps/plugin-dialog";
@@ -84,14 +85,14 @@ export async function serverSession(server: string, verify: boolean): Promise<De
     },
     async save(blob, name) {
       try {
-        const path = await save({ defaultPath: name.split(/[/\\:]/).pop() || "Wency" });
+        const path = await save({ defaultPath: name.split(/[/\\:]/).pop() || PRODUCT_NAME });
         if (path) await writeFile(path, new Uint8Array(await blob.arrayBuffer()));
       } catch {
         throw new Error("文件保存失败，请重新选择保存位置");
       }
     },
     notify(title, path) {
-      sendNotification({ title: "Wency", body: title, extra: { session, path } });
+      sendNotification({ title: PRODUCT_NAME, body: title, extra: { session, path } });
     },
     listen(navigate) {
       let active = true;

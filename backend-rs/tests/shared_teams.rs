@@ -344,7 +344,21 @@ async fn shared_teams_staged_files_and_atomic_post() {
     t.post("c", &files, input.clone(), 403).await;
     t.post("b", &files, json!({"name":"../foo.md","text":"draft"}), 400)
         .await;
+    let quota = |storage_bytes| {
+        db::account_limits::set_quota(
+            &t.state.db,
+            "member",
+            db::account_limits::UserQuota {
+                concurrency: None,
+                storage_bytes,
+            },
+        )
+    };
+    quota(Some(4)).await.unwrap();
+    t.post("b", &files, input.clone(), 413).await;
+    quota(Some(5)).await.unwrap();
     let file = t.post("b", &files, input, 201).await;
+    quota(None).await.unwrap();
     let path = format!("{files}/{}", file["id"].as_str().unwrap());
     t.get("a", &path, 404).await;
     t.get("b", &path, 404).await;
@@ -357,6 +371,10 @@ async fn shared_teams_staged_files_and_atomic_post() {
     t.post("b", &messages, invalid, 403).await;
     assert_eq!(t.count("SELECT COUNT(*) FROM shared_files").await, 1);
     assert_eq!(t.count("SELECT COUNT(*) FROM shared_messages").await, 0);
+    quota(Some(5)).await.unwrap();
+    t.post("b", &messages, send.clone(), 413).await;
+    assert_eq!(t.count("SELECT COUNT(*) FROM shared_messages").await, 0);
+    quota(None).await.unwrap();
     let a = t.post("b", &messages, send.clone(), 202).await;
     assert_eq!(t.get("a", "", 200).await[0]["unread_count"], 1);
     assert_eq!(t.get("b", "", 200).await[0]["unread_count"], 0);

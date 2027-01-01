@@ -1,8 +1,99 @@
 import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { button, capture, field, fixture, gate, until, visible } from './upgrade-fixture.mjs';
 
 const short = { width: 320, height: 620 };
+const desktop = { width: 1366, height: 768 };
+
+async function settingsNavigation(ctx) {
+  const path = await ctx.conversation('季度计划');
+  const tab = await ctx.page(path, false, true, ctx.alice, { width: 1366, height: 768 });
+  const side = tab.locator('.ws-sidebar');
+  const settings = side.getByRole('link', { name: '设置', exact: true });
+  const nav = tab.getByRole('navigation', { name: '设置分类' });
+  const link = name => nav.getByRole('link', { name, exact: true });
+  const theme = tab.getByRole('group', { name: '外观主题' });
+  const heading = async name => {
+    await tab.getByRole('heading', { name, level: 1, exact: true }).waitFor();
+    assert.equal(await tab.getByRole('heading', { level: 1 }).count(), 1);
+    assert.equal(await nav.locator('[aria-current="page"]').innerText(), name);
+    assert.ok(await tab.locator('main').evaluate(el => el.scrollWidth <= el.clientWidth));
+  };
+  const writes = [];
+  tab.on('request', req => {
+    if (req.method() === 'PUT' && req.url().endsWith('/v1/settings')) writes.push(req.postDataJSON().values);
+  });
+  await field(tab, '消息内容').fill('未发送的草稿');
+  assert.equal(await side.locator('.ws-side-footer a, .ws-side-footer button, .ws-side-footer summary').count(), 1);
+  assert.equal(await side.getByRole('link', { name: '历史对话' }).count(), 0);
+  await tab.route('**/v1/settings', route => route.fulfill({ status: 503, json: { detail: '读取偏好失败' } }), { times: 1 });
+  await settings.press('Enter');
+  await heading('偏好设置');
+  await visible(tab, '读取偏好失败');
+  assert.deepEqual(await nav.getByRole('group', { name: '工作空间' }).getByRole('link').allTextContents(), ['偏好设置', '历史对话']);
+  assert.deepEqual(await nav.getByRole('group', { name: '个人账号' }).getByRole('link').allTextContents(), ['账号与安全', '登录设备']);
+  await button(theme, '深色').click();
+  assert.equal(await tab.locator('html').getAttribute('data-theme'), 'dark');
+  await button(tab.getByRole('alert'), '重试').click();
+  const developer = tab.getByRole('switch', { name: '开发者选项' });
+  await developer.waitFor();
+  await tab.reload();
+  await developer.waitFor();
+  assert.equal(await button(theme, '深色').getAttribute('aria-pressed'), 'true');
+  await capture(ctx, tab, 'ui-settings-dark');
+  await button(theme, '深色').press('ArrowLeft');
+  assert.equal(await tab.locator('html').getAttribute('data-theme'), 'light');
+  await button(theme, '跟随系统').click();
+  await tab.emulateMedia({ colorScheme: 'dark' });
+  await tab.locator('html[data-theme="dark"]').waitFor();
+  await tab.emulateMedia({ colorScheme: 'light' });
+  await tab.locator('html[data-theme="light"]').waitFor();
+  assert.ok(await button(tab, '保存偏好').isDisabled());
+  await capture(ctx, tab, 'ui-settings-nav');
+  await developer.click();
+  await link('服务与凭证').click();
+  await heading('服务与凭证');
+  await link('偏好设置').click();
+  await developer.click();
+  await link('服务与凭证').waitFor({ state: 'detached' });
+  await link('账号与安全').click();
+  await heading('账号与安全');
+  const avatar = button(tab, '更换头像');
+  const face = tab.getByRole('radio', { name: '人物 3' });
+  await avatar.click();
+  await face.check();
+  await tab.keyboard.press('Escape');
+  await until(() => avatar.evaluate(el => el === document.activeElement), 'avatar focus');
+  assert.deepEqual(writes, []);
+  await avatar.press('Enter');
+  await face.check();
+  await button(tab, '保存头像').click();
+  await visible(tab, '头像已更新');
+  assert.deepEqual(writes, [{ user_avatar: 'face:3' }]);
+  assert.equal((await ctx.request('/me')).user.avatar, 'face:3');
+  await link('登录设备').press('Enter');
+  await heading('登录设备');
+  await visible(tab, '当前设备');
+  await link('历史对话').click();
+  await heading('历史对话');
+  const query = field(tab, '搜索标题或最近消息');
+  await query.fill('季度');
+  await query.dispatchEvent('keydown', { key: 'Enter', isComposing: true });
+  await tab.waitForURL(url => url.searchParams.get('q') === '季度');
+  await tab.reload();
+  assert.equal(await query.inputValue(), '季度');
+  await tab.locator('.ws-conversation-list').getByRole('link', { name: /季度计划/ }).click();
+  await tab.waitForURL('**' + path);
+  assert.equal(await field(tab, '消息内容').inputValue(), '未发送的草稿');
+  await settings.click();
+  await button(nav, '退出登录').click();
+  await tab.waitForURL('**/login');
+  assert.equal(await tab.evaluate(() => localStorage.getItem('wency.console.token')), null);
+  await tab.close();
+  console.log('设置分类、加载重试、主题、开发者选项、头像、设备、历史对话、草稿与退出登录通过');
+}
 
 async function checkTargets(...locators) {
   for (const locator of locators) {
@@ -142,18 +233,19 @@ async function developerOptions(ctx, viewport) {
   const memory = tab.getByRole('switch', { name: '自动记忆' });
   const scheduler = tab.getByRole('switch', { name: '暂停调度器' });
   await checkTargets(memory, scheduler, toggle);
-  const policy = await tab.getByLabel('审批模式').boundingBox();
+  const policy = await tab.getByLabel('审批模式').elementHandle();
   for (const control of [memory, scheduler, toggle]) {
     const name = await control.getAttribute('aria-label');
-    const label = await tab.getByText(name, { exact: true }).boundingBox();
-    const box = await control.boundingBox();
+    const label = await tab.getByText(name, { exact: true }).elementHandle();
+    const [box, text, select] = await control.evaluate((el, elements) =>
+      [el, ...elements].map(node => node.getBoundingClientRect().toJSON()), [label, policy]);
     if (mobile) {
-      assert.ok(Math.abs(box.x + box.width - policy.x - policy.width) <= 1, name + ' 与选择框右侧对齐');
+      assert.ok(Math.abs(box.right - select.right) <= 1, name + ' 与选择框右侧对齐');
     } else {
-      const gap = box.x - label.x - label.width;
+      const gap = box.x - text.right;
       assert.ok(gap >= 8 && gap <= 24, name + ' 应紧邻开关');
       if (control !== toggle) {
-        assert.ok(Math.abs(box.y + box.height / 2 - policy.y - policy.height / 2) <= 1, name + ' 与审批模式同排');
+        assert.ok(Math.abs(box.y + box.height / 2 - select.y - select.height / 2) <= 1, name + ' 与审批模式同排');
       }
     }
   }
@@ -190,7 +282,7 @@ async function password(ctx) {
   await request('/users', { name: username, password: current }, owner);
   const user = await request('/auth/login', { username, password: current });
   await request('/settings', { values: { approval_mode: 'off', approval_enabled: true, system_prompt: '保持原样' } }, { token: user.token, method: 'PUT' });
-  const tab = await page('/settings', false, false, user);
+  const tab = await page('/settings', false, false, user, desktop);
   assert.equal(await tab.getByLabel('审批模式').inputValue(), 'off');
   const writes = [];
   tab.on('request', req => {
@@ -215,11 +307,47 @@ async function password(ctx) {
   assert.equal(saved.approval_enabled, true);
   assert.equal(saved.approval_mode, 'off');
   await tab.close();
+
+  await request('/users/' + fresh.user_id, { role: 'admin' }, { ...owner, method: 'PATCH' });
+  const admin = await page('/admin/account', false, false, fresh, desktop);
+  await admin.waitForURL('**/admin/users');
+  const self = admin.getByRole('row').filter({ hasText: '当前用户' });
+  const change = button(self, '修改密码');
+  await change.waitFor();
+  assert.deepEqual((await self.getByRole('cell').allTextContents()).slice(3, 6), ['0', '$0.00', '0 B']);
+  const dialog = admin.getByRole('dialog', { name: '修改 ' + username + ' 的密码' });
+  const submitted = [];
+  admin.on('request', req => {
+    if (['POST', 'PATCH', 'PUT'].includes(req.method())) submitted.push(new URL(req.url()).pathname);
+  });
+  await change.click();
+  const oldPassword = dialog.getByLabel('当前密码', { exact: true });
+  await oldPassword.and(admin.locator(':focus')).waitFor();
+  await admin.keyboard.press('Escape');
+  await change.and(admin.locator(':focus')).waitFor();
+  await change.press('Enter');
+  await oldPassword.fill(next);
+  const updated = randomUUID();
+  await dialog.getByLabel('新密码', { exact: true }).fill(updated);
+  const confirm = dialog.getByLabel('确认新密码', { exact: true });
+  await confirm.fill('different-password');
+  await button(dialog, '更新密码').click();
+  await visible(dialog, '请再次输入相同的密码');
+  await confirm.and(admin.locator(':focus')).waitFor();
+  assert.deepEqual(submitted, []);
+  await confirm.fill(updated);
+  const savedPassword = admin.waitForResponse(r => r.url().endsWith('/v1/auth/password'), { timeout: 30000 });
+  await confirm.press('Enter');
+  assert.equal((await savedPassword).status(), 200);
+  await change.and(admin.locator(':focus')).waitFor();
+  assert.deepEqual(submitted, ['/v1/auth/password']);
+  assert.equal((await request('/auth/login', { username, password: updated })).user_id, fresh.user_id);
+  await admin.close();
 }
 
 async function roles(ctx) {
   const { request, page, owner, bob } = ctx;
-  const tab = await page('/admin/users', false, false, owner);
+  const tab = await page('/admin/users', false, false, owner, desktop);
   const change = button(tab, '更改 Beta 的角色');
   const dialog = tab.getByRole('dialog', { name: '更改角色' });
   const role = async () => (await request('/users', undefined, owner)).users.find(u => u.id === bob.user_id).role;
@@ -244,14 +372,6 @@ async function roles(ctx) {
   await visible(dialog, '普通用户 → 管理员');
   assert.equal(await role(), 'user');
   assert.deepEqual(writes.splice(0), [{ role: 'admin' }]);
-  const usage = async (screen, account) => {
-    const card = screen.locator('main .card').filter({ hasText: '当前账号用量与活动' });
-    const { user } = await request('/me', undefined, account);
-    const { conversations } = await request('/metrics', undefined, account);
-    await visible(card, user.name);
-    await visible(card.getByText('对话数', { exact: true }).locator('..'), String(conversations));
-    return conversations;
-  };
   let promoted;
   for (const [label, target] of [['设为管理员', 'admin'], ['改为普通用户', 'user']]) {
     if (target === 'user') {
@@ -266,45 +386,38 @@ async function roles(ctx) {
     if (target === 'admin') {
       const [assistant] = await request('/bots', undefined, bob);
       await request('/conversations', { bot_id: assistant.id, title: '仅 Beta 可见' }, bob);
-      promoted = await page('/admin/', false, false, bob);
-      assert.equal(await usage(promoted, bob), 1);
-      await visible(promoted.locator('main'), '新建对话');
+      promoted = await page('/admin/', false, false, bob, desktop);
+      assert.equal((await request('/metrics', undefined, bob)).conversations, 1);
+      await visible(promoted, '全站用量');
+      await visible(promoted, '这段时间暂无 Token 用量');
+      assert.equal(await promoted.getByText('新建对话', { exact: true }).count(), 0);
       assert.equal(await promoted.getByText('设为管理员', { exact: true }).count(), 0);
     }
   }
+  await request('/admin/usage', undefined, { ...bob, status: 403 });
+  const denied = promoted.waitForResponse(response => response.url().includes('/v1/admin/usage?days='));
+  await button(promoted, '刷新').click();
+  assert.equal((await denied).status(), 403);
+  await visible(promoted, '使用管理员账号进入管理后台');
+  assert.equal(await promoted.getByRole('slider').count(), 0);
   await promoted.reload();
   await visible(promoted, '使用管理员账号进入管理后台');
-  await promoted.getByRole('link', { name: '进入用户端' }).click();
-  await promoted.getByRole('heading', { name: '开始一项工作' }).waitFor();
+  assert.equal(await promoted.getByRole('link').count(), 0);
+  await button(promoted, '切换账号').click();
+  await promoted.waitForURL('**/admin/login');
+  await promoted.getByRole('heading', { name: '登录管理后台' }).waitFor();
+  assert.equal(await promoted.getByRole('link').count(), 0);
+  await capture(ctx, promoted, 'admin-login');
   await promoted.close();
   assert.deepEqual(writes, [{ role: 'admin' }, { role: 'user' }]);
   await tab.close();
-  const overview = await page('/admin/', false, false, owner);
-  assert.equal(await usage(overview, owner), 0);
-  await overview.getByText(/实例运行时间/).waitFor();
-  await visible(overview, '改为普通用户');
-  await visible(overview, '设为管理员');
-  await capture(ctx, overview, 'ui-overview');
-  await overview.getByRole('link', { name: '查看审计日志' }).click();
-  const filter = overview.getByLabel('精确筛选操作标识');
-  await filter.fill('user.updated');
-  await visible(overview, '最近 2 条记录');
-  const demotion = overview.locator('tbody tr').filter({ hasText: '改为普通用户' });
-  await visible(demotion, 'user.updated');
-  const detail = demotion.getByRole('button');
-  await detail.click();
-  assert.equal(await detail.getAttribute('aria-expanded'), 'true');
-  const evidence = overview.locator('tbody tr[id^="audit-"]');
-  await visible(evidence, bob.user_id);
-  assert.equal(JSON.parse(await evidence.locator('pre').innerText()).role, 'user');
-  await capture(ctx, overview, 'ui-audit', 'table');
-  await detail.click();
-  assert.equal(await detail.getAttribute('aria-expanded'), 'false');
-  await filter.fill('user.unknown');
-  await visible(overview, '没有匹配的操作');
-  await button(overview, '清除筛选').click();
-  await visible(overview, '创建用户');
-  assert.equal(await filter.inputValue(), '');
+  const overview = await page('/admin/', false, false, owner, desktop);
+  assert.equal((await request('/metrics', undefined, owner)).conversations, 0);
+  await visible(overview, '全站用量');
+  await visible(overview, '实例服务');
+  assert.equal(await overview.getByText(/审计日志|当前账号最近活动/).count(), 0);
+  const { entries } = await request('/audit?action=user.updated', undefined, owner);
+  assert.deepEqual(entries.filter(entry => entry.target === bob.user_id).map(entry => entry.detail.role), ['user', 'admin']);
   await overview.close();
 }
 
@@ -409,7 +522,8 @@ async function lists(ctx) {
   await button(tab, '打开菜单').tap();
   const nav = tab.getByRole('navigation', { name: '常用功能' });
   assert.deepEqual(await nav.getByRole('link').evaluateAll(items => items.map(el => el.getAttribute('href'))), ['/skills', '/mcp', '/jobs']);
-  await tab.getByRole('link', {name: '历史对话', exact: true}).tap();
+  await tab.getByRole('link', {name: '设置', exact: true}).tap();
+  await main.getByRole('link', {name: '历史对话', exact: true}).tap();
   const query = field(tab, '搜索标题或最近消息');
   await query.pressSequentially('context123456');
   assert.equal(await query.inputValue(), 'context123456');
@@ -444,7 +558,442 @@ async function lists(ctx) {
   await tab.close();
 }
 
+function seedUsage(ctx) {
+  const db = new DatabaseSync(join(ctx.root, 'data', 'db', 'agent.db'));
+  try {
+    db.exec('PRAGMA busy_timeout=5000; BEGIN IMMEDIATE');
+    const charge = db.prepare("INSERT INTO model_charges(id,user_id,day,amount_micros,settled) VALUES(?,?,?,?,1)");
+    const record = db.prepare(`INSERT INTO inference_requests(user_id,request_id,device_id,request_hash,charge_id,
+      model_id,provider,model,status,settlement,price_input,price_output,amount_micros,token_hold,input_tokens,output_tokens,created_at)
+      VALUES(?,?,'fixture','fixture',?,'test','fixture','test','completed','settled',1,1,?,0,?,?,?)`);
+    const now = Date.now();
+    const series = [12500, 18300, 7400, 15600, 21900, 9200, 13200, 8600, 4500, 16200, 9000, 14300];
+    for (const [index, volume] of series.entries()) {
+      const day = new Date(now - index * 86400000).toISOString().slice(0, 10);
+      for (const [user, share] of [[ctx.alice, 5], [ctx.bob, 3], [ctx.owner, 2]]) {
+        for (let n = 0; n <= index % 3; n++) {
+          const id = randomUUID();
+          const tokens = volume * share;
+          charge.run(id, user.user_id, day, tokens * 2);
+          record.run(user.user_id, id, id, tokens * 2, tokens, tokens / 2, day + 'T00:00:00.000Z');
+        }
+      }
+    }
+    const historical = randomUUID();
+    const priorDay = new Date(now - 40 * 86400000).toISOString().slice(0, 10);
+    charge.run(historical, ctx.bob.user_id, priorDay, 1_250_000_000);
+    record.run(ctx.bob.user_id, historical, historical, 1_250_000_000, 1_000_000_000, 250_000_000, priorDay + 'T00:00:00.000Z');
+    db.exec('COMMIT');
+  } finally {
+    db.close();
+  }
+}
+
+async function usageCharts(ctx, tab, gateway) {
+  const slider = tab.getByRole('slider');
+  const period = tab.getByRole('group', { name: '统计周期' });
+  const metrics = tab.getByRole('group', { name: '趋势指标' });
+  const data = await ctx.request('/admin/usage', undefined, ctx.owner);
+  assert.equal(data.daily.length, 7);
+  assert.equal(data.top_users[0].name, 'Alpha');
+  const tokens = data.daily.reduce((sum, day) => sum + day.tokens, 0);
+  await button(metrics, 'Token 用量 ' + tokens.toLocaleString('zh-CN')).waitFor();
+  assert.equal(await metrics.getByRole('button').count(), gateway ? 4 : 5);
+  assert.equal(await tab.getByRole('listitem').first().getByText('Alpha', { exact: true }).count(), 1);
+  if (gateway) {
+    const total = tab.getByText('1.25B tokens', { exact: true });
+    assert.equal(await total.getAttribute('title'), '1,254,189,500 tokens');
+  }
+  await capture(ctx, tab, 'admin-overview-' + mode, 'main');
+  assert.ok(await tab.evaluate(() => document.documentElement.scrollHeight <= innerHeight));
+  await slider.press('Home');
+  assert.equal(await slider.getAttribute('aria-valuenow'), '1');
+  await slider.press('ArrowRight');
+  assert.equal(await slider.getAttribute('aria-valuetext'), data.daily[1].date + '，Token 用量 ' + data.daily[1].tokens.toLocaleString('zh-CN'));
+  await metrics.getByRole('button', { name: /^推理请求/ }).click();
+  await visible(tab, '推理请求趋势');
+  await tab.route('**/v1/admin/usage?days=30', route => route.fulfill({ status: 503, json: { detail: '用量暂时无法加载' } }), { times: 1 });
+  await button(period, '近 30 天').click();
+  await visible(tab, '用量暂时无法加载');
+  assert.equal(await slider.count(), 0);
+  await button(tab, '重试').click();
+  await slider.waitFor();
+  assert.equal(await slider.getAttribute('aria-valuemax'), '30');
+  await slider.hover({ position: { x: 1, y: 2 } });
+  await tab.locator('[role="slider"][aria-valuenow="1"]').waitFor();
+  assert.match(await slider.getAttribute('aria-valuetext'), /推理请求 0$/);
+  await metrics.getByRole('button', { name: /^活跃用户/ }).click();
+  await visible(tab, '活跃用户趋势');
+  await metrics.getByRole('button', { name: /费用/ }).click();
+  await visible(tab, gateway ? '已结算费用趋势' : '估算费用趋势');
+  await capture(ctx, tab, 'admin-period-' + mode, 'main');
+  const refreshed = tab.waitForResponse(r => r.url().endsWith('/v1/admin/usage?days=30'));
+  await button(tab, '刷新').click();
+  assert.ok((await refreshed).ok());
+  assert.equal(await button(period, '近 30 天').getAttribute('aria-pressed'), 'true');
+}
+
+async function individualQuota(ctx, tab, gateway) {
+  const trigger = button(tab, '设置 Alpha 的配额');
+  const dialog = tab.getByRole('dialog', { name: '设置 Alpha 的配额' });
+  const limit = dialog.getByRole('spinbutton', { name: gateway ? '并发推理请求上限' : '并发对话轮次上限' });
+  const size = dialog.getByRole('spinbutton', { name: '文件存储上限' });
+  const unit = dialog.getByRole('combobox', { name: '单位' });
+  const save = button(dialog, '保存配额');
+  const path = '/users/' + ctx.alice.user_id;
+  const read = () => ctx.request('/users', undefined, ctx.owner);
+  const inherited = { concurrency: null, storage_bytes: null };
+  await trigger.click();
+  await limit.and(tab.locator(':focus')).waitFor();
+  assert.equal(await limit.inputValue(), '');
+  assert.equal(await size.inputValue(), '');
+  assert.ok(await save.isDisabled());
+  await tab.keyboard.press('Escape');
+  await trigger.and(tab.locator(':focus')).waitFor();
+  await trigger.press('Enter');
+  await limit.fill('0');
+  await save.click();
+  assert.ok(await limit.evaluate(el => document.activeElement === el && el.validity.rangeUnderflow));
+  await limit.fill('2');
+  await size.fill('5');
+  await unit.selectOption({ label: 'GB' });
+  await capture(ctx, tab, 'admin-quota-' + mode, 'main,[role="dialog"]');
+  await unit.selectOption({ label: 'KB' });
+  await size.fill('1');
+  await tab.route('**/v1' + path, route => route.fulfill({ status: 503, json: { detail: '暂时无法保存配额' } }), { times: 1 });
+  await save.click();
+  await visible(dialog, '暂时无法保存配额');
+  assert.equal(await size.inputValue(), '1');
+  assert.equal(await limit.inputValue(), '2');
+  const submitted = tab.waitForResponse(r => r.url().endsWith('/v1' + path) && r.request().method() === 'PATCH');
+  await size.press('Enter');
+  const response = await submitted;
+  assert.ok(response.ok());
+  const quota = { concurrency: 2, storage_bytes: 1024 };
+  assert.deepEqual(response.request().postDataJSON(), { quota });
+  await dialog.waitFor({ state: 'hidden' });
+  const { users } = await read();
+  for (const user of users) assert.deepEqual(user.quota, user.id === ctx.alice.user_id ? quota : inherited);
+  const usage = await ctx.request(path + '/resources', undefined, ctx.owner);
+  assert.equal(usage.files_bytes, 1536);
+  assert.equal(usage.files_limit, 1024);
+  if (!gateway) {
+    const form = new FormData();
+    form.append('file', new Blob(['extra'], { type: 'text/plain' }), '新增文件.txt');
+    await ctx.request('/files', form, { ...ctx.alice, status: 413 });
+  }
+  await tab.reload();
+  await trigger.click();
+  assert.equal(await limit.inputValue(), '2');
+  assert.equal(await size.inputValue(), '1');
+  assert.equal(await unit.inputValue(), '1024');
+  await button(dialog, '恢复默认').click();
+  assert.equal(await limit.inputValue(), '');
+  assert.equal(await size.inputValue(), '');
+  await save.click();
+  await dialog.waitFor({ state: 'hidden' });
+  assert.deepEqual((await read()).users.find(user => user.id === ctx.alice.user_id).quota, inherited);
+  if (!gateway) {
+    const file = await ctx.upload('恢复后上传.txt', 'extra');
+    await ctx.request('/files/' + file.id, null, { method: 'DELETE' });
+  }
+}
+
+async function adminModes(ctx) {
+  seedUsage(ctx);
+  await ctx.upload('用量样例.txt', 'a'.repeat(1536));
+  await ctx.upload('用量副本.txt', 'a'.repeat(1536));
+  await ctx.request('/config', { values: { BACKUP_KEEP: '12', OPENAI_API_KEY: randomUUID() } }, { ...ctx.owner, method: 'PUT' });
+  for (const gateway of [false, true]) {
+    mode = gateway ? 'gateway' : 'full';
+    await ctx.restart();
+    const tab = await ctx.page('/admin/', false, false, ctx.owner, desktop);
+    await tab.emulateMedia({ reducedMotion: 'reduce', colorScheme: gateway ? 'dark' : 'light' });
+    const requests = [];
+    const writes = [];
+    tab.on('request', req => {
+      const path = new URL(req.url()).pathname;
+      if (path.startsWith('/v1/')) requests.push(path);
+      if (path === '/v1/config' && req.method() === 'PUT') writes.push(req.postDataJSON().values);
+    });
+    const nav = tab.getByRole('navigation', { name: '管理后台' });
+    const sidebar = tab.locator('aside');
+    const version = 'v' + ctx.owner.server_version;
+    const check = async (name, title = name) => {
+      await tab.getByRole('heading', { level: 1, name: title, exact: true }).waitFor();
+      assert.equal(await tab.title(), 'OpenFlow');
+      const brand = sidebar.getByText('OpenFlow', { exact: true });
+      const logo = brand.locator('img');
+      const label = brand.locator('..').getByText(version, { exact: true });
+      await label.waitFor();
+      assert.ok(await label.evaluate(el => el.scrollWidth <= el.clientWidth));
+      assert.equal(await tab.locator('main').getByText(/^v\d+\.\d+/).count(), 0);
+      const icon = await tab.locator('link[rel="icon"]').evaluate(link => link.href);
+      assert.equal(await logo.evaluate(async img => {
+        await img.decode();
+        return img.currentSrc;
+      }), icon);
+      assert.equal(await tab.locator('h1:visible').count(), 1);
+      assert.deepEqual(await nav.getByRole('link').allTextContents(), ['总览', '用户', '模型']);
+      assert.deepEqual(await sidebar.getByRole('button').evaluateAll(buttons => buttons.map(b => b.getAttribute('aria-label'))),
+        ['主题：跟随系统', '退出登录']);
+      assert.equal(await tab.locator('a[href="/"], a[href="/login"]').count(), 0);
+      assert.equal(await nav.locator('[aria-current="page"]').innerText(), name);
+      assert.ok(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    };
+    const services = tab.getByRole('status', { name: '服务状态' });
+    const service = label => services.getByText(label, { exact: true }).locator('..');
+    const overview = async () => {
+      await check('总览', gateway ? '网关总览' : '总览');
+      await visible(service('实例服务'), '正常');
+      if (gateway) await visible(tab, '累计推理');
+      assert.deepEqual(await services.locator(':scope > div').allTextContents(),
+        gateway ? ['实例服务正常'] : ['实例服务正常', '数据库正常', '执行器正常']);
+      assert.equal(await tab.getByText(/当前账号用量|实例运行时间|对话准备情况|浏览器服务|运行正常|服务降级/).count(), 0);
+      assert.equal(await tab.locator('.ui-page-header').innerText(), gateway ? '网关总览' : '总览');
+    };
+    const home = await nav.getByRole('link', { name: '总览' }).evaluate(link => link.href);
+    if (gateway) await tab.evaluate(() => localStorage.setItem('wency.admin.density', 'compact'));
+    await tab.route('**/v1/health', route => route.fulfill({ status: 503, json: { detail: '实例状态暂时不可用' } }), { times: 1 });
+    await tab.reload();
+    await visible(tab, '实例状态暂时不可用');
+    assert.equal(await sidebar.getByText(/^v\d+\.\d+/).count(), 0);
+    await button(tab, '重试').click();
+    await overview();
+    await button(sidebar, '主题：跟随系统').click();
+    await button(sidebar, '主题：深色').click();
+    await button(sidebar, '主题：浅色').click();
+    await tab.locator(gateway ? 'html[data-theme="dark"]' : 'html[data-theme="light"]').waitFor();
+    for (const path of ['backups', 'plugins', 'audit', 'api-docs']) {
+      await tab.goto(new URL('/admin/' + path + '?old=1', tab.url()).href);
+      await tab.waitForURL(home);
+      await overview();
+    }
+    await usageCharts(ctx, tab, gateway);
+    const chart = await tab.getByRole('slider').boundingBox();
+    const row = await services.boundingBox();
+    assert.ok(row.y > chart.y + chart.height && row.y + row.height <= desktop.height);
+    if (!gateway) {
+      await tab.route('**/v1/health', async route => {
+        const response = await route.fetch();
+        await route.fulfill({ response, json: { ...await response.json(), version: '1.2.3-rc.1', status: 'degraded', executor: false, browser: false } });
+      }, { times: 1 });
+      await button(tab, '刷新').click();
+      await visible(service('实例服务'), '降级');
+      await visible(sidebar, 'v1.2.3-rc.1');
+      await visible(service('执行器'), '离线');
+      assert.equal(await tab.getByText(/浏览器服务/).count(), 0);
+      assert.equal(await tab.locator('.ui-page-header').innerText(), '总览');
+      assert.deepEqual(await services.locator(':scope > div').allTextContents(), ['实例服务降级', '数据库正常', '执行器离线']);
+      await button(tab, '刷新').click();
+      await overview();
+    }
+    assert.deepEqual(requests.filter(path => ['/v1/users', '/v1/metrics', '/v1/workspace/start', '/v1/models'].includes(path)), []);
+    await ctx.request('/admin/usage', undefined, { ...ctx.alice, status: 403 });
+    await nav.getByText('用户').click();
+    await check('用户');
+    const table = tab.getByRole('table');
+    const alpha = table.getByRole('row').filter({ hasText: 'Alpha' });
+    await visible(alpha, '1.5 KB');
+    assert.deepEqual(await table.getByRole('columnheader').allTextContents(), [
+      '用户', '角色', '状态', '累计 Token 用量', gateway ? '累计已结算费用' : '累计估算费用', '文件占用', '创建时间', '操作',
+    ]);
+    assert.deepEqual((await alpha.getByRole('cell').allTextContents()).slice(3, 6), ['2.09M', '$2.79', '1.5 KB']);
+    for (const [name, short, exact] of [['Default', '837.9K', '837,900'], ['Alpha', '2.09M', '2,094,750'], ['Beta', '1.25B', '1,251,256,850']]) {
+      const cell = table.getByRole('row').filter({ hasText: name }).getByRole('cell', { name: exact, exact: true });
+      assert.equal(await cell.innerText(), short);
+      assert.equal(await cell.getAttribute('title'), exact);
+    }
+    await visible(table.getByRole('row').filter({ hasText: 'Beta' }), '0 B');
+    assert.equal(await tab.getByRole('button', { name: /资源/ }).count(), 0);
+    assert.equal(await tab.getByRole('region', { name: '账号资源' }).count(), 0);
+    assert.equal(requests.filter(path => path === '/v1/users').length, 1);
+    await capture(ctx, tab, 'admin-users-' + mode, 'main,main .overflow-x-auto');
+    const checkWidth = async () => {
+      assert.deepEqual(await table.locator('th,td').evaluateAll(cells => cells
+        .filter(cell => cell.scrollWidth > cell.clientWidth + 1).map(cell => cell.textContent)), []);
+    };
+    await checkWidth();
+    assert.equal(await alpha.getByRole('cell').first().evaluate(cell => getComputedStyle(cell).paddingTop), '12px');
+    assert.equal(await nav.getByRole('link').first().evaluate(link => getComputedStyle(link).paddingTop), '8px');
+    await tab.route('**/v1/users', route => route.fulfill({ status: 503, json: { detail: '暂时无法加载用户列表' } }), { times: 1 });
+    await button(tab, '刷新').click();
+    await visible(tab, '暂时无法加载用户列表');
+    await button(tab, '重试').click();
+    await visible(alpha, '2.09M');
+    assert.equal(requests.filter(path => path === '/v1/users').length, 3);
+    assert.deepEqual(requests.filter(path => path.endsWith('/resources')), []);
+    await button(tab, '新建用户').click();
+    const name = tab.getByRole('dialog').getByLabel('名称', { exact: true });
+    await name.focus();
+    await capture(ctx, tab, 'admin-create-' + mode);
+    const ime = await tab.context().newCDPSession(tab);
+    await ime.send('Input.imeSetComposition', { text: '临时用户', selectionStart: 4, selectionEnd: 4 });
+    await ime.send('Input.insertText', { text: '临时用户' });
+    assert.equal(await name.inputValue(), '临时用户');
+    await ime.detach();
+    await tab.keyboard.press('Escape');
+    await button(tab, '新建用户').and(tab.locator(':focus')).waitFor();
+    await individualQuota(ctx, tab, gateway);
+    for (const [action, title] of [['设置密码', '设置 Alpha 的密码'], ['禁用', '停用用户'], ['删除', '删除用户']]) {
+      const trigger = button(alpha, action);
+      await trigger.click();
+      await tab.getByRole('dialog', { name: title }).waitFor();
+      await tab.keyboard.press('Escape');
+      await trigger.and(tab.locator(':focus')).waitFor();
+    }
+    await nav.getByText('模型').press('Enter');
+    await check('模型');
+    assert.equal(await tab.getByRole('group', { name: '模型分区' }).count(), 0);
+    const clients = tab.getByRole('table', { name: '供应商列表', exact: true });
+    const catalog = name => tab.getByRole('table', { name: name + ' 的模型列表', exact: true });
+    const providerRow = name => clients.getByRole('row').filter({ has: button(tab, '查看 ' + name + ' 的模型') });
+    await catalog('OpenAI 兼容').getByText('queue-fixture', { exact: true }).waitFor();
+    await checkWidth();
+    await tab.mouse.move(0, 0);
+    await tab.getByText('Alpha 的配额已生效', { exact: true }).waitFor({ state: 'hidden' });
+    await capture(ctx, tab, 'admin-models-' + mode, 'main,.table-shell');
+    await providerRow('OpenAI Responses').getByRole('cell').nth(1).click();
+    await catalog('OpenAI Responses').waitFor();
+    assert.equal(await catalog('OpenAI 兼容').count(), 0);
+    assert.equal(await button(clients, '查看 OpenAI Responses 的模型').getAttribute('aria-pressed'), 'true');
+    await tab.reload();
+    await catalog('OpenAI Responses').waitFor();
+    await button(clients, '查看 OpenAI 兼容 的模型').press('Enter');
+    await catalog('OpenAI 兼容').waitFor();
+    const addProvider = button(tab, '添加供应商');
+    await addProvider.click();
+    const editor = tab.getByRole('dialog');
+    await editor.getByLabel('名称', { exact: true }).and(tab.locator(':focus')).waitFor();
+    await capture(ctx, tab, 'admin-providers-' + mode);
+    const providerName = editor.getByLabel('名称', { exact: true });
+    const input = await tab.context().newCDPSession(tab);
+    await input.send('Input.imeSetComposition', { text: '临时服务', selectionStart: 4, selectionEnd: 4 });
+    await input.send('Input.insertText', { text: '临时服务' });
+    await input.detach();
+    await button(editor, '添加').click();
+    await editor.getByText(/名称需用字母或数字开头/).waitFor();
+    assert.equal(await providerName.inputValue(), '临时服务');
+    await tab.keyboard.press('Escape');
+    await addProvider.and(tab.locator(':focus')).waitFor();
+    await button(providerRow('OpenAI 兼容'), '配置 OpenAI 兼容').click();
+    const key = editor.getByLabel('API Key', { exact: true });
+    assert.equal(await key.inputValue(), '');
+    await button(editor, '清除').click();
+    assert.ok(await key.isDisabled());
+    await button(editor, '撤销').click();
+    assert.ok(await key.isEnabled());
+    assert.ok(await button(editor, '保存').isDisabled());
+    await button(editor, '高级配置').click();
+    await button(editor, '收起高级').waitFor();
+    await capture(ctx, tab, 'admin-config-' + mode);
+    await button(editor, '取消').click();
+    await button(tab, '模型路由').click();
+    const sort = editor.getByRole('combobox', { name: '排序', exact: true });
+    await sort.waitFor();
+    await visible(editor, 'OpenRouter 路由偏好');
+    await capture(ctx, tab, 'admin-routing-' + mode);
+    assert.equal(await editor.getByText(/辅助模型|图像与视频/).count(), 0);
+    assert.equal(await editor.getByLabel('回退 Provider').count(), gateway ? 0 : 1);
+    const order = gateway ? 'price' : 'latency';
+    const initial = await sort.inputValue();
+    await sort.selectOption(order);
+    await button(editor, '取消').click();
+    assert.equal(writes.length, 0);
+    await button(tab, '模型路由').click();
+    assert.equal(await sort.inputValue(), initial);
+    await sort.selectOption(order);
+    await button(editor, '保存 (1)').click();
+    await editor.waitFor({ state: 'hidden' });
+    await tab.reload();
+    await button(tab, '模型路由').click();
+    assert.equal(await sort.inputValue(), order);
+    assert.deepEqual(writes.splice(0), [{ PROVIDER_ROUTING_SORT: order }]);
+    await button(editor, '取消').click();
+    await tab.goto(new URL('/admin/config', tab.url()).href);
+    await tab.waitForURL('**/admin/models');
+    await addProvider.waitFor();
+    await check('模型');
+    await nav.getByText('用户').click();
+    const userTabs = tab.getByRole('group', { name: '用户分区' });
+    await button(userTabs, '请求限流').click();
+    await visible(tab, 'API 请求限制');
+    await check('用户');
+    await capture(ctx, tab, 'admin-limits-' + mode);
+    assert.equal(await tab.getByText(/定时备份|长期记忆后端|事件保留天数|工具与安全|服务与调度/).count(), 0);
+    assert.equal(await tab.getByRole('switch', { name: '启用调度器' }).count(), 0);
+    assert.equal(await tab.getByText(/用户配额|单用户存储配额|单用户并发/).count(), 0);
+    await visible(tab, '每台设备的 API 请求');
+    await visible(tab, '每个 IP 的设备配对与登录');
+    await tab.getByText(/任意 10 分钟内最多尝试配对 5 次。登录和首次设置密码另计，合计最多 10 次/).waitFor();
+    const pairing = tab.getByRole('spinbutton', { name: '配对次数限制', exact: true });
+    await pairing.fill('0');
+    await visible(tab, '设备配对、登录和首次设置密码的次数不限。');
+    await pairing.fill('3');
+    await tab.getByText(/最多尝试配对 3 次。登录和首次设置密码另计，合计最多 6 次/).waitFor();
+    await tab.reload();
+    const limit = tab.getByRole('spinbutton', { name: '请求统计时长（秒）', exact: true });
+    await limit.fill('0');
+    await button(tab, '保存 (1)').click();
+    assert.ok(await limit.evaluate(el => document.activeElement === el && el.validity.rangeUnderflow));
+    assert.equal(writes.length, 0);
+    const value = gateway ? '3' : '2';
+    await limit.fill(value);
+    await tab.getByText(new RegExp('任意 ' + value + ' 秒内最多发送 240 次请求')).waitFor();
+    await tab.route('**/v1/config', route => route.fulfill({ status: 503, json: { detail: '配置暂时无法保存' } }), { times: 1 });
+    await button(tab, '保存 (1)').click();
+    await visible(tab, '配置暂时无法保存');
+    assert.equal(await limit.inputValue(), value);
+    const saving = gate();
+    await tab.route('**/v1/config', async route => {
+      await saving.hold();
+      await route.continue();
+    }, { times: 1 });
+    await button(tab, '保存 (1)').click();
+    await saving.wait;
+    try {
+      await limit.fill('4');
+    } finally {
+      saving.release();
+    }
+    await visible(tab, '部分配置已保存，重启 API 后生效。');
+    assert.equal(await limit.inputValue(), '4');
+    assert.ok(await button(tab, '保存 (1)').isEnabled());
+    assert.deepEqual(writes, Array(2).fill({ API_RATE_WINDOW_SECONDS: value }));
+    await button(tab, '重启 API').click();
+    await button(tab.getByRole('dialog'), '取消').click();
+    await tab.reload();
+    await button(userTabs, '请求限流').waitFor();
+    assert.equal(await limit.inputValue(), value);
+    assert.ok(await button(tab, '保存').isDisabled());
+    const config = await ctx.request('/config', undefined, ctx.owner);
+    const fields = config.sections.flatMap(section => section.groups.flatMap(group => group.fields));
+    assert.equal(fields.find(field => field.key === 'BACKUP_KEEP').value, '12');
+    assert.ok(fields.find(field => field.key === 'OPENAI_API_KEY').overridden);
+    assert.deepEqual(requests.filter(path => /^\/v1\/(audit|backups|plugins|openapi\.json|config\/restart)/.test(path)), []);
+    if (gateway) assert.deepEqual(requests.filter(path => /^\/v1\/(workspace|metrics|heartbeat)/.test(path)), []);
+    await tab.close();
+    await ctx.request('/config', { values: { API_RATE_WINDOW_SECONDS: null } }, { ...ctx.owner, method: 'PUT' });
+    console.log(mode, '总览图表、用户累计用量和文件去重、列表刷新重试、个人配额读写与恢复、后台导航、旧链接、模型路由和用户限流失败重试通过');
+  }
+}
+
+let mode = 'full';
 await fixture(async ctx => {
+  if (process.env.WENCY_TEST_ADMIN_ONLY) {
+    if (process.env.WENCY_TEST_ADMIN_ONLY !== 'navigation') {
+      await password(ctx);
+      await roles(ctx);
+    }
+    await adminModes(ctx);
+    return;
+  }
+  await settingsNavigation(ctx);
+  if (process.env.WENCY_TEST_SETTINGS_ONLY) {
+    await developerOptions(ctx, { width: 1366, height: 768 });
+    await executionLimits(ctx, { width: 1366, height: 768 }, 200, 150);
+    return;
+  }
   await executionLimits(ctx, { width: 1440, height: 1000 }, 200, 150);
   await executionLimits(ctx, { width: 390, height: 844 }, 150, 1000);
   await executionLimits(ctx, { width: 320, height: 395 }, 1000, 200);
@@ -453,9 +1002,10 @@ await fixture(async ctx => {
   await developerOptions(ctx, short);
   await password(ctx);
   await roles(ctx);
-  console.log('偏好范围、审批策略、修改密码、角色确认、审计详情与用量分区通过');
+  console.log('偏好范围、审批策略、修改密码、角色确认、权限与用量分区通过');
   await navigation(ctx, false);
   await navigation(ctx, true);
   await lists(ctx);
   console.log('桌面与触屏同名助手和同名对话切换、草稿恢复、键盘焦点、导航范围和筛选恢复通过');
-}, true, { releaseAll() {}, async onRequest() { return false; } });
+  await adminModes(ctx);
+}, true, { apiEnv: () => ({ WENCY_SERVER_MODE: mode }), releaseAll() {}, async onRequest() { return false; } });

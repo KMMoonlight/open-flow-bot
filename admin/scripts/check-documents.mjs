@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { execFileSync, spawn } from "node:child_process";
 import { createServer, request as forward } from "node:http";
-import { mkdtemp, readFile, readdir, writeFile, mkdir, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rename, writeFile, mkdir, rm } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -119,7 +119,7 @@ DocumentRoot "${storage}"
       await request(path, { ...link, scope: "../bad" }, { status: 400 });
       await request(path, { ...link, token: "invalid" }, { status: 403 });
       const c = await conversation("文档登记");
-      const pc = await page(c);
+      const pc = await page(c, false, true, alice, { width: 1366, height: 768 });
       await button(pc, "添加与工具").click();
       await button(pc, "云端文档").click();
       const connect = pc.getByRole("region", { name: "读取云端文档" });
@@ -172,7 +172,7 @@ DocumentRoot "${storage}"
       await pc.getByRole("link", { name: "打开已核对的文档" }).waitFor();
       const saved = (await reports()).drafts[0];
       assert.equal(saved.state, "sent");
-      const final = join(folder, "Wency-" + d.id + "-v1.zip");
+      const final = join(folder, "open-flow-bot-" + d.id + "-v1.zip");
       assert.equal(execFileSync("unzip", ["-p", final], { encoding: "utf8" }), "准备交付的合同摘要Same bytes in the ZIP");
       assert.equal(writes, 1);
       await capture(ctx, pc, "ux11-sent");
@@ -226,7 +226,17 @@ DocumentRoot "${storage}"
       const refreshed = (await reports()).drafts.find((v) => v.id === held.id);
       assert.equal((await submit(refreshed, "reconcile")).state, "sent");
       assert.equal(writes, 2);
-      assert.equal(await readFile(join(folder, "Wency-" + a.id + "-v" + revision.revision + ".md"), "utf8"), "更改后文档");
+      assert.equal(await readFile(join(folder, "open-flow-bot-" + a.id + "-v" + revision.revision + ".md"), "utf8"), "更改后文档");
+      uncertain = true;
+      const legacy = await submit(await submit(await make("旧版文档"), "confirm"), "send");
+      assert.equal(legacy.state, "uncertain");
+      const suffix = `${legacy.id}-v${legacy.approved_version}.md`;
+      await rename(join(folder, "open-flow-bot-" + suffix), join(folder, "Wency-" + suffix));
+      uncertain = false;
+      const recovered = await submit(legacy, "reconcile");
+      assert.equal(recovered.state, "sent");
+      assert.equal(recovered.receipt, root + "desk/Wency-" + suffix);
+      assert.equal(writes, 3);
       console.log(
         "PASS UX11.3 editing invalidates consent, new attachment rejected, uncertain receipt → read-back only, exact remote content"
       );
@@ -257,7 +267,7 @@ DocumentRoot "${storage}"
       const fresh = await submit(old, "edit", { body: pending.body });
       assert.equal(fresh.target_revision, again.revision);
       assert.equal(fresh.state, "draft");
-      assert.equal((await readdir(folder)).filter((n) => n.startsWith("Wency-")).length, 3);
+      assert.equal((await readdir(folder)).filter((n) => n.startsWith("open-flow-bot-")).length, 3);
       console.log("PASS UX11.4 definite failure → 320px retry, revoke, renew and fresh version-bound consent");
       await ctx.restart(true, { features: ["webdav_documents"] });
       const before = writes;

@@ -1,4 +1,4 @@
-# WencyBot 第二轮升级 · 在原对话里把工作做完
+# open flow bot 第二轮升级 · 在原对话里把工作做完
 
 **2026-12-30 · 第二批 UX02、UX03、UX04**　[回到升级手册](product-upgrade-v2.md#delivery) · [按步骤试用](#trial) · [本地复验](#verification) · [对照查看截图](acceptance/v2-02/index.html)
 
@@ -6,10 +6,10 @@
 
 ## 交互取舍
 
-| 用户遇到的事 | 成熟产品中的做法 | 本批在 Wency 的处理 |
+| 用户遇到的事 | 成熟产品中的做法 | 本批在 open flow bot 的处理 |
 | --- | --- | --- |
 | 写到一半想加要求 | Codex 区分等本轮结束再发的 Queue 与调整当前工作的 Steer。Mira 也区分排队和引导。[Codex 远程工作](https://developers.openai.com/blog/mastering-codex-remote-for-engineering) · [Mira 排队与引导](https://mira.pro/docs/zh/queue) | 点击发送或桌面按 Enter 沿用账号默认值。⌘Enter 或 Ctrl+Enter 只为本条使用另一种方式。补充绑定到原回合，在可加入的模型请求中生效。 |
-| 想看看进展、插问一句或恢复 | Claude Code 将临时侧问、主对话操作和恢复分开。[交互模式](https://code.claude.com/docs/en/interactive-mode) · [检查点](https://code.claude.com/docs/en/checkpointing) | 「执行过程」可展开查看工具回执。单独启用侧问后可向模型提问，明确要求转达才改变主对话。Wency 只在后端确认可以安全继续时提供对应入口。 |
+| 想看看进展、插问一句或恢复 | Claude Code 将临时侧问、主对话操作和恢复分开。[交互模式](https://code.claude.com/docs/en/interactive-mode) · [检查点](https://code.claude.com/docs/en/checkpointing) | 「执行过程」可展开查看工具回执。单独启用侧问后可向模型提问，明确要求转达才改变主对话。open flow bot 只在后端确认可以安全继续时提供对应入口。 |
 | 检查局部改动，要求再改 | 代码审阅在文件和差异附近看评论，工作区支持在当前上下文查看文件。[Codex 代码审阅](https://learn.chatgpt.com/docs/code-review?surface=app) · [Mira 工作区](https://mira.pro/docs/zh/workspace) | 代码按行、表格按格、文档按页和区域定位。关联修改沿用隔离对话和原有版本保护，用户留在原回复即可看到新版。 |
 
 这里记录公开文档中的行为和本项目的设计选择。验证用的是本项目的实际界面，未对外部产品进行同条件实机横测。

@@ -1,7 +1,7 @@
+import { ProviderManager } from "@/components/ProviderManager";
 import { animateList } from "@/components/listMotion";
 import { useMemo, useRef, useState } from "react";
-import { Link } from "react-router-dom";
-import { Cpu, RefreshCw, Save, Settings2, Trash2 } from "lucide-react";
+import { Plus, Save, Settings2, Star, Trash2 } from "lucide-react";
 import { useAuth } from "@/auth";
 import type { ModelOption } from "@/api-types/ModelOption";
 import type { ModelMenu } from "@/api-types/ModelMenu";
@@ -13,13 +13,12 @@ import {
   Button,
   Card,
   CardHeader,
-  EmptyState,
+  IconButton,
   ErrorBanner,
   Field,
   Input,
   LoadingRows,
   Modal,
-  PageHeader,
   Select,
   useToast,
 } from "@/components/ui";
@@ -66,6 +65,10 @@ function tokens(value?: number | null) {
   return value ? value.toLocaleString("en-US") : "未声明";
 }
 
+function specification(value: string) {
+  return value === "未声明" ? <span className="text-ink-muted" title={value} aria-label={value}>—</span> : value;
+}
+
 function CapabilityField({ label, declared, value, change }: {
   label: string;
   declared?: Flag;
@@ -93,6 +96,7 @@ function effortSummary(row: ModelRow) {
 }
 
 export function ModelsPage() {
+  useDocumentTitle("模型");
   const token = useAuth().token!;
   const toast = useToast();
   const forceRefresh = useRef(false);
@@ -104,14 +108,14 @@ export function ModelsPage() {
     return { ...list, options: menu.options };
   }, [token]);
   const settings = useAsync(
-    () => api.get<Settings>("/v1/settings", token),
+    signal => api.get<Settings>("/v1/settings", token, undefined, signal),
     [token],
   );
   const profiles = useAsync(
-    () => api.get<ModelProfilesResponse>("/v1/model-profiles", token),
+    signal => api.get<ModelProfilesResponse>("/v1/model-profiles", token, undefined, signal),
     [token],
   );
-  const [draft, setDraft] = useState<{ provider: string; model: string } | null>(null);
+  const [draft, setDraft] = useState<{ provider: string; label: string; model: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<ModelRow | null>(null);
@@ -128,130 +132,66 @@ export function ModelsPage() {
   const [editTools, setEditTools] = useState<Flag>(null);
   const [profileBusy, setProfileBusy] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
-  useDocumentTitle("模型");
 
   const currentProvider = settings.data?.model_provider.trim() ?? "";
   const currentModel = settings.data?.model.trim() ?? "";
   const currentConfigured = isSelectableModel(currentProvider, currentModel);
 
-  const groups = useMemo(() => {
-    const grouped = new Map<string, Set<string>>();
+  const { catalog, counts, discovered } = useMemo(() => {
+    const catalog = new Map<string, Map<string, ModelRow>>();
+    const counts = new Map<string, number>();
     const discovered = new Set<string>();
-    const ensure = (name: string) => {
-      let set = grouped.get(name);
-      if (!set) {
-        set = new Set();
-        grouped.set(name, set);
-      }
-      return set;
-    };
-
+    const options = new Map(models.data?.options.map(item => [rowKey(item.provider, item.model), item]));
+    function add(provider: string, model: string, available: boolean, source?: ModelInfo) {
+      const rows = catalog.get(provider) ?? new Map<string, ModelRow>();
+      const row = rows.get(model) ?? { provider, model, available, source, effective: options.get(rowKey(provider, model)) };
+      rows.set(model, row);
+      catalog.set(provider, rows);
+      return row;
+    }
     for (const item of models.data?.data ?? []) {
       const name = item.owned_by.trim();
-      const prefix = `${name}/`;
       const id = item.id.trim();
-      const modelId = id.startsWith(prefix) ? id.slice(prefix.length).trim() : id;
-      if (isSelectableModel(name, modelId)) {
-        ensure(name).add(modelId);
-        if (item.discovered) discovered.add(name);
+      const model = id.startsWith(name + "/") ? id.slice(name.length + 1).trim() : id;
+      if (!isSelectableModel(name, model)) continue;
+      add(name, model, true, item);
+      if (item.discovered) discovered.add(name);
+    }
+    if (currentConfigured && catalog.has(currentProvider) && !discovered.has(currentProvider)) {
+      add(currentProvider, currentModel, true);
+    }
+    for (const profile of profiles.data?.profiles ?? []) {
+      if (isSelectableModel(profile.provider.trim(), profile.model.trim())) {
+        add(profile.provider, profile.model, false).profile = profile;
       }
     }
+    for (const [name, rows] of catalog) {
+      counts.set(name, [...rows.values()].filter(row => row.available).length);
+    }
+    return { catalog, counts, discovered };
+  }, [models.data, profiles.data, currentConfigured, currentProvider, currentModel]);
 
-    if (currentConfigured && !discovered.has(currentProvider)) ensure(currentProvider).add(currentModel);
-
-    return [...grouped.entries()]
-      .map(([name, set]) => ({
-        name,
-        discovered: discovered.has(name),
-        models: [...set].sort((left, right) => left.localeCompare(right)),
-      }))
-      .sort((left, right) => left.name.localeCompare(right.name));
-  }, [models.data, currentConfigured, currentProvider, currentModel]);
-
-  const profileMap = useMemo(
-    () =>
-      new Map(
-        (profiles.data?.profiles ?? []).map((profile) => [
-          rowKey(profile.provider, profile.model),
-          profile,
-        ]),
-      ),
-    [profiles.data],
-  );
-
-  const sourceMap = useMemo(
-    () => new Map(models.data?.data.map(item => [item.id, item])),
-    [models.data],
-  );
-  const rows = useMemo<ModelRow[]>(() => {
-    const effectiveMap = new Map(models.data?.options.map(item => [rowKey(item.provider, item.model), item]));
-    const available: ModelRow[] = groups.flatMap((group) =>
-      group.models.map((name) => ({
-        provider: group.name,
-        model: name,
-        available: true,
-        source: sourceMap.get(group.name + "/" + name),
-        effective: effectiveMap.get(rowKey(group.name, name)),
-      })),
-    );
-    const present = new Set(available.map((row) => rowKey(row.provider, row.model)));
-    const stale: ModelRow[] = (profiles.data?.profiles ?? [])
-      .filter(({ provider, model }) =>
-        provider.trim() && model.trim() && !present.has(rowKey(provider, model)),
-      )
-      .map((profile) => ({
-        provider: profile.provider,
-        model: profile.model,
-        available: false,
-      }));
-    return [...available, ...stale]
-      .map((row) => ({
-        ...row,
-        profile: profileMap.get(rowKey(row.provider, row.model)),
-      }))
-      .sort(
-        (left, right) =>
-          left.provider.localeCompare(right.provider) ||
-          left.model.localeCompare(right.model),
-      );
-  }, [groups, profiles.data, profileMap, models.data, sourceMap]);
-
-  const provider = draft?.provider ?? (currentConfigured ? currentProvider : "");
-  const model = draft?.model ?? (currentConfigured ? currentModel : "");
-  const selected = groups.find((group) => group.name === provider);
-  const missing = selected?.discovered && !selected.models.includes(model);
-  const availableCount = rows.filter((row) => row.available).length;
-  const configuredCount = rows.filter((row) => row.profile).length;
-
-  function chooseProvider(name: string) {
-    const group = groups.find((item) => item.name === name);
-    setDraft({ provider: name, model: group?.models[0] ?? "" });
+  function reload(refresh = false) {
+    forceRefresh.current = refresh;
+    models.reload();
+    settings.reload();
+    profiles.reload();
   }
 
-  async function apply(nextProvider = provider, nextModel = model) {
-    if (!nextProvider) {
-      setError("请选择 Provider");
-      return;
-    }
-    const trimmed = nextModel.trim();
-    if (!trimmed) {
-      setError("请选择模型");
-      return;
-    }
+  async function apply(provider: string, model: string) {
+    if (busy || !model.trim()) return;
     setBusy(true);
     setError(null);
     try {
-      const values: Record<string, unknown> = {
-        model_provider: nextProvider,
-        model: trimmed,
-      };
+      const values = { model_provider: provider, model: model.trim() };
       const updated = await api.put<Settings>("/v1/settings", token, { values });
-      setDraft((current) => current === draft ? null : current);
       settings.setData(updated);
+      setDraft(null);
       models.reload();
-      toast.push("默认模型已更新");
+      toast.push("当前账号的默认模型已更新");
     } catch (caught) {
-      setError(errorMessage(caught));
+      if (draft) setError(errorMessage(caught));
+      else toast.push(errorMessage(caught), "error");
     } finally {
       setBusy(false);
     }
@@ -276,7 +216,7 @@ export function ModelsPage() {
   }
 
   async function saveProfile() {
-    if (!editing) return;
+    if (!editing || profileBusy) return;
     const rawContext = editContext.trim();
     const contextWindow = rawContext ? Number(rawContext) : null;
     if (
@@ -341,7 +281,7 @@ export function ModelsPage() {
   }
 
   async function clearProfile() {
-    if (!editing?.profile) return;
+    if (!editing?.profile || profileBusy) return;
     setProfileBusy(true);
     setProfileError(null);
     try {
@@ -365,217 +305,91 @@ export function ModelsPage() {
   const loadError = models.error ?? settings.error ?? profiles.error;
 
   return (
-    <div className="animate-fade-up">
-      <PageHeader
-        title="模型"
-        actions={
-          <Button
-            variant="utility"
-            icon={RefreshCw}
-            onClick={() => {
-              forceRefresh.current = true;
-              models.reload();
-              settings.reload();
-              profiles.reload();
-            }}
-            loading={loading}
-          >
-            刷新
-          </Button>
-        }
-      />
-
-      <div className="mb-2 flex flex-wrap items-center gap-2">
-        <span className="text-[12px] text-ink-faint">当前默认</span>
-        {currentConfigured ? (
-          <Badge tone="blue" className="max-w-full whitespace-normal break-all">
-            {modelTitle(currentModel, sourceMap.get(currentProvider + "/" + currentModel)?.name, currentProvider)}
-          </Badge>
-        ) : (
-          <Badge tone="neutral">待配置</Badge>
-        )}
-        <span className="ml-auto text-[12px] text-ink-faint">
-          {groups.length} 个 Provider · {availableCount} 个模型
-          {configuredCount ? ` · ${configuredCount} 个已配置` : ""}
-        </span>
-      </div>
-
-      {loadError ? (
-        <div className="mb-2">
-          <ErrorBanner
-            message={loadError}
-            onRetry={() => {
-              forceRefresh.current = true;
-              models.reload();
-              settings.reload();
-              profiles.reload();
-            }}
-          />
-        </div>
-      ) : null}
-
-      {error ? (
-        <div className="mb-2">
-          <ErrorBanner message={error} />
-        </div>
-      ) : null}
-
-      {loading && !models.data ? (
-        <Card>
-          <LoadingRows rows={4} columns={3} />
-        </Card>
-      ) : !groups.length && !configuredCount ? (
-        <Card>
-          <EmptyState
-            icon={Cpu}
-            title="添加模型服务"
-            action={
-              <Link to="/config" className="btn btn-primary">
-                配置 Provider
-              </Link>
-            }
-          />
-        </Card>
-      ) : (
-        <div className="space-y-3">
-          <Card className="overflow-hidden">
-            <CardHeader title="默认模型" />
-            <div className="grid gap-2 p-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_auto] sm:items-end">
-              <Field label="Provider">
-                <Select
-                  value={provider}
-                  onChange={(event) => chooseProvider(event.target.value)}
-                >
-                  <option value="">选择 Provider</option>
-                  {groups.map((group) => (
-                    <option key={group.name} value={group.name}>
-                      {group.name}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              <Field label="模型">
-                {selected?.discovered ? (
-                  <Select value={missing ? "" : model} onChange={event => setDraft({ provider, model: event.target.value })}>
-                    {missing && <option value="" disabled>重新选择模型</option>}
-                    {selected.models.map(id => (
-                      <option key={id} value={id}>{modelTitle(id, sourceMap.get(provider + "/" + id)?.name)}</option>
-                    ))}
-                  </Select>
-                ) : (
-                  <Input
-                    value={model}
-                    onChange={(event) => setDraft({ provider, model: event.target.value })}
-                    placeholder="模型 ID"
-                    list="manual-models"
-                    disabled={!provider}
-                  />
-                )}
-              </Field>
-              <Button
-                variant="primary"
-                icon={Save}
-                onClick={() => apply()}
-                loading={busy}
-                disabled={!provider || missing}
-              >
-                应用
-              </Button>
-            </div>
-            {selected && !selected.discovered && (
-              <div className="px-3 pb-3 text-[13px] text-ink-secondary" role="status">
-                暂未获取到模型列表，可输入模型 ID 或刷新重试。
-                <datalist id="manual-models">
-                  {selected.models.map(id => <option key={id} value={id} label={sourceMap.get(provider + "/" + id)?.name ?? undefined} />)}
-                </datalist>
-              </div>
-            )}
-          </Card>
-
-          <Card className="overflow-hidden">
-            <CardHeader title="模型配置" />
-            <div className="overflow-x-auto max-xl:px-1">
-              <table className="table-shell max-xl:[&_td]:px-1 max-xl:[&_th]:px-1">
-                <thead>
-                  <tr>
-                    <th className="hidden xl:table-cell">Provider</th>
-                    <th>模型<span className="xl:hidden"> / Provider</span></th>
-                    <th>
-                      <div className="grid min-w-[76px] gap-1 xl:min-w-[168px] xl:grid-cols-2 xl:gap-4">
-                        <span>上下文</span><span>最大输出</span>
-                      </div>
-                    </th>
-                    <th>推理</th>
-                    <th>思考强度</th>
-                    <th>图片</th>
-                    <th>工具</th>
-                    <th className="w-[156px] text-right">操作</th>
-                  </tr>
-                </thead>
-                <tbody ref={animateList}>
-                  {rows.map((row) => {
-                    const active =
-                      currentConfigured &&
-                      row.provider === currentProvider &&
-                      row.model === currentModel;
-                    return (
-                      <tr key={rowKey(row.provider, row.model)}>
-                        <td className="hidden text-ink-secondary xl:table-cell">{row.provider}</td>
-                        <td className="min-w-[148px]">
-                          {row.source?.name && row.source.name !== row.model && (
-                            <div className="mb-1 font-medium text-ink">{row.source.name}</div>
-                          )}
-                          <span className="code inline-block max-w-full">{row.model}</span>
-                          <span className="mt-1 block text-meta text-ink-muted xl:hidden">{row.provider}</span>
-                        </td>
-                        <td>
-                          <div className="grid min-w-[76px] gap-1 whitespace-nowrap xl:min-w-[168px] xl:grid-cols-2 xl:gap-4">
-                            <span>{tokens(row.effective?.context_window ?? row.profile?.context_window ?? row.source?.context_window)}</span>
-                            <span>{tokens(row.effective?.max_output_tokens ?? row.profile?.max_output_tokens ?? row.source?.max_output_tokens)}</span>
-                          </div>
-                        </td>
-                        <td className="whitespace-nowrap">{capability(row.effective?.supports_reasoning ?? row.profile?.supports_reasoning)}</td>
-                        <td className="min-w-[128px] text-balance">{effortSummary(row)}</td>
-                        <td className="whitespace-nowrap">{capability(row.effective?.supports_images ?? row.profile?.supports_images)}</td>
-                        <td className="whitespace-nowrap">{capability(row.effective?.supports_tools ?? row.profile?.supports_tools)}</td>
-                        <td>
-                          <div className="flex items-center justify-end gap-1">
-                            {!row.available && <Badge tone="orange">待连接</Badge>}
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              icon={Settings2}
-                              onClick={() => editProfile(row)}
-                            >
-                              配置
-                            </Button>
-                            {row.available ? (
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => apply(row.provider, row.model)}
-                                disabled={active || busy}
-                              >
-                                {active ? "使用中" : "设为默认"}
-                              </Button>
-                            ) : null}
-                          </div>
-                        </td>
+    <div className="admin-models animate-fade-up">
+      {loadError && <ErrorBanner message={loadError} onRetry={() => reload(true)} />}
+      <ProviderManager inventory={models.data} counts={counts} preferred={currentProvider} loading={loading || busy} reload={reload}>
+        {(provider, active, label) => {
+          const rows = [...(catalog.get(provider)?.values() ?? [])].sort((a, b) => a.model.localeCompare(b.model));
+          const manual = active && !loading && !loadError && !discovered.has(provider);
+          return (
+            <Card className="overflow-hidden">
+              <CardHeader className="py-2" title={<span aria-live="polite">模型列表 · {label}</span>} action={
+                manual && <IconButton icon={Plus} label={`手动指定 ${label} 的账号默认模型`}
+                  onClick={() => { setError(null); setDraft({ provider, label, model: "" }); }} />
+              } />
+              {loading && !models.data ? <LoadingRows rows={2} columns={5} /> : (
+                <div className="overflow-x-auto">
+                  <table className="table-shell table-fixed [&_td]:py-2" aria-label={`${label} 的模型列表`}>
+                    <thead>
+                      <tr>
+                        <th>模型</th>
+                        <th className="w-28">上下文</th>
+                        <th className="w-28">最大输出</th>
+                        <th className="w-20">推理</th>
+                        <th className="w-44">思考强度</th>
+                        <th className="w-20">图片</th>
+                        <th className="w-20">工具</th>
+                        <th className="w-28 text-right">操作</th>
                       </tr>
-                    );
-                  })}
-                  {!rows.length ? (
-                    <tr>
-                      <td colSpan={8} className="text-center text-[12px] text-ink-faint">
-                        连接模型服务后即可选择模型
-                      </td>
-                    </tr>
-                  ) : null}
-                </tbody>
-              </table>
-            </div>
-          </Card>
-        </div>
+                    </thead>
+                    <tbody key={provider} ref={animateList}>
+                      {rows.map(row => {
+                        const current = provider === currentProvider && row.model === currentModel;
+                        const available = active && row.available;
+                        const name = row.source?.name?.trim() || row.model;
+                        return (
+                          <tr key={row.model}>
+                            <td>
+                              <div className="flex items-center gap-2">
+                                <span className="truncate font-medium text-ink" title={modelTitle(row.model, name)}>{name}</span>
+                                {!available && <Badge tone="orange">{current ? "默认模型待连接" : "待连接"}</Badge>}
+                              </div>
+                            </td>
+                            <td>{specification(tokens(row.effective?.context_window ?? row.profile?.context_window ?? row.source?.context_window))}</td>
+                            <td>{specification(tokens(row.effective?.max_output_tokens ?? row.profile?.max_output_tokens ?? row.source?.max_output_tokens))}</td>
+                            <td>{specification(capability(row.effective?.supports_reasoning ?? row.profile?.supports_reasoning ?? row.source?.supports_reasoning))}</td>
+                            <td>{specification(effortSummary(row))}</td>
+                            <td>{specification(capability(row.effective?.supports_images ?? row.profile?.supports_images ?? row.source?.supports_images))}</td>
+                            <td>{specification(capability(row.effective?.supports_tools ?? row.profile?.supports_tools ?? row.source?.supports_tools))}</td>
+                            <td>
+                              <div className="flex items-center justify-end gap-1">
+                                {available && <IconButton icon={Star} disabled={current || loading || busy || !!loadError}
+                                  label={current ? `${row.model} 是我的默认模型` : `将 ${row.model} 设为我的默认模型`}
+                                  className={current ? "text-primary disabled:cursor-default disabled:opacity-100 [&_svg]:fill-current" : undefined}
+                                  onClick={() => void apply(provider, row.model)} />}
+                                <IconButton icon={Settings2} label={`配置模型 ${row.model}`} onClick={() => editProfile(row)}
+                                  disabled={loading || !!loadError} />
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                      {!rows.length && !loadError && (
+                        <tr><td colSpan={8} className="text-center text-ink-muted">
+                          {loading ? "正在获取模型…" : !active ? "启用供应商后可查看模型。" : "暂未获取到模型，可刷新重试或手动指定模型。"}
+                        </td></tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </Card>
+          );
+        }}
+      </ProviderManager>
+
+      {draft && (
+        <Modal open title={`手动指定 ${draft.label} 的账号默认模型`} width="max-w-md"
+          onClose={() => { if (!busy) setDraft(null); }} footer={<>
+            <Button variant="utility" onClick={() => setDraft(null)} disabled={busy}>取消</Button>
+            <Button variant="primary" loading={busy} disabled={!draft.model.trim()}
+              onClick={() => void apply(draft.provider, draft.model)}>设为我的默认模型</Button>
+          </>}>
+          <Field label="模型 ID" error={error ?? undefined}>
+            <Input data-autofocus value={draft.model} disabled={busy}
+              onChange={event => { setDraft({ ...draft, model: event.target.value }); setError(null); }} />
+          </Field>
+        </Modal>
       )}
 
       <Modal
@@ -625,10 +439,11 @@ export function ModelsPage() {
               <span className="code max-w-full">{editing.model}</span>
               <span className="break-all">{editing.provider}</span>
             </div>
-            <div className="grid gap-3">
+            <p className="text-[13px] text-ink-muted">模型能力和参数对所有用户生效。</p>
+            <fieldset className="grid min-w-0 gap-3" disabled={profileBusy}>
               <div className="grid grid-cols-2 gap-3">
                 <Field label="上下文长度">
-                  <Input type="number" min={1000} max={source?.context_window ?? 4_000_000}
+                  <Input data-autofocus type="number" min={1000} max={source?.context_window ?? 4_000_000}
                     value={editContext} placeholder={"自动 · " + tokens(source?.context_window ?? (!editing.profile?.context_window ? editing.effective?.context_window : null))}
                     onChange={event => setEditContext(event.target.value)} />
                 </Field>
@@ -693,7 +508,7 @@ export function ModelsPage() {
                   </Select>
                 </Field>
               )}
-            </div>
+            </fieldset>
             {profileError ? <ErrorBanner message={profileError} /> : null}
           </div>
         ) : null}

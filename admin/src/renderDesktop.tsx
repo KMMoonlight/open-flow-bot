@@ -1,6 +1,7 @@
+import { PRODUCT_NAME } from "@/brand";
 import { StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { BrandMark } from "@/components/BrandMark";
+import { OpenFlowMark } from "@/components/BrandMark";
 import "@/index.css";
 
 function isMobileBrowser() {
@@ -18,8 +19,8 @@ export function renderDesktop(app: ReactNode, onStart?: () => void) {
   if (isMobileBrowser()) {
     root.render(
       <main className="flex min-h-dvh flex-col items-center justify-center gap-4 bg-canvas p-6 text-center">
-        <BrandMark size={40} />
-        <h1 className="text-page font-semibold text-ink">请在电脑上打开 Wency</h1>
+        <OpenFlowMark size={40} />
+        <h1 className="text-page font-semibold text-ink">请在电脑上打开 {PRODUCT_NAME}</h1>
       </main>,
     );
     return;

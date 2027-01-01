@@ -543,3 +543,37 @@ async fn draft_lookup_is_scoped_read_only_and_survives_dispatch() {
     ));
     assert_eq!(recorded.0.lock().unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn user_quota_updates_queue_capacity_without_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, recorded) = start(&dir).await;
+    for cid in ["a", "b", "c"] {
+        create(&state, cid).await;
+        change(&state, cid, add("one")).await;
+    }
+    replay(&state).await;
+    assert_eq!(recorded.0.lock().unwrap().len(), 1);
+    let quota = |concurrency| {
+        db::account_limits::set_quota(
+            &state.db,
+            "default",
+            db::account_limits::UserQuota {
+                concurrency,
+                storage_bytes: None,
+            },
+        )
+    };
+    quota(Some(2)).await.unwrap();
+    replay(&state).await;
+    assert_eq!(recorded.0.lock().unwrap().len(), 2);
+    quota(None).await.unwrap();
+    replay(&state).await;
+    assert_eq!(recorded.0.lock().unwrap().len(), 2);
+    assert_eq!(
+        db::turns::count_active_for_user(&state.db, "default")
+            .await
+            .unwrap(),
+        2
+    );
+}

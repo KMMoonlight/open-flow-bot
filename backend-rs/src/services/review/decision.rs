@@ -389,12 +389,19 @@ pub async fn revise(
         return Err(unavailable());
     }
     let limit = state.config.max_concurrent_turns_per_user;
-    if !interactive::capacity(&mut tx, user, limit).await? {
+    if let Some(limit) = db::account_limits::reached_turn_limit(&mut *tx, user, limit).await? {
         return Err(conversation_queue::QueueError::Capacity(limit).into());
     }
-    for file in &mut selected {
-        file.attach(&mut tx, user, state.config.user_storage_quota_bytes)
-            .await?;
+    if !selected.is_empty() {
+        let quota = db::account_limits::storage_limit(
+            &mut *tx,
+            user,
+            state.config.user_storage_quota_bytes,
+        )
+        .await?;
+        for file in &mut selected {
+            file.attach(&mut tx, user, quota).await?;
+        }
     }
     let cid = Uuid::new_v4().simple().to_string();
     db::conversations::create_in(

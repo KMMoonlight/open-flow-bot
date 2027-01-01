@@ -816,7 +816,9 @@ pub async fn regenerate(
         ));
     }
     let limit = state.config.max_concurrent_turns_per_user;
-    if !crate::services::interactive::capacity(&mut tx, &device.user_id, limit).await? {
+    if let Some(limit) =
+        crate::db::account_limits::reached_turn_limit(&mut *tx, &device.user_id, limit).await?
+    {
         return Err(ApiError::TooManyRequests(format!(
             "user already has {limit} active turns"
         )));

@@ -39,7 +39,11 @@ async fn assess(db: &mut SqliteConnection, ctx: &QueueContext, limit: usize) -> 
         (Some(_), None) => return Ok(Action::Pause("unknown")),
         _ => return Ok(Action::Wait),
     }
-    if ctx.pause_reason.is_some() || !interactive::capacity(db, &ctx.user_id, limit).await? {
+    if ctx.pause_reason.is_some()
+        || db::account_limits::reached_turn_limit(db, &ctx.user_id, limit)
+            .await?
+            .is_some()
+    {
         return Ok(Action::Wait);
     }
     Ok(Action::Start)

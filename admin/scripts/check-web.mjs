@@ -89,7 +89,7 @@ async function checkMobileAccess(base, storageState) {
     });
     for (const path of paths) {
       await tab.goto(base + path);
-      await tab.getByRole('heading', { level: 1, name: '请在电脑上打开 Wency' }).waitFor();
+      await tab.getByRole('heading', { level: 1, name: '请在电脑上打开 OpenFlow' }).waitFor();
       assert.equal(tab.url(), base + path);
       assert.equal(await tab.locator('form, button, a, link[rel="manifest"]').count(), 0);
       await noOverflow(tab, device + path);
@@ -141,19 +141,30 @@ try {
   await page.route('**/v1/setup/status', route => route.fulfill({ status: 503, json: {} }));
   await page.goto(`${base}/admin/`);
   await page.getByText('重新连接服务以继续初始化。').waitFor();
+  assert.equal(await page.title(), 'OpenFlow');
   await page.unroute('**/v1/setup/status');
   await page.getByRole('button', { name: '重试', exact: true }).click();
+  await page.getByText('OpenFlow', { exact: true }).waitFor();
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.locator('html[data-theme="dark"]').waitFor();
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.locator('html[data-theme="light"]').waitFor();
+  assert.equal(await page.title(), 'OpenFlow');
   await page.getByLabel('密码', { exact: true }).fill('admin-smoke-password');
   await page.getByLabel('确认密码', { exact: true }).fill('admin-smoke-password');
   await page.getByRole('button', { name: '保存并进入' }).click();
   await page.getByRole('heading', { name: '总览', exact: true }).waitFor();
   assert.equal(await page.evaluate(() => document.documentElement.dataset.app), 'admin');
+  await page.getByText('OpenFlow', { exact: true }).waitFor();
+  assert.equal(await page.title(), 'OpenFlow');
 
-  await page.getByRole('link', { name: '配置模型服务', exact: true }).waitFor();
-  assert.equal(await page.getByText('配置模型服务', { exact: true }).count(), 1);
+  await page.getByText('实例服务', { exact: true }).waitFor();
+  await page.getByRole('slider', { name: /Token 用量趋势/ }).waitFor();
+  assert.equal(await page.getByText(/配置模型服务|当前账号用量|对话准备情况/).count(), 0);
   assert.equal(await page.getByRole('button', { name: '收起部署引导' }).count(), 0);
-  assert.equal(await page.getByText('近 7 天活动趋势').count(), 0);
-  console.log('PASS: initial setup recovers from a failed request and links to model configuration');
+  await page.getByRole('link', { name: '模型', exact: true }).click();
+  await page.getByRole('button', { name: '添加供应商', exact: true }).waitFor();
+  console.log('PASS: initial setup recovers from a failed request and model configuration opens from navigation');
   await checkMobileAccess(base, await context.storageState());
 
   await page.goto(`${base}/admin/users`);
@@ -208,6 +219,7 @@ try {
 
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto(`${base}/bots`);
+  await page.getByRole('link', { name: 'OpenFlow', exact: true }).waitFor();
   for (const name of ['写作 Bot', '资料研究 Bot']) {
     if (name === '写作 Bot') await page.getByRole('link', { name: '新建助手', exact: true }).click();
     else await page.getByRole('button', { name: '新建助手', exact: true }).first().click();
@@ -250,8 +262,9 @@ try {
   await page.getByRole('link', { name: '新建群聊', exact: true }).click();
   await page.getByRole('textbox', { name: '群名' }).waitFor();
   await page.getByRole('button', { name: '取消', exact: true }).click();
-  await page.getByLabel('账号与设置', { exact: true }).click();
-  await page.getByRole('link', { name: '更换我的头像' }).click();
+  await page.getByRole('link', { name: '设置', exact: true }).click();
+  await page.getByRole('link', { name: '账号与安全', exact: true }).click();
+  await page.getByRole('button', { name: '更换头像', exact: true }).click();
   await page.getByRole('radio', { name: '人物 3' }).check();
   await page.getByRole('button', { name: '保存头像' }).click();
   await closeDialog(page);
@@ -461,7 +474,7 @@ try {
   console.log('PASS: animated panels restore focus; reduced motion disables animations and releases scroll lock');
 
   const workspacePaths = ['/', '/bots', '/conversations', '/connections/credentials', '/connections', '/account', '/settings', '/jobs', '/files', '/memories', '/skills', '/jobs/runs', '/snapshots', '/webhooks', '/hooks', '/devices', '/search'];
-  const adminPaths = ['/admin/', '/admin/users', '/admin/config', '/admin/models', '/admin/plugins', '/admin/backups', '/admin/audit', '/admin/api-docs', '/admin/account'];
+  const adminPaths = ['/admin/', '/admin/users', '/admin/models'];
   let totalChecked = 0;
   for (const width of [320, 390, 768, 1440]) {
     await page.setViewportSize({ width, height: 1000 });
@@ -490,7 +503,8 @@ try {
       }
       if (width < 1024 && route === '/admin/') {
         await page.getByRole('heading', { name: '在桌面端打开管理后台' }).waitFor();
-        await page.getByRole('link', { name: '打开用户端' }).waitFor();
+        await page.getByRole('button', { name: '退出登录' }).waitFor();
+        assert.equal(await page.getByRole('link').count(), 0);
       }
       await noOverflow(page, `${route} at ${width}px`);
       totalChecked++;
@@ -539,7 +553,8 @@ try {
   await memberAdmin.goto(`${base}/admin/`);
   await memberAdmin.getByRole('heading', { name: '使用管理员账号进入管理后台' }).waitFor();
   await member.getByRole('button', { name: '打开菜单' }).click();
-  await member.getByRole('button', { name: '退出', exact: true }).click();
+  await member.getByRole('link', { name: '设置', exact: true }).click();
+  await member.getByRole('button', { name: '退出登录', exact: true }).click();
   await memberAdmin.waitForURL(`${base}/admin/login`);
   await memberAdmin.getByRole('heading', { name: '登录管理后台' }).waitFor();
   console.log('PASS: member Web login, role navigation and Bot/credential isolation');

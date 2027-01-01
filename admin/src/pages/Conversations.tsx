@@ -35,7 +35,7 @@ export function ConversationsPage() {
   const { params, set, term: query } = useListParams();
   const botFilter = params.get("assistant") ?? "";
   const includeArchived = params.get("archived") === "true";
-  useDocumentTitle("全部对话");
+  useDocumentTitle("历史对话");
 
   const conversations = useAsync(
     (signal) =>
@@ -70,7 +70,7 @@ export function ConversationsPage() {
   return (
     <div className="animate-fade-up">
       <PageHeader
-        title="全部对话"
+        title="历史对话"
         actions={
           <Button
             variant="primary"

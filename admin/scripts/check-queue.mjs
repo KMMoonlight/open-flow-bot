@@ -418,7 +418,8 @@ async function browserAcceptance({ conversation, page, request, hold, controlled
     assert.equal(await first.inputValue(),'准备发给第一位助手');
     const localDraftCount=()=>tab.evaluate(()=>Object.keys(localStorage).filter(k=>k.startsWith('wency.draft.')).length);
     assert.equal(await localDraftCount(),4);
-    await button(tab,'退出').click();
+    await tab.getByRole('link', { name: '设置', exact: true }).click();
+    await button(tab,'退出登录').click();
     assert.equal(await localDraftCount(),0);
     await visit(a);
     assert.equal(await box(tab).inputValue(),'');

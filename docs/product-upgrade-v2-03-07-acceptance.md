@@ -1,4 +1,4 @@
-# WencyBot 第二轮升级 · 从个人对话到交接工作
+# open flow bot 第二轮升级 · 从个人对话到交接工作
 
 **2026-12-30 · 第 03–07 批 · UX06–18**　[升级手册](product-upgrade-v2.md#delivery) · [按步骤试用](#trial) · [本次界面调整](#interface) · [原版 47 张截图](acceptance/v2-03/index.html) · [开放与回退](../DEPLOY.md#ux06-18) · [复验范围](#verification) · [真机和目标环境](#field)
 
@@ -12,6 +12,59 @@
 | 结果需要交付 | 回复旁的「更多」→ 选定用途 | 发送文档、请同事复核或交给同事继续 |
 | 需要多人协作 | 点名后选择「安排协作」，或打开协作项目 | 原对话中的汇总、按版本反馈、轮流接手 |
 | 需要沿用已有现场 | 工作台或项目登录 | 同一编程会话、指定站点 |
+
+## 2027-01-01 · 管理后台精简
+
+两种部署只保留总览、用户和模型。[完整部署总览](acceptance/v2-03/admin-overview-full.png)与[网关总览](acceptance/v2-03/admin-overview-gateway.png)使用[管理员统计接口](reference.md#admin-usage)，按 UTC 展示全站每日趋势和同期用户 Token 前五名。截图来自临时数据库。页头只显示标题。图表下方第一项为实例服务状态，完整部署接着显示数据库和执行器状态，网关另列结算与共享群统计。
+
+每个账号通过用户列表的[配额](acceptance/v2-03/admin-quota-full.png)设置自己的并发与文件上限。留空的项目沿用运行中实例的默认值。[请求限流](acceptance/v2-03/admin-limits-gateway.png)保留全站规则，按设备说明 API 请求频率，按 IP 说明配对、登录与首次设密频率。本人在列表中改密，其他账号可重置密码。[模型](acceptance/v2-03/admin-models-full.png)为单页，顶部[添加供应商](acceptance/v2-03/admin-providers-full.png)，点击供应商行后在下方查看对应模型。管理操作使用行内图标，[模型路由](acceptance/v2-03/admin-routing-full.png)从供应商列表右上角打开。旧配置书签进入模型页，旧账号书签进入用户列表，原备份、插件、审计日志和 API 文档地址返回总览。工具、执行器与调度等参数由部署环境维护，已有覆盖值继续生效。
+
+本地生产预览使用本机 Rust API、临时 SQLite、模拟模型与执行器，在 Chromium 151 的 1366 × 768 视口复验。长检查日志保存在本机 `output/admin-slim/`。
+
+- 在 `backend-rs/` 使用 Rust 1.100.1，`cargo build --locked --bin api`、`cargo test --locked --test platform admin_usage` 及新增排行用例的单独复验通过。核对两种部署的权限、日期边界、空数据、去重、已调整和待核对金额。七个账号中只返回前五名，分母保留全站 Token。运行 `cargo test --locked --test doc_numbers --test api_types --test openapi_schema` 和 `cargo test --locked --test features openapi_documents_every_route` 通过。
+- 在 `admin/` 执行 `npm run build` 和 `npm run lint` 通过。使用 `WEB_TEST_PREVIEW=1 WENCY_TEST_ADMIN_ONLY=navigation npm run test:interface` 复验[双模式导航](../admin/scripts/check-interface.mjs)。首次截图检查多传了分隔符，修正后又遇到标签切换期间读取旧表单，改为等服务商列表出现再检查保存范围。核对三个入口、单一主标题、无横向溢出、旧书签、近 7 天和近 30 天、鼠标与方向键读数、切换指标、模拟首次 503 后重试和刷新保留周期。
+- `WEB_TEST_PREVIEW=1 WENCY_TEST_ADMIN_ONLY=1 npm run test:interface` 覆盖后台和工作空间本人改密、角色变更失败重试、撤权、账号用量隔离、中文合成输入、取消和焦点恢复。核对模型路由草稿隔离、保存与刷新读回、密钥清除和撤销、限流字段校验失败时零提交、首次保存 503 后重试、保存期间的新输入和取消重启。后台侧栏、登录页与权限提示均无网页用户端链接，窄窗口提示仅核对源码。
+- `WEB_TEST_PREVIEW=1 WENCY_TEST_ADMIN_ONLY=1 node scripts/check-model-discovery.mjs` 通过。模拟服务商返回模型列表后，可编辑连接、设置默认模型和刷新目录。另以临时凭证验证两种部署的密钥保存、留空不回显、清除、恢复环境默认值、重新选择默认模型和刷新读回。原备份与记忆设置保持原值。
+- 撤权后在原总览点击「刷新」，曾复现统计接口返回 403 时旧图表仍在。收到 403 后重新核对账号角色，收起图表并显示「切换账号」。重新构建后原步骤与 `WEB_TEST_PREVIEW=1 WENCY_TEST_ADMIN_ONLY=1 npm run test:interface` 均通过。
+- 移除「当前账号用量」、顶部版本号和「对话准备情况」后，重新构建、代码检查及 `WEB_TEST_PREVIEW=1 WENCY_TEST_ADMIN_ONLY=1 npm run test:interface` 通过。两种部署在 1366 × 768 下完整显示，总览加载和刷新均未请求 `/v1/metrics`、`/v1/workspace/start` 或 `/v1/models`。单独复验 `check-web.mjs` 的初始化重试与模型服务商入口、`check-start.mjs` 的后台预设账号场景，均通过。未连接真实浏览器服务。
+- 移除浏览器服务行和独立告警，将实例状态移到图表下方首项。执行 `npm run build`、`npm run lint` 和 `WEB_TEST_PREVIEW=1 WENCY_TEST_ADMIN_ONLY=navigation npm run test:interface` 通过。首次检查把底部「实例服务降级」匹配成了旧页头文字，改为分别核对页头和各项状态。两种部署的状态栏均完整显示在 1366 × 768 视口内。完整部署模拟执行器离线与浏览器服务异常，底部显示实例服务降级、数据库正常和执行器离线，刷新后恢复。后端仍按原规则汇总健康状态。
+- [完整部署用户列表](acceptance/v2-03/admin-users-full.png)和[网关用户列表](acceptance/v2-03/admin-users-gateway.png)删除「资源」和展开面板。一次 `GET /v1/users` 返回累计 Token、累计费用和当前服务器文件占用。完整部署计入估算费用，网关只计已结算及已调整金额。按用户分别汇总用量和文件，核对重复文件、无用量和已停用账号、不同账号使用相同文件、未授权及撤权。Rust 1.100.1 下 `cargo test --locked --test platform admin_usage` 的 4 项、`cargo test --locked --test shared_teams shared_teams_staged_files_and_atomic_post`、API 类型和 OpenAPI 检查通过。新增查询后同步 SQL 计数，`cargo test --locked --test doc_numbers --test openapi_schema` 与 `cargo build --locked --bin api` 通过。
+- 更新用户列表后，`npm run build`、`npm run lint`、`WEB_TEST_PREVIEW=1 WENCY_TEST_ADMIN_ONLY=1 npm run test:interface` 通过。在 1366 × 768 下核对舒适和紧凑密度、表格宽度、无逐个资源请求、刷新 503 后重试、改密、角色变更、禁用与删除前取消及焦点恢复。两次上传同一文件，列表显示 1.5 KB。用本地上传接口补充文件后刷新，列表显示 2.3 KB，悬停可查看精确的 2,318 字节。单独核对了 `check-isolation.mjs` 的列表读数，未运行整套执行器隔离检查。
+- 两种部署的用户列表和网关总览的累计 Token 用量采用 K、M、B、T，悬停显示原数。运行 `npm test -- src/api.test.ts`（26 项）、`npm run build`、`npm run lint`、`WEB_TEST_PREVIEW=1 WENCY_TEST_ADMIN_ONLY=navigation npm run test:interface` 通过。覆盖零值、缺失值、小数舍入及单位进位。临时库增加一条 40 天前的用量记录，在 1366 × 768 下核对 837.9K、2.09M、1.25B、精确数字、两种密度和刷新失败后重试，近 7 天和近 30 天的统计口径保持不变。
+- 个人配额使用迁移 0094。Rust 1.100.1 的 `cargo test --locked` 按 `user_quota` 筛选 platform、inference、queue、upgrade_v2，验证旧库升级、写入读回、独立继承、撤权、恢复默认、并发升降与删除清理。共享群文件测试先因低配额触发 413，掩盖原有非法提及的 403。分开设置两步的配额后，原权限断言和超限无写入均通过。另核对调度、Webhook、OpenAI 兼容请求、配对与登录分组、设备限流、类型和接口文档。日志为 `output/admin-slim/quota-{check,migration,related}.log`。
+- `npm run build`、`npm run lint` 和 `WEB_TEST_PREVIEW=1 WENCY_TEST_ADMIN_ONLY=1 npm run test:interface` 通过。两种部署核对配额焦点、键盘保存、越界校验、503 后保留输入重试、刷新读回、其他账号隔离、还原默认及限流说明随输入变化。完整部署把已用 1.5 KB 的账号调至 1 KB，原文件保留，新上传返回 413，恢复后同一文件上传成功。页面截图使用本地测试数据。日志为 `output/admin-slim/quota-admin.log`。
+- 模型单页在 `admin/` 通过 `npm run build`、`npm run lint`、`WEB_TEST_PREVIEW=1 WENCY_TEST_ADMIN_ONLY=navigation node scripts/check-interface.mjs` 与 `WEB_TEST_PREVIEW=1 WENCY_TEST_ADMIN_ONLY=navigation npm run test:models`。两种部署验证点击和键盘切换、刷新保持选择、密钥清除与撤销、输入法合成、取消和焦点、路由范围及重新打开。使用模拟供应商核对添加、自动发现、失败重试、填写模型 ID、启停和删除，验证星标写入当前账号及模型设置对话框的保存、上限和清除。修正脚本同名变量，并等待切换后的目标表格显示再断言。单独复验初始化 503 恢复、空实例添加入口、预置连接和旧路由书签。模型设置截图曾捕获弹窗入场动画，改为减少动态效果并检查输入焦点和不透明度，单独复跑 `check-model-capabilities.mjs` 通过。日志在 `output/admin-slim/model-*.log`。
+- 管理后台浏览器标题固定为 OpenFlow，登录页、侧栏和标签页共用[新图标](../admin/src/assets/openflow.svg)。`npm run build`、`npm run lint` 通过。在 `admin/` 设置 `WEB_TEST_PREVIEW=1 WENCY_TEST_ADMIN_ONLY=navigation`，运行 `node scripts/check-interface.mjs`、`node scripts/check-model-discovery.mjs`、`node scripts/check-model-capabilities.mjs` 通过。完整部署和网关的三个页面均核对标题、图标加载及其与标签页图标的地址一致。单独复验初始化 503 重试、刷新和退出时发现登录页未跟随系统切换深色。后台登录路由接入现有主题逻辑后复验通过，工作空间登录页标题和图标保持原样。日志见 `output/admin-slim/brand-*.log`。
+- 登录后的侧栏在 OpenFlow 右侧显示 `/v1/health` 返回的实例版本，总览页头和浏览器标题保持原样。构建、静态检查、双模式导航与模型发现、模型设置专项通过。模拟首次 503 后重试、版本变更再刷新，核对浅色和深色下的显示。首次进总览、直接打开模型页、从模型切到用户、再回总览分别发起 1、1、0、1 次健康检查。日志见 `output/admin-slim/version-*.log`。
+- 侧栏移除密度切换，表格和导航固定使用舒适间距。`npm run build`、`npm run lint`、`WEB_TEST_PREVIEW=1 WENCY_TEST_ADMIN_ONLY=navigation npm run test:interface` 通过。完整部署使用默认设置，网关预置旧的紧凑偏好后刷新。两者的用户表格与导航项上内边距分别为 12 和 8 像素。复验主题切换、退出登录及请求失败后重试。日志见 `output/admin-slim/density-*.log`。
+- 根目录 `python3 -B scripts/check-deploy.py` 的 9 个用例通过。部署提示改为从「模型 → 添加供应商」接入服务。未执行容器重启、真实外部模型调用、系统输入法或线上部署验证。
+
+- [模型列表](acceptance/v2-03/admin-models-full.png)的供应商和模型名称改为单行。预置连接显示接口名称，自定义连接沿用原名，悬停查看服务地址，模型显示名悬停查看 ID。当前账号默认模型使用实心星标。设置 `WEB_TEST_PREVIEW=1 WENCY_TEST_ADMIN_ONLY=navigation` 后运行 `npm run test:models` 与 `node scripts/check-interface.mjs` 通过。加深星标后单独复验自动发现、模型设置和两种部署导航，核对失败重试、键盘选择、星标保存、地址与 ID 查看和表格宽度。使用本机模拟供应商，日志在 `output/openflow/`。
+
+## 2027-01-01 · 项目更名
+
+桌面客户端、工作空间和管理后台统一显示 `OpenFlow`，项目包名继续使用 `open-flow-bot` 前缀。保留原有应用标识、浏览器存储键、接口标识、环境变量和部署目录。历史截图、原始测试日志与旧安装包文件名按当时版本保留。
+
+- 桌面端和管理后台共用 [OpenFlow 图标](../admin/src/assets/openflow.svg)。用 Tauri 的 `icon` 命令生成 macOS 图标，`node scripts/pwa-icons.mjs` 导出网页图标。`npm run build`、`npm run lint`、`npm test -- src/desktop/native.test.ts src/hooks.test.tsx`（18 项）、`npm run test:desktop`、`node scripts/check-skill-market.mjs --web-only` 通过。模拟 Tauri 通信连接本机 API，核对 1366 × 768 下的连接页、登录、侧栏、标题、重载、失败恢复及旧技能显示名。
+- 使用 Rust 1.100.1，`admin/src-tauri` 的 `cargo test --locked` 通过 7 项。在 `admin/` 执行 `node scripts/stage-host.mjs` 与 `./node_modules/.bin/tauri build --ci --bundles app --config src-tauri/tauri.host.conf.json -- --locked`。沙箱内文件监听启动失败，在沙箱外完成打包。Apple 芯片版 OpenFlow.app 通过 `--check-local-runtime`，ZIP 解压后核对应用名、图标和标识，`codesign --verify --deep --strict` 通过。日志见 `output/openflow/`。本机临时签名构建需要重新登录。未做 Apple 公证、系统菜单与通知实机操作或线上部署。
+- OpenFlow 0.1.0 打包复验。在 `admin/` 运行 `npm run build`、`npm run lint` 和 `npm test`，208 项单测通过。Web ZIP 内 85 个文件与 `dist/` 逐个一致。将 `WENCY_TEST_DIST` 指向解压目录，运行 `WEB_TEST_PREVIEW=1 WENCY_TEST_ADMIN_ONLY=1 npm run test:interface`。使用临时数据库、本机 API 和模拟模型，在 1366 × 768 下核对改密和角色变更，再分别验证完整服务和网关的配额、导航与失败恢复，均通过。使用 `RUSTUP_TOOLCHAIN=1.100.1 CI=true npm run desktop:build` 生成 Apple 芯片版 DMG，`npm run test:desktop` 使用模拟原生接口通过登录、切换服务器和单次发送检查。只读挂载后确认应用与构建目录一致，镜像校验、临时签名验证和包内 `--check-local-runtime` 通过。未做 Apple 公证和线上部署。日志保存在本机 `output/openflow-release/logs/`。
+
+此前的项目更名记录如下。
+
+- 在 `admin/` 运行 `npm run build`、`./node_modules/.bin/vite build --mode desktop`、`npm run lint` 和 `npm test -- src/desktop/native.test.ts src/hooks.test.tsx` 通过。Chromium 1366 × 768 使用生产预览、本机 API、临时 SQLite 和模拟模型。两个登录页、工作空间和后台标题均单行显示，页面无横向溢出。核对登录失败后重试、点击名称返回首页、刷新、备份命令、事件签名字段、应用清单和模拟推送标题。
+- `npm run test:desktop` 用模拟 Tauri 通信验证连接、登录、草稿恢复与切换服务器。在 `admin/src-tauri/` 运行 `cargo test --locked` 通过 7 项。macOS 调试包 `open flow bot.app` 的显示名、可执行文件和应用标识一致，`codesign --verify --deep --strict` 通过。未验证系统通知实发、正式安装包和线上部署。
+- 在 `admin/` 设置 `WEB_TEST_PREVIEW=1` 后运行 `npm run test:skill-market -- --web-only` 和 `npm run test:documents` 通过。旧版技能可查看和管理。本机 Apache WebDAV 收到新前缀的 Markdown 和 ZIP。模拟旧文件名后核对回执成功，写入次数保持不变。`npm run test:workbench -- --api-only` 在隔离 Git 仓库核对了提交作者。
+- 在 `backend-rs/` 使用 Rust 1.100.1 运行 `cargo build --locked --bins` 和 `cargo test --locked --test openapi_schema` 通过。运行 `cargo test --locked --test api --test features openapi` 时，API 标题和两项路由覆盖检查通过，`openapi_is_consistent_for_the_docs_page` 在读取 `tags` 时失败。与改名前的 Git 版本对比，20 个操作均已缺少标签，第一个为 `GET /v1/capabilities`。本次 OpenAPI 变动仅涉及 `info.title` 和 `info.description`。
+
+## 2027-01-01 · 工作空间设置
+
+侧栏底部的账号行直接打开[设置分类](acceptance/v2-03/settings-navigation.png)。「工作空间」包含偏好设置、历史对话和按能力显示的服务与凭证。「个人账号」提供账号与安全和登录设备，在账号与安全中更换头像。退出登录独立列在分类下方。历史对话保留原地址和筛选，侧栏保留置顶及未读对话。
+
+在 `admin/` 运行 `npm run build` 和 `npm run lint` 通过。使用当前 `dist`、本机 Rust API、临时 SQLite、模拟模型与 Chromium 1366 × 768，以下检查通过。
+
+- `WEB_TEST_PREVIEW=1 WENCY_TEST_SETTINGS_ONLY=1 npm run test:interface` 覆盖鼠标和键盘、单一主标题、横向溢出、读取偏好失败后重试、主题即时切换与刷新、开发者选项、执行步数、头像取消与焦点恢复、头像单次保存、当前设备、历史搜索与草稿恢复、退出登录。首次检查在入场动画中分次获取控件坐标，改成在同一帧读取后按原有间距和对齐要求通过。
+- `WEB_TEST_PREVIEW=1 node scripts/check-conversation-menu.mjs` 和 `WEB_TEST_PREVIEW=1 npm run test:activity` 覆盖置顶与取消、模拟中文选词、改名、导出、跨设备未读同步、通知定位和旧链接返回历史列表。
+- 用 `./node_modules/.bin/vite build --mode desktop` 生成桌面资源后运行 `npm run test:desktop`，在 1366 × 768、1440 × 1000 通过连接、退出、更换服务器和草稿检查。使用模拟 Tauri 接口，未验证原生应用、系统输入法和线上部署。
 
 ## 2026-12-31 · 资料库和定时任务的标签栏（历史记录）
 
@@ -40,7 +93,7 @@
 
 [普通对话的四项操作](acceptance/v2-03/conversation-menu.png) · [侧栏和历史列表中的置顶对话](acceptance/v2-03/conversation-history.png)
 
-对照 [ChatGPT 置顶对话说明](https://help.openai.com/en/articles/6825453-chatgpt-release-notes)和 [Claude Code 会话命名](https://code.claude.com/docs/en/sessions)。Wency 侧栏以助手为主，改名和置顶都从当前对话标题进入。再次点标题可以取消置顶。历史对话从侧栏进入，点击助手名称仍优先打开进行中或最近的对话。
+对照 [ChatGPT 置顶对话说明](https://help.openai.com/en/articles/6825453-chatgpt-release-notes)和 [Claude Code 会话命名](https://code.claude.com/docs/en/sessions)。open flow bot 侧栏以助手为主，改名和置顶都从当前对话标题进入。再次点标题可以取消置顶。历史对话现从「设置」进入，点击助手名称仍优先打开进行中或最近的对话。
 
 - 在 `admin/` 执行 `npm run build -- --outDir "$WENCY_TEST_DIST"`、`npm run lint` 和 `npm test -- src/workspace/recentConversations.test.ts src/workspace/delivery.test.ts src/workspace/followUp.test.ts`，构建、文案、样式及 25 项单测通过。侧栏连用复验前清理了失效的 `inInbox` 引用。
 - `WENCY_TEST_API` 指向本轮独立构建的 Rust API，`WENCY_TEST_DIST` 指向上述生产构建。运行 `WEB_TEST_PREVIEW=1 node scripts/check-conversation-menu.mjs`。本机 Chromium 1366 × 768、临时 SQLite 和模拟模型通过。检查首击、键盘、模拟中文选词、空标题与超长标题、保存失败重试、焦点和草稿恢复，核对刷新、跨设备改名、置顶与取消、两种导出文件的正文、异常补充记录、取消删除和实际删除。开启审阅后输入 `/review` 仍按原文发送。脚本初版在流式正文出现时过早检查菜单，改为等待最终回复和发送键恢复后再核对四项操作。
@@ -59,7 +112,7 @@
 
 ## 2026-12-31 · 暂停移动端 Web 访问
 
-工作空间和管理后台在登录前统一检查浏览器设备标识。手机和平板只显示「请在电脑上打开 Wency」，保留原地址。电脑窄窗口沿用原布局。调整仅涉及 Web 入口，保留已有登录凭据、草稿和推送订阅，API 权限规则沿用原配置。下文手机使用记录对应调整前的版本。
+工作空间和管理后台在登录前统一检查浏览器设备标识。手机和平板只显示「请在电脑上打开 open flow bot」，保留原地址。电脑窄窗口沿用原布局。调整仅涉及 Web 入口，保留已有登录凭据、草稿和推送订阅，API 权限规则沿用原配置。下文手机使用记录对应调整前的版本。
 
 - 在 `admin/` 执行 `npm run build`、`npm run lint` 和 `WEB_TEST_PREVIEW=1 npm run test:web`，全部通过。使用本机 Chromium、生产构建、本地 Rust API、临时数据库和模拟模型。电脑浏览器在 320、390、768、1440 像素下的 92 组页面检查通过，覆盖初始化失败重试、登录、权限隔离与退出同步。
 - [双入口回归](../admin/scripts/check-web.mjs)模拟 iPhone、Android 手机、横屏 iPad 和使用桌面标识的多点触控 iPad。未登录与已有登录状态下检查首页、登录、对话、审批、通知和后台链接，地址保持原样，未发起 `/v1/` 请求，未注册 Service Worker。
@@ -67,7 +120,7 @@
 
 ## 2026-12-31 · 技能市场和安装管理
 
-**移除预置技能**　「资料库 → 技能」只从 [skills.sh](https://skills.sh) 获取榜单和搜索结果。移除 3 个 Wency 技能包、6 个固定推荐和对应筛选器。加载、失败和空结果都只显示当前来源的状态。保留 GitHub、本地导入和个人技能。旧版安装副本可查看、启停和卸载。对话安装使用公开链接或当前对话附件。[电脑端市场](acceptance/v2-03/skills-sh-desktop.png) · [接口和使用说明](reference.md#skill-market)
+**移除预置技能**　「资料库 → 技能」只从 [skills.sh](https://skills.sh) 获取榜单和搜索结果。移除 3 个 open flow bot 技能包、6 个固定推荐和对应筛选器。加载、失败和空结果都只显示当前来源的状态。保留 GitHub、本地导入和个人技能。旧版安装副本可查看、启停和卸载。对话安装使用公开链接或当前对话附件。[电脑端市场](acceptance/v2-03/skills-sh-desktop.png) · [接口和使用说明](reference.md#skill-market)
 
 - 本机使用 Rust 1.100.1、临时 SQLite、隔离账号和 Chromium 生产预览。运行 `npm run build` 和 `npm run lint`，通过。设置 `WEB_TEST_PREVIEW=1`，通过 `WENCY_TEST_API` 和 `WENCY_TEST_DIST` 使用独立产物。市场使用 `/private/tmp/wency-market-only-api` 和 `/private/tmp/wency-market-only-dist`，版本与任务板最后复验使用两者的 `-final` 产物。
 - `npm run test:skill-market` 和 `SKILL_TEST_SH=1 npm run test:skill-market -- --web-only` 通过。在 1366 × 768 从真实榜单搜索、键盘安装两个公开技能，核对每项只提交一次、刷新、检查更新和卸载。另在 1366 × 768 和 1440 × 900 模拟延迟、中文输入合成、旧结果晚到、失败重试、空结果和分页去重。核对鼠标点击、焦点恢复、本地文件与文件夹导入和旧来源管理。模拟模型检查旧名称和市场标识均无法安装、对话附件审批和权限变化。
@@ -76,7 +129,7 @@
 
 以下为移除预置技能前的接入记录。
 
-**skills.sh 接入复验**　[正式 API](https://skills.sh/docs/api) 要求 Vercel OIDC，匿名请求实测返回认证要求。Wency 使用网站的公开榜单和搜索接口，实测榜单每页 200 条，关键词至少 2 个字符。按用户要求省去市场安装的二次弹窗，保留技能详情链接、仓库来源和名称校验。只取公开 GitHub 来源，压缩包上限和技能格式沿用现有规则。对话的公开搜索独立指定来源，外部安装沿用审批。
+**skills.sh 接入复验**　[正式 API](https://skills.sh/docs/api) 要求 Vercel OIDC，匿名请求实测返回认证要求。open flow bot 使用网站的公开榜单和搜索接口，实测榜单每页 200 条，关键词至少 2 个字符。按用户要求省去市场安装的二次弹窗，保留技能详情链接、仓库来源和名称校验。只取公开 GitHub 来源，压缩包上限和技能格式沿用现有规则。对话的公开搜索独立指定来源，外部安装沿用审批。
 
 - 本地 Rust 1.100.1 执行 `cargo test --locked --lib skills` 及 `--test features --test skills --test api_types --test openapi_schema --test schema_snapshot`，31 项通过。核对混合来源过滤、同名区分、目录名与技能名不一致、歧义和目录替换。并行修改模型接口期间一度编译失败，调用方同步后通过。共享 OpenAPI 一致性检查发现头像 id 缺少说明，补齐后复验通过。
 - 在 `admin` 运行 `npm run build -- --outDir /private/tmp/wency-skills-sh-dist`、`npm run lint`。以 `WENCY_TEST_API=/private/tmp/wency-skills-sh-api`、`WENCY_TEST_DIST=/private/tmp/wency-skills-sh-dist` 和 `WEB_TEST_PREVIEW=1` 运行 `SKILL_TEST_SH=1 npm run test:skill-market`。真实 skills.sh 和 GitHub 下载，桌面键盘安装 `vercel-react-best-practices`，390 像素触屏模拟安装 `find-skills`。各自只提交一次，刷新后检查来源、更新和卸载。对话用模拟模型搜索、审批、安装。另以模拟响应覆盖旧请求晚于新请求返回、搜索失败重试、无结果、翻页去重和筛选切回。未验证真机、真实模型或目标部署环境。
@@ -121,7 +174,7 @@
 
 ## 2026-12-31 · 添加 MCP 服务
 
-在「服务与凭证 → 已连接服务 → 添加服务」中，默认可粘贴单个服务或含 `mcpServers` 的 JSON。格式参考 [Claude Code 的 MCP 配置](https://code.claude.com/docs/en/mcp)。一次确认一项服务，支持一个 HTTP 认证请求头。也可以通过链接添加，或手动填写连接信息。管理员可以配置在 Wency 工作空间运行的 stdio 命令。提交前可取消启用，保存后再连接。
+在「服务与凭证 → 已连接服务 → 添加服务」中，默认可粘贴单个服务或含 `mcpServers` 的 JSON。格式参考 [Claude Code 的 MCP 配置](https://code.claude.com/docs/en/mcp)。一次确认一项服务，支持一个 HTTP 认证请求头。也可以通过链接添加，或手动填写连接信息。管理员可以配置在 open flow bot 工作空间运行的 stdio 命令。提交前可取消启用，保存后再连接。
 
 - 本地生产预览使用临时数据库、真实 API 和模拟 HTTP 端点。在 Chromium 的 1440 × 1000、1280 × 900、390 × 844、320 × 620、320 × 395 视口复验。覆盖粘贴与手动解析、错误条目切换、保存凭证、拒绝认证后编辑重连、停用保存、编辑命令保留环境变量、普通账号权限、刷新回读及触摸提交。修复了切换方式时地址框抢焦点的问题，连续方向键切换和 Escape 关闭后焦点返回均通过。
 - 前端执行 `npm test -- src/pages/mcpConfig.test.ts`（12 项）、`npm run lint`、`npm run build -- --outDir <隔离目录>`，抽取 `scripts/check-web.mjs` 的初始化、凭证和 MCP 段并补充窄屏与权限场景。后端使用 `cargo +1.100.1 test --offline --locked` 的 `--test mcp`（8 项）、`--test api_types --test openapi_schema`（5 项）及 `--lib db::mcp::tests::writes_land_in_the_right_columns_and_stay_scoped`（1 项），均通过。工具为空、连接失败及重试只刷新指定服务均有覆盖。
@@ -129,16 +182,16 @@
 
 ## 设计依据
 
-这里记录参照的公开交互约定及本项目的取舍。验收使用本地 Wency。竞品没有参加同条件实测。
+这里记录参照的公开交互约定及本项目的取舍。验收使用本地 open flow bot。竞品没有参加同条件实测。
 
-| 成熟产品的做法 | 在 Wency 的实现 |
+| 成熟产品的做法 | 在 open flow bot 的实现 |
 | --- | --- |
 | 按前台状态和是否需要回应区分提醒，保留键盘入口。[通知设置](https://learn.chatgpt.com/docs/notifications) · [命令与快捷键](https://learn.chatgpt.com/docs/reference/commands) | 可见的回答原地更新。离开后按订阅提醒，未读和待处理事项分开计数。一个入口搜索不同来源。 |
 | 续接时保留原工作和原权限。[Claude Code Remote Control](https://code.claude.com/docs/en/remote-control) · [工具权限](https://code.claude.com/docs/en/permissions) | 设备先验证身份。浏览器登录只按本人选定的范围延续，草稿仅保存在本机，每次继续执行重新判断权限。 |
 | 在日常使用中提供模型选择，费用详情按需查看。[模型配置](https://code.claude.com/docs/en/model-config) · [用量管理](https://code.claude.com/docs/en/costs) | 区分本条、对话、助手与账号。派发前核对模型和额度，外部计费另列。 |
 | 方法、记忆、触发条件各自可编辑。[Skills](https://code.claude.com/docs/en/skills) · [记忆](https://code.claude.com/docs/en/memory) · [定时工作](https://code.claude.com/docs/en/scheduled-tasks) | 一次性要求只留在本次工作。个人偏好需要明确保存。方法先展示草稿。明确的定时要求发送后直接创建并启用。 |
 | 明确分工、隔离执行，按版本反馈。[子代理](https://code.claude.com/docs/en/sub-agents) · [团队协作](https://code.claude.com/docs/en/agent-teams) · [GitHub 逐行审阅](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/reviewing-changes-in-pull-requests/reviewing-proposed-changes-in-a-pull-request) | 请求者确认成员和资料，协调助手给出一份汇总。同事只看到获准的版本，评论绑定版本和行。 |
-| 用独立工作树隔离改动，按会话 ID 继续非交互执行。[Codex 工作树](https://learn.chatgpt.com/docs/environments/git-worktrees) · [Codex 非交互执行](https://developers.openai.com/codex/noninteractive/) | 继续由 Wency 启动的实际 CLI 会话。CLI 只读并返回建议，工作台另行核对原文件与应用范围。 |
+| 用独立工作树隔离改动，按会话 ID 继续非交互执行。[Codex 工作树](https://learn.chatgpt.com/docs/environments/git-worktrees) · [Codex 非交互执行](https://developers.openai.com/codex/noninteractive/) | 继续由 open flow bot 启动的实际 CLI 会话。CLI 只读并返回建议，工作台另行核对原文件与应用范围。 |
 
 <a id="trial"></a>
 ## 逐项试用
@@ -267,7 +320,7 @@
 
 #### 创建入口、头像编辑与群聊默认值 · 2026-12-31
 
-侧栏「新建助手」和「新建群聊」可直接进入表单。助手卡片的「更换头像」与助手详情的「编辑助手与头像」打开同一编辑器。账号菜单「更换我的头像」与「账号与安全」共用头像设置。助手和账号各有五种内置图案，选「自动」恢复默认。原有账号无需迁移。
+侧栏「新建助手」和「新建群聊」可直接进入表单。助手卡片的「更换头像」与助手详情的「编辑助手与头像」打开同一编辑器。账号头像现从「设置 → 账号与安全 → 更换头像」修改。助手和账号各有五种内置图案，选「自动」恢复默认。原有账号无需迁移。
 
 使用本地 Rust API、临时数据库、模拟模型和 Chromium 生产预览。在 1440 × 900、390 × 844、320 × 395 下核对桌面深色与手机浅色、键盘焦点与方向键、触屏点选、账号头像首次保存返回 HTTP 503 后保留选择并重试、另一设备登录、助手改图与恢复。群聊创建后只发送一次，群主和加入的观察者均能看到选定的头像。未设置群聊开关时两个账号都能创建，设置名单后仅指定账号能创建，关闭后仍可查看历史。未在真机或运行中的实例验证。
 
@@ -315,7 +368,7 @@
 
 [界面](acceptance/v2-03/index.html#ux10) · [复验](../admin/scripts/check-models.mjs) · [思考档位](../admin/scripts/check-model-efforts.mjs)
 
-按[当前访问范围](../DESIGN.md)，以下模型专项中的窄窗口和触摸操作使用电脑浏览器标识。手机和平板访问时只显示「请在电脑上打开 Wency」。
+按[当前访问范围](../DESIGN.md)，以下模型专项中的窄窗口和触摸操作使用电脑浏览器标识。手机和平板访问时只显示「请在电脑上打开 open flow bot」。
 
 2026-12-31 复用 DeepSeek 实际 `GET /v1/models` 返回的名称、标识和能力字段，在临时数据库和模拟服务重现名称丢失、工具调用为空。修复后，[桌面菜单](acceptance/v2-03/ux10-model-name-1280-900.png)、[电脑窄窗口菜单](acceptance/v2-03/ux10-model-name-390-844.png)和[模型管理](acceptance/v2-03/ux10-capabilities-1024.png)显示 DeepSeek-V4.1-Flash 和 `deepseek-flash`。核对连接、助手、账号偏好、待发编辑、选择后刷新、服务离线和改名。模拟服务收到的模型 ID 始终为 `deepseek-flash`。按 [DeepSeek 能力表](https://api-docs.deepseek.com/quick_start/pricing/)匹配工具调用，服务显式关闭后再次发送，工具字段消失。未匹配的自定义模型可手填，重开后保留。
 
@@ -438,7 +491,7 @@
 3. 在获准的独立工作树里选中一份小型文本文件。CLI 按结构化输出返回摘要、原文片段和建议替换内容。预览后点「应用到工作树」。工作台核对原文件版本、唯一匹配位置、权限、目录、分支和会话，再通过已有写入路径落盘。核对真实 Git 差异并单独确认提交，主工作区保持原样。
 4. 变更原文件，重放旧确认，再撤销命令权限。旧提议退出当前可用操作，历史证据仍可查。
 
-在 macOS Seatbelt 下运行本机 Codex CLI `0.180.0-alpha.5.1`，模型响应由本地测试端点提供。CLI 的实际恢复、上下文、文件变更、分支和提交均有独立检查。嵌套沙箱中的写入权限因平台而异，本批采用只读提案和版本校验后的工作台写入。覆盖由 Wency 启动的会话及单文件、单处替换。任意外部会话导入、远端推送、PR、构建状态和多窗布局保留为扩展方向。
+在 macOS Seatbelt 下运行本机 Codex CLI `0.180.0-alpha.5.1`，模型响应由本地测试端点提供。CLI 的实际恢复、上下文、文件变更、分支和提交均有独立检查。嵌套沙箱中的写入权限因平台而异，本批采用只读提案和版本校验后的工作台写入。覆盖由 open flow bot 启动的会话及单文件、单处替换。任意外部会话导入、远端推送、PR、构建状态和多窗布局保留为扩展方向。
 
 <a id="ux16"></a>
 ### UX16 · 本人登录，选择哪些工作可以延续
@@ -485,7 +538,7 @@
 | --- | --- |
 | 新装与升级 | 从 [.env.example](../.env.example) 读入预设，逐项核对 `/me` 的六项能力和默认排队。普通回复不创建验收请求。未配置预设的旧实例沿用单项开关。 |
 | 计划、触发器与委派 | [自动化专项](../admin/scripts/check-automation.mjs)从聊天和管理页面创建暂停任务，读回空的下次运行时间。启用前取消、再确认，检查刷新结果。手机批准后桌面显示结果，重复提交返回 409，其他账号访问返回 404。审批期间修改计划或收回工具权限，原请求不再执行。拒绝删除后计划仍保持启用。普通委派本身无需审批，委派中的工具按各自后果分级。 |
-| 定时任务的执行周期 | 参考 [Codex 的常规与高级调度设置](https://learn.chatgpt.com/docs/automations?surface=app)，高级设置沿用 Wency 的 Cron 格式。隔离生产构建配合本机 API，在 Chromium 桌面和 320px 触屏模拟中验证单次指定时间、单次延迟、每隔、每天、每周多选、每月和高级规则的创建、回显和改名。过期时间、过短间隔、漏选执行日、错误时区和无效 Cron 均可原位修正。已启用任务只改名称后，下次运行时间保持不变。[周期转换测试](../admin/src/pages/jobSchedule.test.ts)与例行计划测试共 40 项通过，构建与 lint 通过。未验证真机和实际到点执行。 |
+| 定时任务的执行周期 | 参考 [Codex 的常规与高级调度设置](https://learn.chatgpt.com/docs/automations?surface=app)，高级设置沿用 open flow bot 的 Cron 格式。隔离生产构建配合本机 API，在 Chromium 桌面和 320px 触屏模拟中验证单次指定时间、单次延迟、每隔、每天、每周多选、每月和高级规则的创建、回显和改名。过期时间、过短间隔、漏选执行日、错误时区和无效 Cron 均可原位修正。已启用任务只改名称后，下次运行时间保持不变。[周期转换测试](../admin/src/pages/jobSchedule.test.ts)与例行计划测试共 40 项通过，构建与 lint 通过。未验证真机和实际到点执行。 |
 | 凭证 | 使用随机自定义明文模拟命令输出、Hook 输入与替换、跨片段回复，核对下一次模型请求、消息、事件、审批、审计、投递和运行记录。库测试检查账号隔离、更新、删除及解密失败。原始用户输入、既有文件和历史记录不回写。 |
 | 异常与恢复 | 首次失败不提醒，连续三次失败只有一条。通知定位到对应计划的运行记录，成功后原提醒自动已读并解除。核对普通请求与指定模型请求的预算限制。[报告专项](../admin/scripts/check-reports.mjs)覆盖授权过期、重连、丢失回执、重启和核对后的单次投递。 |
 
@@ -497,7 +550,7 @@
 
 在 `backend-rs/` 运行 `cargo +1.100.1 test --locked --offline --test schema_snapshot` 和 `cargo +1.100.1 test --locked --offline --lib -- agent::tools::spec:: execute_code_cannot_be_always_allowed`，共 11 项通过。浏览器开关两种状态的[工具快照](../backend-rs/tests/fixtures/tool_schemas)均只更新了这三个工具的说明。
 
-**默认「帮我批准」**　核对了 [Codex 自动审查说明](https://learn.chatgpt.com/docs/sandboxing/auto-review)。保留沙箱与已有授权，已获准的读取直接执行，需要审查时再结合意图和实际参数判断。Wency 使用当前模型的独立无工具请求，只提供本轮用户请求、已生效补充和待审操作等必要信息。为了保留原有脚本授权范围，审查可以建议把批量读取改为直接调用原工具，实际运行 Python 仍需本人单次批准。
+**默认「帮我批准」**　核对了 [Codex 自动审查说明](https://learn.chatgpt.com/docs/sandboxing/auto-review)。保留沙箱与已有授权，已获准的读取直接执行，需要审查时再结合意图和实际参数判断。open flow bot 使用当前模型的独立无工具请求，只提供本轮用户请求、已生效补充和待审操作等必要信息。为了保留原有脚本授权范围，审查可以建议把批量读取改为直接调用原工具，实际运行 Python 仍需本人单次批准。
 
 在 `admin/` 执行 `WEB_TEST_PREVIEW=1 node scripts/check-smart-approval.mjs`。本机 API、临时 SQLite 和执行器配合模拟模型、搜索服务和网页，复演 [批量检索与文件整理](../admin/scripts/check-smart-approval.mjs)。第一步的 Python 脚本被跳过，下一步只提供允许的工具，两次搜索、一次文件读取和两次正文提取没有审批记录。一个网页返回 503，另一篇正文和文件结果均保留。模型尝试批准执行脚本、给出附条件的同意，或助手指定 `strict` 与 `dangerous` 时，脚本均停在审批，拒绝后没有搜索或文件读取。1366 × 768 核验选中项、键盘焦点、首次保存、刷新、账号隔离和保存失败后的重试。另见[桌面端复验](tauri-local-agent-rollout.md#工作文件夹与-mcp-复验)。
 

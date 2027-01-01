@@ -104,7 +104,7 @@ pub(super) async fn git(
             "-c",
             "credential.helper=",
             "-c",
-            "user.name=Wency",
+            "user.name=open flow bot",
             "-c",
             "user.email=workspace@localhost",
         ])

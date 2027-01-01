@@ -1,7 +1,7 @@
 self.addEventListener("install", event => event.waitUntil(self.skipWaiting()));
 self.addEventListener("activate", event => event.waitUntil(self.clients.claim()));
 self.addEventListener("push", event => {
-  event.waitUntil(self.registration.showNotification("Wency", {
+  event.waitUntil(self.registration.showNotification("OpenFlow", {
     body: "有新的任务动态", timestamp: Date.now(), tag: "wency-activity", icon: "/icon-192.png",
   }));
 });

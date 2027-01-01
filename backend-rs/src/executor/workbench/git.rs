@@ -188,7 +188,7 @@ pub async fn commit(
     let mut args = vec![
         "--literal-pathspecs",
         "-c",
-        "user.name=Wency",
+        "user.name=open flow bot",
         "-c",
         "user.email=workspace@localhost",
         "commit",

@@ -100,6 +100,7 @@ describe("desktop workspace", () => {
     vi.mocked(onAction).mockResolvedValue({ unregister: vi.fn() } as unknown as Awaited<ReturnType<typeof onAction>>);
     const stop = client.listen(navigate);
     client.notify("任务需要审批", "/approvals/a1");
+    expect(sendNotification).toHaveBeenCalledWith(expect.objectContaining({ title: "OpenFlow", body: "任务需要审批" }));
     const click = vi.mocked(onAction).mock.calls[0][0];
     const event = { actionId: "tap", notification: vi.mocked(sendNotification).mock.calls[0][0] } as ActionPerformed;
     click(event);

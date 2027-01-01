@@ -1,8 +1,10 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Link, useOutlet } from "react-router-dom";
-import { ChevronRight, Save } from "lucide-react";
+import { ChevronRight, Monitor, Moon, Save, Sun } from "lucide-react";
 import { useAuth } from "@/auth";
+import { Tabs } from "@/components/primitives";
 import { useDevMode } from "@/devMode";
+import { useTheme } from "@/theme";
 import { NotificationSettings } from "@/workspace/WebPush";
 import { api, errorMessage } from "@/api";
 import { useAsync, useDocumentTitle } from "@/hooks";
@@ -117,6 +119,29 @@ function savedMessage(changes: Partial<Settings>, settings: Settings) {
   return labels.join("，") || "账号偏好已保存";
 }
 
+function ThemeSettings() {
+  const { preference, setPreference } = useTheme();
+  return (
+    <section className="flex flex-wrap items-center justify-between gap-3 border-b border-hairline p-4">
+      <div>
+        <h2 className="text-base font-semibold text-ink">外观主题</h2>
+        <p className="text-meta text-ink-muted">在本机立即生效</p>
+      </div>
+      <Tabs
+        ariaLabel="外观主题"
+        className="[&_button>span]:inline-flex [&_button>span]:items-center [&_button>span]:gap-2"
+        value={preference}
+        onChange={setPreference}
+        items={[
+          { value: "system", label: <><Monitor size={16} strokeWidth={1.5} />跟随系统</> },
+          { value: "light", label: <><Sun size={16} strokeWidth={1.5} />浅色</> },
+          { value: "dark", label: <><Moon size={16} strokeWidth={1.5} />深色</> },
+        ]}
+      />
+    </section>
+  );
+}
+
 export function SettingsPage() {
   const { token: session, me, refresh } = useAuth();
   const { devMode, setDevMode } = useDevMode();
@@ -213,29 +238,6 @@ export function SettingsPage() {
     }
   }
 
-  if (settings.loading) {
-    return (
-      <div className={pageClass}>
-        <PageHeader title="偏好设置" />
-        <Card>
-          <LoadingRows rows={8} columns={2} />
-        </Card>
-      </div>
-    );
-  }
-
-  if (settings.error || !form) {
-    return (
-      <div className={pageClass}>
-        <PageHeader title="偏好设置" />
-        <ErrorBanner
-          message={settings.error ?? "请重新加载设置"}
-          onRetry={settings.reload}
-        />
-      </div>
-    );
-  }
-
   return (
     <div className={pageClass}>
       <form onSubmit={save}>
@@ -250,11 +252,16 @@ export function SettingsPage() {
           />
           {error && <ErrorBanner message={error} />}
         </div>
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 text-[13px] text-ink-muted">
-          <span className="break-all">当前账号 · {me?.user.name}{dirty && !busy && " · 有未保存的修改"}</span>
-          <Link to="/account" className="app-link">账号与安全</Link>
+        <div className="mb-4 break-all text-[13px] text-ink-muted">
+          当前账号 · {me?.user.name}{dirty && !busy && " · 有未保存的修改"}
         </div>
         <Card className="overflow-hidden">
+          <ThemeSettings />
+          {settings.loading ? <LoadingRows rows={8} columns={2} /> : settings.error || !form ? (
+            <div className="p-4">
+              <ErrorBanner message={settings.error ?? "请重新加载设置"} onRetry={settings.reload} />
+            </div>
+          ) : <>
           {!!menu.data?.options.length&&<div className="p-4">
             <Field label="账号偏好模型">
               <Select aria-label="账号偏好模型" value={form.model_provider+"/"+form.model} onChange={e=>{
@@ -376,6 +383,7 @@ export function SettingsPage() {
                 change={value => set(limit.key, value)} />)}
             </div>
           </section>
+          </>}
         </Card>
       </form>
     </div>

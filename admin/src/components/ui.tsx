@@ -71,7 +71,7 @@ export function Button({
   );
 }
 
-function IconButton({
+export function IconButton({
   icon: Icon,
   label,
   className,

@@ -52,11 +52,13 @@ impl UploadContext<'_> {
         )
         .execute(&mut *db)
         .await?;
-        if self.quota > 0
+        let quota =
+            crate::db::account_limits::storage_limit(&mut *db, self.user, self.quota).await?;
+        if quota > 0
             && crate::db::files::used_bytes(&mut *db, self.user)
                 .await?
                 .saturating_add(size)
-                > self.quota
+                > quota
         {
             return Err(ApiError::PayloadTooLarge(
                 "账号文件空间不足，请整理文件后重试".into(),

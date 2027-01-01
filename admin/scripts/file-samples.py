@@ -46,7 +46,7 @@ for line in ["Monthly report", "Total 502 records"]:
     raster=Image.new("RGB",(1200,640),"white")
     painter=ImageDraw.Draw(raster)
     painter.text((68,115),line,font=font,fill="black")
-    painter.text((68,230),"Wency Project",font=font,fill="black")
+    painter.text((68,230),"open flow bot Project",font=font,fill="black")
     painter.text((68,345),"Status verified",font=font,fill="black")
     pdf.drawImage(ImageReader(raster),0,0,600,320)
     pdf.showPage()

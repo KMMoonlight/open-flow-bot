@@ -1,3 +1,4 @@
+import { PRODUCT_NAME } from "@/brand";
 import {
   useCallback,
   useEffect,
@@ -99,8 +100,9 @@ export function useDebounced<T>(value: T, delay = 300): T {
 
 export function useDocumentTitle(title: string) {
   useEffect(() => {
+    if (document.documentElement.dataset.app === "admin" || import.meta.env.MODE === "desktop") return;
     const previous = document.title;
-    document.title = `${title} · ${document.documentElement.dataset.app === "admin" ? "Wency 管理后台" : "Wency"}`;
+    document.title = `${title} · ${PRODUCT_NAME}`;
     return () => {
       document.title = previous;
     };

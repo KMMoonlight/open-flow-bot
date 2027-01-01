@@ -3,7 +3,7 @@ import { useState, type FormEvent } from "react";
 import { Navigate, useNavigate, useLocation } from "react-router-dom";
 import { ArrowRight } from "lucide-react";
 import { useAuth } from "@/auth";
-import { BrandMark } from "@/components/BrandMark";
+import { OpenFlowLogo } from "@/components/BrandMark";
 import { enterLogin } from "@/components/motion";
 import { Button, ErrorBanner, Input } from "@/components/ui";
 import { errorMessage, request } from "@/api";
@@ -89,10 +89,7 @@ export function LoginPage({ admin = false }: { admin?: boolean }) {
   return (
     <div className="flex min-h-screen items-center justify-center bg-canvas px-4 py-8">
       <div ref={enterLogin} className="w-full max-w-[380px]">
-        <div className="mb-4 flex items-center gap-2">
-          <BrandMark size={24} tone="ink" />
-          <span className="text-[15px] font-semibold text-ink">Wency</span>
-        </div>
+        <div className="mb-4"><OpenFlowLogo /></div>
 
         <div className="card p-6">
           <h1 className="text-page font-semibold text-ink">
@@ -152,9 +149,6 @@ export function LoginPage({ admin = false }: { admin?: boolean }) {
           </form>
           {server}
 
-          {admin && <div className="mt-4 border-t border-hairline pt-3 text-center text-xs text-ink-muted">
-            <a href="/login" className="app-link">返回用户登录</a>
-          </div>}
           {setup?.needs_setup ? (
             <div className="mt-4 border-t border-hairline pt-3 text-[12px] leading-relaxed text-ink-muted">
               在服务器上运行以下命令创建首个用户{" "}
