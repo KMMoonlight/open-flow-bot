@@ -74,7 +74,7 @@ async fn project_copy_and_seatbelt() -> Result<()> {
     if reopening {
         let status = action(&state, &frame("status", "")).await?;
         assert_eq!(status["folders"].as_array().unwrap().len(), 1);
-        assert_eq!(action(&state, &frame("select", "")).await.is_err(), true);
+        assert!(action(&state, &frame("select", "")).await.is_err());
         assert_eq!(status["access"], "write");
         let scope = ctx.executor_scope();
         assert_eq!(

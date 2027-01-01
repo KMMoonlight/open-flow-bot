@@ -145,28 +145,27 @@ impl MemoryService {
             Err(_) => (None, None),
         };
         let now = now_iso();
-        if let Some(raw) = embedding_json.as_deref() {
-            if let Ok(vector) = serde_json::from_str::<Vec<f32>>(raw) {
-                if let Some(existing) = self.semantic_duplicate(user_id, bot_id, &vector).await? {
-                    crate::db::memories::retarget(
-                        &self.db,
-                        &existing.id,
-                        user_id,
-                        bot_id,
-                        source,
-                        conversation_id,
-                        &now,
-                    )
-                    .await
-                    .map_err(|error| error.to_string())?;
-                    return Ok(json!({
-                        "content": existing.content,
-                        "source": source,
-                        "updated_at": now,
-                        "deduplicated": true,
-                    }));
-                }
-            }
+        if let Some(raw) = embedding_json.as_deref()
+            && let Ok(vector) = serde_json::from_str::<Vec<f32>>(raw)
+            && let Some(existing) = self.semantic_duplicate(user_id, bot_id, &vector).await?
+        {
+            crate::db::memories::retarget(
+                &self.db,
+                &existing.id,
+                user_id,
+                bot_id,
+                source,
+                conversation_id,
+                &now,
+            )
+            .await
+            .map_err(|error| error.to_string())?;
+            return Ok(json!({
+                "content": existing.content,
+                "source": source,
+                "updated_at": now,
+                "deduplicated": true,
+            }));
         }
         let id = uuid::Uuid::new_v4().simple().to_string();
         let saved = crate::db::memories::upsert(

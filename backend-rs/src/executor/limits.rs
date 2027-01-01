@@ -281,11 +281,11 @@ pub(super) async fn spawn(
             .await
             .unwrap_or("time_limit");
         let mut live = ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(record) = live.get_mut(&roots.workspace).and_then(|j| j.get_mut(&pid)) {
-            if record.is_empty() {
-                *record = reason.into();
-                kill_group(pid);
-            }
+        if let Some(record) = live.get_mut(&roots.workspace).and_then(|j| j.get_mut(&pid))
+            && record.is_empty()
+        {
+            *record = reason.into();
+            kill_group(pid);
         }
     });
     Ok((child, Lease { key, pid, watcher }))

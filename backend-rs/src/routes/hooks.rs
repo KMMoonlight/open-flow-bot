@@ -264,14 +264,14 @@ pub async fn create(
         &now,
     )
     .await?;
-    if let (Some(secret), true) = (secret, kind == "webhook") {
-        if !secret.is_empty() {
-            state
-                .secrets
-                .put(&device.user_id, &format!("hook:{id}"), &secret)
-                .await
-                .map_err(ApiError::BadRequest)?;
-        }
+    if let (Some(secret), true) = (secret, kind == "webhook")
+        && !secret.is_empty()
+    {
+        state
+            .secrets
+            .put(&device.user_id, &format!("hook:{id}"), &secret)
+            .await
+            .map_err(ApiError::BadRequest)?;
     }
     let _ = audit::record(
         &state.db,

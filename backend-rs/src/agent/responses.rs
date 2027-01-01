@@ -305,14 +305,13 @@ impl OpenAIResponsesProvider {
                     .unwrap_or_default()
                 {
                     "response.output_text.delta" => {
-                        if let Some(delta) = value.get("delta").and_then(Value::as_str) {
-                            if tx
+                        if let Some(delta) = value.get("delta").and_then(Value::as_str)
+                            && tx
                                 .send(ProviderEvent::Text(delta.to_string()))
                                 .await
                                 .is_err()
-                            {
-                                return Ok(());
-                            }
+                        {
+                            return Ok(());
                         }
                     }
                     "response.function_call_arguments.delta" => {

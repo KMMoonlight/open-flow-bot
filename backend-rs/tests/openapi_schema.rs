@@ -93,10 +93,10 @@ fn parse_type(text: &str, known: &BTreeMap<String, ()>) -> Ts {
     if text == "Array<undefined>" {
         return Ts::AnyObject;
     }
-    if let Some(rest) = text.strip_prefix("Array<") {
-        if let Some(inner) = rest.strip_suffix('>') {
-            return Ts::Array(Box::new(parse_type(inner, known)));
-        }
+    if let Some(rest) = text.strip_prefix("Array<")
+        && let Some(inner) = rest.strip_suffix('>')
+    {
+        return Ts::Array(Box::new(parse_type(inner, known)));
     }
     match text {
         "string" => Ts::Str,
@@ -238,10 +238,10 @@ fn to_schema(ty: &Ts) -> Value {
                 let mut schema = to_schema(&field.ty);
                 if !field.optional {
                     required.push(Value::String(field.name.clone()));
-                } else if let Some(object) = schema.as_object_mut() {
-                    if let Some(kind) = object.get("type").and_then(Value::as_str) {
-                        object.insert("type".into(), json!([kind, "null"]));
-                    }
+                } else if let Some(object) = schema.as_object_mut()
+                    && let Some(kind) = object.get("type").and_then(Value::as_str)
+                {
+                    object.insert("type".into(), json!([kind, "null"]));
                 }
                 properties.insert(field.name.clone(), schema);
             }
@@ -466,12 +466,11 @@ fn every_schema_reference_resolves() {
     fn walk(value: &Value, schemas: &Map<String, Value>, missing: &mut Vec<String>) {
         match value {
             Value::Object(map) => {
-                if let Some(Value::String(reference)) = map.get("$ref") {
-                    if let Some(name) = reference.strip_prefix("#/components/schemas/") {
-                        if !schemas.contains_key(name) {
-                            missing.push(name.to_string());
-                        }
-                    }
+                if let Some(Value::String(reference)) = map.get("$ref")
+                    && let Some(name) = reference.strip_prefix("#/components/schemas/")
+                    && !schemas.contains_key(name)
+                {
+                    missing.push(name.to_string());
                 }
                 for (_, child) in map {
                     walk(child, schemas, missing);

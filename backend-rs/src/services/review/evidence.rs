@@ -47,12 +47,10 @@ pub(crate) async fn start(runtime: &AgentRuntime, t: &TurnRow) {
     }
     if let Some(snapshot) =
         capture(runtime.registry.executor(), &scope, "start", None, vec![]).await
+        && let Ok(data) = serde_json::to_string(&snapshot.version)
+        && let Err(error) = store::start(&runtime.db, &t.id, &data).await
     {
-        if let Ok(data) = serde_json::to_string(&snapshot.version) {
-            if let Err(error) = store::start(&runtime.db, &t.id, &data).await {
-                tracing::warn!(%error,"failed to persist task baseline");
-            }
-        }
+        tracing::warn!(%error,"failed to persist task baseline");
     }
 }
 
@@ -66,10 +64,10 @@ pub(crate) async fn observe(runtime: &AgentRuntime, t: &TurnRow, call: &ToolCall
         "send_file" => Some(false),
         _ => Some(true),
     };
-    if matches!(call.name.as_str(), "read_file" | "send_file") {
-        if let Some(path) = call.arguments.get("path").and_then(Value::as_str) {
-            paths.push(path.to_owned());
-        }
+    if matches!(call.name.as_str(), "read_file" | "send_file")
+        && let Some(path) = call.arguments.get("path").and_then(Value::as_str)
+    {
+        paths.push(path.to_owned());
     }
     for path in paths.into_iter().take(100) {
         let path = path

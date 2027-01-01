@@ -675,10 +675,10 @@ fn provider_routing_from_env() -> Option<serde_json::Value> {
             routing.insert("data_collection".into(), collection.into());
         }
     }
-    if let Some(raw) = env_optional("PROVIDER_ROUTING_MODELS") {
-        if let Ok(models @ serde_json::Value::Object(_)) = serde_json::from_str(&raw) {
-            routing.insert("models".into(), models);
-        }
+    if let Some(raw) = env_optional("PROVIDER_ROUTING_MODELS")
+        && let Ok(models @ serde_json::Value::Object(_)) = serde_json::from_str(&raw)
+    {
+        routing.insert("models".into(), models);
     }
     (!routing.is_empty()).then_some(serde_json::Value::Object(routing))
 }

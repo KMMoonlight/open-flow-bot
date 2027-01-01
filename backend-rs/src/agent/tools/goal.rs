@@ -118,10 +118,10 @@ impl ToolRegistry {
                 if objective.is_some_and(injection::looks_suspicious) {
                     return Err("goal objective contains injection-like instructions".into());
                 }
-                if let Some(status) = status {
-                    if !["active", "paused", "completed", "cancelled"].contains(&status) {
-                        return Err("status must be active, paused, completed or cancelled".into());
-                    }
+                if let Some(status) = status
+                    && !["active", "paused", "completed", "cancelled"].contains(&status)
+                {
+                    return Err("status must be active, paused, completed or cancelled".into());
                 }
                 let existing = crate::db::goals::objective_and_status(
                     &self.context.db,

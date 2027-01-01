@@ -132,10 +132,10 @@ pub async fn create(
         .as_deref()
         .map(str::trim)
         .filter(|v| !v.is_empty());
-    if let Some(email) = email {
-        if email.len() > 200 || !email.contains('@') {
-            return Err(ApiError::BadRequest("invalid email".into()));
-        }
+    if let Some(email) = email
+        && (email.len() > 200 || !email.contains('@'))
+    {
+        return Err(ApiError::BadRequest("invalid email".into()));
     }
     if crate::db::users::name_taken(&state.db, name).await? {
         return Err(ApiError::Conflict("username is already in use".into()));

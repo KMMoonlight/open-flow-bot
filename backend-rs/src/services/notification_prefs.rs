@@ -111,10 +111,10 @@ pub fn from_settings(raw: &std::collections::HashMap<String, String>) -> Prefs {
         prefs.quiet_start = None;
         prefs.quiet_end = None;
     }
-    if let Some(value) = raw.get("notify_timezone") {
-        if let Ok(tz) = value.trim().parse::<Tz>() {
-            prefs.timezone = tz;
-        }
+    if let Some(value) = raw.get("notify_timezone")
+        && let Ok(tz) = value.trim().parse::<Tz>()
+    {
+        prefs.timezone = tz;
     }
     if let Some(value) = raw.get("notify_daily_limit") {
         prefs.daily_limit = value.trim().parse::<i64>().unwrap_or(0).max(0);

@@ -86,10 +86,10 @@ async fn provider_handler(
     captured.insert(":path".into(), uri.path().to_string());
     let authorization = captured.get("authorization").cloned().unwrap_or_default();
     state.requests.lock().unwrap().push(captured);
-    if let Some(expected) = &state.expected {
-        if authorization != format!("Bearer {expected}") {
-            return (StatusCode::UNAUTHORIZED, "unauthorized").into_response();
-        }
+    if let Some(expected) = &state.expected
+        && authorization != format!("Bearer {expected}")
+    {
+        return (StatusCode::UNAUTHORIZED, "unauthorized").into_response();
     }
     ([(CONTENT_TYPE, "text/event-stream")], state.sse.clone()).into_response()
 }

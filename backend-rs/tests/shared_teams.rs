@@ -115,7 +115,7 @@ impl Test {
             .as_array()
             .unwrap()
             .iter()
-            .find(|item| item["id"] == &room[1..])
+            .find(|item| item["id"] == room[1..])
             .unwrap();
         json!({"action":action,"person_id":team["membership_id"],"role":team["my_role"]})
     }

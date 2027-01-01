@@ -844,19 +844,18 @@ fn validate_event(
     job: Option<&str>,
     signed: bool,
 ) -> ApiResult<()> {
-    if let Some(name) = name {
-        if conversation.is_none()
+    if let Some(name) = name
+        && (conversation.is_none()
             || job.is_some()
             || !signed
             || name.trim() != name
             || name.is_empty()
             || name.len() > 100
-            || name.chars().any(|c| c.is_control() || c.is_whitespace())
-        {
-            return Err(ApiError::BadRequest(
-                "请为签名事件填写名称和接收对话".into(),
-            ));
-        }
+            || name.chars().any(|c| c.is_control() || c.is_whitespace()))
+    {
+        return Err(ApiError::BadRequest(
+            "请为签名事件填写名称和接收对话".into(),
+        ));
     }
     Ok(())
 }

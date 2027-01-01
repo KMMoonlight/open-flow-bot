@@ -1078,10 +1078,10 @@ impl AgentRuntime {
         let ttl = self.config.memory_snapshot_seconds;
         if ttl > 0 {
             let snapshots = self.memory_snapshots.lock().await;
-            if let Some(snapshot) = snapshots.get(&turn.conversation_id) {
-                if snapshot.created.elapsed() < std::time::Duration::from_secs(ttl) {
-                    return Ok(snapshot.content.clone());
-                }
+            if let Some(snapshot) = snapshots.get(&turn.conversation_id)
+                && snapshot.created.elapsed() < std::time::Duration::from_secs(ttl)
+            {
+                return Ok(snapshot.content.clone());
             }
         }
         let memory = self.build_memory(turn, memory_vector).await?;
@@ -1123,10 +1123,10 @@ impl AgentRuntime {
         let ttl = self.config.skill_snapshot_seconds;
         if ttl > 0 {
             let snapshots = self.skill_snapshots.lock().await;
-            if let Some(snapshot) = snapshots.get(&turn.conversation_id) {
-                if snapshot.created.elapsed() < std::time::Duration::from_secs(ttl) {
-                    return snapshot.content.clone();
-                }
+            if let Some(snapshot) = snapshots.get(&turn.conversation_id)
+                && snapshot.created.elapsed() < std::time::Duration::from_secs(ttl)
+            {
+                return snapshot.content.clone();
             }
         }
         let index = SkillStore::new(self.config.skills_dir_for_user(&turn.user_id)).index_text();

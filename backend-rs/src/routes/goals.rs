@@ -82,10 +82,10 @@ pub async fn list(
     device: Device,
     Query(query): Query<GoalQuery>,
 ) -> ApiResult<Json<Vec<GoalResponse>>> {
-    if let Some(status) = query.status.as_deref() {
-        if !valid_status(status) {
-            return Err(ApiError::BadRequest("invalid goal status".into()));
-        }
+    if let Some(status) = query.status.as_deref()
+        && !valid_status(status)
+    {
+        return Err(ApiError::BadRequest("invalid goal status".into()));
     }
     let rows = crate::db::goals::list(
         &state.db,

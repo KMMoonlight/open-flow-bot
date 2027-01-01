@@ -79,10 +79,10 @@ impl StepDraft<'_> {
             if runtime.cancel_if_requested(turn).await? {
                 return Ok(false);
             }
-            if let Some(batch) = self.delivery {
-                if !batch.acknowledge(runtime, turn).await? {
-                    return Ok(false);
-                }
+            if let Some(batch) = self.delivery
+                && !batch.acknowledge(runtime, turn).await?
+            {
+                return Ok(false);
             }
             self.seq = Some(runtime.begin_assistant_draft(turn, &self.id).await?);
         }
@@ -536,8 +536,8 @@ impl AgentRuntime {
             let attempts = self.config.provider_retries.max(1);
             for attempt in 1..=attempts.max(2) {
                 draft.context_rejected = false;
-                if !inputs.used_memories.is_empty() {
-                    if let Err(e) = crate::db::memory_control::record(
+                if !inputs.used_memories.is_empty()
+                    && let Err(e) = crate::db::memory_control::record(
                         &self.db,
                         &turn.user_id,
                         &turn.bot_id,
@@ -546,10 +546,9 @@ impl AgentRuntime {
                         inputs.used_memories,
                     )
                     .await
-                    {
-                        provider_error = Some(e.to_string());
-                        break 'providers;
-                    }
+                {
+                    provider_error = Some(e.to_string());
+                    break 'providers;
                 }
                 let record = crate::db::model_choices::start_attempt(
                     &self.db,

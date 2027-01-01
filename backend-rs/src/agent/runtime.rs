@@ -220,18 +220,17 @@ pub(crate) fn push_reasoning_block(reasoning: &mut Vec<Value>, value: Value) {
     if text.is_empty() {
         return;
     }
-    if let Some(last) = reasoning.last_mut() {
-        if last.get("type").and_then(Value::as_str) == Some("reasoning") {
-            if let Some(object) = last.as_object_mut() {
-                let existing = object
-                    .get("text")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string();
-                object.insert("text".into(), Value::String(format!("{existing}{text}")));
-                return;
-            }
-        }
+    if let Some(last) = reasoning.last_mut()
+        && last.get("type").and_then(Value::as_str) == Some("reasoning")
+        && let Some(object) = last.as_object_mut()
+    {
+        let existing = object
+            .get("text")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        object.insert("text".into(), Value::String(format!("{existing}{text}")));
+        return;
     }
     reasoning.push(json!({"type": "reasoning", "text": text}));
 }

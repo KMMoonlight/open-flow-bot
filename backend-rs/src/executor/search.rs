@@ -158,10 +158,10 @@ pub fn search(
     let mut results: Vec<Value> = vec![];
     let mut truncated = false;
     let (scanned, complete) = walk_files(&root, &mut |root, path| {
-        if let Some(glob) = &glob {
-            if !glob.is_match(&relative(root, path)) {
-                return true;
-            }
+        if let Some(glob) = &glob
+            && !glob.is_match(&relative(root, path))
+        {
+            return true;
         }
         let Ok(metadata) = std::fs::metadata(path) else {
             return true;

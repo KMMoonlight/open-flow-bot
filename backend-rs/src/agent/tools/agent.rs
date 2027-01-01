@@ -90,10 +90,10 @@ impl ToolRegistry {
                 if content.is_none() && status.is_none() {
                     return Err("content or status is required".into());
                 }
-                if let Some(status) = status {
-                    if !["pending", "in_progress", "completed"].contains(&status) {
-                        return Err("status must be pending, in_progress or completed".into());
-                    }
+                if let Some(status) = status
+                    && !["pending", "in_progress", "completed"].contains(&status)
+                {
+                    return Err("status must be pending, in_progress or completed".into());
                 }
                 let existing =
                     crate::db::todos::content_and_status(&self.context.db, id, conversation_id)

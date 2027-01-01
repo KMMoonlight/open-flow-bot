@@ -536,21 +536,21 @@ pub async fn export(
             text.push_str(&format!("---\n\n## {}\n\n", row.role));
             text.push_str(&row.content);
             text.push_str("\n\n");
-            if let Some(raw) = &row.tool_calls_json {
-                if let Ok(calls) = serde_json::from_str::<Value>(raw) {
-                    text.push_str("### tool calls\n\n```json\n");
-                    text.push_str(&serde_json::to_string_pretty(&calls).unwrap_or_default());
-                    text.push_str("\n```\n\n");
-                }
+            if let Some(raw) = &row.tool_calls_json
+                && let Ok(calls) = serde_json::from_str::<Value>(raw)
+            {
+                text.push_str("### tool calls\n\n```json\n");
+                text.push_str(&serde_json::to_string_pretty(&calls).unwrap_or_default());
+                text.push_str("\n```\n\n");
             }
-            if let Some(items) = attachments.get(&row.seq) {
-                if !items.is_empty() {
-                    text.push_str("### attachments\n\n");
-                    for item in items {
-                        text.push_str(&format!("- {} (`{}`)\n", item.name, item.id));
-                    }
-                    text.push('\n');
+            if let Some(items) = attachments.get(&row.seq)
+                && !items.is_empty()
+            {
+                text.push_str("### attachments\n\n");
+                for item in items {
+                    text.push_str(&format!("- {} (`{}`)\n", item.name, item.id));
                 }
+                text.push('\n');
             }
         }
         ("text/markdown; charset=utf-8", text, "md")

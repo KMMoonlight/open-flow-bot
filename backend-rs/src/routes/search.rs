@@ -119,13 +119,12 @@ pub async fn search(
 
     let mut rows = vec![];
     let mut mode = "keyword";
-    if requested_mode != "keyword" {
-        if let Ok(semantic) = semantic_search(&state, &device.user_id, q, limit, &filters).await {
-            if !semantic.is_empty() {
-                rows = semantic;
-                mode = "semantic";
-            }
-        }
+    if requested_mode != "keyword"
+        && let Ok(semantic) = semantic_search(&state, &device.user_id, q, limit, &filters).await
+        && !semantic.is_empty()
+    {
+        rows = semantic;
+        mode = "semantic";
     }
     if rows.is_empty() {
         rows = keyword_search(&state, &device.user_id, q, limit, &filters).await?;
@@ -168,12 +167,11 @@ async fn keyword_search(
     limit: i64,
     filters: &Filters,
 ) -> Result<Vec<HitRow>, sqlx::Error> {
-    if trigram_candidate(q) {
-        if let Ok(rows) = search_fts_trigram(state, user_id, q, limit, filters).await {
-            if !rows.is_empty() {
-                return Ok(rows);
-            }
-        }
+    if trigram_candidate(q)
+        && let Ok(rows) = search_fts_trigram(state, user_id, q, limit, filters).await
+        && !rows.is_empty()
+    {
+        return Ok(rows);
     }
     match search_fts(state, user_id, q, limit, filters).await {
         Ok(rows) if !rows.is_empty() => Ok(rows),

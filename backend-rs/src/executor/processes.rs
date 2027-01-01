@@ -117,10 +117,9 @@ impl ProcessRegistry {
         if config.sandbox_mode == super::SandboxMode::Seatbelt
             && seconds.is_some()
             && std::env::var("DEV_CLI_COMMAND").is_ok_and(|preset| preset.trim() == command)
+            && let Some(args) = sandbox.as_mut()
         {
-            if let Some(args) = sandbox.as_mut() {
-                super::seatbelt::cli(args)?;
-            }
+            super::seatbelt::cli(args)?;
         }
         let mut schema = None;
         let mut process = if let Some(cli) = agent {
@@ -152,18 +151,18 @@ impl ProcessRegistry {
         if config.sandbox_mode == super::SandboxMode::Seatbelt {
             super::seatbelt::env(&mut process, config, scope, &[]);
         }
-        if sandbox.is_none() {
-            if let Some(proxy) = &config.egress_proxy_url {
-                for key in [
-                    "HTTP_PROXY",
-                    "HTTPS_PROXY",
-                    "ALL_PROXY",
-                    "http_proxy",
-                    "https_proxy",
-                    "all_proxy",
-                ] {
-                    process.env(key, proxy);
-                }
+        if sandbox.is_none()
+            && let Some(proxy) = &config.egress_proxy_url
+        {
+            for key in [
+                "HTTP_PROXY",
+                "HTTPS_PROXY",
+                "ALL_PROXY",
+                "http_proxy",
+                "https_proxy",
+                "all_proxy",
+            ] {
+                process.env(key, proxy);
             }
         }
         if let Some(cli) = agent {

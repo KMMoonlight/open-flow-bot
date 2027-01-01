@@ -69,14 +69,13 @@ fn endpoint(raw: &str) -> ApiResult<Url> {
         return Err(invalid());
     }
     #[cfg(debug_assertions)]
-    if let Ok(test) = std::env::var("WEB_PUSH_TEST_ORIGIN") {
-        if e.scheme() == "http"
-            && e.host_str() == Some("127.0.0.1")
-            && e.origin().ascii_serialization() == test
-            && e.path().starts_with("/push-test/")
-        {
-            return Ok(e);
-        }
+    if let Ok(test) = std::env::var("WEB_PUSH_TEST_ORIGIN")
+        && e.scheme() == "http"
+        && e.host_str() == Some("127.0.0.1")
+        && e.origin().ascii_serialization() == test
+        && e.path().starts_with("/push-test/")
+    {
+        return Ok(e);
     }
     let host = e.host_str().ok_or_else(invalid)?;
     if e.scheme() != "https"

@@ -32,8 +32,9 @@ impl AgentRuntime {
             settings,
             progress,
         } = step;
-        if progress.verify_rounds < 2 && !progress.edited_paths.is_empty() {
-            if let Some(message) = hooks::pre_verify(
+        if progress.verify_rounds < 2
+            && !progress.edited_paths.is_empty()
+            && let Some(message) = hooks::pre_verify(
                 &self.db,
                 self.config.clone(),
                 self.registry.executor(),
@@ -50,9 +51,9 @@ impl AgentRuntime {
                 }),
             )
             .await
-            {
-                progress.verify_rounds += 1;
-                self.add_message(
+        {
+            progress.verify_rounds += 1;
+            self.add_message(
                     turn,
                     "user",
                     &format!(
@@ -63,8 +64,7 @@ impl AgentRuntime {
                     None,
                 )
                 .await?;
-                return Ok(StepEnd::Continue);
-            }
+            return Ok(StepEnd::Continue);
         }
         hooks::emit(
             self.db.clone(),

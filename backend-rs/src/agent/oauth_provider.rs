@@ -61,10 +61,10 @@ impl OAuthProvider {
         .await
         .map_err(|error| anyhow::anyhow!("OAuth token for '{}': {error}", self.profile.provider))?;
         let mut inner = self.inner.lock().await;
-        if let Some(cached) = inner.as_ref() {
-            if cached.token == token {
-                return Ok(cached.provider.clone());
-            }
+        if let Some(cached) = inner.as_ref()
+            && cached.token == token
+        {
+            return Ok(cached.provider.clone());
         }
         let provider = self.build(&token)?;
         *inner = Some(CachedProvider {
@@ -78,10 +78,10 @@ impl OAuthProvider {
         let mut headers = self.profile.extra_headers().map_err(anyhow::Error::msg)?;
         if let Some(header) = &self.profile.account_header {
             let stored = self.profile.account_id.as_deref().unwrap_or("").trim();
-            if stored.is_empty() {
-                if let Some(account) = provider_oauth::account_id_from_token(token) {
-                    headers.push((header.clone(), account));
-                }
+            if stored.is_empty()
+                && let Some(account) = provider_oauth::account_id_from_token(token)
+            {
+                headers.push((header.clone(), account));
             }
         }
         let timeout = std::time::Duration::from_secs(120);

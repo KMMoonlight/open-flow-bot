@@ -675,12 +675,11 @@ impl Scheduler {
         let store = SkillStore::new(self.config.skills_dir_for_user(&job.user_id));
         let skill_context = store.context_for(&skills);
         for name in &skills {
-            if store.get(name).is_some() {
-                if let Err(error) =
+            if store.get(name).is_some()
+                && let Err(error) =
                     crate::services::skills::record_usage(&self.db, &job.user_id, name).await
-                {
-                    tracing::warn!(%error, "failed to record skill usage");
-                }
+            {
+                tracing::warn!(%error, "failed to record skill usage");
             }
         }
         let mut prompt = match prepared {
@@ -794,13 +793,12 @@ impl Scheduler {
     }
 
     async fn conversation_for(&self, job: &JobRow) -> anyhow::Result<String> {
-        if let Some(conversation_id) = &job.conversation_id {
-            if crate::db::conversations::find(&self.db, conversation_id, &job.user_id)
+        if let Some(conversation_id) = &job.conversation_id
+            && crate::db::conversations::find(&self.db, conversation_id, &job.user_id)
                 .await?
                 .is_some()
-            {
-                return Ok(conversation_id.clone());
-            }
+        {
+            return Ok(conversation_id.clone());
         }
         let conversation_id = uuid::Uuid::new_v4().simple().to_string();
         let created = now_iso();

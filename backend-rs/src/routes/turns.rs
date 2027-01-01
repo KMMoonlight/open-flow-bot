@@ -244,14 +244,13 @@ pub async fn resume(
         ));
     }
     let limit = state.config.max_concurrent_turns_per_user;
-    if !paused {
-        if let Some(limit) =
+    if !paused
+        && let Some(limit) =
             db::account_limits::reached_turn_limit(&state.db, &device.user_id, limit).await?
-        {
-            return Err(ApiError::TooManyRequests(format!(
-                "user already has {limit} active turns"
-            )));
-        }
+    {
+        return Err(ApiError::TooManyRequests(format!(
+            "user already has {limit} active turns"
+        )));
     }
     let body: Option<Json<Reconcile>> = if payload.is_empty() || payload.as_ref() == b"{}" {
         None

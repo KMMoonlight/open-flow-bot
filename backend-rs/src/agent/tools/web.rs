@@ -47,10 +47,10 @@ impl ToolRegistry {
         if !response.status().is_success() {
             return Err(format!("download failed: HTTP {}", response.status()));
         }
-        if let Some(length) = response.content_length() {
-            if length as usize > max_bytes {
-                return Err(format!("media is larger than {} bytes", max_bytes));
-            }
+        if let Some(length) = response.content_length()
+            && length as usize > max_bytes
+        {
+            return Err(format!("media is larger than {} bytes", max_bytes));
         }
         let mut response = response;
         let content_type = response

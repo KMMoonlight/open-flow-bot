@@ -410,16 +410,16 @@ impl McpHub {
     }
 
     async fn oauth_access_token(&self, server: &McpServerRow) -> Result<String, String> {
-        if let Some(cached) = self.tokens.read().await.get(&server.id) {
-            if cached.expires_at > Instant::now() {
-                return Ok(cached.value.clone());
-            }
+        if let Some(cached) = self.tokens.read().await.get(&server.id)
+            && cached.expires_at > Instant::now()
+        {
+            return Ok(cached.value.clone());
         }
         let _guard = self.token_lock.lock().await;
-        if let Some(cached) = self.tokens.read().await.get(&server.id) {
-            if cached.expires_at > Instant::now() {
-                return Ok(cached.value.clone());
-            }
+        if let Some(cached) = self.tokens.read().await.get(&server.id)
+            && cached.expires_at > Instant::now()
+        {
+            return Ok(cached.value.clone());
         }
         let token = self.fetch_oauth_token(server).await?;
         let ttl = token
@@ -512,10 +512,9 @@ impl McpHub {
         if let (Some(name), Some(rotated)) = (
             server.oauth_refresh_token.as_deref(),
             token.refresh_token.as_deref(),
-        ) {
-            if let Err(error) = self.secrets.put(&server.user_id, name, rotated).await {
-                tracing::warn!(server = %server.name, %error, "mcp oauth rotated refresh token not saved");
-            }
+        ) && let Err(error) = self.secrets.put(&server.user_id, name, rotated).await
+        {
+            tracing::warn!(server = %server.name, %error, "mcp oauth rotated refresh token not saved");
         }
         Ok(token)
     }

@@ -143,13 +143,12 @@ impl BedrockProvider {
             if parts.is_empty() {
                 continue;
             }
-            if let Some(last) = converted.last_mut() {
-                if last.get("role").and_then(Value::as_str) == Some(role) {
-                    if let Some(existing) = last.get_mut("content").and_then(Value::as_array_mut) {
-                        existing.extend(parts);
-                        continue;
-                    }
-                }
+            if let Some(last) = converted.last_mut()
+                && last.get("role").and_then(Value::as_str) == Some(role)
+                && let Some(existing) = last.get_mut("content").and_then(Value::as_array_mut)
+            {
+                existing.extend(parts);
+                continue;
             }
             converted.push(json!({"role": role, "content": parts}));
         }
@@ -286,10 +285,10 @@ impl BedrockProvider {
             .and_then(Value::as_array)
         {
             for part in parts {
-                if let Some(text) = part.get("text").and_then(Value::as_str) {
-                    if !text.is_empty() {
-                        let _ = tx.send(ProviderEvent::Text(text.to_string())).await;
-                    }
+                if let Some(text) = part.get("text").and_then(Value::as_str)
+                    && !text.is_empty()
+                {
+                    let _ = tx.send(ProviderEvent::Text(text.to_string())).await;
                 }
                 if let Some(call) = part.get("toolUse") {
                     let name = call

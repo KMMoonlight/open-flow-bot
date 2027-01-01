@@ -301,17 +301,16 @@ impl OpenAIProvider {
                         .get("completion_tokens")
                         .or_else(|| usage.get("output_tokens"))
                         .and_then(Value::as_i64);
-                    if let (Some(input_tokens), Some(output_tokens)) = (input, output) {
-                        if tx
+                    if let (Some(input_tokens), Some(output_tokens)) = (input, output)
+                        && tx
                             .send(ProviderEvent::Usage {
                                 input_tokens,
                                 output_tokens,
                             })
                             .await
                             .is_err()
-                        {
-                            return Ok(());
-                        }
+                    {
+                        return Ok(());
                     }
                 }
                 anyhow::ensure!(
@@ -326,39 +325,37 @@ impl OpenAIProvider {
                     .and_then(Value::as_array)
                     .and_then(|choices| choices.first())
                     .and_then(|choice| choice.get("delta"));
-                if let Some(reason) = terminal {
-                    if !matches!(reason, "stop" | "tool_calls" | "function_call") {
-                        anyhow::ensure!(
-                            buffers.is_empty() && delta.and_then(|v| v.get("tool_calls")).is_none(),
-                            "model stopped before completing tools"
-                        );
-                    }
+                if let Some(reason) = terminal
+                    && !matches!(reason, "stop" | "tool_calls" | "function_call")
+                {
+                    anyhow::ensure!(
+                        buffers.is_empty() && delta.and_then(|v| v.get("tool_calls")).is_none(),
+                        "model stopped before completing tools"
+                    );
                 }
                 let was_complete = complete;
                 complete |= terminal.is_some();
                 let Some(delta) = delta else {
                     continue;
                 };
-                if let Some(text) = delta.get("content").and_then(Value::as_str) {
-                    if !text.is_empty()
-                        && tx
-                            .send(ProviderEvent::Text(text.to_string()))
-                            .await
-                            .is_err()
-                    {
-                        return Ok(());
-                    }
+                if let Some(text) = delta.get("content").and_then(Value::as_str)
+                    && !text.is_empty()
+                    && tx
+                        .send(ProviderEvent::Text(text.to_string()))
+                        .await
+                        .is_err()
+                {
+                    return Ok(());
                 }
                 if let Some(text) = delta
                     .get("reasoning_content")
                     .or_else(|| delta.get("reasoning"))
                     .and_then(Value::as_str)
+                    && !text.is_empty()
                 {
-                    if !text.is_empty() {
-                        let block = json!({"type": "reasoning", "text": text, "delta": true});
-                        if tx.send(ProviderEvent::Reasoning(block)).await.is_err() {
-                            return Ok(());
-                        }
+                    let block = json!({"type": "reasoning", "text": text, "delta": true});
+                    if tx.send(ProviderEvent::Reasoning(block)).await.is_err() {
+                        return Ok(());
                     }
                 }
                 if let Some(calls) = delta.get("tool_calls").and_then(Value::as_array) {

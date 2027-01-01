@@ -130,22 +130,20 @@ pub(crate) async fn bind(
         if let Some(saved) = store::saved(&tools.db, u, cid)
             .await
             .map_err(|_| "browser login unavailable")?
+            && site.as_ref() == Some(&saved)
         {
-            if site.as_ref() == Some(&saved) {
-                let secrets = SecretStore::new(
-                    tools.db.clone(),
-                    tools.config.secrets_key.as_deref(),
-                    tools.config.secrets_key_previous.as_deref(),
-                );
-                let raw = secrets
-                    .get(&scope(u), cid)
-                    .await
-                    .map_err(|_| "browser login unavailable")?
-                    .ok_or("browser login expired")?;
-                let cookies: Value =
-                    serde_json::from_str(&raw).map_err(|_| "browser login expired")?;
-                body["saved"] = json!({"site":saved,"cookies":cookies});
-            }
+            let secrets = SecretStore::new(
+                tools.db.clone(),
+                tools.config.secrets_key.as_deref(),
+                tools.config.secrets_key_previous.as_deref(),
+            );
+            let raw = secrets
+                .get(&scope(u), cid)
+                .await
+                .map_err(|_| "browser login unavailable")?
+                .ok_or("browser login expired")?;
+            let cookies: Value = serde_json::from_str(&raw).map_err(|_| "browser login expired")?;
+            body["saved"] = json!({"site":saved,"cookies":cookies});
         }
     }
     Ok(())
@@ -331,66 +329,65 @@ pub async fn operate(
             }
             store::forget(&mut tx, u, cid).await?;
             places::unlink(&mut tx, u, cid).await?;
-            if input.remember == Some(true) && site.starts_with("https://") {
-                if let Some(list) = cookies
+            if input.remember == Some(true)
+                && site.starts_with("https://")
+                && let Some(list) = cookies
                     .as_ref()
                     .and_then(Value::as_array)
                     .filter(|a| !a.is_empty())
-                {
-                    let raw = serde_json::to_string(list).map_err(|_| unavailable())?;
-                    if raw.len() > 160000 {
-                        return Err(store::invalid());
-                    }
-                    let now = chrono::Utc::now();
-                    let stamp = |dt: chrono::DateTime<chrono::Utc>| {
-                        dt.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
-                    };
-                    let cap = list
-                        .iter()
-                        .filter_map(|c| c["expires"].as_f64())
-                        .filter(|v| *v > 0.0)
-                        .filter_map(|v| {
-                            chrono::DateTime::from_timestamp_millis((v * 1000.0) as i64)
-                        })
-                        .fold(now + chrono::Duration::days(7), std::cmp::min);
-                    let expires = stamp(cap.min(
+            {
+                let raw = serde_json::to_string(list).map_err(|_| unavailable())?;
+                if raw.len() > 160000 {
+                    return Err(store::invalid());
+                }
+                let now = chrono::Utc::now();
+                let stamp = |dt: chrono::DateTime<chrono::Utc>| {
+                    dt.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+                };
+                let cap = list
+                    .iter()
+                    .filter_map(|c| c["expires"].as_f64())
+                    .filter(|v| *v > 0.0)
+                    .filter_map(|v| chrono::DateTime::from_timestamp_millis((v * 1000.0) as i64))
+                    .fold(now + chrono::Duration::days(7), std::cmp::min);
+                let expires =
+                    stamp(cap.min(
                         now + chrono::Duration::hours(if member.is_some() { hours } else { 24 }),
                     ));
-                    if cap <= now {
-                        return Err(store::invalid());
-                    }
-                    if let Some(m) = member {
-                        places::create(
-                            &mut tx,
-                            &s.config,
-                            u,
-                            cid,
-                            places::Grant {
-                                id: &new_id,
-                                member: m,
-                                account,
-                                bot: &t.bot_id,
-                                site: &site,
-                                expires: &expires,
-                                ceiling: &stamp(cap),
-                            },
-                        )
-                        .await?;
-                        s.secrets
-                            .put_in(&mut *tx, &places::scope(u), &new_id, &raw)
-                            .await
-                            .map_err(|_| unavailable())?;
-                        response.account = Some(account.to_string());
-                    } else {
-                        s.secrets
-                            .put_in(&mut *tx, &scope(u), cid, &raw)
-                            .await
-                            .map_err(|_| unavailable())?;
-                        store::remember(&mut tx, u, cid, &site, &expires).await?;
-                    }
-                    response.expires_at = Some(expires);
-                    response.remembered = true;
+                if cap <= now {
+                    return Err(store::invalid());
                 }
+                if let Some(m) = member {
+                    places::create(
+                        &mut tx,
+                        &s.config,
+                        u,
+                        cid,
+                        places::Grant {
+                            id: &new_id,
+                            member: m,
+                            account,
+                            bot: &t.bot_id,
+                            site: &site,
+                            expires: &expires,
+                            ceiling: &stamp(cap),
+                        },
+                    )
+                    .await?;
+                    s.secrets
+                        .put_in(&mut *tx, &places::scope(u), &new_id, &raw)
+                        .await
+                        .map_err(|_| unavailable())?;
+                    response.account = Some(account.to_string());
+                } else {
+                    s.secrets
+                        .put_in(&mut *tx, &scope(u), cid, &raw)
+                        .await
+                        .map_err(|_| unavailable())?;
+                    store::remember(&mut tx, u, cid, &site, &expires).await?;
+                }
+                response.expires_at = Some(expires);
+                response.remembered = true;
             }
             store::release(&mut tx, u, tid, &site, response.count.unwrap_or_default()).await?;
         }
@@ -408,13 +405,12 @@ pub async fn operate(
     }
     if response.image.is_some() {
         store::active(&mut *s.db.acquire().await?, d, tid).await?;
-        if let Some(env) = &env {
-            if places::current(&s.db, &s.config, u, cid)
+        if let Some(env) = &env
+            && places::current(&s.db, &s.config, u, cid)
                 .await?
                 .is_none_or(|v| v.id != env.id)
-            {
-                return Err(store::invalid());
-            }
+        {
+            return Err(store::invalid());
         }
     }
     if response.account.is_none() && op != "release" && !clear {

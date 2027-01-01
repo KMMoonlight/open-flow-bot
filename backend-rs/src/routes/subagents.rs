@@ -168,13 +168,12 @@ pub async fn create(
         }
         None => users::ensure_default_bot(&state.db, &device.user_id).await?,
     };
-    if let Some(parent_turn_id) = body.parent_turn_id.as_deref() {
-        if crate::db::turns::get_for_user(&state.db, parent_turn_id, &device.user_id)
+    if let Some(parent_turn_id) = body.parent_turn_id.as_deref()
+        && crate::db::turns::get_for_user(&state.db, parent_turn_id, &device.user_id)
             .await?
             .is_none()
-        {
-            return Err(ApiError::NotFound("parent turn not found".into()));
-        }
+    {
+        return Err(ApiError::NotFound("parent turn not found".into()));
     }
     if let Some(tasks) = body.tasks.as_ref() {
         let tasks: Vec<subagents::SubagentTask> = tasks

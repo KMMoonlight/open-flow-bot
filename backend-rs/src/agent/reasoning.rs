@@ -12,23 +12,23 @@ const DEEPSEEK: &[&str] = &["none", "low", "high", "max"];
 
 pub(super) fn name(model: &str) -> &str {
     let id = model.trim().rsplit('/').next().unwrap_or_default();
-    if let Some((base, date)) = id.rsplit_once('-') {
-        if date.len() == 8 && date.bytes().all(|b| b.is_ascii_digit()) {
-            return base;
-        }
+    if let Some((base, date)) = id.rsplit_once('-')
+        && date.len() == 8
+        && date.bytes().all(|b| b.is_ascii_digit())
+    {
+        return base;
     }
-    if let Some(date) = id.get(id.len().saturating_sub(11)..) {
-        if date.len() == 11
-            && date.bytes().enumerate().all(|(i, b)| {
-                if matches!(i, 0 | 5 | 8) {
-                    b == b'-'
-                } else {
-                    b.is_ascii_digit()
-                }
-            })
-        {
-            return &id[..id.len() - 11];
-        }
+    if let Some(date) = id.get(id.len().saturating_sub(11)..)
+        && date.len() == 11
+        && date.bytes().enumerate().all(|(i, b)| {
+            if matches!(i, 0 | 5 | 8) {
+                b == b'-'
+            } else {
+                b.is_ascii_digit()
+            }
+        })
+    {
+        return &id[..id.len() - 11];
     }
     id
 }

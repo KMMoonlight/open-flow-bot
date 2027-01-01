@@ -655,10 +655,10 @@ async fn oauth_login(
     let mut line = String::new();
     std::io::stdin().read_line(&mut line)?;
     let (code, returned_state) = parse_oauth_code(&line)?;
-    if let Some(returned) = returned_state {
-        if returned != state {
-            anyhow::bail!("OAuth state does not match; login aborted");
-        }
+    if let Some(returned) = returned_state
+        && returned != state
+    {
+        anyhow::bail!("OAuth state does not match; login aborted");
     }
     let token =
         provider_oauth::exchange_authorization_code(&preset, &code, &verifier, Some(&state))

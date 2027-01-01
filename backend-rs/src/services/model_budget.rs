@@ -178,13 +178,11 @@ impl Provider for AccountProvider {
                     input_tokens,
                     output_tokens,
                 } = &event
+                    && *input_tokens >= 0
+                    && *output_tokens >= 0
+                    && (*input_tokens > 0 || *output_tokens > 0)
                 {
-                    if *input_tokens >= 0
-                        && *output_tokens >= 0
-                        && (*input_tokens > 0 || *output_tokens > 0)
-                    {
-                        cost = Some(policy.cost(*input_tokens, *output_tokens));
-                    }
+                    cost = Some(policy.cost(*input_tokens, *output_tokens));
                 }
                 if tx.send(event).await.is_err() {
                     return None;

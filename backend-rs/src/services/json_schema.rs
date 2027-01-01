@@ -54,12 +54,12 @@ fn check_schema_at(schema: &Value, path: &str) -> Result<(), String> {
                     return Err(format!("provide at least one value for `enum` at {path}"));
                 }
             }
-            if let Some(additional) = map.get("additionalProperties") {
-                if !additional.is_boolean() {
-                    return Err(format!(
-                        "`additionalProperties` at {path} must be a boolean"
-                    ));
-                }
+            if let Some(additional) = map.get("additionalProperties")
+                && !additional.is_boolean()
+            {
+                return Err(format!(
+                    "`additionalProperties` at {path} must be a boolean"
+                ));
             }
             Ok(())
         }
@@ -108,10 +108,10 @@ fn validate_at(schema: &Value, value: &Value, path: &str) -> Result<(), String> 
         Value::Bool(true) => Ok(()),
         Value::Bool(false) => Err(format!("{path} is not allowed by the schema")),
         Value::Object(map) => {
-            if let Some(enum_values) = map.get("enum").and_then(Value::as_array) {
-                if !enum_values.contains(value) {
-                    return Err(format!("{path} is not one of the allowed values"));
-                }
+            if let Some(enum_values) = map.get("enum").and_then(Value::as_array)
+                && !enum_values.contains(value)
+            {
+                return Err(format!("{path} is not one of the allowed values"));
             }
             if let Some(kind) = map.get("type") {
                 let matches = match kind {
@@ -153,11 +153,11 @@ fn validate_at(schema: &Value, value: &Value, path: &str) -> Result<(), String> 
                     }
                 }
             }
-            if let Some(items) = map.get("items") {
-                if let Some(array) = value.as_array() {
-                    for (index, item) in array.iter().enumerate() {
-                        validate_at(items, item, &format!("{path}[{index}]"))?;
-                    }
+            if let Some(items) = map.get("items")
+                && let Some(array) = value.as_array()
+            {
+                for (index, item) in array.iter().enumerate() {
+                    validate_at(items, item, &format!("{path}[{index}]"))?;
                 }
             }
             Ok(())

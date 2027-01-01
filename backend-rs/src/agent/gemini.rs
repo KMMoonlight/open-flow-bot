@@ -161,13 +161,12 @@ impl GeminiProvider {
     }
 
     fn push_content(contents: &mut Vec<Value>, role: &str, parts: Vec<Value>) {
-        if let Some(last) = contents.last_mut() {
-            if last.get("role").and_then(Value::as_str) == Some(role) {
-                if let Some(existing) = last.get_mut("parts").and_then(Value::as_array_mut) {
-                    existing.extend(parts);
-                    return;
-                }
-            }
+        if let Some(last) = contents.last_mut()
+            && last.get("role").and_then(Value::as_str) == Some(role)
+            && let Some(existing) = last.get_mut("parts").and_then(Value::as_array_mut)
+        {
+            existing.extend(parts);
+            return;
         }
         contents.push(json!({"role": role, "parts": parts}));
     }
@@ -298,17 +297,16 @@ impl GeminiProvider {
                         .get("candidatesTokenCount")
                         .and_then(Value::as_i64)
                         .or_else(|| usage.get("thoughtsTokenCount").and_then(Value::as_i64));
-                    if let (Some(input_tokens), Some(output_tokens)) = (input, output) {
-                        if tx
+                    if let (Some(input_tokens), Some(output_tokens)) = (input, output)
+                        && tx
                             .send(ProviderEvent::Usage {
                                 input_tokens,
                                 output_tokens,
                             })
                             .await
                             .is_err()
-                        {
-                            return Ok(());
-                        }
+                    {
+                        return Ok(());
                     }
                 }
                 anyhow::ensure!(
@@ -333,15 +331,14 @@ impl GeminiProvider {
                     continue;
                 };
                 for part in parts {
-                    if let Some(text) = part.get("text").and_then(Value::as_str) {
-                        if !text.is_empty()
-                            && tx
-                                .send(ProviderEvent::Text(text.to_string()))
-                                .await
-                                .is_err()
-                        {
-                            return Ok(());
-                        }
+                    if let Some(text) = part.get("text").and_then(Value::as_str)
+                        && !text.is_empty()
+                        && tx
+                            .send(ProviderEvent::Text(text.to_string()))
+                            .await
+                            .is_err()
+                    {
+                        return Ok(());
                     }
                     if let Some(function) = part.get("functionCall") {
                         anyhow::ensure!(!was_complete, "tool data after completion");

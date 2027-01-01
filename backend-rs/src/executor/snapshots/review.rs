@@ -277,14 +277,13 @@ async fn capture(
     if phase == "end" {
         let (after, partial) = manifest(cfg, scope, &result.version.commit, None).await?;
         let mut before = None;
-        if let Some(start) = base.as_ref() {
-            if retained(cfg, scope, Some(&start.commit)).await
-                && oid(cfg, scope, &format!("{}^{{tree}}", start.commit)).await? == start.tree
-            {
-                let (files, incomplete) = manifest(cfg, scope, &start.commit, None).await?;
-                result.truncated = incomplete;
-                before = Some(files);
-            }
+        if let Some(start) = base.as_ref()
+            && retained(cfg, scope, Some(&start.commit)).await
+            && oid(cfg, scope, &format!("{}^{{tree}}", start.commit)).await? == start.tree
+        {
+            let (files, incomplete) = manifest(cfg, scope, &start.commit, None).await?;
+            result.truncated = incomplete;
+            before = Some(files);
         }
         result.compared = before.is_some();
         let (changes, truncated) = compare(

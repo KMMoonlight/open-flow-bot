@@ -277,13 +277,12 @@ fn parse_model_override(
     else {
         return (None, None);
     };
-    if let Some((provider, model)) = raw.split_once('/') {
-        if !provider.is_empty()
-            && !model.is_empty()
-            && state.runtime.providers.is_available(provider)
-        {
-            return (Some(provider.to_string()), Some(model.to_string()));
-        }
+    if let Some((provider, model)) = raw.split_once('/')
+        && !provider.is_empty()
+        && !model.is_empty()
+        && state.runtime.providers.is_available(provider)
+    {
+        return (Some(provider.to_string()), Some(model.to_string()));
     }
     (None, Some(raw.to_string()))
 }
@@ -1031,10 +1030,10 @@ async fn image_bytes(state: &AppState, url: &str) -> Result<(String, Vec<u8>), O
             "image URL returned unsupported type: {mime}"
         )));
     }
-    if let Some(length) = response.content_length() {
-        if length as usize > MAX_IMAGE_BYTES {
-            return Err(OpenAiError::invalid("image is larger than 5MB"));
-        }
+    if let Some(length) = response.content_length()
+        && length as usize > MAX_IMAGE_BYTES
+    {
+        return Err(OpenAiError::invalid("image is larger than 5MB"));
     }
     let mut response = response;
     let mut data = Vec::new();
@@ -1316,11 +1315,11 @@ impl ChatStream {
             json!({}),
             Some("stop"),
         ));
-        if self.include_usage {
-            if let Ok(Some(turn)) = crate::db::turns::get(&self.state.db, &self.turn_id).await {
-                self.queue
-                    .push_back(usage_chunk(&self.id, self.created, &self.model, &turn));
-            }
+        if self.include_usage
+            && let Ok(Some(turn)) = crate::db::turns::get(&self.state.db, &self.turn_id).await
+        {
+            self.queue
+                .push_back(usage_chunk(&self.id, self.created, &self.model, &turn));
         }
         self.queue.push_back("[DONE]".into());
         self.finished = true;

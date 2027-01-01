@@ -97,14 +97,13 @@ pub async fn list(
 }
 
 fn validate_route(s: &AppState, provider: Option<&str>, model: Option<&str>) -> ApiResult<()> {
-    if let Some(provider) = provider {
-        if model.is_none()
+    if let Some(provider) = provider
+        && (model.is_none()
             || (!provider.is_empty()
                 && (!s.runtime.providers.is_available(provider)
-                    || model.is_none_or(|m| m.trim().is_empty())))
-        {
-            return Err(ApiError::BadRequest("请选择可用的模型服务与模型。".into()));
-        }
+                    || model.is_none_or(|m| m.trim().is_empty()))))
+    {
+        return Err(ApiError::BadRequest("请选择可用的模型服务与模型。".into()));
     }
     Ok(())
 }
@@ -121,10 +120,10 @@ pub async fn create(
     if body.system_prompt.chars().count() > 20_000 {
         return Err(ApiError::BadRequest("system_prompt is too long".into()));
     }
-    if let Some(model) = &body.model {
-        if model.trim().is_empty() || model.len() > 200 {
-            return Err(ApiError::BadRequest("invalid model".into()));
-        }
+    if let Some(model) = &body.model
+        && (model.trim().is_empty() || model.len() > 200)
+    {
+        return Err(ApiError::BadRequest("invalid model".into()));
     }
     validate_route(
         &state,

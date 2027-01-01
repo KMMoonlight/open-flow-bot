@@ -1440,15 +1440,15 @@ fn normalize(field: &FieldSpec, value: &Value) -> Result<Option<String>, String>
                 .as_i64()
                 .or_else(|| value.as_str().and_then(|value| value.trim().parse().ok()))
                 .ok_or_else(|| format!("{} must be an integer", field.key))?;
-            if let Some(min) = field.min {
-                if (value as f64) < min {
-                    return Err(format!("{} must be at least {}", field.key, min));
-                }
+            if let Some(min) = field.min
+                && (value as f64) < min
+            {
+                return Err(format!("{} must be at least {}", field.key, min));
             }
-            if let Some(max) = field.max {
-                if (value as f64) > max {
-                    return Err(format!("{} must be at most {}", field.key, max));
-                }
+            if let Some(max) = field.max
+                && (value as f64) > max
+            {
+                return Err(format!("{} must be at most {}", field.key, max));
             }
             Ok(Some(value.to_string()))
         }

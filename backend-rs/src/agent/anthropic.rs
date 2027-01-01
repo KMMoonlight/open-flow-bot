@@ -457,15 +457,14 @@ impl AnthropicProvider {
                             .unwrap_or_default()
                         {
                             "text_delta" => {
-                                if let Some(text) = delta.get("text").and_then(Value::as_str) {
-                                    if !text.is_empty()
-                                        && tx
-                                            .send(ProviderEvent::Text(text.to_string()))
-                                            .await
-                                            .is_err()
-                                    {
-                                        return Ok(());
-                                    }
+                                if let Some(text) = delta.get("text").and_then(Value::as_str)
+                                    && !text.is_empty()
+                                    && tx
+                                        .send(ProviderEvent::Text(text.to_string()))
+                                        .await
+                                        .is_err()
+                                {
+                                    return Ok(());
                                 }
                             }
                             "input_json_delta" => {
@@ -491,16 +490,16 @@ impl AnthropicProvider {
                     "content_block_stop" => {
                         let index =
                             value.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
-                        if let Some((text, signature)) = thinking.remove(&index) {
-                            if !text.is_empty() {
-                                let block = json!({
-                                    "type": "thinking",
-                                    "thinking": text,
-                                    "signature": signature,
-                                });
-                                if tx.send(ProviderEvent::Reasoning(block)).await.is_err() {
-                                    return Ok(());
-                                }
+                        if let Some((text, signature)) = thinking.remove(&index)
+                            && !text.is_empty()
+                        {
+                            let block = json!({
+                                "type": "thinking",
+                                "thinking": text,
+                                "signature": signature,
+                            });
+                            if tx.send(ProviderEvent::Reasoning(block)).await.is_err() {
+                                return Ok(());
                             }
                         }
                     }

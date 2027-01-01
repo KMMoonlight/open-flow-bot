@@ -438,10 +438,10 @@ fn invalidate(b: &mut TaskBoard, key: &str, reason: &str, auto: bool) -> ApiResu
                 task.approved_by = None;
             }
             task.reason = reason.into();
-            if let Some(r) = task.runs.last_mut() {
-                if r.state == "completed" {
-                    r.state = "superseded".into();
-                }
+            if let Some(r) = task.runs.last_mut()
+                && r.state == "completed"
+            {
+                r.state = "superseded".into();
             }
         }
     }

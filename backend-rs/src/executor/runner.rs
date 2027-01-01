@@ -497,11 +497,11 @@ pub async fn run_command_with_env(
         }
     }
     let (mut child, lease) = super::limits::spawn(config, scope, &mut process).await?;
-    if let Some(input) = stdin {
-        if let Some(mut pipe) = child.stdin.take() {
-            let _ = pipe.write_all(input.as_bytes()).await;
-            let _ = pipe.shutdown().await;
-        }
+    if let Some(input) = stdin
+        && let Some(mut pipe) = child.stdin.take()
+    {
+        let _ = pipe.write_all(input.as_bytes()).await;
+        let _ = pipe.shutdown().await;
     }
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();

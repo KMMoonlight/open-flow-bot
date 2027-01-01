@@ -63,10 +63,11 @@ impl OAuthProfile {
             }
             _ => vec![],
         };
-        if let (Some(name), Some(value)) = (&self.account_header, &self.account_id) {
-            if !name.trim().is_empty() && !value.trim().is_empty() {
-                headers.push((name.clone(), value.clone()));
-            }
+        if let (Some(name), Some(value)) = (&self.account_header, &self.account_id)
+            && !name.trim().is_empty()
+            && !value.trim().is_empty()
+        {
+            headers.push((name.clone(), value.clone()));
         }
         Ok(headers)
     }
@@ -288,10 +289,10 @@ async fn validate_input(config: &Config, input: &ProfileInput) -> Result<Profile
         DateTime::parse_from_rfc3339(expires_at)
             .map_err(|_| "expires_at must be an RFC3339 timestamp".to_string())?;
     }
-    if let Some(model) = &input.model {
-        if model.trim().is_empty() || model.len() > 200 {
-            return Err("invalid model".into());
-        }
+    if let Some(model) = &input.model
+        && (model.trim().is_empty() || model.len() > 200)
+    {
+        return Err("invalid model".into());
     }
     Ok(input)
 }
@@ -604,10 +605,10 @@ pub async fn ensure_token(
         return Err(format!("OAuth provider '{provider}' is disabled"));
     }
     if !force && token_is_fresh(profile.expires_at.as_deref()) {
-        if let Some(access) = secrets.get(SERVER_SCOPE, &profile.access_secret).await? {
-            if !access.is_empty() {
-                return Ok(access);
-            }
+        if let Some(access) = secrets.get(SERVER_SCOPE, &profile.access_secret).await?
+            && !access.is_empty()
+        {
+            return Ok(access);
         }
         return Err(format!(
             "OAuth access token for '{provider}' is missing from the secret vault"

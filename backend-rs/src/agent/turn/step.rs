@@ -44,12 +44,11 @@ impl AgentRuntime {
                 inputs.hook_context,
             )
             .await?;
-        if self.config.permits("browser_handoff", &turn.user_id) {
-            if let Some((site, count)) =
+        if self.config.permits("browser_handoff", &turn.user_id)
+            && let Some((site, count)) =
                 crate::db::handoff::summary(&self.db, &turn.user_id, &turn.id).await?
-            {
-                messages.insert(0,Message::system(format!("The user returned control of the browser on {site} ({count} visible links and buttons). Refresh the browser snapshot before the next page interaction.")));
-            }
+        {
+            messages.insert(0,Message::system(format!("The user returned control of the browser on {site} ({count} visible links and buttons). Refresh the browser snapshot before the next page interaction.")));
         }
         tokens::trim_messages(&mut messages, inputs.max_context_tokens);
         let estimated_input_tokens = tokens::estimate_messages(&messages);

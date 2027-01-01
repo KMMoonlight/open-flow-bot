@@ -230,27 +230,25 @@ pub async fn decide(
         return Err(ApiError::Conflict("审批已更新，请查看最新结果".into()));
     }
 
-    if body.decision == "allow_always" {
-        if let Ok(action) = serde_json::from_str::<Value>(&row.action_json) {
-            if let Some(key) = crate::agent::policy::approval_allow_key(&row.tool_name, &action) {
-                let current =
-                    crate::db::settings::value(&state.db, &device.user_id, "always_allow_commands")
-                        .await?;
-                let mut values: Vec<String> = current
-                    .and_then(|raw| serde_json::from_str(&raw).ok())
-                    .unwrap_or_default();
-                if !values.iter().any(|item| item == &key) {
-                    values.push(key);
-                }
-                crate::db::settings::set(
-                    &state.db,
-                    &device.user_id,
-                    "always_allow_commands",
-                    &serde_json::to_string(&values).unwrap_or_else(|_| "[]".into()),
-                )
-                .await?;
-            }
+    if body.decision == "allow_always"
+        && let Ok(action) = serde_json::from_str::<Value>(&row.action_json)
+        && let Some(key) = crate::agent::policy::approval_allow_key(&row.tool_name, &action)
+    {
+        let current =
+            crate::db::settings::value(&state.db, &device.user_id, "always_allow_commands").await?;
+        let mut values: Vec<String> = current
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default();
+        if !values.iter().any(|item| item == &key) {
+            values.push(key);
         }
+        crate::db::settings::set(
+            &state.db,
+            &device.user_id,
+            "always_allow_commands",
+            &serde_json::to_string(&values).unwrap_or_else(|_| "[]".into()),
+        )
+        .await?;
     }
 
     let _ = audit::record(

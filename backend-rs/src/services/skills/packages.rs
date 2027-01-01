@@ -247,10 +247,10 @@ impl SkillStore {
             let _ = fs::remove_dir_all(target);
             return Err(e);
         }
-        if let Some(old) = previous {
-            if let Err(error) = fs::remove_dir_all(self.content_dir(&old)) {
-                tracing::warn!(%error,"old skill cleanup failed")
-            }
+        if let Some(old) = previous
+            && let Err(error) = fs::remove_dir_all(self.content_dir(&old))
+        {
+            tracing::warn!(%error,"old skill cleanup failed")
         }
         Ok(item)
     }

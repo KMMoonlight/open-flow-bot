@@ -110,21 +110,21 @@ pub fn parse_key(raw: &str) -> Option<[u8; 32]> {
     if raw.is_empty() {
         return None;
     }
-    if let Ok(bytes) = STANDARD.decode(raw) {
-        if bytes.len() == 32 {
-            let mut key = [0u8; 32];
-            key.copy_from_slice(&bytes);
-            return Some(key);
-        }
+    if let Ok(bytes) = STANDARD.decode(raw)
+        && bytes.len() == 32
+    {
+        let mut key = [0u8; 32];
+        key.copy_from_slice(&bytes);
+        return Some(key);
     }
-    if raw.len() == 64 && raw.chars().all(|c| c.is_ascii_hexdigit()) {
-        if let Ok(bytes) = hex_decode(raw) {
-            if bytes.len() == 32 {
-                let mut key = [0u8; 32];
-                key.copy_from_slice(&bytes);
-                return Some(key);
-            }
-        }
+    if raw.len() == 64
+        && raw.chars().all(|c| c.is_ascii_hexdigit())
+        && let Ok(bytes) = hex_decode(raw)
+        && bytes.len() == 32
+    {
+        let mut key = [0u8; 32];
+        key.copy_from_slice(&bytes);
+        return Some(key);
     }
     if raw.len() == 32 {
         let mut key = [0u8; 32];
@@ -378,10 +378,10 @@ pub async fn restore_into(
     let target_db = db_dir.join("agent.db");
     std::fs::copy(&source_db, &target_db)?;
     for sidecar in ["agent.db-wal", "agent.db-shm"] {
-        if let Err(error) = std::fs::remove_file(db_dir.join(sidecar)) {
-            if error.kind() != std::io::ErrorKind::NotFound {
-                return Err(error.into());
-            }
+        if let Err(error) = std::fs::remove_file(db_dir.join(sidecar))
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(error.into());
         }
     }
     let restored = verify_dir(&target_db).await;

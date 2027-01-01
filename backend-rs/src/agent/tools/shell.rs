@@ -595,8 +595,8 @@ async fn execute_code_bridge(
             })),
         );
     }
-    if name == "shell" {
-        if let Some(message) = hooks::pre_command(
+    if name == "shell"
+        && let Some(message) = hooks::pre_command(
             &bridge.registry.context.db,
             bridge.registry.context.config.clone(),
             &bridge.registry.context.executor,
@@ -614,14 +614,13 @@ async fn execute_code_bridge(
             }),
         )
         .await
-        {
-            return (
-                StatusCode::OK,
-                axum::Json(json!({
-                    "result": {"error": "blocked by pre_command hook", "message": message}
-                })),
-            );
-        }
+    {
+        return (
+            StatusCode::OK,
+            axum::Json(json!({
+                "result": {"error": "blocked by pre_command hook", "message": message}
+            })),
+        );
     }
     let result = if let (Some(parent), Some(task)) = (&bridge.parent, &bridge.task) {
         match crate::services::task_budget::CURRENT
@@ -649,12 +648,11 @@ async fn execute_code_bridge(
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|value| !value.is_empty());
-        if let Some(path) = path {
-            if let Ok(mut edited) = bridge.edited.lock() {
-                if !edited.iter().any(|existing| existing == path) {
-                    edited.push(path.to_string());
-                }
-            }
+        if let Some(path) = path
+            && let Ok(mut edited) = bridge.edited.lock()
+            && !edited.iter().any(|existing| existing == path)
+        {
+            edited.push(path.to_string());
         }
     }
     let _ = audit::record_scoped(

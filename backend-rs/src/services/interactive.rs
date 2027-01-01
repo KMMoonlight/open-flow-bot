@@ -85,16 +85,16 @@ pub(crate) async fn prepare(
                     String::new()
                 }
             ));
-            if has_text && preview_budget > 0 {
-                if let Ok(document) = tokio::fs::read_to_string(&text_path).await {
-                    let preview: String =
-                        document.chars().take(preview_budget.min(8_000)).collect();
-                    preview_budget = preview_budget.saturating_sub(preview.chars().count());
-                    if !preview.trim().is_empty() {
-                        text.push_str(&format!(
+            if has_text
+                && preview_budget > 0
+                && let Ok(document) = tokio::fs::read_to_string(&text_path).await
+            {
+                let preview: String = document.chars().take(preview_budget.min(8_000)).collect();
+                preview_budget = preview_budget.saturating_sub(preview.chars().count());
+                if !preview.trim().is_empty() {
+                    text.push_str(&format!(
                             "  Extracted text preview (use read_file on extracted_text for the rest):\n<<<\n{preview}\n>>>\n"
                         ));
-                    }
                 }
             }
         }

@@ -464,13 +464,12 @@ pub async fn mutate(
                     None => queue::latest_turn(&mut tx, conversation).await?,
                 };
             }
-            if let Some(m) = &body.model_choice {
-                if !crate::services::model_choices::menu(state, &mut tx, user, &ctx.bot_id, None)
+            if let Some(m) = &body.model_choice
+                && !crate::services::model_choices::menu(state, &mut tx, user, &ctx.bot_id, None)
                     .await?
                     .check(m)
-                {
-                    return Err(QueueError::Conflict("重新选择可用模型后继续".into()));
-                }
+            {
+                return Err(QueueError::Conflict("重新选择可用模型后继续".into()));
             }
             let row = PendingInput {
                 timezone: body.timezone,
@@ -509,8 +508,8 @@ pub async fn mutate(
             }
             validate(&mut tx, user, &text, &attachments).await?;
             if let Some(sel) = selection {
-                if let Some(c) = sel.choice.as_ref() {
-                    if !crate::services::model_choices::menu(
+                if let Some(c) = sel.choice.as_ref()
+                    && !crate::services::model_choices::menu(
                         state,
                         &mut tx,
                         user,
@@ -519,9 +518,8 @@ pub async fn mutate(
                     )
                     .await?
                     .check(c)
-                    {
-                        return Err(QueueError::Conflict("请选择当前可用的模型".into()));
-                    }
+                {
+                    return Err(QueueError::Conflict("请选择当前可用的模型".into()));
                 }
                 queue::select_model(&mut tx, conversation, &id, sel.choice.as_ref()).await?;
             }
@@ -602,13 +600,11 @@ pub async fn mutate(
                 }
                 if let (Some(reason), Some(status)) =
                     (ctx.pause_reason.as_deref(), ctx.predecessor_status)
+                    && status.is_terminal()
+                    && status != db::status::TurnStatus::Completed
+                    && (reason == status.as_str() || reason == "unknown")
                 {
-                    if status.is_terminal()
-                        && status != db::status::TurnStatus::Completed
-                        && (reason == status.as_str() || reason == "unknown")
-                    {
-                        ctx.reviewed_status = Some(status);
-                    }
+                    ctx.reviewed_status = Some(status);
                 }
                 ctx.pause_reason = None;
                 ctx.blocked_item_id = None;

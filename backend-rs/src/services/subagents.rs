@@ -622,15 +622,12 @@ async fn drive_created(
             status = TurnStatus::Cancelled;
             break;
         }
-        if watch_parent {
-            if let Some(parent_turn_id) = parent_turn_id.as_deref() {
-                let parent_cancelled =
-                    crate::db::turns::cancel_requested(db, parent_turn_id).await?;
-                if parent_cancelled.unwrap_or(0) != 0 {
-                    crate::db::subagents::cancel_child(db, &turn_id, &run_id).await?;
-                    status = TurnStatus::Cancelled;
-                    break;
-                }
+        if watch_parent && let Some(parent_turn_id) = parent_turn_id.as_deref() {
+            let parent_cancelled = crate::db::turns::cancel_requested(db, parent_turn_id).await?;
+            if parent_cancelled.unwrap_or(0) != 0 {
+                crate::db::subagents::cancel_child(db, &turn_id, &run_id).await?;
+                status = TurnStatus::Cancelled;
+                break;
             }
         }
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;

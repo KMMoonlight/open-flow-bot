@@ -164,15 +164,21 @@ fn is_text(extension: &str, mime: &str) -> bool {
 fn decode_text(data: &[u8]) -> String {
     if data.starts_with(&[0xFF, 0xFE]) {
         let units: Vec<u16> = data[2..]
-            .chunks_exact(2)
-            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .copied()
+            .map(u16::from_le_bytes)
             .collect();
         return String::from_utf16_lossy(&units);
     }
     if data.starts_with(&[0xFE, 0xFF]) {
         let units: Vec<u16> = data[2..]
-            .chunks_exact(2)
-            .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .copied()
+            .map(u16::from_be_bytes)
             .collect();
         return String::from_utf16_lossy(&units);
     }

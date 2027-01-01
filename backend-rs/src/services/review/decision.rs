@@ -211,12 +211,13 @@ impl Selected {
             json!(file.path),
             path.display()
         ));
-        if *budget > 0 && !bytes.contains(&0) {
-            if let Ok(s) = std::str::from_utf8(&bytes) {
-                let preview = s.chars().take((*budget).min(8000)).collect::<String>();
-                *budget -= preview.chars().count();
-                text.push_str(&format!("  Extracted text preview:\n<<<\n{preview}\n>>>\n"));
-            }
+        if *budget > 0
+            && !bytes.contains(&0)
+            && let Ok(s) = std::str::from_utf8(&bytes)
+        {
+            let preview = s.chars().take((*budget).min(8000)).collect::<String>();
+            *budget -= preview.chars().count();
+            text.push_str(&format!("  Extracted text preview:\n<<<\n{preview}\n>>>\n"));
         }
         let staged = if original.is_some() {
             None

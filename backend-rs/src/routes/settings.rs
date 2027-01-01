@@ -138,10 +138,10 @@ pub async fn update(
                 name != provider
                     && state.runtime.providers.default_model(name).as_deref() == Some(current)
             });
-            if unset || belongs_to_other {
-                if let Some(default) = state.runtime.providers.default_model(provider) {
-                    normalized.push("model", &default);
-                }
+            if (unset || belongs_to_other)
+                && let Some(default) = state.runtime.providers.default_model(provider)
+            {
+                normalized.push("model", &default);
             }
         }
     }
@@ -425,10 +425,10 @@ impl SettingsDraft {
             return Ok(());
         };
         let items = value.as_array().ok_or_else(|| message(rule.not_list))?;
-        if let Some((max, too_many)) = rule.max_items {
-            if items.len() > max {
-                return Err(message(too_many));
-            }
+        if let Some((max, too_many)) = rule.max_items
+            && items.len() > max
+        {
+            return Err(message(too_many));
         }
         let mut values = Vec::with_capacity(items.len());
         for item in items {
