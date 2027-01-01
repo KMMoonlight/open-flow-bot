@@ -119,6 +119,9 @@ pub async fn tokens_since<'e>(
     sqlx::query_scalar(
         "SELECT COALESCE(SUM(total_tokens), 0) + (SELECT COALESCE(SUM(input_tokens+output_tokens),0)
             FROM side_questions WHERE user_id=?1 AND created_at>=?2)
+          + (SELECT COALESCE(SUM(input_tokens+output_tokens+
+              CASE WHEN julianday(created_at)>julianday('now','-2 minutes') THEN token_hold ELSE 0 END),0)
+             FROM comparison_usage WHERE user_id=?1 AND created_at>=?2)
           + (SELECT COALESCE(SUM(input_tokens+output_tokens),0) FROM team_assignments WHERE user_id=?1 AND created_at>=?2)
           + (SELECT COALESCE(SUM(i.tokens),0) FROM project_items i JOIN projects p ON i.project=p.id WHERE p.owner=?1 AND i.updated_at>=?2)
           + (SELECT COALESCE(SUM(tokens),0) FROM project_session_log WHERE actor=?1 AND created_at>=?2)
@@ -137,6 +140,7 @@ pub async fn totals_for_user(db: &SqlitePool, user_id: &str) -> Result<(i64, f64
         "SELECT COALESCE(SUM(total_tokens), 0), CAST(COALESCE(SUM(cost_usd), 0) AS REAL)
          FROM (SELECT total_tokens,cost_usd FROM turns WHERE user_id=?1 UNION ALL
           SELECT input_tokens+output_tokens,cost_usd FROM side_questions WHERE user_id=?1 UNION ALL
+          SELECT input_tokens+output_tokens,cost_usd FROM comparison_usage WHERE user_id=?1 UNION ALL
           SELECT input_tokens+output_tokens,cost_usd FROM team_assignments WHERE user_id=?1 UNION ALL
           SELECT i.tokens,i.cost_usd FROM project_items i JOIN projects p ON i.project=p.id WHERE p.owner=?1 UNION ALL
           SELECT tokens,cost_usd FROM project_session_log WHERE actor=?1 UNION ALL
@@ -153,6 +157,7 @@ pub async fn totals_all(db: &SqlitePool) -> Result<(i64, f64), sqlx::Error> {
         "SELECT COALESCE(SUM(total_tokens), 0), CAST(COALESCE(SUM(cost_usd), 0) AS REAL)
          FROM (SELECT total_tokens,cost_usd FROM turns UNION ALL
           SELECT input_tokens+output_tokens,cost_usd FROM side_questions UNION ALL
+          SELECT input_tokens+output_tokens,cost_usd FROM comparison_usage UNION ALL
           SELECT input_tokens+output_tokens,cost_usd FROM team_assignments UNION ALL
           SELECT tokens,cost_usd FROM project_items UNION ALL
           SELECT tokens,cost_usd FROM board_runs UNION ALL
@@ -367,7 +372,9 @@ const RESUMABLE: &str = "id = ? AND user_id = ? AND origin = 'interactive' AND s
          AND NOT EXISTS (SELECT 1 FROM browser_holds WHERE turn_id=turns.id AND phase='held')
          AND NOT EXISTS (SELECT 1 FROM turns newer WHERE newer.conversation_id = turns.conversation_id AND newer.rowid > turns.rowid)
          AND NOT EXISTS (SELECT 1 FROM approvals WHERE turn_id = turns.id AND status = 'pending')
-         AND ? = (SELECT MAX(seq) FROM messages WHERE conversation_id = turns.conversation_id AND draft_content IS NULL)";
+         AND ? = (SELECT MAX(seq) FROM messages WHERE conversation_id = turns.conversation_id AND draft_content IS NULL
+          AND NOT (coalesce(json_extract(turns.pending_calls_json,'$.next_step_v1.in_batch'),0)=1 AND seq>json_extract(turns.pending_calls_json,'$.after_seq') AND role='tool'
+           AND id IN (SELECT request_id FROM tool_runs r WHERE r.turn_id=turns.id AND r.step=json_extract(turns.pending_calls_json,'$.next_step_v1.steps_used'))))";
 
 pub async fn checkpoint_current(
     db: &SqlitePool,
@@ -386,10 +393,19 @@ pub async fn checkpoint_current(
     .await
 }
 
+pub struct Reconciliation<'a> {
+    pub id: &'a str,
+    pub status: &'static str,
+    pub result: String,
+    pub evidence: Option<String>,
+    pub verified: Option<(crate::agent::types::ToolCall, String)>,
+}
+
 pub async fn requeue_checkpoint(
     db: &SqlitePool,
     turn: &TurnRow,
     after_seq: i64,
+    reconcile: Option<Reconciliation<'_>>,
 ) -> Result<Option<Vec<i64>>, sqlx::Error> {
     let mut tx = db.begin().await?;
     let claimed = sqlx::query(&format!(
@@ -409,6 +425,31 @@ pub async fn requeue_checkpoint(
     .await?;
     if claimed.rows_affected() == 0 {
         tx.rollback().await?;
+        return Ok(None);
+    }
+    let reconciling = reconcile.is_some();
+    if let Some(Reconciliation {
+        id,
+        status,
+        result,
+        evidence,
+        verified,
+    }) = reconcile
+    {
+        if sqlx::query("UPDATE tool_runs SET status=?,result=?,evidence=?,file_version=? WHERE request_id=? AND turn_id=? AND status IN ('started','unknown') AND read_only=0")
+            .bind(status).bind(result).bind(evidence).bind(verified.as_ref().map(|(_,v)|v)).bind(id).bind(&turn.id).execute(&mut *tx).await?.rows_affected()!=1 {
+            return Ok(None);
+        }
+        if let Some((call, version)) = verified {
+            crate::agent::turn::changes::record(&mut tx, &turn.id, &call, &version).await?;
+        }
+    }
+    if sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM tool_runs WHERE turn_id=? AND status IN ('started','unknown') AND read_only=0)").bind(&turn.id).fetch_one(&mut *tx).await? {
+        if reconciling{
+            sqlx::query("UPDATE turns SET status='interrupted',finished_at=?,error='仍有操作结果待核对' WHERE id=?").bind(crate::db::now_iso()).bind(&turn.id).execute(&mut *tx).await?;
+            tx.commit().await?;
+            return Ok(Some(vec![]));
+        }
         return Ok(None);
     }
     let deleted = sqlx::query_scalar(
@@ -452,7 +493,7 @@ where
     E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
 {
     let result = sqlx::query(
-        "UPDATE turns SET status = 'completed', finished_at = ? WHERE id = ?
+        "UPDATE turns SET status = 'completed', pending_calls_json=NULL, finished_at = ? WHERE id = ?
          AND status = 'running' AND cancel_requested = 0",
     )
     .bind(crate::db::now_iso())
@@ -595,7 +636,7 @@ pub async fn cancel_pending_approvals_for_live_turns(db: &SqlitePool) -> Result<
 
 pub async fn recover_interrupted(db: &SqlitePool) -> Result<u64, sqlx::Error> {
     let result = sqlx::query(
-        "UPDATE turns SET status = 'interrupted', error = COALESCE(error, 'server restarted'), finished_at = ? WHERE status IN ('queued', 'running') OR (status = 'waiting_approval' AND NOT EXISTS (SELECT 1 FROM approvals WHERE approvals.turn_id = turns.id AND approvals.status = 'pending'))",
+        "UPDATE turns SET status = 'interrupted', error = COALESCE(error, 'server restarted'), finished_at = ? WHERE status IN ('queued', 'running') OR (status = 'waiting_approval' AND coalesce(json_type(pending_calls_json,'$.calls'),'')!='array' AND NOT EXISTS (SELECT 1 FROM approvals WHERE approvals.turn_id = turns.id AND approvals.status = 'pending'))",
     )
     .bind(crate::db::now_iso())
     .execute(db)
@@ -637,6 +678,35 @@ mod tests {
             model_override: None,
             created_at: "2026-01-01T00:00:00.000Z",
         }
+    }
+
+    #[tokio::test]
+    async fn replay_invalidation_also_rejects_late_captures() {
+        use crate::services::{redact::Redactor, replay};
+        let db = pool().await;
+        let guard = Redactor::new(vec![]);
+        for id in ["early", "deleted", "later"] {
+            insert_queued(&db, new_turn(id)).await.unwrap();
+            sqlx::query("UPDATE turns SET status='completed' WHERE id=?")
+                .bind(id)
+                .execute(&db)
+                .await
+                .unwrap();
+            let attempt = sqlx::query("INSERT INTO provider_attempts(turn_id,provider,model,retry) VALUES(?,'mock','mock',0)")
+                .bind(id).execute(&db).await.unwrap().last_insert_rowid();
+            replay::capture(&db, attempt, 1, &[], &[], &guard)
+                .await
+                .unwrap();
+        }
+        replay::invalidate(&mut *db.acquire().await.unwrap(), "conv-1", Some("deleted"))
+            .await
+            .unwrap();
+        replay::capture(&db, 3, 2, &[], &[], &guard).await.unwrap();
+        let remaining: Vec<i64> = sqlx::query_scalar("SELECT attempt FROM decision_frames")
+            .fetch_all(&db)
+            .await
+            .unwrap();
+        assert_eq!(remaining, [1]);
     }
 
     #[tokio::test]

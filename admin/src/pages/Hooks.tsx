@@ -1,3 +1,4 @@
+import { tr } from "@/i18n";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import {
@@ -181,7 +182,7 @@ export function HooksPage() {
       }
       setDraft(null);
       hooks.reload();
-      toast.push(editingId ? "钩子已更新" : "钩子已创建");
+      toast.push(editingId ? tr("钩子已更新") : tr("钩子已创建"));
     } catch (error) {
       toast.push(errorMessage(error), "error");
     } finally {
@@ -206,7 +207,7 @@ export function HooksPage() {
       await api.delete(`/v1/lifecycle-hooks/${hook.id}`, token);
       setDeleteTarget(null);
       hooks.reload();
-      toast.push("钩子已删除");
+      toast.push(tr("钩子已删除"));
     } catch (error) {
       toast.push(errorMessage(error), "error");
     } finally {
@@ -229,7 +230,7 @@ export function HooksPage() {
   async function test(hook: LifecycleHook) {
     try {
       await api.post(`/v1/lifecycle-hooks/${hook.id}/test`, token, {});
-      toast.push("测试事件已触发，可在投递记录里查看结果");
+      toast.push(tr("测试事件已触发，可在投递记录里查看结果"));
       if (deliveries?.hook.id === hook.id) openDeliveries(hook);
     } catch (error) {
       toast.push(errorMessage(error), "error");
@@ -247,10 +248,10 @@ export function HooksPage() {
     <div className="animate-fade-up">
       <Link to="/settings" replace className="app-link inline-flex min-h-11 items-center gap-1">
         <ArrowLeft size={16} strokeWidth={1.5} aria-hidden="true" />
-        开发者选项
+        {tr("开发者选项")}
       </Link>
       <PageHeader
-        title="自动化钩子"
+        title={tr("自动化钩子")}
         actions={
           <>
             <Button
@@ -259,10 +260,10 @@ export function HooksPage() {
               onClick={hooks.reload}
               loading={hooks.loading}
             >
-              刷新
+              {tr("刷新")}
             </Button>
             <Button variant="primary" icon={Plus} onClick={startCreate}>
-              新建钩子
+              {tr("新建钩子")}
             </Button>
           </>
         }
@@ -277,25 +278,25 @@ export function HooksPage() {
           ) : !rows.length ? (
             <EmptyState
               icon={Activity}
-              title="添加自动化钩子"
-              description="监听助手执行事件（工具调用前后、会话起止、后台协作等），执行命令或回调 HTTP 接口"
+              title={tr("添加自动化钩子")}
+              description={tr("监听助手执行事件（工具调用前后、会话起止、后台协作等），执行命令或回调 HTTP 接口")}
             />
           ) : (
             <div className="overflow-x-auto">
               <table className="table-shell mobile-cards">
                 <thead>
                   <tr>
-                    <th>钩子</th>
-                    <th>事件</th>
-                    <th>状态</th>
-                    <th className="hidden lg:table-cell">更新时间</th>
-                    <th className="w-[260px]">操作</th>
+                    <th>{tr("钩子")}</th>
+                    <th>{tr("事件")}</th>
+                    <th>{tr("状态")}</th>
+                    <th className="hidden lg:table-cell">{tr("更新时间")}</th>
+                    <th className="w-[260px]">{tr("操作")}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {rows.map((hook) => (
                     <tr key={hook.id}>
-                      <td data-label="钩子">
+                      <td data-label={tr("钩子")}>
                         <div className="flex items-center gap-2 font-semibold text-ink">
                           {hook.kind === "shell" ? (
                             <Wrench size={16} strokeWidth={1.5} className="text-ink-muted" />
@@ -310,7 +311,7 @@ export function HooksPage() {
                             : String((hook.config.url as string) ?? "")}
                         </div>
                       </td>
-                      <td data-label="事件">
+                      <td data-label={tr("事件")}>
                         <div className="flex flex-wrap gap-1">
                           {hook.events.slice(0, 3).map((event) => (
                             <Badge key={event} tone="neutral">
@@ -321,27 +322,27 @@ export function HooksPage() {
                             <Badge tone="blue">+{hook.events.length - 3}</Badge>
                           ) : null}
                           {hook.has_secret ? (
-                            <Badge tone="purple">签名</Badge>
+                            <Badge tone="purple">{tr("签名")}</Badge>
                           ) : null}
                         </div>
                       </td>
-                      <td data-label="状态">
+                      <td data-label={tr("状态")}>
                         <Toggle
                           checked={hook.enabled}
                           onChange={() => toggle(hook)}
                         />
                       </td>
-                      <td data-label="更新时间" className="hidden whitespace-nowrap text-[12px] text-ink-faint lg:table-cell">
+                      <td data-label={tr("更新时间")} className="hidden whitespace-nowrap text-[12px] text-ink-faint lg:table-cell">
                         {formatDate(hook.updated_at)}
                       </td>
-                      <td data-label="操作">
+                      <td data-label={tr("操作")}>
                         <div className="flex flex-wrap items-center gap-1">
                           <button
                             type="button"
                             onClick={() => startEdit(hook)}
                             className="btn btn-ghost h-8 px-2 text-[13px]"
                           >
-                            编辑
+                            {tr("编辑")}
                           </button>
                           <button
                             type="button"
@@ -349,7 +350,7 @@ export function HooksPage() {
                             className="btn btn-ghost h-8 gap-2 px-2 text-[13px]"
                           >
                             <ScrollText size={16} strokeWidth={1.5} />
-                            记录
+                            {tr("记录")}
                           </button>
                           <button
                             type="button"
@@ -357,7 +358,7 @@ export function HooksPage() {
                             className="btn btn-ghost h-8 gap-2 px-2 text-[13px]"
                           >
                             <FlaskConical size={16} strokeWidth={1.5} />
-                            测试
+                            {tr("测试")}
                           </button>
                           <button
                             type="button"
@@ -365,7 +366,7 @@ export function HooksPage() {
                             className="btn btn-ghost h-8 gap-2 px-2 text-[13px] text-danger"
                           >
                             <Trash2 size={16} strokeWidth={1.5} />
-                            删除
+                            {tr("删除")}
                           </button>
                         </div>
                       </td>
@@ -381,12 +382,12 @@ export function HooksPage() {
       <Modal
         open={draft !== null}
         onClose={() => setDraft(null)}
-        title={editingId ? "编辑钩子" : "新建钩子"}
+        title={editingId ? tr("编辑钩子") : tr("新建钩子")}
         width="max-w-2xl"
         footer={
           <>
             <Button variant="ghost" onClick={() => setDraft(null)}>
-              取消
+              {tr("取消")}
             </Button>
             <Button
               variant="primary"
@@ -394,24 +395,24 @@ export function HooksPage() {
               loading={busy}
               disabled={!canSave}
             >
-              保存
+              {tr("保存")}
             </Button>
           </>
         }
       >
         {draft ? (
           <div className="space-y-3">
-            <Field label="名称">
+            <Field label={tr("名称")}>
               <Input
                 value={draft.name}
                 onChange={(event) =>
                   setDraft({ ...draft, name: event.target.value })
                 }
-                placeholder="例如：审计工具调用"
+                placeholder={tr("例如：审计工具调用")}
                 maxLength={100}
               />
             </Field>
-            <Field label="类型">
+            <Field label={tr("类型")}>
               <Select
                 value={draft.kind}
                 onChange={(event) =>
@@ -422,22 +423,22 @@ export function HooksPage() {
                 }
                 disabled={Boolean(editingId)}
               >
-                <option value="shell">shell 命令</option>
-                <option value="webhook">HTTP 回调</option>
+                <option value="shell">{tr("shell 命令")}</option>
+                <option value="webhook">{tr("HTTP 回调")}</option>
               </Select>
             </Field>
             {draft.kind === "shell" ? (
               <>
-                <Field label="命令">
+                <Field label={tr("命令")}>
                   <Input
                     value={draft.command}
                     onChange={(event) =>
                       setDraft({ ...draft, command: event.target.value })
                     }
-                    placeholder="例如：./scripts/on-tool.sh"
+                    placeholder={tr("例如：./scripts/on-tool.sh")}
                   />
                 </Field>
-                <Field label="超时（秒）">
+                <Field label={tr("超时（秒）")}>
                   <Input
                     type="number"
                     min={1}
@@ -454,7 +455,7 @@ export function HooksPage() {
               </>
             ) : (
               <>
-                <Field label="回调地址">
+                <Field label={tr("回调地址")}>
                   <Input
                     value={draft.url}
                     onChange={(event) =>
@@ -463,7 +464,7 @@ export function HooksPage() {
                     placeholder="https://example.com/hooks/open-flow-bot"
                   />
                 </Field>
-                <Field label="签名密钥（可选）">
+                <Field label={tr("签名密钥（可选）")}>
                   <Input
                     type="password"
                     value={draft.secret}
@@ -471,12 +472,12 @@ export function HooksPage() {
                       setDraft({ ...draft, secret: event.target.value })
                     }
                     placeholder={
-                      editingId ? "留空沿用当前值" : "用于 HMAC 签名校验"
+                      editingId ? tr("留空沿用当前值") : tr("用于 HMAC 签名校验")
                     }
                     autoComplete="new-password"
                   />
                 </Field>
-                <Field label="请求头（每行 Key: Value）">
+                <Field label={tr("请求头（每行 Key: Value）")}>
                   <textarea
                     className="input min-h-[72px] font-mono text-[12px]"
                     value={draft.headers}
@@ -489,7 +490,7 @@ export function HooksPage() {
               </>
             )}
             <div>
-              <div className="label mb-2">监听事件</div>
+              <div className="label mb-2">{tr("监听事件")}</div>
               <div className="max-h-56 overflow-auto rounded-lg border border-hairline p-2">
                 <div className="grid gap-1 sm:grid-cols-2">
                   {EVENTS.map((event) => (
@@ -513,7 +514,7 @@ export function HooksPage() {
                 checked={draft.enabled}
                 onChange={(next) => setDraft({ ...draft, enabled: next })}
               />
-              启用
+              {tr("启用")}
             </label>
           </div>
         ) : null}
@@ -522,7 +523,7 @@ export function HooksPage() {
       <Modal
         open={Boolean(deliveries)}
         onClose={() => setDeliveries(null)}
-        title={deliveries ? `投递记录 · ${deliveries.hook.name}` : "投递记录"}
+        title={deliveries ? tr("投递记录 · {0}", deliveries.hook.name) : tr("投递记录")}
         width="max-w-3xl"
         footer={
           <>
@@ -530,10 +531,10 @@ export function HooksPage() {
               variant="utility"
               onClick={() => deliveries && openDeliveries(deliveries.hook)}
             >
-              刷新
+              {tr("刷新")}
             </Button>
             <Button variant="primary" onClick={() => setDeliveries(null)}>
-              关闭
+              {tr("关闭")}
             </Button>
           </>
         }
@@ -544,10 +545,10 @@ export function HooksPage() {
               <table className="table-shell">
                 <thead>
                   <tr>
-                    <th>事件</th>
-                    <th>状态</th>
-                    <th>耗时</th>
-                    <th>时间</th>
+                    <th>{tr("事件")}</th>
+                    <th>{tr("状态")}</th>
+                    <th>{tr("耗时")}</th>
+                    <th>{tr("时间")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -579,7 +580,7 @@ export function HooksPage() {
               </table>
             </div>
           ) : (
-            <EmptyState icon={ScrollText} title="投递记录为空" />
+            <EmptyState icon={ScrollText} title={tr("投递记录为空")} />
           )
         ) : null}
       </Modal>
@@ -588,15 +589,15 @@ export function HooksPage() {
         open={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}
         onConfirm={() => deleteTarget && remove(deleteTarget)}
-        title="删除钩子？"
+        title={tr("删除钩子？")}
         message={
           <>
-            钩子{" "}
+            {tr("钩子")}{" "}
             <strong className="font-semibold text-ink">{deleteTarget?.name}</strong>{" "}
-            将被删除，相关事件的触发规则同时移除。
+            {tr("将被删除，相关事件的触发规则同时移除。")}
           </>
         }
-        confirmLabel="删除"
+        confirmLabel={tr("删除")}
         danger
         loading={busy}
       />

@@ -5,7 +5,7 @@ import type { ClayShape } from "./clay";
 
 export function animateAvatar(svg: SVGSVGElement) {
   const avatar = svg.parentElement!;
-  const target = avatar.closest<HTMLElement>(".ws-clay-grid label, .ws-bot-row, .ws-bot-card, .ws-bot-pill") ?? avatar;
+  const target = avatar.closest<HTMLElement>(".ws-clay-grid label, .ws-bot-row, .ws-assistant-row, .ws-bot-pill") ?? avatar;
   const inPicker = target.matches(".ws-clay-grid label");
   let release: (() => void) | undefined;
 

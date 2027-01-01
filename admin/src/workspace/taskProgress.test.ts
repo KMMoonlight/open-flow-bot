@@ -19,6 +19,7 @@ describe("in-chat progress",()=>{
     expect(show(undefined,[{...first,turn_id:"another",draft_content:"旧内容"}]).streaming).toBe(false);
   });
   it("distinguishes a delegated step from a service wait and hides unknown tool names",()=>{
+    expect(show(data("tool_started","bot_message")).current).toBe("助手正在讨论");
     const info=data("tool_started","subagent");
     info.participants.push({turn_id:"child",bot:"研究助手",status:"running"});
     expect(show(info).current).toBe("等待研究助手返回结果");

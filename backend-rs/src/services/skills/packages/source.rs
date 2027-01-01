@@ -1,3 +1,4 @@
+use super::super::document::{split, validate_body, validate_description};
 use super::*;
 use serde_yaml_ng::Value;
 use sha2::{Digest, Sha256};
@@ -272,25 +273,6 @@ fn select<'a>(
     Ok(Selection::Many(roots))
 }
 
-pub(super) fn split(raw: &str) -> ApiResult<(&str, &str)> {
-    let raw = raw.trim_start_matches('\u{feff}');
-    let rest = raw
-        .strip_prefix("---\n")
-        .or_else(|| raw.strip_prefix("---\r\n"))
-        .ok_or("请在 SKILL.md 开头用 --- 包围 name 和 description")?;
-    let mut offset = 0;
-    for line in rest.split_inclusive('\n') {
-        if line.trim_end() == "---" {
-            return Ok((&rest[..offset], &rest[offset + line.len()..]));
-        }
-        offset += line.len();
-        if offset > 16384 {
-            break;
-        }
-    }
-    Err("请检查 SKILL.md 的 YAML 头部和结束分隔线".into())
-}
-
 fn scalar(v: &Value) -> String {
     match v {
         Value::String(s) => s.split_whitespace().collect::<Vec<_>>().join(" "),
@@ -308,9 +290,7 @@ fn parse(
     let raw = std::str::from_utf8(files.get(DOC).ok_or("缺少 SKILL.md")?)
         .map_err(|_| "请使用 UTF-8 编码的 SKILL.md")?;
     let (head, body) = split(raw)?;
-    if body.trim().is_empty() || body.chars().count() > 100000 || raw.contains('\0') {
-        return Err("请填写 1 至 100000 字的技能正文".into());
-    }
+    validate_body(body)?;
     let meta: Value =
         serde_yaml_ng::from_str(head).map_err(|_| "请检查 SKILL.md 开头的 YAML 格式")?;
     let name = scalar(&meta["name"]);
@@ -320,9 +300,7 @@ fn parse(
         );
     }
     let description = scalar(&meta["description"]);
-    if description.is_empty() || description.chars().count() > 1024 {
-        return Err("请在 SKILL.md 中填写 1 至 1024 字的 description".into());
-    }
+    validate_description(&description)?;
     let mut hash = Sha256::new();
     let mut scripts = vec![];
     let mut dependencies = vec![];

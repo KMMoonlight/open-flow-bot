@@ -1,3 +1,4 @@
+import { tr } from "@/i18n";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "@/api";
 import type { ModelChoice } from "@/api-types/ModelChoice";
@@ -40,7 +41,7 @@ export function useConversationQueue(id: string, token: string) {
   }, [refresh]);
 
   async function change(operation: () => Promise<QueueResponse>) {
-    if (writing.current) throw new Error("待发列表正在保存，请稍后再试。");
+    if (writing.current) throw new Error(tr("待发列表正在保存，请稍后再试。"));
     writing.current = true;
     setSaving(true);
     try {

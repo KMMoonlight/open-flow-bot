@@ -1,3 +1,4 @@
+import { localizedLabels, tr } from "@/i18n";
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { ChevronLeft, ChevronRight, History, RefreshCw } from "lucide-react";
@@ -16,11 +17,11 @@ import { outputText } from "@/workspace/messageText";
 import { useProgressRefresh } from "@/workspace/useProgressRefresh";
 import { JobRunStatus } from "./JobRunStatus";
 
-const triggers: Record<string, string> = {
+const triggers: Record<string, string> = localizedLabels({
   manual: "手动运行",
   schedule: "按计划运行",
   webhook: "事件触发",
-};
+});
 
 function RunDetails({ turn, token, close }: { turn: string; token: string; close: () => void }) {
   const info = useExecution(turn, token);
@@ -45,7 +46,7 @@ export function JobRunList({ items, single = false }: { items: JobRunItem[]; sin
   const details = me?.execution_records_enabled;
 
   return <>
-    <ul ref={animateList} aria-label="定时任务执行记录"
+    <ul ref={animateList} aria-label={tr("定时任务执行记录")}
       className={single ? "divide-y divide-hairline rounded-lg border border-hairline" : "divide-y divide-hairline"}>
       {items.map(({ job_name, run }) => (
         <li key={run.id} className="flex items-start gap-4 px-4 py-3">
@@ -58,7 +59,7 @@ export function JobRunList({ items, single = false }: { items: JobRunItem[]; sin
             {run.error && <div className="mt-1 text-[13px] text-danger [overflow-wrap:anywhere]">{outputText(run.error)}</div>}
             {run.output && (
               <details className="mt-1">
-                <summary className="w-fit cursor-pointer text-[13px] text-ink-secondary">查看输出</summary>
+                <summary className="w-fit cursor-pointer text-[13px] text-ink-secondary">{tr("查看输出")}</summary>
                 <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap rounded bg-canvas p-2 text-[13px] text-ink-secondary [overflow-wrap:anywhere]">
                   {outputText(run.output)}
                 </pre>
@@ -68,7 +69,7 @@ export function JobRunList({ items, single = false }: { items: JobRunItem[]; sin
           <div className="flex shrink-0 flex-col items-end gap-1 text-[13px]">
             <JobRunStatus status={run.status} />
             {run.turn_id && details &&
-              <button type="button" className="app-link" onClick={() => setTurn(run.turn_id)}>执行详情</button>}
+              <button type="button" className="app-link" onClick={() => setTurn(run.turn_id)}>{tr("执行详情")}</button>}
           </div>
         </li>
       ))}
@@ -79,7 +80,7 @@ export function JobRunList({ items, single = false }: { items: JobRunItem[]; sin
 }
 
 export function JobHistory() {
-  useDocumentTitle("定时任务执行记录");
+  useDocumentTitle(tr("定时任务执行记录"));
   const { token } = useAuth();
   const [params, setParams] = useSearchParams();
   const jobId = params.get("job_id") ?? "";
@@ -101,18 +102,18 @@ export function JobHistory() {
 
   const older = runs.data?.next_before;
   return <>
-    <JobsHeader title="定时任务" />
+    <JobsHeader title={tr("定时任务")} />
     <div className="mb-2 flex items-center gap-2">
-      <Select aria-label="按任务筛选执行记录" className="max-w-xs" value={jobId}
+      <Select aria-label={tr("按任务筛选执行记录")} className="max-w-xs" value={jobId}
         onChange={event => show(event.target.value)}>
-        <option value="">全部任务</option>
+        <option value="">{tr("全部任务")}</option>
         {jobId && !jobs.data?.some(job => job.id === jobId) &&
-          <option value={jobId}>{jobs.loading ? "正在读取任务…" : "请重新选择任务"}</option>}
+          <option value={jobId}>{jobs.loading ? tr("正在读取任务…") : tr("请重新选择任务")}</option>}
         {jobs.data?.map(job => <option key={job.id} value={job.id}>{job.name}</option>)}
       </Select>
-      <Button variant="utility" icon={RefreshCw} aria-label="刷新执行记录"
+      <Button variant="utility" icon={RefreshCw} aria-label={tr("刷新执行记录")}
         onClick={() => { jobs.reload(); runs.reload(); }} loading={runs.loading || jobs.loading} />
-      {before && <Button variant="ghost" icon={ChevronLeft} onClick={() => show(jobId)}>返回最新记录</Button>}
+      {before && <Button variant="ghost" icon={ChevronLeft} onClick={() => show(jobId)}>{tr("返回最新记录")}</Button>}
     </div>
     {jobs.error && <ErrorBanner message={jobs.error} onRetry={jobs.reload} />}
     {runs.error ? <ErrorBanner message={runs.error} onRetry={runs.reload} /> : (
@@ -120,12 +121,12 @@ export function JobHistory() {
         {!runs.data ? <LoadingRows /> : runs.data.items.length ? (
           <JobRunList items={runs.data.items} />
         ) : (
-          <EmptyState icon={History} title={before ? "没有更早的执行记录" : jobId ? "该任务暂无执行记录" : "暂无定时任务执行记录"} />
+          <EmptyState icon={History} title={before ? tr("没有更早的执行记录") : jobId ? tr("该任务暂无执行记录") : tr("暂无定时任务执行记录")} />
         )}
       </Card>
     )}
     {older && !runs.error && <div className="mt-4 flex justify-center">
-      <Button icon={ChevronRight} onClick={() => show(jobId, older)}>更早记录</Button>
+      <Button icon={ChevronRight} onClick={() => show(jobId, older)}>{tr("更早记录")}</Button>
     </div>}
   </>;
 }

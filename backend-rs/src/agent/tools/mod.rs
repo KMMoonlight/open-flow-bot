@@ -26,6 +26,7 @@ mod jobs_tools;
 mod manage;
 mod mcp;
 mod media;
+mod results;
 mod schema;
 mod shell;
 mod skills;
@@ -38,6 +39,9 @@ use tokio::sync::OnceCell;
 use tokio::sync::mpsc;
 
 pub(crate) fn builtin_name(value: &str) -> Option<&'static str> {
+    if value == super::turn::discussion::TOOL {
+        return Some(super::turn::discussion::TOOL);
+    }
     spec::TOOL_SPECS
         .iter()
         .find(|tool| tool.name == value)
@@ -238,6 +242,7 @@ impl ToolRegistry {
             "shell" => self.shell(arguments, context, guard).await,
             "process" => self.process(arguments, context, guard).await,
             "execute_code" => self.execute_code(arguments, context, guard).await,
+            "read_tool_result" => self.read_tool_result(arguments, context).await,
             "read_file" => self.read_file(arguments, context).await,
             "write_file" => self.write_file(arguments, context).await,
             "patch" => self.patch(arguments, context).await,
@@ -445,6 +450,8 @@ pub(crate) fn is_private_ip(ip: std::net::IpAddr) -> bool {
 
 #[derive(Clone)]
 struct ExecuteCodeBridge {
+    task: Option<crate::services::task_budget::Task>,
+    parent: Option<String>,
     registry: ToolRegistry,
     context: ToolCallContext,
     token: String,

@@ -6,7 +6,7 @@
 
 1. 打开 OpenFlow，填写服务器根地址，登录。服务器按账号返回运行方式。桌面端先验证服务器、设备和协议，再为这个服务器与账号启动独立 Host。上游模型密钥留在服务器。
 2. 直接开始对话即可使用默认工作区。需要处理本机目录时，从「添加与工具 → 工作文件夹」临时添加，或从「查看助手详情 → 工作文件夹」长期添加。默认只读，长期可修改副本需要手动「写回项目」。选择「直接读写」需在原生弹窗核对原目录和期限。默认使用「帮我批准」。普通读取、本机内置 CSV 统计和时区换算可直接执行。部分命令由当前模型结合请求独立审查，需要本人决定的高风险命令仅批准一次。聊天、文件、进度、批准、停止和恢复沿用原入口。
-3. 只和助手讨论时使用个人群。邀请同事时核对拟公开的群名、助手名、头像、分工和角色，点击「建群并邀请」。原群私有历史和附件留在本机。私人群默认由协调者回复。新共享群默认仅真人成员可读文件，若要让助手处理附件，在「群设置」中允许指定助手读取文件，再勾选对应助手的「阅读资料」。对方用同一服务的网页或客户端接受邀请，从加入后开始收取新消息。观察者只能阅读，执行者可以发言、分享文本附件和点名助手。
+3. 只和助手讨论时使用个人群。邀请同事时核对拟公开的群名、助手名、头像、分工和角色，点击「建群并邀请」。原群私有历史和附件留在本机。私人群默认由协调者回复。新共享群默认仅真人成员可读文件，若要让助手处理附件，在「群设置」中允许指定助手读取文件，再勾选对应助手的「阅读资料」。对方在桌面客户端连接同一服务并接受邀请，从加入后开始收取新消息。观察者只能阅读，执行者可以发言、分享文本附件和点名助手。
 4. 群主在「共享群设置」中查看或更换绑定设备。执行者点名需要群主批准。群主设备退出时，真人消息照常收发，获批指派等待设备上线，超过期限停止。群助手只根据指定发言、引用、公开职责和获准共享材料生成文字，使用网关默认模型，用量计入群主。更换设备后需要重新选择本机助手。
 5. 关闭窗口保留菜单栏运行。完全退出、电脑休眠或账号失效会影响本机任务。重开后先核对执行记录和外部结果。需要全天在线的账号可先保留原部署。
 
@@ -16,7 +16,7 @@
 
 直接读写仍使用沙箱隔离。前台工具开始时同步原目录，成功后自动写回新增和修改。命令报错、超时或超出资源限制时保留原件。遇到并发修改时停止自动写入并保留可修改副本，临时权限仍按原期限结束。后台进程与需要手动审阅的操作可另用长期可修改副本。副本内删除不会同步删除原件。
 
-「MCP → MCP 市场」提供随包运行的 CSV 统计、世界时间，以及 [DeepWiki](https://docs.devin.ai/work-with-devin/deepwiki-mcp) 和 [Microsoft Learn](https://learn.microsoft.com/en-us/training/support/mcp-developer-reference) 的远程地址。点击安装后在「已安装」查看工具、停启或卸载。「添加服务」支持配置 JSON、HTTP 地址和命令。个人 MCP 设置随本机账号保存。内置服务各自使用独立沙箱目录。自定义 stdio 命令使用本机账号默认工作区和已备好的依赖，沙箱中禁止联网下载。共享群助手不调用个人 MCP。远端连接支持 [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports) 的 JSON 和事件流回复。
+「MCP」直接列出当前账号已添加的服务，可搜索服务、查看工具、启停或卸载。「添加服务」支持配置 JSON、HTTP 地址和命令。个人 MCP 设置随本机账号保存。此前安装的内置服务继续使用各自的独立沙箱目录。自定义 stdio 命令使用本机账号默认工作区和已备好的依赖，沙箱中禁止联网下载。共享群助手不调用个人 MCP。远端连接支持 [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports) 的 JSON 和事件流回复。
 
 ### 数据和权限
 
@@ -58,6 +58,10 @@
 | P5 | [本机功能检查](../admin/scripts/check-local-features.mjs) · [迁移](../scripts/desktop-migration.md) · [部署](../docker-compose.gateway.yml) | 记忆、技能、计划手动运行、子助手、清单、暂停恢复、停止排队、MCP stdio。修正迁移失败残留附件、历史中断锁死、回退计划重放、旧群绕过和回退提示，复查后补齐只读状态和未完成迁移的启动检查 |
 
 ## 复验方法
+
+**网关网页入口更新**　使用 `npm run build -- --mode gateway` 只生成后台入口与资源。旧版试点的网页群聊记录适用于当时的双入口构建。本轮运行 `npm run lint` 和 `python3 -B scripts/check-deploy.py`，静态检查与 10 项部署用例通过。Vite 预览与 Nginx 实测均确认网关的根地址和旧群聊链接进入后台，完整部署仍提供工作空间与后台。桌面构建保留工作空间单入口。
+
+在公网网关使用 1366 × 768 的 Chromium 复验。根地址和 `/teams` 返回 302 到 `/admin/`，未登录时进入后台登录页，登录后到达网关总览。用户页和模型页可用，刷新模型页保留位置，退出后回到后台登录页。旧工作空间脚本返回 404。共享群列表、设备能力和 WebSocket 握手通过，撤销测试设备后访问个人资料返回 401。本轮未调用上游模型。
 
 在仓库根目录使用下列入口。依赖和打包见[桌面说明](../admin/README.md)。本机检查使用 macOS、Rust 1.100.1、支持 `node:sqlite` 的 Node.js、Playwright Chromium 和临时账号。使用自定义 Cargo 构建目录时将下列路径换成相应的调试产物位置。生产预览前保持对应的资源构建不变。
 
@@ -103,7 +107,37 @@ WENCY_FEATURE_CHECK=1 WENCY_UI_CHECK=1 npm run test:local-runtime
 
 **验证边界**　当前证据限于单台 Mac、独立测试账号与隔离数据。桌面使用本机临时签名。目标服务器的域名、TLS、备份、真实双机、长时间休眠与断电、模型账单金额和持续高负载仍需在试点环境核对。未执行生产部署、正式账号迁移、Developer ID 签名或 Apple 公证。
 
+## macOS 桌面版更新复验
+
+手动检查和下载放在[偏好设置](acceptance/v2-03/desktop-update.png)。自动检查的时机参考 [Claude Code 的更新机制](https://code.claude.com/docs/en/setup#update-claude-code)。项目沿用 GitHub 上的 DMG 分发方式，用户选择保存位置和重启时间。详见[发布步骤和文件名](../admin/README.md#桌面版更新)。
+
+**0.1.1 一键安装与重启**　下载并校验成功后，在[桌面版更新](acceptance/v2-03/desktop-install.png)点「安装并重启」。应用重新校验文件，检查应用身份和签名，在原位置交换整包。新版回报启动路径和版本后，旧进程才停止本机服务并通知新版进入工作区。失败时按原因提示重新下载、重试或手动安装。
+
+- 在 `admin/src-tauri/` 运行 `cargo +1.100.1 test --locked --offline`，17 项通过。覆盖缓存版本与校验值绑定、文件丢失、修改和符号链接、私有副本、安装位置、替换与回滚、进程交接。开发沙箱首次拦截 Unix 套接字，改在 macOS 本机运行通过。
+- 另将 `OPENFLOW_TEST_OLD_APP`、`OPENFLOW_TEST_APP` 和 `OPENFLOW_TEST_DMG` 分别指向旧版应用、新构建的应用和 DMG，运行 `cargo +1.100.1 test --locked --offline updates::install -- --ignored --test-threads=1`，2 项通过。使用临时副本实际挂载、复制、核对隔离属性、拒绝错误标识与版本，破坏副本签名后验证拦截，模拟启动失败后验证恢复。通过系统启动服务打开独立构建的副本，确认版本及路径后中止，工作区未打开。首次实测发现接收端继承了非阻塞模式，已改为带超时的阻塞读取并复验。
+- 在 `admin/` 运行 `npm test -- src/desktop/updates.test.ts src/desktop/native.test.ts src/desktop/local.test.ts`，24 项通过。补充签名失败后的恢复用例后，单独运行 `npm test -- src/desktop/updates.test.ts`，9 项通过。Web 生产构建、桌面构建、相关 ESLint 和样式检查通过。全仓 `npm run lint` 的文案检查命中另行开发的 `backend-rs/src/routes/turns.rs` 中「暂时无法读取文件版本」。
+- 使用构建目录中与安装包一致的资源运行 `npm run test:desktop`。1366 × 768 中文浅色与英文深色界面通过。使用真实本地 API、临时账号、模拟发布数据及 Tauri 接口，核对校验前隐藏安装按钮、首击安装、启动失败提示、访达入口、键盘重试和安装中禁止重复操作。偏好写入请求为零。
+- 沿用下方隔离打包命令生成 Apple 芯片版 0.1.1。SHA-256、`hdiutil verify`、只读挂载内容比对、`codesign --verify --deep --strict` 和包内 `--check-local-runtime` 通过。安装包、校验值、截图和日志在本机 `output/desktop-install/`。本机临时签名，未公证。待正式签名并公开发布更高版本后，复验真实下载、系统授权、重启进入工作区和会话恢复。未替换本机已安装的应用。
+
+**0.1.0 提示和下载**
+
+- 在 `admin/src-tauri/` 运行 `cargo +1.100.1 test --locked --offline`，11 项通过。使用模拟的 GitHub 响应与 macOS 临时文件，验证三段式版本比较、正式版筛选、架构优先级、两种产物命名和下载跳转限制。校验长度与 SHA-256 后才替换文件并保留隔离属性，内容损坏或长度不符时旧文件保持原样。
+- 在 `admin/` 运行 `npm test -- src/desktop/updates.test.ts src/desktop/native.test.ts src/desktop/local.test.ts`，19 项通过。验证自动检查间隔、防重复提交、取消与迟到的进度消息。运行 `npm run lint`、`npm run desktop:assets` 和 `npm run build -- --outDir ../output/desktop-updates/web` 通过。Web 生产预览中英文设置页均无桌面更新操作。
+- 在 1366 × 768 的 Chromium 使用本地 API、临时账号、模拟模型、发布数据和 Tauri 接口运行 `npm run test:desktop`。验证中文浅色、英文深色、侧栏首击定位、键盘下载、选择位置时取消、跨页面进度、取消下载、校验失败和重试、访达请求、隐藏后刷新与下一版提示。网络错误、暂无公开版本和已是最新分别显示，偏好写入请求为零。
+- 在独立构建目录执行 `RUSTUP_TOOLCHAIN=1.100.1 node scripts/stage-host.mjs` 及 `RUSTUP_TOOLCHAIN=1.100.1 CI=true ./node_modules/.bin/tauri build --ci --config src-tauri/tauri.host.conf.json -- --locked`。Apple 芯片版 OpenFlow 0.1.0 的 DMG 通过镜像校验。只读挂载后应用与构建目录一致，`codesign --verify --deep --strict` 和包内 `--check-local-runtime` 通过。使用本机临时签名，未做 Developer ID 签名和 Apple 公证。构建与验证日志在本机 `output/desktop-updates/` 和 `output/desktop-updates-*.log`。
+
+补验英文深色界面时，并行编译期间有一次登录后等待工作空间超时。保留原断言和超时设置，增加页面诊断后，打包目录和工作目录的桌面专项均通过。
+
+验证时仓库为私有且尚无 Release。匿名访问 GitHub 最新正式版接口返回 404。待仓库公开并发布更高版本后，复验真实下载、系统保存对话框、访达定位及替换后重新启动。本轮未发布版本或更改仓库可见性。
+
 ## 工作文件夹与 MCP 复验
+
+**MCP 单页管理**　按用户要求移除市场和四项预设，保留已保存的服务。以下两项检查均在本地 Chromium 1366 × 768 通过。此前应用包的记录保留当时的操作路径，本轮未重新打包或部署。
+
+- 在 `admin/` 运行 `npm run build`、`./node_modules/.bin/vite build --mode desktop`、`npm run lint` 和 `npm test -- src/pages/mcpConfig.test.ts`，构建、静态检查和 12 项配置测试通过。运行 `WENCY_UI_CHECK=1 npm run test:local-runtime`，使用调试版 Host、隔离网关、模拟模型和 Tauri 桥接。从侧栏进入空列表，导入单个 stdio 配置后验证中文搜索、查看工具、启停、刷新、旧链接和服务与凭证入口。错误配置可取消并恢复焦点，卸载后列表为空。
+- 网页端使用 `WEB_TEST_PREVIEW=1` 和 `scripts/queue-fixture.mjs` 预览 `dist`。通过链接添加回环 HTTP 测试服务，首次返回 503，在原条目重试成功。刷新后工具可见，账号间数据隔离，主要操作无遮挡，页面无横向溢出。
+
+### 早期应用包验证
 
 在 macOS 独立应用包 Wency Pilot 中用普通账号登录，原先的单目录授权显示为长期可修改副本。从对话入口添加目录，默认选中临时和只读副本。开发者选项保持关闭，从「技能」旁进入「MCP」安装「CSV 统计」，在「已安装」展开工具可见 `csv_summary`。手动配置提供 HTTP 和 stdio 两种连接方式。
 

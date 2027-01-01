@@ -58,7 +58,7 @@ const engine={
 await fixture(async ctx=>{
   const {request,dev,bob,page,root,conversation}=ctx;
   const me=await request("/me");
-  for(const key of switches) assert.equal(me[key.toLowerCase()+"_enabled"],key!=="SIDE_QUESTIONS",key);
+  for(const key of switches) assert.equal(me[key.toLowerCase()+"_enabled"],true,key);
   assert.equal(me.busy_send_mode,"queue");
   const settings=patch=>request("/bots/"+dev.id+"/settings",{allowed_tools:["cronjob","subagent","shell"],approval_mode:"dangerous",approval_enabled:true,model_provider:"openai",model:"queue-fixture",...patch},{method:"PUT"});
   await settings({});

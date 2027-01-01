@@ -16,10 +16,12 @@
     "typecheck": "tsc --noEmit",
     "preview": "vite preview",
     "test:desktop": "node scripts/check-desktop.mjs",
+    "test:i18n": "node scripts/check-i18n.mjs",
     "test:interface": "node scripts/check-interface.mjs",
     "test:automation": "node scripts/check-automation.mjs",
     "test:job-history": "node scripts/check-job-history.mjs",
     "test:routines": "node scripts/check-routines.mjs",
+    "test:discussion": "node scripts/check-discussion.mjs",
     "test:delegation": "node scripts/check-delegation.mjs",
     "test:exchange": "node scripts/check-exchange.mjs",
     "test:session": "node scripts/check-session.mjs",
@@ -64,7 +66,8 @@
     "react-dom": "19.3.1",
     "react-markdown": "10.1.0",
     "react-router-dom": "7.18.4",
-    "remark-gfm": "4.0.1"
+    "remark-gfm": "4.0.1",
+    "yaml": "2.9.1"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

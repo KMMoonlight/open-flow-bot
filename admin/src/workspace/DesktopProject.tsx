@@ -1,10 +1,11 @@
+import { localizedLabels, tr } from "@/i18n";
 import { useRef, useState } from "react";
 import { FolderOpen, Plus } from "lucide-react";
 import { Button, ConfirmDialog, ErrorBanner, Field, Modal, Select, useToast } from "@/components/ui";
 import { desktop, type FolderOptions, type FolderStatus, type LocalFolder } from "@/desktop/bridge";
 import { invalidate, useAsync } from "@/hooks";
 
-const modes = { read: "只读副本", write: "可修改副本", direct: "直接读写" };
+const modes = localizedLabels({ read: "只读副本", write: "可修改副本", direct: "直接读写" });
 const label = (folder: LocalFolder) => folder.name + " · " + modes[folder.access];
 
 function useFolders(bot: string) {
@@ -18,7 +19,7 @@ export function FolderChip({ bot, open }: { bot: string; open: () => void }) {
   return (
     <button type="button" className="ws-folder-chip" title={active?.path ?? error ?? ""} onClick={open}>
       <FolderOpen size={15} strokeWidth={1.5} />
-      <span>{active ? label(active) + (active.temporary ? " · 临时" : "") : "查看文件夹授权"}</span>
+      <span>{active ? label(active) + (active.temporary ? tr(" · 临时") : "") : tr("查看文件夹授权")}</span>
     </button>
   );
 }
@@ -50,10 +51,10 @@ export function DesktopProject({ bot, close }: Props) {
       current.setData(value);
       invalidate("folders");
       setAdding(false);
-      if (action === "save") toast.push(value.saved ? "已写回 " + value.saved + " 个文件" : "文件已是最新");
-      else if (action === "revoke") toast.push("已移除文件夹授权");
+      if (action === "save") toast.push(value.saved ? tr("已写回 ") + value.saved + tr(" 个文件") : tr("文件已是最新"));
+      else if (action === "revoke") toast.push(tr("已移除文件夹授权"));
       else {
-        toast.push(value.name ? "正在使用「" + value.name + "」" : "已切回默认工作区");
+        toast.push(value.name ? tr("正在使用「{0}」", value.name) : tr("已切回默认工作区"));
         close?.();
       }
     } catch (err) {
@@ -69,14 +70,14 @@ export function DesktopProject({ bot, close }: Props) {
   const content = (
     <div className="grid min-w-0 gap-3">
       {current.error && <ErrorBanner message={current.error} onRetry={current.reload} />}
-      {current.loading && !current.data && <p role="status">正在读取文件夹…</p>}
+      {current.loading && !current.data && <p role="status">{tr("正在读取文件夹…")}</p>}
       {current.data && (
         <>
           <div className="flex flex-wrap items-center justify-between gap-2 text-action">
-            <span>{active ? "默认工作区" : "正在使用默认工作区"}</span>
+            <span>{active ? tr("默认工作区") : tr("正在使用默认工作区")}</span>
             {active && (
               <Button type="button" size="sm" disabled={busy} onClick={() => void change("select", { scope: "" })}>
-                切回默认
+                {tr("切回默认")}
               </Button>
             )}
           </div>
@@ -91,9 +92,9 @@ export function DesktopProject({ bot, close }: Props) {
                 <strong className="text-action [overflow-wrap:anywhere]">{label(folder)}</strong>
                 <span className="text-meta text-ink-muted [overflow-wrap:anywhere]">{folder.path}</span>
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-meta text-ink-muted">{folder.temporary ? "本次登录" : "长期"}</span>
+                  <span className="text-meta text-ink-muted">{folder.temporary ? tr("本次登录") : tr("长期")}</span>
                   {selected ? (
-                    <span className="text-meta text-primary">使用中</span>
+                    <span className="text-meta text-primary">{tr("使用中")}</span>
                   ) : (
                     <Button
                       type="button"
@@ -101,7 +102,7 @@ export function DesktopProject({ bot, close }: Props) {
                       disabled={busy}
                       onClick={() => void change("select", { scope: folder.scope })}
                     >
-                      切换
+                      {tr("切换")}
                     </Button>
                   )}
                   {selected && folder.access === "write" && (
@@ -111,7 +112,7 @@ export function DesktopProject({ bot, close }: Props) {
                       disabled={busy}
                       onClick={() => setPending({ action: "save", folder })}
                     >
-                      写回项目
+                      {tr("写回项目")}
                     </Button>
                   )}
                   <Button
@@ -121,7 +122,7 @@ export function DesktopProject({ bot, close }: Props) {
                     disabled={busy}
                     onClick={() => setPending({ action: "revoke", folder })}
                   >
-                    {folder.access === "write" ? "移除副本" : "移除授权"}
+                    {folder.access === "write" ? tr("移除副本") : tr("移除授权")}
                   </Button>
                 </div>
               </section>
@@ -130,9 +131,9 @@ export function DesktopProject({ bot, close }: Props) {
           {showAdd ? (
             <fieldset disabled={busy} className="grid min-w-0 gap-3 border-t border-hairline pt-3">
               <p className="text-meta text-ink-muted">
-                需要处理本机文件夹时再添加。切换后，此助手的对话和任务共用所选目录。
+                {tr("需要处理本机文件夹时再添加。切换后，此助手的对话和任务共用所选目录。")}
               </p>
-              <Field label="授权期限">
+              <Field label={tr("授权期限")}>
                 <Select
                   value={temporary ? "session" : "keep"}
                   onChange={(e) => {
@@ -141,27 +142,27 @@ export function DesktopProject({ bot, close }: Props) {
                     if (session && access === "write") setAccess("read");
                   }}
                 >
-                  <option value="session">临时 · 退出账号或应用后失效</option>
-                  <option value="keep">长期 · 保留到手动移除</option>
+                  <option value="session">{tr("临时 · 退出账号或应用后失效")}</option>
+                  <option value="keep">{tr("长期 · 保留到手动移除")}</option>
                 </Select>
               </Field>
-              <Field label="文件夹权限">
+              <Field label={tr("文件夹权限")}>
                 <Select value={access} onChange={(e) => setAccess(e.target.value as LocalFolder["access"])}>
-                  <option value="read">只读副本</option>
-                  {!temporary && <option value="write">可修改副本</option>}
-                  <option value="direct">直接读写</option>
+                  <option value="read">{tr("只读副本")}</option>
+                  {!temporary && <option value="write">{tr("可修改副本")}</option>}
+                  <option value="direct">{tr("直接读写")}</option>
                 </Select>
               </Field>
               <p className="text-meta text-ink-muted">
                 {access === "direct"
-                  ? "前台操作成功后自动写回新增和修改。删除仅作用于副本，原文件保留。"
+                  ? tr("前台操作成功后自动写回新增和修改。删除仅作用于副本，原文件保留。")
                   : access === "write"
-                  ? "在副本上修改，核对后点「写回项目」。"
-                  : "只读取选择时的文件副本，原件保留在原处。"}
+                  ? tr("在副本上修改，核对后点「写回项目」。")
+                  : tr("只读取选择时的文件副本，原件保留在原处。")}
               </p>
               <details className="text-meta text-ink-muted">
-                <summary>文件范围</summary>
-                最多 5000 项、合计 256 MiB、单文件 64 MiB。跳过隐藏项、node_modules、target 和 __pycache__。
+                <summary>{tr("文件范围")}</summary>
+                {tr("最多 5000 项、合计 256 MiB、单文件 64 MiB。跳过隐藏项、node_modules、target 和 __pycache__。")}
               </details>
               <div className="flex flex-wrap gap-2">
                 <Button
@@ -171,7 +172,7 @@ export function DesktopProject({ bot, close }: Props) {
                   loading={busy}
                   onClick={() => void change("attach", { temporary })}
                 >
-                  选择文件夹
+                  {tr("选择文件夹")}
                 </Button>
                 {!!list.length && (
                   <Button
@@ -183,14 +184,14 @@ export function DesktopProject({ bot, close }: Props) {
                       setError("");
                     }}
                   >
-                    取消
+                    {tr("取消")}
                   </Button>
                 )}
               </div>
             </fieldset>
           ) : (
             <Button type="button" size="sm" icon={Plus} disabled={busy} onClick={() => setAdding(true)}>
-              添加文件夹
+              {tr("添加文件夹")}
             </Button>
           )}
         </>
@@ -208,14 +209,14 @@ export function DesktopProject({ bot, close }: Props) {
             if (!busy) setPending(undefined);
           }}
           onConfirm={() => void change(pending.action, { scope: pending.folder.scope })}
-          title={(pending.action === "save" ? "写回「" : "移除「") + pending.folder.name + "」？"}
+          title={pending.action === "save" ? tr("写回「{0}」？", pending.folder.name) : tr("移除「{0}」？", pending.folder.name)}
           message={
             pending.action === "save"
-              ? "将新增或修改的文件写回原项目，保留原项目中已从副本删除的文件。"
-              : (pending.folder.scope === active ? "此助手运行中的任务会停止，并切回默认工作区。" : "") +
-                "本机副本和未写回的修改会移除，原文件保留。"
+              ? tr("将新增或修改的文件写回原项目，保留原项目中已从副本删除的文件。")
+              : (pending.folder.scope === active ? tr("此助手运行中的任务会停止，并切回默认工作区。") : "") +
+                tr("本机副本和未写回的修改会移除，原文件保留。")
           }
-          confirmLabel={pending.action === "save" ? "写回项目" : "移除授权"}
+          confirmLabel={pending.action === "save" ? tr("写回项目") : tr("移除授权")}
           danger={pending.action === "revoke"}
         />
       )}
@@ -224,7 +225,7 @@ export function DesktopProject({ bot, close }: Props) {
   return close ? (
     <Modal
       open
-      title="工作文件夹"
+      title={tr("工作文件夹")}
       onClose={() => {
         if (!busy && !pending) close();
       }}
@@ -234,7 +235,7 @@ export function DesktopProject({ bot, close }: Props) {
     </Modal>
   ) : (
     <div className="ws-detail-section">
-      <span>工作文件夹</span>
+      <span>{tr("工作文件夹")}</span>
       {content}
     </div>
   );

@@ -1,3 +1,4 @@
+import { tr } from "@/i18n";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Check, Copy, Maximize2, Minimize2 } from "lucide-react";
 import { followSelection } from "./motion";
@@ -133,8 +134,8 @@ export function CodeBlock({
               type="button"
               onClick={() => void copy()}
               className="ui-codeblock-copy"
-              aria-label="复制代码"
-              title="复制"
+              aria-label={tr("复制代码")}
+              title={tr("复制")}
             >
               {copied ? <Check size={16} strokeWidth={1.5} /> : <Copy size={16} strokeWidth={1.5} />}
             </button>
@@ -147,6 +148,7 @@ export function CodeBlock({
 }
 
 export function ResizableDock({
+  label = tr("调整工作台宽度"),
   storageKey = "wency.dockWidth",
   defaultWidth = 480,
   minWidth = 340,
@@ -154,6 +156,7 @@ export function ResizableDock({
   className,
   children,
 }: {
+  label?: string;
   storageKey?: string;
   defaultWidth?: number;
   minWidth?: number;
@@ -204,8 +207,8 @@ export function ResizableDock({
       type="button"
       className="wb-icon ui-dock-expand"
       onClick={toggleExpand}
-      aria-label={expanded ? "还原宽度" : "全屏展开"}
-      title={expanded ? "还原宽度" : "全屏展开"}
+      aria-label={expanded ? tr("还原宽度") : tr("全屏展开")}
+      title={expanded ? tr("还原宽度") : tr("全屏展开")}
     >
       {expanded ? <Minimize2 size={16} strokeWidth={1.5} /> : <Maximize2 size={16} strokeWidth={1.5} />}
     </button>
@@ -220,7 +223,7 @@ export function ResizableDock({
         <div
           role="separator"
           aria-orientation="vertical"
-          aria-label="调整工作台宽度"
+          aria-label={label}
           className="ui-dock-handle"
           onPointerDown={(event) => {
             event.preventDefault();

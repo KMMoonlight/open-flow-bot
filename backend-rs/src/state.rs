@@ -44,7 +44,19 @@ pub struct AppState {
 
 pub async fn build_state(config: Config) -> Result<AppState> {
     let executor = ExecutorClient::new(&config);
-    build_with_executor(config, executor).await
+    let state = build_with_executor(config, executor).await?;
+    state.restore_work().await?;
+    Ok(state)
+}
+
+impl AppState {
+    pub(crate) async fn restore_work(&self) -> Result<()> {
+        if !self.config.gateway_only {
+            crate::agent::turn::recovery::restore_approvals(&self.runtime).await?;
+            crate::services::subagents::restore_background(&self.runtime).await?;
+        }
+        Ok(())
+    }
 }
 
 pub(crate) async fn build_with_executor(

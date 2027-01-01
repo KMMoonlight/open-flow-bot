@@ -1,3 +1,4 @@
+import { tr } from "@/i18n";
 import { lazy, Suspense, useState } from "react";
 import type { Message } from "@/types";
 import "./documents.css";
@@ -22,7 +23,7 @@ export function ResultActions({
     <div
       className="ws-result-actions"
       role="region"
-      aria-label="成果操作"
+      aria-label={tr("成果操作")}
       onKeyDown={(e) => {
         if (e.key === "Escape" && !e.nativeEvent.isComposing) {
           e.stopPropagation();
@@ -30,15 +31,15 @@ export function ResultActions({
         }
       }}
     >
-      <section className="ws-result-options" aria-label="交付">
-        {edition && <strong>第 {edition} 版</strong>}
-        {share && <button type="button" aria-pressed={action === "share"} onClick={() => select("share")}>分享与交接</button>}
+      <section className="ws-result-options" aria-label={tr("交付")}>
+        {edition && <strong>{tr("第 {0} 版", edition)}</strong>}
+        {share && <button type="button" aria-pressed={action === "share"} onClick={() => select("share")}>{tr("分享与交接")}</button>}
         {documents && <button type="button" aria-pressed={action === "export"} onClick={() => select("export")}>
-          发送文档
+          {tr("发送文档")}
         </button>}
-        <button type="button" onClick={close}>收起</button>
+        <button type="button" onClick={close}>{tr("收起")}</button>
       </section>
-      <Suspense fallback={<p role="status">正在准备…</p>}>
+      <Suspense fallback={<p role="status">{tr("正在准备…")}</p>}>
         {share && action === "share" && <ShareResult origin={message.turn_id ?? message.id} />}
         {documents && action === "export" && <DocumentExport message={message} />}
       </Suspense>

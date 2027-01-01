@@ -1,3 +1,4 @@
+import { localizedLabels, tr, translateLabel } from "@/i18n";
 import { useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import { ModelConfigDialog, useAdminConfig } from "@/components/AdminSections";
@@ -51,11 +52,11 @@ const FALLBACK_KIND: ProviderKind = {
   group: "common",
 };
 
-const KIND_GROUP_LABELS: Record<string, string> = {
+const KIND_GROUP_LABELS: Record<string, string> = localizedLabels({
   common: "常用",
   hosted: "托管服务",
   local: "本地与自定义",
-};
+});
 
 function groupedKinds(kinds: ProviderKind[]) {
   const groups = new Map<string, ProviderKind[]>();
@@ -67,7 +68,7 @@ function groupedKinds(kinds: ProviderKind[]) {
   }
   return [...groups.entries()].map(([key, items]) => ({
     key,
-    label: KIND_GROUP_LABELS[key] ?? "其他",
+    label: KIND_GROUP_LABELS[key] ?? tr("其他"),
     items,
   }));
 }
@@ -145,7 +146,7 @@ export function ProviderManager({
     [token],
   );
   const [configId, setConfigId] = useState(() => params.get("tab") === "routing" ? "routing" : "");
-  const groups = config.data?.sections.flatMap(section => section.groups) ?? [];
+  const groups = config.data?.sections.flatMap(section => section.groups.map(group => ({ ...group, label: translateLabel(group.label) }))) ?? [];
   const dialogGroup = groups.find(group => group.id === configId);
   const vaultEnabled = providers.data?.vault_enabled && config.data?.vault_enabled;
   const [creating, setCreating] = useState(false);
@@ -157,7 +158,7 @@ export function ProviderManager({
   const [busy, setBusy] = useState(false);
   const [rowBusy, setRowBusy] = useState<string | null>(null);
 
-  const kinds = providers.data?.kinds ?? [];
+  const kinds = providers.data?.kinds.map(kind => ({ ...kind, label: translateLabel(kind.label) })) ?? [];
   const connections = providers.data?.connections ?? [];
   const rows: ProviderRow[] = connections.map(connection => ({
     name: connection.name,
@@ -294,11 +295,11 @@ export function ProviderManager({
     if (creating) {
       const name = form.name.trim().toLowerCase();
       if (!/^[a-z0-9][a-z0-9_-]{1,39}$/.test(name)) {
-        setFormError("名称需用字母或数字开头，可含连字符和下划线，共 2 到 40 个英文字符。");
+        setFormError(tr("名称需用字母或数字开头，可含连字符和下划线，共 2 到 40 个英文字符。"));
         return;
       }
       if (RESERVED_NAMES.has(name) || connections.some(item => item.name === name)) {
-        setFormError("名称已被使用，请换一个名称。");
+        setFormError(tr("名称已被使用，请换一个名称。"));
         return;
       }
     }
@@ -322,7 +323,7 @@ export function ProviderManager({
         : await api.post<ProviderConnectionResult>(path, token, body);
       updateConnection(connection);
       if (creating) select(connection.name);
-      toast.push(creating ? "供应商已添加" : "供应商已更新");
+      toast.push(creating ? tr("供应商已添加") : tr("供应商已更新"));
       closeForm();
     } catch (caught) {
       if (caught instanceof ApiError && caught.status === 409) {
@@ -348,7 +349,7 @@ export function ProviderManager({
         enabled: !connection.enabled,
       });
       updateConnection(result.connection);
-      toast.push(connection.name + (result.connection.enabled ? " 已启用" : " 已停用"));
+      toast.push(connection.name + (result.connection.enabled ? tr(" 已启用") : tr(" 已停用")));
     } catch (caught) {
       toast.push(errorMessage(caught), "error");
     } finally {
@@ -364,7 +365,7 @@ export function ProviderManager({
         `/v1/providers/${encodeURIComponent(deleting.name)}`,
         token,
       );
-      toast.push("供应商已删除");
+      toast.push(tr("供应商已删除"));
       if (deleting.name === selected?.name) {
         const next = rows.find(row => row.name !== deleting.name && row.active);
         setParams(next ? { provider: next.name } : {}, { replace: true });
@@ -382,31 +383,31 @@ export function ProviderManager({
   const loadError = providers.error ?? config.error;
   return (
     <>
-      <PageHeader title="模型" actions={
+      <PageHeader title={tr("模型")} actions={
         <Button variant="primary" icon={Plus} onClick={openCreate} disabled={locked || !vaultEnabled || !!loadError}>
-          添加供应商
+          {tr("添加供应商")}
         </Button>
       } />
       {loadError && <ErrorBanner message={loadError} onRetry={refresh} />}
       {!loadError && !fetching && !vaultEnabled &&
-        <ErrorBanner message="启用密钥保存功能需要数据目录写权限或 SECRETS_KEY。" />}
+        <ErrorBanner message={tr("启用密钥保存功能需要数据目录写权限或 SECRETS_KEY。")} />}
       <Card className="overflow-hidden">
-        <CardHeader title="供应商列表" className="py-2" action={<>
-          <IconButton icon={RefreshCw} label="刷新供应商和模型" disabled={locked || loading}
+        <CardHeader title={tr("供应商列表")} className="py-2" action={<>
+          <IconButton icon={RefreshCw} label={tr("刷新供应商和模型")} disabled={locked || loading}
             aria-busy={fetching || loading} onClick={refresh} />
           {groups.some(group => group.id === "routing") &&
-            <IconButton icon={Route} label="模型路由" disabled={locked} onClick={() => setConfigId("routing")} />}
+            <IconButton icon={Route} label={tr("模型路由")} disabled={locked} onClick={() => setConfigId("routing")} />}
         </>} />
         {fetching && (!providers.data || !config.data) ? <LoadingRows rows={2} columns={5} /> : (
           <div className="max-h-60 overflow-y-auto">
-            <table aria-label="供应商列表" className="table-shell table-fixed [&_td]:py-2">
+            <table aria-label={tr("供应商列表")} className="table-shell table-fixed [&_td]:py-2">
               <thead className="sticky top-0 z-[var(--z-sticky)]">
                 <tr>
-                  <th className="w-[30%]">供应商</th>
-                  <th>默认模型</th>
-                  <th className="w-28">模型数</th>
-                  <th className="w-32">状态</th>
-                  <th className="w-36 text-right">操作</th>
+                  <th className="w-[30%]">{tr("供应商")}</th>
+                  <th>{tr("默认模型")}</th>
+                  <th className="w-28">{tr("模型数")}</th>
+                  <th className="w-32">{tr("状态")}</th>
+                  <th className="w-36 text-right">{tr("操作")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -421,7 +422,7 @@ export function ProviderManager({
                     }} data-selected={chosen}>
                       <td className={chosen ? "shadow-[inset_2px_0_0_var(--color-primary)]" : ""}>
                         <button type="button" aria-pressed={chosen} aria-controls="provider-models"
-                          aria-label={`查看 ${label} 的模型`} aria-description={details || undefined}
+                          aria-label={tr("查看 {0} 的模型", label)} aria-description={details || undefined}
                           title={details ? `${label} · ${details}` : label} onClick={() => select(name)}
                           className={`block w-full truncate rounded-sm text-left font-medium ${chosen ? "text-primary-active" : "text-ink"}`}>
                           {label}
@@ -430,19 +431,19 @@ export function ProviderManager({
                       <td><span className="block truncate" title={modelTitle(model, displayModel)}>{displayModel || "—"}</span></td>
                       <td className="tabular-nums">{active && inventory ? counts.get(name) ?? 0 : "—"}</td>
                       <td>
-                        {connection && !connection.enabled ? <Badge tone="neutral">已停用</Badge>
-                          : active ? <Badge tone="green">{connection ? "已启用" : "已配置"}</Badge>
-                          : <Badge tone="orange">{connection ? "缺少密钥" : "待连接"}</Badge>}
+                        {connection && !connection.enabled ? <Badge tone="neutral">{tr("已停用")}</Badge>
+                          : active ? <Badge tone="green">{connection ? tr("已启用") : tr("已配置")}</Badge>
+                          : <Badge tone="orange">{connection ? tr("缺少密钥") : tr("待连接")}</Badge>}
                       </td>
                       <td>
                         <div className="flex justify-end gap-1">
-                          {group && <IconButton icon={Pencil} label={`配置 ${label}`} disabled={locked}
+                          {group && <IconButton icon={Pencil} label={tr("配置 {0}", label)} disabled={locked}
                             onClick={() => setConfigId(group.id)} />}
                           {connection && <>
-                            <IconButton icon={Pencil} label={`编辑 ${name}`} disabled={locked} onClick={() => openEdit(connection)} />
-                            <IconButton icon={Power} label={`${connection.enabled ? "停用" : "启用"} ${name}`}
+                            <IconButton icon={Pencil} label={tr("编辑 {0}", name)} disabled={locked} onClick={() => openEdit(connection)} />
+                            <IconButton icon={Power} label={`${connection.enabled ? tr("停用") : tr("启用")} ${name}`}
                               disabled={locked} aria-busy={rowBusy === name} onClick={() => void toggle(connection)} />
-                            <IconButton icon={Trash2} label={`删除 ${name}`} disabled={locked} onClick={() => setDeleting(connection)}
+                            <IconButton icon={Trash2} label={tr("删除 {0}", name)} disabled={locked} onClick={() => setDeleting(connection)}
                               className="hover:bg-danger-wash hover:text-danger" />
                           </>}
                         </div>
@@ -451,7 +452,7 @@ export function ProviderManager({
                   );
                 })}
                 {!rows.length && !loadError && (
-                  <tr><td colSpan={5} className="text-center text-ink-muted">添加供应商后，可在这里查看和管理模型。</td></tr>
+                  <tr><td colSpan={5} className="text-center text-ink-muted">{tr("添加供应商后，可在这里查看和管理模型。")}</td></tr>
                 )}
               </tbody>
             </table>
@@ -472,22 +473,22 @@ export function ProviderManager({
       <Modal
         open={creating || Boolean(editing)}
         onClose={() => { if (!busy) closeForm(); }}
-        title={creating ? "添加供应商" : `编辑 ${editing?.name}`}
+        title={creating ? tr("添加供应商") : tr("编辑 {0}", editing?.name)}
         footer={
           <>
             <Button variant="ghost" onClick={closeForm} disabled={busy}>
-              取消
+              {tr("取消")}
             </Button>
             <Button variant="primary" onClick={() => submit()} loading={busy} disabled={Boolean(useExisting && loading)}>
-              {creating ? "添加" : "保存"}
+              {creating ? tr("添加") : tr("保存")}
             </Button>
           </>
         }
       >
         <fieldset className="min-w-0 space-y-3" disabled={busy}>
           {formError && !manual ? <ErrorBanner message={formError} /> : null}
-          <p className="text-[13px] text-ink-muted">启用后，所有用户都可以使用该供应商的模型。</p>
-          <Field label="名称">
+          <p className="text-[13px] text-ink-muted">{tr("启用后，所有用户都可以使用该供应商的模型。")}</p>
+          <Field label={tr("名称")}>
             <Input
               value={form.name}
               onChange={(event) => set("name", event.target.value)}
@@ -496,7 +497,7 @@ export function ProviderManager({
               data-autofocus={creating || undefined}
             />
           </Field>
-          <Field label="类型">
+          <Field label={tr("类型")}>
             <Select
               value={form.kind}
               onChange={event => {
@@ -517,8 +518,8 @@ export function ProviderManager({
                 </optgroup>
               ))}
               {creating && unused.length > 0 && (
-                <optgroup label="配置预置连接">
-                  {unused.map(group => <option key={group.id} value={"preset:" + group.id}>{group.label}（预置）</option>)}
+                <optgroup label={tr("配置预置连接")}>
+                  {unused.map(group => <option key={group.id} value={"preset:" + group.id}>{tr("{0}（预置）", group.label)}</option>)}
                 </optgroup>
               )}
             </Select>
@@ -537,7 +538,7 @@ export function ProviderManager({
               value={form.api_key}
               onChange={(event) => set("api_key", event.target.value)}
               placeholder={
-                editing?.configured ? "已配置，留空沿用当前值" : "sk-…"
+                editing?.configured ? tr("已配置，留空沿用当前值") : "sk-…"
               }
             />
           </Field>
@@ -551,35 +552,35 @@ export function ProviderManager({
             </Field>
           ) : null}
           {chooseModel ? (
-            <Field label="默认模型">
+            <Field label={tr("默认模型")}>
               <Select value={form.model} onChange={event => set("model", event.target.value)}>
-                {!options.some(item => item.id === form.model) && <option value={form.model}>{form.model}（当前）</option>}
+                {!options.some(item => item.id === form.model) && <option value={form.model}>{tr("{0}（当前）", form.model)}</option>}
                 {options.map(({ id, name }) => <option key={id} value={id}>{modelTitle(id, name)}</option>)}
               </Select>
             </Field>
           ) : enterModel ? (
             <div className="space-y-2">
-              <Field label={currentKind?.needs_api_version ? "部署名称" : "默认模型"} error={manual ? formError ?? undefined : undefined}>
-                <Input value={form.model} placeholder="模型 ID" onChange={event => set("model", event.target.value)} />
+              <Field label={currentKind?.needs_api_version ? tr("部署名称") : tr("默认模型")} error={manual ? formError ?? undefined : undefined}>
+                <Input value={form.model} placeholder={tr("模型 ID")} onChange={event => set("model", event.target.value)} />
               </Field>
               {!currentKind?.needs_api_version && (
                 <div className="flex flex-wrap items-center gap-2">
-                  {!manual && <span className="text-[13px] text-ink-secondary">暂未获取到模型列表，可手动填写。</span>}
-                  <Button size="sm" onClick={() => submit(true)}>重新获取模型并保存</Button>
+                  {!manual && <span className="text-[13px] text-ink-secondary">{tr("暂未获取到模型列表，可手动填写。")}</span>}
+                  <Button size="sm" onClick={() => submit(true)}>{tr("重新获取模型并保存")}</Button>
                 </div>
               )}
             </div>
           ) : (
             <p className="text-[13px] text-ink-secondary" role="status">
-              {busy || (useExisting && loading) ? "正在获取模型…" :
-                sameService ? `默认模型为 ${form.model}` :
-                  editing ? "保存时重新获取模型列表，优先沿用原默认模型。" : "保存时自动获取模型列表，首个可用模型将作为默认模型。"}
+              {busy || (useExisting && loading) ? tr("正在获取模型…") :
+                sameService ? tr("默认模型为 {0}", form.model) :
+                  editing ? tr("保存时重新获取模型列表，优先沿用原默认模型。") : tr("保存时自动获取模型列表，首个可用模型将作为默认模型。")}
             </p>
           )}
           <Toggle
             checked={form.enabled}
             onChange={(value) => set("enabled", value)}
-            label="启用"
+            label={tr("启用")}
           />
         </fieldset>
       </Modal>
@@ -588,15 +589,15 @@ export function ProviderManager({
         open={Boolean(deleting)}
         onClose={() => { if (!busy) setDeleting(null); }}
         onConfirm={remove}
-        title="删除供应商？"
+        title={tr("删除供应商？")}
         message={
           <>
-            将删除{" "}
+            {tr("将删除")}{" "}
             <strong className="font-semibold text-ink">{deleting?.name}</strong>
-             的连接和密钥。所有用户都需要改用其他连接。
+             {tr("的连接和密钥。所有用户都需要改用其他连接。")}
           </>
         }
-        confirmLabel="删除"
+        confirmLabel={tr("删除")}
         danger
         loading={busy}
       />

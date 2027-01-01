@@ -336,7 +336,7 @@ pub async fn get(state: &AppState, user: &str, conversation: &str) -> Result<Que
     Ok(snapshot)
 }
 
-async fn changed(db: &mut SqliteConnection, ctx: &QueueContext) -> Result<Event> {
+pub(super) async fn changed(db: &mut SqliteConnection, ctx: &QueueContext) -> Result<Event> {
     Ok(stage_event(
         db,
         ctx,
@@ -425,6 +425,16 @@ pub async fn mutate(
         if !ctx.available {
             return Err(QueueError::Conflict("请重新选择会话或 Bot".into()));
         }
+    }
+    if let Change::Add(Input { text, .. }) | Change::Edit { text, .. } = &change
+        && (super::chat_plans::starts(text)
+            || super::chat_plans::pending(&mut tx, conversation)
+                .await?
+                .is_some())
+    {
+        return Err(QueueError::Conflict(
+            "请在当前回复结束后直接发送计划或修改意见".into(),
+        ));
     }
     let mut receipt = None;
     match change {

@@ -229,9 +229,9 @@ await fixture(
     assert.equal(await pendingReview.getByLabel("负责人 2").inputValue(), reviewer.id);
     assert.ok(await pendingReview.getByRole("checkbox", { name: "分工 1 · 开发" }).isChecked());
     await button(pendingReview, "返回输入框").click();
-    const phrase = "/team @开发 拆解需求，@审查 检查范围";
+    const phrase = "@开发 拆解需求，@审查 检查范围";
     await draft.fill(phrase);
-    await draft.press("Enter");
+    await button(home, "安排协作").click();
     const planHome = home.getByRole("region", { name: "安排协作" });
     await planHome.waitFor();
     assert.equal(await button(home, "开始对话").count(), 0);

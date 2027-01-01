@@ -370,25 +370,13 @@ impl AgentRuntime {
             ),
         };
         Ok(Some(ProviderCall {
+            masked_arguments: true,
             message_id,
             message_seq,
             text,
             reasoning: vec![],
             calls,
         }))
-    }
-
-    pub(super) async fn run_requested_job(
-        &self,
-        turn: &TurnRow,
-        call: &ToolCall,
-        progress: &mut TurnProgress,
-    ) -> Result<()> {
-        if self.cancel_if_requested(turn).await? {
-            return Ok(());
-        }
-        let execution = self.perform_call(turn, call, None).await;
-        self.finish_requested_job(turn, execution, progress).await
     }
 
     pub(super) async fn finish_requested_job(

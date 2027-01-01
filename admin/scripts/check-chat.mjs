@@ -65,7 +65,7 @@ export async function checkChat({ context, base, api, output, errors }) {
   await box().fill('下一条草稿');
   assert.equal(await box().inputValue(),'下一条草稿');
   assert.equal(await page.getByRole('button', { name: '排到后面' }).count(), 0, 'The feature is disabled in the legacy chat suite');
-  await page.getByLabel('对话选项', { exact: true }).click();
+  await page.getByRole('button', { name: '添加与工具', exact: true }).click();
   await page.getByRole('button', { name: '停止任务', exact: true }).click();
   await page.getByText('已停止生成', { exact: true }).waitFor();
   await page.getByRole('button', { name: '停止', exact: true }).waitFor({ state: 'hidden' });
@@ -84,7 +84,7 @@ export async function checkChat({ context, base, api, output, errors }) {
     assert.equal(await page.getByRole('button', { name: '停止', exact: true }).count(), 0);
     assert.equal(await page.locator('.ws-turn-progress button').count(),0);
     if (status === 'failed') {
-      const menu=page.getByLabel('对话选项',{exact:true});
+      const menu=page.getByRole('button',{name:'添加与工具',exact:true});
       const edit=page.getByRole('button',{name:'编辑原消息',exact:true});
       await box().fill('先保留这条草稿');
       await menu.click();
@@ -302,30 +302,20 @@ export async function checkChat({ context, base, api, output, errors }) {
   assert.ok(await page.locator('.ws-chat-scroll').evaluate((element) => element.scrollHeight - element.scrollTop - element.clientHeight < 80));
   await page.screenshot({ path: path.join(output, 'chat-history.png'), animations: 'disabled' });
   console.log('PASS: history pagination survives the 200-message window and preserves reading position');
-  const options = page.locator('summary[aria-label="对话选项"]');
-  for (const format of ['Markdown', 'JSON']) {
-    await options.click();
-    await page.getByRole('button', { name: '导出对话', exact: true }).click();
-    const exported = page.waitForEvent('download');
-    await page.getByRole('dialog', { name: '导出对话' }).getByRole('button', { name: new RegExp('^' + format) }).click();
-    const download = await exported;
-    const body = await readFile(await download.path(), 'utf8');
+  const historyUrl = `${base}/v1/conversations/${history.id}`;
+  const headers = { authorization: `Bearer ${token}` };
+  assert.equal(await page.locator('.ws-topbar summary, .ws-topbar details').count(), 0);
+  assert.equal((await api(page, 'GET', historyUrl)).title, '分页与滚动回归');
+  for (const format of ['markdown', 'json']) {
+    const response = await page.request.get(historyUrl + '/export?format=' + format, { headers });
+    assert.ok(response.ok());
+    const body = await response.text();
     assert.ok(body.includes('history-answer-0') && body.includes('history-latest'), 'Exports must contain all history, including unloaded messages');
-    if (format === 'JSON') assert.equal(JSON.parse(body).conversation.id, history.id);
+    if (format === 'json') assert.equal(JSON.parse(body).conversation.id, history.id);
   }
-  await options.click();
-  await page.getByRole('button', { name: '删除对话', exact: true }).click();
-  await page.getByRole('dialog').getByRole('button', { name: '取消', exact: true }).click();
-  assert.equal(new URL(page.url()).pathname, `/conversations/${history.id}`);
-  assert.ok(await options.evaluate(el => document.activeElement === el));
-  await options.click();
-  await page.getByRole('button', { name: '删除对话', exact: true }).click();
-  await page.getByRole('dialog').getByRole('button', { name: '删除', exact: true }).click();
-  await page.waitForURL(`${base}/conversations`);
-  await page.getByRole('link', { name: '分页与滚动回归', exact: true }).waitFor({ state: 'hidden' });
-  const deleted = await page.request.get(`${base}/v1/conversations/${history.id}`, { headers: { authorization: `Bearer ${token}` } });
-  assert.equal(deleted.status(), 404);
-  console.log('PASS: full Markdown/JSON export and confirmed deletion; cancelling deletion preserves history');
+  await api(page, 'DELETE', historyUrl);
+  assert.equal((await page.request.get(historyUrl, { headers })).status(), 404);
+  console.log('PASS: simplified header and full history export and deletion via API');
 
   await page.goto(base);
   await page.getByRole('heading', { name: '开始一项工作' }).waitFor();

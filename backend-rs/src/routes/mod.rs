@@ -488,6 +488,14 @@ pub fn app(state: AppState) -> Router {
         .route("/v1/executions/decisions", get(executions::decisions))
         .route("/v1/turns/{turn_id}/execution", get(executions::detail))
         .route(
+            "/v1/turns/{turn_id}/execution/replay",
+            get(executions::replay),
+        )
+        .route(
+            "/v1/turns/{turn_id}/execution/compare",
+            post(executions::compare),
+        )
+        .route(
             "/v1/turns/{turn_id}/instructions",
             get(instructions::for_turn).post(instructions::add),
         )

@@ -104,6 +104,12 @@ impl ExecutorClient {
         self.post_with_timeout(path, body, self.timeout).await
     }
 
+    pub(crate) async fn cancel_operation(&self, id: &str) -> bool {
+        self.post_with_timeout("/cancel", json!({"request_id":id}), Duration::from_secs(2))
+            .await
+            .is_ok_and(|v| v["stopping"] == true)
+    }
+
     async fn post_with_timeout(
         &self,
         path: &str,
@@ -115,18 +121,43 @@ impl ExecutorClient {
                 self.client
                     .post(format!("{}{}", self.base_url, path))
                     .header("x-executor-token", &self.token)
+                    .header(
+                        "x-wency-operation",
+                        if matches!(
+                            path,
+                            "/exec"
+                                | "/execute-code"
+                                | "/mcp/action"
+                                | "/browser/action"
+                                | "/process/wait"
+                                | "/process/start"
+                        ) {
+                            crate::agent::turn::execute::REQUEST_ID
+                                .try_with(Clone::clone)
+                                .unwrap_or_default()
+                        } else {
+                            String::new()
+                        },
+                    )
                     .timeout(timeout)
                     .json(&body),
             )
             .await
             .map_err(|error| format!("executor is unreachable: {error}"))?;
         let status = response.status();
+        let delay = response
+            .headers()
+            .get("retry-after")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.parse::<u64>().ok())
+            .map(|s| format!(" retry-after={s}"))
+            .unwrap_or_default();
         let value: Value = response
             .json()
             .await
             .map_err(|error| format!("executor returned invalid JSON: {error}"))?;
         if !status.is_success() {
-            return Err(format!("executor returned {status}: {value}"));
+            return Err(format!("executor returned {status}{delay}: {value}"));
         }
         Ok(value)
     }
@@ -272,6 +303,22 @@ impl ExecutorClient {
             .ok_or_else(|| "executor did not return a resolved path".to_string())
     }
 
+    pub(crate) async fn tree_version(&self, scope: &str) -> Option<String> {
+        self.post("/file-state", json!({"scope":scope,"path":".","tree":true}))
+            .await
+            .ok()?["tree"]
+            .as_str()
+            .map(str::to_owned)
+    }
+
+    pub(crate) async fn file_copy(&self, scope: &str, path: &str) -> Result<Value, String> {
+        self.post(
+            "/file-state",
+            json!({"scope":scope,"path":path,"copy":true}),
+        )
+        .await
+    }
+
     pub(crate) async fn file_state(&self, scope: &str, path: &str) -> Result<Value, String> {
         self.post("/file-state", json!({"scope":scope,"path":path}))
             .await
@@ -284,10 +331,21 @@ impl ExecutorClient {
         args: &Value,
     ) -> Result<Value, String> {
         let effect = &args["_wency_effect"];
+        if effect["conflict"] == true {
+            return Err("文件已变化，请重新读取并合并当前内容。".into());
+        }
         let version = effect["version"]
             .as_str()
             .ok_or("目标状态待核实，请更新执行器后重试。")?;
-        if name == "write_file" {
+        if name == "patch" {
+            self.post("/patch",json!({"scope":scope,"path":args["path"],"old":args["old"],"new":args["new"],"expected":version})).await
+        } else if name == "delete_file" {
+            self.post(
+                "/delete",
+                json!({"scope":scope,"path":args["path"],"expected":version}),
+            )
+            .await
+        } else if name == "write_file" {
             self.post("/write",json!({"scope":scope,"path":args["path"],"content":args["content"],"expected":version})).await
         } else {
             self.post("/move",json!({"scope":scope,"from":args["from"],"to":args["to"],"expected":version,"source":effect["source"]})).await

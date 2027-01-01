@@ -27,6 +27,12 @@ async fn assess(db: &mut SqliteConnection, ctx: &QueueContext, limit: usize) -> 
     if ctx.active_id.is_some() || crate::db::recovery::applying(db, &ctx.user_id).await? {
         return Ok(Action::Wait);
     }
+    if crate::services::chat_plans::pending(db, &ctx.conversation_id)
+        .await?
+        .is_some()
+    {
+        return Ok(Action::Wait);
+    }
     if queue::latest_turn(db, &ctx.conversation_id).await? != ctx.predecessor_id {
         return Ok(Action::Pause("unknown"));
     }

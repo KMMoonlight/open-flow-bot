@@ -8,6 +8,15 @@ use sqlx::{SqliteConnection, SqlitePool};
 use crate::error::{ApiError, ApiResult};
 
 const SIDE: u32 = 128;
+const FACE_COUNT: u8 = 24;
+
+pub fn is_preset(value: &str) -> bool {
+    value.strip_prefix("face:").is_some_and(|digits| {
+        digits
+            .parse::<u8>()
+            .is_ok_and(|index| (1..=FACE_COUNT).contains(&index) && digits == index.to_string())
+    })
+}
 
 fn invalid() -> ApiError {
     ApiError::BadRequest("请重新选择图片，上传 128 × 128 的 PNG 头像".into())
@@ -87,6 +96,13 @@ pub async fn read(db: &SqlitePool, viewer: &str, id: &str) -> ApiResult<Vec<u8>>
             AND (t.user_id=a.user_id OR EXISTS (
                 SELECT 1 FROM team_people WHERE team_id=t.id AND user_id=a.user_id AND status='active'
             ))
+         ) OR EXISTS (
+            SELECT 1 FROM shared_people viewer
+            JOIN shared_people member ON member.team_id=viewer.team_id
+            JOIN shared_teams t ON t.id=viewer.team_id
+            JOIN users owner ON owner.id=t.owner AND owner.disabled_at IS NULL
+            WHERE viewer.user_id=?2 AND member.user_id=a.user_id
+            AND viewer.status='active' AND member.status='active'
          ))",
     )
     .bind(id)

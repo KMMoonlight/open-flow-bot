@@ -1,3 +1,4 @@
+import { tr } from "@/i18n";
 import { PRODUCT_NAME } from "@/brand";
 import { StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
@@ -20,7 +21,7 @@ export function renderDesktop(app: ReactNode, onStart?: () => void) {
     root.render(
       <main className="flex min-h-dvh flex-col items-center justify-center gap-4 bg-canvas p-6 text-center">
         <OpenFlowMark size={40} />
-        <h1 className="text-page font-semibold text-ink">请在电脑上打开 {PRODUCT_NAME}</h1>
+        <h1 className="text-page font-semibold text-ink">{tr("请在电脑上打开 {0}", PRODUCT_NAME)}</h1>
       </main>,
     );
     return;

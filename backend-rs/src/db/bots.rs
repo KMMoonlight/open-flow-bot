@@ -97,7 +97,7 @@ pub async fn ensure_default_bot(db: &SqlitePool, user_id: &str) -> Result<String
     let id = uuid::Uuid::new_v4().simple().to_string();
     let created = now_iso();
     sqlx::query(
-        "INSERT INTO bots(id, user_id, name, description, system_prompt, created_at, updated_at) VALUES(?, ?, 'Default', '', '', ?, ?)",
+        "INSERT INTO bots(id, user_id, name, description, system_prompt, created_at, updated_at) VALUES(?, ?, '默认助手', '', '', ?, ?)",
     )
     .bind(&id)
     .bind(user_id)

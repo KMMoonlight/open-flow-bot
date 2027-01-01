@@ -1,3 +1,4 @@
+import { tr } from "@/i18n";
 import type { Attachment, Message } from "@/types";
 
 export function messageBody(message: Message) {
@@ -14,7 +15,7 @@ export function reasoningText(reasoning: unknown) {
 }
 
 export function outputText(raw: string) {
-  return raw.replaceAll("[REDACTED]", "「已隐藏的凭证」");
+  return raw.replaceAll("[REDACTED]", tr("「已隐藏的凭证」"));
 }
 
 export function userText(raw: string, attachments: Attachment[] = []) {

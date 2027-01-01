@@ -1,3 +1,4 @@
+import { tr } from "@/i18n";
 import { animateList } from "@/components/listMotion";
 import { useProgressRefresh } from "@/workspace/useProgressRefresh";
 import { useBotNames } from "@/workspace/useBotNames";
@@ -92,7 +93,7 @@ function RunsModal({
     <Modal
       open
       onClose={onClose}
-      title={`运行记录 · ${job.name}`}
+      title={tr("运行记录 · {0}", job.name)}
       width="max-w-2xl"
     >
       {job.conversation_id && <JobGaps job={job} conversation={job.conversation_id} />}
@@ -105,12 +106,12 @@ function RunsModal({
           <JobRunList items={runs.data.map(run => ({ job_name: job.name, run }))} single />
           {runs.data.length === 20 && (
             <Link className="app-link mt-3 inline-block" to={"/jobs/runs?job_id=" + encodeURIComponent(job.id)}>
-              查看全部执行记录
+              {tr("查看全部执行记录")}
             </Link>
           )}
         </>
       ) : (
-        <EmptyState icon={History} title="运行记录为空" />
+        <EmptyState icon={History} title={tr("运行记录为空")} />
       )}
     </Modal>
   );
@@ -128,14 +129,14 @@ export function JobsPage({ history = false }: { history?: boolean }) {
 }
 
 function nextRun(job: Job) {
-  if (!job.enabled) return "已暂停";
-  if (!job.next_run_at) return "待调度";
-  return formatRelative(job.next_run_at) + (job.last_status === "retrying" ? "重试" : "");
+  if (!job.enabled) return tr("已暂停");
+  if (!job.next_run_at) return tr("待调度");
+  return formatRelative(job.next_run_at) + (job.last_status === "retrying" ? tr("重试") : "");
 }
 
 function JobSummary({ job, compact }: { job: Job; compact?: boolean }) {
   if (!job.command && job.prompt === job.name) return null;
-  const text = job.command ? `脚本 · ${job.command}` : job.prompt || "未填写指令";
+  const text = job.command ? tr("脚本 · {0}", job.command) : job.prompt || tr("未填写指令");
   return compact ? <span className="job-summary truncate">{text}</span>
     : <div className="mt-1 line-clamp-1 text-[12px] text-ink-faint">{text}</div>;
 }
@@ -157,7 +158,7 @@ function ScheduledJobs({ query, setQuery }: { query: string; setQuery: (value: s
   const [moreJob, setMoreJob] = useState<Job | null>(null);
   const [params, setParams] = useSearchParams();
   const [start, setStart] = useState<{ job: Job; once: boolean } | null>(null);
-  useDocumentTitle("定时任务");
+  useDocumentTitle(tr("定时任务"));
 
   const jobs = useAsync(signal => api.get<Job[]>("/v1/jobs", token, undefined, signal), [token]);
   const [stopping, setStopping] = useState<string[]>([]);
@@ -241,25 +242,25 @@ function ScheduledJobs({ query, setQuery }: { query: string; setQuery: (value: s
     setFormError(null);
     setScheduleError(null);
     const timezone = form.timezone.trim();
-    if (!timezone) return invalid("zone", "请选择时区");
+    if (!timezone) return invalid("zone", tr("请选择时区"));
     const original = editing?.timezone === timezone ? editing : undefined;
     const schedule = savedSchedule(form.schedule, original);
     if (/^at /i.test(schedule) && schedule !== original?.schedule && !form.schedule.advanced &&
       form.schedule.onceAt <= localMinute(new Date().toISOString(), timezone)) {
-      return invalid("onceAt", "请选择将来的时间");
+      return invalid("onceAt", tr("请选择将来的时间"));
     }
     if (form.schedule.advanced && (!schedule || /^(every|in|at)\s/i.test(schedule))) {
-      return invalid("cron", "请填写 Cron 表达式");
+      return invalid("cron", tr("请填写 Cron 表达式"));
     }
     if (!form.schedule.advanced && form.schedule.frequency === "weekly" && !form.schedule.days.length) {
-      return invalid("weekdays", "请选择至少一个执行日");
+      return invalid("weekdays", tr("请选择至少一个执行日"));
     }
     if (!form.name.trim() || !schedule) {
-      setFormError("请填写名称和执行时间");
+      setFormError(tr("请填写名称和执行时间"));
       return;
     }
     if (!form.command.trim() && !form.prompt.trim()) {
-      setFormError("请填写指令或命令");
+      setFormError(tr("请填写指令或命令"));
       return;
     }
     setBusy(true);
@@ -285,19 +286,19 @@ function ScheduledJobs({ query, setQuery }: { query: string; setQuery: (value: s
     try {
       if (editing) {
         await api.patch<Job>(`/v1/jobs/${editing.id}`, token, body);
-        toast.push("任务已更新");
+        toast.push(tr("任务已更新"));
       } else {
         await api.post<Job>("/v1/jobs", token, { ...body, enabled: false });
-        toast.push("任务已创建，启用后按计划运行");
+        toast.push(tr("任务已创建，启用后按计划运行"));
       }
       setCreating(false);
       setEditing(null);
       jobs.reload();
     } catch (caught) {
       const message = errorMessage(caught);
-      if (message.includes("unknown timezone")) return invalid("zone", "请选择有效的时区");
-      if (message.includes("one-shot time")) return invalid("onceAt", "请在所选时区内选择有效的未来时间");
-      if (message.includes("cron expression")) return invalid("cron", "请核对 Cron 表达式，从秒开始填写");
+      if (message.includes("unknown timezone")) return invalid("zone", tr("请选择有效的时区"));
+      if (message.includes("one-shot time")) return invalid("onceAt", tr("请在所选时区内选择有效的未来时间"));
+      if (message.includes("cron expression")) return invalid("cron", tr("请核对 Cron 表达式，从秒开始填写"));
       setFormError(message);
     } finally {
       setBusy(false);
@@ -312,8 +313,8 @@ function ScheduledJobs({ query, setQuery }: { query: string; setQuery: (value: s
         token,
       );
       const status = result.run?.status ?? result.status;
-      if (status === "triggered") toast.push("任务已触发");
-      if (status === "completed") toast.push("任务已完成");
+      if (status === "triggered") toast.push(tr("任务已触发"));
+      if (status === "completed") toast.push(tr("任务已完成"));
       jobs.reload();
     } catch (caught) {
       toast.push(errorMessage(caught), "error");
@@ -325,7 +326,7 @@ function ScheduledJobs({ query, setQuery }: { query: string; setQuery: (value: s
       await api.patch<Job>(`/v1/jobs/${job.id}`, token, {
         enabled: !job.enabled,
       });
-      toast.push(job.enabled ? "任务已暂停" : "任务已启用");
+      toast.push(job.enabled ? tr("任务已暂停") : tr("任务已启用"));
       setStart(null);
       jobs.reload();
     } catch (caught) {
@@ -338,7 +339,7 @@ function ScheduledJobs({ query, setQuery }: { query: string; setQuery: (value: s
     setStopping(ids => [...ids, runId]);
     try {
       await api.post<void>(`/v1/jobs/${jobId}/runs/${runId}/stop`, token);
-      toast.push("已停止本次执行");
+      toast.push(tr("已停止本次执行"));
     } catch (caught) {
       toast.push(errorMessage(caught), "error");
     } finally {
@@ -349,7 +350,7 @@ function ScheduledJobs({ query, setQuery }: { query: string; setQuery: (value: s
 
   function executionButton(job: Job) {
     const runId = job.last_status === "running" && job.active_run_id;
-    const label = runId ? "停止本次执行" : "立即运行";
+    const label = runId ? tr("停止本次执行") : tr("立即运行");
     return (
       <Button
         variant="ghost"
@@ -360,7 +361,7 @@ function ScheduledJobs({ query, setQuery }: { query: string; setQuery: (value: s
         disabled={runId ? stopping.includes(runId) : job.last_status === "running" || busy}
         onClick={() => runId ? void stopRun(job.id, runId) : setStart({ job, once: true })}
       >
-        {compact && <span>{runId ? label : "运行"}</span>}
+        {compact && <span>{runId ? label : tr("运行")}</span>}
       </Button>
     );
   }
@@ -370,7 +371,7 @@ function ScheduledJobs({ query, setQuery }: { query: string; setQuery: (value: s
     setBusy(true);
     try {
       await api.delete(`/v1/jobs/${deleteTarget.id}`, token);
-      toast.push("任务已删除");
+      toast.push(tr("任务已删除"));
       setDeleteTarget(null);
       jobs.reload();
     } catch (caught) {
@@ -383,23 +384,23 @@ function ScheduledJobs({ query, setQuery }: { query: string; setQuery: (value: s
   const enabledCount = jobs.data?.filter(job => job.enabled).length ?? 0;
   const count = (
     <span className="job-count ml-auto text-[12px] text-ink-faint">
-      {enabledCount} 个已启用
+      {tr("{0} 个已启用", enabledCount)}
     </span>
   );
   const create = (
-    <Button variant="primary" className="job-create" icon={Plus} aria-label="新建任务" onClick={openCreate}>
-      {compact ? "新建" : "新建任务"}
+    <Button variant="primary" className="job-create" icon={Plus} aria-label={tr("新建任务")} onClick={openCreate}>
+      {compact ? tr("新建") : tr("新建任务")}
     </Button>
   );
   const missing = target && jobs.data && !jobs.loading && !jobs.error && !linked && (
     <div className="job-missing flex items-center" role="status">
-      <JobIssue name="运行记录" label="记录未找到" inline={compact}>原计划已移除或访问权限已变化</JobIssue>
-      <Button type="button" variant="ghost" icon={X} aria-label="关闭运行记录提示" onClick={() => showRuns()} />
+      <JobIssue name={tr("运行记录")} label={tr("记录未找到")} inline={compact}>{tr("原计划已移除或访问权限已变化")}</JobIssue>
+      <Button type="button" variant="ghost" icon={X} aria-label={tr("关闭运行记录提示")} onClick={() => showRuns()} />
     </div>
   );
   return (
     <>
-      <JobsHeader title="定时任务" actions={compact ? count : create} />
+      <JobsHeader title={tr("定时任务")} actions={compact ? count : create} />
       <div className="job-toolbar mb-2 flex flex-wrap items-center gap-2">
         <div className="job-search relative min-w-[220px] flex-1 sm:max-w-xs">
           <Search
@@ -409,8 +410,8 @@ function ScheduledJobs({ query, setQuery }: { query: string; setQuery: (value: s
           <Input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            aria-label="搜索定时任务"
-            placeholder={compact ? "搜索任务" : "搜索定时任务"}
+            aria-label={tr("搜索定时任务")}
+            placeholder={compact ? tr("搜索任务") : tr("搜索定时任务")}
             className="pl-9"
           />
         </div>
@@ -427,11 +428,11 @@ function ScheduledJobs({ query, setQuery }: { query: string; setQuery: (value: s
           ) : visible.length === 0 ? (
             <EmptyState
               icon={Clock3}
-              title={jobs.data?.length ? "换个关键词查找任务" : "创建第一个定时任务"}
+              title={jobs.data?.length ? tr("换个关键词查找任务") : tr("创建第一个定时任务")}
               action={
                 !compact && !jobs.data?.length ? (
                   <Button variant="primary" icon={Plus} onClick={openCreate}>
-                    新建任务
+                    {tr("新建任务")}
                   </Button>
                 ) : undefined
               }
@@ -445,25 +446,25 @@ function ScheduledJobs({ query, setQuery }: { query: string; setQuery: (value: s
                       <span className="truncate font-semibold text-ink">{job.name}</span>
                     </button>
                     <div className="job-next">
-                      <span>{job.enabled && job.next_run_at && job.last_status !== "retrying" && "下次 "}{nextRun(job)}</span>
-                      <Toggle checked={job.enabled} ariaLabel={`启用定时任务 ${job.name}`} disabled={busy}
+                      <span>{job.enabled && job.next_run_at && job.last_status !== "retrying" && tr("下次 ")}{nextRun(job)}</span>
+                      <Toggle checked={job.enabled} ariaLabel={tr("启用定时任务 {0}", job.name)} disabled={busy}
                         onChange={() => job.enabled ? void toggle(job) : setStart({ job, once: false })} />
                     </div>
                     <JobSummary job={job} compact />
                   </div>
                   <div className="job-meta">
                     <Clock3 size={16} strokeWidth={1.5} aria-hidden="true" />
-                    <span>{jobScheduleLabel(job.schedule, job.timezone).replaceAll("、周", "、")}{job.idle_only && " · 仅空闲时"}</span>
+                    <span>{jobScheduleLabel(job.schedule, job.timezone).replaceAll("、周", "、")}{job.idle_only && tr(" · 仅空闲时")}</span>
                     <span aria-hidden="true">·</span>
                     <span className="truncate">{botNames.get(job.bot_id) ?? job.bot_id.slice(0, 8)}</span>
                   </div>
                   <div className={job.last_status ? "job-actions has-result" : "job-actions"}>
                     {job.last_status && !["queued", "running", "waiting_approval"].includes(job.last_status) &&
-                      <span className="mr-1">上次</span>}
-                    {job.last_status ? <JobRunStatus status={job.last_status} job={job} inline /> : <span className="sr-only">未运行</span>}
+                      <span className="mr-1">{tr("上次")}</span>}
+                    {job.last_status ? <JobRunStatus status={job.last_status} job={job} inline /> : <span className="sr-only">{tr("未运行")}</span>}
                     {executionButton(job)}
-                    <Button variant="ghost" icon={History} aria-label="运行记录" title="运行记录" onClick={() => showRuns(job)}><span>记录</span></Button>
-                    <Button variant="ghost" icon={Ellipsis} aria-label={`${job.name}的更多操作`} aria-haspopup="dialog" onClick={() => setMoreJob(job)} />
+                    <Button variant="ghost" icon={History} aria-label={tr("运行记录")} title={tr("运行记录")} onClick={() => showRuns(job)}><span>{tr("记录")}</span></Button>
+                    <Button variant="ghost" icon={Ellipsis} aria-label={tr("{0}的更多操作", job.name)} aria-haspopup="dialog" onClick={() => setMoreJob(job)} />
                   </div>
                 </li>
               ))}
@@ -473,18 +474,18 @@ function ScheduledJobs({ query, setQuery }: { query: string; setQuery: (value: s
               <table className="table-shell">
                 <thead>
                   <tr>
-                    <th>任务</th>
-                    <th className="hidden md:table-cell">执行周期</th>
-                    <th className="hidden lg:table-cell">助手</th>
-                    <th>下次运行</th>
-                    <th>最近运行</th>
-                    <th className="w-[232px]">操作</th>
+                    <th>{tr("任务")}</th>
+                    <th className="hidden md:table-cell">{tr("执行周期")}</th>
+                    <th className="hidden lg:table-cell">{tr("助手")}</th>
+                    <th>{tr("下次运行")}</th>
+                    <th>{tr("最近运行")}</th>
+                    <th className="w-[232px]">{tr("操作")}</th>
                   </tr>
                 </thead>
                 <tbody ref={animateList}>
                   {visible.map((job) => (
                     <tr key={job.id}>
-                      <td data-label="任务">
+                      <td data-label={tr("任务")}>
                         <button
                           type="button"
                           onClick={() => openEdit(job)}
@@ -494,36 +495,36 @@ function ScheduledJobs({ query, setQuery }: { query: string; setQuery: (value: s
                           <JobSummary job={job} />
                         </button>
                       </td>
-                      <td data-label="执行周期" className="hidden md:table-cell">
-                        {jobScheduleLabel(job.schedule, job.timezone)}{job.idle_only && " · 仅空闲时"}
+                      <td data-label={tr("执行周期")} className="hidden md:table-cell">
+                        {jobScheduleLabel(job.schedule, job.timezone)}{job.idle_only && tr(" · 仅空闲时")}
                       </td>
-                      <td data-label="助手" className="hidden lg:table-cell">
+                      <td data-label={tr("助手")} className="hidden lg:table-cell">
                         {botNames.get(job.bot_id) ?? job.bot_id.slice(0, 8)}
                       </td>
-                      <td data-label="下次运行" className="whitespace-nowrap text-[12px] text-ink-muted">
+                      <td data-label={tr("下次运行")} className="whitespace-nowrap text-[12px] text-ink-muted">
                         {nextRun(job)}
                       </td>
-                      <td data-label="最近运行" className="items-center! whitespace-nowrap">
+                      <td data-label={tr("最近运行")} className="items-center! whitespace-nowrap">
                         <JobRunStatus status={job.last_status} job={job} />
                       </td>
-                      <td data-label="操作">
+                      <td data-label={tr("操作")}>
                         <div className="flex items-center gap-1">
                           {executionButton(job)}
                           <button
                             type="button"
                             onClick={() => job.enabled ? void toggle(job) : setStart({ job, once: false })}
                             className="btn btn-ghost h-8 w-8 p-0"
-                            title={job.enabled ? "暂停" : "启用"}
+                            title={job.enabled ? tr("暂停") : tr("启用")}
                           >
                             {job.enabled ? <Pause size={16} strokeWidth={1.5} /> : <Zap size={16} strokeWidth={1.5} />}
                           </button>
                           <Button type="button" variant="ghost" icon={History} onClick={() => showRuns(job)}
-                            className="h-8 shrink-0 px-2 text-[13px]" title="运行记录">运行记录</Button>
+                            className="h-8 shrink-0 px-2 text-[13px]" title={tr("运行记录")}>{tr("运行记录")}</Button>
                           <button
                             type="button"
                             onClick={() => setDeleteTarget(job)}
                             className="btn btn-ghost h-8 w-8 p-0 text-ink-faint"
-                            title="删除"
+                            title={tr("删除")}
                           >
                             <Trash2 size={16} strokeWidth={1.5} />
                           </button>
@@ -538,11 +539,11 @@ function ScheduledJobs({ query, setQuery }: { query: string; setQuery: (value: s
         </Card>
       )}
 
-      <Modal open={!!moreJob} title={moreJob?.name ?? "任务操作"} onClose={() => setMoreJob(null)} width="max-w-sm">
+      <Modal open={!!moreJob} title={moreJob?.name ?? tr("任务操作")} onClose={() => setMoreJob(null)} width="max-w-sm">
         {moreJob && (
           <div className="job-more">
-            <Button variant="ghost" icon={Pencil} onClick={() => { setMoreJob(null); openEdit(moreJob); }}>编辑任务</Button>
-            <Button variant="ghost" icon={Trash2} className="text-danger!" onClick={() => { setMoreJob(null); setDeleteTarget(moreJob); }}>删除任务</Button>
+            <Button variant="ghost" icon={Pencil} onClick={() => { setMoreJob(null); openEdit(moreJob); }}>{tr("编辑任务")}</Button>
+            <Button variant="ghost" icon={Trash2} className="text-danger!" onClick={() => { setMoreJob(null); setDeleteTarget(moreJob); }}>{tr("删除任务")}</Button>
           </div>
         )}
       </Modal>
@@ -552,7 +553,7 @@ function ScheduledJobs({ query, setQuery }: { query: string; setQuery: (value: s
           setCreating(false);
           setEditing(null);
         }}
-        title={editing ? "编辑任务" : "新建任务"}
+        title={editing ? tr("编辑任务") : tr("新建任务")}
         width="max-w-2xl"
         footer={
           <>
@@ -564,20 +565,20 @@ function ScheduledJobs({ query, setQuery }: { query: string; setQuery: (value: s
               }}
               disabled={busy}
             >
-              取消
+              {tr("取消")}
             </Button>
             <Button variant="primary" form="job-form" loading={busy} type="submit">
-              {editing ? (editing.enabled ? "保存并继续运行" : "保存更改") : "创建为已暂停"}
+              {editing ? (editing.enabled ? tr("保存并继续运行") : tr("保存更改")) : tr("创建为已暂停")}
             </Button>
           </>
         }
       >
         <form id="job-form" onSubmit={save} className="grid gap-4 sm:grid-cols-2">
-          <Field label="名称" className="sm:col-span-2">
+          <Field label={tr("名称")} className="sm:col-span-2">
             <Input
               value={form.name}
               onChange={(event) => setForm({ ...form, name: event.target.value })}
-              placeholder="每日摘要"
+              placeholder={tr("每日摘要")}
               maxLength={80}
               data-autofocus
               required
@@ -592,7 +593,7 @@ function ScheduledJobs({ query, setQuery }: { query: string; setQuery: (value: s
               setForm({ ...form, schedule, timezone });
             }}
           />
-          <Field label="助手">
+          <Field label={tr("助手")}>
             <Select
               value={form.bot_id}
               onChange={(event) =>
@@ -600,7 +601,7 @@ function ScheduledJobs({ query, setQuery }: { query: string; setQuery: (value: s
               }
               disabled={Boolean(editing)}
             >
-              <option value="">使用账号默认助手</option>
+              <option value="">{tr("使用账号默认助手")}</option>
               {(bots.data ?? []).map((bot) => (
                 <option key={bot.id} value={bot.id}>
                   {botNames.get(bot.id)}
@@ -608,7 +609,7 @@ function ScheduledJobs({ query, setQuery }: { query: string; setQuery: (value: s
               ))}
             </Select>
           </Field>
-          <Field label="技能">
+          <Field label={tr("技能")}>
             <Input
               list="job-skills"
               value={form.skills}
@@ -631,7 +632,7 @@ function ScheduledJobs({ query, setQuery }: { query: string; setQuery: (value: s
               onChange={(event) =>
                 setForm({ ...form, prompt: event.target.value })
               }
-              placeholder="总结过去 24 小时的重要更新…"
+              placeholder={tr("总结过去 24 小时的重要更新…")}
               disabled={Boolean(form.command.trim())}
             />
           </Field>
@@ -646,7 +647,7 @@ function ScheduledJobs({ query, setQuery }: { query: string; setQuery: (value: s
               className="font-mono"
             />
           </Field>
-          <Field label="最大重试">
+          <Field label={tr("最大重试")}>
             <Input
               type="number"
               min={0}
@@ -657,22 +658,22 @@ function ScheduledJobs({ query, setQuery }: { query: string; setQuery: (value: s
               }
             />
           </Field>
-          {!editing && !form.command.trim() && <Field label="运行位置">
+          {!editing && !form.command.trim() && <Field label={tr("运行位置")}>
             <Select value={form.conversation_id} onChange={e => {
               const chat = conversations.data?.find(c => c.id === e.target.value);
               setForm({ ...form, conversation_id: e.target.value, bot_id: chat?.bot_id ?? form.bot_id, idle_only: !!chat && form.idle_only });
             }}>
-              <option value="">每次新建对话</option>
+              <option value="">{tr("每次新建对话")}</option>
               {conversations.data?.filter(c => !form.bot_id || form.bot_id === c.bot_id).map(c =>
-                <option key={c.id} value={c.id}>{c.title || "未命名对话"}</option>)}
+                <option key={c.id} value={c.id}>{c.title || tr("未命名对话")}</option>)}
             </Select>
             {conversations.error && <ErrorBanner message={conversations.error} onRetry={conversations.reload} />}
           </Field>}
           {form.conversation_id && !form.command.trim() && <label className="up-check sm:col-span-2">
             <input type="checkbox" checked={form.idle_only} disabled={editing?.id.startsWith("heartbeat:")}
-              onChange={e => setForm({ ...form, idle_only:e.target.checked })} />仅在对话空闲时运行，错过多次只执行一次
+              onChange={e => setForm({ ...form, idle_only:e.target.checked })} />{tr("仅在对话空闲时运行，错过多次只执行一次")}
           </label>}
-          {!form.idle_only && <Field label="补跑上限">
+          {!form.idle_only && <Field label={tr("补跑上限")}>
             <Input
               type="number"
               min={0}
@@ -696,8 +697,8 @@ function ScheduledJobs({ query, setQuery }: { query: string; setQuery: (value: s
         open={!!start}
         loading={busy}
         icon={start?.once ? Play : Zap}
-        title={start?.once ? `立即运行「${start.job.name}」？` : `启用「${start?.job.name}」？`}
-        confirmLabel={start?.once ? "运行一次" : "启用计划"}
+        title={start?.once ? tr("立即运行「{0}」？", start.job.name) : tr("启用「{0}」？", start?.job.name)}
+        confirmLabel={start?.once ? tr("运行一次") : tr("启用计划")}
         onConfirm={confirmStart} onClose={() => setStart(null)}
         message={start?.job.command && (
           <code className="block whitespace-pre-wrap rounded-md bg-canvas p-2 text-left text-ink-secondary">{start.job.command}</code>
@@ -709,9 +710,9 @@ function ScheduledJobs({ query, setQuery }: { query: string; setQuery: (value: s
         onClose={() => setDeleteTarget(null)}
         onConfirm={remove}
         icon={Trash2}
-        title={`删除「${deleteTarget?.name}」？`}
-        message="同时删除全部运行记录。"
-        confirmLabel="删除"
+        title={tr("删除「{0}」？", deleteTarget?.name)}
+        message={tr("同时删除全部运行记录。")}
+        confirmLabel={tr("删除")}
         danger
         loading={busy}
       />

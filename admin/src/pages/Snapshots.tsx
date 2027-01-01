@@ -1,3 +1,4 @@
+import { tr, translateLabel } from "@/i18n";
 import { useSearchParams } from "react-router-dom";
 import { Recovery, RecoveryLog } from "./Recovery";
 import type { RecoveryHistory } from "@/api-types/RecoveryHistory";
@@ -34,15 +35,16 @@ const automaticLabels = new Map([
 ]);
 function snapshotLabel(label?: string) {
   const backup = label?.match(/^恢复保护副本 · ([a-f0-9]{40}|[a-f0-9]{64})$/);
-  if (backup) return `保护副本 · 恢复到 ${backup[1].slice(0, 10)} 前`;
-  return label ? automaticLabels.get(label) ?? label : "工作区快照";
+  if (backup) return tr("保护副本 · 恢复到 {0} 前", backup[1].slice(0, 10));
+  const name = label && automaticLabels.get(label);
+  return name ? translateLabel(name) : label || tr("工作区快照");
 }
 
 export function SnapshotsPage() {
   const { token: authToken } = useAuth();
   const token = authToken!;
   const toast = useToast();
-  useDocumentTitle("工作区快照");
+  useDocumentTitle(tr("工作区快照"));
 
   const snapshots = useAsync(
     () =>
@@ -67,7 +69,7 @@ export function SnapshotsPage() {
       setCreating(false);
       setLabel("");
       snapshots.reload();
-      toast.push("快照已创建");
+      toast.push(tr("快照已创建"));
     } catch (error) {
       toast.push(errorMessage(error), "error");
     } finally {
@@ -94,7 +96,7 @@ export function SnapshotsPage() {
   return (
     <div className="animate-fade-up">
       <PageHeader
-        title="工作区快照"
+        title={tr("工作区快照")}
         actions={
           <>
             <Button
@@ -103,14 +105,14 @@ export function SnapshotsPage() {
               onClick={() => { snapshots.reload(); history.reload(); }}
               loading={snapshots.loading}
             >
-              刷新
+              {tr("刷新")}
             </Button>
             <Button
               variant="primary"
               icon={Camera}
               onClick={() => setCreating(true)}
             >
-              新建快照
+              {tr("新建快照")}
             </Button>
           </>
         }
@@ -125,16 +127,16 @@ export function SnapshotsPage() {
           ) : !rows.length ? (
             <EmptyState
               icon={History}
-              title="创建首个快照"
+              title={tr("创建首个快照")}
             />
           ) : (
             <div className="overflow-x-auto">
               <table className="table-shell ws-snapshot-list">
                 <thead>
                   <tr>
-                    <th>标签</th>
-                    <th>创建时间</th>
-                    <th className="w-[240px]">操作</th>
+                    <th>{tr("标签")}</th>
+                    <th>{tr("创建时间")}</th>
+                    <th className="w-[240px]">{tr("操作")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -160,7 +162,7 @@ export function SnapshotsPage() {
                             className="btn btn-ghost h-8 gap-2 px-2 text-[13px]"
                           >
                             <GitCompare size={16} strokeWidth={1.5} />
-                            对比
+                            {tr("对比")}
                           </button>
                           <button
                             type="button"
@@ -168,7 +170,7 @@ export function SnapshotsPage() {
                             className="btn btn-ghost h-8 gap-2 px-2 text-[13px]"
                           >
                             <RotateCcw size={16} strokeWidth={1.5} />
-                            恢复预览
+                            {tr("恢复预览")}
                           </button>
                         </div>
                       </td>
@@ -184,23 +186,23 @@ export function SnapshotsPage() {
       <Modal
         open={creating}
         onClose={() => setCreating(false)}
-        title="新建快照"
+        title={tr("新建快照")}
         footer={
           <>
             <Button variant="ghost" onClick={() => setCreating(false)}>
-              取消
+              {tr("取消")}
             </Button>
             <Button variant="primary" onClick={create} loading={busy}>
-              创建
+              {tr("创建")}
             </Button>
           </>
         }
       >
-        <Field label="标签（可选）">
+        <Field label={tr("标签（可选）")}>
           <Input
             value={label}
             onChange={(event) => setLabel(event.target.value)}
-            placeholder="例如：重构前"
+            placeholder={tr("例如：重构前")}
             maxLength={120}
           />
         </Field>
@@ -209,32 +211,32 @@ export function SnapshotsPage() {
       <Modal
         open={Boolean(diff)}
         onClose={() => setDiff(null)}
-        title="快照对比"
+        title={tr("快照对比")}
         width="max-w-3xl"
         footer={
           <Button variant="primary" onClick={() => setDiff(null)}>
-            关闭
+            {tr("关闭")}
           </Button>
         }
       >
         {diff ? (
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[13px] text-ink-muted">当前工作区与快照</span>
-              {diff.truncated ? <Badge tone="orange">已截断</Badge> : null}
+              <span className="text-[13px] text-ink-muted">{tr("当前工作区与快照")}</span>
+              {diff.truncated ? <Badge tone="orange">{tr("已截断")}</Badge> : null}
               {diff.untracked.length ? (
-                <Badge tone="blue">{diff.untracked.length} 个未跟踪文件</Badge>
+                <Badge tone="blue">{tr("{0} 个未跟踪文件", diff.untracked.length)}</Badge>
               ) : null}
             </div>
             <pre className="max-h-[52vh] overflow-auto rounded-lg border border-hairline bg-canvas p-3 font-mono text-[12px] leading-relaxed whitespace-pre-wrap text-ink-secondary">
-              {diff.diff || diff.stat || "工作区与快照一致"}
+              {diff.diff || diff.stat || tr("工作区与快照一致")}
             </pre>
             {diff.untracked.length ? (
               <div className="text-[12px] text-ink-muted">
-                未跟踪：
+                {tr("未跟踪：")}
                 <span className="font-mono text-ink">
                   {" "}
-                  {diff.untracked.slice(0, 20).join("、")}
+                  {diff.untracked.slice(0, 20).join(tr("、"))}
                 </span>
               </div>
             ) : null}

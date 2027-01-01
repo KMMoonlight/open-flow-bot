@@ -469,4 +469,62 @@ async fn worktree_isolation_gives_child_its_own_checkout() {
     .await
     .unwrap();
     assert_eq!(child_turn.0.as_deref(), worktree["path"].as_str());
+    let (_, conversation) =
+        call(&state, &token, "POST", "/v1/conversations", Some(json!({}))).await;
+    let cid = conversation["id"].as_str().unwrap();
+    let path = format!("/v1/conversations/{cid}/turns");
+    let (_, parent) = call(
+        &state,
+        &token,
+        "POST",
+        &path,
+        Some(json!({"text":"/echo start","client_msg_id":"parent"})),
+    )
+    .await;
+    let (_, child) = call(
+        &state,
+        &token,
+        "POST",
+        "/v1/subagents",
+        Some(json!({
+            "goal":r#"/direct-call write_file {"path":"draft.txt","content":"from child"}"#,
+            "parent_conversation_id":cid,"parent_turn_id":parent["id"]
+        })),
+    )
+    .await;
+    assert_eq!(child["status"], "completed", "{child}");
+    let merge = format!("合并子任务 {}", child["id"].as_str().unwrap());
+    assert!(!workspace.join("draft.txt").exists());
+    std::fs::write(workspace.join("draft.txt"), "local work").unwrap();
+    let (_, conflict) = call(
+        &state,
+        &token,
+        "POST",
+        &path,
+        Some(json!({"text":merge,"client_msg_id":"conflict"})),
+    )
+    .await;
+    assert_eq!(conflict["status"], "completed", "{conflict}");
+    assert_eq!(
+        std::fs::read_to_string(workspace.join("draft.txt")).unwrap(),
+        "local work"
+    );
+    std::fs::rename(workspace.join("draft.txt"), workspace.join("kept.txt")).unwrap();
+    let (_, merged) = call(
+        &state,
+        &token,
+        "POST",
+        &path,
+        Some(json!({"text":merge,"client_msg_id":"merge"})),
+    )
+    .await;
+    assert_eq!(merged["status"], "completed", "{merged}");
+    assert_eq!(
+        std::fs::read_to_string(workspace.join("draft.txt")).unwrap(),
+        "from child"
+    );
+    assert_eq!(
+        std::fs::read_to_string(workspace.join("kept.txt")).unwrap(),
+        "local work"
+    );
 }

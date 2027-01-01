@@ -1,3 +1,4 @@
+import { localizedLabels, tr } from "@/i18n";
 import { useEffect, useRef, useState } from "react";
 import { Globe2, RefreshCw, X, ZoomIn, ZoomOut } from "lucide-react";
 import { api, errorMessage, formatDate } from "@/api";
@@ -13,11 +14,11 @@ import {invalidate} from "@/hooks";
 import { useAction } from "./useAction";
 
 type Access = { ticket: string; site: string };
-const stages: Record<string,string> = {
+const stages: Record<string,string> = localizedLabels({
   missing:"等待任务打开浏览器", bot:"助手操作中", manual:"由你控制", occupied:"另一台设备正在操作",
   paused:"已暂停，可重新接管", expired:"授权已到期，可重新连接", review:"等待交还", released:"已交还给助手",
   closed:"浏览器已关闭", large:"页面较大，可刷新预览", connecting:"正在连接", waiting:"等待当前操作结束",
-};
+});
 
 export function BrowserPanel({ turn,close,refresh,resume,enabled }: {
   turn: Turn; close: () => void; refresh: () => void; resume: () => Promise<void>; enabled: boolean;
@@ -77,7 +78,7 @@ export function BrowserPanel({ turn,close,refresh,resume,enabled }: {
     function off() {
       leave();
       setView(undefined);
-      setError("连接已暂停，联网后可重新连接");
+      setError(tr("连接已暂停，联网后可重新连接"));
       if (text.current) text.current.value="";
     }
     if (enabled) void poll();
@@ -102,18 +103,18 @@ export function BrowserPanel({ turn,close,refresh,resume,enabled }: {
         const t=await api.post<Turn>(path+"/pause",token!);
         let status=t.status;
         for (let i=0;status!=="paused" && i<80;i++) {
-          if (!["running","queued"].includes(status) || !access.current) throw new Error("任务状态已更新，请刷新预览");
+          if (!["running","queued"].includes(status) || !access.current) throw new Error(tr("任务状态已更新，请刷新预览"));
           await new Promise(resolve=>setTimeout(resolve,250));
           status=(await api.get<Turn>(path,token!)).status;
           if (i%12===11) await method("frame");
         }
         refresh();
         if (!access.current) return;
-        if (status!=="paused") throw new Error("等待当前操作结束后可再次接管");
+        if (status!=="paused") throw new Error(tr("等待当前操作结束后可再次接管"));
       }
       const result=await method(op,params);
       if (access.current!==grant) return;
-      if (result.role==="form") {setError("完成当前站点的登录流程后可交还");return;}
+      if (result.role==="form") {setError(tr("完成当前站点的登录流程后可交还"));return;}
       if(op==="clear"||result.role==="released")invalidate("browser");
       if (result.role==="released") {
         access.current=null;
@@ -135,23 +136,23 @@ export function BrowserPanel({ turn,close,refresh,resume,enabled }: {
     pending.current=true;
     try {await resume();close();} finally {pending.current=false;}
   }
-  return <aside className="ws-side up-browser" aria-label="浏览器预览">
-    <header className="up-row"><Globe2 size={16} strokeWidth={1.5}/><strong>浏览器</strong>
-      <button type="button" className="ws-icon" aria-label="收起浏览器" onClick={close}><X size={16} strokeWidth={1.5}/></button>
+  return <aside className="ws-side up-browser" aria-label={tr("浏览器预览")}>
+    <header className="up-row"><Globe2 size={16} strokeWidth={1.5}/><strong>{tr("浏览器")}</strong>
+      <button type="button" className="ws-icon" aria-label={tr("收起浏览器")} onClick={close}><X size={16} strokeWidth={1.5}/></button>
     </header>
     <div className="up-stack">
       <strong>{view?.site}</strong>
-      {view?.account&&<span>{view.account} · 到期 {formatDate(view.expires_at!)}</span>}
+      {view?.account&&<span>{tr("{0} · 到期 {1}", view.account, formatDate(view.expires_at!))}</span>}
       <div className="up-row up-spread">
         <span className="up-tag" role="status">{busy && turn.status!=="paused" ? stages.waiting : stages[role]}</span>
         {view?.at && <time className="up-meta">{formatDate(view.at)}</time>}
         {view?.image && view.width && <button type="button" className="up-link" onClick={()=>setOriginalSize(value=>!value)}>
-          {originalSize ? <><ZoomOut size={16} strokeWidth={1.5}/>适应宽度</> : <><ZoomIn size={16} strokeWidth={1.5}/>原始大小</>}
+          {originalSize ? <><ZoomOut size={16} strokeWidth={1.5}/>{tr("适应宽度")}</> : <><ZoomIn size={16} strokeWidth={1.5}/>{tr("原始大小")}</>}
         </button>}
       </div>
       {error && <ErrorBanner message={error} />}
       {enabled && (!view || ["missing","occupied","expired","large"].includes(role)) &&
-        <div><Button icon={RefreshCw} disabled={busy} onClick={()=>{setError("");connect(v=>v+1);}}>重新连接</Button></div>}
+        <div><Button icon={RefreshCw} disabled={busy} onClick={()=>{setError("");connect(v=>v+1);}}>{tr("重新连接")}</Button></div>}
       {view?.image && view.width && view.height && <div className="up-viewport">
         <button className="up-live" type="button" disabled={!manual || busy}
           style={{width:originalSize ? view.width : "100%"}}
@@ -162,39 +163,39 @@ export function BrowserPanel({ turn,close,refresh,resume,enabled }: {
             const y=Math.floor((e.clientY-box.top)*view.height!/box.height);
             if (x>=0 && x<view.width! && y>=0 && y<view.height!) void act("click",{x,y});
           }}>
-          <img alt="当前浏览器页面" src={"data:image/jpeg;base64,"+view.image} draggable={false} />
+          <img alt={tr("当前浏览器页面")} src={"data:image/jpeg;base64,"+view.image} draggable={false} />
         </button>
       </div>}
-      {enabled && ["bot","paused"].includes(role) && <div><Button variant="primary" loading={busy} onClick={()=>act("take")}>接管浏览器</Button></div>}
+      {enabled && ["bot","paused"].includes(role) && <div><Button variant="primary" loading={busy} onClick={()=>act("take")}>{tr("接管浏览器")}</Button></div>}
       {manual && <>
         <form autoComplete="off" className="up-row" onSubmit={e=>{
           e.preventDefault();const value=text.current?.value;if(!value||busy)return;
           text.current!.value="";void act("type",{text:value});
         }}>
           <input className="input up-grow" type="password" ref={text} maxLength={2048} autoComplete="off" spellCheck={false}
-            aria-label="输入到当前网页" placeholder="输入到当前网页" />
-          <Button disabled={busy} type="submit">输入</Button>
+            aria-label={tr("输入到当前网页")} placeholder={tr("输入到当前网页")} />
+          <Button disabled={busy} type="submit">{tr("输入")}</Button>
         </form>
         <div className="up-row">
           {["Tab","Enter","Backspace","Escape"].map(key=><Button key={key} size="sm" disabled={busy} onClick={()=>act("press",{key})}>{key}</Button>)}
-          <Button size="sm" disabled={busy} onClick={()=>act("scroll",{y:-520})}>向上</Button>
-          <Button size="sm" disabled={busy} onClick={()=>act("scroll",{y:520})}>向下</Button>
+          <Button size="sm" disabled={busy} onClick={()=>act("scroll",{y:-520})}>{tr("向上")}</Button>
+          <Button size="sm" disabled={busy} onClick={()=>act("scroll",{y:520})}>{tr("向下")}</Button>
         </div>
-        <div><Button variant="primary" loading={busy} onClick={()=>act("prepare")}>准备交还</Button></div>
+        <div><Button variant="primary" loading={busy} onClick={()=>act("prepare")}>{tr("准备交还")}</Button></div>
       </>}
       {role==="review" && <>
         {view?.site?.startsWith("https://") && <label className="up-check"><input type="checkbox" checked={remember} onChange={e=>{setRemember(e.target.checked);retain({});}} />
-          {allowPlaces?"保留站点登录":"在此对话保留站点登录，最长 24 小时"}</label>}
+          {allowPlaces?tr("保留站点登录"):tr("在此对话保留站点登录，最长 24 小时")}</label>}
         {allowPlaces&&remember&&<RetainPage value={place} onChange={retain}/>}
         <div className="up-row">
-          <Button disabled={busy} onClick={()=>act("take")}>继续操作</Button>
-          <Button variant="primary" loading={busy} disabled={!!place.member&&!place.account?.trim()} onClick={()=>act("release",{remember,...place})}>交还给助手</Button>
+          <Button disabled={busy} onClick={()=>act("take")}>{tr("继续操作")}</Button>
+          <Button variant="primary" loading={busy} disabled={!!place.member&&!place.account?.trim()} onClick={()=>act("release",{remember,...place})}>{tr("交还给助手")}</Button>
         </div>
       </>}
-      {role==="released" && <><p>{view?.remembered?"已保存此站点登录":"本次登录随当前浏览器会话结束"}</p>
-        <div><Button variant="primary" onClick={()=>void proceed()}>继续当前任务</Button></div></>}
+      {role==="released" && <><p>{view?.remembered?tr("已保存此站点登录"):tr("本次登录随当前浏览器会话结束")}</p>
+        <div><Button variant="primary" onClick={()=>void proceed()}>{tr("继续当前任务")}</Button></div></>}
       {turn.status==="paused" && role!=="closed" && role!=="occupied" && <div>
-        <button className="up-link" type="button" disabled={busy} onClick={()=>act("clear")}>关闭会话并清除登录</button></div>}
+        <button className="up-link" type="button" disabled={busy} onClick={()=>act("clear")}>{tr("关闭会话并清除登录")}</button></div>}
     </div>
   </aside>;
 }
@@ -202,16 +203,16 @@ export function BrowserLogins(){
   const { token }=useAuth();
   const list=useAsync(signal=>api.get<BrowserLogin[]>("/v1/browser/logins",token!,undefined,signal),[token]);
   const { run,busy,error }=useAction(list.reload);
-  useDocumentTitle("服务与凭证");
+  useDocumentTitle(tr("服务与凭证"));
   return <div className="up-page">
-    <h2>浏览器登录</h2>
+    <h2>{tr("浏览器登录")}</h2>
     {(error||list.error) && <ErrorBanner message={(error||list.error)!} />}
     <SavedPlaces/>
-    {list.data?.length===0 && <p className="up-meta ws-browser-empty">暂无对话登录记录</p>}
+    {list.data?.length===0 && <p className="up-meta ws-browser-empty">{tr("暂无对话登录记录")}</p>}
     {list.data?.map(v=><div key={v.conversation_id} className="up-card">
       <strong>{v.site}</strong>
-      <small>对话 {v.conversation_id.slice(-8)} · 到期时间 {formatDate(v.expires_at)}</small>
-      <div><Button disabled={busy} onClick={()=>run(()=>api.delete("/v1/browser/logins/"+encodeURIComponent(v.conversation_id),token!))}>清除登录</Button></div>
+      <small>{tr("对话 {0} · 到期时间 {1}", v.conversation_id.slice(-8), formatDate(v.expires_at))}</small>
+      <div><Button disabled={busy} onClick={()=>run(()=>api.delete("/v1/browser/logins/"+encodeURIComponent(v.conversation_id),token!))}>{tr("清除登录")}</Button></div>
     </div>)}
   </div>;
 }

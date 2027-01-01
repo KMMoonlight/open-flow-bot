@@ -1,3 +1,4 @@
+import { getLocale, tr } from "@/i18n";
 import { PRODUCT_NAME } from "@/brand";
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
@@ -30,7 +31,7 @@ import "./skillMarket.css";
 const base = "/v1/skill-packages";
 const retiredSource = (source: string) => source.startsWith("market:");
 const publisher = (source: string) =>
-  retiredSource(source) ? PRODUCT_NAME : source === "local" ? "本地文件" : source.split("/").slice(3, 5).join("/");
+  retiredSource(source) ? PRODUCT_NAME : source === "local" ? tr("本地文件") : source.split("/").slice(3, 5).join("/");
 const matches = (query: string, ...fields: string[]) =>
   fields.join(" ").toLowerCase().includes(query.trim().toLowerCase());
 
@@ -43,7 +44,7 @@ function PackageInfo({ m, content }: { m: SkillPackage; content: string }) {
       <h3>{m.name}</h3>
       <p>{m.description}</p>
       <dl>
-        <dt>来源</dt>
+        <dt>{tr("来源")}</dt>
         <dd>
           {m.source.startsWith("https://") ? (
             <a className="up-link" href={m.source} target="_blank" rel="noreferrer">
@@ -54,37 +55,37 @@ function PackageInfo({ m, content }: { m: SkillPackage; content: string }) {
           )}
           {m.path && " · " + m.path}
         </dd>
-        <dt>版本</dt>
+        <dt>{tr("版本")}</dt>
         <dd>{m.version}</dd>
-        <dt>声明工具</dt>
-        <dd>{m.tools.join("、") || "未声明"}</dd>
+        <dt>{tr("声明工具")}</dt>
+        <dd>{m.tools.join(tr("、")) || tr("未声明")}</dd>
         {m.compatibility && (
           <>
-            <dt>环境要求</dt>
+            <dt>{tr("环境要求")}</dt>
             <dd>{m.compatibility}</dd>
           </>
         )}
         {!!m.scripts.length && (
           <>
-            <dt>脚本</dt>
-            <dd>{m.scripts.join("、")}</dd>
+            <dt>{tr("脚本")}</dt>
+            <dd>{m.scripts.join(tr("、"))}</dd>
           </>
         )}
         {!!m.dependencies.length && (
           <>
-            <dt>依赖清单</dt>
-            <dd>{m.dependencies.join("、")}</dd>
+            <dt>{tr("依赖清单")}</dt>
+            <dd>{m.dependencies.join(tr("、"))}</dd>
           </>
         )}
       </dl>
       <details>
         <summary>
-          {m.files.length} 个文件 · {formatBytes(m.bytes)}
+          {tr("{0} 个文件 · {1}", m.files.length, formatBytes(m.bytes))}
         </summary>
         <pre>{m.files.join("\n")}</pre>
       </details>
       <details>
-        <summary>查看 SKILL.md</summary>
+        <summary>{tr("查看 SKILL.md")}</summary>
         <pre>{content}</pre>
       </details>
     </div>
@@ -150,7 +151,7 @@ export function ImportDialog({
     current && selected ? current.files.filter((file) => !selected.files.includes(file)) : [];
   const same = current && selected && selected.digest === current.digest;
   const choices = preview?.choices ?? [];
-  const action = selected ? (current ? "确认更新" : "安装技能") : current ? "检查更新" : "预览技能";
+  const action = selected ? (current ? tr("确认更新") : tr("安装技能")) : current ? tr("检查更新") : tr("预览技能");
   function choose(list: FileList | null) {
     if (!list?.length) return;
     const next = Array.from(list).filter(
@@ -185,10 +186,10 @@ export function ImportDialog({
         );
       } else {
         if (local && (files.length > 256 || files.reduce((n, f) => n + f.size, 0) > 12 * 1024 * 1024))
-          throw Error("请选择 256 个文件以内、合计不超过 12 MB 的技能包");
+          throw Error(tr("请选择 256 个文件以内、合计不超过 12 MB 的技能包"));
         const result = await send<PackagePreview>(token, "preview", source, files, path ?? choices[0]);
         if (current && result.package && current.name !== result.package.name)
-          throw Error("请选择名称为 " + current.name + " 的技能包");
+          throw Error(tr("请选择名称为 {0} 的技能包", current.name));
         setPreview(result);
         if (result.choices.length) setPath(result.choices[0]);
       }
@@ -200,10 +201,10 @@ export function ImportDialog({
     }
   }
   const title = current
-    ? "更新 " + current.name
+    ? tr("更新 ") + current.name
     : local
-    ? "从本地安装"
-    : "从 GitHub 安装";
+    ? tr("从本地安装")
+    : tr("从 GitHub 安装");
   return (
     <Modal
       open
@@ -224,11 +225,11 @@ export function ImportDialog({
                 setError("");
               }}
             >
-              重选
+              {tr("重选")}
             </Button>
           )}
           <Button variant="secondary" onClick={close} disabled={busy}>
-            {same ? "关闭" : "取消"}
+            {same ? tr("关闭") : tr("取消")}
           </Button>
           {!same && !check.error && !check.loading && (
             <Button
@@ -246,23 +247,23 @@ export function ImportDialog({
     >
       <form id="skill-import" className="skill-info" onSubmit={submit}>
         {check.loading && automatic ? (
-          <p role="status">正在读取技能包…</p>
+          <p role="status">{tr("正在读取技能包…")}</p>
         ) : check.error ? (
           <ErrorBanner message={check.error} onRetry={check.reload} />
         ) : selected && preview ? (
           <>
             {current && (
               <p role="status">
-                {same ? "已是当前版本" : "将替换 " + current.version + " 的说明和附属文件，保留启停状态。"}
+                {same ? tr("已是当前版本") : tr("将替换 ") + current.version + tr(" 的说明和附属文件，保留启停状态。")}
               </p>
             )}
-            {addedTools.length > 0 && <p>新增声明工具 · {addedTools.join("、")}</p>}
-            {addedFiles.length > 0 && <p>新增文件 · {addedFiles.join("、")}</p>}
-            {removedFiles.length > 0 && <p>移除文件 · {removedFiles.join("、")}</p>}
+            {addedTools.length > 0 && <p>{tr("新增声明工具 · {0}", addedTools.join(tr("、")))}</p>}
+            {addedFiles.length > 0 && <p>{tr("新增文件 · {0}", addedFiles.join(tr("、")))}</p>}
+            {removedFiles.length > 0 && <p>{tr("移除文件 · {0}", removedFiles.join(tr("、")))}</p>}
             <PackageInfo m={selected} content={preview.content} />
           </>
         ) : choices.length ? (
-          <Field label="选择技能目录">
+          <Field label={tr("选择技能目录")}>
             <Select value={path ?? choices[0]} disabled={busy} onChange={(e) => setPath(e.target.value)}>
               {choices.map((v) => (
                 <option key={v} value={v}>
@@ -273,14 +274,14 @@ export function ImportDialog({
           </Field>
         ) : local ? (
           <>
-            <p>选择 SKILL.md、ZIP 或包含 SKILL.md 的文件夹。</p>
+            <p>{tr("选择 SKILL.md、ZIP 或包含 SKILL.md 的文件夹。")}</p>
             <div className="skill-buttons">
               <input
                 hidden
                 ref={single}
                 type="file"
                 accept=".md,.zip"
-                aria-label="技能文件"
+                aria-label={tr("技能文件")}
                 onChange={(e) => {
                   choose(e.target.files);
                   e.target.value = "";
@@ -292,7 +293,7 @@ export function ImportDialog({
                 type="file"
                 multiple
                 {...{ webkitdirectory: "" }}
-                aria-label="技能文件夹"
+                aria-label={tr("技能文件夹")}
                 onChange={(e) => {
                   choose(e.target.files);
                   e.target.value = "";
@@ -305,10 +306,10 @@ export function ImportDialog({
                 disabled={busy}
                 onClick={() => single.current?.click()}
               >
-                选择文件
+                {tr("选择文件")}
               </Button>
               <Button type="button" icon={FolderOpen} disabled={busy} onClick={() => folder.current?.click()}>
-                选择文件夹
+                {tr("选择文件夹")}
               </Button>
             </div>
             <p className="text-ink-muted" role="status">
@@ -316,9 +317,9 @@ export function ImportDialog({
                 ? (files[0].webkitRelativePath.split("/")[0] || files[0].name) +
                   " · " +
                   files.length +
-                  " 个文件 · " +
+                  tr(" 个文件 · ") +
                   formatBytes(files.reduce((sum, f) => sum + f.size, 0))
-                : "最多 256 个文件，合计 12 MB"}
+                : tr("最多 256 个文件，合计 12 MB")}
             </p>
           </>
         ) : target.source ? (
@@ -326,7 +327,7 @@ export function ImportDialog({
             {publisher(source)} · {target.path || current?.name}
           </p>
         ) : (
-          <Field label="GitHub 公开仓库或技能目录">
+          <Field label={tr("GitHub 公开仓库或技能目录")}>
             <Input
               data-autofocus
               required
@@ -368,7 +369,7 @@ function InstalledRow({
       show ? api.get<PackagePreview>(base + "/installed/" + m.name, token, undefined, signal) : Promise.resolve(null),
     [show, token, m.name, item.revision]
   );
-  const action = item.enabled ? "停用" : "启用";
+  const action = item.enabled ? tr("停用") : tr("启用");
   const toggle = () =>
     run(async () => {
       const body: PackageChange = { action: item.enabled ? "disable" : "enable", revision: item.revision };
@@ -380,7 +381,7 @@ function InstalledRow({
       <div className="skill-copy">
         <div className="skill-buttons">
           <h2>{m.name}</h2>
-          <Badge tone={item.enabled ? "green" : "neutral"}>{item.enabled ? "已启用" : "已停用"}</Badge>
+          <Badge tone={item.enabled ? "green" : "neutral"}>{item.enabled ? tr("已启用") : tr("已停用")}</Badge>
         </div>
         <p>{m.description}</p>
         <small>
@@ -389,7 +390,7 @@ function InstalledRow({
       </div>
       <div className="skill-buttons">
         <Button variant="ghost" disabled={busy} onClick={() => setShow(true)}>
-          详情
+          {tr("详情")}
         </Button>
         <Button disabled={busy} onClick={toggle}>
           {action}
@@ -399,16 +400,16 @@ function InstalledRow({
             disabled={busy}
             onClick={() => open({ item, source: m.source, path: m.source === "local" ? undefined : m.path })}
           >
-            更新
+            {tr("更新")}
           </Button>
         )}
         <Button variant="ghost" disabled={busy} onClick={remove}>
-          卸载
+          {tr("卸载")}
         </Button>
       </div>
       <Modal
         open={show}
-        title="技能详情"
+        title={tr("技能详情")}
         onClose={() => {
           setShow(false);
         }}
@@ -451,12 +452,12 @@ function DirectoryResults({
     <section className="skill-directory" aria-label="skills.sh">
       {!skills.length && remote.data && !remote.data.has_more && (
         <div className="skill-empty" role="status">
-          {query ? "没有匹配的技能" : "skills.sh 暂无技能"}
+          {query ? tr("没有匹配的技能") : tr("skills.sh 暂无技能")}
         </div>
       )}
       {skills.length > 0 && <ul>{skills.slice(0, limit).map(render)}</ul>}
       {remote.error && <ErrorBanner message={remote.error} onRetry={remote.reload} />}
-      {remote.loading && <p className="skill-empty" role="status">正在加载 skills.sh…</p>}
+      {remote.loading && <p className="skill-empty" role="status">{tr("正在加载 skills.sh…")}</p>}
       {(skills.length > limit || remote.data?.has_more) && (
         <Button
           variant="ghost"
@@ -465,7 +466,7 @@ function DirectoryResults({
             setLimit(Math.min(limit, skills.length) + batchSize);
           }}
         >
-          加载更多
+          {tr("加载更多")}
         </Button>
       )}
     </section>
@@ -512,7 +513,7 @@ export function SkillMarketPanel({ installed }: { installed: boolean }) {
     }
   };
   function done(item: InstalledSkill) {
-    toast.push((target?.item ? "已更新 " : "已安装 ") + item.package.name);
+    toast.push((target?.item ? tr("已更新 ") : tr("已安装 ")) + item.package.name);
     setTarget(undefined);
     setError("");
     data.reload();
@@ -523,7 +524,7 @@ export function SkillMarketPanel({ installed }: { installed: boolean }) {
     const install = () =>
       run(async () => {
         const item = await send<InstalledSkill>(token, "install", m.source, []);
-        toast.push("已安装 " + item.package.name);
+        toast.push(tr("已安装 ") + item.package.name);
       }, m.source);
     return (
       <li key={m.source} className="skill-row">
@@ -537,23 +538,23 @@ export function SkillMarketPanel({ installed }: { installed: boolean }) {
             <GitBranch size={16} strokeWidth={1.5} aria-hidden="true" />
             <span>
               {publisher(m.source)}{" "}
-              <span className="skill-stat">· {m.installs.toLocaleString("zh-CN")} 次安装</span>
+              <span className="skill-stat">{tr("· {0} 次安装", m.installs.toLocaleString(getLocale()))}</span>
             </span>
           </small>
           {error && failed === m.source && !current && <ErrorBanner message={error} />}
         </div>
         {current ? (
           <Link className="btn btn-ghost" to="/skills?tab=installed">
-            {sameSource ? (current.enabled ? "已安装" : "已停用") : "已装同名"}
+            {sameSource ? (current.enabled ? tr("已安装") : tr("已停用")) : tr("已装同名")}
           </Link>
         ) : (
           <Button
             disabled={busy || !data.data || data.loading}
             loading={installing === m.source}
-            aria-label={"安装" + m.name + "，来源 " + publisher(m.source)}
+            aria-label={tr("安装{0}，来源 {1}", m.name, publisher(m.source))}
             onClick={install}
           >
-            安装
+            {tr("安装")}
           </Button>
         )}
       </li>
@@ -565,8 +566,8 @@ export function SkillMarketPanel({ installed }: { installed: boolean }) {
         <Search size={16} strokeWidth={1.5} aria-hidden="true" />
         <Input
           type="search"
-          aria-label="搜索技能"
-          placeholder={installed ? "搜索已安装技能" : "搜索 skills.sh"}
+          aria-label={tr("搜索技能")}
+          placeholder={installed ? tr("搜索已安装技能") : tr("搜索 skills.sh")}
           maxLength={128}
           value={query}
           onCompositionStart={() => setComposing(true)}
@@ -601,33 +602,33 @@ export function SkillMarketPanel({ installed }: { installed: boolean }) {
       )}
       {!installed && !composing && (
         short ? (
-          <div className="skill-empty" role="status">输入至少 2 个字符搜索 skills.sh</div>
+          <div className="skill-empty" role="status">{tr("输入至少 2 个字符搜索 skills.sh")}</div>
         ) : term === debounced ? (
           <DirectoryResults key={term} query={term} render={row} />
         ) : (
-          <p className="skill-empty" role="status">正在搜索 skills.sh…</p>
+          <p className="skill-empty" role="status">{tr("正在搜索 skills.sh…")}</p>
         )
       )}
       {installed && data.data && !found.length && (
         <div className="skill-empty" role="status">
           {!items.length ? (
             <>
-              还没有安装技能{" "}
+              {tr("还没有安装技能")}{" "}
               <Link className="up-link" to="/skills">
-                浏览技能市场
+                {tr("浏览技能市场")}
               </Link>
             </>
           ) : (
-            "没有匹配的已安装技能"
+            tr("没有匹配的已安装技能")
           )}
         </div>
       )}
       {target && <ImportDialog target={target} close={() => setTarget(undefined)} done={done} />}
       <ConfirmDialog
         open={!!remove}
-        title={"卸载「" + remove?.package.name + "」？"}
-        message="将删除技能文件，并从本账号的所有助手中移除该技能。"
-        confirmLabel="卸载"
+        title={tr("卸载「{0}」？", remove?.package.name)}
+        message={tr("将删除技能文件，并从本账号的所有助手中移除该技能。")}
+        confirmLabel={tr("卸载")}
         danger
         loading={busy}
         onClose={() => setRemove(undefined)}
@@ -638,7 +639,7 @@ export function SkillMarketPanel({ installed }: { installed: boolean }) {
               action: "uninstall",
               revision: remove.revision,
             });
-            toast.push("已卸载 " + remove.package.name);
+            toast.push(tr("已卸载 ") + remove.package.name);
           })
         }
       />

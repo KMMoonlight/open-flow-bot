@@ -1,3 +1,4 @@
+import { localizedLabels } from "@/i18n";
 import { useEffect, useState } from "react";
 import { Monitor, Moon, Sun } from "lucide-react";
 
@@ -77,11 +78,11 @@ export function useTheme() {
   return { preference, setPreference: setThemePreference, cycle };
 }
 
-const LABELS: Record<ThemePreference, string> = {
+const LABELS: Record<ThemePreference, string> = localizedLabels({
   system: "主题：跟随系统",
   light: "主题：浅色",
   dark: "主题：深色",
-};
+});
 
 export function ThemeToggle({ className = "ws-icon" }: { className?: string }) {
   const { preference, cycle } = useTheme();

@@ -125,9 +125,8 @@ await fixture(async ctx => {
   await tab.goto(new URL("/goals", tab.url()).href);
   await tab.waitForURL("**/jobs");
   await management.waitFor();
-  await button(tab, "搜索工作空间").click();
-  await tab.getByRole("textbox", { name: "搜索工作空间" }).fill("事件触发");
-  await tab.getByRole("navigation", { name: "快速操作" }).getByRole("link", { name: "事件触发" }).click();
+  await tab.getByRole("link", { name: "设置", exact: true }).click();
+  await main.getByRole("navigation", { name: "设置分类" }).getByRole("link", { name: "事件触发" }).click();
   await main.getByRole("heading", { name: "事件触发" }).waitFor();
   await tab.goto(new URL("/jobs?trigger=event", tab.url()).href);
   await tab.waitForURL("**/webhooks");

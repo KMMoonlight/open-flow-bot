@@ -1,6 +1,6 @@
+import { tr } from "@/i18n";
 import { PRODUCT_NAME } from "@/brand";
-import { useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { useState } from "react";
 import { Plus, Search } from "lucide-react";
 import { desktop } from "@/desktop/bridge";
 import { McpDialog } from "./McpDialog";
@@ -12,38 +12,9 @@ import { useAsync, useDocumentTitle } from "@/hooks";
 import { Button, ConfirmDialog, ErrorBanner, Input, LoadingRows, PageHeader, useToast } from "@/components/ui";
 import type { McpServer, McpTool } from "@/types";
 
-type Listing = { name: string; summary: string; service?: string; url?: string; source?: string };
-const catalog: Listing[] = [
-  { name: "CSV 统计", service: "csv", summary: "按列统计 CSV 数据的行数、总和、平均值和最大最小值。" },
-  { name: "世界时间", service: "time", summary: "查询各地当前时间，换算不同时区的日期和时间。" },
-  {
-    name: "DeepWiki",
-    url: "https://mcp.deepwiki.com/mcp",
-    summary: "查阅公开 GitHub 仓库的文档，了解代码结构和实现。",
-    source: "https://docs.devin.ai/work-with-devin/deepwiki-mcp",
-  },
-  {
-    name: "Microsoft Learn",
-    url: "https://learn.microsoft.com/api/mcp",
-    summary: "检索微软技术文档、开发指南和代码示例。",
-    source: "https://learn.microsoft.com/en-us/training/support/mcp-developer-reference",
-  },
-];
-
-function matches(server: McpServer, item: Listing) {
-  return item.url
-    ? server.url?.replace(/\/$/, "") === item.url
-    : server.command === "wency-mcp" && server.args.length === 1 && server.args[0] === item.service;
-}
-
 export function McpPage({ title = "MCP", embedded = false }: { title?: string; embedded?: boolean }) {
   const auth = useAuth();
-  const [params, setParams] = useSearchParams();
-  const installed = embedded || params.get("tab") === "installed";
   const [query, setQuery] = useState("");
-  const [installing, setInstalling] = useState("");
-  const [issue, setIssue] = useState("");
-  const lock = useRef(false);
   const allowCommand = !!desktop?.local || auth.me?.user.role === "admin";
   const token = auth.token!;
   const toast = useToast();
@@ -52,13 +23,10 @@ export function McpPage({ title = "MCP", embedded = false }: { title?: string; e
   const [deleteTarget, setDeleteTarget] = useState<McpServer | null>(null);
   const [refreshingId, setRefreshingId] = useState<string | null>(null);
   const [togglingId, setTogglingId] = useState<string | null>(null);
-  useDocumentTitle(embedded ? "服务与凭证" : title);
+  useDocumentTitle(embedded ? tr("服务与凭证") : title);
 
-  const servers = useAsync(() => api.get<McpServer[]>("/v1/mcp/servers", token), [token]);
-  const tools = useAsync(
-    () => (installed ? api.get<McpTool[]>("/v1/mcp/tools", token) : Promise.resolve([])),
-    [token, installed]
-  );
+  const servers = useAsync((signal) => api.get<McpServer[]>("/v1/mcp/servers", token, undefined, signal), [token]);
+  const tools = useAsync((signal) => api.get<McpTool[]>("/v1/mcp/tools", token, undefined, signal), [token]);
 
   function saved(server: McpServer) {
     setEditor(null);
@@ -71,36 +39,6 @@ export function McpPage({ title = "MCP", embedded = false }: { title?: string; e
     tools.reload();
     if (!servers.data) servers.reload();
     setQuery("");
-    setIssue("");
-    if (!embedded && !installed) setParams({ tab: "installed" });
-  }
-
-  async function install(item: Listing) {
-    if (lock.current || !servers.data || servers.data.some((s) => matches(s, item))) return;
-    lock.current = true;
-    setInstalling(item.name);
-    setIssue("");
-    try {
-      const body = item.service ? { command: "wency-mcp", args: [item.service] } : { url: item.url };
-      const added = await api.post<McpServer>("/v1/mcp/servers", token, {
-        name: item.name,
-        enabled: true,
-        ...body,
-      });
-      servers.setData([added, ...servers.data]);
-      tools.reload();
-      if (added.connected) toast.push("已安装 " + added.name);
-      else {
-        setParams({ tab: "installed" });
-        setQuery("");
-      }
-    } catch (error) {
-      setIssue(errorMessage(error));
-      servers.reload();
-    } finally {
-      lock.current = false;
-      setInstalling("");
-    }
   }
 
   async function toggle(server: McpServer) {
@@ -122,7 +60,7 @@ export function McpPage({ title = "MCP", embedded = false }: { title?: string; e
     setRefreshingId(server.id);
     try {
       const result = await api.post<{ tools: McpTool[] }>(`/v1/mcp/servers/${server.id}/refresh`, token);
-      toast.push(`${server.name} 已加载 ${result.tools.length} 个工具`);
+      toast.push(tr("{0} 已加载 {1} 个工具", server.name, result.tools.length));
     } catch (caught) {
       toast.push(errorMessage(caught), "error");
     } finally {
@@ -137,7 +75,7 @@ export function McpPage({ title = "MCP", embedded = false }: { title?: string; e
     setBusy(true);
     try {
       await api.delete(`/v1/mcp/servers/${deleteTarget.id}`, token);
-      toast.push("MCP 服务已卸载");
+      toast.push(tr("MCP 服务已卸载"));
       setDeleteTarget(null);
       servers.reload();
       tools.reload();
@@ -148,12 +86,11 @@ export function McpPage({ title = "MCP", embedded = false }: { title?: string; e
     }
   }
 
-  const filter = (...values: string[]) => values.join(" ").toLowerCase().includes(query.trim().toLowerCase());
-  const items = catalog.filter(
-    (item) => (!item.service || desktop?.local) && filter(item.name, item.summary, item.url ?? "本机")
+  const keyword = query.trim().toLowerCase();
+  const list = (servers.data ?? []).filter((s) =>
+    [s.name, s.url, s.command].some((value) => value?.toLowerCase().includes(keyword))
   );
-  const list = (servers.data ?? []).filter((s) => filter(s.name, s.url ?? s.command ?? ""));
-  const locked = !!(installing || togglingId || refreshingId || busy || servers.loading);
+  const locked = !!(togglingId || refreshingId || busy || servers.loading);
 
   return (
     <div className="animate-fade-up">
@@ -162,28 +99,18 @@ export function McpPage({ title = "MCP", embedded = false }: { title?: string; e
         level={embedded ? 2 : 1}
         actions={
           <Button icon={Plus} disabled={locked} onClick={() => setEditor("new")}>
-            添加服务
+            {tr("添加服务")}
           </Button>
         }
       />
-      {!embedded && (
-        <nav aria-label="MCP 管理" className="ui-tabs-underline skill-tabs mb-4">
-          <Link to="/mcp" aria-current={!installed ? "page" : undefined} onClick={() => setQuery("")}>
-            MCP 市场
-          </Link>
-          <Link to="/mcp?tab=installed" aria-current={installed ? "page" : undefined} onClick={() => setQuery("")}>
-            已安装
-          </Link>
-        </nav>
-      )}
       <section className="skill-market">
-        {!embedded && (
+        {!embedded && !!servers.data?.length && (
           <div className="skill-search">
             <Search size={16} strokeWidth={1.5} aria-hidden="true" />
             <Input
               type="search"
-              aria-label="搜索 MCP"
-              placeholder={installed ? "搜索已安装的 MCP" : "搜索 MCP 服务"}
+              aria-label={tr("搜索 MCP")}
+              placeholder={tr("搜索 MCP 服务")}
               value={query}
               maxLength={128}
               onChange={(e) => setQuery(e.target.value)}
@@ -191,48 +118,9 @@ export function McpPage({ title = "MCP", embedded = false }: { title?: string; e
           </div>
         )}
         {servers.error && <ErrorBanner message={servers.error} onRetry={servers.reload} />}
-        {issue && <ErrorBanner message={issue} />}
-        {installed && tools.error && <ErrorBanner message={tools.error} onRetry={tools.reload} />}
+        {tools.error && <ErrorBanner message={tools.error} onRetry={tools.reload} />}
         {servers.loading && !servers.data && <LoadingRows rows={3} />}
-        {servers.data && !installed && (
-          <div className="skill-directory">
-            {items.map((item) => {
-              const added = servers.data?.find((s) => matches(s, item));
-              return (
-                <article className="skill-row" key={item.name} aria-label={item.name}>
-                  <div className="skill-copy">
-                    <h2>
-                      {item.source ? (
-                        <a href={item.source} target="_blank" rel="noreferrer">
-                          {item.name}
-                        </a>
-                      ) : (
-                        item.name
-                      )}
-                    </h2>
-                    <p>{item.summary}</p>
-                    <small>{item.service ? `${PRODUCT_NAME} · 本机运行` : item.url}</small>
-                  </div>
-                  {added ? (
-                    <Link className="up-link shrink-0" to="/mcp?tab=installed" onClick={() => setQuery("")}>
-                      已安装
-                    </Link>
-                  ) : (
-                    <Button
-                      size="sm"
-                      loading={installing === item.name}
-                      disabled={locked}
-                      onClick={() => void install(item)}
-                    >
-                      安装
-                    </Button>
-                  )}
-                </article>
-              );
-            })}
-          </div>
-        )}
-        {servers.data && installed && (
+        {list.length > 0 && (
           <div className="skill-directory">
             {list.map((server) => {
               const builtin = server.command === "wency-mcp" && !!desktop?.local;
@@ -242,20 +130,20 @@ export function McpPage({ title = "MCP", embedded = false }: { title?: string; e
                 <article className="skill-row" key={server.id} aria-label={server.name}>
                   <div className="skill-copy">
                     <h2>{server.name}</h2>
-                    <small>{builtin ? `${PRODUCT_NAME} · 本机运行` : server.url || server.command}</small>
+                    <small>{builtin ? tr("{0} · 本机运行", PRODUCT_NAME) : server.url || server.command}</small>
                     <small role="status">
                       <StatusDot state={!server.enabled ? "idle" : server.connected ? "success" : "danger"} />
                       {!server.enabled
-                        ? "已停用"
+                        ? tr("已停用")
                         : server.connected
-                        ? "已连接 · " + server.tool_count + " 个工具"
-                        : "连接失败，请检查" +
-                          (server.transport === "http" ? "地址和认证" : "命令和依赖") +
-                          "后重试"}
+                        ? tr("已连接 · {0} 个工具", server.tool_count)
+                        : tr("连接失败，请检查") +
+                          (server.transport === "http" ? tr("地址和认证") : tr("命令和依赖")) +
+                          tr("后重试")}
                     </small>
                     {server.enabled && server.connected && !!children.length && (
                       <details>
-                        <summary className="cursor-pointer text-meta text-ink-muted">查看工具</summary>
+                        <summary className="cursor-pointer text-meta text-ink-muted">{tr("查看工具")}</summary>
                         {children.map((t) => (
                           <p key={t.exposed_name} className="text-meta">
                             <strong>{t.name}</strong>{" "}{t.description}
@@ -275,12 +163,12 @@ export function McpPage({ title = "MCP", embedded = false }: { title?: string; e
                             loading={refreshingId === server.id}
                             onClick={() => void refreshServer(server)}
                           >
-                            {server.connected ? "刷新工具" : "重试"}
+                            {server.connected ? tr("刷新工具") : tr("重试")}
                           </Button>
                         )}
                         {!builtin && (
                           <Button variant="ghost" size="sm" disabled={locked} onClick={() => setEditor(server)}>
-                            编辑
+                            {tr("编辑")}
                           </Button>
                         )}
                         <Button
@@ -289,12 +177,12 @@ export function McpPage({ title = "MCP", embedded = false }: { title?: string; e
                           loading={togglingId === server.id}
                           onClick={() => void toggle(server)}
                         >
-                          {server.enabled ? "停用" : "启用"}
+                          {server.enabled ? tr("停用") : tr("启用")}
                         </Button>
                       </>
                     )}
                     <Button variant="ghost" size="sm" disabled={locked} onClick={() => setDeleteTarget(server)}>
-                      卸载
+                      {tr("卸载")}
                     </Button>
                   </div>
                 </article>
@@ -302,9 +190,9 @@ export function McpPage({ title = "MCP", embedded = false }: { title?: string; e
             })}
           </div>
         )}
-        {servers.data && !(installed ? list : items).length && (
+        {servers.data && !list.length && (
           <p className="skill-empty" role="status">
-            {query.trim() ? "未找到匹配的 MCP 服务" : "从 MCP 市场安装，或添加自己的服务。"}
+            {servers.data.length ? tr("未找到匹配的 MCP 服务") : tr("尚未添加 MCP 服务")}
           </p>
         )}
       </section>
@@ -316,14 +204,14 @@ export function McpPage({ title = "MCP", embedded = false }: { title?: string; e
         open={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}
         onConfirm={remove}
-        title="卸载 MCP 服务？"
+        title={tr("卸载 MCP 服务？")}
         message={
           <>
             <strong className="font-semibold text-ink">{deleteTarget?.name}</strong>{" "}
-            及其工具将移除，已配置的凭证会保留。
+            {tr("及其工具将移除，已配置的凭证会保留。")}
           </>
         }
-        confirmLabel="卸载"
+        confirmLabel={tr("卸载")}
         danger
         loading={busy}
       />

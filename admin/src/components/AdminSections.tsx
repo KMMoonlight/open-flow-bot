@@ -1,3 +1,4 @@
+import { tr, translateLabel } from "@/i18n";
 import { useId, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import { RotateCw, Save, SlidersHorizontal } from "lucide-react";
@@ -31,8 +32,8 @@ type Drafts = Record<string, string | null>;
 type Edit = (key: string, value: string | null | undefined) => void;
 
 const userTabs = [
-  { value: "list", label: "用户列表" },
-  { value: "limits", label: "请求限流" },
+  { value: "list", get label() { return tr("用户列表"); } },
+  { value: "limits", get label() { return tr("请求限流"); } },
 ] as const;
 export function useAdminConfig() {
   const token = useAuth().token!;
@@ -43,14 +44,14 @@ export function useAdminConfig() {
 }
 
 export function UserSections({ children }: { children: ReactNode }) {
-  useDocumentTitle("用户");
+  useDocumentTitle(tr("用户"));
   const [params, setParams] = useSearchParams();
   const section = params.get("tab") === "limits" ? "limits" : "list";
   const [drafts, setDrafts] = useState<Drafts>({});
   return (
     <div className="animate-fade-up">
-      <PageHeader title="用户" actions={
-        <Tabs items={userTabs} value={section} ariaLabel="用户分区"
+      <PageHeader title={tr("用户")} actions={
+        <Tabs items={userTabs} value={section} ariaLabel={tr("用户分区")}
           onChange={tab => setParams(tab === "list" ? {} : { tab })} />
       } />
       {section === "list" ? children : <LimitsForm drafts={drafts} setDrafts={setDrafts} />}
@@ -83,14 +84,14 @@ export function ModelConfigDialog(props: ModelConfigProps) {
 function rateGroup(groups: ConfigGroup[]): ConfigGroup {
   const index = new Map(groups.flatMap(group => group.fields.map(field => [field.key, field] as const)));
   const labels: Record<string, string> = {
-    API_RATE_WINDOW_SECONDS: "请求统计时长（秒）",
-    PAIR_RATE_WINDOW_SECONDS: "配对与登录统计时长（秒）",
+    API_RATE_WINDOW_SECONDS: tr("请求统计时长（秒）"),
+    PAIR_RATE_WINDOW_SECONDS: tr("配对与登录统计时长（秒）"),
   };
   const keys = ["RATE_LIMIT_ENABLED", "API_RATE_LIMIT", "API_RATE_WINDOW_SECONDS", "PAIR_RATE_LIMIT", "PAIR_RATE_WINDOW_SECONDS"];
   const fields = keys.flatMap(key => index.get(key) ?? []).map(field => ({
     ...field, label: labels[field.key] ?? field.label,
   }));
-  return { id: "rates", label: "全站请求限流", hot: false, fields };
+  return { id: "rates", label: tr("全站请求限流"), hot: false, fields };
 }
 
 function rateSummary(fields: ConfigField[], drafts: Drafts, kind: "API" | "PAIR") {
@@ -104,15 +105,15 @@ function rateSummary(fields: ConfigField[], drafts: Drafts, kind: "API" | "PAIR"
   }
   const count = read(kind + "_RATE_LIMIT");
   const seconds = read(kind + "_RATE_WINDOW_SECONDS");
-  const duration = seconds && seconds % 60 === 0 ? `${seconds / 60} 分钟` : `${seconds} 秒`;
+  const duration = seconds && seconds % 60 === 0 ? tr("{0} 分钟", seconds / 60) : tr("{0} 秒", seconds);
   if (kind === "API") {
-    if (count === 0) return "每台已登录设备的 API 请求次数不限。";
-    if (!count || !seconds) return "同一账号下，每台已登录设备单独计数。";
-    return `每台已登录设备在任意 ${duration}内最多发送 ${count} 次请求。同一账号的多台设备分别计数。`;
+    if (count === 0) return tr("每台已登录设备的 API 请求次数不限。");
+    if (!count || !seconds) return tr("同一账号下，每台已登录设备单独计数。");
+    return tr("每台已登录设备在任意 {0}内最多发送 {1} 次请求。同一账号的多台设备分别计数。", duration, count);
   }
-  if (count === 0) return "设备配对、登录和首次设置密码的次数不限。";
-  if (!count || !seconds) return "新设备用配对码接入账号。登录和首次设置密码另计，次数上限为配对的两倍。";
-  return `新设备用配对码接入账号。每个 IP 在任意 ${duration}内最多尝试配对 ${count} 次。登录和首次设置密码另计，合计最多 ${count * 2} 次。`;
+  if (count === 0) return tr("设备配对、登录和首次设置密码的次数不限。");
+  if (!count || !seconds) return tr("新设备用配对码接入账号。登录和首次设置密码另计，次数上限为配对的两倍。");
+  return tr("新设备用配对码接入账号。每个 IP 在任意 {0}内最多尝试配对 {1} 次。登录和首次设置密码另计，合计最多 {2} 次。", duration, count, count * 2);
 }
 
 function SectionForm({ model, config, drafts, setDrafts }: DraftProps & {
@@ -136,8 +137,8 @@ function SectionForm({ model, config, drafts, setDrafts }: DraftProps & {
   } else if (routing) {
     const group = model.group;
     const fallback = group.fields.filter(field => field.key === "MODEL_FALLBACK");
-    if (!gateway && fallback.length) visibleGroups.push({ ...group, id: "fallback", label: "对话备用服务", fields: fallback });
-    visibleGroups.push({ ...group, label: "OpenRouter 路由偏好", fields: group.fields.filter(field => field.key !== "MODEL_FALLBACK") });
+    if (!gateway && fallback.length) visibleGroups.push({ ...group, id: "fallback", label: tr("对话备用服务"), fields: fallback });
+    visibleGroups.push({ ...group, label: tr("OpenRouter 路由偏好"), fields: group.fields.filter(field => field.key !== "MODEL_FALLBACK") });
   } else {
     visibleGroups.push(model.group);
   }
@@ -184,8 +185,8 @@ function SectionForm({ model, config, drafts, setDrafts }: DraftProps & {
       });
       toast.push(
         !model && updated.restart_pending
-          ? "配置已保存，部分项需重启生效"
-          : "配置已保存",
+          ? tr("配置已保存，部分项需重启生效")
+          : tr("配置已保存"),
       );
       model?.onSaved();
     } catch (caught) {
@@ -201,7 +202,7 @@ function SectionForm({ model, config, drafts, setDrafts }: DraftProps & {
     setError(null);
     try {
       await api.post("/v1/config/restart", token, { confirm: true });
-      toast.push("API 正在重启…");
+      toast.push(tr("API 正在重启…"));
       let recovered = false;
       for (let attempt = 0; attempt < 40; attempt += 1) {
         await new Promise((resolve) => window.setTimeout(resolve, 1000));
@@ -209,13 +210,13 @@ function SectionForm({ model, config, drafts, setDrafts }: DraftProps & {
           await api.get("/v1/health", token);
           recovered = true;
           config.reload();
-          toast.push("API 已重启");
+          toast.push(tr("API 已重启"));
           break;
         } catch {
           continue;
         }
       }
-      if (!recovered) toast.push("重启超时，请刷新页面", "error");
+      if (!recovered) toast.push(tr("重启超时，请刷新页面"), "error");
     } catch (caught) {
       setError(errorMessage(caught));
     } finally {
@@ -225,30 +226,30 @@ function SectionForm({ model, config, drafts, setDrafts }: DraftProps & {
 
   if (config.loading && !config.data) return <Card><LoadingRows rows={4} columns={3} /></Card>;
   if (config.error || !config.data) {
-    return <ErrorBanner message={config.error ?? "请重新加载配置"} onRetry={config.reload} />;
+    return <ErrorBanner message={config.error ?? tr("请重新加载配置")} onRetry={config.reload} />;
   }
 
   const saveButton = (
     <Button variant="primary" icon={Save} onClick={save} loading={busy} disabled={!dirty || restarting}>
-      保存{dirty ? ` (${dirty})` : ""}
+      {tr("保存{0}", dirty ? ` (${dirty})` : "")}
     </Button>
   );
   if (model) {
     return (
-      <Modal open title={routing ? "模型路由" : `配置 ${model.group.label}`} width="max-w-2xl"
+      <Modal open title={routing ? tr("模型路由") : tr("配置 {0}", translateLabel(model.group.label))} width="max-w-2xl"
         onClose={() => { if (!busy) model.onClose(); }} footer={<>
           {hasAdvanced && (
             <Button className="mr-auto" variant="ghost" icon={SlidersHorizontal} disabled={busy}
               onClick={() => setAdvanced(value => !value)}>
-              {advanced ? "收起高级" : "高级配置"}
+              {advanced ? tr("收起高级") : tr("高级配置")}
             </Button>
           )}
-          <Button variant="utility" disabled={busy} onClick={model.onClose}>取消</Button>
+          <Button variant="utility" disabled={busy} onClick={model.onClose}>{tr("取消")}</Button>
           {saveButton}
         </>}>
         <div ref={fieldsRef} className="space-y-4">
           <p className="text-[13px] text-ink-muted">
-            {routing ? "路由设置对所有用户生效。OpenRouter 偏好仅用于发往 OpenRouter 的请求。" : "保存后更新所有用户共用的供应商连接。"}
+            {routing ? tr("路由设置对所有用户生效。OpenRouter 偏好仅用于发往 OpenRouter 的请求。") : tr("保存后更新所有用户共用的供应商连接。")}
           </p>
           <fieldset disabled={busy} className="min-w-0 space-y-4">
             {visibleGroups.map(group => (
@@ -271,11 +272,11 @@ function SectionForm({ model, config, drafts, setDrafts }: DraftProps & {
     <div>
       <div className="mb-3 flex items-center gap-2">
         <div className="mr-auto text-[13px] text-ink-muted">
-          开启后，短时间内超过上限的请求需要稍后重试。保存并重启 API 后生效。
+          {tr("开启后，短时间内超过上限的请求需要稍后重试。保存并重启 API 后生效。")}
         </div>
         {config.data.restart_pending && (
           <Button variant="utility" icon={RotateCw} onClick={() => setConfirmRestart(true)} loading={restarting} disabled={busy}>
-            重启 API
+            {tr("重启 API")}
           </Button>
         )}
         {saveButton}
@@ -284,7 +285,7 @@ function SectionForm({ model, config, drafts, setDrafts }: DraftProps & {
       {config.data.restart_pending && (
         <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-warning/30 bg-warning-wash px-3 py-2 text-[12px] text-ink-secondary">
           <span className="sticker-dot" style={{ background: "var(--color-warning)" }} />
-          部分配置已保存，重启 API 后生效。
+          {tr("部分配置已保存，重启 API 后生效。")}
         </div>
       )}
       <div ref={fieldsRef}>
@@ -295,9 +296,9 @@ function SectionForm({ model, config, drafts, setDrafts }: DraftProps & {
         open={confirmRestart}
         onClose={() => setConfirmRestart(false)}
         onConfirm={restart}
-        title="重启 API？"
-        message="连接将短暂断开，重启后应用已保存的配置。"
-        confirmLabel="重启"
+        title={tr("重启 API？")}
+        message={tr("连接将短暂断开，重启后应用已保存的配置。")}
+        confirmLabel={tr("重启")}
         loading={restarting}
       />
     </div>
@@ -319,14 +320,14 @@ function RateCard({ group, drafts, onEdit }: {
       <CardHeader title={group.label} action={toggle && input(toggle)} />
       <div className="grid grid-cols-2 divide-x divide-hairline">
         <section className="flex flex-col p-5">
-          <h3 className="text-[14px] font-semibold">每台设备的 API 请求</h3>
+          <h3 className="text-[14px] font-semibold">{tr("每台设备的 API 请求")}</h3>
           <p className="mt-1 flex-1 text-[13px] text-ink-muted">{rateSummary(fields, drafts, "API")}</p>
           <div className="mt-4 grid grid-cols-2 gap-4">
             {fields.filter(field => field.key.startsWith("API_")).map(input)}
           </div>
         </section>
         <section className="flex flex-col p-5">
-          <h3 className="text-[14px] font-semibold">每个 IP 的设备配对与登录</h3>
+          <h3 className="text-[14px] font-semibold">{tr("每个 IP 的设备配对与登录")}</h3>
           <p className="mt-1 flex-1 text-[13px] text-ink-muted">{rateSummary(fields, drafts, "PAIR")}</p>
           <div className="mt-4 grid grid-cols-2 gap-4">
             {fields.filter(field => field.key.startsWith("PAIR_")).map(input)}
@@ -346,21 +347,21 @@ function ConfigInput({ field, draft, onEdit }: {
   const value = draft ?? field.value ?? "";
   const hint = ["API_RATE_LIMIT", "PAIR_RATE_LIMIT"].includes(field.key);
   const reset = draft === null ? (
-    <span className="text-meta text-ink-muted">将恢复默认</span>
+    <span className="text-meta text-ink-muted">{tr("将恢复默认")}</span>
   ) : field.overridden ? (
     <button type="button" onClick={() => onEdit(field.key, null)} className="text-meta text-ink-muted hover:text-ink">
-      恢复默认
+      {tr("恢复默认")}
     </button>
   ) : null;
 
   if (field.kind === "bool") {
     return (
       <div className="flex min-h-9 flex-wrap items-center gap-3">
-        <span className="text-[13px] font-medium">{field.label}</span>
+        <span className="text-[13px] font-medium">{translateLabel(field.label)}</span>
         <Toggle
           checked={value === "true"}
           onChange={checked => onEdit(field.key, checked ? "true" : "false")}
-          ariaLabel={field.label}
+          ariaLabel={translateLabel(field.label)}
         />
         {reset}
       </div>
@@ -371,19 +372,19 @@ function ConfigInput({ field, draft, onEdit }: {
     const cleared = draft === null;
     return (
       <div className="flex items-end gap-1">
-        <Field label={field.label} className="min-w-0 flex-1">
+        <Field label={translateLabel(field.label)} className="min-w-0 flex-1">
           <Input
             type="password"
             autoComplete="new-password"
             value={cleared ? "" : value}
             disabled={cleared}
-            placeholder={cleared ? "保存后清除" : field.configured ? "已配置，留空沿用当前值" : field.placeholder || "待配置"}
+            placeholder={cleared ? tr("保存后清除") : field.configured ? tr("已配置，留空沿用当前值") : (field.placeholder && translateLabel(field.placeholder)) || tr("待配置")}
             onChange={event => onEdit(field.key, event.target.value)}
           />
         </Field>
         {field.overridden && (
           <Button variant="ghost" type="button" onClick={() => onEdit(field.key, cleared ? undefined : null)}>
-            {cleared ? "撤销" : "清除"}
+            {cleared ? tr("撤销") : tr("清除")}
           </Button>
         )}
       </div>
@@ -392,12 +393,12 @@ function ConfigInput({ field, draft, onEdit }: {
 
   return (
     <div className={field.kind === "json" ? "sm:col-span-2 xl:col-span-3" : ""}>
-      <Field label={field.label}>
+      <Field label={translateLabel(field.label)}>
         {field.kind === "enum" ? (
           <Select value={value} onChange={event => onEdit(field.key, event.target.value)}>
-            <option value="">待设置</option>
+            <option value="">{tr("待设置")}</option>
             {field.options.map(option => (
-              <option key={option.value} value={option.value}>{option.label}</option>
+              <option key={option.value} value={option.value}>{translateLabel(option.label)}</option>
             ))}
           </Select>
         ) : field.kind === "json" ? (
@@ -414,14 +415,14 @@ function ConfigInput({ field, draft, onEdit }: {
             max={field.max ?? undefined}
             value={value}
             aria-describedby={hint ? hintId : undefined}
-            placeholder={field.placeholder || (field.kind === "list" ? "逗号分隔" : undefined)}
+            placeholder={(field.placeholder && translateLabel(field.placeholder)) || (field.kind === "list" ? tr("逗号分隔") : undefined)}
             onChange={event => onEdit(field.key, event.target.value)}
           />
         )}
       </Field>
       {(hint || reset) && (
         <div className="mt-1 flex items-center gap-2">
-          {hint && <span id={hintId} className="text-meta text-ink-muted">0 表示不限</span>}
+          {hint && <span id={hintId} className="text-meta text-ink-muted">{tr("0 表示不限")}</span>}
           {reset}
         </div>
       )}

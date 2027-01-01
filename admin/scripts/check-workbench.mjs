@@ -197,7 +197,7 @@ async function ui(ctx,work){
  const enter=async p=>{
   await p.locator('[data-reply-turn="'+work.id+'"]').waitFor();
   assert.equal(await p.locator('.ws-message-actions').getByText('工作台').count(),0);
-  await p.getByLabel('对话选项').click();
+  await button(p, '添加与工具').click();
   await p.getByRole('link',{name:'开发工作台',exact:true}).click();
  };
  const src='src/sample.txt';

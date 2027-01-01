@@ -1,3 +1,4 @@
+import { useLocale } from "@/i18n";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AuthProvider } from "@/auth";
 import { ProtectedRoute, NotFoundPage } from "@/components/RouteGuards";
@@ -15,6 +16,7 @@ function AdminLogin() {
 }
 
 export function App() {
+  useLocale();
   return <BrowserRouter basename="/admin"><AuthProvider><ToastProvider><Routes>
     <Route path="/login" element={<AdminLogin />} />
     <Route element={<ProtectedRoute admin />}><Route element={<AppShell />}>

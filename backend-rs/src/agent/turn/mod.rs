@@ -1,12 +1,18 @@
+pub(crate) mod acceptance;
 pub(crate) mod approval;
+pub(crate) mod changes;
 pub(crate) mod core;
+pub(crate) mod discussion;
 pub(crate) mod execute;
 pub(crate) mod finish;
+mod handoff;
 pub(crate) mod hooks;
 mod learning;
 pub(crate) mod lifecycle;
 pub(crate) mod persist;
 pub(crate) mod plan;
+mod planning;
+pub(crate) mod recovery;
 mod schedule;
 mod smart;
 pub(crate) mod step;
@@ -27,11 +33,14 @@ struct TurnProgress {
     requested_job_call: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     direct_reads_after: Option<usize>,
+    in_batch: bool,
     memory_handled: bool,
     observed_tools: Vec<String>,
     steps_used: usize,
     edited_paths: Vec<String>,
     verify_rounds: usize,
+    repair_rounds: usize,
+    repair: Option<String>,
 }
 
 #[derive(serde::Deserialize)]

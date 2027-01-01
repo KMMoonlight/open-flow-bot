@@ -70,6 +70,12 @@ impl ToolRegistry {
         arguments: &Value,
         context: &ToolCallContext,
     ) -> Result<Value, String> {
+        if arguments["_wency_effect"].is_object() {
+            return self
+                .executor()
+                .checked_change(&context.executor_scope(), "patch", arguments)
+                .await;
+        }
         let path = arguments
             .get("path")
             .and_then(Value::as_str)
@@ -97,6 +103,12 @@ impl ToolRegistry {
         arguments: &Value,
         context: &ToolCallContext,
     ) -> Result<Value, String> {
+        if arguments["_wency_effect"].is_object() {
+            return self
+                .executor()
+                .checked_change(&context.executor_scope(), "delete_file", arguments)
+                .await;
+        }
         let path = arguments
             .get("path")
             .and_then(Value::as_str)

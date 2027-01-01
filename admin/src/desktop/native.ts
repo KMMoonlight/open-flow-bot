@@ -1,3 +1,4 @@
+import { tr } from "@/i18n";
 import { PRODUCT_NAME } from "@/brand";
 import { invoke } from "@tauri-apps/api/core";
 import { fetch as nativeFetch } from "@tauri-apps/plugin-http";
@@ -6,10 +7,12 @@ import { writeFile } from "@tauri-apps/plugin-fs";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { onAction, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { LocalWorkspace } from "./local";
+import { DesktopUpdates } from "./updates";
 import { desktop, type Desktop } from "./bridge";
 
 export const addressKey = "wency.desktop.server";
 const sessionKey = "wency.desktop.session";
+const updates = new DesktopUpdates();
 
 export function normalizeAddress(value: string) {
   const text = value.trim();
@@ -42,6 +45,7 @@ export async function serverSession(server: string, verify: boolean): Promise<De
   let session = crypto.randomUUID();
   const workspace = new LocalWorkspace();
   const client: Desktop = {
+    updates,
     get local() { return workspace.active; },
     onFrame: workspace.listen,
     project: workspace.project,
@@ -66,7 +70,7 @@ export async function serverSession(server: string, verify: boolean): Promise<De
     async fetch(url, init) {
       const target = new URL(url);
       if (target.origin !== server || !target.pathname.startsWith("/v1/")) {
-        throw new Error("请检查服务器地址");
+        throw new Error(tr("请检查服务器地址"));
       }
       if (workspace.routes(target, init)) return workspace.fetch(target, init);
       const profile = target.pathname === "/v1/me" ? workspace.beginProfile() : undefined;
@@ -75,7 +79,7 @@ export async function serverSession(server: string, verify: boolean): Promise<De
         response = await nativeFetch(target, { ...init, maxRedirections: 0, connectTimeout: 10000 });
       } catch (error) {
         if (init.signal?.aborted) throw error;
-        throw new Error("连接服务器失败，请检查网络后重试", { cause: error });
+        throw new Error(tr("连接服务器失败，请检查网络后重试"), { cause: error });
       }
       if (response.ok && profile !== undefined) {
         const bearer = new Headers(init.headers).get("authorization")?.slice(7);
@@ -83,12 +87,17 @@ export async function serverSession(server: string, verify: boolean): Promise<De
       }
       return response;
     },
-    async save(blob, name) {
+    async save(blob, name, afterSave) {
+      let path;
       try {
-        const path = await save({ defaultPath: name.split(/[/\\:]/).pop() || PRODUCT_NAME });
+        path = await save({ defaultPath: name.split(/[/\\:]/).pop() || PRODUCT_NAME });
         if (path) await writeFile(path, new Uint8Array(await blob.arrayBuffer()));
       } catch {
-        throw new Error("文件保存失败，请重新选择保存位置");
+        throw new Error(tr("文件保存失败，请重新选择保存位置"));
+      }
+      if (path && afterSave) {
+        try { await invoke("open_saved_file", { path, mode: afterSave }); }
+        catch { throw new Error(tr("文件已保存，请从访达打开文件")); }
       }
     },
     notify(title, path) {

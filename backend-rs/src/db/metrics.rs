@@ -43,6 +43,7 @@ pub(super) const USAGE_CTE: &str = "usage(at, user_id, turns, requests, tokens, 
              FROM inference_requests
            UNION ALL SELECT created_at, user_id, 1, 0, total_tokens, cost_usd FROM turns WHERE NOT ?1
            UNION ALL SELECT created_at, user_id, 0, 0, input_tokens+output_tokens, cost_usd FROM side_questions WHERE NOT ?1
+           UNION ALL SELECT created_at, user_id, 0, 0, input_tokens+output_tokens, cost_usd FROM comparison_usage WHERE token_hold=0 AND NOT ?1
            UNION ALL SELECT created_at, user_id, 0, 0, input_tokens+output_tokens, cost_usd FROM team_assignments WHERE NOT ?1
            UNION ALL SELECT i.updated_at, p.owner, 0, 0, i.tokens, i.cost_usd FROM project_items i JOIN projects p ON p.id=i.project WHERE NOT ?1
            UNION ALL SELECT created_at, actor, 0, 0, tokens, cost_usd FROM project_session_log WHERE NOT ?1
@@ -56,9 +57,29 @@ pub async fn admin_usage(
     days: u8,
 ) -> Result<AdminUsage, sqlx::Error> {
     let first = today - Days::new(u64::from(days - 1));
+    usage_range(pool, gateway, first, today).await
+}
+
+pub async fn gateway_usage_all(
+    pool: &SqlitePool,
+    today: NaiveDate,
+) -> Result<AdminUsage, sqlx::Error> {
+    let first: Option<NaiveDate> =
+        sqlx::query_scalar("SELECT substr(min(created_at),1,10) FROM inference_requests")
+            .fetch_one(pool)
+            .await?;
+    usage_range(pool, true, first.unwrap_or(today).min(today), today).await
+}
+
+async fn usage_range(
+    pool: &SqlitePool,
+    gateway: bool,
+    first: NaiveDate,
+    today: NaiveDate,
+) -> Result<AdminUsage, sqlx::Error> {
     let mut daily: Vec<_> = first
         .iter_days()
-        .take(days.into())
+        .take_while(|date| *date <= today)
         .map(|day| UsageDay {
             date: day.to_string(),
             ..Default::default()

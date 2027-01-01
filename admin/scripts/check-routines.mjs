@@ -94,8 +94,7 @@ await fixture(
     assert.equal((await request("/jobs", undefined, bob)).length, 0);
     await t.reload();
     await t.getByText(/下次执行时间为/).waitFor();
-    await t.getByLabel("对话选项").click();
-    await t.getByRole("link", { name: "定时任务", exact: true }).last().click();
+    await t.getByRole("navigation", { name: "常用功能" }).getByRole("link", { name: "定时任务", exact: true }).click();
     const row = t.locator("tr").filter({ hasText: job.name });
     await row.getByTitle("暂停", { exact: true }).waitFor();
     await capture(ctx, t, "ux12-jobs");

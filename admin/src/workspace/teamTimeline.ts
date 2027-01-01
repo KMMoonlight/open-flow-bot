@@ -1,23 +1,21 @@
 import type { TeamPage } from "@/api-types/TeamPage";
 
 type Identity = { bot_id: string; display_name: string };
-const display = (name: string) => name === "Default" ? "默认助手" : name;
 
 export function memberLabeler(members: Identity[], assignments: Identity[] = []) {
   const names = new Map<string, Set<string>>();
   for (const member of [...members, ...assignments]) {
-    const key = display(member.display_name);
+    const key = member.display_name;
     const ids = names.get(key) ?? new Set<string>();
     ids.add(member.bot_id);
     names.set(key, ids);
   }
   return (name: string, id: string, showId = false) => {
-    const shown = display(name);
-    const ids = names.get(shown);
-    if (!ids || (!showId && ids.size < 2)) return shown;
+    const ids = names.get(name);
+    if (!ids || (!showId && ids.size < 2)) return name;
     let length = 6;
     while (length < id.length && [...ids].some(other => other !== id && other.slice(-length) === id.slice(-length))) length++;
-    return `${shown} · ${id.slice(-length)}`;
+    return `${name} · ${id.slice(-length)}`;
   };
 }
 

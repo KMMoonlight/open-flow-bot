@@ -159,6 +159,8 @@ pub struct ParentScope<'a> {
     pub bot_id: &'a str,
 }
 
+tokio::task_local! {static CHILD_SLOT: (usize,bool);}
+
 pub async fn run_tasks(
     runtime: &Arc<AgentRuntime>,
     db: &SqlitePool,
@@ -177,16 +179,16 @@ pub async fn run_tasks(
     for (index, task) in tasks.iter().enumerate() {
         task.check(index)?;
     }
-    let futures = tasks.iter().map(|task| {
+    let futures = tasks.iter().enumerate().map(|(index, task)| {
         let goal = task.composed_goal();
         let schema = task.output_schema.clone();
-        async move {
+        CHILD_SLOT.scope((index, tasks.len() > 1), async move {
             if background {
                 start_background_subagent(runtime, db, &goal, scope, schema.as_ref()).await
             } else {
                 run_subagent(runtime, db, &goal, scope, schema.as_ref()).await
             }
-        }
+        })
     });
     Ok(futures_util::future::join_all(futures).await)
 }
@@ -268,6 +270,18 @@ async fn create_run(
         None => None,
     };
     let create_guard = CREATE_LOCK.lock().await;
+    let (slot, parallel) = CHILD_SLOT.try_with(|s| *s).unwrap_or_default();
+    let key = crate::agent::turn::execute::REQUEST_ID
+        .try_with(|id| format!("{id}:{slot}"))
+        .ok();
+    if let Some(parent) = scope.parent_turn_id {
+        if crate::db::turns::cancel_requested(db, parent).await? == Some(1) {
+            return Err(SubagentError::Invalid("主任务已停止".into()));
+        }
+        if let Some(key)=key.as_ref() && let Some(run_id)=sqlx::query_scalar::<_,String>("SELECT id FROM subagent_runs WHERE request_key=? AND parent_turn_id=? AND user_id=? AND bot_id=?").bind(key).bind(parent).bind(scope.user_id).bind(scope.bot_id).fetch_optional(db).await?{
+            return reopen(db,&run_id).await;
+        }
+    }
     let depth: i64 = if let Some(parent_turn_id) = scope.parent_turn_id {
         crate::db::subagents::depth_of_child_turn(db, parent_turn_id)
             .await?
@@ -356,11 +370,29 @@ async fn create_run(
     )
     .await?;
     drop(create_guard);
-    let worktree = if runtime.config.subagent_worktree_isolation && depth == 0 {
+    let development = parallel
+        && [
+            "开发",
+            "实现",
+            "修改",
+            "代码",
+            "编写",
+            "implement",
+            "edit",
+            "fix",
+            "code",
+        ]
+        .iter()
+        .any(|k| goal.to_lowercase().contains(k));
+    let isolate = runtime.config.subagent_worktree_isolation || development;
+    let worktree = if isolate && depth <= 1 {
         create_worktree(runtime, db, &run_id, &turn_id, scope.user_id).await
     } else {
         None
     };
+    if isolate && worktree.is_none() {
+        sqlx::query("INSERT INTO task_state(turn_id,readonly) VALUES(?,1) ON CONFLICT(turn_id) DO UPDATE SET readonly=1").bind(&turn_id).execute(db).await?;
+    }
     let child_goal = match &output_schema {
         Some(schema) => format!(
             "{goal}\n\n## Required output\nReturn only a single JSON value that matches this JSON Schema. \
@@ -373,6 +405,20 @@ async fn create_run(
         .append_user_message(&turn, &child_goal)
         .await
         .map_err(|error| SubagentError::Runtime(error.to_string()))?;
+    crate::agent::turn::ready_to_start(db, &turn_id, None)
+        .await
+        .or_else(|err| {
+            if origin == "interactive" {
+                Err(err)
+            } else {
+                Ok(())
+            }
+        })?;
+    sqlx::query("UPDATE subagent_runs SET request_key=? WHERE id=?")
+        .bind(&key)
+        .bind(&run_id)
+        .execute(db)
+        .await?;
     Ok(CreatedRun {
         run_id,
         child_conversation_id: child_id,
@@ -385,6 +431,63 @@ async fn create_run(
         output_schema,
         worktree,
     })
+}
+
+async fn reopen(db: &SqlitePool, id: &str) -> Result<CreatedRun, SubagentError> {
+    use sqlx::Row;
+    let r = sqlx::query("SELECT * FROM subagent_runs WHERE id=?")
+        .bind(id)
+        .fetch_one(db)
+        .await?;
+    let child: String = r.get("child_turn_id");
+    let row = crate::db::turns::get(db, &child)
+        .await?
+        .ok_or(sqlx::Error::RowNotFound)?;
+    if row.status == TurnStatus::Interrupted {
+        let cp = crate::agent::turn::Checkpoint::resumable(&row)
+            .ok_or_else(|| SubagentError::Invalid("子任务缺少可恢复的位置".into()))?;
+        if crate::db::turns::requeue_checkpoint(db, &row, cp.after_seq, None)
+            .await?
+            .is_none()
+        {
+            return Err(SubagentError::Invalid(
+                "请在子任务中核对未确认的操作".into(),
+            ));
+        }
+    }
+    sqlx::query("UPDATE subagent_runs SET status='running',finished_at=NULL WHERE id=? AND status='interrupted'").bind(id).execute(db).await?;
+    let worktree = r
+        .get::<Option<String>, _>("worktree_path")
+        .map(|path| WorktreeRef {
+            name: format!("subagent-{id}"),
+            branch: r.get("worktree_branch"),
+            base: r.get("worktree_base"),
+            path,
+        });
+    Ok(CreatedRun {
+        run_id: id.into(),
+        child_conversation_id: row.conversation_id,
+        child_turn_id: child,
+        parent_turn_id: r.get("parent_turn_id"),
+        parent_conversation_id: r.get("parent_conversation_id"),
+        user_id: row.user_id,
+        bot_id: row.bot_id,
+        goal: r.get("goal"),
+        output_schema: r
+            .get::<Option<String>, _>("output_schema")
+            .and_then(|s| serde_json::from_str(&s).ok()),
+        worktree,
+    })
+}
+
+pub(crate) async fn restore_background(runtime: &Arc<AgentRuntime>) -> Result<(), sqlx::Error> {
+    let ids:Vec<String>=sqlx::query_scalar("SELECT s.id FROM subagent_runs s JOIN tool_runs r ON s.parent_turn_id=r.turn_id AND s.request_key LIKE r.request_id || ':%' JOIN turns t ON t.id=r.turn_id AND t.cancel_requested=0 JOIN users u ON u.id=t.user_id JOIN bots b ON b.id=s.bot_id WHERE s.status='interrupted' AND json_extract(r.call_json,'$.arguments.background')=1 AND r.status='ok' AND u.disabled_at IS NULL AND b.archived_at IS NULL").fetch_all(&runtime.db).await?;
+    for id in ids {
+        if let Ok(run) = reopen(&runtime.db, &id).await {
+            spawn_drive(runtime.clone(), runtime.db.clone(), run)
+        }
+    }
+    Ok(())
 }
 
 async fn create_worktree(
@@ -403,7 +506,7 @@ async fn create_worktree(
     {
         Ok(value) => value,
         Err(error) => {
-            tracing::info!(%error, "subagent worktree unavailable; using shared workspace");
+            tracing::info!(%error, "subagent worktree unavailable; limiting child to reads");
             return None;
         }
     };
@@ -428,7 +531,7 @@ async fn create_worktree(
     let turn_update = crate::db::turns::set_workspace_subdir(db, turn_id, &path).await;
     let run_update = crate::db::subagents::set_worktree(db, run_id, &path, &branch, &base).await;
     if let Err(error) = turn_update.and(run_update) {
-        tracing::warn!(%error, "failed to persist subagent worktree; using shared workspace");
+        tracing::warn!(%error, "failed to persist subagent worktree; limiting child to reads");
         let _ = runtime
             .registry
             .executor()
@@ -486,7 +589,13 @@ async fn drive_created(
             }),
         },
     );
-    let run_result = Box::pin(runtime.run_turn(&turn_id)).await;
+    let run_result = tokio::select! {
+        result=Box::pin(runtime.run_turn(&turn_id))=>result,
+        _=tokio::time::sleep(std::time::Duration::from_secs(35*60))=>{
+            crate::db::subagents::cancel_child(db,&turn_id,&run_id).await?;
+            Ok(())
+        }
+    };
     let mut final_turn = crate::db::turns::get(db, &turn_id)
         .await?
         .ok_or(sqlx::Error::RowNotFound)?;

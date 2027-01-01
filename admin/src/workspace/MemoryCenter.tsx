@@ -1,3 +1,4 @@
+import { localizedLabels, tr } from "@/i18n";
 import { useBotNames } from "./useBotNames";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -18,9 +19,9 @@ import { useProgressRefresh } from "./useProgressRefresh";
 import "./upgrade.css";
 
 const path="/v1/memory-control";
-const sources:Record<string,string>={manual:"手动添加",auto:"自动记忆",conversation:"对话建议",confirmed:"确认偏好",correction:"手动纠正",scope:"调整范围"};
-const states:Record<string,string>={pending:"待确认",active:"已生效",scheduled:"待生效",expired:"已到期"};
-const source=(s:string)=>sources[s]??"来源未知";
+const sources:Record<string,string>=localizedLabels({manual:"手动添加",auto:"自动记忆",conversation:"对话建议",confirmed:"确认偏好",correction:"手动纠正",scope:"调整范围"});
+const states:Record<string,string>=localizedLabels({pending:"待确认",active:"已生效",scheduled:"待生效",expired:"已到期"});
+const source=(s:string)=>sources[s]??tr("来源未知");
 const local=(s:string|null)=>{
  if (!s) return "";
  const d=new Date(s);
@@ -43,7 +44,7 @@ function Entry({m,data,bots,botName,reload,focus}:{
     ...bots.filter(b=>b.id!==m.bot_id).map(b=>({team_id:"",bot_id:b.id,label:botName(b.id)})),
     ...data.destinations.map(g=>({team_id:g.team_id,bot_id:g.bot_id,label:g.name+" · "+botName(g.bot_id)})),
  ];
- const label=(g:MemoryGrant)=>places.find(d=>key(d)===key(g))?.label??"已归档成员";
+ const label=(g:MemoryGrant)=>places.find(d=>key(d)===key(g))?.label??tr("已归档成员");
  const allowed=places.filter(d=>grants.some(g=>key(g)===key(d)));
  const action=(remove:boolean)=>run(async()=>{
     const body:Partial<MemoryEdit>={id:m.entry.id,bot_id:m.bot_id,revision:m.revision,confirm:true,
@@ -56,47 +57,47 @@ function Entry({m,data,bots,botName,reload,focus}:{
    <div className="up-row up-spread">
      <strong>{botName(m.bot_id)}</strong>
      <div className="up-row"><span className="up-tag" data-state={m.state==="active"?"ready":"paused"}>{states[m.state]}</span>
-       {m.syncing&&<small>待同步</small>}</div>
+       {m.syncing&&<small>{tr("待同步")}</small>}</div>
    </div>
-   {old&&<p className="up-meta">当前偏好 · {old.entry.content}</p>}
+   {old&&<p className="up-meta">{tr("当前偏好 · {0}", old.entry.content)}</p>}
    <p className="up-body">{m.entry.content}</p>
-   <small>{source(m.entry.source)} · {formatDate(m.entry.updated_at)} · {m.scope.length?"共享给 "+m.scope.map(label).join("、"):"当前助手私有"}
-     {m.valid_from&&" · "+formatDate(m.valid_from)+" 起"}
-     {m.expires_at&&" · "+formatDate(m.expires_at)+" 到期"}</small>
-   <details className="up-detail"><summary>来源和变更</summary>
+   <small>{source(m.entry.source)} · {formatDate(m.entry.updated_at)} · {m.scope.length?tr("共享给 ")+m.scope.map(label).join(tr("、")):tr("当前助手私有")}
+     {m.valid_from&&" · "+formatDate(m.valid_from)+tr(" 起")}
+     {m.expires_at&&" · "+formatDate(m.expires_at)+tr(" 到期")}</small>
+   <details className="up-detail"><summary>{tr("来源和变更")}</summary>
      <div className="up-stack">
-       <small>v{m.revision} · 添加于 {formatDate(m.entry.created_at)}{m.last_used_at&&<> · 上次使用 {formatDate(m.last_used_at)}</>}{m.confirmed_at&&" · 确认于 "+formatDate(m.confirmed_at)}</small>
+       <small>{tr("v{0} · 添加于 {1}", m.revision, formatDate(m.entry.created_at))}{m.last_used_at&&<>{tr(" · 上次使用 {0}", formatDate(m.last_used_at))}</>}{m.confirmed_at&&tr(" · 确认于 ")+formatDate(m.confirmed_at)}</small>
        {m.history.map(h=><div className="up-row" key={h.revision}>
          <span>v{h.revision} · {source(h.source)} · {formatDate(h.changed_at)}</span>
-         {h.conversation_id&&<Link className="up-link" to={"/conversations/"+encodeURIComponent(h.conversation_id)}>来源对话</Link>}
+         {h.conversation_id&&<Link className="up-link" to={"/conversations/"+encodeURIComponent(h.conversation_id)}>{tr("来源对话")}</Link>}
        </div>)}
-       {m.history.length===0&&m.entry.source_conversation_id&&<Link className="up-link" to={"/conversations/"+encodeURIComponent(m.entry.source_conversation_id)}>来源对话</Link>}
+       {m.history.length===0&&m.entry.source_conversation_id&&<Link className="up-link" to={"/conversations/"+encodeURIComponent(m.entry.source_conversation_id)}>{tr("来源对话")}</Link>}
      </div>
    </details>
    {error&&<ErrorBanner message={error}/>}
    {mode==="edit"?<form className="up-form up-divider" onSubmit={e=>{e.preventDefault();void action(false);}}>
-     <label className="up-field">偏好内容<Textarea required maxLength={4000} value={value} onChange={e=>setValue(e.target.value)}/></label>
+     <label className="up-field">{tr("偏好内容")}<Textarea required maxLength={4000} value={value} onChange={e=>setValue(e.target.value)}/></label>
      <div className="up-grid">
-       <label className="up-field">生效时间<Input type="datetime-local" value={start} onChange={e=>setStart(e.target.value)}/></label>
-       <label className="up-field">到期时间<Input type="datetime-local" value={end} onChange={e=>setEnd(e.target.value)}/></label>
+       <label className="up-field">{tr("生效时间")}<Input type="datetime-local" value={start} onChange={e=>setStart(e.target.value)}/></label>
+       <label className="up-field">{tr("到期时间")}<Input type="datetime-local" value={end} onChange={e=>setEnd(e.target.value)}/></label>
      </div>
-     {places.length>0&&<fieldset><legend>同时共享给</legend>
+     {places.length>0&&<fieldset><legend>{tr("同时共享给")}</legend>
        <div className="up-grid">{places.map(g=><label className="up-check" key={key(g)}>
          <input type="checkbox" checked={allowed.includes(g)}
            onChange={e=>select(e.target.checked?[...grants,g]:grants.filter(k=>key(k)!==key(g)))}/>{g.label}</label>)}</div>
      </fieldset>}
      <div className="up-row">
        <Button type="submit" variant="primary" loading={busy} disabled={!value.trim()}>
-         {old||value!==m.entry.content?"确认替换":m.state==="pending"?"确认记忆":"保存范围"}</Button>
-       <Button type="button" onClick={()=>change("read")} disabled={busy}>取消</Button>
+         {old||value!==m.entry.content?tr("确认替换"):m.state==="pending"?tr("确认记忆"):tr("保存范围")}</Button>
+       <Button type="button" onClick={()=>change("read")} disabled={busy}>{tr("取消")}</Button>
      </div>
    </form>:mode==="remove"?<div className="up-row">
-     <span>删除这条记忆和共享授权</span>
-     <Button loading={busy} onClick={()=>action(true)}>确认删除</Button><Button disabled={busy} onClick={()=>change("read")}>取消</Button>
+     <span>{tr("删除这条记忆和共享授权")}</span>
+     <Button loading={busy} onClick={()=>action(true)}>{tr("确认删除")}</Button><Button disabled={busy} onClick={()=>change("read")}>{tr("取消")}</Button>
    </div>:<div className="up-row">
      <Button size="sm" onClick={()=>{setValue(m.entry.content);select(m.scope);setStart(local(m.valid_from));setEnd(local(m.expires_at));change("edit");}}>
-       {m.state==="pending"?"核对建议":"纠正或共享"}</Button>
-     <Button size="sm" variant="ghost" onClick={()=>change("remove")}>删除</Button>
+       {m.state==="pending"?tr("核对建议"):tr("纠正或共享")}</Button>
+     <Button size="sm" variant="ghost" onClick={()=>change("remove")}>{tr("删除")}</Button>
    </div>}
  </article>;
 }
@@ -105,8 +106,8 @@ export function MemoryEmpty() {
   return (
     <EmptyState
       icon={Brain}
-      title="暂无长期记忆"
-      description={<>启用<Link className="text-primary hover:underline" to="/settings">自动记忆</Link>时，助手会从对话和任务中记住你的偏好、项目约定和常用环境。</>}
+      title={tr("暂无长期记忆")}
+      description={<>{tr("启用 ")}<Link className="text-primary hover:underline" to="/settings">{tr("自动记忆")}</Link>{tr("时，助手会从对话和任务中记住你的偏好、项目约定和常用环境。")}</>}
     />
   );
 }
@@ -119,7 +120,7 @@ export function MemoryCenterPage(){
   const [filter,choose]=useState("");
   const [q,search]=useState("");
   const [note,notice]=useState("");
-  useDocumentTitle("记忆");
+  useDocumentTitle(tr("记忆"));
   const bots=useAsync(signal=>api.get<Bot[]>("/v1/bots",token!,undefined,signal),[token],"bots");
   const list=useAsync(signal=>api.get<MemoryCenter>(path,token!,undefined,signal),[token]);
   const {run,busy,error}=useAction(list.reload);
@@ -127,38 +128,38 @@ export function MemoryCenterPage(){
   useProgressRefresh(list.reload,list.loading,data?.pending_sync?5000:30000);
   const options=bots.data??[];
   const botNames=useBotNames(bots.data);
-  const botName=(id:string)=>botNames.get(id)??"已归档助手";
+  const botName=(id:string)=>botNames.get(id)??tr("已归档助手");
   const shown=data?.entries.filter(m=>(!focus||m.entry.id===focus)&&(!filter||m.bot_id===filter)&&m.entry.content.toLowerCase().includes(q.toLowerCase().trim()))??[];
   const apply=(body:Partial<MemoryEdit>)=>run(async()=>{
     notice("");
     const result=await api.post<MemoryReceipt>(path,token!,body);
-    if(body.action==="sync")notice("已同步 "+result.changed+" 项");
-    else if(body.action==="reindex")notice("已核对 "+result.changed+" 条有效记忆");
+    if(body.action==="sync")notice(tr("已同步 ")+result.changed+tr(" 项"));
+    else if(body.action==="reindex")notice(tr("已核对 ")+result.changed+tr(" 条有效记忆"));
   });
   return <div className="up-page animate-fade-up">
-    <PageHeader title="记忆" actions={
-      <button className="ws-icon" aria-label="刷新记忆" onClick={list.reload}><RefreshCw size={16} strokeWidth={1.5}/></button>
+    <PageHeader title={tr("记忆")} actions={
+      <button className="ws-icon" aria-label={tr("刷新记忆")} onClick={list.reload}><RefreshCw size={16} strokeWidth={1.5}/></button>
     }/>
     {(error||list.error||bots.error)&&<ErrorBanner message={(error||list.error||bots.error)!} onRetry={list.reload}/>}
     {data&&<>
       <div className="up-row up-spread">
         {data.available?<label className="up-check"><input type="checkbox" checked={data.inject} disabled={busy}
-          onChange={e=>apply({action:"inject",revision:data.revision,inject:e.target.checked})}/>自动使用有效记忆</label>:<span>自动使用已暂停</span>}
+          onChange={e=>apply({action:"inject",revision:data.revision,inject:e.target.checked})}/>{tr("自动使用有效记忆")}</label>:<span>{tr("自动使用已暂停")}</span>}
         <div className="up-row">
-          {data.pending_sync>0&&<><span className="up-tag" data-state="paused">待同步 {data.pending_sync} 项</span>
-            {data.external&&<Button size="sm" disabled={busy} onClick={()=>apply({action:"sync"})}>重试同步</Button>}</>}
-          <Button variant="ghost" size="sm" disabled={busy} onClick={()=>apply({action:"reindex"})}>重建索引</Button>
+          {data.pending_sync>0&&<><span className="up-tag" data-state="paused">{tr("待同步 {0} 项", data.pending_sync)}</span>
+            {data.external&&<Button size="sm" disabled={busy} onClick={()=>apply({action:"sync"})}>{tr("重试同步")}</Button>}</>}
+          <Button variant="ghost" size="sm" disabled={busy} onClick={()=>apply({action:"reindex"})}>{tr("重建索引")}</Button>
         </div>
       </div>
       {note&&<p className="up-meta" role="status">{note}</p>}
-      {focus?<button className="up-link" onClick={()=>setParams({})}>查看全部记忆</button>:<div className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-2 sm:max-w-lg">
-        <Select value={filter} aria-label="按助手筛选" onChange={e=>choose(e.target.value)}><option value="">全部助手</option>
+      {focus?<button className="up-link" onClick={()=>setParams({})}>{tr("查看全部记忆")}</button>:<div className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-2 sm:max-w-lg">
+        <Select value={filter} aria-label={tr("按助手筛选")} onChange={e=>choose(e.target.value)}><option value="">{tr("全部助手")}</option>
           {options.map(b=><option key={b.id} value={b.id}>{botName(b.id)}</option>)}</Select>
-        <Input aria-label="搜索记忆" placeholder="搜索记忆" value={q} onChange={e=>search(e.target.value)}/>
+        <Input aria-label={tr("搜索记忆")} placeholder={tr("搜索记忆")} value={q} onChange={e=>search(e.target.value)}/>
       </div>}
       {shown.map(m=><Entry key={m.entry.id+"-"+m.revision} m={m} data={data} bots={options} botName={botName} reload={()=>{markHandled(m.entry.id);list.reload();}} focus={!!focus&&focus!==handled}/>)}
       {!shown.length&&(focus||q||filter||!data.available
-        ? <p className="up-meta">{focus?"这条记忆已更新，可查看全部记忆。":q||filter?"没有匹配的记忆":"暂无记忆"}</p>
+        ? <p className="up-meta">{focus?tr("这条记忆已更新，可查看全部记忆。"):q||filter?tr("没有匹配的记忆"):tr("暂无记忆")}</p>
         : <MemoryEmpty/>)}
     </>}
   </div>;
@@ -169,8 +170,8 @@ function Used({task}:{task:string}){
   return <div className="up-stack">
     {list.error&&<ErrorBanner message={list.error} onRetry={list.reload}/>}
     {list.data?.map(m=><div className="up-row" key={m.memory_id+"-"+m.revision}>
-      <span className="up-tag">v{m.revision}</span><span>{m.content??"记忆已更新或移出使用范围"}</span>
-      {m.content&&<Link className="up-link" to={"/memories?id="+m.memory_id}>纠正</Link>}
+      <span className="up-tag">v{m.revision}</span><span>{m.content??tr("记忆已更新或移出使用范围")}</span>
+      {m.content&&<Link className="up-link" to={"/memories?id="+m.memory_id}>{tr("纠正")}</Link>}
     </div>)}
   </div>;
 }
@@ -179,7 +180,7 @@ export function MemoryUse({task}:{task:string}){
   const [open,expand]=useState(false);
   if(!me?.capabilities?.some(c=>["memory_control","memory_history"].includes(c)))return null;
   return <div className="up-stack">
-    <button type="button" className="up-link" aria-expanded={open} onClick={()=>expand(!open)}>本次使用的记忆<ChevronDown size={16} strokeWidth={1.5}/></button>
+    <button type="button" className="up-link" aria-expanded={open} onClick={()=>expand(!open)}>{tr("本次使用的记忆")}<ChevronDown size={16} strokeWidth={1.5}/></button>
     {open&&<Used task={task}/>}
   </div>;
 }

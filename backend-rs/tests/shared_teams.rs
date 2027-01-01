@@ -141,6 +141,59 @@ impl Test {
 }
 
 #[tokio::test]
+async fn shared_team_avatars_follow_active_membership_and_account_changes() {
+    use base64::prelude::{BASE64_STANDARD, Engine};
+
+    let t = Test::new().await;
+    let room = t.room().await;
+    let mut data = Vec::new();
+    let mut encoder = png::Encoder::new(&mut data, 128, 128);
+    encoder.set_color(png::ColorType::Rgb);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&[120; 128 * 128 * 3]).unwrap();
+    writer.finish().unwrap();
+    let png = format!("data:image/png;base64,{}", BASE64_STANDARD.encode(data));
+    let save = |token, value: &str| {
+        t.call(
+            token,
+            "PUT",
+            "/v1/settings",
+            json!({"values":{"user_avatar":value}}),
+            200,
+        )
+    };
+    let saved = save("a", &png).await;
+    let id = saved["user_avatar"].as_str().unwrap();
+    assert!(id.starts_with("photo:"));
+    let photo = format!("/v1/avatars/{id}");
+    save("b", "face:4").await;
+    let invited = t.get("a", &room, 200).await;
+    assert_eq!(invited["people"][1]["avatar"], Value::Null);
+    t.get("b", &photo, 404).await;
+    t.join("b", &room).await;
+    let active = t.get("b", &room, 200).await;
+    assert_eq!(active["people"][0]["avatar"], id);
+    assert_eq!(active["people"][1]["avatar"], "face:4");
+    t.get("b", &photo, 200).await;
+    t.get("c", &photo, 404).await;
+    t.post(
+        "a",
+        &format!("{room}/people"),
+        json!({"action":"remove","person_id":active["membership_id"]}),
+        200,
+    )
+    .await;
+    t.get("b", &photo, 404).await;
+    save("a2", "face:24").await;
+    assert_eq!(t.get("a", "/v1/me", 200).await["user"]["avatar"], "face:24");
+    assert_eq!(
+        t.get("a", &room, 200).await["people"][0]["avatar"],
+        "face:24"
+    );
+    t.get("a", &photo, 404).await;
+}
+
+#[tokio::test]
 async fn shared_team_rejects_decisions_for_replaced_invitations_and_roles() {
     let t = Test::new().await;
     let room = t.room().await;

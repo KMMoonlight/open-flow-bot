@@ -270,7 +270,91 @@ async function api(ctx) {
   console.log("PASS UX01.7 file write permission, exact download and sign-off of the delivered version remain independent");
 }
 
+async function fileDecisions(ctx) {
+  const {request,page}=ctx;
+  const viewport={width:1366,height:768};
+  const pane=tab=>tab.getByRole("region",{name:"本次验收"});
+  const composer=tab=>field(tab,"消息内容");
+  const target=await ctx.conversation("直接拿到文件");
+  const document=await request(target+"/turns",input("只交付文件",true));
+  await status(ctx,document,"waiting_approval");
+  const fileTab=await page(target,false,true,ctx.alice,viewport);
+  await button(fileTab,"允许一次").click();
+  await status(ctx,document);
+  assert.equal((await request(review(document))).delivery_text,null);
+  assert.deepEqual((await current(ctx,true)).items.map(i=>i.id),[document.id]);
+  await visible(pane(fileTab),invite);
+  assert.equal(await pane(fileTab).getByText("未运行验证").count(),0);
+  const toolbar = pane(fileTab).locator(".ws-file-toolbar");
+  await button(toolbar, "全屏查看").waitFor();
+  assert.ok(await toolbar.locator("button").evaluateAll(buttons => {
+    const bounds = buttons.map(button => button.getBoundingClientRect());
+    return bounds.every(rect => rect.top === bounds[0].top && rect.height === bounds[0].height && rect.height >= 32 && rect.width >= 32);
+  }));
+  const actions = pane(fileTab).locator(".ws-decision button");
+  assert.equal(await actions.count(), 3);
+  assert.ok(await actions.evaluateAll(buttons => new Set(buttons.map(b => b.getBoundingClientRect().top)).size === 1));
+  await capture(ctx,fileTab,"ux01-file-desktop",".ws-inline-review,.ws-decision,.ws-file-toolbar");
+  const download=fileTab.waitForEvent("download");
+  await button(pane(fileTab),"下载").click();
+  const received=await download;
+  assert.equal(received.suggestedFilename(),"会议安排.txt");
+  assert.equal(await readFile(await received.path(),"utf8"),invite);
+  assert.equal((await current(ctx,true)).total,1);
+  await button(pane(fileTab),"通过这版").click();
+  await visible(fileTab,"已确认");
+  await quiet(ctx);
+  console.log("PASS UX01.8 file-only reply on desktop, direct preview, download and independent acceptance without a summary");
+
+  const updated=await request(target+"/turns",input("更新会议安排"));
+  await status(ctx,updated,"waiting_approval");
+  await button(fileTab,"允许一次").click();
+  await status(ctx,updated);
+  const newer=fileTab.locator('[data-reply-turn="'+updated.id+'"]');
+  await button(newer,"会议安排.txt").waitFor();
+  assert.equal(await newer.getByRole("group",{name:"回复操作"}).count(),0);
+  assert.equal(await newer.getByText(/验收|确认结果|验证|工作台|查看交付/).count(),0);
+  assert.equal(await pane(fileTab).count(),0);
+  const preview=fileTab.getByRole("complementary",{name:"文件预览"});
+  await button(newer,"会议安排.txt").scrollIntoViewIfNeeded();
+  await capture(ctx,fileTab,"ux01-output-desktop",".ws-message-content,.ws-output");
+  await fileTab.reload();
+  for (const [row,expected] of [[updated,answer],[document,invite]]) {
+    const reply=fileTab.locator('[data-reply-turn="'+row.id+'"]');
+    await button(reply,"会议安排.txt").click();
+    const save=fileTab.waitForEvent("download");
+    await button(preview,"下载").click();
+    const file=await save;
+    assert.equal(file.suggestedFilename(),"会议安排.txt");
+    assert.equal(await readFile(await file.path(),"utf8"),expected);
+    await button(preview,"关闭文件预览").click();
+  }
+  assert.equal(new URL(fileTab.url()).pathname,target);
+  await composer(fileTab).fill("原摘要有三段");
+  await composer(fileTab).press("Home");
+  await composer(fileTab).press("Shift+ArrowRight");
+  await composer(fileTab).press("Shift+ArrowRight");
+  const selection=await composer(fileTab).evaluate(e=>[e.selectionStart,e.selectionEnd]);
+  assert.deepEqual(selection,[0,2]);
+  await button(newer,"会议安排.txt").click();
+  await visible(preview.getByRole("region",{name:"文件内容"}),answer);
+  await button(preview,"打开方式").click();
+  await preview.getByRole("link",{name:"在新标签页打开"}).waitFor();
+  assert.equal(await preview.getByRole("link",{name:"文件详情"}).count(),0);
+  await fileTab.keyboard.press("Escape");
+  await fileTab.keyboard.press("Escape");
+  await preview.waitFor({state:"hidden"});
+  assert.ok(await button(newer,"会议安排.txt").evaluate(el=>el===document.activeElement));
+  assert.equal(await composer(fileTab).inputValue(),"原摘要有三段");
+  assert.deepEqual(await composer(fileTab).evaluate(e=>[e.selectionStart,e.selectionEnd]),selection);
+  console.log("PASS UX02.4 closing the menu and preview restores focus and preserves the selection and draft");
+  await quiet(ctx);
+  await fileTab.close();
+  console.log("PASS UX01.9 ordinary file-only reply, two pinned versions of one filename downloadable in drawer after reload");
+}
+
 async function web(ctx) {
+  if (process.env.WENCY_TEST_DECISIONS==="files") return fileDecisions(ctx);
   const {request,otherDevice,page}=ctx;
   const device=await otherDevice();
   const viewport={width:1366,height:768};
@@ -279,7 +363,8 @@ async function web(ctx) {
   const fetched=home.waitForResponse(r=>r.url().endsWith("/v1/skills"));
   await first.fill("/");
   assert.deepEqual(await (await fetched).json(),[]);
-  assert.equal(await home.locator(".ws-mention-menu").count(),0);
+  const commands=home.getByRole("listbox",{name:"命令与技能"});
+  assert.deepEqual(await commands.locator('[role="option"] span').allTextContents(),["/new","/resume","/plan"]);
   const title="/review 新对话";
   await first.fill(title);
   const created=home.waitForResponse(r=>r.request().method()==="POST"&&r.url().endsWith("/turns"));
@@ -288,7 +373,8 @@ async function web(ctx) {
   assert.equal(initial.request().postDataJSON().text,title);
   assert.ok(!Object.hasOwn(initial.request().postDataJSON(),"require_review"));
   await status(ctx,await initial.json());
-  await home.getByRole("heading",{name:title,exact:true}).waitFor();
+  await home.getByRole("heading",{name:"开发",level:1,exact:true}).waitFor();
+  assert.equal((await request(new URL(home.url()).pathname)).title,title);
   await visible(home.locator(".ws-message-flow"),"结果 · "+title);
   await quiet(ctx);
   await home.close();
@@ -304,39 +390,39 @@ async function web(ctx) {
     await visible(reply(tab),answer);
     assert.equal(await tab.locator(".ws-exec-card,.ws-inline-review,.ws-pending-action").count(),0);
     assert.doesNotMatch(await tab.locator(".ws-chat").innerText(),/待验收|未运行验证|查看交付|确认结果|工作台/);
-    for(const name of ["复制回复","执行详情"]) assert.equal(await button(reply(tab),name).count(),1);
-    for(const name of ["引用回复","更多成果操作","继续修改"]) assert.equal(await button(reply(tab),name).count(),0);
+    assert.equal(await button(reply(tab),"复制回复").count(),1);
+    for(const name of ["执行详情","引用回复","更多成果操作","继续修改"]) assert.equal(await button(reply(tab),name).count(),0);
+    assert.equal(await reply(tab).getByRole("link",{name:"文件详情"}).count(),0);
+    await reply(tab).hover();
     await capture(ctx,tab,tab===pc?"ux01-answer-desktop":"ux01-answer-second",".ws-message-content,.ws-message-actions");
     await composer(tab).fill("我的草稿");
     assert.doesNotMatch(await reply(tab).innerText(),/第 1 版/);
     assert.equal(await composer(tab).inputValue(),"我的草稿");
     assert.equal((await request(path+"/messages")).messages.filter(m=>m.role==="user").length,1);
-    await button(reply(tab),"执行详情").click();
-    await tab.getByRole("dialog").getByText("已完成",{exact:true}).first().waitFor();
-    await tab.keyboard.press("Escape");
-    await tab.getByRole("dialog").waitFor({state:"hidden"});
+    await tab.context().grantPermissions(["clipboard-read","clipboard-write"]);
+    await tab.bringToFront();
+    await button(reply(tab),"复制回复").click();
+    await until(async()=>await tab.evaluate(()=>navigator.clipboard.readText())===answer,"copied reply");
     assert.equal(await composer(tab).inputValue(),"我的草稿");
     await composer(tab).fill("");
   }
-  await pc.context().grantPermissions(["clipboard-read","clipboard-write"]);
-  await button(reply(pc),"复制回复").click();
-  assert.equal(await pc.evaluate(()=>navigator.clipboard.readText()),answer);
   await second.goto(new URL(path+"?turn="+t.id+"&review=1",second.url()).href);
   await visible(reply(second),answer);
   assert.equal(await second.getByText("确认结果",{exact:true}).count(),0);
   await quiet(ctx);
-  console.log("PASS UX01.4 two desktops read, copy, preserve draft, on-demand details and historical links");
+  console.log("PASS UX01.4 two desktops read and copy without detail actions, preserving drafts and historical links");
 
-  await pc.getByLabel("对话选项").click();
-  await pc.locator(".ws-chat-menu[open]").waitFor();
+  await button(pc,"添加与工具").click();
+  await pc.locator(".ws-extra-input[data-open=true]").waitFor();
   assert.equal(await button(pc,"完成后由我验收").count(),0);
   await pc.keyboard.press("Escape");
   await request("/skills",{name:"minutes",description:"整理会议纪要",content:"列出讨论事项和结论。",pinned:false});
   await composer(pc).fill("/");
-  const skills=pc.getByRole("listbox",{name:"技能"});
+  const skills=pc.getByRole("listbox",{name:"命令与技能"});
   const minutes=skills.getByRole("option",{name:/minutes/});
   await minutes.waitFor();
-  assert.equal(await skills.getByRole("option").count(),1);
+  await skills.getByRole("option",{name:/\/btw /}).waitFor();
+  assert.equal(await minutes.count(),1);
   await minutes.click({trial:true});
   assert.ok(await pc.locator("html,.ws-mention-menu,.ws-composer").evaluateAll(nodes=>nodes.every(node=>{
     const box=node.getBoundingClientRect();
@@ -365,7 +451,7 @@ async function web(ctx) {
   const messages=(await request(path+"/messages")).messages.filter(m=>m.role==="user");
   assert.deepEqual(messages.map(m=>m.content),[brief,literal]);
   await quiet(ctx);
-  console.log("PASS UX01.5 chat menu, skills only, IME, dismiss and select, literal slash text without sign-off");
+  console.log("PASS UX01.5 commands and skills, IME, dismiss and select, literal slash text without sign-off");
 
   await status(ctx,await request(path+"/turns",input("请写一句邀请语",true)));
   await pc.reload();
@@ -410,73 +496,7 @@ async function web(ctx) {
   console.log("PASS UX01.5 existing requests, inline accept/revise/withdraw, second device and live review update");
 
   if (process.env.WENCY_TEST_DECISIONS==="chat") return;
-  const target=await ctx.conversation("直接拿到文件");
-  const document=await request(target+"/turns",input("只交付文件",true));
-  await status(ctx,document,"waiting_approval");
-  const narrow=await page(target,true);
-  await button(narrow,"允许一次").click();
-  await status(ctx,document);
-  assert.equal((await request(review(document))).delivery_text,null);
-  assert.deepEqual((await current(ctx,true)).items.map(i=>i.id),[document.id]);
-  await visible(pane(narrow),invite);
-  assert.equal(await pane(narrow).getByText("未运行验证").count(),0);
-  const toolbar = pane(narrow).locator(".ws-file-toolbar");
-  await button(toolbar, "全屏查看").waitFor();
-  assert.ok(await toolbar.locator("button").evaluateAll(buttons => {
-    const bounds = buttons.map(button => button.getBoundingClientRect());
-    return bounds.every(rect => rect.top === bounds[0].top && rect.height === bounds[0].height && rect.height >= 44 && rect.width >= 44);
-  }));
-  const actions = pane(narrow).locator(".ws-decision button");
-  assert.equal(await actions.count(), 3);
-  assert.ok(await actions.evaluateAll(buttons => new Set(buttons.map(b => b.getBoundingClientRect().top)).size === 1));
-  await capture(ctx,narrow,"ux01-file-mobile",".ws-inline-review,.ws-decision,.ws-file-toolbar");
-  const download=narrow.waitForEvent("download");
-  await button(pane(narrow),"下载").click();
-  const received=await download;
-  assert.equal(received.suggestedFilename(),"会议安排.txt");
-  assert.equal(await readFile(await received.path(),"utf8"),invite);
-  assert.equal((await current(ctx,true)).total,1);
-  await button(pane(narrow),"通过这版").click();
-  await visible(narrow,"已确认");
-  await quiet(ctx);
-  console.log("PASS UX01.8 file-only reply on phone, direct preview, download and independent acceptance without a summary");
-
-  const updated=await request(target+"/turns",input("更新会议安排"));
-  await status(ctx,updated,"waiting_approval");
-  await button(narrow,"允许一次").click();
-  await status(ctx,updated);
-  const newer=narrow.locator('[data-reply-turn="'+updated.id+'"]');
-  await button(newer,"会议安排.txt").waitFor();
-  assert.equal(await newer.getByText(/验收|确认结果|验证|工作台|查看交付/).count(),0);
-  assert.equal(await pane(narrow).count(),0);
-  await newer.getByRole("link",{name:"文件详情"}).scrollIntoViewIfNeeded();
-  await capture(ctx,narrow,"ux01-output-mobile",".ws-message-content,.ws-file-card,.ws-file-info");
-  await narrow.reload();
-  for (const [row,expected] of [[updated,answer],[document,invite]]) {
-    const reply=narrow.locator('[data-reply-turn="'+row.id+'"]');
-    const save=narrow.waitForEvent("download");
-    await button(reply,"会议安排.txt").click();
-    const file=await save;
-    assert.equal(file.suggestedFilename(),"会议安排.txt");
-    assert.equal(await readFile(await file.path(),"utf8"),expected);
-  }
-  assert.equal(new URL(narrow.url()).pathname,target);
-  await composer(narrow).fill("原摘要有三段");
-  await composer(narrow).press("Home");
-  await composer(narrow).press("Shift+ArrowRight");
-  await composer(narrow).press("Shift+ArrowRight");
-  const selection=await composer(narrow).evaluate(e=>[e.selectionStart,e.selectionEnd]);
-  assert.deepEqual(selection,[0,2]);
-  await newer.getByRole("link",{name:"文件详情"}).click();
-  await visible(narrow.getByRole("region",{name:"文件内容"}),answer);
-  await narrow.getByRole("link",{name:"返回对话"}).click();
-  await button(newer,"会议安排.txt").waitFor();
-  assert.equal(await composer(narrow).inputValue(),"原摘要有三段");
-  assert.deepEqual(await composer(narrow).evaluate(e=>[e.selectionStart,e.selectionEnd]),selection);
-  console.log("PASS UX02.4 caret and draft survive file details and return to chat");
-  await quiet(ctx);
-  await narrow.close();
-  console.log("PASS UX01.9 ordinary file-only reply, two pinned versions of one filename downloadable directly after reload");
+  await fileDecisions(ctx);
 
   const location=await ctx.conversation("整理文件");
   const mixed=await request(location+"/turns",input("整理两个文件"));

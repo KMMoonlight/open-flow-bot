@@ -120,12 +120,28 @@ class Deployment(unittest.TestCase):
             deploy.check_entry(":80", compose)
         output.assert_called_once_with([*compose, "port", "caddy", "80"], text=True)
         self.assertEqual(run.call_args.args[0][-1], "http://127.0.0.1:18080/v1/ready")
-        run.return_value = subprocess.CompletedProcess([], 0, b'{"status":"ready","gateway_only":true,"executor":null}\n200', b'')
+        ready = subprocess.CompletedProcess([], 0, b'{"status":"ready","gateway_only":true,"executor":null}\n200', b'')
+        run.side_effect = [
+            ready, subprocess.CompletedProcess([], 0, b'<html data-app="admin">\n200 http://127.0.0.1:18080/admin/'),
+            ready, subprocess.CompletedProcess([], 0, b'<html data-app="admin">\n200 https://bot.example.org:18443/admin/'),
+        ]
         deploy.check_entry(":80", compose)
+        self.assertEqual(run.call_args.args[0][-1], "http://127.0.0.1:18080/")
         output.return_value = "0.0.0.0:18443\n"
         deploy.check_entry("bot.example.org", compose)
         self.assertIn("bot.example.org:18443:127.0.0.1", run.call_args.args[0])
-        self.assertEqual(run.call_args.args[0][-1], "https://bot.example.org:18443/v1/ready")
+        self.assertEqual(run.call_args_list[-2].args[0][-1], "https://bot.example.org:18443/v1/ready")
+        self.assertEqual(run.call_args.args[0][-1], "https://bot.example.org:18443/")
+
+    @patch("deploy.subprocess.run")
+    def test_gateway_rejects_workspace_or_wrong_redirect(self, run):
+        base = "https://bot.example.org"
+        for page, route in (("workspace", "/"), ("workspace", "/admin/"), ("admin", "/login")):
+            with self.subTest(page=page, route=route):
+                response = f'<html data-app="{page}">\n200 {base}{route}'.encode()
+                run.return_value = subprocess.CompletedProcess([], 0, response)
+                with self.assertRaisesRegex(SystemExit, "管理后台"):
+                    deploy.check_gateway_admin(["curl"], base)
 
     @patch("deploy.subprocess.check_output")
     def test_failed_setup_stops_before_public_start(self, output):

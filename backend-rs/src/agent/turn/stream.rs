@@ -18,6 +18,7 @@ use crate::services::{hooks, tokens};
 use tokio::sync::mpsc;
 
 pub(crate) struct StreamInputs<'a> {
+    pub step: i64,
     pub delivery: Option<&'a Delivery>,
     pub used_memories: &'a [(String, i64)],
     pub model: &'a str,
@@ -25,6 +26,7 @@ pub(crate) struct StreamInputs<'a> {
     pub tools: &'a [Value],
     pub tool_tokens: i64,
     pub transform_hooks: bool,
+    pub buffer_reply: bool,
     pub estimated_input_tokens: i64,
     pub input_price: f64,
     pub output_price: f64,
@@ -32,11 +34,13 @@ pub(crate) struct StreamInputs<'a> {
     pub context_limits: crate::services::settings::ContextLimits,
 }
 
+#[derive(Clone)]
 pub(crate) struct ProviderCall {
     pub message_id: String,
     pub message_seq: i64,
     pub text: String,
     pub calls: Vec<ToolCall>,
+    pub masked_arguments: bool,
     pub reasoning: Vec<Value>,
 }
 
@@ -63,7 +67,9 @@ struct StepDraft<'a> {
     id: String,
     seq: Option<i64>,
     delivery: Option<&'a Delivery>,
+    buffer_reply: bool,
     only_context_rejections: bool,
+    masked_arguments: bool,
     context_rejected: bool,
 }
 
@@ -84,7 +90,9 @@ impl StepDraft<'_> {
     }
 
     async fn persist(&self, runtime: &AgentRuntime, text: &str) -> Result<()> {
-        if let Some(seq) = self.seq {
+        if !self.buffer_reply
+            && let Some(seq) = self.seq
+        {
             runtime.update_draft(seq, text).await?;
         }
         Ok(())
@@ -163,6 +171,8 @@ impl AgentRuntime {
         tool_count: usize,
         tools: &[Value],
         publish_deltas: bool,
+        record: i64,
+        step: i64,
     ) -> Result<AttemptRun> {
         let guard =
             match crate::services::redact::Redactor::load(&self.db, &self.config, &turn.user_id)
@@ -214,6 +224,10 @@ impl AgentRuntime {
                 guard.clean(&mut call.arguments);
                 call.raw_arguments = guard.text(&call.raw_arguments);
             }
+        }
+        if self.config.executions_for(&turn.user_id) {
+            crate::services::replay::capture(&self.db, record, step, &messages_task, tools, &guard)
+                .await?;
         }
         let tools_task = tools.to_vec();
         let model_task = plan.model.clone();
@@ -291,6 +305,13 @@ impl AgentRuntime {
                     }
                 }
                 _ = ticker.tick() => {
+                    if let Some(task)=crate::services::task_budget::current() && let Err(error)=task.remaining(){
+                        handle.abort();
+                        draft.persist(self,&text).await?;
+                        self.stop_owned(turn).await?;
+                        self.fail(turn,&error.to_string()).await?;
+                        return Ok(AttemptRun{text,calls,reasoning,usage:provider_usage,error:None,cancelled:true})
+                    }
                     if self.cancel_if_requested(turn).await? {
                         handle.abort();
                         draft.persist(self,&text).await?;
@@ -328,8 +349,10 @@ impl AgentRuntime {
         for call in &mut calls {
             let original = call.arguments.clone();
             guard.clean(&mut call.arguments);
+            let raw = guard.text(&call.raw_arguments);
+            draft.masked_arguments |= original != call.arguments || raw != call.raw_arguments;
             call.raw_arguments = if original == call.arguments {
-                guard.text(&call.raw_arguments)
+                raw
             } else {
                 call.arguments.to_string()
             };
@@ -485,7 +508,9 @@ impl AgentRuntime {
             id: Uuid::new_v4().simple().to_string(),
             seq: None,
             delivery: inputs.delivery,
+            buffer_reply: inputs.buffer_reply,
             only_context_rejections: true,
+            masked_arguments: false,
             context_rejected: false,
         };
         if inputs.delivery.is_none() && !draft.ensure(self, turn).await? {
@@ -543,9 +568,15 @@ impl AgentRuntime {
                         plan.messages.len(),
                         tool_count,
                         &plan.tools,
-                        !inputs.transform_hooks,
+                        !inputs.transform_hooks && !inputs.buffer_reply,
+                        record,
+                        inputs.step,
                     )
                     .await?;
+                if self.config.executions_for(&turn.user_id) {
+                    crate::services::replay::finish(&self.db, record, &run.text, &run.calls)
+                        .await?;
+                }
                 crate::db::model_choices::finish_attempt(
                     &self.db,
                     record,
@@ -648,7 +679,7 @@ impl AgentRuntime {
             {
                 text = apply_text_transform(&text, &replacement);
             }
-            if !text.is_empty() {
+            if !inputs.buffer_reply && !text.is_empty() {
                 self.bus.publish(WsFrame::Delta {
                     user_id: turn.user_id.clone(),
                     bot_id: turn.bot_id.clone(),
@@ -657,10 +688,13 @@ impl AgentRuntime {
                     delta: text.clone(),
                 });
             }
-            self.update_draft(message_seq, &text).await?;
+            if !inputs.buffer_reply {
+                self.update_draft(message_seq, &text).await?;
+            }
         }
 
         Ok(Some(ProviderCall {
+            masked_arguments: draft.masked_arguments,
             message_id,
             message_seq,
             text,

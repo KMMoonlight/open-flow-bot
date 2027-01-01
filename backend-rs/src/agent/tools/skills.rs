@@ -116,7 +116,7 @@ impl ToolRegistry {
                     .unwrap_or("");
                 let pinned = arguments.get("pinned").and_then(Value::as_bool);
                 let skill = skills.store(name, description, content, pinned, action == "create")?;
-                json!({"name": skill.name, "description": skill.description})
+                json!({"name": skill.name, "description": skill.description, "created": action == "create"})
             }
             "delete" => {
                 let deleted = skills.delete(name)?;

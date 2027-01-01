@@ -689,6 +689,14 @@ async fn execute_code_calls_tools_and_returns_only_printed_output() {
         serde_json::from_str(&last_tool_message(&setup.state, child).await).unwrap();
     assert_eq!(result["exit_code"], 0, "{result}");
     assert_eq!(result["tool_calls"], 2, "{result}");
+    let journal:Vec<(String,String)>=sqlx::query_as("SELECT json_extract(n.call_json,'$.name'),n.status FROM tool_runs n JOIN tool_runs p ON p.request_id=n.parent_request JOIN turns t ON t.id=n.turn_id WHERE t.conversation_id=? AND n.turn_id=p.turn_id ORDER BY n.rowid").bind(child).fetch_all(&setup.state.db).await.unwrap();
+    assert_eq!(
+        journal,
+        vec![
+            ("write_file".into(), "ok".into()),
+            ("read_file".into(), "ok".into())
+        ]
+    );
     let stdout = result["stdout"].as_str().unwrap();
     assert!(stdout.contains("hello bridge"), "{stdout}");
     assert!(

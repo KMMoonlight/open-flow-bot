@@ -1,3 +1,7 @@
+import { getLocale, localizedLabels, tr } from "@/i18n";
+import { LanguagePicker } from "@/components/LanguagePicker";
+import { desktop } from "@/desktop/bridge";
+import { UpdateSettings } from "@/desktop/UpdateViews";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Link, useOutlet } from "react-router-dom";
 import { ChevronRight, Monitor, Moon, Save, Sun } from "lucide-react";
@@ -26,10 +30,10 @@ import { modelTitle } from "@/reasoning";
 import type { Settings } from "@/types";
 
 const limits = [
-  { key: "max_steps", label: "最大执行步数", min: 1, max: 1000, step: 1 },
-  { key: "daily_token_budget", label: "每日 token 预算", min: 0, max: 1000000000000, step: 1 },
-  { key: "input_cost_per_million", label: "输入单价", min: 0, max: 1000000, step: "any" },
-  { key: "output_cost_per_million", label: "输出单价", min: 0, max: 1000000, step: "any" },
+  { key: "max_steps", get label() { return tr("最大执行步数"); }, min: 1, max: 1000, step: 1 },
+  { key: "daily_token_budget", get label() { return tr("每日 token 预算"); }, min: 0, max: 1000000000000, step: 1 },
+  { key: "input_cost_per_million", get label() { return tr("输入单价"); }, min: 0, max: 1000000, step: "any" },
+  { key: "output_cost_per_million", get label() { return tr("输出单价"); }, min: 0, max: 1000000, step: "any" },
 ] as const;
 
 type Limit = typeof limits[number];
@@ -38,13 +42,13 @@ function LimitField({ limit, value, change }: { limit: Limit; value: string; cha
   const { label, min, max, step } = limit;
   const [error, setError] = useState("");
   const problem = (input: HTMLInputElement) => input.validity.valid ? ""
-    : input.validity.valueMissing && !input.validity.badInput ? `请填写${label}`
-    : `请输入 ${min.toLocaleString("zh-CN")} 至 ${max.toLocaleString("zh-CN")} 之间的${step === 1 ? "整数" : "数值"}`;
+    : input.validity.valueMissing && !input.validity.badInput ? tr("请填写{0}", label)
+    : tr("请输入 {0} 至 {1} 之间的{2}", min.toLocaleString(getLocale()), max.toLocaleString(getLocale()), step === 1 ? tr("整数") : tr("数值"));
   const id = useId();
   const budget = limit.key === "daily_token_budget";
   return <Field error={error} label={<>
     <span id={id}>{label}</span>
-    {budget && <span id={id + "-hint"} className="font-normal text-ink-muted">（0 不限）</span>}
+    {budget && <span id={id + "-hint"} className="font-normal text-ink-muted">{tr("（0 不限）")}</span>}
   </>}>
     <Input type="number" required min={min} max={max} step={step} value={value}
       aria-labelledby={id} aria-describedby={budget ? id + "-hint" : undefined}
@@ -96,27 +100,27 @@ function toEdit(settings: Settings): EditState {
   };
 }
 
-const policies: Record<string, string> = {
+const policies: Record<string, string> = localizedLabels({
   smart: "帮我批准",
   dangerous: "高风险操作审批",
   strict: "高风险操作逐次审批",
   off: "关闭审批",
-};
+});
 
 function savedMessage(changes: Partial<Settings>, settings: Settings) {
   const labels = [];
-  if (changes.busy_send_mode) labels.push("执行中发送已改为" + (settings.busy_send_mode === "queue" ? "排队" : "补充本轮"));
-  if (changes.approval_mode) labels.push("工具审批已设置为「" + policies[settings.approval_mode] + "」");
-  if (changes.system_prompt !== undefined) labels.push("系统提示词已保存");
-  if (changes.model !== undefined) labels.push("账号偏好模型已更新");
-  if (changes.auto_memory !== undefined) labels.push(settings.auto_memory ? "自动记忆已开启" : "自动记忆已关闭");
-  if (changes.scheduler_paused !== undefined) labels.push(settings.scheduler_paused ? "定时调度已暂停" : "定时调度已恢复");
-  if (changes.always_allow_commands || changes.deny_commands) labels.push("命令规则已保存");
+  if (changes.busy_send_mode) labels.push(tr("执行中发送已改为") + (settings.busy_send_mode === "queue" ? tr("排队") : tr("补充本轮")));
+  if (changes.approval_mode) labels.push(tr("工具审批已设置为「{0}」", policies[settings.approval_mode]));
+  if (changes.system_prompt !== undefined) labels.push(tr("系统提示词已保存"));
+  if (changes.model !== undefined) labels.push(tr("账号偏好模型已更新"));
+  if (changes.auto_memory !== undefined) labels.push(settings.auto_memory ? tr("自动记忆已开启") : tr("自动记忆已关闭"));
+  if (changes.scheduler_paused !== undefined) labels.push(settings.scheduler_paused ? tr("定时调度已暂停") : tr("定时调度已恢复"));
+  if (changes.always_allow_commands || changes.deny_commands) labels.push(tr("命令规则已保存"));
   if (changes.daily_token_budget !== undefined) labels.push(settings.daily_token_budget
-    ? `每日预算已改为 ${settings.daily_token_budget.toLocaleString("zh-CN")} token` : "已取消每日 token 上限");
+    ? tr("每日预算已改为 {0} token", settings.daily_token_budget.toLocaleString(getLocale())) : tr("已取消每日 token 上限"));
   const savedLimits = limits.filter(({ key }) => key !== "daily_token_budget" && key in changes);
-  if (savedLimits.length) labels.push(savedLimits.map(item => item.label).join("、") + "已保存");
-  return labels.join("，") || "账号偏好已保存";
+  if (savedLimits.length) labels.push(tr("{0}已保存", savedLimits.map(item => item.label).join(tr("、"))));
+  return labels.join(tr("，")) || tr("账号偏好已保存");
 }
 
 function ThemeSettings() {
@@ -124,18 +128,18 @@ function ThemeSettings() {
   return (
     <section className="flex flex-wrap items-center justify-between gap-3 border-b border-hairline p-4">
       <div>
-        <h2 className="text-base font-semibold text-ink">外观主题</h2>
-        <p className="text-meta text-ink-muted">在本机立即生效</p>
+        <h2 className="text-base font-semibold text-ink">{tr("外观主题")}</h2>
+        <p className="text-meta text-ink-muted">{tr("在本机立即生效")}</p>
       </div>
       <Tabs
-        ariaLabel="外观主题"
+        ariaLabel={tr("外观主题")}
         className="[&_button>span]:inline-flex [&_button>span]:items-center [&_button>span]:gap-2"
         value={preference}
         onChange={setPreference}
         items={[
-          { value: "system", label: <><Monitor size={16} strokeWidth={1.5} />跟随系统</> },
-          { value: "light", label: <><Sun size={16} strokeWidth={1.5} />浅色</> },
-          { value: "dark", label: <><Moon size={16} strokeWidth={1.5} />深色</> },
+          { value: "system", label: <><Monitor size={16} strokeWidth={1.5} />{tr("跟随系统")}</> },
+          { value: "light", label: <><Sun size={16} strokeWidth={1.5} />{tr("浅色")}</> },
+          { value: "dark", label: <><Moon size={16} strokeWidth={1.5} />{tr("深色")}</> },
         ]}
       />
     </section>
@@ -160,7 +164,7 @@ export function SettingsPage() {
   const developerOptions = useRef<HTMLElement>(null);
   const returning = useRef(false);
   const pageClass = "animate-fade-up mx-auto max-w-3xl";
-  useDocumentTitle(detail ? "自动化钩子" : "偏好设置");
+  useDocumentTitle(detail ? tr("自动化钩子") : tr("偏好设置"));
 
   useEffect(() => {
     if (detail) {
@@ -243,41 +247,43 @@ export function SettingsPage() {
       <form onSubmit={save}>
         <div className="sticky top-0 z-10 bg-canvas pb-1">
           <PageHeader
-            title="偏好设置"
+            title={tr("偏好设置")}
             actions={
               <Button variant="primary" icon={Save} loading={busy} disabled={!dirty} type="submit">
-                保存偏好
+                {tr("保存偏好")}
               </Button>
             }
           />
           {error && <ErrorBanner message={error} />}
         </div>
         <div className="mb-4 break-all text-[13px] text-ink-muted">
-          当前账号 · {me?.user.name}{dirty && !busy && " · 有未保存的修改"}
+          {tr("当前账号 · ")}{me?.user.name}{dirty && !busy && tr(" · 有未保存的修改")}
         </div>
         <Card className="overflow-hidden">
           <ThemeSettings />
+          <LanguagePicker expanded />
+          {desktop?.updates && <UpdateSettings updates={desktop.updates} />}
           {settings.loading ? <LoadingRows rows={8} columns={2} /> : settings.error || !form ? (
             <div className="p-4">
-              <ErrorBanner message={settings.error ?? "请重新加载设置"} onRetry={settings.reload} />
+              <ErrorBanner message={settings.error ?? tr("请重新加载设置")} onRetry={settings.reload} />
             </div>
           ) : <>
           {!!menu.data?.options.length&&<div className="p-4">
-            <Field label="账号偏好模型">
-              <Select aria-label="账号偏好模型" value={form.model_provider+"/"+form.model} onChange={e=>{
+            <Field label={tr("账号偏好模型")}>
+              <Select aria-label={tr("账号偏好模型")} value={form.model_provider+"/"+form.model} onChange={e=>{
                 const chosen=menu.data?.options.find(c=>c.provider+"/"+c.model===e.target.value);
                 if(chosen)setDraft({...form,model_provider:chosen.provider,model:chosen.model});
               }}>
                 {!menu.data.options.some(c=>c.provider===form.model_provider&&c.model===form.model)&&
-                  <option value={form.model_provider+"/"+form.model}>{form.model||"使用服务默认模型"}</option>}
+                  <option value={form.model_provider+"/"+form.model}>{form.model||tr("使用服务默认模型")}</option>}
                 {menu.data.options.map(c=><option key={c.provider+"/"+c.model} value={c.provider+"/"+c.model}>{modelTitle(c.model, c.name, c.provider)}</option>)}
               </Select>
             </Field>
           </div>}
           {followUps && <fieldset className="ws-follow-settings border-b border-hairline p-4">
-            <legend>任务执行中发送消息</legend>
+            <legend>{tr("任务执行中发送消息")}</legend>
             <div>
-              {([["queue", "排队"], ["direct", "补充本轮"]] as const).map(([mode, label]) =>
+              {([["queue", tr("排队")], ["direct", tr("补充本轮")]] as const).map(([mode, label]) =>
                 <label key={mode}>
                   <input type="radio" name="busy_send_mode" value={mode} aria-label={label}
                     checked={form.busy_send_mode === mode} onChange={() => set("busy_send_mode", mode)} />
@@ -287,10 +293,10 @@ export function SettingsPage() {
           </fieldset>}
           <section className="border-b border-hairline p-4">
             <h2 className="text-base font-semibold text-ink">
-              审批与自主性
+              {tr("审批与自主性")}
             </h2>
             <div className="mt-2 sm:flex sm:items-center sm:gap-8">
-              <Field label="审批模式" className="sm:grid sm:flex-1 sm:grid-cols-[auto_minmax(0,1fr)] sm:items-center sm:gap-4 sm:[&>.label]:mb-0">
+              <Field label={tr("审批模式")} className="sm:grid sm:flex-1 sm:grid-cols-[auto_minmax(0,1fr)] sm:items-center sm:gap-4 sm:[&>.label]:mb-0">
                 <Select
                   value={form.approval_mode}
                   aria-describedby={form.approval_mode === "smart" ? "smart-review-help" : undefined}
@@ -303,34 +309,34 @@ export function SettingsPage() {
                 <Toggle
                   checked={form.auto_memory}
                   onChange={(value) => set("auto_memory", value)}
-                  label="自动记忆"
+                  label={tr("自动记忆")}
                 />
                 <Toggle
                   checked={form.scheduler_paused}
                   onChange={(value) => set("scheduler_paused", value)}
-                  label="暂停调度器"
+                  label={tr("暂停调度器")}
                 />
               </div>
             </div>
             {form.approval_mode === "smart" && (
               <p id="smart-review-help" className="mt-2 text-[13px] text-ink-muted">
-                普通搜索和读取直接执行。部分操作会额外调用当前模型，结合你的请求判断。涉及敏感权限或判断不明确时，由你确认。
+                {tr("普通搜索和读取直接执行。部分操作会额外调用当前模型，结合你的请求判断。涉及敏感权限或判断不明确时，由你确认。")}
               </p>
             )}
             <p className="mt-2 text-[13px] text-ink-muted">
-              自动记忆会从对话和任务中提炼长期偏好与项目约定，可能额外调用模型。关闭后仍可使用已有记忆。
+              {tr("自动记忆会从对话和任务中提炼长期偏好与项目约定，可能额外调用模型。关闭后仍可使用已有记忆。")}
             </p>
           </section>
 
           <NotificationSettings />
           <section ref={developerOptions} aria-labelledby="developer-options" className="border-b border-hairline px-4 py-2 sm:flex sm:items-center sm:justify-between sm:gap-4">
             <div className="flex items-center justify-between gap-4">
-              <h2 id="developer-options" className="text-base font-semibold text-ink">开发者选项</h2>
-              <Toggle checked={devMode} onChange={setDevMode} ariaLabel="开发者选项" />
+              <h2 id="developer-options" className="text-base font-semibold text-ink">{tr("开发者选项")}</h2>
+              <Toggle checked={devMode} onChange={setDevMode} ariaLabel={tr("开发者选项")} />
             </div>
             {devMode && (
               <Link to="hooks" className="flex min-h-11 items-center justify-between gap-2 text-[13px] font-medium text-ink hover:text-primary">
-                自动化钩子
+                {tr("自动化钩子")}
                 <ChevronRight size={16} strokeWidth={1.5} className="text-ink-muted" aria-hidden="true" />
               </Link>
             )}
@@ -338,20 +344,20 @@ export function SettingsPage() {
 
           <section className="border-b border-hairline p-4">
             <h2 className="text-base font-semibold text-ink">
-              助手行为
+              {tr("助手行为")}
             </h2>
             <div className="mt-2 space-y-3">
-              <Field label="系统提示词">
+              <Field label={tr("系统提示词")}>
                 <Textarea
                   value={form.system_prompt}
                   onChange={(event) => set("system_prompt", event.target.value)}
-                  placeholder="例如，先给出结论，再列出依据。"
+                  placeholder={tr("例如，先给出结论，再列出依据。")}
                   className="min-h-24"
                 />
               </Field>
               {devMode && (
                 <div className="grid gap-2 sm:grid-cols-2">
-                  <Field label="自动放行的命令">
+                  <Field label={tr("自动放行的命令")}>
                     <Textarea
                       value={form.always_allow_commands}
                       onChange={(event) =>
@@ -361,7 +367,7 @@ export function SettingsPage() {
                       className="min-h-20 font-mono text-[12px]"
                     />
                   </Field>
-                  <Field label="自动拦截的命令">
+                  <Field label={tr("自动拦截的命令")}>
                     <Textarea
                       value={form.deny_commands}
                       onChange={(event) => set("deny_commands", event.target.value)}
@@ -376,7 +382,7 @@ export function SettingsPage() {
 
           <section className="p-4">
             <h2 className="text-base font-semibold text-ink">
-              预算与限制
+              {tr("预算与限制")}
             </h2>
             <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
               {limits.map(limit => <LimitField key={limit.key} limit={limit} value={form[limit.key]}

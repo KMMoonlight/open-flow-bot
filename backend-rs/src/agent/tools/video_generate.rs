@@ -46,6 +46,10 @@ impl ToolRegistry {
                     && self.context.config.video_generation_url.is_none()
             }
         };
+        if !use_xai && let Ok(id)=crate::agent::turn::execute::REQUEST_ID.try_with(Clone::clone) &&
+            sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM tool_runs WHERE request_id=? AND turn_id=? AND remote_job IS NOT NULL)").bind(id).bind(&context.turn_id).fetch_one(&self.context.db).await.map_err(|e|e.to_string())?{
+            return Err("视频服务配置已更改，请恢复原服务后核对已有任务。".into())
+        }
         if use_xai {
             return self
                 .video_generate_xai(prompt, operation, video_url, image_url, context)
@@ -71,6 +75,9 @@ impl ToolRegistry {
             "prompt": prompt,
             "image_url": image_url,
         }));
+        if let Ok(key) = crate::agent::turn::execute::REQUEST_ID.try_with(Clone::clone) {
+            request = request.header("Idempotency-Key", key);
+        }
         if let Some(key) = self.context.config.video_generation_api_key.as_deref() {
             request = request.bearer_auth(key);
         }
@@ -157,27 +164,53 @@ impl ToolRegistry {
             .timeout(Duration::from_secs(60))
             .build()
             .map_err(|error| error.to_string())?;
-        let response = client
-            .post(format!("{base}{path}"))
-            .bearer_auth(key)
-            .json(&body)
-            .send()
-            .await
-            .map_err(|error| format!("xAI video request failed: {error}"))?;
-        let status = response.status();
-        let submitted: Value = response
-            .json()
-            .await
-            .unwrap_or_else(|_| json!({"error": "invalid xAI response"}));
-        if !status.is_success() {
-            let text: String = submitted.to_string().chars().take(2_000).collect();
-            return Err(format!("xAI video API returned {status}: {text}"));
-        }
-        let request_id = submitted
-            .get("request_id")
-            .or_else(|| submitted.get("id"))
-            .and_then(Value::as_str)
-            .ok_or("xAI video API returned no request_id")?;
+        let local = crate::agent::turn::execute::REQUEST_ID
+            .try_with(Clone::clone)
+            .ok();
+        let saved: Option<String> =
+            sqlx::query_scalar("SELECT remote_job FROM tool_runs WHERE request_id=? AND turn_id=?")
+                .bind(&local)
+                .bind(&context.turn_id)
+                .fetch_optional(&self.context.db)
+                .await
+                .map_err(|e| e.to_string())?
+                .flatten();
+        let request_id = if let Some(remote) = saved {
+            remote
+        } else {
+            let response = client
+                .post(format!("{base}{path}"))
+                .bearer_auth(key)
+                .json(&body)
+                .send()
+                .await
+                .map_err(|error| format!("xAI video request failed: {error}"))?;
+            let status = response.status();
+            let submitted: Value = response
+                .json()
+                .await
+                .unwrap_or_else(|_| json!({"error": "invalid xAI response"}));
+            if !status.is_success() {
+                let text: String = submitted.to_string().chars().take(2_000).collect();
+                return Err(format!("xAI video API returned {status}: {text}"));
+            }
+            let request_id = submitted
+                .get("request_id")
+                .or_else(|| submitted.get("id"))
+                .and_then(Value::as_str)
+                .ok_or("xAI video API returned no request_id")?;
+            if !request_id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+                || request_id.is_empty()
+            {
+                return Err("invalid response id".into());
+            }
+            if let Some(id) = local {
+                sqlx::query("UPDATE tool_runs SET remote_job=? WHERE request_id=? AND turn_id=? AND status='started'").bind(request_id).bind(id).bind(&context.turn_id).execute(&self.context.db).await.map_err(|e|e.to_string())?;
+            }
+            request_id.to_owned()
+        };
         let deadline = std::time::Instant::now() + Duration::from_secs(300);
         let result = loop {
             if std::time::Instant::now() >= deadline {

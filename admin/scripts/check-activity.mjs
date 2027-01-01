@@ -76,9 +76,13 @@ await fixture(
     assert.equal(await handset.getByRole("region", {name:"任务通知"}).getByRole("link").count(), 0);
     assert.deepEqual(await handset.getByRole("navigation",{name:"常用功能"}).getByRole("link").allTextContents(), ["技能","MCP","定时任务"]);
     await capture(ctx, handset, "ux06-settings");
-    const shortcut = handset.getByRole("navigation", { name: "未读对话" }).getByRole("link", { name: /应收小计/ });
+    const assistantList = tab => tab.getByRole("navigation", { name: "助手列表" });
+    const unreadLink = (tab, count) => assistantList(tab).getByRole("link", { name: `查看「开发」的 ${count} 条未读`, exact: true });
+    const shortcut = unreadLink(handset, 2);
     await shortcut.getByLabel("2 条未读").waitFor();
     assert.equal(await shortcut.getAttribute("href"), original);
+    assert.equal(await handset.locator(".ws-sidebar").getByText("应收小计").count(), 0);
+    assert.equal(await handset.getByRole("navigation", { name: "未读对话" }).count(), 0);
     await handset.getByRole("link", { name: "历史对话", exact: true }).click();
     const row = handset.locator('a.ws-conversation-item[href="' + original + '"]');
     await row.getByLabel("2 条未读").waitFor();
@@ -103,6 +107,7 @@ await fixture(
     await fresh({ seen: [next.item.id] });
     assert.deepEqual(await counts(), [{ conversation: chat, count: 1 }]);
     await row.getByLabel("1 条未读").waitFor({ timeout: 11000 });
+    await unreadLink(handset, 1).waitFor();
     const destination = await worker.evaluate(async () => {
       let url = "";
       self.clients.matchAll = async () => [];
@@ -162,9 +167,9 @@ await fixture(
     await sync(desktop);
     assert.equal(await popup.getByRole("link").count(),0);
     assert.equal(third.item.conversation, original.split("/").at(-1));
-    const unread = desktop.getByRole("navigation", { name: "未读对话" })
-      .getByRole("link", { name: /应收小计/ }).getByLabel("1 条未读");
+    const unread = unreadLink(desktop, 1);
     await unread.waitFor({ timeout: 11000 });
+    assert.equal(await unread.getAttribute("href"), original);
     assert.equal(await desktop.locator(".ws-hub-link .ws-unread-dot, .ws-bot-row .ws-unread-dot").count(), 0);
     assert.equal(await field(desktop, "消息内容").inputValue(), "保留这一份");
     assert.ok(await field(desktop, "消息内容").evaluate((el) => el === document.activeElement));
@@ -217,6 +222,10 @@ await fixture(
     await question.waitFor();
     await question.click();
     await desktop.locator('[data-approval-id="'+q.item.approval+'"]').waitFor();
+    const waiting = assistantList(desktop).getByRole("img", { name: "待回答" });
+    await waiting.waitFor();
+    assert.doesNotMatch(await assistantList(desktop).innerText(), /运行中|待确认|待回答/);
+    assert.equal(await assistantList(desktop).getByRole("img", { name: "运行中" }).count(), 0);
     assert.equal(new URL(desktop.url()).searchParams.get("approval"),q.item.approval);
     await until(() => pushes.length === 1, "urgent decision keeps notification policy");
     await until(async () => !(await fresh()).items.some((i) => i.id === q.item.id), "saw the question on the phone", 12000);
@@ -229,6 +238,7 @@ await fixture(
       version: approval.version,
     });
     await until(async () => (await fresh({ decisions: true })).decisions === 0, "answered once");
+    await waiting.waitFor({ state: "hidden" });
     await handset.goto(base + "/approvals/" + approval.id);
     const targetUrl = original + "?turn=" + q.t.id + "&approval=" + approval.id;
     await handset.waitForURL(base + targetUrl);
@@ -277,7 +287,10 @@ await fixture(
     await search.click();
     for(const term of ["通知","待我处理","审批","执行记录"]) {
       await field(prefs,"搜索工作空间").fill(term);
-      assert.equal(await prefs.getByRole("navigation",{name:"快速操作"}).getByRole("link").count(),0);
+      const dialog = prefs.getByRole("dialog", { name: "搜索工作空间" });
+      await dialog.getByRole("status").filter({ hasText: "没有匹配" }).or(dialog.getByRole("listbox")).waitFor();
+      assert.equal(await dialog.getByRole("link").count(), 0);
+      assert.equal(await dialog.getByRole("navigation").count(), 0);
     }
     await field(prefs,"搜索工作空间").press("Escape");
     await sync(prefs);
@@ -300,11 +313,14 @@ await fixture(
     await authLink.click();
     const approvalCard = prefs.locator('[data-approval-id="'+pending.item.approval+'"]');
     await approvalCard.waitFor();
+    const pendingIcon = assistantList(prefs).getByRole("img", { name: "待确认" });
+    await pendingIcon.waitFor();
     assert.equal((await request("/approvals/"+pending.item.approval)).status,"pending");
     await button(approvalCard, "保留任务").click();
     await until(async () => (await request("/approvals/"+pending.item.approval)).status === "denied","reject once");
     assert.equal((await request("/jobs/"+pendingJob)).name, "临时计划");
     await until(async () => (await request("/turns/"+pending.t.id)).status === "completed","rejected turn settled");
+    await pendingIcon.waitFor({ state: "hidden" });
     await prefs.close();
     console.log("PASS failure and approval popups, scoped jump and explicit rejection without side effects");
     console.log("PASS popup toggle, reload, retained unread, no replay, click to reply, retired lists");

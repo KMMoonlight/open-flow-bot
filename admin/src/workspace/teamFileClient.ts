@@ -1,3 +1,4 @@
+import { tr } from "@/i18n";
 import { api, ApiError, fileBlob, saveBlob } from "@/api";
 import type { SharedFile } from "@/api-types/SharedFile";
 import type { TeamFile } from "@/api-types/TeamFile";
@@ -7,7 +8,7 @@ export type DraftTeamFile = TeamFile & { base64?: string };
 export type FileFilter = "all" | "mine" | "pinned";
 
 export async function prepareTeamFile(file: File): Promise<DraftTeamFile> {
-  const message = "请选择 128 KB 以内的 UTF-8 文本文件（TXT、MD、CSV 或 JSON）。";
+  const message = tr("请选择 128 KB 以内的 UTF-8 文本文件（TXT、MD、CSV 或 JSON）。");
   if (file.size > 128 * 1024 || !/\.(txt|md|csv|json)$/i.test(file.name)) throw new Error(message);
   const bytes = new Uint8Array(await file.arrayBuffer());
   if (bytes.includes(0)) throw new Error(message);
@@ -34,7 +35,7 @@ export function teamFiles(base: string, token: string) {
       return await fileBlob(url(id), token, signal);
     } catch (e) {
       if (e instanceof ApiError && [403, 404, 410].includes(e.status)) {
-        throw new Error("群文件已撤回或访问权限已变更，请查看最新群文件。", { cause: e });
+        throw new Error(tr("群文件已撤回或访问权限已变更，请查看最新群文件。"), { cause: e });
       }
       throw e;
     }
@@ -49,7 +50,7 @@ export function teamFiles(base: string, token: string) {
     source: async (file: SharedFile, signal: AbortSignal) => {
       const data = await api.get<TeamPage>(base, token, { before_seq: file.seq + 1 }, signal);
       const message = data.messages.find(m => m.id === file.message_id);
-      if (!message) throw new Error("原消息已失效，请返回群文件。");
+      if (!message) throw new Error(tr("原消息已失效，请返回群文件。"));
       return message;
     },
   };

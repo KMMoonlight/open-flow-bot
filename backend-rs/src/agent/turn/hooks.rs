@@ -22,6 +22,7 @@ impl AgentRuntime {
         calls: &mut Vec<ToolCall>,
         allowed_tools: &[String],
         disabled_tools: &[String],
+        literal_marker_requested: bool,
     ) -> Result<PreToolOutcome> {
         self.registry.expand_bridge_calls(&turn.user_id, calls);
         let mut outcome = PreToolOutcome::default();
@@ -33,7 +34,22 @@ impl AgentRuntime {
             if !tool_permitted(&call.name, allowed_tools, disabled_tools) {
                 continue;
             }
-            if call.raw_arguments.contains("[REDACTED]") {
+            let literal_write = literal_marker_requested
+                && call.name == "write_file"
+                && call.arguments["content"]
+                    .as_str()
+                    .is_some_and(|s| s.contains("[REDACTED]"))
+                && call.arguments["path"]
+                    .as_str()
+                    .is_some_and(|s| !s.contains("[REDACTED]"))
+                && call
+                    .arguments
+                    .as_object()
+                    .is_some_and(|args| args.len() == 2);
+            if !literal_write
+                && (call.raw_arguments.contains("[REDACTED]")
+                    || call.arguments.to_string().contains("[REDACTED]"))
+            {
                 outcome
                     .blocked
                     .insert(call.id.clone(), "请使用凭证名称调用工具。".into());
@@ -120,12 +136,51 @@ mod tests {
         let mut calls: Vec<ToolCall> = vec![];
         let outcome = state
             .runtime
-            .prepare_tool_calls(&turn, &mut calls, &[], &[])
+            .prepare_tool_calls(&turn, &mut calls, &[], &[], false)
             .await
             .unwrap();
         assert!(calls.is_empty());
         assert!(outcome.blocked.is_empty());
         assert!(outcome.approved.is_empty());
+    }
+
+    #[tokio::test]
+    async fn redaction_marker_is_only_literal_in_requested_unmasked_file_content() {
+        let (_dir, state, turn) = setup().await;
+        for (name, args, requested, blocked) in [
+            (
+                "write_file",
+                json!({"path":"safe.txt","content":"[REDACTED]"}),
+                true,
+                false,
+            ),
+            (
+                "write_file",
+                json!({"path":"safe.txt","content":"[REDACTED]"}),
+                false,
+                true,
+            ),
+            (
+                "write_file",
+                json!({"path":"[REDACTED]","content":"[REDACTED]"}),
+                true,
+                true,
+            ),
+            ("shell", json!({"command":"echo [REDACTED]"}), true, true),
+        ] {
+            let mut calls = vec![ToolCall {
+                id: "c".into(),
+                name: name.into(),
+                raw_arguments: args.to_string(),
+                arguments: args,
+            }];
+            let result = state
+                .runtime
+                .prepare_tool_calls(&turn, &mut calls, &[], &[], requested)
+                .await
+                .unwrap();
+            assert_eq!(result.blocked.contains_key("c"), blocked);
+        }
     }
 
     #[tokio::test]
@@ -140,7 +195,7 @@ mod tests {
         }];
         let outcome = state
             .runtime
-            .prepare_tool_calls(&turn, &mut calls, &[], &[])
+            .prepare_tool_calls(&turn, &mut calls, &[], &[], false)
             .await
             .unwrap();
         assert_eq!(calls.len(), 1);

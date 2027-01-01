@@ -257,7 +257,9 @@ pub async fn bind_inference(
     if serde_json::to_value(messages).map_err(ApiError::internal)?
         != serde_json::to_value(expected).map_err(ApiError::internal)?
     {
-        return Err(ApiError::Forbidden("本次群回复仅可使用已批准的公开材料".into()));
+        return Err(ApiError::Forbidden(
+            "本次群回复仅可使用已批准的公开材料".into(),
+        ));
     }
     let changed=sqlx::query("UPDATE shared_assignments SET request_id=? WHERE id=? AND request_id IS NULL AND lease_until>unixepoch()")
         .bind(request_id).bind(assignment_id).execute(db).await?;
@@ -334,7 +336,9 @@ async fn complete(
         AND request_id=?8 AND status='completed' AND cancel_requested=0 AND output_hash=?9)")
         .bind(&response).bind(hash).bind(&now).bind(aid).bind(&d.user_id).bind(&d.id).bind(lease).bind(request).bind(output_hash).execute(db).await?;
     if changed.rows_affected() != 1 {
-        return Err(ApiError::Conflict("本次群推理的完成回执待核对，请刷新后重试".into()));
+        return Err(ApiError::Conflict(
+            "本次群推理的完成回执待核对，请刷新后重试".into(),
+        ));
     }
     Ok(Some(response))
 }
@@ -379,7 +383,9 @@ pub(super) async fn act(
         "complete" => {
             response = complete(&mut tx, &d, &room, &aid, action).await?;
             let Some(mid) = response.as_deref() else {
-                return Ok(Json(AssignmentResponse::Status(task(&mut tx, &d, &room, &aid).await?)));
+                return Ok(Json(AssignmentResponse::Status(
+                    task(&mut tx, &d, &room, &aid).await?,
+                )));
             };
             acc.require_send(&state)?;
             change.kind = "message";

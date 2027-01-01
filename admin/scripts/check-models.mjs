@@ -25,6 +25,23 @@ const engine = {
 const model = { provider: "openai", model: "o3-mini", effort: "high" };
 const message = (text, choice) => ({ text, model_choice: choice, client_msg_id: randomUUID() });
 
+async function checkModelSetupLink(tab) {
+  await tab.route("**/v1/workspace/start**", route => route.fulfill({ json: { ready: false } }));
+  await tab.goto(new URL("/", tab.url()).href);
+  const link = tab.getByRole("link", { name: "连接模型后开始对话", exact: true });
+  assert.ok(await link.evaluate(el => {
+    const range = document.createRange();
+    range.selectNodeContents(el.firstChild);
+    const label = range.getBoundingClientRect();
+    const arrow = el.querySelector("svg").getBoundingClientRect();
+    const offset = (arrow.top + arrow.bottom - label.top - label.bottom) / 2;
+    return arrow.left > label.right && Math.abs(offset) <= 2;
+  }), "连接模型的箭头应在文字右侧同一行居中");
+  await link.click();
+  await tab.waitForURL("**/admin/models");
+  await button(tab, "添加供应商").waitFor();
+}
+
 async function checkDefaultProvider({ page, owner }) {
   const admin = await page("/admin/", false, false, owner, { width: 1366, height: 768 });
   await admin.route("**/v1/settings", route => route.fulfill({ json: { model_provider: "", model: "" } }));
@@ -56,8 +73,9 @@ async function checkDefaultProvider({ page, owner }) {
   await offline.getByText("待连接", { exact: true }).waitFor();
   assert.deepEqual(await modelRows("retired"), ["历史模型"]);
   assert.equal(await offline.getByRole("button", { name: /设为我的默认模型/ }).count(), 0);
+  await checkModelSetupLink(admin);
   await admin.close();
-  console.log("PASS admin model rows exclude incomplete defaults and profiles, retain offline models");
+  console.log("PASS admin model rows exclude incomplete defaults and profiles, retain offline models, and the workspace setup link opens models");
 }
 
 await fixture(
@@ -278,7 +296,7 @@ await fixture(
       const menu = picker(screen);
       await saved(screen, "高");
       await screen.getByLabel("对话消息").getByText("发布前", { exact: true }).waitFor();
-      if (!touch) await screen.locator(`nav[aria-label="未读对话"] a[href="${path}"]`).waitFor({ state: "hidden" });
+      if (!touch) await screen.locator(`nav[aria-label="助手列表"] a[href="${path}"]`).waitFor({ state: "hidden" });
       await capture(ctx, screen, "ux10-model-" + width + "-" + height, ".ws-composer-row");
       await activate(chip);
       await menu.waitFor();

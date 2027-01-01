@@ -1,19 +1,23 @@
 import { describe, expect, it } from "vitest";
 import type { Message } from "@/types";
-import { sourceLines, lineRange, cellName, orderedOutputs, revisionFeedback, versionMessage, replyFiles, changeSummary, feedbackSummary } from "./reviewTargets";
+import { sourceLines, lineRange, cellName, orderedOutputs, revisionFeedback, versionMessage, replyFiles, workspaceFiles, feedbackSummary } from "./reviewTargets";
 
 describe("versioned feedback",()=>{
-  it("shows attachments once and preserves the real file id, media player and document fallback",()=>{
+  it("lists every attachment once with its real file id, including audio and PDF",()=>{
     const message={attachments:[
       {id:"1",name:"release.ts",mime:"text/plain",size:13},
       {id:"2",name:"intro.pdf",mime:"application/pdf",size:28},
       {id:"3",name:"clip.wav",mime:"audio/wav",size:32},
     ]} as Message;
-    const {outputs,media}=replyFiles(message,true);
-    expect(outputs.map(f=>f.key)).toEqual(["file-1","file-2"]);
-    expect(media.map(f=>f.id)).toEqual(["3"]);
-    expect(changeSummary(outputs)).toBe("");
-    expect(replyFiles(message,false).media.map(f=>f.id)).toEqual(["2","3"]);
+    message.outputs = [{ key:"file-1",path:"release.ts",kind:"attachment",size:13 }];
+    expect(replyFiles({...message,content:"release.ts"}).map(f=>f.key)).toEqual(["file-1","file-2","file-3"]);
+  });
+  it("lists usable workspace files and deleted diffs without originals or protected entries",()=>{
+    const files = ["added","modified","deleted","unchanged","modified"].map((kind,i)=>({
+      key:"change-"+i, kind, path:i+".md", size:i, can_download:i!==2 && i!==4, can_diff:i===2,
+    }));
+    expect(workspaceFiles({ files } as Parameters<typeof workspaceFiles>[0]).map(f=>f.key))
+      .toEqual(["change-0","change-1","change-2"]);
   });
   it("maps unified hunks to their actual source files, including added and removed lines",()=>{
     const rows=sourceLines("--- a\n+++ b\n@@ -41,2 +40,3 @@\n before\n-old\n+new\n+extra\n@@ -103 +104 @@\n-a\n+b",true);

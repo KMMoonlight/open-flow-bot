@@ -1,3 +1,4 @@
+import { tr } from "@/i18n";
 import type { Bot } from "@/types";
 
 type Member = Pick<Bot, "id" | "name">;
@@ -40,7 +41,7 @@ export function initialAssignments(source: string, named: Assignment[], bots: Me
   return tasks.map(({ owner, goal }, i) => ({
     owner,
     goal:
-      goal || (!i ? "分析主要问题并提供依据" : verify ? "独立核对前一步的结论、遗漏和证据" : "从另一角度评估可行性和风险"),
+      goal || (!i ? tr("分析主要问题并提供依据") : verify ? tr("独立核对前一步的结论、遗漏和证据") : tr("从另一角度评估可行性和风险")),
     depends: i && verify ? ["part1"] : [],
   }));
 }

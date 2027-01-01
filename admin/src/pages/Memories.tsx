@@ -1,3 +1,4 @@
+import { localizedLabels, tr } from "@/i18n";
 import { useWorkspace } from "@/workspace/WorkspaceContext";
 import { useState, type FormEvent } from "react";
 import {
@@ -36,11 +37,11 @@ import type {
   MemorySearchResponse,
 } from "@/types";
 
-const SOURCE_LABELS: Record<string, string> = {
+const SOURCE_LABELS: Record<string, string> = localizedLabels({
   auto: "自动记忆",
   manual: "手动",
   external: "外部",
-};
+});
 
 export function MemoriesPage() {
   const {me}=useAuth();
@@ -60,7 +61,7 @@ function LocalMemories() {
   const [deleteTarget, setDeleteTarget] = useState<MemoryEntry | null>(null);
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-  useDocumentTitle("记忆");
+  useDocumentTitle(tr("记忆"));
 
   const list = useAsync(
     (signal) =>
@@ -111,7 +112,7 @@ function LocalMemories() {
         bot_id: effectiveBotId || undefined,
         content: content.trim(),
       });
-      toast.push("记忆已更新");
+      toast.push(tr("记忆已更新"));
       setEditing(null);
       setContent("");
       refresh();
@@ -130,7 +131,7 @@ function LocalMemories() {
         `/v1/memories/${deleteTarget.id}?bot_id=${encodeURIComponent(effectiveBotId)}`,
         token,
       );
-      toast.push("记忆已删除");
+      toast.push(tr("记忆已删除"));
       setDeleteTarget(null);
       refresh();
     } catch (caught) {
@@ -143,9 +144,9 @@ function LocalMemories() {
   return (
     <div className="animate-fade-up">
       <PageHeader
-        title="长期记忆"
+        title={tr("长期记忆")}
         actions={
-          <button className="ws-icon" aria-label="刷新记忆" onClick={refresh}>
+          <button className="ws-icon" aria-label={tr("刷新记忆")} onClick={refresh}>
             <RefreshCw size={16} strokeWidth={1.5} />
           </button>
         }
@@ -154,7 +155,7 @@ function LocalMemories() {
       <div className="mb-2 flex flex-wrap items-center gap-2">
         {bots.length > 1 && (
           <Select
-            aria-label="按助手筛选记忆"
+            aria-label={tr("按助手筛选记忆")}
             value={effectiveBotId || bots[0].id}
             onChange={(event) => setSelectedBotId(event.target.value)}
             className="w-auto min-w-[140px] max-w-full"
@@ -172,10 +173,10 @@ function LocalMemories() {
             className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-faint"
           />
           <Input
-            aria-label="搜索记忆"
+            aria-label={tr("搜索记忆")}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="搜索记忆"
+            placeholder={tr("搜索记忆")}
             className="pl-8 pr-8"
           />
           {query ? (
@@ -183,7 +184,7 @@ function LocalMemories() {
               type="button"
               onClick={() => setQuery("")}
               className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-ink-faint hover:text-ink"
-              aria-label="清除搜索"
+              aria-label={tr("清除搜索")}
             >
               <X size={16} strokeWidth={1.5} />
             </button>
@@ -193,10 +194,10 @@ function LocalMemories() {
           {searching ? (
             <Badge tone="blue">
               <Search size={16} strokeWidth={1.5} />
-              语义搜索
+              {tr("语义搜索")}
             </Badge>
           ) : null}
-          <span>{entries.length} 条</span>
+          <span>{tr("{0} 条", entries.length)}</span>
         </div>
       </div>
 
@@ -208,7 +209,7 @@ function LocalMemories() {
         </Card>
       ) : entries.length === 0 ? (
         <Card>
-          {searching ? <EmptyState icon={Brain} title="换个关键词查找记忆" /> : <MemoryEmpty />}
+          {searching ? <EmptyState icon={Brain} title={tr("换个关键词查找记忆")} /> : <MemoryEmpty />}
         </Card>
       ) : (
         <Card className="overflow-hidden">
@@ -216,21 +217,21 @@ function LocalMemories() {
             <table className="table-shell mobile-cards">
               <thead>
                 <tr>
-                  <th>内容</th>
-                  <th className="hidden md:table-cell">来源</th>
-                  <th className="hidden lg:table-cell">更新时间</th>
-                  <th className="w-[80px] text-right">操作</th>
+                  <th>{tr("内容")}</th>
+                  <th className="hidden md:table-cell">{tr("来源")}</th>
+                  <th className="hidden lg:table-cell">{tr("更新时间")}</th>
+                  <th className="w-[80px] text-right">{tr("操作")}</th>
                 </tr>
               </thead>
               <tbody>
                 {entries.map((entry, index) => (
                   <tr key={entry.id ?? `external-${index}`}>
-                    <td data-label="内容">
+                    <td data-label={tr("内容")}>
                       <div className="line-clamp-2 min-w-[220px] max-w-[680px] whitespace-pre-wrap break-words text-[13px] text-ink">
                         {entry.content}
                       </div>
                     </td>
-                    <td data-label="来源" className="hidden md:table-cell">
+                    <td data-label={tr("来源")} className="hidden md:table-cell">
                       <div className="flex flex-wrap items-center gap-1">
                         <Badge
                           tone={
@@ -245,7 +246,7 @@ function LocalMemories() {
                         </Badge>
                         {entry.source_conversation_id && (
                           <Link className="up-link" to={`/conversations/${encodeURIComponent(entry.source_conversation_id)}`}>
-                            来源对话
+                            {tr("来源对话")}
                           </Link>
                         )}
                         {entry.score !== null && entry.score !== undefined ? (
@@ -253,17 +254,17 @@ function LocalMemories() {
                         ) : null}
                       </div>
                     </td>
-                    <td data-label="更新时间" className="hidden whitespace-nowrap text-[12px] text-ink-faint lg:table-cell">
+                    <td data-label={tr("更新时间")} className="hidden whitespace-nowrap text-[12px] text-ink-faint lg:table-cell">
                       {formatDate(entry.updated_at ?? entry.created_at)}
                     </td>
-                    <td data-label="操作">
+                    <td data-label={tr("操作")}>
                       {entry.id ? (
                         <div className="flex items-center justify-end gap-1">
                           <button
                             type="button"
                             onClick={() => openEdit(entry)}
                             className="btn btn-ghost h-8 w-8 p-0"
-                            title="编辑"
+                            title={tr("编辑")}
                           >
                             <Pencil size={16} strokeWidth={1.5} />
                           </button>
@@ -271,7 +272,7 @@ function LocalMemories() {
                             type="button"
                             onClick={() => setDeleteTarget(entry)}
                             className="btn btn-ghost h-8 w-8 p-0 text-ink-faint"
-                            title="删除"
+                            title={tr("删除")}
                           >
                             <Trash2 size={16} strokeWidth={1.5} />
                           </button>
@@ -292,7 +293,7 @@ function LocalMemories() {
           setEditing(null);
           setFormError(null);
         }}
-        title="编辑记忆"
+        title={tr("编辑记忆")}
         footer={
           <>
             <Button
@@ -300,7 +301,7 @@ function LocalMemories() {
               onClick={() => setEditing(null)}
               disabled={busy}
             >
-              取消
+              {tr("取消")}
             </Button>
             <Button
               variant="primary"
@@ -308,17 +309,17 @@ function LocalMemories() {
               loading={busy}
               type="submit"
             >
-              保存
+              {tr("保存")}
             </Button>
           </>
         }
       >
         <form onSubmit={update} className="space-y-3">
-          <Field label="内容">
+          <Field label={tr("内容")}>
             <Textarea
               value={content}
               onChange={(event) => setContent(event.target.value)}
-              placeholder="例如：回答先给结论，再列依据"
+              placeholder={tr("例如：回答先给结论，再列依据")}
               maxLength={4000}
               className="min-h-40"
               data-autofocus
@@ -332,9 +333,9 @@ function LocalMemories() {
         open={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}
         onConfirm={remove}
-        title="删除这条记忆？"
+        title={tr("删除这条记忆？")}
         message={<span className="line-clamp-4">{deleteTarget?.content}</span>}
-        confirmLabel="删除"
+        confirmLabel={tr("删除")}
         danger
         loading={busy}
       />

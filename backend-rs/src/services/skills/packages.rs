@@ -158,7 +158,7 @@ impl SkillStore {
         }
         let path = self.content_dir(&item).join("SKILL.md");
         let raw = fs::read_to_string(&path).ok()?;
-        let content = source::split(&raw).ok()?.1.trim().to_owned();
+        let content = super::document::split(&raw).ok()?.1.trim().to_owned();
         Some(SkillMeta {
             name: item.package.name,
             description: item.package.description,

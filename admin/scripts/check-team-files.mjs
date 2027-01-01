@@ -86,7 +86,7 @@ await fixture(async ctx => {
   await chat.evaluate(() => localStorage.setItem("wency.devMode", "1"));
   await chat.goBack();
   await chat.reload();
-  await chat.getByLabel("对话选项").click();
+  await chat.getByRole("link", { name: "设置", exact: true }).click();
   await chat.getByRole("link", { name: "工作区快照", exact: true }).click();
   await chat.getByRole("heading", { name: "工作区快照", level: 1, exact: true }).waitFor();
   await chat.getByText("创建首个快照", { exact: true }).waitFor();

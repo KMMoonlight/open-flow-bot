@@ -1,3 +1,4 @@
+import { getLocale, tr } from "@/i18n";
 import { desktop } from "@/desktop/bridge";
 
 export interface ApiErrorBody {
@@ -67,7 +68,7 @@ function checkSession(response: Response, token?: string | null) {
 export async function fileBlob(path: string, token: string, signal?: AbortSignal): Promise<Blob> {
   const response = await transport(path, { headers: { authorization: `Bearer ${token}` }, signal });
   checkSession(response, token);
-  if (!response.ok) throw new ApiError(response.status, "download_failed", "请重新打开文件");
+  if (!response.ok) throw new ApiError(response.status, "download_failed", tr("请重新打开文件"));
   return response.blob();
 }
 
@@ -153,7 +154,7 @@ export async function downloadFile(
   if (!response.ok) {
     checkSession(response, token);
     throw new ApiError(response.status, "download_failed", response.status === 404 || response.status === 410
-      ? "请重新打开文件详情，选择可用版本" : "请重新下载文件");
+      ? tr("请重新打开文件详情，选择可用版本") : tr("请重新下载文件"));
   }
   return saveBlob(await response.blob(), filename);
 }
@@ -249,7 +250,7 @@ export function formatDate(value?: string | null): string {
   if (!value) return "—";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat("zh-CN", {
+  return new Intl.DateTimeFormat(getLocale(), {
     month: "short",
     day: "numeric",
     hour: "2-digit",
@@ -262,7 +263,7 @@ export function formatRelative(value?: string | null): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
   const seconds = Math.round((date.getTime() - Date.now()) / 1000);
-  const formatter = new Intl.RelativeTimeFormat("zh-CN", { numeric: "auto" });
+  const formatter = new Intl.RelativeTimeFormat(getLocale(), { numeric: "auto" });
   const units: [Intl.RelativeTimeFormatUnit, number][] = [
     ["year", 31536000],
     ["month", 2592000],
@@ -292,7 +293,7 @@ export function formatDuration(seconds?: number | null): string {
 
 export function formatNumber(value?: number | null): string {
   if (value === undefined || value === null) return "—";
-  return new Intl.NumberFormat("zh-CN", { notation: "compact" }).format(value);
+  return new Intl.NumberFormat(getLocale(), { notation: "compact" }).format(value);
 }
 
 const compactTokens = new Intl.NumberFormat("en-US", {

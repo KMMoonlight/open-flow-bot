@@ -1,15 +1,16 @@
-import { expression, period, periods, rule } from "@/workspace/routineSchedule";
+import { localizedLabels, tr } from "@/i18n";
+import { expression, weekdayLabel, periods, rule } from "@/workspace/routineSchedule";
 
 export const frequencies = [
-  { value: "once", label: "单次" },
-  { value: "interval", label: "每隔" },
-  { value: "daily", label: "每天" },
-  { value: "weekly", label: "每周" },
-  { value: "monthly", label: "每月" },
+  { value: "once", get label() { return tr("单次"); } },
+  { value: "interval", get label() { return tr("每隔"); } },
+  { value: "daily", get label() { return tr("每天"); } },
+  { value: "weekly", get label() { return tr("每周"); } },
+  { value: "monthly", get label() { return tr("每月"); } },
 ] as const;
 export const weekdays = periods.filter(day => /^[A-Z]{3}$/.test(day));
-export const weekdayLabel = (day: string) => period(day).slice(1);
-export const units = { s: "秒", m: "分钟", h: "小时", d: "天" };
+export { weekdayLabel };
+export const units = localizedLabels({ s: "秒", m: "分钟", h: "小时", d: "天" });
 export const seconds = { s: 1, m: 60, h: 3600, d: 86400 };
 export type JobSchedule = {
   frequency: (typeof frequencies)[number]["value"];
@@ -87,17 +88,17 @@ export function savedSchedule(draft: JobSchedule, original?: { schedule: string;
   return value;
 }
 
-export function jobScheduleLabel(source: string, zone: string) {
+export function jobScheduleLabel(source: string, zone: string, custom = tr("自定义周期")) {
   const draft = jobSchedule(source, zone);
-  if (draft.advanced) return "自定义周期";
+  if (draft.advanced) return custom;
   const { frequency, time, days, monthDay, amount, unit } = draft;
-  if (frequency === "once" && !draft.delayed) return "单次 " + draft.onceAt.replace("T", " ");
-  if (frequency === "once") return `启用 ${amount} ${units[unit]}后执行一次`;
-  if (frequency === "interval") return `每隔 ${amount} ${units[unit]}`;
-  if (frequency === "monthly") return `每月${monthDay}日 ${time}`;
+  if (frequency === "once" && !draft.delayed) return tr("单次 ") + draft.onceAt.replace("T", " ");
+  if (frequency === "once") return tr("启用 {0} {1}后执行一次", amount, units[unit]);
+  if (frequency === "interval") return tr("每隔 {0} {1}", amount, units[unit]);
+  if (frequency === "monthly") return tr("每月{0}日 {1}", monthDay, time);
   if (frequency === "weekly") {
-    const week = days.join(",") === "MON,TUE,WED,THU,FRI" ? "周一到周五" : "每" + days.map(weekdayLabel).join("、");
+    const week = days.join(",") === "MON,TUE,WED,THU,FRI" ? tr("周一到周五") : tr("每") + days.map(weekdayLabel).join(tr("、"));
     return week + " " + time;
   }
-  return "每天 " + time;
+  return tr("每天 ") + time;
 }

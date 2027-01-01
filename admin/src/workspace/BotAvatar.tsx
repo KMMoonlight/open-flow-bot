@@ -1,14 +1,15 @@
+import { tr } from "@/i18n";
 import { Check } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { fileBlob } from "@/api";
 import { useAuth } from "@/auth";
 import type { Bot as BotType } from "@/types";
-import { NotionFace } from "./NotionFace";
+import { NotionFace, userFaces } from "./NotionFace";
 import { animateAvatar } from "./avatarMotion";
 import { shapePaths, clayValue, parseClay, shapeIds, shapeNames, tones, type ClayShape } from "./clay";
 
 export function botName(bot?: { name: string; id?: string } | null, names?: ReadonlyMap<string, string>) {
-  return names?.get(bot?.id ?? "") ?? (!bot || bot.name === "Default" ? "默认助手" : bot.name);
+  return names?.get(bot?.id ?? "") ?? bot?.name ?? tr("默认助手");
 }
 
 function stableHash(input: string): number {
@@ -21,11 +22,6 @@ function stableHash(input: string): number {
 }
 
 type AvatarBot = Partial<Pick<BotType, "id" | "name" | "avatar">>;
-
-const userChoices = [
-  { value: "", label: "自动" },
-  ...[1, 2, 3, 4, 5].map(index => ({ value: `face:${index}`, label: `人物 ${index}` })),
-];
 
 function botIdentity(bot?: AvatarBot | null): { shape: ClayShape; tone: number; delay: number } {
   const name = bot?.name ?? "";
@@ -272,15 +268,15 @@ function BotAvatarPicker({ bot, value, onChange }: {
   const { shape, tone } = selected ?? (bot ? botIdentity(bot) : { shape: "pebble", tone: 1 });
   return (
     <div className="ws-clay-picker">
-      <div role="radiogroup" aria-label="头像形状">
+      <div role="radiogroup" aria-label={tr("头像形状")}>
         <div className="mb-1 flex items-center justify-between">
           <span className="text-action font-medium text-ink-secondary">
-            头像形状 {selected && <span className="ml-1 font-normal text-ink-muted">{shapeNames[shape]}</span>}
+            {tr("头像形状 ")}{selected && <span className="ml-1 font-normal text-ink-muted">{shapeNames[shape]}</span>}
           </span>
           <label className="flex cursor-pointer items-center gap-1.5 text-action text-ink-secondary">
             <input type="radio" name="avatar-shape" value="" checked={!selected}
               onChange={() => onChange("")} className="accent-primary" />
-            自动
+            {tr("自动")}
           </label>
         </div>
         <div className="ws-clay-grid">
@@ -294,11 +290,11 @@ function BotAvatarPicker({ bot, value, onChange }: {
         </div>
       </div>
       <fieldset className="mt-2 min-w-0">
-        <legend className="label">颜色 {selected && <span aria-hidden="true" className="ml-1 font-normal text-ink-muted">{tones[tone]}</span>}</legend>
+        <legend className="label">{tr("颜色 ")}{selected && <span aria-hidden="true" className="ml-1 font-normal text-ink-muted">{tr(tones[tone])}</span>}</legend>
         <div className="ws-clay-grid">
           {tones.map((name, index) => (
-            <label key={name} title={name}>
-              <input type="radio" name="avatar-tone" aria-label={name} value={index}
+            <label key={name} title={tr(name)}>
+              <input type="radio" name="avatar-tone" aria-label={tr(name)} value={index}
                 checked={selected?.tone === index} onChange={() => onChange(clayValue(shape, index))} />
               <span className="ws-clay-swatch" style={{
                 background: `radial-gradient(circle at 32% 22%, var(--avatar-bot-${index}-top), var(--avatar-bot-${index}-mid) 56%, var(--avatar-bot-${index}-bot))`,
@@ -321,29 +317,43 @@ export function AvatarPicker({ kind, value, onChange, bot }: {
   onChange: (value: string) => void;
 }) {
   if (kind === "bot") return <BotAvatarPicker bot={bot} value={value} onChange={onChange} />;
+  const selected = userFaces.find(face => face.value === value);
   return (
-    <fieldset className="min-w-0">
-      <legend className="label">头像</legend>
-      <div className="flex max-w-xs flex-wrap justify-between">
-        {userChoices.map(option => (
-          <label key={option.value} title={option.label} className="relative flex size-11 shrink-0 items-center justify-center">
+    <div role="radiogroup" aria-label={tr("内置头像")}>
+      <div className="mb-2 flex items-center justify-between text-action text-ink-secondary">
+        <span className="font-medium">{tr("内置头像")}
+          {selected && <span className="ml-2 font-normal text-ink-muted">{tr(selected.name)}</span>}
+        </span>
+        <label className="flex cursor-pointer items-center gap-1.5 py-1">
+          <input type="radio" name="avatar" value="" checked={!value} className="accent-primary"
+            data-autofocus={!value ? "" : undefined} onChange={() => onChange("")} />
+          {tr("自动")}
+        </label>
+      </div>
+      <div className="grid grid-cols-6 gap-2">
+        {userFaces.map(option => (
+          <label key={option.value} title={tr(option.name)} className="relative flex h-12 items-center justify-center">
             <input
               type="radio"
               name="avatar"
               aria-label={option.label}
+              aria-description={tr(option.name)}
               value={option.value}
               checked={value === option.value}
               data-autofocus={value === option.value ? "" : undefined}
               onChange={() => onChange(option.value)}
               className="peer absolute inset-0 size-full cursor-pointer opacity-0"
             />
-            <span className="pointer-events-none flex size-10 items-center justify-center rounded-lg text-action text-ink-muted peer-hover:bg-canvas peer-checked:bg-primary-wash peer-checked:text-primary-active peer-checked:ring-2 peer-checked:ring-primary-active peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-ink">
-              {!option.value ? option.label : <UserAvatar user={{ avatar: option.value }} size="md" />}
+            <span className="pointer-events-none grid size-12 place-items-center rounded-lg peer-hover:bg-canvas peer-checked:bg-primary-wash peer-checked:ring-2 peer-checked:ring-primary-active peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-ink">
+              <UserAvatar user={{ avatar: option.value }} size="lg" />
+              {selected === option && <span className="absolute right-0 bottom-0 grid size-4 place-items-center rounded-full bg-primary-active text-surface">
+                <Check size={12} strokeWidth={2.5} aria-hidden="true" />
+              </span>}
             </span>
           </label>
         ))}
       </div>
-    </fieldset>
+    </div>
   );
 }
 
@@ -456,6 +466,7 @@ export function UserAvatar({
   const key = (id ?? user?.id ?? label) || "user";
   const photo = user?.avatar?.startsWith("photo:") ? user.avatar : null;
   const seed = stableHash(user?.avatar && !photo ? `user:${user.avatar}` : key);
+  const face = userFaces.find(option => option.value === user?.avatar);
   const tone = seed % 6;
   return (
     <span
@@ -463,14 +474,14 @@ export function UserAvatar({
       data-tone={tone}
       aria-hidden="true"
     >
-      {photo ? <AccountPhoto id={photo} seed={seed} /> : <NotionFace seed={seed} />}
+      {photo ? <AccountPhoto id={photo} seed={seed} /> : <NotionFace seed={seed} detail={face?.detail} />}
     </span>
   );
 }
 
 function groupInitials(name?: string | null, compact = false): string {
   const clean = (name ?? "").trim();
-  if (!clean) return "群";
+  if (!clean) return tr("群");
   const cjkChars = Array.from(clean).filter((ch) => /[\u4e00-\u9fff]/.test(ch));
   if (cjkChars.length > 0) {
     if (compact || cjkChars.length === 1) return cjkChars[0];

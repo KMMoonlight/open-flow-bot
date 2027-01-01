@@ -3,8 +3,10 @@ import { randomUUID } from "node:crypto";
 import { fixture, until, field, button, capture } from "./upgrade-fixture.mjs";
 
 const features = ["project_sharing"];
+const desktop = { width: 1366, height: 768 };
 const engine = {
   features,
+  teams: true,
   releaseAll() {},
   async onRequest() {
     return false;
@@ -37,119 +39,184 @@ await fixture(
     await request("/lookup?since=oops", null, { status: 400 });
     assert.equal((await lookup("%")).items.length, 0);
     console.log("PASS UX09.1 body, filename, title, exact title ranking, time, types, account checks and literal wildcards");
-    const tab = await page(chat);
-    await field(tab, "消息内容").fill("保留我正在写的要求");
+    const bot = await request("/bots", { name: "采购助手" });
+    const team = await request("/teams", {
+      name: "采购协作", coordinator_id: ctx.dev.id, members: [{ bot_id: ctx.dev.id }],
+    });
+    const tab = await page(chat, false, true, alice, desktop);
+    const draft = field(tab, "消息内容");
+    await draft.fill("保留我正在写的要求");
+    const trigger = button(tab, "搜索工作空间");
+    const dialog = tab.getByRole("dialog", { name: "搜索工作空间" });
+    const filter = field(dialog, "搜索工作空间");
+    const options = dialog.getByRole("option");
+    const lookups = [];
+    const legacyRequests = [];
+    tab.on("request", req => {
+      const url = new URL(req.url());
+      if (url.pathname === "/v1/lookup") lookups.push(url.searchParams);
+      if (url.pathname.startsWith("/v1/search")) legacyRequests.push(url.pathname);
+    });
+    await trigger.click();
+    await filter.and(tab.locator(":focus")).waitFor();
+    assert.equal(await tab.locator(".ws-sidebar input").count(), 0);
+    assert.equal(await tab.getByRole("navigation", { name: "常用功能" }).count(), 1);
+    assert.equal(await options.count(), 0);
+    assert.equal(await dialog.getByRole("link").count(), 0);
+    assert.equal(await dialog.getByRole("button").count(), 1);
+    const checkPlacement = async () => {
+      await until(() => dialog.evaluate(el => {
+        const box = el.getBoundingClientRect();
+        return Math.abs(box.top - el.offsetTop) < 0.5 && Math.abs(box.width - el.offsetWidth) < 0.5;
+      }), "search entrance finished");
+      const box = await dialog.boundingBox();
+      const { width, height } = tab.viewportSize();
+      assert.ok(Math.abs(box.x + box.width / 2 - width / 2) < 1);
+      assert.ok(box.y >= height * 0.25 && box.y <= height * 0.28, JSON.stringify(box));
+      assert.ok(box.y + box.height < height);
+      return (await filter.boundingBox()).y;
+    };
+    const inputTop = await checkPlacement();
+    assert.equal(lookups.length, 0);
+    await capture(ctx, tab, "workspace-search-open", ".dialog-panel");
+    await filter.press("Tab");
+    await button(dialog, "关闭搜索").and(tab.locator(":focus")).waitFor();
+    await tab.keyboard.press("Tab");
+    await filter.and(tab.locator(":focus")).waitFor();
+    await filter.press("Escape");
+    await trigger.and(tab.locator(":focus")).waitFor();
+    await draft.focus();
     await tab.keyboard.press("Control+k");
-    const filter = field(tab, "搜索工作空间");
-    await filter.fill("银杏报价");
-    await tab
-      .locator(".ws-lookup-source")
-      .filter({ hasText: /完成 找出银杏/ })
-      .first()
-      .waitFor();
-    assert.equal(await tab.locator(".ws-sidebar .ws-side-empty").count(), 0);
-    assert.equal(await tab.locator(".ws-sidebar .ws-lookup-source").count(), 1);
-    await capture(ctx, tab, "ux09-sidebar");
+    await filter.and(tab.locator(":focus")).waitFor();
+    await filter.fill("采购");
+    await options.filter({ hasText: "冬季采购" }).waitFor();
+    assert.ok(Math.abs(await checkPlacement() - inputTop) < 1);
+    assert.deepEqual(await dialog.getByRole("group").evaluateAll(nodes => nodes.map(n => n.getAttribute("aria-label")).sort()), ["会话", "助手", "群聊"].sort());
+    assert.equal(await options.count(), 3);
+    await capture(ctx, tab, "workspace-search", ".dialog-panel");
+    await filter.dispatchEvent("keydown", { key: "Enter", isComposing: true });
+    await filter.dispatchEvent("keydown", { key: "Escape", isComposing: true });
+    await filter.and(tab.locator(":focus")).waitFor();
+    await filter.press("Escape");
+    await draft.and(tab.locator(":focus")).waitFor();
+    assert.equal(await draft.inputValue(), "保留我正在写的要求");
+    await tab.keyboard.press("Control+Shift+p");
+    await filter.and(tab.locator(":focus")).waitFor();
+    assert.equal(await filter.inputValue(), "");
+    for (const term of ["银杏报价", "甲方备忘录", "切换主题", "乙的助手"]) {
+      await filter.fill(term);
+      await dialog.getByText("没有匹配的会话、助手或群聊").waitFor();
+      assert.equal(await options.count(), 0);
+      await filter.press("Enter");
+      assert.equal(new URL(tab.url()).pathname, chat);
+    }
+    await tab.route("**/v1/lookup?*", route => route.fulfill({ status: 503, json: { detail: "会话读取失败" } }), { times: 1 });
+    await filter.fill("采购");
+    await dialog.getByText("会话读取失败").waitFor();
+    await button(dialog, "重试").click();
+    await options.filter({ hasText: "冬季采购" }).waitFor();
+    assert.equal(await filter.inputValue(), "采购");
+    await filter.press("ArrowDown");
+    await dialog.getByRole("option", { selected: true, name: "采购协作" }).waitFor();
     await filter.press("Enter");
-    await tab.waitForURL("**/search?*");
-    const scope = tab.locator(".ws-discovery");
-    await scope.getByLabel("结果类型").selectOption("result");
-    await scope.getByLabel("起始日期").fill("2020-01-02");
-    await scope.getByLabel("结果类型").selectOption("messages");
-    assert.equal(await scope.getByLabel("查找过去的内容").inputValue(), "银杏报价");
-    await tab.getByLabel("检索方式").selectOption("keyword");
-    await tab.getByLabel("消息角色").selectOption("assistant");
-    const original = tab.locator("main a").filter({ hasText: /银杏报价/ }).first();
-    assert.match(await original.getAttribute("href"), /\?message=\d+$/);
-    await tab.getByRole("link", { name: "返回综合搜索" }).click();
-    await scope.getByLabel("起始日期").waitFor();
-    assert.equal(await scope.getByLabel("结果类型").inputValue(), "result");
-    assert.equal(await scope.getByLabel("起始日期").inputValue(), "2020-01-02");
-    const hit = scope.locator(".ws-lookup-hit").filter({ hasText: /完成 找出银杏/ });
-    await button(hit, "固定 冬季采购").click();
-    await button(hit, "取消固定 冬季采购").waitFor();
-    await capture(ctx, tab, "ux09-search");
-    await hit.locator(".ws-lookup-source").click();
-    await tab
-      .getByLabel("历史任务原消息")
-      .getByText(/完成 找出银杏/)
-      .first()
-      .waitFor();
-    await tab.getByRole("link", { name: "返回最新对话", exact: true }).click();
-    assert.equal(await field(tab, "消息内容").inputValue(), "保留我正在写的要求");
-    await tab.close();
+    await tab.waitForURL("**/teams/" + team.id);
+    await dialog.waitFor({ state: "hidden" });
+    await field(tab, "群消息").waitFor();
+    await trigger.click();
+    await filter.fill("采购助手");
+    await options.filter({ hasText: "采购助手" }).click();
+    await tab.waitForURL(url => url.pathname === "/" && url.searchParams.get("bot") === bot.id);
+    await tab.reload();
+    await trigger.click();
+    await filter.fill("冬季采购");
+    await options.filter({ hasText: "冬季采购" }).click();
+    await tab.waitForURL(url => url.pathname === chat && !url.search);
+    assert.equal(await draft.inputValue(), "保留我正在写的要求");
+    for (let i = 0; i < 61; i++) await conversation("归档计划 " + i);
+    await tab.emulateMedia({ colorScheme: "dark" });
+    await tab.locator('html[data-theme="dark"]').waitFor();
+    await trigger.click();
+    await filter.fill("归档计划");
+    await button(dialog, "加载更多会话").click();
+    await options.nth(60).waitFor({ state: "attached" });
+    assert.equal(await options.count(), 61);
+    assert.ok(Math.abs(await checkPlacement() - inputTop) < 1);
+    assert.deepEqual(lookups.filter(params => params.get("q") === "归档计划").map(params => params.get("offset")), ["0", "60"]);
+    await filter.press("ArrowUp");
+    await until(() => options.last().evaluate(el => {
+      const box = el.getBoundingClientRect();
+      const panel = el.closest('[role="dialog"]').getBoundingClientRect();
+      return el.getAttribute("aria-selected") === "true" && box.bottom <= panel.bottom && box.top >= panel.top;
+    }), "last option scrolled into view");
+    await filter.fill("采购");
+    await options.filter({ hasText: "冬季采购" }).waitFor();
+    assert.equal(await options.count(), 3);
+    await capture(ctx, tab, "workspace-search-dark", ".dialog-panel");
+    await button(dialog, "关闭搜索").click();
+    await trigger.and(tab.locator(":focus")).waitFor();
+    await trigger.click();
+    await filter.and(tab.locator(":focus")).waitFor();
+    await tab.mouse.click(20, 20);
+    await trigger.and(tab.locator(":focus")).waitFor();
+    assert.equal(await draft.inputValue(), "保留我正在写的要求");
+    assert.ok(lookups.every(params => params.get("kind") === "chat" && params.get("q")));
+    console.log("PASS upper-center workspace search, three groups, IME, focus, shortcuts, retry, navigation, pagination and draft recovery");
+    await tab.emulateMedia({ colorScheme: "light" });
+    const before = lookups.length;
+    for (const path of ["/search", "/search?scope=messages&q=银杏", "/search/messages?q=银杏"]) {
+      await tab.goto(new URL(path, tab.url()).href);
+      await tab.getByRole("heading", { name: "请从首页选择要访问的页面" }).waitFor();
+      assert.equal(await tab.locator("main input").count(), 0);
+      assert.equal(await dialog.count(), 0);
+    }
+    await tab.goto(new URL("/files?view=saved&pinned=true", tab.url()).href);
+    const filename = tab.getByRole("searchbox", { name: "按文件名筛选" });
+    await tab.getByText("甲方备忘录.txt", { exact: true }).waitFor();
+    assert.equal(await tab.getByRole("navigation", { name: "文件视图" }).count(), 0);
+    assert.equal(lookups.length, before);
+    assert.deepEqual(legacyRequests, []);
+    await tab.setViewportSize({ width: 1600, height: 1000 });
+    await filename.focus();
+    await tab.keyboard.press("Meta+k");
+    await filter.and(tab.locator(":focus")).waitFor();
+    const largeTop = await checkPlacement();
+    await filter.fill("采购");
+    await options.filter({ hasText: "冬季采购" }).waitFor();
+    assert.ok(Math.abs(await checkPlacement() - largeTop) < 1);
+    await filter.press("Escape");
+    await filename.and(tab.locator(":focus")).waitFor();
+    await tab.keyboard.press("Meta+Shift+p");
+    await filter.and(tab.locator(":focus")).waitFor();
+    assert.equal(await filter.inputValue(), "");
+    await filter.press("Escape");
+    await filename.and(tab.locator(":focus")).waitFor();
+    console.log("PASS removed search URLs and file search views, stable field at both desktop sizes", { inputTop, largeTop });
+    if (process.env.WENCY_TEST_SEARCH_ONLY) return;
+    await tab.setViewportSize(desktop);
     for (let i = 1; i <= 22; i++) await upload("批次" + i + ".txt", "test " + i);
-    const ordered = await request("/files?limit=50");
-    assert.equal(ordered.at(-1).id, file.id);
-    const phone = await page("/files?view=saved", true, false, alice, { width: 320, height: 620 });
-    await phone
-      .locator(".ws-lookup-hit")
-      .filter({ hasText: /完成 找出银杏/ })
-      .waitFor();
-    await capture(ctx, phone, "ux09-saved", ".ws-lookup");
-    const pinned = button(phone, "已固定");
-    assert.equal(await pinned.getAttribute("aria-pressed"), "true");
-    await phone.getByRole("link", { name: "成果", exact: true }).click();
-    await phone.waitForURL(url => url.searchParams.get("view") === "result" && url.searchParams.has("pinned"));
-    await phone.locator(".ws-lookup-hit").filter({ hasText: /完成 找出银杏/ }).waitFor();
-    await phone.getByRole("link", { name: "资料", exact: true }).click();
-    await phone.getByText("固定的内容会保存在这里").waitFor();
-    const pin = { key: "in:" + file.id, pinned: true };
-    await request("/lookup", pin);
-    await phone.reload();
-    const saved = phone.locator(".ws-lookup-source");
-    await saved.filter({ hasText: "甲方备忘录.txt" }).waitFor();
-    assert.equal(await saved.count(), 1);
-    assert.deepEqual((await lookup("", { kind: "file", pinned_only: "true" }, bob)).items, []);
-    await capture(ctx, phone, "ui-pinned");
-    await pinned.click();
-    await phone.waitForURL(url => !url.searchParams.has("pinned"));
-    await phone.getByRole("link", { name: "全部", exact: true }).click();
-    await phone.waitForURL(url => url.pathname === "/files" && !url.search);
-    await button(phone, "下一页").click();
-    await phone.waitForURL(url => url.searchParams.get("page") === "2");
-    await phone.getByText("甲方备忘录.txt", { exact: true }).waitFor();
-    await phone.getByPlaceholder("搜索全部文件名").fill("备忘录");
-    await phone.waitForURL(url => url.searchParams.get("q") === "备忘录");
-    assert.equal(await phone.getByLabel("查找过去的内容").inputValue(), "备忘录");
-    await phone.getByText("甲方备忘录.txt", { exact: true }).waitFor();
-    await capture(ctx, phone, "ui-files", ".ws-file-table");
-    await phone.getByRole("link", { name: "资料", exact: true }).click();
-    await phone.waitForURL(url => url.searchParams.get("view") === "file");
-    assert.equal(await phone.getByLabel("查找过去的内容").inputValue(), "备忘录");
-    await phone.locator(".ws-lookup-source").filter({ hasText: "甲方备忘录" }).click();
-    await phone.getByText("甲方备忘录.txt", { exact: true }).first().waitFor();
-    await phone.getByRole("link", { name: "返回文件列表" }).click();
-    await phone.locator(".ws-lookup-source").filter({ hasText: "甲方备忘录" }).waitFor();
-    assert.equal(await phone.getByLabel("查找过去的内容").inputValue(), "备忘录");
-    await phone.goto(new URL("/search?kind=file", phone.url()).href);
-    const last = phone.locator(".ws-lookup-source").nth(19);
-    await last.scrollIntoViewIfNeeded();
-    const position = await phone.locator(".ws-main-page").evaluate(el => el.scrollTop);
-    assert.ok(position > 0);
-    await last.click();
-    await phone.waitForURL(url => url.searchParams.has("select"));
-    await phone.goBack();
-    await last.waitFor();
-    await until(async () => Math.abs((await phone.locator(".ws-main-page").evaluate(el => el.scrollTop)) - position) < 3, "restore search position");
-    await phone.goto(new URL("/search?kind=file&q=批次&page=2", phone.url()).href);
-    await phone.getByText("第 2 页").waitFor();
-    await phone.getByLabel("结果类型").selectOption("messages");
-    await phone.getByLabel("检索方式").selectOption("keyword");
-    await phone.getByLabel("消息角色").selectOption("user");
-    await phone.waitForURL(url => url.searchParams.get("role") === "user" && url.searchParams.get("mode") === "keyword");
-    await phone.getByRole("link", { name: "返回综合搜索" }).click();
-    await phone.waitForURL(url => url.pathname === "/search" && !url.searchParams.has("scope"));
-    assert.equal(new URL(phone.url()).searchParams.get("page"), "2");
-    assert.equal(await phone.getByLabel("查找过去的内容").inputValue(), "批次");
-    await phone.getByText("第 2 页").waitFor();
-    const hitOnPageTwo = phone.locator(".ws-lookup-source").first();
-    await hitOnPageTwo.click();
-    await phone.getByRole("link", { name: "返回搜索结果" }).click();
-    await phone.getByText("第 2 页").waitFor();
-    assert.equal(await phone.getByLabel("查找过去的内容").inputValue(), "批次");
-    await phone.close();
-    console.log("PASS UX09.2 Cmd/Ctrl K and filters → pin → original turn → live draft → read saved results on 320px phone");
+    await tab.goto(new URL("/files", tab.url()).href);
+    await button(tab, "下一页").click();
+    await tab.waitForURL(url => url.searchParams.get("page") === "2");
+    const memo = tab.getByText("甲方备忘录.txt", { exact: true });
+    await memo.waitFor();
+    await filename.fill("备忘录");
+    await tab.waitForURL(url => url.searchParams.get("q") === "备忘录" && !url.searchParams.has("page"));
+    await memo.waitFor();
+    await tab.reload();
+    await memo.waitFor();
+    assert.equal(await filename.inputValue(), "备忘录");
+    await trigger.click();
+    await filter.and(tab.locator(":focus")).waitFor();
+    await filter.fill("备忘录");
+    await dialog.getByText("没有匹配的会话、助手或群聊").waitFor();
+    await filter.press("Escape");
+    assert.equal(await filename.inputValue(), "备忘录");
+    await tab.goto(new URL("/files?select=" + file.id, tab.url()).href);
+    await memo.waitFor();
+    await tab.getByRole("link", { name: "返回全部文件" }).click();
+    await button(tab, "下一页").waitFor();
+    await tab.close();
+    console.log("PASS UX09.2 file pagination, isolated filename filter, detail and return");
     const p = (await request("/projects", { title: "审查", bot_id: ctx.dev.id })).id;
     const act = async (action, values = {}, account = alice) => {
       const { membership, revision } = (await request("/projects", null, account)).find((v) => v.id === p);
@@ -161,18 +228,20 @@ await fixture(
     const match = (await lookup("雪松", { project: p }, bob)).items[0];
     assert.equal(match.project, p);
     await request("/lookup", { pinned: true, key: match.key }, bob);
-    const screen = await page("/search?q=" + encodeURIComponent("雪松"), false, false, bob);
-    await screen.locator(".ws-lookup-source").filter({ hasText: /雪松/ }).waitFor();
+    const screen = await page("/conversations", false, false, bob, desktop);
+    await button(screen, "搜索工作空间").click();
+    const search = screen.getByRole("dialog", { name: "搜索工作空间" });
+    await field(search, "搜索工作空间").fill("雪松");
+    await search.getByText("没有匹配的会话、助手或群聊").waitFor();
+    assert.equal(await search.getByRole("option").count(), 0);
     const membership = (await request("/projects", null, bob)).find((v) => v.id === p).membership;
     await act("remove", { member: membership });
-    await screen.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await until(async () => (await screen.getByText(/雪松项目成员专用/).count()) === 0, "revoked preview discarded");
     assert.equal((await lookup("", { kind: "saved" }, bob)).items.length, 0);
     await request("/projects/" + p, null, { ...bob, status: 404 });
     await screen.close();
-    console.log("PASS UX09.3 active project search → pin → remove member → stale preview, pin and old link retired");
+    console.log("PASS UX09.3 project content excluded, membership revocation hides pinned project data");
     await ctx.restart(true, { executions: false, features });
-    const basic = await page(chat + "?message=" + answer.seq, true, false);
+    const basic = await page(chat + "?message=" + answer.seq, false, false, alice, desktop);
     await basic
       .getByText(/完成 找出银杏/)
       .first()

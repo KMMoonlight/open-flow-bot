@@ -1,4 +1,6 @@
+mod document;
 pub mod packages;
+use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 
 use chrono::{DateTime, Utc};
@@ -90,17 +92,29 @@ impl SkillStore {
         pinned: Option<bool>,
         create_only: bool,
     ) -> Result<SkillMeta, String> {
+        let invalid = "名称请用 1 至 64 个小写字母或数字，单词之间可用一个短横线";
         if !valid_name(name) {
-            return Err("name must match [a-z0-9][a-z0-9_-]{0,63}".into());
-        }
-        if content.chars().count() > 100_000 {
-            return Err("skill content is too large (max 100000 chars)".into());
+            return Err(invalid.into());
         }
         let _guard = packages::WRITE.lock().map_err(|e| e.to_string())?;
         if self.installed_exists(name) {
             return Err("已安装同名技能，请换个名称或在已安装中管理".into());
         }
         let directory = self.root.join(name);
+        let path = directory.join("SKILL.md");
+        let new_skill = create_only || !path.is_file();
+        if new_skill && (name.contains('_') || name.contains("--") || name.ends_with('-')) {
+            return Err(invalid.into());
+        }
+        let previous = if new_skill {
+            None
+        } else {
+            let raw = std::fs::read_to_string(&path).map_err(|error| error.to_string())?;
+            document::split(&raw)
+                .ok()
+                .map(|(head, _)| document::stored_header(head))
+        };
+        let rendered = document::render(name, description, content, pinned, previous)?;
         if create_only {
             std::fs::create_dir_all(&self.root).map_err(|error| error.to_string())?;
             std::fs::create_dir(&directory).map_err(|error| {
@@ -113,13 +127,18 @@ impl SkillStore {
         } else {
             std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
         }
-        let description = description.trim().replace('\n', " ");
-        let body = content.trim();
-        let pinned = pinned.unwrap_or_else(|| self.get(name).is_some_and(|skill| skill.pinned));
-        let pinned_line = if pinned { "\npinned: true" } else { "" };
-        let rendered =
-            format!("---\nname: {name}\ndescription: {description}{pinned_line}\n---\n\n{body}\n");
-        std::fs::write(directory.join("SKILL.md"), rendered).map_err(|error| error.to_string())?;
+        let write = || -> std::io::Result<()> {
+            let mut file = tempfile::NamedTempFile::new_in(&directory)?;
+            file.write_all(rendered.as_bytes())?;
+            file.persist(&path)?;
+            Ok(())
+        };
+        if let Err(error) = write() {
+            if create_only {
+                let _ = std::fs::remove_dir(&directory);
+            }
+            return Err(error.to_string());
+        }
         read_skill(&directory).ok_or_else(|| "skill could not be read back".to_string())
     }
 
@@ -311,62 +330,51 @@ fn valid_name(name: &str) -> bool {
 fn read_skill(directory: &Path) -> Option<SkillMeta> {
     let path = directory.join("SKILL.md");
     let raw = std::fs::read_to_string(&path).ok()?;
-    let (front, body) = split_frontmatter(&raw);
+    let (front, body) = document::split(&raw).unwrap_or(("", &raw));
     let directory_name = directory
         .file_name()
         .map(|value| value.to_string_lossy().to_string())
         .unwrap_or_default();
-    let mut name = directory_name.clone();
-    let mut description = String::new();
-    let mut pinned = false;
-    for line in front.lines() {
-        if let Some(value) = line.strip_prefix("name:") {
-            name = value
-                .trim()
-                .trim_matches('"')
-                .trim_matches('\'')
-                .to_string();
-        } else if let Some(value) = line.strip_prefix("description:") {
-            description = value
-                .trim()
-                .trim_matches('"')
-                .trim_matches('\'')
-                .to_string();
-        } else if let Some(value) = line.strip_prefix("pinned:") {
-            pinned = matches!(
-                value.trim().to_ascii_lowercase().as_str(),
-                "true" | "1" | "yes" | "on"
-            );
-        }
-    }
+    let header = document::stored_header(front);
     let updated_at = std::fs::metadata(&path)
         .and_then(|meta| meta.modified())
         .map(|time| DateTime::<Utc>::from(time).to_rfc3339())
         .unwrap_or_default();
     Some(SkillMeta {
-        name,
-        description,
+        name: directory_name,
+        description: document::field(&header, "description"),
         content: body.trim().to_string(),
         path: path.to_string_lossy().to_string(),
         updated_at,
-        pinned,
+        pinned: document::pinned(&header).unwrap_or(false),
     })
-}
-
-fn split_frontmatter(raw: &str) -> (&str, &str) {
-    let trimmed = raw.strip_prefix("---").unwrap_or(raw);
-    if let Some(end) = trimmed.find("\n---") {
-        let front = &trimmed[..end];
-        let body = trimmed[end + 4..].trim_start_matches('\n');
-        (front, body)
-    } else {
-        ("", raw)
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn personal_skill_preserves_legacy_name_description_and_pin() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SkillStore::new(dir.path().into());
+        let folder = dir.path().join("old_name");
+        std::fs::create_dir(&folder).unwrap();
+        for description in ["会议: 核对负责人", "会议 #2", "true"] {
+            let text = format!(
+                "---\nname: old_name\ndescription: {description}\npinned: true\n---\n原步骤"
+            );
+            std::fs::write(folder.join("SKILL.md"), text).unwrap();
+            let before = store.get("old_name").unwrap();
+            assert_eq!(before.description, description);
+            let after = store
+                .upsert("old_name", description, "新步骤", None)
+                .unwrap();
+            assert!(after.pinned);
+            assert_eq!(after.description, description);
+        }
+        assert!(store.upsert("new_name", "说明", "步骤", None).is_err());
+    }
 
     #[test]
     fn create_does_not_replace_an_existing_skill() {

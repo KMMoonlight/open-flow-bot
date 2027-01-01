@@ -1,3 +1,4 @@
+import { tr } from "@/i18n";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/api";
 import { invalidate } from "@/hooks";
@@ -33,7 +34,7 @@ export function useReceipt(
         if (!next.text && !next.files?.length && !next.edit) store.patch({
           text: sent.text, files: sent.files, caret: sent.caret, choice: { mode: "queue", turnId: null },
         });
-        notify("上条消息已撤回。");
+        notify(tr("上条消息已撤回。"));
       }
       store.finish(id);
       refreshQueue();

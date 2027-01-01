@@ -32,3 +32,24 @@ pub async fn detail(
         executions::detail(&state, &device.user_id, &id).await?,
     ))
 }
+
+pub async fn replay(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    device: Device,
+) -> ApiResult<Json<crate::services::replay::Replay>> {
+    Ok(Json(
+        crate::services::replay::list(&state, &device.user_id, &id).await?,
+    ))
+}
+
+pub async fn compare(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    device: Device,
+    Json(body): Json<crate::services::replay::Comparison>,
+) -> ApiResult<Json<crate::services::replay::Prediction>> {
+    Ok(Json(
+        crate::services::replay::compare(&state, &device.user_id, &id, body).await?,
+    ))
+}

@@ -44,7 +44,7 @@ export async function checkUI(server, login, request, root) {
         unregisterCallback: () => {},
         async invoke(cmd,args,options) {
           if (cmd === "read_session") return token;
-          if (cmd === "prepare_server" || cmd === "write_session" || cmd.startsWith("plugin:notification|")) return;
+          if (cmd === "prepare_server" || cmd === "write_session" || cmd === "set_tray_locale" || cmd.startsWith("plugin:notification|")) return;
           if (cmd.startsWith("plugin:event|")) return ++id;
           if (cmd.startsWith("workspace_")) return window.localAction(cmd,args);
           if (cmd === "plugin:http|fetch") {
@@ -125,13 +125,33 @@ export async function checkUI(server, login, request, root) {
     await tab.screenshot({path:join(root,"workspace.png"),animations:"disabled"});
     await tab.getByRole("button",{name:"关闭详情"}).click();
     await tab.getByRole("link",{name:"MCP", exact:true}).click();
-    const search = tab.getByRole("searchbox",{name:"搜索 MCP"});
-    await search.fill("统计");
-    await search.dispatchEvent("keydown",{key:"Enter",isComposing:true});
+    const empty = tab.getByText("尚未添加 MCP 服务",{exact:true});
+    await empty.waitFor();
+    assert.equal(await tab.getByRole("heading",{name:"MCP",level:1,exact:true}).count(),1);
+    assert.equal(await tab.getByRole("article").count(),0);
+    assert.equal(await tab.getByRole("navigation",{name:"MCP 管理"}).count(),0);
+    const add = tab.getByRole("button",{name:"添加服务",exact:true});
+    const dialog = tab.getByRole("dialog",{name:"添加 MCP 服务"});
+    await add.click();
+    await dialog.getByRole("textbox").fill(JSON.stringify({name:"CSV 统计",command:"wency-mcp",args:["csv"]}));
+    await dialog.getByRole("button",{name:"解析配置"}).click();
+    await dialog.getByRole("button",{name:"添加并连接"}).click();
     const csv = tab.getByRole("article",{name:"CSV 统计"});
-    await csv.getByRole("button",{name:"安装",exact:true}).click();
-    await csv.getByText("已安装").waitFor();
-    await tab.getByRole("navigation",{name:"MCP 管理"}).getByText("已安装").click();
+    await csv.getByText("已连接 · 1 个工具").waitFor();
+    assert.equal(new URL(tab.url()).search,"");
+    assert.equal((await request("mcp/servers")).length,1);
+    const search = tab.getByRole("searchbox",{name:"搜索 MCP"});
+    await search.click();
+    await search.fill("未匹配");
+    await tab.getByText("未找到匹配的 MCP 服务").waitFor();
+    await search.clear();
+    const ime = await tab.context().newCDPSession(tab);
+    await ime.send("Input.imeSetComposition",{text:"tongji",selectionStart:6,selectionEnd:6});
+    await search.dispatchEvent("keydown",{key:"Enter",isComposing:true});
+    await ime.send("Input.insertText",{text:"统计"});
+    await ime.detach();
+    assert.equal(await search.inputValue(),"统计");
+    assert.ok(await search.evaluate(el=>el===document.activeElement));
     await csv.getByText("已连接 · 1 个工具").waitFor();
     await csv.getByText("查看工具").click();
     await csv.getByText("csv_summary").waitFor();
@@ -141,6 +161,10 @@ export async function checkUI(server, login, request, root) {
     await csv.getByText("已连接 · 1 个工具").waitFor();
     await tab.reload();
     await csv.getByText("已连接 · 1 个工具").waitFor();
+    await tab.goto(base+"/mcp?tab=installed");
+    await csv.getByText("已连接 · 1 个工具").waitFor();
+    await tab.goto(base+"/connections?type=services");
+    await tab.getByRole("region",{name:"已连接服务"}).getByText("已连接 · 1 个工具").waitFor();
     const tool = (await request("mcp/tools")).find(t=>t.name==="csv_summary");
     assert.ok(tool?.exposed_name);
     await tab.getByRole("link",{name:"与「默认助手」开始新对话"}).click();
@@ -164,10 +188,8 @@ export async function checkUI(server, login, request, root) {
     await tab.locator(".ws-tool-result summary").filter({hasText:"调用 MCP 工具「csv_summary」"}).filter({hasText:"已批准"}).waitFor();
     await tab.getByRole("button",{name:"发送",exact:true}).waitFor();
     await tab.getByRole("link",{name:"MCP",exact:true}).click();
-    await tab.getByRole("navigation",{name:"MCP 管理"}).getByText("已安装").click();
     await csv.getByText("已连接 · 1 个工具").waitFor();
-    await tab.getByRole("button",{name:"添加服务"}).click();
-    const dialog = tab.getByRole("dialog",{name:"添加 MCP 服务"});
+    await add.click();
     await dialog.getByRole("textbox").fill("{");
     await dialog.getByRole("button",{name:"解析配置"}).click();
     await dialog.getByText(/JSON 格式有误/).waitFor();
@@ -176,15 +198,17 @@ export async function checkUI(server, login, request, root) {
     await dialog.getByLabel("启动命令").waitFor();
     await tab.keyboard.press("Escape");
     await dialog.waitFor({state:"hidden"});
+    assert.ok(await add.evaluate(el=>el===document.activeElement));
     await csv.getByRole("button",{name:"卸载"}).click();
     await tab.keyboard.press("Escape");
     await csv.getByRole("button",{name:"卸载"}).click();
     await tab.getByRole("dialog").getByRole("button",{name:"卸载"}).click();
-    await csv.waitFor({state:"hidden"});
+    await empty.waitFor();
+    assert.equal((await request("mcp/servers")).length,0);
     assert.ok(!paths.some(p=>p.startsWith("/v1/mcp")));
     assert.ok(await tab.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     assert.deepEqual(errors,[]);
-    console.log("通过 1366 × 768 目录切换与重开、MCP 安装停启与卸载、普通统计免审批、风险参数单次确认、错误恢复、私有请求隔离");
+    console.log("通过 1366 × 768 目录切换与重开、MCP 空列表、配置导入、中文搜索、旧链接、停启与卸载、普通统计免审批、风险参数单次确认、错误恢复、私有请求隔离");
   } catch(e) {
     console.error(errors,paths.slice(-12),(await tab.locator("body").innerText()).slice(-450));
     await tab.screenshot({path:join(root,"failed.png")});

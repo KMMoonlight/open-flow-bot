@@ -1,9 +1,10 @@
-export const shapeNames = {
+import { localizedLabels } from "@/i18n";
+export const shapeNames = localizedLabels({
   pebble: "圆石", cloud: "云朵", drop: "水滴", pillow: "软枕", mochi: "团子",
   dome: "圆顶", heart: "爱心", star: "星星", flower: "小花", flame: "火苗",
   cat: "小猫", rabbit: "兔子", bear: "小熊", frog: "青蛙", fox: "狐狸",
   owl: "猫头鹰", penguin: "企鹅", octopus: "章鱼", sprout: "嫩芽", planet: "行星",
-} as const;
+});
 
 export type ClayShape = keyof typeof shapeNames;
 export const shapeIds = Object.keys(shapeNames) as ClayShape[];

@@ -19,6 +19,7 @@ describe("delivery choices", () => {
     });
     expect(turnPayload("调整", [copy]).text).toBe("附件 1 · 第 2 版副本 · B2\n调整");
     expect(turnPayload("调整", [{id:"a"}]).text).toBe("调整");
+    expect(turnPayload("/plan 整理", [copy]).text).toBe("/plan 整理\n附件 1 · 第 2 版副本 · B2");
   });
   it("keeps ordinary work, references and quoted examples out of review", () => {
     for (const text of ["帮我检查一下", "做完给我看看", "发出去之前问我", "示例 /review 会议纪要",
@@ -74,6 +75,31 @@ function message(seq:number, turn_id:string|null, role:string):Message {
     tool_call_id:role==="tool" ? "same" : null };
 }
 describe("tool receipts", () => {
+  it("places files sent during tool calls at the final response of the same finished turn", () => {
+    const file = { id:"one", name:"a.txt", mime:"text/plain", size:1, sha256:"abc" };
+    const sent = { ...message(1,"a","assistant"), attachments:[file] };
+    const answer = { ...message(5,"a","assistant"), tool_calls:null, content:"已整理" };
+    const rows = [sent, message(2,"a","tool"), { ...message(3,"b","assistant"), attachments:[file] },
+      { ...message(4,"a","user"), attachments:[file] }, answer];
+    const result = toolHistory(rows,"b");
+    expect(result.sent.get("a")).toEqual({ target:answer, files:[file] });
+    expect(result.sent.has("b")).toBe(false);
+    expect(sent.attachments).toEqual([file]);
+    expect(answer.attachments).toEqual([]);
+  });
+  it("follows the last visible process in the active turn until the turn ends", () => {
+    const first = { ...message(1,"a","assistant"), reasoning:[{text:"查找"}] };
+    const receipt = message(2,"a","tool");
+    const next = { ...message(3,"a","assistant"), reasoning:[{thinking:"复核"}] };
+    const draft = { ...message(5,"a","assistant"), is_draft:true, draft_content:"答复", tool_calls:null };
+    expect(toolHistory([first],"a").latest).toBe(first);
+    const history = toolHistory([first,receipt],"a");
+    expect(history.latest).toBe(history.groups.get(callsOf(first)[0]));
+    const rows = [first,receipt,next,{...message(4,"a","tool"),approval:{id:"q",status:"allowed"}},draft];
+    expect(toolHistory(rows,"a").latest).toBe(next);
+    expect(toolHistory(rows,"b").latest).toBeUndefined();
+    expect(toolHistory(rows).latest).toBeUndefined();
+  });
   it("keeps one folded record per call even when provider IDs repeat", () => {
     const rows=[message(1,"a","assistant"),message(2,"b","assistant"),message(3,"b","tool"),
       message(4,"a","tool"),message(5,"a","assistant"),message(6,"a","tool")];
@@ -91,8 +117,9 @@ describe("tool receipts", () => {
       {...message(9,"a","assistant"),is_draft:true,draft_content:"整理中"},
     ];
     const [first,second,third,fourth,fifth]=rows.flatMap(callsOf);
-    const { groups }=toolHistory(rows);
+    const { groups, latest }=toolHistory(rows,"a");
     expect(groups.get(first)).toEqual([first,second]);
+    expect(latest).toBe(groups.get(fourth));
     expect(groups.has(second)).toBe(false);
     for (const call of [third,fourth,fifth]) expect(groups.get(call)).toEqual([call]);
   });

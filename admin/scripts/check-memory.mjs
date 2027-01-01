@@ -214,9 +214,9 @@ async function ui(ctx){
  await add('演练中的字体偏好');
  const memoryChat=await ctx.conversation('记忆使用记录');
  const turn=await ctx.dispatch(memoryChat);
- const history=await ctx.page(memoryChat,false,true,ctx.alice,{width:1366,height:768});
- const reply=history.locator('[data-reply-turn="'+turn.id+'"]').last();
- await button(reply,'执行详情').click();
+ await ctx.dispatch(memoryChat,'结束核对');
+ const history=await ctx.page(memoryChat+'?turn='+turn.id,false,false,ctx.alice,desktop);
+ await button(history.locator('.ws-exec-dock'),'执行详情').click();
  await button(history,'本次使用的记忆').click();
  await visible(history,'演练中的字体偏好');
  await capture(ctx,history,'memory-uses');

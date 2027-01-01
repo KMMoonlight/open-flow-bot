@@ -1,3 +1,4 @@
+import { tr } from "@/i18n";
 import { animateList } from "@/components/listMotion";
 import { useBotNames } from "@/workspace/useBotNames";
 import { recentConversations } from "@/workspace/recentConversations";
@@ -35,7 +36,7 @@ export function ConversationsPage() {
   const { params, set, term: query } = useListParams();
   const botFilter = params.get("assistant") ?? "";
   const includeArchived = params.get("archived") === "true";
-  useDocumentTitle("历史对话");
+  useDocumentTitle(tr("历史对话"));
 
   const conversations = useAsync(
     (signal) =>
@@ -70,14 +71,14 @@ export function ConversationsPage() {
   return (
     <div className="animate-fade-up">
       <PageHeader
-        title="历史对话"
+        title={tr("历史对话")}
         actions={
           <Button
             variant="primary"
             icon={MessageSquarePlus}
             onClick={startChat}
           >
-            新建对话
+            {tr("新建对话")}
           </Button>
         }
       />
@@ -91,18 +92,18 @@ export function ConversationsPage() {
           <Input
             value={query}
             onChange={(event) => set("q", event.target.value)}
-            aria-label="搜索标题或最近消息"
-            placeholder="搜索标题或最近消息"
+            aria-label={tr("搜索标题或最近消息")}
+            placeholder={tr("搜索标题或最近消息")}
             className="pl-9"
           />
         </div>
         <Select
-          aria-label="按助手筛选对话"
+          aria-label={tr("按助手筛选对话")}
           value={botFilter}
           onChange={(event) => set("assistant", event.target.value)}
           className="w-auto min-w-[150px]"
         >
-          <option value="">全部助手</option>
+          <option value="">{tr("全部助手")}</option>
           {(bots.data ?? []).map((bot) => (
             <option key={bot.id} value={bot.id}>
               {botNames.get(bot.id)}
@@ -116,10 +117,10 @@ export function ConversationsPage() {
             onChange={(event) => set("archived", event.target.checked ? "true" : "")}
             className="accent-[var(--color-primary)]"
           />
-          含已归档
+          {tr("含已归档")}
         </label>
         <span className="ml-auto text-[12px] text-ink-faint">
-          {visible.length} 段对话
+          {tr("{0} 段对话", visible.length)}
         </span>
       </div>
 
@@ -133,7 +134,7 @@ export function ConversationsPage() {
             <EmptyState
               icon={MessagesSquare}
               title={
-                conversations.data?.length ? "换个关键词查找对话" : "开始第一段对话"
+                conversations.data?.length ? tr("换个关键词查找对话") : tr("开始第一段对话")
               }
               action={
                 !conversations.data?.length ? (
@@ -142,7 +143,7 @@ export function ConversationsPage() {
                     icon={MessageSquarePlus}
                     onClick={startChat}
                   >
-                    新建对话
+                    {tr("新建对话")}
                   </Button>
                 ) : undefined
               }
@@ -151,9 +152,9 @@ export function ConversationsPage() {
             <div ref={animateList} className="ws-conversation-list">
               {visible.map((item) => <Link key={item.id} to={`/conversations/${item.id}`} className="ws-conversation-item">
                 <span className="ws-conversation-icon">{item.pinned_at
-                  ? <><Pin size={16} strokeWidth={1.5} /><span className="sr-only">已置顶</span></>
+                  ? <><Pin size={16} strokeWidth={1.5} /><span className="sr-only">{tr("已置顶")}</span></>
                   : <MessagesSquare size={18} strokeWidth={1.5} />}</span>
-                <span className="ws-conversation-copy"><strong>{item.title}</strong><span>{item.last_message || "开始你的第一条消息"}</span><small>{botNames.get(item.bot_id) ?? "助手"}</small></span>
+                <span className="ws-conversation-copy"><strong>{item.title}</strong><span>{item.last_message || tr("开始你的第一条消息")}</span><small>{botNames.get(item.bot_id) ?? tr("助手")}</small></span>
                 <span className="ws-conversation-time">{formatRelative(item.updated_at)}</span>
                 {item.unreadCount ? <UnreadCount count={item.unreadCount} /> : <ArrowRight size={16} strokeWidth={1.5} className="text-ink-faint" />}
               </Link>)}

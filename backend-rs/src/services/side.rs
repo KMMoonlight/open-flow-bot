@@ -11,6 +11,7 @@ use crate::{
         executions::Selection,
         models::{SideAnswer, TurnRow},
         side as store,
+        status::TurnStatus,
     },
     error::{ApiError, ApiResult},
     state::AppState,
@@ -178,8 +179,15 @@ pub async fn ask(state: &AppState, user: &str, id: &str, q: Question) -> ApiResu
             "本次任务已保留 20 条侧问，可回看已有回答".into(),
         ));
     }
-    if !ctx.available || ctx.bot_id != t.bot_id || ctx.active_id.as_deref() != Some(id) {
-        return Err(ApiError::Conflict("请选择正在进行的任务".into()));
+    let active = ctx.active_id.as_deref() == Some(id);
+    let latest_answer = ctx.active_id.is_none()
+        && t.status == TurnStatus::Completed
+        && db::queue::latest_turn(&mut tx, &t.conversation_id)
+            .await?
+            .as_deref()
+            == Some(id);
+    if !ctx.available || ctx.bot_id != t.bot_id || !(active || latest_answer) {
+        return Err(ApiError::Conflict("请在当前对话的最新一轮提问".into()));
     }
     let (through_seq, through_at, tool_results) = store::frontier(&mut tx, &t, q.through_seq)
         .await?
@@ -204,6 +212,11 @@ pub async fn ask(state: &AppState, user: &str, id: &str, q: Question) -> ApiResu
         created_at: db::now_iso(),
     };
     if let Some(text) = relay::instruction(question, q.reply_to.as_deref(), answers.last())? {
+        if !active {
+            return Err(ApiError::Conflict(
+                "主任务已完成，可在对话中发送新要求".into(),
+            ));
+        }
         let input = instructions::NewInstruction {
             client_msg_id: format!("side-{}", item.id),
             text,

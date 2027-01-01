@@ -1,3 +1,4 @@
+import { tr } from "@/i18n";
 import { api, ApiError } from "@/api";
 import type { BotTeam } from "@/api-types/BotTeam";
 import type { TeamPage } from "@/api-types/TeamPage";
@@ -27,11 +28,7 @@ export async function teamSources(token: string, signal: AbortSignal, gateway: b
   if (failed && results.every(result => result.status === "rejected")) throw failed.reason;
   const groups = results.flatMap(result => result.status === "fulfilled" ? result.value : []);
   if (gateway) groups.sort((a, b) => b.updated_at.localeCompare(a.updated_at));
-  return { groups, error: failed ? (results[0] === failed ? "本机群聊读取失败，请重试" : "共享群聊读取失败，请重试") : null };
-}
-
-export async function listTeams(token: string, signal: AbortSignal, gateway: boolean): Promise<ListedTeam[]> {
-  return (await teamSources(token, signal, gateway)).groups;
+  return { groups, error: failed ? (results[0] === failed ? tr("本机群聊读取失败，请重试") : tr("共享群聊读取失败，请重试")) : null };
 }
 
 export function mergeRoom(earlier: RoomPage, later: RoomPage): RoomPage {
@@ -65,7 +62,7 @@ export async function readRoom(id: string, token: string, signal: AbortSignal, o
         return api.get<RoomPage>(base, token, undefined, signal);
       }
       if (page.team.revision !== fresh.team.revision) {
-        throw new Error("群成员或设置有更新，请刷新后继续读取。");
+        throw new Error(tr("群成员或设置有更新，请刷新后继续读取。"));
       }
       if (!page.messages.length || page.messages[0].seq >= before) break;
       fresh = mergeRoom(page, fresh);

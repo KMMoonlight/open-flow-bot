@@ -301,18 +301,3 @@ export interface HookDelivery {
 export type Webhook = WebhookResponse;
 
 export type WebhookDelivery = WebhookDeliveryResponse;
-
-export interface SearchHit {
-  seq: number;
-  conversation_id: string;
-  conversation_title: string;
-  role: string;
-  snippet: string;
-  created_at: string;
-}
-
-export interface SearchResponse {
-  query: string;
-  mode: string;
-  hits: SearchHit[];
-}

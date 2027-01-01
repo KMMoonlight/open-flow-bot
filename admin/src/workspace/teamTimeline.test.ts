@@ -24,6 +24,14 @@ function page(first: number, last: number, state: string): TeamPage {
   };
 }
 describe("team timeline", () => {
+  it("keeps a user-chosen Default distinct from the system assistant", () => {
+    const label = memberLabeler([
+      { bot_id: "a", display_name: "默认助手" },
+      { bot_id: "b", display_name: "Default" },
+    ]);
+    expect(label("默认助手", "a")).toBe("默认助手");
+    expect(label("Default", "b")).toBe("Default");
+  });
   it("distinguishes historical aliases and matching short IDs", () => {
     const a = { display_name: "同事", bot_id: "aaaaaa123456" };
     const b = { display_name: "同事", bot_id: "bbbbbb123456" };

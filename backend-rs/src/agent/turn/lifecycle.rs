@@ -202,6 +202,8 @@ impl AgentRuntime {
             )));
         }
         let start = messages.len();
+        let saved:Vec<(i64,String)>=sqlx::query_as("SELECT m.seq,json_extract(r.call_json,'$.name') FROM messages m JOIN tool_runs r ON r.request_id=m.id JOIN turns t ON t.id=r.turn_id WHERE m.conversation_id=? AND t.user_id=? AND t.bot_id=? AND length(m.content)>2000 AND json_extract(r.call_json,'$.name')!='read_tool_result' ORDER BY m.seq DESC LIMIT 32")
+            .bind(conversation_id).bind(&turn.user_id).bind(&turn.bot_id).fetch_all(&self.db).await?;
         for row in rows {
             let tool_calls = row
                 .tool_calls_json
@@ -215,7 +217,25 @@ impl AgentRuntime {
                 .unwrap_or_default();
             messages.push(Message {
                 role: row.role,
-                content: row.content,
+                content: if let Some((_, name)) = saved.iter().find(|(seq, _)| *seq == row.seq) {
+                    let count = row.content.chars().count();
+                    let excerpt = if name == super::discussion::TOOL && count > 12000 {
+                        super::discussion::for_summary(&row.content)
+                    } else {
+                        None
+                    };
+                    format!(
+                        "[read_tool_result ref={} total={count}]\n{}",
+                        row.seq,
+                        excerpt.unwrap_or_else(|| row
+                            .content
+                            .chars()
+                            .take(12000)
+                            .collect::<String>())
+                    )
+                } else {
+                    row.content
+                },
                 images: images_by_seq.remove(&row.seq).unwrap_or_default(),
                 tool_calls,
                 tool_call_id: row.tool_call_id,
@@ -267,6 +287,18 @@ impl AgentRuntime {
             }
         }
         tokens::pair_tool_history(&mut messages);
+        if !saved.is_empty()
+            && hooks::READ_ONLY.try_with(|_| ()).is_err()
+            && let Some(system) = messages.first_mut()
+        {
+            let index = saved
+                .iter()
+                .take(8)
+                .map(|(seq, name)| format!("{seq} ({name})"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            system.content.push_str(&format!("\nRecent saved output refs for read_tool_result when available: {index}. Use the ref to search or read a range instead of repeating the original action."));
+        }
         if omitted_images > 0 || dropped_images > 0 {
             let mut notes = vec![];
             if omitted_images > 0 {
@@ -365,6 +397,9 @@ impl AgentRuntime {
                 result,
                 duration_ms: started.elapsed().as_millis() as i64,
                 is_error: true,
+                request_id: None,
+                file_version: None,
+                evidence: None,
             };
         }
         if let Some(reason) = hardline_violation(&call.name, &call.arguments) {
@@ -389,6 +424,9 @@ impl AgentRuntime {
                 result,
                 duration_ms: 0,
                 is_error: true,
+                request_id: None,
+                file_version: None,
+                evidence: None,
             };
         }
         if matches!(call.name.as_str(), "shell" | "process") {
@@ -420,6 +458,9 @@ impl AgentRuntime {
                     result,
                     duration_ms: 0,
                     is_error: true,
+                    request_id: None,
+                    file_version: None,
+                    evidence: None,
                 };
             }
         }
@@ -466,6 +507,9 @@ impl AgentRuntime {
                         result,
                         duration_ms: started.elapsed().as_millis() as i64,
                         is_error: true,
+                        request_id: None,
+                        file_version: None,
+                        evidence: None,
                     };
                 }
             }
@@ -485,13 +529,35 @@ impl AgentRuntime {
                     result: json!({"error":error}).to_string(),
                     duration_ms: 0,
                     is_error: true,
+                    request_id: None,
+                    file_version: None,
+                    evidence: None,
                 };
             }
         };
-        let mut result = self
-            .registry
-            .execute_guarded(&call.name, &call.arguments, &tool_context, &guard)
-            .await;
+        let mut result = if call.name == super::discussion::TOOL {
+            let response = self
+                .discuss(turn, &call.arguments, &guard)
+                .await
+                .unwrap_or_else(|error| json!({"error":error.to_string()}));
+            guard.output(&response.to_string())
+        } else {
+            self.registry
+                .execute_guarded(&call.name, &call.arguments, &tool_context, &guard)
+                .await
+        };
+        let (failed, evidence) = super::execute::receipt(call, &result);
+        let file_version = if !failed
+            && matches!(
+                call.name.as_str(),
+                "write_file" | "patch" | "move_file" | "read_file" | "delete_file"
+            ) {
+            serde_json::from_str::<Value>(&result)
+                .ok()
+                .and_then(|v| v["version"].as_str().map(str::to_owned))
+        } else {
+            None
+        };
         let transform_data = json!({
             "tool_name": call.name,
             "args": call.arguments,
@@ -548,9 +614,10 @@ impl AgentRuntime {
             }
         }
         let duration_ms = started.elapsed().as_millis() as i64;
-        let is_error = serde_json::from_str::<Value>(&result)
-            .map(|value| value.get("error").is_some())
-            .unwrap_or(false);
+        let is_error = failed
+            || serde_json::from_str::<Value>(&result)
+                .map(|value| !value["error"].is_null())
+                .unwrap_or(false);
         let span_id = OtelExporter::new_span_id();
         let attributes = json!({
             "turn.id": turn.id,
@@ -581,6 +648,9 @@ impl AgentRuntime {
             result,
             duration_ms,
             is_error,
+            request_id: None,
+            evidence,
+            file_version,
         }
     }
 
@@ -615,11 +685,12 @@ impl AgentRuntime {
             "blocked": blocked,
             "progress": progress,
         }))?;
-        if crate::db::turns::suspend(&self.db, &turn.id, &pending).await? == 0 {
+        let mut tx = self.db.begin_with("BEGIN IMMEDIATE").await?;
+        if crate::db::turns::suspend(&mut *tx, &turn.id, &pending).await? == 0 {
             return Ok(());
         }
 
-        let mut asked = 0;
+        let mut notices = Vec::new();
         for (call, (required, reason)) in calls.iter().zip(decisions.iter()) {
             if !required {
                 continue;
@@ -704,9 +775,13 @@ impl AgentRuntime {
             .bind(reason)
             .bind(&expires_at)
             .bind(now_iso())
-            .execute(&self.db)
+            .execute(&mut *tx)
             .await?;
-            asked += 1;
+            notices.push((call, reason, approval_id, expires_at, clarification_shape));
+        }
+        tx.commit().await?;
+        let asked = notices.len();
+        for (call, reason, approval_id, expires_at, clarification_shape) in notices {
             let notification = notifications::create(
                 &self.db,
                 &turn.user_id,
@@ -809,12 +884,12 @@ impl AgentRuntime {
         (tokens::excerpt(transcript.trim(), max_summary), "truncate")
     }
 
-    pub(super) async fn finish_call(
+    pub(super) async fn observe_execution(
         &self,
         turn: &TurnRow,
-        execution: ToolExecution,
+        execution: &ToolExecution,
         progress: &mut TurnProgress,
-    ) -> Result<()> {
+    ) {
         let call = &execution.call;
         let paths = if execution.is_error {
             vec![]
@@ -838,6 +913,16 @@ impl AgentRuntime {
                 progress.edited_paths.push(path);
             }
         }
+    }
+
+    pub(super) async fn finish_call(
+        &self,
+        turn: &TurnRow,
+        execution: ToolExecution,
+        progress: &mut TurnProgress,
+    ) -> Result<()> {
+        self.observe_execution(turn, &execution, progress).await;
+        let call = &execution.call;
         let message_seq = self
             .add_message(
                 turn,
@@ -845,7 +930,7 @@ impl AgentRuntime {
                 &execution.result,
                 vec![],
                 Some(call.id.clone()),
-                None,
+                execution.request_id.clone(),
             )
             .await?;
         if matches!(call.name.as_str(), "view_image" | "image_generate") && !execution.is_error {
@@ -1409,6 +1494,9 @@ pub(crate) struct ToolExecution {
     pub(crate) result: String,
     pub(crate) duration_ms: i64,
     pub(crate) is_error: bool,
+    pub(super) request_id: Option<String>,
+    pub(super) evidence: Option<String>,
+    pub(super) file_version: Option<String>,
 }
 
 pub(crate) fn parse_pending_state(raw: Option<&str>) -> Result<PendingState, String> {

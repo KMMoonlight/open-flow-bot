@@ -237,7 +237,7 @@ async function web(ctx){
  assert.ok((await role).ok(),'role change committed against the displayed project version');
  await field(mobile,'项目正文').waitFor();
  await pc.goto(new URL(conv,pc.url()).href);
- await pc.getByLabel('对话选项').click();
+ await button(pc, '添加与工具').click();
  assert.equal(await pc.getByRole('link',{name:'选取摘录到项目'}).count(),0);
  await pc.goto(new URL(path,pc.url()).href);
  await button(pc,'共享文件').click();

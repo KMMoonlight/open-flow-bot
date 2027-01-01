@@ -1,3 +1,4 @@
+import { tr } from "@/i18n";
 import type { ChatOutput } from "@/api-types/ChatOutput";
 import type { EditTarget } from "./drafts";
 import type { TaskReview } from "@/api-types/TaskReview";
@@ -21,16 +22,19 @@ export function versionMessage(original: Message, turn: string | null) {
 export const codeFile = (name: string) =>
   /\.(?:rs|go|tsx?|jsx?|mjs|cjs|vue|svelte|css|scss|py|swift|kt|java|cc|cpp|c|h|hpp|rb|php|sh|sql|yaml|yml|toml|json)$/i.test(name);
 
-export function replyFiles(message:Message, documents:boolean) {
-  const outputs = [...(message.outputs ?? [])];
-  const media = (message.attachments ?? []).filter(file=>{
-    const inspect = documents && /\.(?:xlsx|docx|pptx|pdf)$/i.test(file.name);
-    const text = file.mime.startsWith("text/") || /\.(?:txt|md|csv|html?)$/i.test(file.name) || codeFile(file.name);
-    if (!text && !inspect) return true;
-    outputs.push({key:"file-"+file.id,kind:"attachment",path:file.name,size:file.size});
-    return false;
-  });
-  return { outputs, media };
+export function replyFiles(message: Message) {
+  const files = new Map((message.outputs ?? []).map(file => [file.key, file]));
+  for (const file of message.attachments ?? []) {
+    const key = "file-" + file.id;
+    files.set(key, { key, kind: "attachment", path: file.name, size: file.size });
+  }
+  return orderedOutputs([...files.values()], message.content);
+}
+
+export function workspaceFiles(review: TaskReview) {
+  return review.files.filter(file =>
+    ["added", "modified", "deleted"].includes(file.kind) && (file.can_download || file.can_diff)
+  ).map(({ key, kind, path, size }) => ({ key, kind, path, size: size ?? 0 }));
 }
 
 export function orderedOutputs(files: ChatOutput[], text: string) {
@@ -43,14 +47,6 @@ export function orderedOutputs(files: ChatOutput[], text: string) {
   return [...files].sort((a,b)=>score(a)-score(b));
 }
 
-export function changeSummary(files: ChatOutput[]) {
-  const code = files.filter(f => codeFile(f.path) && ["added","modified"].includes(f.kind));
-  if (!code.length) return "";
-  const added = code.filter(f => f.kind === "added").length;
-  return [added && `新增 ${added} 个文件`, code.length > added && `修改 ${code.length-added} 个文件`]
-    .filter(Boolean).join(" · ");
-}
-
 export function revisionFeedback(target: EditTarget, text: string) {
   if (!target.key) return text.trim();
   const where = target.location ? ` · ${target.location}` : "";
@@ -59,7 +55,7 @@ export function revisionFeedback(target: EditTarget, text: string) {
 
 export function feedbackSummary(text?: string | null) {
   if (!text) return null;
-  const source = /^([^\n]+) · 版本 ([\da-f]{12})( · [^\n]+)?\n/.exec(text);
+  const source = /^([^\n]+) · (?:版本|version) ([\da-f]{12})( · [^\n]+)?\n/.exec(text);
   return source
     ? { location: source[1] + (source[3] ?? ""), version: source[2], text: text.slice(source[0].length) }
     : { location: "", version: "", text };
@@ -83,7 +79,7 @@ export function sourceLines(text: string, diff: boolean) {
 
 export function lineRange(a: number, b: number, old = false) {
   const numbers = a === b ? String(a) : Math.min(a,b) + "–" + Math.max(a,b);
-  return (old ? "变更前" : "") + `第 ${numbers} 行`;
+  return (old ? tr("变更前") : "") + tr("第 {0} 行", numbers);
 }
 
 export function cellName(row: number, column: number) {

@@ -82,6 +82,7 @@ impl Workspace {
                     .bind(name).bind(value).execute(&state.db).await?;
             }
         }
+        state.restore_work().await?;
         state.memories.start_sync();
         if state.config.scheduler_enabled {
             state.scheduler.start().await;

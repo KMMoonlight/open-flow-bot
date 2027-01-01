@@ -45,7 +45,7 @@ pub(crate) async fn prepare(
         .await?
         .map(|tree| format!("{user}/{tree}"))
         .unwrap_or_else(|| user.to_owned());
-    let targets = if input.text.contains('@')
+    let mut targets = if input.text.contains('@')
         && state.config.teams_for(user)
         && state.config.permits("team_boards", user)
     {
@@ -54,6 +54,14 @@ pub(crate) async fn prepare(
     } else {
         super::context_refs::mentions(&input.text)
     };
+    if !targets.is_empty()
+        && (super::chat_plans::starts(&input.text)
+            || super::chat_plans::pending(&mut *state.db.acquire().await?, conversation)
+                .await?
+                .is_some())
+    {
+        targets.retain(|target| !target.starts_with("https://") && !target.starts_with("http://"));
+    }
     let mut text = super::context_refs::expand_targets(
         &input.text,
         &scope,
@@ -211,6 +219,7 @@ async fn check_direct(
     ctx: &QueueContext,
     input: &Input,
     limit: usize,
+    plan_revision: Option<&str>,
 ) -> Result<Option<TurnRow>> {
     let cid = &ctx.conversation_id;
     let receipt = queue::receipt(db, cid, &input.client_msg_id).await?;
@@ -222,7 +231,18 @@ async fn check_direct(
             .as_ref()
             .map(|r| r.request_hash.as_str())
             .or(turn.request_hash.as_deref());
-        if original.is_some_and(|h| h != hash) {
+        let same_plan = if let Some(revision) = plan_revision {
+            sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT 1 FROM chat_plans WHERE turn_id=? AND revision=?)",
+            )
+            .bind(&turn.id)
+            .bind(revision)
+            .fetch_one(&mut *db)
+            .await?
+        } else {
+            true
+        };
+        if !same_plan || original.is_some_and(|h| h != hash) {
             return Err(QueueError::Conflict("请求标识已用于其他内容".into()));
         }
         return Ok(Some(turn));
@@ -247,7 +267,10 @@ async fn check_direct(
             "工作区正在恢复，完成后可继续发送".into(),
         ));
     }
-    if queue::has_pending(db, cid).await? {
+    if queue::has_pending(db, cid).await?
+        && (plan_revision.is_none()
+            || super::chat_plans::pending(db, cid).await?.as_deref() != plan_revision)
+    {
         return Err(QueueError::Conflict(
             "请使用排队入口，或先处理已有的待发消息".into(),
         ));
@@ -264,6 +287,7 @@ pub(crate) async fn submit(
     device: &str,
     conversation: &str,
     input: Input,
+    plan_revision: Option<&str>,
 ) -> Result<(TurnRow, bool)> {
     if input.text.trim().is_empty() {
         return Err(QueueError::Invalid("text is required"));
@@ -274,7 +298,7 @@ pub(crate) async fn submit(
         let ctx = queue::context(&mut tx, user, conversation)
             .await?
             .ok_or(QueueError::Missing)?;
-        if let Some(original) = check_direct(&mut tx, &ctx, &input, limit).await? {
+        if let Some(original) = check_direct(&mut tx, &ctx, &input, limit, plan_revision).await? {
             return Ok((original, false));
         }
         tx.commit().await?;
@@ -283,10 +307,10 @@ pub(crate) async fn submit(
     let content = prepare(state, user, conversation, &input).await?;
     let _guard = TURN_CREATE_LOCK.lock().await;
     let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
-    let ctx = queue::context(&mut tx, user, conversation)
+    let mut ctx = queue::context(&mut tx, user, conversation)
         .await?
         .ok_or(QueueError::Missing)?;
-    if let Some(original) = check_direct(&mut tx, &ctx, &input, limit).await? {
+    if let Some(original) = check_direct(&mut tx, &ctx, &input, limit, plan_revision).await? {
         return Ok((original, false));
     }
     if !files_available(&mut tx, &ctx, &input).await? {
@@ -319,6 +343,25 @@ pub(crate) async fn submit(
         model.as_ref(),
     )
     .await?;
+    super::chat_plans::attach(
+        &mut tx,
+        conversation,
+        &stored.turn.id,
+        &input,
+        plan_revision,
+    )
+    .await?;
+    let event = if plan_revision.is_some() && queue::has_pending(&mut tx, conversation).await? {
+        ctx.predecessor_id = Some(stored.turn.id.clone());
+        ctx.reviewed_status = None;
+        queue::save(&mut tx, &mut ctx).await?;
+        Some(super::conversation_queue::changed(&mut tx, &ctx).await?)
+    } else {
+        None
+    };
     tx.commit().await?;
+    if let Some(event) = event {
+        state.bus.publish_event(event);
+    }
     Ok((stored.publish(state, &content), true))
 }

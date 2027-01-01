@@ -1,3 +1,10 @@
+import { tr } from "@/i18n";
+import type { MessageKey } from "@/i18n";
+import type { ReactNode } from "react";
+
+const ink = "var(--nf-ink)";
+const paper = "var(--nf-skin)";
+
 function pick(seed: number, shift: number, mod: number): number {
   return ((((seed >>> shift) ^ Math.imul(seed, 2654435761)) >>> 0) % mod);
 }
@@ -211,7 +218,7 @@ function Mouth({ style }: { style: number }) {
   }
 }
 
-export function NotionFace({ seed }: { seed: number }) {
+export function NotionFace({ seed, detail }: { seed: number; detail?: ReactNode }) {
   const hair = (seed % 6 + 6) % 6;
   const eyes = pick(seed, 3, 4);
   const glasses = pick(seed, 6, 4);
@@ -269,6 +276,108 @@ export function NotionFace({ seed }: { seed: number }) {
       <Glasses style={glasses} />
       <Nose style={nose} />
       <Mouth style={mouth} />
+      {detail && <g stroke={ink} strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">{detail}</g>}
     </svg>
   );
 }
+
+function portrait(name: MessageKey, detail?: ReactNode) {
+  return { name, detail };
+}
+
+export const userFaces = [
+  portrait("侧分方框眼镜"),
+  portrait("眨眼短发"),
+  portrait("微笑短发"),
+  portrait("长发方框眼镜"),
+  portrait("丸子头"),
+  portrait("自然卷"),
+  portrait("蓝色耳机", <>
+    <path d="M13 33V26a19 19 0 0 1 38 0v7" strokeWidth="4" />
+    <g fill="var(--avatar-bot-1-top)">
+      <rect x="8" y="27" width="10" height="16" rx="5" />
+      <rect x="46" y="27" width="10" height="16" rx="5" />
+    </g>
+  </>),
+  portrait("针织帽", <g fill="var(--avatar-bot-3-mid)">
+    <circle cx="32" cy="7" r="5" fill={paper} />
+    <path d="M15 22C15 2 49 2 49 22Z" />
+    <rect x="12" y="18" width="40" height="8" rx="4" />
+    <path d="M20 21v2m6-2v2m6-2v2m6-2v2m6-2v2" />
+  </g>),
+  portrait("蝴蝶结", <g fill="var(--avatar-bot-6-mid)" transform="rotate(-10 32 14)">
+    <path d="M32 14Q14 -2 18 20Q19 24 32 16Q48 26 47 18Q49 0 32 14Z" />
+    <circle cx="32" cy="15" r="4" />
+  </g>),
+  portrait("薄荷连帽衫", <g fill="var(--avatar-bot-2-top)">
+    <path d="M10 65Q9 57 15 54Q6 40 22 45L32 54L42 45Q58 40 49 54Q55 57 54 65Z" />
+    <path d="M26 55L25 60M38 55L39 60" />
+  </g>),
+  portrait("贝雷帽", <g fill="var(--avatar-bot-4-mid)" transform="rotate(10 32 17)">
+    <path d="M31 9L33 5" strokeWidth="4" />
+    <path d="M14 22C-1 13 26 5 38 9Q56 12 49 22Z" />
+    <path d="M16 22H48" strokeWidth="5" />
+  </g>),
+  portrait("棒球帽", <g fill="var(--avatar-bot-1-mid)">
+    <path d="M15 22C13 2 47 1 47 21Z" />
+    <path d="M29 21Q44 16 56 22Q56 26 29 24Z" fill="var(--avatar-bot-1-top)" />
+    <circle cx="31" cy="14" r="3" fill={paper} stroke="none" />
+  </g>),
+  portrait("草帽", <g fill="var(--avatar-bot-3-top)">
+    <path d="M17 20L21 8Q32 4 43 8L47 20Z" />
+    <path d="M18 17H46" stroke="var(--avatar-bot-4-mid)" strokeWidth="5" />
+    <ellipse cx="32" cy="22" rx="25" ry="4" />
+  </g>),
+  portrait("运动发带", <>
+    <path d="M46 21Q57 10 57 18L49 22L59 26Q56 32 46 24Z" fill="var(--avatar-bot-2-mid)" />
+    <path d="M15 18Q32 15 49 18V26Q32 23 15 26Z" fill="var(--avatar-bot-2-top)" />
+  </>),
+  portrait("飞行镜", <g fill="var(--avatar-bot-8-top)" strokeWidth="3">
+    <path d="M12 19H52" strokeWidth="6" />
+    <rect x="17" y="13" width="14" height="11" rx="5" />
+    <rect x="33" y="13" width="14" height="11" rx="5" />
+    <path d="M22 20L25 17M38 20L41 17" stroke={paper} strokeWidth="2" />
+  </g>),
+  portrait("小花发夹", <g fill="var(--avatar-bot-6-top)" transform="translate(45 17)">
+    <path d="M-4 -4C-4 -12 5 -11 4 -4C11 -6 13 3 6 4C10 11 1 13 0 7C-4 13 -11 8 -6 3C-14 2 -10 -7 -4 -4Z" />
+    <circle r="3.5" cy="1" fill="var(--avatar-bot-3-mid)" />
+  </g>),
+  portrait("墨镜", <>
+    <path d="M18 30H46M20 30Q21 43 30 36L32 30L34 36Q43 43 44 30Z" fill={ink} />
+    <path d="M24 34L26 32M37 34L39 32" stroke={paper} strokeWidth="1.5" />
+  </>),
+  portrait("厨师帽", <g fill={paper}>
+    <path d="M17 23Q2 9 21 9Q30 -3 42 9Q62 9 47 23Z" />
+    <path d="M24 15L26 21M39 15L37 21" />
+    <rect x="16" y="20" width="32" height="6" rx="2" />
+  </g>),
+  portrait("宽檐礼帽", <>
+    <path d="M15 21L20 7L33 10L44 7L49 21Z" fill={ink} />
+    <path d="M18 17H46" stroke="var(--avatar-bot-5-top)" strokeWidth="4" />
+    <path d="M8 22Q32 20 56 22" strokeWidth="5" />
+  </>),
+  portrait("猫耳发箍", <>
+    <path d="M13 25L10 8L25 15M51 25L54 8L39 15" fill="var(--avatar-bot-6-top)" strokeWidth="4" />
+    <path d="M13 25Q32 -1 51 25" strokeWidth="4" />
+  </>),
+  portrait("红围巾", <g fill="var(--avatar-bot-4-mid)">
+    <path d="M37 52L47 49L51 62L41 64Z" />
+    <path d="M18 46Q32 52 46 46Q54 49 48 55Q32 61 16 55Q10 49 18 46Z" />
+    <path d="M24 51L23 55M31 52L30 56M38 51L37 55" stroke={paper} />
+  </g>),
+  portrait("小皇冠", <>
+    <path d="M17 22L14 8L24 14L32 4L40 14L50 8L47 22Z" fill="var(--avatar-bot-3-mid)" />
+    <circle cx="32" cy="15" r="3" fill="var(--avatar-bot-4-mid)" />
+  </>),
+  portrait("卷翘胡子", <>
+    <circle cx="38" cy="32" r="6" />
+    <path d="M44 32Q52 37 48 48" />
+    <path d="M32 41Q26 36 22 42L19 41Q23 48 32 43Q41 48 45 41L42 42Q38 36 32 41Z" fill={ink} />
+  </>),
+  portrait("宇航员", <>
+    <circle cx="32" cy="30" r="24" strokeWidth="9" />
+    <circle cx="32" cy="30" r="24" stroke={paper} strokeWidth="5" />
+    <path d="M17 50H47L49 59H15Z" fill="var(--avatar-bot-8-top)" />
+    <path d="M26 55H38" />
+  </>),
+].map((face, index) => ({ ...face, value: `face:${index + 1}`, get label() { return tr("人物 {0}", index + 1); } }));

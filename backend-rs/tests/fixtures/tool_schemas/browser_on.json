@@ -604,7 +604,7 @@
   },
   {
     "function": {
-      "description": "Create, update or delete a skill (SKILL.md), or write/delete supplementary files such as references/api.md inside a skill directory.",
+      "description": "Manage the user's personal skills. When explicitly asked to turn the preceding conversation into a skill (e.g. 帮我把上面这些总结成一个 skill), use create now. Distill the relevant workflow into reusable inputs, steps, outputs and checks in the user's language. Infer a short name and description when clear. Omit private examples, credentials and one-off details. A draft or explanation alone does not request saving. Report the saved name and how to find it with / only after success. On a name conflict, ask before updating. Use manage_catalog for external installations. Also supports updating and deleting skills and managing supplementary files.",
       "name": "skill_manage",
       "parameters": {
         "additionalProperties": false,
@@ -620,12 +620,15 @@
             "type": "string"
           },
           "content": {
+            "description": "Required for create/update. Markdown instructions without YAML frontmatter, 1–100000 characters. For write_file, the supplementary file content.",
             "type": "string"
           },
           "description": {
+            "description": "Required for create/update. What the skill does and when to use it, 1–1024 characters.",
             "type": "string"
           },
           "name": {
+            "description": "For create, choose 1–64 lowercase ASCII letters or digits with optional single hyphens between words, e.g. meeting-notes.",
             "type": "string"
           },
           "path": {

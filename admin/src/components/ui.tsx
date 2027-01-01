@@ -1,3 +1,4 @@
+import { tr } from "@/i18n";
 import {
   createContext,
   cloneElement,
@@ -318,7 +319,7 @@ export function Spinner({ className }: { className?: string }) {
 
 export function LoadingRows({ rows = 5, columns = 4 }: { rows?: number; columns?: number }) {
   return (
-    <div className="divide-y divide-hairline" role="status" aria-label="正在加载" aria-busy="true">
+    <div className="divide-y divide-hairline" role="status" aria-label={tr("正在加载")} aria-busy="true">
       {Array.from({ length: rows }).map((_, row) => (
         <div key={row} className="flex items-center gap-4 px-4 py-3">
           {Array.from({ length: columns }).map((_, column) => (
@@ -382,14 +383,14 @@ export function ErrorBanner({
           onClick={onRetry}
           className="error-retry shrink-0 text-action font-medium text-danger underline-offset-2 hover:underline"
         >
-          重试
+          {tr("重试")}
         </button>
       ) : null}
     </div>
   );
 }
 
-function DialogFrame({
+export function DialogFrame({
   open,
   onClose,
   titleId,
@@ -461,7 +462,7 @@ export function Modal({
         <h2 id={titleId} className="min-w-0 break-words text-section font-semibold text-ink">
           {title}
         </h2>
-        <IconButton icon={X} label="关闭" onClick={onClose} />
+        <IconButton icon={X} label={tr("关闭")} onClick={onClose} />
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4">{children}</div>
       {footer ? (
@@ -479,7 +480,7 @@ export function ConfirmDialog({
   onConfirm,
   title,
   message,
-  confirmLabel = "确认",
+  confirmLabel = tr("确认"),
   danger,
   icon: Icon = danger ? AlertCircle : CircleHelp,
   loading,
@@ -518,7 +519,7 @@ export function ConfirmDialog({
         ) : null}
       </div>
       <div className="grid shrink-0 grid-cols-2 gap-3 p-5 sm:p-6">
-        <Button type="button" variant="secondary" onClick={onClose} disabled={loading}>取消</Button>
+        <Button type="button" variant="secondary" onClick={onClose} disabled={loading}>{tr("取消")}</Button>
         <Button type="button" variant={danger ? "danger" : "primary"} onClick={onConfirm} loading={loading}>
           {confirmLabel}
         </Button>
@@ -593,7 +594,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                   current.filter((entry) => entry.id !== item.id),
                 )
               }
-              aria-label="关闭"
+              aria-label={tr("关闭")}
             >
               <X size={16} strokeWidth={1.5} />
             </button>

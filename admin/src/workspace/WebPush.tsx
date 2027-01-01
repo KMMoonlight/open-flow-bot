@@ -1,3 +1,4 @@
+import { tr } from "@/i18n";
 import { PRODUCT_NAME } from "@/brand";
 import { desktop, notificationKey } from "@/desktop/bridge";
 import { useEffect, useState } from "react";
@@ -37,11 +38,11 @@ function Settings({data,token,reload}:{data:WebPushView;token:string;reload:()=>
     const granted=await Notification.requestPermission().catch(()=>"denied");
     if(granted!=="granted")return;
     const reg=await registration();
-    if(!reg){setNote("通知服务正在准备，可刷新后重试。");return;}
+    if(!reg){setNote(tr("通知服务正在准备，可刷新后重试。"));return;}
     const current=await reg.pushManager.getSubscription();
     const next=current??await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:data.application_key})
       .catch(()=>null);
-    if(!next){setNote("推送连接失败，请重试。");return;}
+    if(!next){setNote(tr("推送连接失败，请重试。"));return;}
     try{await save("enable",next.endpoint);}catch(err){
       if(!current)await next.unsubscribe().catch(()=>{});
       throw err;
@@ -55,21 +56,21 @@ function Settings({data,token,reload}:{data:WebPushView;token:string;reload:()=>
   }
   return <div className="up-stack">
     <div className="up-row up-spread">
-      <strong>{sub&&permitted?"已订阅浏览器推送":"浏览器推送"}</strong>
-      {sub?<Button type="button" disabled={busy} onClick={()=>run(disable)}>取消订阅</Button>:
-        supported&&data.application_key&&<Button type="button" disabled={busy||Notification.permission==="denied"} onClick={()=>run(enable)}>开启浏览器推送</Button>}
+      <strong>{sub&&permitted?tr("已订阅浏览器推送"):tr("浏览器推送")}</strong>
+      {sub?<Button type="button" disabled={busy} onClick={()=>run(disable)}>{tr("取消订阅")}</Button>:
+        supported&&data.application_key&&<Button type="button" disabled={busy||Notification.permission==="denied"} onClick={()=>run(enable)}>{tr("开启浏览器推送")}</Button>}
     </div>
     {note&&<p role="status">{note}</p>}
     {error&&<ErrorBanner message={error}/>}
     {sub&&data.application_key&&<>
-      <label className="up-check"><input type="checkbox" checked={quiet} onChange={e=>toggle(e.target.checked)}/>本机免打扰 · {zone}</label>
+      <label className="up-check"><input type="checkbox" checked={quiet} onChange={e=>toggle(e.target.checked)}/>{tr("本机免打扰 · {0}", zone)}</label>
       {quiet&&<div className="up-grid">
-        <label className="up-field">开始时间<Input type="time" value={from} onChange={e=>setFrom(e.target.value)}/></label>
-        <label className="up-field">结束时间<Input type="time" value={to} onChange={e=>setTo(e.target.value)}/></label>
+        <label className="up-field">{tr("开始时间")}<Input type="time" value={from} onChange={e=>setFrom(e.target.value)}/></label>
+        <label className="up-field">{tr("结束时间")}<Input type="time" value={to} onChange={e=>setTo(e.target.value)}/></label>
       </div>}
       <div className="up-row">
-        <Button type="button" disabled={busy||(quiet&&(!from||!to||from===to))} onClick={()=>run(()=>save("quiet"))}>保存免打扰设置</Button>
-        {sub.last_attempt && <small>{formatDate(sub.last_attempt)} · {sub.last_status==="accepted"?"推送服务已接收":"待重连"}</small>}
+        <Button type="button" disabled={busy||(quiet&&(!from||!to||from===to))} onClick={()=>run(()=>save("quiet"))}>{tr("保存免打扰设置")}</Button>
+        {sub.last_attempt && <small>{formatDate(sub.last_attempt)} · {sub.last_status==="accepted"?tr("推送服务已接收"):tr("待重连")}</small>}
       </div>
     </>}
   </div>;
@@ -79,7 +80,7 @@ function Panel(){
   const info=useAsync(signal=>api.get<WebPushView>(url,token!,undefined,signal),[token]);
   useProgressRefresh(info.reload,info.loading,0);
   return <div className="up-page py-2">
-    {info.loading&&!info.data&&<p role="status">正在读取通知设置…</p>}
+    {info.loading&&!info.data&&<p role="status">{tr("正在读取通知设置…")}</p>}
     {info.error&&<ErrorBanner message={info.error} onRetry={info.reload}/>}
     {info.data&&<Settings key={info.data.subscription?.revision??"off"} token={token!} data={info.data} reload={info.reload}/>}
   </div>;
@@ -91,15 +92,15 @@ function DesktopAlerts() {
   const { busy, run, error } = useAction();
   async function toggle() {
     if (!enabled && !await desktop?.enableNotifications()) {
-      throw new Error(`可在 macOS 系统设置中允许 ${PRODUCT_NAME} 发送通知`);
+      throw new Error(tr("可在 macOS 系统设置中允许 {0} 发送通知", PRODUCT_NAME));
     }
     localStorage.setItem(key, enabled ? "off" : "on");
     setEnabled(!enabled);
   }
   return <div className="up-page py-2">
     <div className="up-row up-spread">
-      <span>{PRODUCT_NAME} 在后台运行时提醒我</span>
-      <Button type="button" loading={busy} onClick={() => run(toggle)}>{enabled ? "关闭桌面通知" : "开启桌面通知"}</Button>
+      <span>{tr("{0} 在后台运行时提醒我", PRODUCT_NAME)}</span>
+      <Button type="button" loading={busy} onClick={() => run(toggle)}>{enabled ? tr("关闭桌面通知") : tr("开启桌面通知")}</Button>
     </div>
     {error && <ErrorBanner message={error} />}
   </div>;
@@ -113,7 +114,7 @@ function WebPush(){
     return ()=>{window.removeEventListener("online",update);window.removeEventListener("offline",update);};
   },[]);
   if(desktop)return <DesktopAlerts />;
-  if(!online)return <p className="up-meta" role="status">设备离线，联网后将更新通知。</p>;
+  if(!online)return <p className="up-meta" role="status">{tr("设备离线，联网后将更新通知。")}</p>;
   return <Panel/>;
 }
 
@@ -133,12 +134,12 @@ export function NotificationSettings() {
   return <section aria-labelledby="popup-title" className="border-b border-hairline px-4 py-3">
     <div className="flex items-center justify-between gap-4">
       <div>
-        <h2 id="popup-title" className="text-base font-semibold text-ink">任务通知</h2>
-        <p className="mt-1 text-[13px] text-ink-muted">任务成功、失败、需要审批或助手追问时，在本机工作空间右上角提醒。</p>
+        <h2 id="popup-title" className="text-base font-semibold text-ink">{tr("任务通知")}</h2>
+        <p className="mt-1 text-[13px] text-ink-muted">{tr("任务成功、失败、需要审批或助手追问时，在本机工作空间右上角提醒。")}</p>
       </div>
-      <Toggle checked={enabled} onChange={toggle} ariaLabel="任务通知" />
+      <Toggle checked={enabled} onChange={toggle} ariaLabel={tr("任务通知")} />
     </div>
-    {error && <ErrorBanner message="本机未能保存通知设置，请重试。" />}
+    {error && <ErrorBanner message={tr("本机未能保存通知设置，请重试。")} />}
     {canPush && <WebPush />}
   </section>;
 }

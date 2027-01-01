@@ -30,7 +30,7 @@
 | [Mira 排队与引导](https://mira.pro/docs/zh/queue) | 引导在运行中的下一步加入，消息历史可辨认，后续任务可单独调整 | [直接执行](../backend-rs/src/services/instructions.rs)在工具批次结束后加入，[消息视图](../admin/src/workspace/MessageView.tsx)直接显示原文，回执在补充记录中查看 |
 | [Codex Remote 的进度、审批与查看成果](https://developers.openai.com/blog/mastering-codex-remote-for-engineering) | 查看进度后能回到正在处理的工作，继续审批或查看结果 | [历史任务](../admin/src/workspace/ConversationExecution.tsx)和对话复用[任务卡](../admin/src/workspace/ExecutionCard.tsx)，审批继续使用原卡片 |
 
-各产品的具体投递时机有差异。open flow bot 的两种方式以「属于哪个任务」区分。前序成功后排队消息会创建新回合，直接执行的补充始终绑定原回合。发送一条补充只需在原输入框输入和发送。补充投递异常时，从输入框的「添加与工具」查看补充记录。在原消息处展开执行详情。
+各产品的具体投递时机有差异。open flow bot 的两种方式以「属于哪个任务」区分。前序成功后排队消息会创建新回合，直接执行的补充始终绑定原回合。发送一条补充只需在原输入框输入和发送。补充投递异常时，从输入框的「添加与工具」查看补充记录。在原消息处展开「执行过程」查看工具回执。
 
 [项目交互约定](../DESIGN.md)把查阅官方交互、复用已有入口和检查正向表达纳入后续功能评审。文案检查覆盖聊天、后台、空状态、说明、表单、无障碍标签和应用内 API 文档。实际费用、删除范围、审批、错误和中断状态保持明确。模型回复、用户输入、工具原文保持原样。
 

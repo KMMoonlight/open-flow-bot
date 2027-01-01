@@ -175,12 +175,19 @@ pub async fn exceeds_limit(db: &SqlitePool, user_id: &str) -> Result<bool, sqlx:
     Ok(hook_limit_error(count_for_user(db, user_id).await?).is_some())
 }
 
+tokio::task_local! {
+    pub(crate) static READ_ONLY: ();
+}
+
 async fn matching_hooks(
     db: &SqlitePool,
     user_id: &str,
     bot_id: Option<&str>,
     event: &str,
 ) -> Result<Vec<HookRow>, sqlx::Error> {
+    if READ_ONLY.try_with(|_| ()).is_ok() {
+        return Ok(Vec::new());
+    }
     let hooks = crate::db::hooks::candidates(db, user_id, bot_id).await?;
     let mut matched: Vec<HookRow> = hooks
         .into_iter()
@@ -750,6 +757,9 @@ pub struct HookEvent<'a> {
 }
 
 pub fn emit(db: SqlitePool, config: Arc<Config>, executor: ExecutorClient, ev: HookEvent<'_>) {
+    if READ_ONLY.try_with(|_| ()).is_ok() {
+        return;
+    }
     let HookEvent {
         user_id,
         bot_id,

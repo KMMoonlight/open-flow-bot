@@ -1,3 +1,4 @@
+import { tr } from "@/i18n";
 import { Navigate, useParams } from "react-router-dom";
 import { useAuth } from "@/auth";
 import { api } from "@/api";
@@ -16,6 +17,6 @@ export function OpenActivity() {
         : Promise.resolve(null),
     [received, token]
   );
-  if (result.loading) return <p role="status">正在核对最新进展…</p>;
+  if (result.loading) return <p role="status">{tr("正在核对最新进展…")}</p>;
   return <Navigate replace to={noticePath(result.data?.target ?? null, !!me?.execution_records_enabled)} />;
 }

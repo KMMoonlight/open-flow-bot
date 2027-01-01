@@ -1,3 +1,4 @@
+import { tr } from "@/i18n";
 import { useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { api, errorMessage } from "@/api";
@@ -66,44 +67,44 @@ export function TeamEditor({ token, page, save, cancel }: {
       setPending(false);
     }
   }
-  return <form ref={form} className="ws-team-edit" aria-label="群设置" onSubmit={submit}>
-    {page ? <h2>群设置</h2> : <h1>新建群聊</h1>}
+  return <form ref={form} className="ws-team-edit" aria-label={tr("群设置")} onSubmit={submit}>
+    {page ? <h2>{tr("群设置")}</h2> : <h1>{tr("新建群聊")}</h1>}
     <fieldset disabled={pending}>
-      <label>群名<Input required maxLength={64} value={name} placeholder="例如，交付组"
+      <label>{tr("群名")}<Input required maxLength={64} value={name} placeholder={tr("例如，交付组")}
         onChange={e => setName(e.target.value)} /></label>
       <label className="ws-team-toggle"><input type="checkbox" checked={files}
-        onChange={e => setFiles(e.target.checked)} />允许群助手阅读随消息选择的文件</label>
+        onChange={e => setFiles(e.target.checked)} />{tr("允许群助手阅读随消息选择的文件")}</label>
       <label className="ws-team-toggle"><input type="checkbox" checked={autoApprove}
-        onChange={e => setAutoApprove(e.target.checked)} />允许执行者直接 @ 助手回复（免群主批准）</label>
-      <div className="ws-team-edit-caption"><strong>群成员 · {members.length}/8</strong></div>
+        onChange={e => setAutoApprove(e.target.checked)} />{tr("允许执行者直接 @ 助手回复（免群主批准）")}</label>
+      <div className="ws-team-edit-caption"><strong>{tr("群成员 · {0}/8", members.length)}</strong></div>
       {bots.map(bot => {
         const id = bot.id;
         const member = members.find(m => m.bot_id === id);
         const label = memberName(bot.name, id);
         return <div className="ws-team-edit-member" key={id}>
           <label className="ws-team-toggle">
-            <input type="checkbox" aria-label={`加入 ${label}`} checked={!!member} disabled={!member && members.length >= 8}
+            <input type="checkbox" aria-label={tr("加入 {0}", label)} checked={!!member} disabled={!member && members.length >= 8}
               onChange={e => select(id, e.target.checked)} />
             <BotAvatar bot={bot} size="sm" /><span title={id}>{label}</span>
           </label>
           {member && <>
-            <label className="ws-team-toggle"><input type="radio" aria-label={`协调者 ${label}`}
-              name="coordinator" checked={id === coordinator} onChange={() => setCoordinator(id)} />协调者</label>
-            <Input aria-label={`分工 ${label}`} placeholder="群内分工（可选）" maxLength={240}
+            <label className="ws-team-toggle"><input type="radio" aria-label={tr("协调者 {0}", label)}
+              name="coordinator" checked={id === coordinator} onChange={() => setCoordinator(id)} />{tr("协调者")}</label>
+            <Input aria-label={tr("分工 {0}", label)} placeholder={tr("群内分工（可选）")} maxLength={240}
               value={member.role} onChange={e => update(id, { role: e.target.value })} />
             {files && <label className="ws-team-toggle"><input type="checkbox" checked={member.allow_files}
-              aria-label={`阅读资料 ${label}`}
-              onChange={e => update(id, { allow_files: e.target.checked })} />阅读资料</label>}
+              aria-label={tr("阅读资料 {0}", label)}
+              onChange={e => update(id, { allow_files: e.target.checked })} />{tr("阅读资料")}</label>}
           </>}
         </div>;
       })}
-      {!bots.length && !loading && <Link to="/bots?new=1">新建助手</Link>}
+      {!bots.length && !loading && <Link to="/bots?new=1">{tr("新建助手")}</Link>}
     </fieldset>
     {problem && <ErrorBanner message={problem} />}
-    {stale && <p role="status">群设置已更新，重新打开可查看最新成员。</p>}
+    {stale && <p role="status">{tr("群设置已更新，重新打开可查看最新成员。")}</p>}
     <footer>
-      <Button type="button" variant="ghost" disabled={pending} onClick={cancel}>取消</Button>
-      <Button type="submit" variant="primary" disabled={!valid} loading={pending}>{page ? "保存设置" : "创建群聊"}</Button>
+      <Button type="button" variant="ghost" disabled={pending} onClick={cancel}>{tr("取消")}</Button>
+      <Button type="submit" variant="primary" disabled={!valid} loading={pending}>{page ? tr("保存设置") : tr("创建群聊")}</Button>
     </footer>
   </form>;
 }

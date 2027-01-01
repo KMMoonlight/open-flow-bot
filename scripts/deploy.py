@@ -202,8 +202,16 @@ def check_config(compose, values):
     return executor["SANDBOX_MODE"].strip().lower()
 
 
+def check_gateway_admin(probe, base):
+    result = subprocess.run([*probe, "-L", "--max-redirs", "1", "-w", "\n%{http_code} %{url_effective}",
+                             base + "/"], capture_output=True)
+    body, _, destination = result.stdout.rpartition(b"\n")
+    if result.returncode or destination != f"200 {base}/admin/".encode() or b'data-app="admin"' not in body:
+        fail("网关首页应进入 /admin/ 管理后台，请检查管理前端镜像和反向代理。")
+
+
 def check_entry(domain, compose=None):
-    probe = ["curl", "-sS", "--noproxy", "*", "--max-time", "10", "-w", "\n%{http_code}"]
+    probe = ["curl", "-sS", "--noproxy", "*", "--max-time", "10"]
     target = 80 if domain == ":80" else 443
     host, port = "127.0.0.1", target
     if GATEWAY:
@@ -226,13 +234,15 @@ def check_entry(domain, compose=None):
     deadline = time.monotonic() + 120
     delay = 1
     while True:
-        result = subprocess.run([*probe, base + "/v1/ready"], capture_output=True)
+        result = subprocess.run([*probe, "-w", "\n%{http_code}", base + "/v1/ready"], capture_output=True)
         body, _, status = result.stdout.rpartition(b"\n")
         if result.returncode == 0 and status == b"200":
             ready = json.loads(body)
             if (ready.get("gateway_only") is True) != GATEWAY:
                 fail("入口返回的运行模式与预期不符，请检查 Caddy 端口和部署项目。")
             if ready.get("status") == "ready":
+                if GATEWAY:
+                    check_gateway_admin(probe, base)
                 return
             fail("入口尚未就绪，请检查网关 API 日志。" if GATEWAY else "入口尚未就绪，请检查 docker compose logs api executor browser。")
         starting = result.returncode in (7, 35) or status in (b"502", b"503", b"504")

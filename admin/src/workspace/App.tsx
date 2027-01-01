@@ -1,11 +1,12 @@
+import { tr, useLocale } from "@/i18n";
 import { BrowserRouter, Navigate, Route, Routes, useParams, useSearchParams } from "react-router-dom";
 import { AuthProvider } from "@/auth";
+import { useTheme } from "@/theme";
 import { ToastProvider } from "@/components/ui";
 import { ProtectedRoute, NotFoundPage } from "@/components/RouteGuards";
 import { LoginPage } from "@/pages/Login";
 import { WorkspaceShell } from "./WorkspaceShell";
 import { SettingsLayout } from "./SettingsLayout";
-import { Discovery } from "./Discovery";
 import { WorkspaceHome } from "./Home";
 import { WorkspaceChat } from "./Chat";
 import { lazy, Suspense } from "react";
@@ -17,6 +18,7 @@ import { WorkspaceConnections } from "./Connections";
 import { ConversationsPage } from "@/pages/Conversations";
 import { FilesPage } from "@/pages/Files";
 
+const FilePage = lazy(() => import("./OutputPreview").then(m => ({ default: m.FilePage })));
 const BotsPage = lazy(() => import("@/pages/Bots").then(m => ({ default: m.BotsPage })));
 const JobsPage = lazy(() => import("@/pages/Jobs").then(m => ({ default: m.JobsPage })));
 const MemoriesPage = lazy(() => import("@/pages/Memories").then(m => ({ default: m.MemoriesPage })));
@@ -48,17 +50,21 @@ function LegacyReportRoute() {
 }
 function ApprovalRoute(){return <ApprovalDetail id={useParams().id!}/>;}
 export function WorkspaceApp() {
+  useLocale();
+  useTheme();
   return <BrowserRouter><AuthProvider><ToastProvider><Routes>
     <Route path="/login" element={<LoginPage />} />
-    <Route element={<ProtectedRoute />}><Route element={<WorkspaceShell />}>
+    <Route element={<ProtectedRoute />}>
+      <Route path="files/preview/:id/:key?" element={<Suspense fallback={<p role="status">{tr("正在打开预览…")}</p>}><FilePage /></Suspense>} />
+      <Route element={<WorkspaceShell />}>
       <Route index element={<WorkspaceHome />} />
       <Route path="share" element={<Navigate to="/" replace />} />
       <Route path="conversations/:id" element={<WorkspaceChat />} />
       <Route path="bots" element={<BotsPage />} />
       <Route path="teams" element={<Teams />} />
-      <Route path="projects" element={<Suspense fallback={<p>正在打开项目…</p>}><Projects /></Suspense>} />
-      <Route path="projects/:id" element={<Suspense fallback={<p>正在打开项目…</p>}><ProjectView /></Suspense>} />
-      <Route path="teams/:id/boards" element={<Suspense fallback={<p>正在打开任务板…</p>}><Boards /></Suspense>} />
+      <Route path="projects" element={<Suspense fallback={<p>{tr("正在打开项目…")}</p>}><Projects /></Suspense>} />
+      <Route path="projects/:id" element={<Suspense fallback={<p>{tr("正在打开项目…")}</p>}><ProjectView /></Suspense>} />
+      <Route path="teams/:id/boards" element={<Suspense fallback={<p>{tr("正在打开任务板…")}</p>}><Boards /></Suspense>} />
       <Route path="teams/:id" element={<TeamRoom />} />
       <Route path="jobs/reports" element={<LegacyReportRoute />} />
       <Route path="jobs" element={<JobsPage />} />
@@ -77,12 +83,10 @@ export function WorkspaceApp() {
       <Route path="skills/library" element={<Alias to="/skills" field="tab" value="templates" />} />
       <Route path="skills" element={<SkillsPage />} />
       <Route path="goals" element={<Navigate to="/jobs" replace />} />
-      <Route path="snapshots" element={<SnapshotsPage />} />
-      <Route path="search" element={<Discovery />} />
-      <Route path="search/messages" element={<Alias to="/search" field="scope" value="messages" />} />
-      <Route path="webhooks" element={<WebhooksPage />} />
       <Route path="hooks" element={<Navigate to="/settings/hooks" replace />} />
       <Route element={<SettingsLayout />}>
+        <Route path="webhooks" element={<WebhooksPage />} />
+        <Route path="snapshots" element={<SnapshotsPage />} />
         <Route path="settings" element={<SettingsPage />}>
           <Route path="hooks" element={<HooksPage />} />
         </Route>

@@ -1,9 +1,10 @@
+import { tr } from "@/i18n";
+import { LanguagePicker } from "@/components/LanguagePicker";
 import { useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useMatch } from "react-router-dom";
 import {
   Cpu,
   LayoutDashboard,
-  LogOut,
   Users,
 } from "lucide-react";
 import { api } from "@/api";
@@ -11,19 +12,20 @@ import { useAuth } from "@/auth";
 import { useAsync } from "@/hooks";
 import type { Health } from "@/types";
 import { OpenFlowLogo, OpenFlowMark } from "@/components/BrandMark";
+import { LogoutButton } from "@/components/LogoutButton";
 import { enterNavigation, usePageMotion } from "@/components/motion";
 import { UserAvatar } from "@/workspace/BotAvatar";
 import { cn } from "@/components/ui";
 import { ThemeToggle } from "@/theme";
 
 const navigation = [
-  { to: "/", label: "总览", icon: LayoutDashboard },
-  { to: "/users", label: "用户", icon: Users },
-  { to: "/models", label: "模型", icon: Cpu },
+  { to: "/", get label() { return tr("总览"); }, icon: LayoutDashboard },
+  { to: "/users", get label() { return tr("用户"); }, icon: Users },
+  { to: "/models", get label() { return tr("模型"); }, icon: Cpu },
 ];
 
 function SidebarContent({ version }: { version?: string }) {
-  const { me, logout } = useAuth();
+  const { me } = useAuth();
 
   return (
     <div ref={enterNavigation} className="admin-navigation flex h-full min-h-0 flex-col">
@@ -31,13 +33,13 @@ function SidebarContent({ version }: { version?: string }) {
       <div className="flex h-14 shrink-0 items-center gap-2 border-b border-hairline px-5">
         <OpenFlowLogo />
         {version && (
-          <span className="truncate text-meta font-medium tabular-nums text-ink-muted" title={`实例版本 v${version}`}>
+          <span className="truncate text-meta font-medium tabular-nums text-ink-muted" title={tr("实例版本 v{0}", version)}>
             v{version}
           </span>
         )}
       </div>
 
-      <nav aria-label="管理后台" className="admin-sidebar-nav min-h-0 flex-1 space-y-1 overflow-y-auto px-3 py-4">
+      <nav aria-label={tr("管理后台")} className="admin-sidebar-nav min-h-0 flex-1 space-y-1 overflow-y-auto px-3 py-4">
         {navigation.map(({ to, label, icon: Icon }) => (
           <NavLink
             key={to}
@@ -55,26 +57,19 @@ function SidebarContent({ version }: { version?: string }) {
       </nav>
 
       <div className="shrink-0 border-t border-hairline p-3">
-        <div className="flex items-center gap-2 px-1 py-1">
+        <LanguagePicker />
+        <div className="mt-1 flex items-center gap-2 px-1 py-1">
           <UserAvatar user={me?.user} size="md" />
           <div className="min-w-0 flex-1 leading-tight">
             <div className="truncate text-[13px] font-medium text-ink">
               {me?.user.name ?? "—"}
             </div>
             <div className="mt-1 truncate text-[12px] text-ink-faint">
-              {me?.user.role === "admin" ? "管理员" : "普通用户"}
+              {me?.user.role === "admin" ? tr("管理员") : tr("普通用户")}
             </div>
           </div>
           <ThemeToggle className="btn btn-ghost h-8 w-8 rounded-lg p-0" />
-          <button
-            type="button"
-            onClick={logout}
-            title="退出登录"
-            aria-label="退出登录"
-            className="btn btn-ghost h-8 w-8 rounded-lg p-0"
-          >
-            <LogOut size={16} strokeWidth={1.5} />
-          </button>
+          <LogoutButton display="icon" className="btn btn-ghost h-8 w-8 rounded-lg p-0" />
         </div>
       </div>
     </div>
@@ -83,7 +78,7 @@ function SidebarContent({ version }: { version?: string }) {
 
 export function AppShell() {
   const page = usePageMotion<HTMLElement>();
-  const { logout, token } = useAuth();
+  const { token } = useAuth();
   const health = useAsync(
     signal => api.get<Health>("/v1/health", token!, undefined, signal),
     [token],
@@ -128,11 +123,9 @@ export function AppShell() {
             <OpenFlowMark />
           </div>
           <h1 className="text-[18px] font-semibold text-ink">
-            在桌面端打开管理后台
+            {tr("在桌面端打开管理后台")}
           </h1>
-          <button type="button" onClick={logout} className="btn btn-ghost mt-5 w-full justify-center text-ink-muted">
-            退出登录
-          </button>
+          <LogoutButton className="btn btn-ghost mt-5 w-full justify-center text-ink-muted" />
         </main>
       </div>
     );

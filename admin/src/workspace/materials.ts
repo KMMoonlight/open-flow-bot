@@ -1,3 +1,4 @@
+import { tr, translateLabel } from "@/i18n";
 import { uploadFile } from "@/api";
 import type { DraftFile, DraftStore } from "./drafts";
 
@@ -23,7 +24,7 @@ export async function prepareFiles(
     if (!(entry instanceof File) && files.some((f) => f.id === entry.id)) continue;
     const slot: DraftFile =
       entry instanceof File
-        ? { id: "local:" + crypto.randomUUID(), name: entry.name || "图片", source }
+        ? { id: "local:" + crypto.randomUUID(), name: entry.name || tr("图片"), source }
         : { id: entry.id, name: entry.name, source, copyLabel: entry.copyLabel };
     if (entry instanceof File) {
       if (entry.size > 50 * 1024 * 1024) slot.attention = "选择 50 MB 以内的文件";
@@ -63,6 +64,6 @@ export async function prepareFiles(
 
 export function distinctFileLabel(file: DraftFile, index: number, all: DraftFile[]) {
   return all.some((other) => other.id !== file.id && other.name === file.name)
-    ? `${file.copyLabel ?? file.source ?? "附件"} · ${index + 1}`
+    ? `${file.copyLabel ?? (file.source ? translateLabel(file.source) : tr("附件"))} · ${index + 1}`
     : file.copyLabel;
 }

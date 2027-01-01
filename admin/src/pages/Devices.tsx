@@ -1,3 +1,4 @@
+import { tr } from "@/i18n";
 import { useState } from "react";
 import {
   Check,
@@ -38,7 +39,7 @@ export function DevicesPage() {
   const [pairCode, setPairCode] = useState<string | null>(null);
   const [codeCopied, setCodeCopied] = useState(false);
   const [copied, setCopied] = useState(false);
-  useDocumentTitle("登录设备");
+  useDocumentTitle(tr("登录设备"));
 
   const devices = useAsync(
     () => api.get<Device[]>("/v1/devices", token),
@@ -61,7 +62,7 @@ export function DevicesPage() {
       } else {
         devices.reload();
       }
-      toast.push("设备 token 已轮换");
+      toast.push(tr("设备 token 已轮换"));
     } catch (caught) {
       toast.push(errorMessage(caught), "error");
     } finally {
@@ -74,7 +75,7 @@ export function DevicesPage() {
     setBusy(true);
     try {
       await api.delete(`/v1/devices/${revokeTarget.id}`, token);
-      toast.push("设备已撤销");
+      toast.push(tr("设备已撤销"));
       const wasCurrent = revokeTarget.id === me?.device_id;
       setRevokeTarget(null);
       if (wasCurrent) {
@@ -111,7 +112,7 @@ export function DevicesPage() {
       setCodeCopied(true);
       window.setTimeout(() => setCodeCopied(false), 1600);
     } catch {
-      toast.push("可选中文本手动复制", "error");
+      toast.push(tr("可选中文本手动复制"), "error");
     }
   }
 
@@ -122,14 +123,14 @@ export function DevicesPage() {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1600);
     } catch {
-      toast.push("可选中文本手动复制", "error");
+      toast.push(tr("可选中文本手动复制"), "error");
     }
   }
 
   return (
     <div className="animate-fade-up">
       <PageHeader
-        title="登录设备"
+        title={tr("登录设备")}
         actions={
           <>
             <Button
@@ -138,10 +139,10 @@ export function DevicesPage() {
               onClick={devices.reload}
               loading={devices.loading}
             >
-              刷新
+              {tr("刷新")}
             </Button>
             <Button variant="primary" icon={Plus} onClick={createCode} loading={busy}>
-              添加设备
+              {tr("添加设备")}
             </Button>
           </>
         }
@@ -154,18 +155,18 @@ export function DevicesPage() {
           {devices.loading ? (
             <LoadingRows rows={4} columns={4} />
           ) : !devices.data?.length ? (
-            <EmptyState icon={KeyRound} title="连接第一台设备" />
+            <EmptyState icon={KeyRound} title={tr("连接第一台设备")} />
           ) : (
             <div className="overflow-x-auto">
-              <table className="table-shell mobile-cards mobile-summary">
+              <table className="table-shell mobile-cards mobile-summary [&_th]:px-3 [&_td]:px-3">
                 <thead>
                   <tr>
-                    <th>设备</th>
-                    <th className="hidden md:table-cell">平台</th>
-                    <th className="hidden lg:table-cell">最近活跃</th>
-                    <th>状态</th>
-                    <th className="hidden lg:table-cell">创建时间</th>
-                    <th className="w-[180px]">操作</th>
+                    <th>{tr("设备")}</th>
+                    <th className="hidden md:table-cell">{tr("平台")}</th>
+                    <th className="hidden lg:table-cell">{tr("最近活跃")}</th>
+                    <th>{tr("状态")}</th>
+                    <th className="hidden lg:table-cell">{tr("创建时间")}</th>
+                    <th className="w-px text-center">{tr("操作")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -173,55 +174,55 @@ export function DevicesPage() {
                     const current = device.id === me?.device_id;
                     return (
                       <tr key={device.id}>
-                        <td data-label="设备">
+                        <td data-label={tr("设备")}>
                           <div className="flex items-center gap-2">
                             <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-canvas">
                               <Laptop size={16} strokeWidth={1.5} className="text-ink-muted" />
                             </span>
-                            <div>
-                              <div className="flex items-center gap-2 font-semibold text-ink" title={device.id}>
-                                {device.name}
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-x-2 font-semibold text-ink" title={device.id}>
+                                <span>{device.name}</span>
                                 {current ? (
-                                  <span className="shrink-0 text-[12px] font-normal text-ink-muted">当前设备</span>
+                                  <span className="shrink-0 text-[12px] font-normal text-ink-muted">{tr("当前设备")}</span>
                                 ) : null}
                               </div>
                               <span className="text-[12px] font-normal text-ink-muted md:hidden">{device.platform}{device.last_seen_at && " · "+formatRelative(device.last_seen_at)}</span>
-                              {devMode && <details className="text-[12px] font-normal text-ink-muted"><summary>设备 ID</summary><code className="break-all">{device.id}</code></details>}
+                              {devMode && <details className="text-[12px] font-normal text-ink-muted"><summary>{tr("设备 ID")}</summary><code className="break-all">{device.id}</code></details>}
                             </div>
                           </div>
                         </td>
-                        <td data-label="平台" className="hidden md:table-cell">
-                          {device.platform}
+                        <td data-label={tr("平台")} className="hidden md:table-cell">
+                          <span className="block w-max max-w-24">{device.platform}</span>
                         </td>
-                        <td data-label="最近活跃" className="hidden whitespace-nowrap text-[12px] text-ink-muted lg:table-cell">
+                        <td data-label={tr("最近活跃")} className="hidden whitespace-nowrap text-[12px] text-ink-muted lg:table-cell">
                           {device.last_seen_at
                             ? formatRelative(device.last_seen_at)
-                            : "从未"}
+                            : tr("从未")}
                         </td>
-                        <td data-label="状态">
+                        <td data-label={tr("状态")} className="whitespace-nowrap">
                           {device.revoked_at ? (
-                            <Badge tone="red">已撤销</Badge>
+                            <Badge tone="red">{tr("已撤销")}</Badge>
                           ) : device.has_push ? (
-                            <Badge tone="green">已开启推送</Badge>
+                            <Badge tone="green">{tr("已开启推送")}</Badge>
                           ) : (
-                            <span className="text-[13px] text-ink-muted">活跃</span>
+                            <span className="text-[13px] text-ink-muted">{tr("活跃")}</span>
                           )}
                         </td>
-                        <td data-label="创建时间" className="hidden whitespace-nowrap text-[12px] text-ink-faint lg:table-cell">
+                        <td data-label={tr("创建时间")} className="hidden whitespace-nowrap text-[12px] text-ink-faint lg:table-cell">
                           {formatDate(device.created_at)}
                         </td>
-                        <td data-label="操作">
-                          <div className="flex items-center gap-1">
+                        <td data-label={tr("操作")}>
+                          <div className="-mx-2 flex items-center gap-1">
                             {devMode && (
                               <button
                                 type="button"
                                 onClick={() => setRotateTarget(device)}
                                 disabled={Boolean(device.revoked_at)}
                                 className="btn btn-ghost h-8 gap-2 px-2 text-[13px] disabled:opacity-40"
-                                title="轮换 token"
+                                title={tr("轮换 token")}
                               >
                                 <KeyRound size={16} strokeWidth={1.5} />
-                                轮换
+                                {tr("轮换")}
                               </button>
                             )}
                             <button
@@ -229,10 +230,10 @@ export function DevicesPage() {
                               onClick={() => setRevokeTarget(device)}
                               disabled={Boolean(device.revoked_at)}
                               className="btn btn-ghost h-8 gap-2 px-2 text-[13px] text-danger disabled:opacity-40"
-                              title="移除该设备登录"
+                              title={tr("移除该设备登录")}
                             >
                               <ShieldOff size={16} strokeWidth={1.5} />
-                              撤销
+                              {tr("撤销")}
                             </button>
                           </div>
                         </td>
@@ -250,15 +251,15 @@ export function DevicesPage() {
         open={Boolean(rotateTarget)}
         onClose={() => setRotateTarget(null)}
         onConfirm={rotate}
-        title="轮换设备 token？"
+        title={tr("轮换设备 token？")}
         message={
           <>
-            设备{" "}
+            {tr("设备")}{" "}
             <strong className="font-semibold text-ink">{rotateTarget?.name}</strong>{" "}
-            将立即启用新 token 并撤销旧 token。新 token 会在本次操作中显示一次。
+            {tr("将立即启用新 token 并撤销旧 token。新 token 会在本次操作中显示一次。")}
           </>
         }
-        confirmLabel="轮换"
+        confirmLabel={tr("轮换")}
         loading={busy}
       />
 
@@ -266,15 +267,15 @@ export function DevicesPage() {
         open={Boolean(revokeTarget)}
         onClose={() => setRevokeTarget(null)}
         onConfirm={revoke}
-        title="撤销设备？"
+        title={tr("撤销设备？")}
         message={
           <>
             {revokeTarget?.id === me?.device_id
-              ? "这是当前设备；撤销后你会立即退出控制台。"
-              : `设备 ${revokeTarget?.name ?? ""} 的 API 访问权限将被撤销。`}
+              ? tr("这是当前设备；撤销后你会立即退出控制台。")
+              : tr("设备 {0} 的 API 访问权限将被撤销。", revokeTarget?.name ?? "")}
           </>
         }
-        confirmLabel="撤销"
+        confirmLabel={tr("撤销")}
         danger
         loading={busy}
       />
@@ -285,7 +286,7 @@ export function DevicesPage() {
           setPairCode(null);
           setCodeCopied(false);
         }}
-        title="配对码"
+        title={tr("配对码")}
         width="max-w-sm"
         footer={
           <Button
@@ -295,7 +296,7 @@ export function DevicesPage() {
               setCodeCopied(false);
             }}
           >
-            完成
+            {tr("完成")}
           </Button>
         }
       >
@@ -303,7 +304,7 @@ export function DevicesPage() {
           <code className="text-[26px] font-semibold tracking-[0.3em] text-ink">
             {pairCode}
           </code>
-          <div className="mt-1 text-[12px] text-ink-faint">10 分钟内有效，仅可使用一次</div>
+          <div className="mt-1 text-[12px] text-ink-faint">{tr("10 分钟内有效，仅可使用一次")}</div>
         </div>
         <Button
           variant="utility"
@@ -311,7 +312,7 @@ export function DevicesPage() {
           onClick={copyCode}
           className="mt-3"
         >
-          {codeCopied ? "已复制" : "复制配对码"}
+          {codeCopied ? tr("已复制") : tr("复制配对码")}
         </Button>
       </Modal>
 
@@ -321,7 +322,7 @@ export function DevicesPage() {
           setNewToken(null);
           setCopied(false);
         }}
-        title="新的设备 token"
+        title={tr("新的设备 token")}
         width="max-w-lg"
         footer={
           <Button
@@ -331,7 +332,7 @@ export function DevicesPage() {
               setCopied(false);
             }}
           >
-            我已保存
+            {tr("我已保存")}
           </Button>
         }
       >
@@ -346,7 +347,7 @@ export function DevicesPage() {
           onClick={copyToken}
           className="mt-3"
         >
-          {copied ? "已复制" : "复制 token"}
+          {copied ? tr("已复制") : tr("复制 token")}
         </Button>
       </Modal>
     </div>

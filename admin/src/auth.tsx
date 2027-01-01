@@ -1,3 +1,4 @@
+import { tr } from "@/i18n";
 import { PRODUCT_NAME } from "@/brand";
 import { desktop } from "@/desktop/bridge";
 import {
@@ -16,7 +17,7 @@ import {
   storedToken,
   TOKEN_STORAGE_KEY,
 } from "@/api";
-import type { Me, PairResult } from "@/types";
+import type { Me, PairResult, Settings } from "@/types";
 import { clearPrivateDrafts } from "./workspace/drafts";
 
 interface AuthContextValue {
@@ -27,6 +28,7 @@ interface AuthContextValue {
   pairWithCode: (code: string, deviceName: string) => Promise<void>;
   loginWithPassword: (username: string, password: string) => Promise<void>;
   setPassword: (password: string) => Promise<void>;
+  saveAvatar: (avatar: string) => Promise<void>;
   logout: () => void;
   refresh: () => Promise<void>;
 }
@@ -79,7 +81,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const loginWithToken = useCallback(async (nextToken: string) => {
     const trimmed = nextToken.trim();
-    if (!trimmed) throw new Error("请输入设备 token");
+    if (!trimmed) throw new Error(tr("请输入设备 token"));
     const profile = await api.get<Me>("/v1/me", trimmed);
     if (storedToken() && storedToken() !== trimmed) clearPrivateDrafts();
     storeToken(trimmed);
@@ -127,6 +129,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [loginWithPassword],
   );
 
+  const saveAvatar = useCallback(async (avatar: string) => {
+    if (!token) throw Error(tr("请重新登录"));
+    const saved = await api.put<Settings>("/v1/settings", token, { values: { user_avatar: avatar } });
+    const value = saved.user_avatar;
+    if (avatar.startsWith("data:") ? !value?.startsWith("photo:") : value !== avatar) {
+      throw Error(tr("头像还未更新，请重新保存"));
+    }
+    setSession(current => current.token === token && current.me
+      ? { ...current, me: { ...current.me, user: { ...current.me.user, avatar: value } } }
+      : current);
+  }, [token]);
+
   const refresh = useCallback(async () => {
     if (!token) return;
     const profile = await api.get<Me>("/v1/me", token);
@@ -142,6 +156,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       pairWithCode,
       loginWithPassword,
       setPassword,
+      saveAvatar,
       logout: clear,
       refresh,
     }),
@@ -153,6 +168,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       pairWithCode,
       loginWithPassword,
       setPassword,
+      saveAvatar,
       clear,
       refresh,
     ],

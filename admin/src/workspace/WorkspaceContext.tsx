@@ -1,3 +1,4 @@
+import { tr, useTranslation } from "@/i18n";
 import { PRODUCT_NAME } from "@/brand";
 import { desktop } from "@/desktop/bridge";
 import { useBotNames } from "./useBotNames";
@@ -21,12 +22,12 @@ import type { ExecutionPage } from "@/api-types/ExecutionPage";
 import type { ProjectSummary } from "@/api-types/ProjectSummary";
 import { TaskPopups } from "./TaskPopups";
 import { activityChanged, useActivity } from "./activity";
-import { listTeams } from "./sharedTeams";
+import { teamSources } from "./sharedTeams";
 import { recentConversations } from "./recentConversations";
 import { useProgressRefresh } from "./useProgressRefresh";
 
 export type BotPresence = {
-  state: "running" | "waiting";
+  state: "running" | "question" | "approval";
   label: string;
   conversationId: string;
 };
@@ -35,6 +36,8 @@ type WorkspaceState = {
   botNames: ReadonlyMap<string, string>;
   bots: Bot[];
   teams: BotTeam[];
+  directoryLoading: boolean;
+  directoryError: string | null;
   projects: ProjectSummary[];
   conversations: ConversationSummary[];
   activeBot?: Bot;
@@ -66,8 +69,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
   useEffect(() => {
     if (!desktop) return;
-    const openError = () => toast.push("打开链接失败，请检查默认浏览器", "error");
-    const memory = () => toast.push(`钥匙串保存失败，重新打开 ${PRODUCT_NAME} 时请再次登录`, "error");
+    const openError = () => toast.push(tr("打开链接失败，请检查默认浏览器"), "error");
+    const memory = () => toast.push(tr("钥匙串保存失败，重新打开 {0} 时请再次登录", PRODUCT_NAME), "error");
     const stop = desktop.listen(navigate);
     window.addEventListener("wency:open-error", openError);
     window.addEventListener("wency:session-memory", memory);
@@ -91,15 +94,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     [token, groupsOnly],
     "bots",
   );
-  const teams = useAsync<BotTeam[]>(
-    async (signal) => {
-      if (!teamsEnabled) return [];
-      try {
-        return await listTeams(token!, signal, gateway);
-      } catch {
-        return [];
-      }
-    },
+  const teams = useAsync(
+    (signal) => teamsEnabled ? teamSources(token!, signal, gateway) : Promise.resolve({ groups: [], error: null }),
     [token, teamsEnabled, gateway],
   );
   const projects = useAsync<ProjectSummary[]>(
@@ -129,29 +125,20 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   );
   const activeFeed = useAsync(
     async (signal) => {
-      if (!trackExecutions) return null;
-      try {
-        return await api.get<ExecutionPage>(
-          "/v1/executions",
-          token!,
-          { filter: "active" },
-          signal,
-        );
-      } catch {
-        return null;
-      }
+      if (!trackExecutions) return [];
+      const load = (filter: "active" | "attention") =>
+        api.get<ExecutionPage>("/v1/executions", token!, { filter }, signal)
+          .then(page => page.items).catch(() => []);
+      const [running, attention] = await Promise.all([load("active"), load("attention")]);
+      return [...attention.filter(item => item.pending_approvals > 0), ...running];
     },
     [token, trackExecutions],
     "executions",
   );
-  const activeExecutions = useMemo(
-    () => activeFeed.data?.items ?? [],
-    [activeFeed.data],
-  );
   useProgressRefresh(
     activeFeed.reload,
     activeFeed.loading,
-    trackExecutions ? (activeExecutions.length > 0 ? 4000 : 12000) : 0,
+    trackExecutions ? (activeFeed.data?.length ? 4000 : 12000) : 0,
   );
   const query = params.get("bot");
   const id = location.pathname.match(/^\/conversations\/([^/]+)$/)?.[1];
@@ -168,27 +155,26 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     activityChanged();
   }, [location.pathname, location.search]);
 
+  const translate = useTranslation();
   const botPresence = useMemo(() => {
     const map = new Map<string, BotPresence>();
     const list = bots.data ?? [];
     const convById = new Map((conversations.data ?? []).map((c) => [c.id, c]));
-    for (const exec of activeExecutions) {
+    for (const exec of activeFeed.data ?? []) {
       const conv = convById.get(exec.conversation_id);
       const matched =
         (conv?.bot_id ? list.find((b) => b.id === conv.bot_id) : undefined) ??
         list.find((b) => b.name === exec.bot || botNames.get(b.id) === exec.bot);
-      if (!matched) continue;
-      const waiting = exec.status === "waiting_approval" || exec.pending_approvals > 0;
-      const prev = map.get(matched.id);
-      if (prev && prev.state === "waiting" && !waiting) continue;
+      if (!matched || map.has(matched.id)) continue;
+      const state = exec.pending_approvals > 0 ? (exec.action === "question" ? "question" : "approval") : "running";
       map.set(matched.id, {
-        state: waiting ? "waiting" : "running",
-        label: waiting ? `等待确认 · ${exec.goal}` : `进行中 · ${exec.goal}`,
+        state,
+        label: `${state === "question" ? translate("待回答") : state === "approval" ? translate("待确认") : translate("进行中")} · ${exec.goal}`,
         conversationId: exec.conversation_id,
       });
     }
     return map;
-  }, [activeExecutions, bots.data, conversations.data, botNames]);
+  }, [translate, activeFeed.data, bots.data, conversations.data, botNames]);
 
   const lastChat = conversations.data?.find((item) => item.id === lastId);
   const visited = conversation && !params.has("turn") ? conversation.id : undefined;
@@ -234,7 +220,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       unread,
       botNames,
       bots: bots.data ?? [],
-      teams: teams.data ?? [],
+      teams: teams.data?.groups ?? [],
+      directoryLoading: bots.loading || teams.loading,
+      directoryError: bots.error ?? teams.error ?? teams.data?.error ?? null,
       projects: projects.data ?? [],
       conversations: conversations.data ?? [],
       botPresence,
@@ -243,9 +231,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       activeBot:
         !activeBotId && lastId && !conversations.data && conversations.loading
           ? undefined
-          : bots.data?.find((bot) => bot.id === activeBotId) ??
-            bots.data?.find((bot) => bot.name === "Default") ??
-            bots.data?.[0],
+          : bots.data?.find((bot) => bot.id === activeBotId) ?? bots.data?.[0],
       loading: bots.loading || conversations.loading,
       error: bots.error ?? conversations.error,
       selectBot: (bot) => {
@@ -267,6 +253,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       bots.loading,
       bots.error,
       teams.data,
+      teams.loading,
+      teams.error,
       projects.data,
       conversations.data,
       conversations.loading,

@@ -18,6 +18,7 @@ use crate::desktop::grants;
 
 pub fn app(state: ExecutorState) -> Router {
     let config = state.config.clone();
+    let control = state.clone();
     let app = Router::new()
         .route("/health", get(health))
         .route("/exec", post(exec))
@@ -57,11 +58,75 @@ pub fn app(state: ExecutorState) -> Router {
         .route("/mcp/action", post(mcp_action))
         .route("/browser/action", post(browser_action))
         .with_state(state);
-    if grants::enabled() {
+    let app = if grants::enabled() {
         app.layer(axum::middleware::from_fn_with_state(config, project_access))
     } else {
         app
+    };
+    app.layer(axum::middleware::from_fn_with_state(
+        control.clone(),
+        track_operation,
+    ))
+    .merge(
+        Router::new()
+            .route("/cancel", post(cancel_operation))
+            .with_state(control),
+    )
+}
+
+type ActiveOperations = std::collections::HashMap<String, tokio::sync::oneshot::Sender<()>>;
+static OPERATIONS: std::sync::LazyLock<std::sync::Mutex<ActiveOperations>> =
+    std::sync::LazyLock::new(Default::default);
+struct Registration(String);
+impl Drop for Registration {
+    fn drop(&mut self) {
+        OPERATIONS.lock().unwrap().remove(&self.0);
     }
+}
+async fn track_operation(
+    State(state): State<ExecutorState>,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> ApiResult<axum::response::Response> {
+    let Some(id) = req
+        .headers()
+        .get("x-wency-operation")
+        .and_then(|h| h.to_str().ok())
+        .filter(|s| !s.is_empty())
+    else {
+        return Ok(next.run(req).await);
+    };
+    check_token(req.headers(), &state)?;
+    let key = format!("{:p}/{id}", std::sync::Arc::as_ptr(&state.config));
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    {
+        let mut ops = OPERATIONS.lock().unwrap();
+        if ops.contains_key(&key) {
+            return Err(ApiError::Conflict("操作正在执行".into()));
+        }
+        ops.insert(key.clone(), tx);
+    }
+    let _registration = Registration(key);
+    tokio::select! {
+        biased;
+        _=rx=>Err(ApiError::Conflict("操作已停止".into())),
+        response=next.run(req)=>Ok(response)
+    }
+}
+async fn cancel_operation(
+    State(state): State<ExecutorState>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> ApiResult<Json<Value>> {
+    check_token(&headers, &state)?;
+    let id = body["request_id"].as_str().unwrap_or_default();
+    let key = format!("{:p}/{id}", std::sync::Arc::as_ptr(&state.config));
+    let stopped = OPERATIONS
+        .lock()
+        .unwrap()
+        .remove(&key)
+        .is_some_and(|sender| sender.send(()).is_ok());
+    Ok(Json(json!({"stopping":stopped})))
 }
 
 async fn project_access(
@@ -408,6 +473,10 @@ fn default_limit() -> usize {
 
 #[derive(Deserialize)]
 struct ResolveRequest {
+    #[serde(default)]
+    tree: bool,
+    #[serde(default)]
+    copy: bool,
     #[serde(default = "default_scope")]
     scope: String,
     path: String,
@@ -446,14 +515,83 @@ fn file_snapshot(path: &std::path::Path) -> ApiResult<Value> {
     )
 }
 
+fn tree_version(root: &std::path::Path) -> std::io::Result<String> {
+    use sha2::{Digest, Sha256};
+    let mut pending = vec![root.to_owned()];
+    let mut hash = Sha256::new();
+    let mut size = 0u64;
+    let mut count = 0;
+    while let Some(dir) = pending.pop() {
+        if !dir.canonicalize()?.starts_with(root) {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
+        let mut paths = std::fs::read_dir(dir)?
+            .map(|e| e.map(|entry| entry.path()))
+            .collect::<Result<Vec<_>, _>>()?;
+        paths.sort();
+        for path in paths {
+            let meta = path.symlink_metadata()?;
+            if meta.is_dir()
+                && matches!(
+                    path.file_name().and_then(|s| s.to_str()),
+                    Some(
+                        ".git"
+                            | "node_modules"
+                            | "target"
+                            | "__pycache__"
+                            | ".pytest_cache"
+                            | ".venv"
+                            | ".worktrees"
+                    )
+                )
+            {
+                continue;
+            }
+            count += 1;
+            size = size.saturating_add(meta.len());
+            if count > 25000 || size > 256 * 1024 * 1024 || meta.len() > 32 * 1024 * 1024 {
+                return Err(std::io::Error::other("workspace verification limit"));
+            }
+            hash.update(Sha256::digest(path.as_os_str().as_encoded_bytes()));
+            if meta.is_file() {
+                hash.update(Sha256::digest(super::guard::read(&path)?));
+            } else if meta.is_dir() {
+                pending.push(path)
+            } else {
+                return Err(std::io::Error::other("incomplete workspace coverage"));
+            }
+        }
+    }
+    Ok(format!("{:x}", hash.finalize()))
+}
+
 async fn file_state(
     State(state): State<ExecutorState>,
     headers: HeaderMap,
     Json(body): Json<ResolveRequest>,
 ) -> ApiResult<Json<Value>> {
     check_token(&headers, &state)?;
+    if body.tree {
+        let root = resolve_path(&state.config, &body.scope, ".", false, true).map_err(map_guard)?;
+        let tree = tokio::task::spawn_blocking(move || tree_version(&root))
+            .await
+            .map_err(ApiError::internal)?
+            .map_err(|e| ApiError::BadRequest(e.to_string()))?;
+        return Ok(Json(json!({"tree":tree})));
+    }
     match resolve_path(&state.config, &body.scope, &body.path, true, true) {
-        Ok(path) => file_snapshot(&path).map(Json),
+        Ok(path) => {
+            let mut state = file_snapshot(&path)?;
+            if body.copy && state["sensitive"] == false && state["digest"].is_string() {
+                if let Ok(data) = super::guard::read(&path)
+                    && let Ok(text) = String::from_utf8(data)
+                {
+                    verify_file(&path, state["version"].as_str())?;
+                    state["original"] = json!(text);
+                }
+            }
+            Ok(Json(state))
+        }
         Err(GuardError::Missing) => Ok(Json(json!({"version":"missing","sensitive":false}))),
         Err(err) => Err(map_guard(err)),
     }
@@ -499,9 +637,11 @@ async fn read_file(
     if !path.is_file() {
         return Err(ApiError::BadRequest("not a file".into()));
     }
+    let version = file_snapshot(&path)?["version"].clone();
     let text = super::guard::read_text(&path)
         .await
         .map_err(|error| ApiError::BadRequest(error.to_string()))?;
+    verify_file(&path, version.as_str())?;
     let lines: Vec<&str> = text.lines().collect();
     let selected: String = lines
         .iter()
@@ -516,6 +656,7 @@ async fn read_file(
         "content": content,
         "truncated": truncated,
         "lines": lines.len(),
+        "version":version,
     })))
 }
 
@@ -576,12 +717,30 @@ struct WriteRequest {
     expected: Option<String>,
 }
 
+async fn write_lock(config: &ExecutorConfig, scope: &str) -> tokio::sync::OwnedMutexGuard<()> {
+    type Locks =
+        std::collections::HashMap<std::path::PathBuf, std::sync::Weak<tokio::sync::Mutex<()>>>;
+    static LOCKS: std::sync::LazyLock<std::sync::Mutex<Locks>> =
+        std::sync::LazyLock::new(Default::default);
+    let key = config.workspace_for(scope);
+    let lock = {
+        let mut locks = LOCKS.lock().unwrap();
+        locks.retain(|_, v| v.strong_count() > 0);
+        let entry = locks.entry(key).or_default();
+        let mutex = entry.upgrade().unwrap_or_default();
+        *entry = std::sync::Arc::downgrade(&mutex);
+        mutex
+    };
+    lock.lock_owned().await
+}
+
 async fn write_file(
     State(state): State<ExecutorState>,
     headers: HeaderMap,
     Json(body): Json<WriteRequest>,
 ) -> ApiResult<Json<Value>> {
     check_token(&headers, &state)?;
+    let _lock = write_lock(&state.config, &body.scope).await;
     let _writer = snapshots::recovery::writer(&state.config, &body.scope)?;
     let path = resolve_path(
         &state.config,
@@ -612,7 +771,12 @@ async fn write_file(
     )
     .await
     .map_err(|e| ApiError::BadRequest(e.to_string()))?;
-    Ok(Json(json!({"path": path, "bytes": body.content.len()})))
+    let version = file_snapshot(&path)
+        .ok()
+        .map(|file| file["version"].clone());
+    Ok(Json(
+        json!({"path": path, "bytes": body.content.len(),"version":version}),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -631,6 +795,7 @@ async fn write_base64(
     Json(body): Json<WriteBase64Request>,
 ) -> ApiResult<Json<Value>> {
     check_token(&headers, &state)?;
+    let _lock = write_lock(&state.config, &body.scope).await;
     let _writer = snapshots::recovery::writer(&state.config, &body.scope)?;
     let path = resolve_path(
         &state.config,
@@ -669,6 +834,7 @@ async fn write_base64(
 
 #[derive(Deserialize)]
 struct PatchRequest {
+    expected: Option<String>,
     #[serde(default = "default_scope")]
     scope: String,
     path: String,
@@ -682,6 +848,7 @@ async fn patch_file(
     Json(body): Json<PatchRequest>,
 ) -> ApiResult<Json<Value>> {
     check_token(&headers, &state)?;
+    let _lock = write_lock(&state.config, &body.scope).await;
     let _writer = snapshots::recovery::writer(&state.config, &body.scope)?;
     if body.old.is_empty() {
         return Err(ApiError::BadRequest("old must not be empty".into()));
@@ -716,15 +883,20 @@ async fn patch_file(
     snapshots::auto_snapshot(&state.config, &body.scope, "before patch")
         .await
         .map_err(ApiError::internal)?;
+    verify_file(&path, body.expected.as_deref())?;
     let replaced = text.replacen(&body.old, &body.new, 1);
     super::guard::write(&path, replaced.as_bytes(), false)
         .await
         .map_err(|error| ApiError::BadRequest(error.to_string()))?;
-    Ok(Json(json!({"path": path, "replaced": 1})))
+    let version = file_snapshot(&path)
+        .ok()
+        .map(|file| file["version"].clone());
+    Ok(Json(json!({"path": path, "replaced": 1,"version":version})))
 }
 
 #[derive(Deserialize)]
 struct DeleteRequest {
+    expected: Option<String>,
     #[serde(default = "default_scope")]
     scope: String,
     path: String,
@@ -743,6 +915,7 @@ async fn delete_path(
     Json(body): Json<DeleteRequest>,
 ) -> ApiResult<Json<Value>> {
     check_token(&headers, &state)?;
+    let _lock = write_lock(&state.config, &body.scope).await;
     let _writer = snapshots::recovery::writer(&state.config, &body.scope)?;
     let path = resolve_path(
         &state.config,
@@ -763,6 +936,7 @@ async fn delete_path(
     snapshots::auto_snapshot(&state.config, &body.scope, "before delete")
         .await
         .map_err(ApiError::internal)?;
+    verify_file(&path, body.expected.as_deref())?;
     if metadata.is_dir() {
         tokio::fs::remove_dir_all(&path)
             .await
@@ -773,7 +947,7 @@ async fn delete_path(
             .map_err(|error| ApiError::BadRequest(error.to_string()))?;
     }
     Ok(Json(
-        json!({"path": path, "deleted": true, "directory": metadata.is_dir()}),
+        json!({"path": path, "version":"missing","deleted": true, "directory": metadata.is_dir()}),
     ))
 }
 
@@ -825,6 +999,7 @@ async fn move_path(
     Json(body): Json<MoveRequest>,
 ) -> ApiResult<Json<Value>> {
     check_token(&headers, &state)?;
+    let _lock = write_lock(&state.config, &body.scope).await;
     let _writer = snapshots::recovery::writer(&state.config, &body.scope)?;
     let from = resolve_path(
         &state.config,
@@ -876,7 +1051,10 @@ async fn move_path(
         std::fs::rename(&from, &to)
     };
     moved.map_err(|e| ApiError::BadRequest(e.to_string()))?;
-    Ok(Json(json!({"from": from, "to": to, "moved": true})))
+    let version = file_snapshot(&to).ok().map(|file| file["version"].clone());
+    Ok(Json(
+        json!({"from": from, "to": to, "moved": true,"version":version}),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -892,6 +1070,7 @@ async fn make_dir(
     Json(body): Json<MkdirRequest>,
 ) -> ApiResult<Json<Value>> {
     check_token(&headers, &state)?;
+    let _lock = write_lock(&state.config, &body.scope).await;
     let _writer = snapshots::recovery::writer(&state.config, &body.scope)?;
     let path = resolve_path(
         &state.config,

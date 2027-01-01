@@ -49,6 +49,11 @@ for (const file of readdirSync(source, { recursive: true })) {
   visit(tree);
 }
 
+const english = JSON.parse(readFileSync(join(source, "i18n/en.json"), "utf8"));
+for (const [label, value] of Object.entries(english)) {
+  check(value, () => "src/i18n/en.json " + label);
+}
+
 const spec = JSON.parse(readFileSync(new URL('../../backend-rs/openapi.json', import.meta.url), 'utf8'));
 function checkDocs(value, path) {
   if (value && typeof value === 'object') {

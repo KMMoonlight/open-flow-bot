@@ -152,7 +152,7 @@ async fn freeze(runtime: &AgentRuntime, t: &TurnRow, stopped: Option<Vec<String>
     }
 }
 
-fn test_command(command: &str) -> Option<String> {
+pub(crate) fn test_command(command: &str) -> Option<String> {
     if command.len() > 2048
         || !command
             .bytes()
@@ -260,16 +260,37 @@ pub(crate) async fn before_command(
         None
     }
 }
-fn reported_tests(result: Option<&Value>) -> Option<u32> {
+pub(crate) fn reported_tests(result: Option<&Value>) -> Option<u32> {
     static COUNTS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"(?m)^(?:Ran ([0-9]{1,7}) tests? in [0-9.]+s|running ([0-9]{1,7}) tests?|# tests ([0-9]{1,7}))\r?$").unwrap()
     });
     let result = result?;
+    static PASSED: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?m)^(?:test result: ok\. (\d+) passed;|# pass (\d+)\r?$)").unwrap()
+    });
+    static SKIPPED: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"(?m)^OK \(skipped=(\d+)\)\r?$").unwrap());
+    let mut passed = None;
+    let mut skipped = 0;
     let mut total = None;
     for key in ["stdout", "stderr"] {
         let Some(value) = result.get(key).and_then(Value::as_str) else {
             continue;
         };
+        for hit in PASSED.captures_iter(value).take(128) {
+            let n = hit
+                .iter()
+                .skip(1)
+                .flatten()
+                .next()?
+                .as_str()
+                .parse::<u32>()
+                .ok()?;
+            passed = Some(passed.unwrap_or(0u32).saturating_add(n));
+        }
+        if let Some(m) = SKIPPED.captures(value) {
+            skipped = m[1].parse().ok()?
+        }
         for hit in COUNTS.captures_iter(value).take(128) {
             let count = hit
                 .iter()
@@ -282,7 +303,39 @@ fn reported_tests(result: Option<&Value>) -> Option<u32> {
             total = Some(total.unwrap_or(0u32).saturating_add(count));
         }
     }
-    total
+    if passed.is_some() {
+        return passed;
+    }
+    if total.is_none() {
+        static PASSES: std::sync::LazyLock<regex::Regex> =
+            std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)\b(\d+) passed\b").unwrap());
+        static SUMMARY: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+            regex::Regex::new(r"(?i)^(?:[ =]*(?:\d+ (?:passed|skipped|deselected)|no tests (?:ran|found)|collected 0 items)| *Tests:?\s+)").unwrap()
+        });
+        static GO: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+            regex::Regex::new(r"^ok\s+\S+\s+(?:[\d.]+s|\(cached\))").unwrap()
+        });
+        let mut count = None;
+        for line in ["stdout", "stderr"]
+            .iter()
+            .filter_map(|k| result[*k].as_str())
+            .flat_map(str::lines)
+        {
+            let n = if GO.is_match(line) {
+                u32::from(!line.contains("[no tests to run]") && !line.contains("[no test files]"))
+            } else if SUMMARY.is_match(line) {
+                PASSES
+                    .captures(line)
+                    .and_then(|hit| hit[1].parse().ok())
+                    .unwrap_or(0)
+            } else {
+                continue;
+            };
+            count = Some(count.unwrap_or(0u32).saturating_add(n));
+        }
+        return count;
+    }
+    total.map(|v| v.saturating_sub(skipped))
 }
 
 pub(crate) async fn after_command(ctx: &ToolContext, check: Check, result: Option<&Value>) {

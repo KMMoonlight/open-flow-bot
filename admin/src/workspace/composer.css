@@ -18,6 +18,7 @@
 .ws-composer-row textarea { flex: 1 1 0; }
 .ws-input-tools .ws-extra-input[data-open=true] {
   display: flex;
+  flex-wrap: wrap;
   flex: 1 0 100%;
   gap: 8px;
   order: -2;
@@ -26,7 +27,7 @@
   padding-bottom: 8px;
   border-bottom: 1px solid var(--ws-border);
 }
-.ws-extra-input button {
+.ws-extra-input :is(button, a) {
   display: inline-flex;
   justify-content: center;
   align-items: center;
@@ -37,10 +38,11 @@
   font-size: 13px;
   font-weight: 500;
   color: var(--color-ink-secondary);
+  text-decoration: none;
   background: var(--ws-sidebar);
   border-radius: 8px;
 }
-.ws-extra-input button:hover, .ws-add-file[aria-expanded=true] { color: var(--color-primary); background-color: var(--color-primary-wash); }
+.ws-extra-input :is(button, a):hover, .ws-add-file[aria-expanded=true] { color: var(--color-primary); background-color: var(--color-primary-wash); }
 @media (min-width: 640px) {
   .ws-extra-input .ws-camera { display: none; }
 }
@@ -188,3 +190,16 @@
   .ws-app[data-short] .ws-extra-input button { min-height: 44px; gap: 4px; padding-block: 4px; }
   .ws-app[data-short] .ws-composer-row:has(.ws-extra-input[data-open=true]) textarea { max-height: 56px; }
 }
+
+.ws-plan {
+  max-width: var(--ws-chat-width);
+  margin: 0 auto 8px;
+  color: var(--color-ink-muted);
+  font-size: var(--text-meta);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.ws-plan summary { cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ws-plan summary:hover, .ws-plan li[aria-current] { color: var(--color-primary-active); }
+.ws-plan ol { max-height: 144px; overflow-y: auto; margin: 4px 0; padding-inline-start: 24px; list-style: decimal; }
+.ws-plan li span { margin-inline-end: 8px; }

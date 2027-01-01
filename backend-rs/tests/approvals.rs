@@ -278,8 +278,29 @@ async fn independent_tool_calls_execute_concurrently() {
 }
 
 #[tokio::test]
-async fn approved_tool_calls_resume_concurrently() {
-    let (_dir, state, token) = setup_with_executor(concurrent_executor().await).await;
+async fn approved_mutations_of_the_same_target_wait_for_the_previous_receipt() {
+    async fn exec(
+        State(db): State<Arc<std::sync::OnceLock<sqlx::SqlitePool>>>,
+        Json(body): Json<Value>,
+    ) -> Json<Value> {
+        let committed: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM tool_runs WHERE status='ok'")
+            .fetch_one(db.get().unwrap())
+            .await
+            .unwrap();
+        Json(
+            json!({"exit_code":0,"stdout":format!("{} after {committed}",body["command"].as_str().unwrap()),"stderr":""}),
+        )
+    }
+    let shared = Arc::new(std::sync::OnceLock::new());
+    let app = Router::new()
+        .route("/exec", post(exec))
+        .route("/health", get(|| async { Json(json!({"status":"ok"})) }))
+        .with_state(shared.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let (_dir, state, token) = setup_with_executor(addr).await;
+    shared.set(state.db.clone()).unwrap();
     let conversation_id = create_conversation(&state, &token).await;
     let turn = send_turn(
         &state,
@@ -320,9 +341,8 @@ async fn approved_tool_calls_resume_concurrently() {
 
     let results = tool_messages(&state, &conversation_id).await;
     assert_eq!(results.len(), 2);
-    for result in results {
-        assert_eq!(result["stdout"], "parallel-ok\n");
-    }
+    assert_eq!(results[0]["stdout"], "rm -rf build one after 0");
+    assert_eq!(results[1]["stdout"], "rm -rf build two after 1");
 }
 
 #[tokio::test]

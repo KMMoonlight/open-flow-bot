@@ -1,3 +1,4 @@
+import { tr } from "@/i18n";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api, formatBytes } from "@/api";
@@ -12,7 +13,7 @@ import "./documents.css";
 
 const reports = "/v1/reports";
 export const folderLabel = (l: ReportLink) =>
-  l.kind === "webdav" ? `WebDAV · ${l.account} / ${l.scope}` : `模拟群 · ${l.scope}`;
+  l.kind === "webdav" ? `WebDAV · ${l.account} / ${l.scope}` : tr("模拟群 · {0}", l.scope);
 
 export function DocumentConnection({
   service,
@@ -53,34 +54,34 @@ export function DocumentConnection({
         <>
           <strong>WebDAV · {service}</strong>
           <label className="up-field">
-            文档目录
+            {tr("文档目录")}
             <Input
               autoComplete="off"
-              placeholder="团队/周报"
+              placeholder={tr("团队/周报")}
               disabled={!!row}
               value={scope}
               onChange={(e) => folder(e.target.value)}
             />
           </label>
           <label className="up-field">
-            服务账号
+            {tr("服务账号")}
             <Input autoComplete="off" disabled={!!row} value={account} onChange={(e) => identify(e.target.value)} />
           </label>
           <label className="up-field">
-            应用密码
+            {tr("应用密码")}
             <Input type="password" autoComplete="new-password" value={secret} onChange={(e) => authorize(e.target.value)} />
           </label>
           <div className="up-row">
             <Button type="button" loading={busy} disabled={!bot || !account || !scope || !secret} onClick={connect}>
-              连接文档目录
+              {tr("连接文档目录")}
             </Button>
             <Button type="button" onClick={close}>
-              取消
+              {tr("取消")}
             </Button>
           </div>
         </>
       ) : (
-        <p>请管理员配置 WebDAV 服务后连接文档。</p>
+        <p>{tr("请管理员配置 WebDAV 服务后连接文档。")}</p>
       )}
       {error && <ErrorBanner message={error} />}
     </section>
@@ -96,7 +97,7 @@ export function DocumentFiles({ ids, set }: { ids: string[]; set: (ids: string[]
   );
   return (
     <details onToggle={(e) => show(e.currentTarget.open)}>
-      <summary>选择附件{ids.length > 0 && " · "+ids.length+" 份"}</summary>
+      <summary>{tr("选择附件")}{ids.length > 0 && " · "+ids.length+tr(" 份")}</summary>
       {list.error && <ErrorBanner message={list.error} />}
       {(list.data ?? []).map((f) => (
         <label key={f.id} className="up-check">
@@ -111,7 +112,7 @@ export function DocumentFiles({ ids, set }: { ids: string[]; set: (ids: string[]
       ))}
       {list.data && !list.data.length && (
         <Link className="up-link" to="/files">
-          添加文件
+          {tr("添加文件")}
         </Link>
       )}
     </details>

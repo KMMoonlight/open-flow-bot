@@ -1,10 +1,11 @@
+import { tr } from "@/i18n";
 import { Link, matchPath, useLocation } from "react-router-dom";
 import type { ReactNode } from "react";
 import { PageHeader } from "@/components/ui";
 
 const JOB_TABS = [
-  { to: "/jobs", label: "任务管理" },
-  { to: "/jobs/runs", label: "执行记录" },
+  { to: "/jobs", get label() { return tr("任务管理"); } },
+  { to: "/jobs/runs", get label() { return tr("执行记录"); } },
 ];
 
 export function JobsHeader({ title, actions }: {
@@ -18,7 +19,7 @@ export function JobsHeader({ title, actions }: {
   }
   return (
     <header className="ws-hub-header mb-4 flex flex-wrap items-center justify-between gap-x-4 border-b border-hairline">
-      <nav aria-label="定时任务分类" className="ui-tabs-underline border-b-0">
+      <nav aria-label={tr("定时任务分类")} className="ui-tabs-underline border-b-0">
         {JOB_TABS.map(item => (
           <Link key={item.to} to={item.to} aria-current={item === current ? "page" : undefined} className="min-h-13">
             {item === current ? <h1>{item.label}</h1> : item.label}

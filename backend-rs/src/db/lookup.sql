@@ -20,7 +20,7 @@ hits(ref,kind,title,body,source,created_at,conversation,turn,seq,project,bot,fil
   SELECT 'chat:'||id,'chat',title,'',name,updated_at,id,NULL,NULL,NULL,NULL,NULL
     FROM chats WHERE ?4 IN ('','chat','saved')
   UNION ALL
-  SELECT 'bot:'||id,'bot',CASE WHEN name='Default' THEN '默认助手' ELSE name END,description,'助手',updated_at,NULL,NULL,NULL,NULL,id,NULL
+  SELECT 'bot:'||id,'bot',name,description,'助手',updated_at,NULL,NULL,NULL,NULL,id,NULL
     FROM bots WHERE user_id=?1 AND archived_at IS NULL AND ?4 IN ('','bot','saved')
   UNION ALL
   SELECT 'msg:'||m.id,CASE m.role WHEN 'user' THEN 'task' ELSE 'result' END,m.title,m.content,

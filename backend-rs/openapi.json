@@ -1431,6 +1431,37 @@
         ],
         "type": "object"
       },
+      "ChatPlan": {
+        "properties": {
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/PlanCheck"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "completed": {
+            "type": "number"
+          },
+          "phase": {
+            "type": "string"
+          },
+          "steps": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "phase",
+          "steps",
+          "completed"
+        ],
+        "type": "object"
+      },
       "ChatRevision": {
         "properties": {
           "attachments": {
@@ -6264,6 +6295,25 @@
         ],
         "type": "object"
       },
+      "PendingOperation": {
+        "properties": {
+          "can_check": {
+            "type": "boolean"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "target",
+          "can_check"
+        ],
+        "type": "object"
+      },
       "PlaceChange": {
         "properties": {
           "action": {
@@ -6300,6 +6350,28 @@
           "revision",
           "previous",
           "conversation_id"
+        ],
+        "type": "object"
+      },
+      "PlanCheck": {
+        "properties": {
+          "evidence": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "result": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "result",
+          "evidence"
         ],
         "type": "object"
       },
@@ -6341,6 +6413,31 @@
         },
         "required": [
           "plugins"
+        ],
+        "type": "object"
+      },
+      "Prediction": {
+        "properties": {
+          "actions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "output": {
+            "type": "string"
+          },
+          "tokens": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "output",
+          "actions",
+          "tokens"
         ],
         "type": "object"
       },
@@ -7320,6 +7417,76 @@
         ],
         "type": "object"
       },
+      "Replay": {
+        "properties": {
+          "frames": {
+            "items": {
+              "$ref": "#/components/schemas/ReplayFrame"
+            },
+            "type": "array"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/ModelChoice"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "frames",
+          "models"
+        ],
+        "type": "object"
+      },
+      "ReplayFrame": {
+        "properties": {
+          "actions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "attempt": {
+            "type": "number"
+          },
+          "comparable": {
+            "type": "boolean"
+          },
+          "input": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "output": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "receipts": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "step": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "attempt",
+          "step",
+          "provider",
+          "model",
+          "input",
+          "output",
+          "actions",
+          "receipts",
+          "comparable"
+        ],
+        "type": "object"
+      },
       "ReportCenter": {
         "properties": {
           "documents": {
@@ -7903,7 +8070,7 @@
               },
               "user_avatar": {
                 "default": "",
-                "description": "空字符串恢复自动头像，face:1 至 face:5 选择内置头像，上传时传 128 × 128 的 8 位 RGB 或 RGBA PNG 数据 URL。保存后返回 photo: 开头的头像 ID。",
+                "description": "空字符串恢复自动头像，face:1 至 face:24 选择内置头像，上传时传 128 × 128 的 8 位 RGB 或 RGBA PNG 数据 URL。保存后返回 photo: 开头的头像 ID。",
                 "oneOf": [
                   {
                     "enum": [
@@ -7912,7 +8079,26 @@
                       "face:2",
                       "face:3",
                       "face:4",
-                      "face:5"
+                      "face:5",
+                      "face:6",
+                      "face:7",
+                      "face:8",
+                      "face:9",
+                      "face:10",
+                      "face:11",
+                      "face:12",
+                      "face:13",
+                      "face:14",
+                      "face:15",
+                      "face:16",
+                      "face:17",
+                      "face:18",
+                      "face:19",
+                      "face:20",
+                      "face:21",
+                      "face:22",
+                      "face:23",
+                      "face:24"
                     ]
                   },
                   {
@@ -10001,6 +10187,10 @@
               }
             ]
           },
+          "plan_revision": {
+            "description": "当前计划的回合 ID。直接发送修改建议、执行或取消计划时携带。",
+            "type": "string"
+          },
           "require_review": {
             "default": false,
             "description": "完成后把此版本交给当前账号验收，沿用任务审阅的开放范围。",
@@ -10124,6 +10314,12 @@
           },
           "pause_requested": {
             "type": "boolean"
+          },
+          "pending_operation": {
+            "$ref": "#/components/schemas/PendingOperation"
+          },
+          "plan": {
+            "$ref": "#/components/schemas/ChatPlan"
           },
           "started_at": {
             "type": [
@@ -11086,6 +11282,16 @@
                 30
               ],
               "type": "integer"
+            }
+          },
+          {
+            "description": "网关可设为 true 查看从首次推理请求至今的全部用量，此时省略 days。",
+            "in": "query",
+            "name": "all",
+            "required": false,
+            "schema": {
+              "default": false,
+              "type": "boolean"
             }
           }
         ],
@@ -23669,27 +23875,34 @@
         ]
       },
       "post": {
-        "description": "同名个人技能会被覆盖。已安装的技能请通过技能包接口更新。",
+        "description": "新建个人技能时传 create_only 为 true，重名时保留原技能。默认保存或更新同名个人技能。已安装的技能通过技能包接口更新。",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
                 "properties": {
                   "content": {
-                    "description": "SKILL.md 正文内容",
+                    "description": "Markdown 正文或含 YAML 头部的完整 SKILL.md。正文 1 至 100000 字。完整文档的 name 和 description 应与提供的字段一致。",
                     "type": "string"
                   },
+                  "create_only": {
+                    "default": false,
+                    "description": "仅创建新技能，同名时返回 400",
+                    "type": "boolean"
+                  },
                   "description": {
-                    "default": "",
-                    "description": "技能简短描述",
+                    "description": "用途和使用场景，1 至 1024 字。传入完整 SKILL.md 时可沿用头部的描述。",
+                    "maxLength": 1024,
                     "type": "string"
                   },
                   "name": {
-                    "description": "技能名称",
+                    "description": "新名称使用小写字母和数字，单词间可用单个短横线。已有技能保留原名。",
+                    "maxLength": 64,
+                    "minLength": 1,
                     "type": "string"
                   },
                   "pinned": {
-                    "description": "是否置顶，省略保留原值",
+                    "description": "是否固定，省略时保留原值或采用导入文件中的值",
                     "type": "boolean"
                   }
                 },
@@ -23704,7 +23917,7 @@
           "required": true
         },
         "responses": {
-          "200": {
+          "201": {
             "content": {
               "application/json": {
                 "schema": {
@@ -26441,6 +26654,168 @@
         ]
       }
     },
+    "/v1/turns/{turn_id}/execution/compare": {
+      "post": {
+        "description": "固定步骤的脱敏输入，单次调用所选模型。仅返回建议的工具操作和回答，按模型用量计费。",
+        "parameters": [
+          {
+            "description": "回合 ID",
+            "in": "path",
+            "name": "turn_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "attempt": {
+                    "type": "integer"
+                  },
+                  "choice": {
+                    "$ref": "#/components/schemas/ModelChoice"
+                  },
+                  "instruction": {
+                    "maxLength": 2000,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "attempt",
+                  "choice",
+                  "instruction"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Prediction"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "请先登录"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "当前账号未启用此功能"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "回合、会话或游标不存在"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "固定步骤的脱敏输入，单次调用所选模型",
+        "tags": [
+          "turns"
+        ]
+      }
+    },
+    "/v1/turns/{turn_id}/execution/replay": {
+      "get": {
+        "description": "按模型请求顺序返回本人任务的输入摘要、决策和工具回执。",
+        "parameters": [
+          {
+            "description": "回合 ID",
+            "in": "path",
+            "name": "turn_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Replay"
+                }
+              }
+            },
+            "description": "成功"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "请先登录"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "当前账号未启用此功能"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "回合、会话或游标不存在"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "按模型请求顺序返回本人任务的输入摘要、决策和工具回执",
+        "tags": [
+          "turns"
+        ]
+      }
+    },
     "/v1/turns/{turn_id}/instructions": {
       "get": {
         "description": "按提交顺序返回全部回执。停用写入后仍可读取。",
@@ -26714,6 +27089,33 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "outcome": {
+                    "enum": [
+                      "check",
+                      "applied",
+                      "missing"
+                    ],
+                    "type": "string"
+                  },
+                  "request_id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "request_id",
+                  "outcome"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "200": {
             "content": {

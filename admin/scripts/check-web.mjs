@@ -220,6 +220,12 @@ try {
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto(`${base}/bots`);
   await page.getByRole('link', { name: 'OpenFlow', exact: true }).waitFor();
+  const assistantRows = page.getByRole('list', { name: '助手列表' }).getByRole('listitem');
+  await page.getByRole('button', { name: '编辑 默认助手', exact: true }).click();
+  const defaultEditor = page.getByRole('dialog', { name: '编辑助手 · 默认助手' });
+  assert.equal(await defaultEditor.getByLabel('名称', { exact: true }).inputValue(), '默认助手');
+  await defaultEditor.getByRole('button', { name: '取消' }).click();
+  await closeDialog(page);
   for (const name of ['写作 Bot', '资料研究 Bot']) {
     if (name === '写作 Bot') await page.getByRole('link', { name: '新建助手', exact: true }).click();
     else await page.getByRole('button', { name: '新建助手', exact: true }).first().click();
@@ -245,13 +251,14 @@ try {
     await closeDialog(page);
     await page.locator("main").getByText(name, { exact: true }).waitFor();
     await page.getByRole('navigation', { name: '助手列表' }).getByRole('button', { name: new RegExp(name) }).waitFor();
-    const card = page.getByRole('article').filter({ hasText: name });
-    assert.equal(await card.locator('.ws-avatar').getAttribute('data-tone'), name === '写作 Bot' ? '6' : '5');
-    assert.equal(await card.locator('.ws-avatar').getAttribute('data-shape'), name === '写作 Bot' ? 'cat' : 'dome');
+    const row = assistantRows.filter({ hasText: name });
+    assert.equal(await row.locator('.ws-avatar').getAttribute('data-tone'), name === '写作 Bot' ? '6' : '5');
+    assert.equal(await row.locator('.ws-avatar').getAttribute('data-shape'), name === '写作 Bot' ? 'cat' : 'dome');
   }
-  const writer = page.getByRole('article').filter({ hasText: '写作 Bot' });
+  const writer = assistantRows.filter({ hasText: '写作 Bot' });
   for (const [avatar, tone] of [['自动', '3'], ['水滴', '2']]) {
     await writer.getByRole('button', { name: '更换头像' }).click();
+    assert.equal(await page.getByLabel('名称', { exact: true }).inputValue(), '写作 Bot');
     if (avatar === '水滴') await page.getByRole('dialog').getByRole('radio', { name: '薄荷绿' }).check();
     await page.getByRole('dialog').getByRole('radio', { name: avatar, exact: true }).check();
     await page.getByRole('button', { name: '保存更改', exact: true }).click();
@@ -314,11 +321,11 @@ try {
   const botList = page.getByRole('navigation', { name: '助手列表' });
   await page.getByRole('button', { name: '搜索工作空间', exact: true }).click();
   await page.getByRole('textbox', { name: '搜索工作空间', exact: true }).fill('资料研究');
-  const matches = page.locator('.ws-sidebar .ws-lookup-source');
+  const matches = page.getByRole('dialog', { name: '搜索工作空间' }).getByRole('option');
   await matches.filter({ hasText: '资料研究 Bot' }).waitFor();
   assert.equal(await matches.count(), 1);
-  assert.equal(await botList.count(), 0);
-  await page.getByRole('button', { name: '搜索工作空间', exact: true }).click();
+  assert.equal(await botList.count(), 1);
+  await page.getByRole('button', { name: '关闭搜索', exact: true }).click();
   await botList.getByRole('button', { name: /写作 Bot/ }).click();
   await page.getByRole('button', { name: '查看助手详情', exact: true }).getByText('写作 Bot', { exact: true }).waitFor();
   await page.getByRole('button', { name: '查看助手详情', exact: true }).click();
@@ -473,7 +480,7 @@ try {
   console.log('PASS: narrow desktop touch navigation, scroll locking and form dialogs');
   console.log('PASS: animated panels restore focus; reduced motion disables animations and releases scroll lock');
 
-  const workspacePaths = ['/', '/bots', '/conversations', '/connections/credentials', '/connections', '/account', '/settings', '/jobs', '/files', '/memories', '/skills', '/jobs/runs', '/snapshots', '/webhooks', '/hooks', '/devices', '/search'];
+  const workspacePaths = ['/', '/bots', '/conversations', '/connections/credentials', '/connections', '/account', '/settings', '/jobs', '/files', '/memories', '/skills', '/jobs/runs', '/snapshots', '/webhooks', '/hooks', '/devices'];
   const adminPaths = ['/admin/', '/admin/users', '/admin/models'];
   let totalChecked = 0;
   for (const width of [320, 390, 768, 1440]) {
@@ -555,6 +562,10 @@ try {
   await member.getByRole('button', { name: '打开菜单' }).click();
   await member.getByRole('link', { name: '设置', exact: true }).click();
   await member.getByRole('button', { name: '退出登录', exact: true }).click();
+  const logout = member.getByRole('dialog', { name: '退出登录？' });
+  await logout.waitFor();
+  await memberAdmin.getByRole('heading', { name: '使用管理员账号进入管理后台' }).waitFor();
+  await logout.getByRole('button', { name: '退出登录', exact: true }).click();
   await memberAdmin.waitForURL(`${base}/admin/login`);
   await memberAdmin.getByRole('heading', { name: '登录管理后台' }).waitFor();
   console.log('PASS: member Web login, role navigation and Bot/credential isolation');

@@ -1,28 +1,39 @@
-import { useMemo } from "react";
-import { BookOpen, FileText, FolderOpen } from "lucide-react";
+import { tr, useTranslation } from "@/i18n";
+import { useLayoutEffect, useMemo, useRef } from "react";
+import { BookOpen, FileText, FolderOpen, History, ListChecks, MessageCircleQuestion, SquarePen, Terminal } from "lucide-react";
 import { api } from "@/api";
 import { useAuth } from "@/auth";
 import { useAsync } from "@/hooks";
 import type { StartView } from "@/api-types/StartView";
 import type { Skill, StoredFile } from "@/types";
+import { commandOptions, matchingChats, type CommandActions } from "./slashCommands";
+import { useWorkspace } from "./WorkspaceContext";
+import { stamp } from "./executionText";
+
+const icons = { workspace: FolderOpen, file: FileText, skill: BookOpen, command: Terminal, chat: History };
+const commandIcons = new Map([
+  ["/new", SquarePen], ["/resume", History], ["/plan", ListChecks], ["/btw", MessageCircleQuestion], ["/side", MessageCircleQuestion],
+]);
 
 export interface MentionCandidate {
   id: string;
   label: string;
   meta: string;
   insert: string;
-  kind: "workspace" | "file" | "skill";
+  kind: "workspace" | "file" | "skill" | "command" | "chat";
 }
 
 export interface MentionTrigger {
-  mode: "@" | "/";
+  mode: "@" | "/" | "history";
   start: number;
   query: string;
 }
 
 export function detectTrigger(text: string, caret: number): MentionTrigger | null {
+  const history = text.match(/^\s*\/resume\s+([\s\S]*)$/);
+  if (history) return { mode: "history", start: 0, query: history[1] };
   const before = text.slice(0, caret);
-  const slash = before.match(/^\/([^\s/]{0,32})$/);
+  const slash = caret === text.length && before.match(/^\/([^\s/]{0,32})$/);
   if (slash) return { mode: "/", start: 0, query: slash[1] };
   const at = before.match(/(?:^|\s)@([^\s@"']{0,40})$/);
   if (at) {
@@ -35,9 +46,11 @@ export function detectTrigger(text: string, caret: number): MentionTrigger | nul
 
 export function useMentionCandidates(
   trigger: MentionTrigger | null,
+  actions: CommandActions,
   botId?: string,
 ): MentionCandidate[] {
   const { token } = useAuth();
+  const { recentChats, botNames } = useWorkspace();
   const mode = trigger?.mode ?? null;
 
   const workspaceFiles = useAsync(
@@ -78,9 +91,17 @@ export function useMentionCandidates(
     [mode, token],
   );
 
+  const translate = useTranslation();
   return useMemo<MentionCandidate[]>(() => {
     if (!trigger) return [];
     const q = trigger.query.toLowerCase();
+    if (trigger.mode === "history") {
+      return matchingChats(recentChats.items, recentChats.current, q).map(chat => ({
+        id: chat.id, label: chat.title || translate("新对话"), kind: "chat",
+        meta: [botNames.get(chat.bot_id), stamp(chat.updated_at), chat.id.slice(0, 6)].filter(Boolean).join(" · "),
+        insert: "",
+      }));
+    }
     const matches = (s: string) => !q || s.toLowerCase().includes(q);
     if (trigger.mode === "@") {
       const seen = new Set<string>();
@@ -91,7 +112,7 @@ export function useMentionCandidates(
         out.push({
           id: "ws:" + name,
           label: name,
-          meta: "工作区",
+          meta: translate("工作区"),
           insert: `@"${name}" `,
           kind: "workspace",
         });
@@ -102,7 +123,7 @@ export function useMentionCandidates(
         out.push({
           id: "file:" + file.id,
           label: file.name,
-          meta: "我的文件",
+          meta: translate("我的文件"),
           insert: `@"${file.name}" `,
           kind: "file",
         });
@@ -110,45 +131,55 @@ export function useMentionCandidates(
       return out.slice(0, 8);
     }
 
-    const candidates: MentionCandidate[] = [];
+    const candidates: MentionCandidate[] = commandOptions(actions, q).map(item => ({
+      id: "command:" + item.name, label: "/" + item.name, meta: item.label,
+      insert: "/" + item.name + " ", kind: "command",
+    }));
     for (const skill of skills.data ?? []) {
       if (!matches(skill.name + " " + (skill.description ?? ""))) continue;
       candidates.push({
         id: "skill:" + skill.name,
         label: "/" + skill.name,
-        meta: skill.description || "技能",
-        insert: `使用技能「${skill.name}」：`,
+        meta: skill.description || translate("技能"),
+        insert: translate("使用技能「{0}」：", skill.name),
         kind: "skill",
       });
     }
-    return candidates.slice(0, 8);
-  }, [trigger, workspaceFiles.data, savedFiles.data, skills.data]);
+    return candidates;
+  }, [translate, trigger, workspaceFiles.data, savedFiles.data, skills.data, actions, recentChats, botNames]);
 }
 
 export function ComposerMentions({
+  id,
   trigger,
   candidates,
   activeIndex,
   onSelect,
   onHover,
 }: {
+  id: string;
   trigger: MentionTrigger | null;
   candidates: MentionCandidate[];
   activeIndex: number;
   onSelect: (item: MentionCandidate) => void;
   onHover: (index: number) => void;
 }) {
+  const safeIndex = Math.min(activeIndex, candidates.length - 1);
+  const menu = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    menu.current?.children[safeIndex]?.scrollIntoView({ block: "nearest" });
+  }, [safeIndex, trigger?.mode, trigger?.query]);
   if (!trigger || candidates.length === 0) return null;
 
-  const safeIndex = Math.min(activeIndex, candidates.length - 1);
-
   return (
-    <div className="ws-mention-menu" role="listbox" aria-label={trigger.mode === "@" ? "引用文件" : "技能"}>
+    <div id={id} ref={menu} className="ws-mention-menu" role="listbox"
+      aria-label={trigger.mode === "@" ? tr("引用文件") : trigger.mode === "history" ? tr("历史对话") : tr("命令与技能")}>
       {candidates.map((item, index) => {
-        const Icon = item.kind === "workspace" ? FolderOpen : item.kind === "file" ? FileText : BookOpen;
+        const Icon = item.kind === "command" ? commandIcons.get(item.label) ?? Terminal : icons[item.kind];
         return (
           <button
             key={item.id}
+            id={id + "-" + index}
             type="button"
             role="option"
             aria-selected={index === safeIndex}
@@ -158,10 +189,10 @@ export function ComposerMentions({
               event.preventDefault();
             }}
             onClick={() => onSelect(item)}
-            onMouseEnter={() => onHover(index)}
+            onMouseMove={() => onHover(index)}
           >
             <Icon size={16} strokeWidth={1.5} className="shrink-0 text-ink-muted" />
-            <span className="truncate font-medium">{item.label}</span>
+            <span className={item.kind === "command" || item.kind === "skill" ? "truncate font-mono font-medium" : "truncate font-medium"}>{item.label}</span>
             <small>{item.meta}</small>
           </button>
         );

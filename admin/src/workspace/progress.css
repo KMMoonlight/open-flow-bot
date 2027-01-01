@@ -172,3 +172,8 @@
   .ws-side form button { width: 44px; height: 44px; }
 }
 
+
+.ws-replay { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); margin-block: 12px; color: var(--color-ink); font-size: var(--text-meta); }
+.ws-replay label { display: grid; gap: 4px; }
+.ws-replay pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 144px; overflow: auto; padding: 8px 12px; margin-top: 4px; background: var(--ws-sidebar); border-radius: 8px; }
+.ws-replay-action { display: flex; align-items: center; gap: 12px; color: var(--color-ink-muted); }

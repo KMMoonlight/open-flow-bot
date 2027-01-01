@@ -113,6 +113,10 @@ impl ToolRegistry {
                 }
                 client.post(&endpoint).bearer_auth(&key).multipart(form)
             };
+            let request = match crate::agent::turn::execute::REQUEST_ID.try_with(Clone::clone) {
+                Ok(id) => request.header("Idempotency-Key", id),
+                Err(_) => request,
+            };
             let response = request.send().await.map_err(|error| error.to_string())?;
             let status = response.status();
             let body: Value = response

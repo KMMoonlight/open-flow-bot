@@ -26,7 +26,9 @@ impl ToolRegistry {
                     .ok()
                     .map(|rows| todo_effect(&rows))
             }
-            ("write_file" | "move_file", _) => self.file_effect(name, args, ctx).await,
+            ("write_file" | "move_file" | "patch" | "delete_file", _) => {
+                self.file_effect(name, args, ctx).await
+            }
             ("process", "write") => {
                 let id = args["id"].as_str().unwrap_or_default().trim();
                 let status = self
@@ -54,19 +56,47 @@ impl ToolRegistry {
         args["_wency_effect"] = snapshot.unwrap_or_else(|| json!({"kind":"unknown"}));
     }
 
+    async fn remember_before(&self, ctx: &ToolCallContext, path: &str, state: &Value) {
+        let Some(version) = state["version"].as_str() else {
+            return;
+        };
+        let mut original = None;
+        if let Some(text) = state["original"].as_str()
+            && crate::agent::policy::tool_permissions(&self.context.db, &ctx.user_id, &ctx.bot_id)
+                .await
+                .is_ok_and(|(allow, deny)| {
+                    crate::agent::policy::tool_permitted("read_file", &allow, &deny)
+                })
+            && let Ok(guard) = crate::services::redact::Redactor::load(
+                &self.context.db,
+                &self.context.config,
+                &ctx.user_id,
+            )
+            .await
+            && guard.plain(text) == text
+        {
+            original = Some(text.as_bytes());
+        }
+        let _=sqlx::query("INSERT INTO file_changes(turn_id,path,original,baseline) VALUES(?,?,?,?) ON CONFLICT(turn_id,path) DO UPDATE SET original=excluded.original,baseline=excluded.baseline WHERE version IS NULL")
+            .bind(&ctx.turn_id).bind(path).bind(original).bind(version).execute(&self.context.db).await;
+    }
+
     async fn file_effect(&self, name: &str, args: &Value, ctx: &ToolCallContext) -> Option<Value> {
         let scope = ctx.executor_scope();
         let moving = name == "move_file";
         let path = args[if moving { "to" } else { "path" }].as_str()?.trim();
-        let state = self.executor().file_state(&scope, path).await.ok()?;
+        let state = self.executor().file_copy(&scope, path).await.ok()?;
+        self.remember_before(ctx, path, &state).await;
         let version = state["version"].as_str()?;
         let mut sensitive = state["sensitive"].as_bool()?;
         let source = if moving {
             let src = self
                 .executor()
-                .file_state(&scope, args["from"].as_str()?.trim())
+                .file_copy(&scope, args["from"].as_str()?.trim())
                 .await
                 .ok()?;
+            self.remember_before(ctx, args["from"].as_str()?.trim(), &src)
+                .await;
             sensitive |= src["sensitive"].as_bool()?;
             Some(src["version"].as_str()?.to_owned())
         } else {
@@ -88,7 +118,26 @@ impl ToolRegistry {
         } else {
             "replace"
         };
-        Some(json!({"kind":kind,"version":version,"sensitive":sensitive,"source":source}))
+        let mut effect =
+            json!({"kind":kind,"version":version,"sensitive":sensitive,"source":source});
+        if args.get("_expected_version").is_some_and(|v| v != version) {
+            effect["conflict"] = json!(true)
+        }
+        for (key, expected) in [
+            (path, Some(version)),
+            (args["from"].as_str().unwrap_or_default(), source.as_deref()),
+        ] {
+            let Some(expected) = expected else { continue };
+            let seen=sqlx::query_scalar::<_,String>("SELECT CASE WHEN json_extract(call_json,'$.arguments.from')=? THEN 'missing' ELSE file_version END FROM tool_runs WHERE turn_id=? AND status='ok' AND file_version IS NOT NULL AND ? IN (json_extract(call_json,'$.arguments.path'),json_extract(call_json,'$.arguments.from'),json_extract(call_json,'$.arguments.to')) ORDER BY rowid DESC LIMIT 1")
+                .bind(key).bind(&ctx.turn_id).bind(key).fetch_optional(&self.context.db).await.ok()?;
+            if seen.as_deref().is_some_and(|v| v != expected) {
+                effect["conflict"] = json!(true)
+            }
+            if seen.is_none() && expected!="missing" && sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM file_changes c JOIN turns t ON t.id=c.turn_id JOIN turns own ON own.id=? WHERE t.id!=own.id AND t.user_id=own.user_id AND c.path=? AND c.version=? AND (t.status IN ('running','waiting_approval','paused') OR t.finished_at>=own.created_at))").bind(&ctx.turn_id).bind(key).bind(expected).fetch_one(&self.context.db).await.ok()?{
+                effect["conflict"]=json!(true)
+            }
+        }
+        Some(effect)
     }
 
     async fn browser_effect(

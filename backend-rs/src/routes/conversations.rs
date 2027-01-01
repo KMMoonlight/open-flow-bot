@@ -760,6 +760,14 @@ pub async fn delete_message(
         return Err(ApiError::BadRequest("工具消息与对应的调用一同保留".into()));
     }
     let mut tx = state.db.begin().await?;
+    if turn_id.is_some()
+        && crate::services::chat_plans::pending(&mut tx, &conversation_id).await? == turn_id
+    {
+        return Err(ApiError::Conflict(
+            "请先确认执行或取消计划，再删除本轮消息".into(),
+        ));
+    }
+    crate::services::replay::invalidate(&mut tx, &conversation_id, turn_id.as_deref()).await?;
     crate::db::messages::delete_attachments(&mut tx, seq).await?;
     crate::db::messages::delete_one(&mut *tx, seq, &conversation_id).await?;
     tx.commit().await?;
@@ -823,6 +831,20 @@ pub async fn regenerate(
             "user already has {limit} active turns"
         )));
     }
+    if crate::services::chat_plans::pending(&mut tx, &conversation_id)
+        .await?
+        .is_some()
+    {
+        return Err(ApiError::Conflict("请在对话里直接发送计划修改意见".into()));
+    }
+    if sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM chat_plans WHERE turn_id=?)")
+        .bind(&target_turn)
+        .fetch_one(&mut *tx)
+        .await?
+    {
+        return Err(ApiError::Conflict("使用 /plan 重新规划这项任务".into()));
+    }
+    crate::services::replay::invalidate(&mut tx, &conversation_id, target_turn.as_deref()).await?;
     crate::db::messages::delete_attachments_from(&mut tx, &conversation_id, seq).await?;
     let removed = crate::db::messages::delete_from_seq(&mut *tx, &conversation_id, seq).await?;
     let turn_id = uuid::Uuid::new_v4().simple().to_string();

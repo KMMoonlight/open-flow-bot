@@ -102,7 +102,10 @@ try {
   const wait=async(turn,approval=false)=>until(async()=>{
     const data=await request("turns/"+turn.id);
     if(["failed","cancelled","interrupted"].includes(data.status)) throw Error(JSON.stringify(data));
-    if(approval) return (await request("approvals?status=pending"))[0];
+    if(approval) {
+      assert.notEqual(data.status,"completed","测试命令应等待审批");
+      return (await request("approvals?status=pending")).find(a=>a.turn_id===turn.id);
+    }
     return data.status==="completed";
   },"回合超时 "+turn.id);
   await wait(await send("/echo 中文消息"));
@@ -117,7 +120,14 @@ try {
   const saved=await projectAction("save");
   assert.ok(!saved.error,JSON.stringify(saved));
   assert.equal(readFileSync(join(project,"result.txt"),"utf8").trim(),"23");
+  const deferred = await send("/shell /usr/bin/awk -F, 'NR>1{s+=$2} END{print \"recovered-once\",s}' orders.csv >> recovered.txt && cat recovered.txt");
+  const pending = await wait(deferred,true);
   await close();
+  const savedState = new DatabaseSync(join(local,"db/agent.db"));
+  const approved = savedState.prepare("UPDATE approvals SET status='allowed',decision='allow_once',decided_at=? WHERE id=? AND turn_id=? AND status='pending'").run(new Date().toISOString(), pending.id, deferred.id);
+  assert.equal(approved.changes,1);
+  savedState.prepare("UPDATE settings SET value='removed-provider' WHERE key='model_provider'").run();
+  savedState.close();
   const journal = join(local, ".desktop-import.json");
   writeFileSync(journal, "{}", { flag: "wx" });
   await assert.rejects(open(login), /Host exited/);
@@ -125,6 +135,15 @@ try {
   unlinkSync(journal);
   console.log("通过 中断迁移阻止工作区启动");
   const again=await open(login);
+  await until(async()=>{
+    const status=await again("turns/"+deferred.id);
+    assert.ok(!["failed","cancelled","interrupted"].includes(status.status),JSON.stringify(status));
+    return status.status==="completed";
+  },"等待重启后完成已审批工作");
+  const restored=(await again(path+"/messages")).messages.filter(m=>m.role==="tool" && m.content.includes("recovered-once"));
+  assert.equal(restored.length,1);
+  assert.equal(JSON.parse(restored[0].content).stdout,'recovered-once 23\n');
+  console.log("通过 桌面重启先恢复网关模型，再执行已批准命令一次");
   const binding=await again.frame({op:"project",action:"status",bot_id:"default"});
   assert.equal(binding.name,"project");
   const history=await again(path+"/messages");

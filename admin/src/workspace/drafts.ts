@@ -14,11 +14,13 @@ export type EditTarget = {
 type Selection={choice:import("@/api-types/ModelChoice").ModelChoice|null};
 export type Submission = {
   selection?:Selection;
+  planRevision?: string;
   text: string; files: DraftFile[]; review?: boolean; requestId: string; deferred: boolean;
   instructionFor?: string; edit?: EditTarget; caret?: Caret;
 };
 export type Draft = {
   selection?:Selection;
+  planRevision?: string;
   text?: string; files?: DraftFile[]; choice?: SendChoice | null; caret?: Caret;
   pending?: Submission; edit?: EditTarget; fromBranch?: boolean;
 };
@@ -66,7 +68,8 @@ function decode(raw: string | null): Draft {
   if (!raw) return {};
   try {
     const d: Draft = JSON.parse(raw);
-    if (!d || !validSelection(d.selection)||!validSelection(d.pending?.selection) || typeof d !== "object" || Array.isArray(d) || (d.text != null && typeof d.text !== "string") ||
+    if (!d || (d.planRevision != null && typeof d.planRevision !== "string") ||
+      (d.pending?.planRevision != null && typeof d.pending.planRevision !== "string") || !validSelection(d.selection)||!validSelection(d.pending?.selection) || typeof d !== "object" || Array.isArray(d) || (d.text != null && typeof d.text !== "string") ||
       (d.files != null && !validFiles(d.files)) || !validCaret(d.caret) || !validEdit(d.edit) ||
       (d.choice != null && (!["queue","direct"].includes(d.choice.mode) ||
         (d.choice.turnId !== null && typeof d.choice.turnId !== "string") ||

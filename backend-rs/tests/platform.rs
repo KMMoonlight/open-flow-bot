@@ -530,12 +530,32 @@ async fn admin_usage_requires_current_role_and_valid_window() {
             assert_eq!(usage["active_users"], 0);
             assert_eq!(usage["top_users"], json!([]));
         }
+        let (status, all) = read(Some(&token), "/v1/admin/usage?all=true").await;
+        if gateway {
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(all["daily"].as_array().unwrap().len(), 1);
+            assert_eq!(all["daily"][0]["tokens"], 0);
+            assert_eq!(all["active_users"], 0);
+            assert_eq!(all["top_users"], json!([]));
+        } else {
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+        }
+        assert_eq!(
+            read(Some(&token), "/v1/admin/usage?all=true&days=7")
+                .await
+                .0,
+            StatusCode::BAD_REQUEST
+        );
         sqlx::query("UPDATE users SET role='user' WHERE id='default'")
             .execute(&state.db)
             .await
             .unwrap();
         assert_eq!(
             read(Some(&token), "/v1/admin/usage").await.0,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            read(Some(&token), "/v1/admin/usage?all=true").await.0,
             StatusCode::FORBIDDEN
         );
         assert_eq!(
@@ -588,6 +608,18 @@ async fn admin_usage_groups_utc_days_and_counts_only_settled_inference_cost() {
     assert_eq!(gateway.daily[6].requests, 3);
     assert_eq!(gateway.daily[6].tokens, 78);
     assert_eq!(gateway.daily[6].cost_usd, 1.25);
+    let all = personal_agent_backend::db::metrics::gateway_usage_all(
+        &state.db,
+        today + chrono::Days::new(400),
+    )
+    .await
+    .unwrap();
+    assert_eq!(all.daily.len(), 401);
+    assert_eq!(all.daily[0].tokens, 78);
+    assert_eq!(all.daily[0].cost_usd, 1.25);
+    assert_eq!(all.daily[400].requests, 0);
+    assert_eq!(all.active_users, 2);
+    assert_eq!(all.top_users[0].tokens, 68);
     for gateway in [false, true] {
         std::sync::Arc::make_mut(&mut state.config).gateway_only = gateway;
         let (status, list) = call(&state, Some(&token), "GET", "/v1/users", None).await;

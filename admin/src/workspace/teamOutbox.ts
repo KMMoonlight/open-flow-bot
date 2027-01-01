@@ -1,3 +1,4 @@
+import { tr } from "@/i18n";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { api, ApiError, errorMessage } from "@/api";
 import { teamAttachments, type DraftTeamFile } from "./teamFileClient";
@@ -111,7 +112,7 @@ export function useTeamOutbox(room: string, token: string, user: string, members
     try {
       setPending(enqueue(scope, draft, localStorage));
     } catch {
-      throw new Error("本机空间不足，已保留输入内容。清理空间后请重新发送。");
+      throw new Error(tr("本机空间不足，已保留输入内容。清理空间后请重新发送。"));
     }
   }
 

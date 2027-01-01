@@ -82,8 +82,10 @@ pub(super) async fn page(
     };
     let members:Vec<TeamMember>=sqlx::query_as("SELECT bot_id,display_name,avatar,role,enabled,enabled AS available,allow_files FROM shared_bots WHERE team_id=? AND enabled=1 ORDER BY rowid")
         .bind(&room).fetch_all(&mut *tx).await?;
-    let people:Vec<TeamPerson>=sqlx::query_as("SELECT p.id,p.user_id,u.name,NULL AS avatar,p.role,p.status,p.joined_at
-        FROM shared_people p JOIN users u ON p.user_id=u.id WHERE p.team_id=? AND u.disabled_at IS NULL
+    let people:Vec<TeamPerson>=sqlx::query_as("SELECT p.id,p.user_id,u.name,a.value AS avatar,p.role,p.status,p.joined_at
+        FROM shared_people p JOIN users u ON p.user_id=u.id
+        LEFT JOIN user_settings a ON a.user_id=p.user_id AND a.key='user_avatar' AND p.status='active'
+        WHERE p.team_id=? AND u.disabled_at IS NULL
         AND (p.status='active' OR (? AND p.status='invited')) ORDER BY p.rowid")
         .bind(&room).bind(acc.role=="owner").fetch_all(&mut *tx).await?;
     let before = query.before_seq.unwrap_or(i64::MAX);
@@ -150,7 +152,10 @@ impl Post {
             || (self.text.trim().is_empty()
                 && self.file_ids.is_empty()
                 && self.attachments.is_empty())
-            || matches!(self.text.split_whitespace().next(), Some("/side" | "/btw"))
+            || matches!(
+                self.text.split_whitespace().next(),
+                Some("/side" | "/btw" | "/plan")
+            )
             || self.mentions.len() > 8
             || self.person_mentions.len() > 100
             || self.quote_ids.len() > 4

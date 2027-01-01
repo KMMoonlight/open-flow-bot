@@ -1,3 +1,4 @@
+import { tr } from "@/i18n";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { CircleAlert, CircleCheck, MessageCircleQuestion, ShieldCheck, X } from "lucide-react";
@@ -29,10 +30,10 @@ function Popup({ notice, name, dismiss }: { notice: TaskNotice; name?: string; d
       <Icon className={`mt-1 shrink-0 ${color}`} size={16} strokeWidth={1.5} aria-hidden="true" />
       <span className="min-w-0">
         <strong className="block text-[14px] font-semibold text-ink">{notice.title}</strong>
-        <span className="block truncate text-[13px] text-ink-secondary">{name || "查看对话"}</span>
+        <span className="block truncate text-[13px] text-ink-secondary">{name || tr("查看对话")}</span>
       </span>
     </Link>
-    <button type="button" aria-label="关闭通知" className="grid size-11 shrink-0 place-items-center rounded-lg text-ink-muted hover:text-ink"
+    <button type="button" aria-label={tr("关闭通知")} className="grid size-11 shrink-0 place-items-center rounded-lg text-ink-muted hover:text-ink"
       onMouseDown={event => event.preventDefault()} onClick={() => dismiss(notice.id)}><X size={16} strokeWidth={1.5} /></button>
   </div>;
 }
@@ -40,7 +41,7 @@ function Popup({ notice, name, dismiss }: { notice: TaskNotice; name?: string; d
 export function TaskPopups({ notices, dismiss, conversations }: {
   notices: TaskNotice[]; dismiss: (id: string) => void; conversations: ConversationSummary[];
 }) {
-  return <div role="region" aria-label="任务通知" aria-live="polite" aria-relevant="additions"
+  return <div role="region" aria-label={tr("任务通知")} aria-live="polite" aria-relevant="additions"
     className="pointer-events-none fixed top-16 right-4 z-[var(--z-toast)] flex w-[340px] flex-col gap-2">
     {notices.slice(0, 3).map(notice => <Popup key={notice.id} notice={notice} dismiss={dismiss}
       name={conversations.find(chat => chat.id === notice.conversation)?.title} />)}

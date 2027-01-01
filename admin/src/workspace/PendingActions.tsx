@@ -1,3 +1,4 @@
+import { tr } from "@/i18n";
 import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useProgressRefresh, useApprovalClock } from "./useProgressRefresh";
@@ -19,10 +20,10 @@ function McpDestination({ item, token, serverId }: { item: Approval; token: stri
     desktop?.local && server?.transport === "stdio" && server.command === "wency-mcp" &&
     server.args.length === 1 && ["csv", "time"].includes(server.args[0]);
   return <>
-    {server ? <p>服务「{server.name}」 · {server.transport === "http" ? "远程 HTTP" : desktop?.local ? "本机" : "服务器"}</p>
-      : <p>{servers.loading ? "正在核对服务…" : "服务标识 " + serverId}</p>}
-    {bundled ? <p>以下参数将交给本机内置工具处理。</p> : <p>{item.reason}</p>}
-    <details><summary>工具标识与审批依据</summary><pre>{item.tool}</pre><p>{item.reason}</p></details>
+    {server ? <p>{tr("服务「{0}」 · ", server.name)}{server.transport === "http" ? tr("远程 HTTP") : desktop?.local ? tr("本机") : tr("服务器")}</p>
+      : <p>{servers.loading ? tr("正在核对服务…") : tr("服务标识 ") + serverId}</p>}
+    {bundled ? <p>{tr("以下参数将交给本机内置工具处理。")}</p> : <p>{item.reason}</p>}
+    <details><summary>{tr("工具标识与审批依据")}</summary><pre>{item.tool}</pre><p>{item.reason}</p></details>
   </>;
 }
 
@@ -39,7 +40,7 @@ export function Operation({ item, token }: { item: Approval; token?: string }) {
     {fields.length ? <dl className="ws-operation">
       {fields.map(field => <div key={field.key}><dt>{field.name}</dt><dd>{field.text}</dd></div>)}
     </dl> : raw}
-    {!!fields.length && <details><summary>完整操作参数</summary>{technical && <p>{item.reason}</p>}{raw}</details>}
+    {!!fields.length && <details><summary>{tr("完整操作参数")}</summary>{technical && <p>{item.reason}</p>}{raw}</details>}
     {!fields.length && technical && <p>{item.reason}</p>}
   </>;
 }
@@ -50,8 +51,8 @@ function chatRemoval(item: Approval) {
   if (action.action !== "remove" || !action.current_plan || typeof action.current_plan !== "object") return;
   const plan = action.current_plan as Record<string, unknown>;
   if (typeof plan.name !== "string" || typeof plan.schedule !== "string" || typeof plan.timezone !== "string") return;
-  const time = jobScheduleLabel(plan.schedule, plan.timezone);
-  return { name: plan.name, time: time === "自定义周期" ? plan.schedule : time, zone: plan.timezone };
+  const time = jobScheduleLabel(plan.schedule, plan.timezone, plan.schedule);
+  return { name: plan.name, time, zone: plan.timezone };
 }
 
 export function PendingAction({ item, token, onDone, disabled, allowRule, onJobRemoval }: {
@@ -76,7 +77,7 @@ export function PendingAction({ item, token, onDone, disabled, allowRule, onJobR
       onDone();
     } catch (caught) {
       if (caught instanceof ApiError && [403,404,409].includes(caught.status)) {
-        setSettled("正在更新处理结果…"); onDone();
+        setSettled(tr("正在更新处理结果…")); onDone();
       } else setError(errorMessage(caught));
     } finally { lock.current = false; setBusy(false); }
   }
@@ -87,32 +88,32 @@ export function PendingAction({ item, token, onDone, disabled, allowRule, onJobR
   const risk = item.risk ?? "medium";
   const removal = onJobRemoval && chatRemoval(item);
   return <section ref={removal ? onJobRemoval : undefined} className={removal ? "ws-pending-action ws-job-removal" : "ws-pending-action"} tabIndex={-1}
-    data-approval-id={item.id} data-risk={risk} aria-label="需要你确认">
+    data-approval-id={item.id} data-risk={risk} aria-label={tr("需要你确认")}>
     <div className="ws-pending-head">
-      <h2>{removal ? `删除「${removal.name}」？` : item.tool==="manage_catalog" ? "确认安装技能" : "确认" + toolName(item.tool)}</h2>
+      <h2>{removal ? tr("删除「{0}」？", removal.name) : item.tool==="manage_catalog" ? tr("确认安装技能") : tr("确认{0}", toolName(item.tool))}</h2>
       <Badge tone={risk === "high" ? "red" : "orange"}>
-        {risk === "high" ? "高风险操作" : "需确认"}
+        {risk === "high" ? tr("高风险操作") : tr("需确认")}
       </Badge>
     </div>
-    {!removal && <p className="ws-approval-scope">{item.tool === "cronjob" ? "仅授权本次操作" : "仅本次执行"} · {formatDate(item.expires_at)} 到期</p>}
+    {!removal && <p className="ws-approval-scope">{item.tool === "cronjob" ? tr("仅授权本次操作") : tr("仅本次执行")}{tr(" · {0} 到期", formatDate(item.expires_at))}</p>}
     <fieldset className="ws-approval-fields" disabled={disabled || busy}>
       {removal ? <>
         <details>
-          <summary>{removal.time}（{removal.zone}） · 任务详情</summary>
-          <p>请在 {formatDate(item.expires_at)} 前确认</p>
+          <summary>{tr("{0}（{1}） · 任务详情", removal.time, removal.zone)}</summary>
+          <p>{tr("请在 {0} 前确认", formatDate(item.expires_at))}</p>
           <pre>{JSON.stringify(item.action, null, 2)}</pre>
         </details>
-        <p>{item.reason || "删除后将停止执行，任务和运行记录都会移除。"}</p>
+        <p>{item.reason || tr("删除后将停止执行，任务和运行记录都会移除。")}</p>
       </> : <Operation item={item} token={token} />}
       {error && <ErrorBanner message={error} />}
       <div className="ws-pending-buttons">
-        <Button loading={busy} variant={risk === "high" ? "danger" : "primary"} onClick={() => void decide("allow_once")}>{removal ? "确认删除" : "允许一次"}</Button>
-        <Button onClick={() => void decide("deny")}>{removal ? "保留任务" : "拒绝"}</Button>
+        <Button loading={busy} variant={risk === "high" ? "danger" : "primary"} onClick={() => void decide("allow_once")}>{removal ? tr("确认删除") : tr("允许一次")}</Button>
+        <Button onClick={() => void decide("deny")}>{removal ? tr("保留任务") : tr("拒绝")}</Button>
       </div>
-      {allowRule && item.allow_key && <details><summary>设置长期授权</summary>
-        <p>此账号后续遇到同类「{toolName(item.tool)}」操作时自动放行</p>
-        <details><summary>匹配规则标识</summary><pre>{item.allow_key}</pre></details>
-        <Button onClick={() => void decide("allow_always")}>始终允许</Button>
+      {allowRule && item.allow_key && <details><summary>{tr("设置长期授权")}</summary>
+        <p>{tr("此账号后续遇到同类「{0}」操作时自动放行", toolName(item.tool))}</p>
+        <details><summary>{tr("匹配规则标识")}</summary><pre>{item.allow_key}</pre></details>
+        <Button onClick={() => void decide("allow_always")}>{tr("始终允许")}</Button>
       </details>}
     </fieldset>
   </section>;
@@ -132,16 +133,16 @@ export function PendingActions({ turnId, token, target, onDone, onJobRemoval }: 
     (target === item.id || pending?.some(other => other.created_at <= (item.decided_at ?? item.expires_at))));
   useProgressRefresh(actions.reload,actions.loading,online ? 4000 : 0);
   return <div className="ws-pending-actions">
-    {actions.loading && !actions.data && <p className="ws-working" role="status">正在读取待确认操作…</p>}
+    {actions.loading && !actions.data && <p className="ws-working" role="status">{tr("正在读取待确认操作…")}</p>}
     {actions.error && <ErrorBanner message={actions.error} onRetry={actions.reload} />}
-    {!online && <p role="status">设备离线，联网后核对最新状态。</p>}
-    {pending?.length === 0 && <p role="status" className="ws-working">正在同步处理结果…</p>}
+    {!online && <p role="status">{tr("设备离线，联网后核对最新状态。")}</p>}
+    {pending?.length === 0 && <p role="status" className="ws-working">{tr("正在同步处理结果…")}</p>}
     {receipts?.map(item => item.tool === "ask_user" ?
       <AnsweredQuestion key={item.id} item={item} status={approvalStatus(item,now)} /> :
       <Link className="up-link" data-approval-id={item.id} key={item.id} to={"/approvals/"+encodeURIComponent(item.id)}>
-        {toolName(item.tool)} · {approvalLabel(approvalStatus(item,now),false)} · 查看处理记录
+        {tr("{0} · {1} · 查看处理记录", toolName(item.tool), approvalLabel(approvalStatus(item,now),false))}
       </Link>)}
-    {items && target && !items.some(a=>a.id===target) && <p role="status">这条记录已移除或访问权限已变化</p>}
+    {items && target && !items.some(a=>a.id===target) && <p role="status">{tr("这条记录已移除或访问权限已变化")}</p>}
     {pending?.map(item => <PendingAction key={item.version} item={item} token={token} onJobRemoval={onJobRemoval}
       disabled={!ready || !!actions.error} onDone={() => { actions.reload(); onDone(); }} />)}
   </div>;

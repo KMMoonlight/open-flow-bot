@@ -1,3 +1,4 @@
+import { tr } from "@/i18n";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api, formatDate } from "@/api";
@@ -36,9 +37,9 @@ function ChooseFolder({
     <>
       {!!options.length && (
         <label className="up-field">
-          接收目录与账号
-          <Select aria-label="文档位置" value={selected?.id ?? ""} onChange={(e) => onChoose(e.target.value)}>
-            <option value="">选择文档目录</option>
+          {tr("接收目录与账号")}
+          <Select aria-label={tr("文档位置")} value={selected?.id ?? ""} onChange={(e) => onChoose(e.target.value)}>
+            <option value="">{tr("选择文档目录")}</option>
             {options.map((l) => (
               <option key={l.id} value={l.id}>
                 {folderLabel(l)}
@@ -66,7 +67,7 @@ function ChooseFolder({
         />
       ) : (
         <button type="button" className="up-link" onClick={() => show(true)}>
-          {options.length ? "连接其他目录" : "连接文档目录"}
+          {options.length ? tr("连接其他目录") : tr("连接文档目录")}
         </button>
       )}
     </>
@@ -107,7 +108,7 @@ export function DocumentImport({ add, close }: { add: AddFiles; close: () => voi
     <div
       className="ws-doc-import up-stack"
       role="region"
-      aria-label="读取云端文档"
+      aria-label={tr("读取云端文档")}
       onKeyDown={(e) => {
         if (e.nativeEvent.isComposing) return;
         if (e.key === "Escape") {
@@ -122,14 +123,14 @@ export function DocumentImport({ add, close }: { add: AddFiles; close: () => voi
       }}
     >
       <div className="up-row up-spread">
-        <strong>云端文档</strong>
+        <strong>{tr("云端文档")}</strong>
         <button type="button" onClick={close}>
-          收起
+          {tr("收起")}
         </button>
       </div>
       {!bot && (
         <Link className="up-link" to="/bots">
-          选择可用助手
+          {tr("选择可用助手")}
         </Link>
       )}
       {center.data && bot && (
@@ -147,10 +148,10 @@ export function DocumentImport({ add, close }: { add: AddFiles; close: () => voi
       {source && (
         <>
           <label className="up-field">
-            文件名
+            {tr("文件名")}
             <Input
               name="dav-file"
-              placeholder="会议纪要.md"
+              placeholder={tr("会议纪要.md")}
               disabled={busy}
               value={name}
               onChange={(e) => {
@@ -169,12 +170,12 @@ export function DocumentImport({ add, close }: { add: AddFiles; close: () => voi
                   close();
                 }}
               >
-                添加到草稿
+                {tr("添加到草稿")}
               </Button>
             </>
           ) : (
             <Button type="button" loading={busy} disabled={!name} onClick={read}>
-              读取预览
+              {tr("读取预览")}
             </Button>
           )}
         </>
@@ -217,13 +218,13 @@ export function DocumentExport({ message }: { message: Message }) {
         <>
           <div className="up-row up-spread">
             {history.length > 0 && (
-              <Select aria-label="投递记录" value={d?.id ?? "_new"} onChange={(e) => select(e.target.value)}>
+              <Select aria-label={tr("投递记录")} value={d?.id ?? "_new"} onChange={(e) => select(e.target.value)}>
                 {history.map((v) => (
                   <option value={v.id} key={v.id}>
-                    {v.repo} · 第 {v.approved_version ?? v.revision} 版 · {formatDate(v.checked_at)}
+                    {tr("{0} · 第 {1} 版 · {2}", v.repo, v.approved_version ?? v.revision, formatDate(v.checked_at))}
                   </option>
                 ))}
-                <option value="_new">另存为新草稿</option>
+                <option value="_new">{tr("另存为新草稿")}</option>
               </Select>
             )}
           </div>
@@ -233,13 +234,13 @@ export function DocumentExport({ message }: { message: Message }) {
             <>
               <ChooseFolder data={center.data} bot={bot} selected={link} onChoose={choose} reload={center.reload} />
               <label className="up-field">
-                文档正文
+                {tr("文档正文")}
                 <Textarea rows={5} value={body} onChange={(e) => edit(e.target.value)} />
               </label>
               <DocumentFiles ids={files} set={setFiles} />
               <div>
                 <Button type="button" disabled={!link || !body.trim()} loading={busy} onClick={save}>
-                  保存草稿
+                  {tr("保存草稿")}
                 </Button>
               </div>
             </>
@@ -249,7 +250,7 @@ export function DocumentExport({ message }: { message: Message }) {
       {history.length > 0 && (
         <div>
           <Link to="/files/deliveries" className="up-link">
-            全部文档投递
+            {tr("全部文档投递")}
           </Link>
         </div>
       )}

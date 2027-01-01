@@ -1,7 +1,8 @@
+import { localizedLabels } from "@/i18n";
 import type { ModelChoice } from "@/api-types/ModelChoice";
 import type { ModelMenu } from "@/api-types/ModelMenu";
 
-export const effortLabels: Record<string, string> = {
+export const effortLabels: Record<string, string> = localizedLabels({
   none: "关闭",
   minimal: "极低",
   low: "低",
@@ -9,7 +10,7 @@ export const effortLabels: Record<string, string> = {
   high: "高",
   xhigh: "超高",
   max: "最高",
-};
+});
 
 export function modelTitle(id: string, name?: string | null, provider?: string) {
   const address = provider ? provider + " / " + id : id;

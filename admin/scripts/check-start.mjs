@@ -64,7 +64,8 @@ await fixture(
     await work.keyboard.press("Control+Shift+p");
     const search = field(work, "搜索工作空间");
     await search.fill("切换主题");
-    await button(work, "切换主题").waitFor();
+    await work.getByRole("dialog", { name: "搜索工作空间" }).getByText("没有匹配的会话、助手或群聊").waitFor();
+    assert.equal(await button(work, "切换主题").count(), 0);
     await search.press("Escape");
     await work.keyboard.press("Control+k");
     await search.waitFor();

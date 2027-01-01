@@ -101,6 +101,52 @@ async fn skill_crud() {
 }
 
 #[tokio::test]
+async fn personal_skill_validates_before_writing_and_keeps_the_original() {
+    let (_dir, state, token) = setup().await;
+    for input in [
+        json!({"name":"bad--name","description":"valid","content":"step"}),
+        json!({"name":"brief","description":"  ","content":"step"}),
+        json!({"name":"brief","description":"valid","content":" \n "}),
+        json!({"name":"brief","description":"valid","content":"text\0more"}),
+        json!({"name":"brief","description":"字".repeat(1025),"content":"step"}),
+        json!({"name":"brief","description":"valid","content":"字".repeat(100001)}),
+        json!({"name":"brief","content":"---\nname: other\ndescription: valid\n---\nstep"}),
+        json!({"name":"brief","content":"---\nname: brief\ndescription: [bad\n---\nstep"}),
+        json!({"name":"brief","content":"---\nname: brief\n---\nstep"}),
+    ] {
+        let (status, _) = call(&state, &token, "POST", "/v1/skills", Some(input)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    let (_, list) = call(&state, &token, "GET", "/v1/skills?personal=true", None).await;
+    assert_eq!(list, json!([]));
+    let body = json!({
+        "name": "brief",
+        "create_only": true,
+        "content": "\u{feff}---\r\nname: brief\r\ndescription: >\r\n  整理决定\r\n  和负责人\r\nmetadata:\r\n  version: '1'\r\npinned: true\r\n---\r\n# 纪要\r\n---\r\n列出行动项"
+    });
+    let (status, skill) = call(&state, &token, "POST", "/v1/skills", Some(body)).await;
+    assert_eq!(status, StatusCode::CREATED, "{skill}");
+    assert_eq!(skill["description"], "整理决定 和负责人");
+    assert_eq!(skill["content"], "# 纪要\r\n---\r\n列出行动项");
+    assert_eq!(skill["pinned"], true);
+    let mut change = json!({"name":"brief","description":"会议: 负责人 #1","content":"核对日期","create_only":true});
+    let (status, _) = call(&state, &token, "POST", "/v1/skills", Some(change.clone())).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (_, original) = call(&state, &token, "GET", "/v1/skills/brief", None).await;
+    assert_eq!(original, skill);
+    change["create_only"] = json!(false);
+    let (status, updated) = call(&state, &token, "POST", "/v1/skills", Some(change)).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(updated["pinned"], true);
+    assert_eq!(updated["description"], "会议: 负责人 #1");
+    let raw = std::fs::read_to_string(updated["path"].as_str().unwrap()).unwrap();
+    let head = raw.split("---").nth(1).unwrap();
+    let meta: serde_yaml_ng::Value = serde_yaml_ng::from_str(head).unwrap();
+    assert_eq!(meta["metadata"]["version"], "1");
+    assert_eq!(meta["description"], "会议: 负责人 #1");
+}
+
+#[tokio::test]
 async fn invalid_skill_name_is_rejected() {
     let (_dir, state, token) = setup().await;
     let (status, _) = call(

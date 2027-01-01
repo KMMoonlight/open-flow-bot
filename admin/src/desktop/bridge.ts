@@ -1,3 +1,5 @@
+import type { DesktopUpdates } from "./updates";
+
 export type LocalFolder = {
   scope: string;
   name: string;
@@ -10,6 +12,7 @@ export type FolderStatus = Partial<LocalFolder> & { folders?: LocalFolder[]; can
 export type FolderOptions = { scope?: string; temporary?: boolean };
 
 export interface Desktop {
+  readonly updates?: DesktopUpdates;
   readonly local?: boolean;
   project?: (bot: string, action: string, access: string, options?: FolderOptions) => Promise<FolderStatus>;
   onFrame?: (callback: (message: string) => void) => () => void;
@@ -19,11 +22,13 @@ export interface Desktop {
   disconnect?: () => void;
   storeToken: (token: string | null) => void;
   fetch: (url: string, init: RequestInit) => Promise<Response>;
-  save: (blob: Blob, name: string) => Promise<void>;
+  save: (blob: Blob, name: string, afterSave?: "open" | "reveal" | "text") => Promise<void>;
   notify: (title: string, path: string) => void;
   listen: (navigate: (path: string) => void) => () => void;
   enableNotifications: () => Promise<boolean>;
 }
+
+export const windowDragRegion = import.meta.env.MODE === "desktop" ? { "data-tauri-drag-region": "" } : {};
 
 export let desktop: Desktop | undefined;
 

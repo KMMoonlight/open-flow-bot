@@ -67,6 +67,12 @@ export async function fixture(run, enabled = true, progress = null) {
         const reply=await fetch(realExecutor+req.url,{method:'POST',headers:{'content-type':'application/json','x-executor-token':secret},body:JSON.stringify(body)});
         res.writeHead(reply.status,{'content-type':'application/json'});return res.end(await reply.text());
       }
+      if(req.url==='/cancel'){
+        const body=await json(req);
+        assert.match(body.request_id,/^[a-f0-9]{32}$/);
+        const reply=await fetch(realExecutor+req.url,{method:'POST',headers:{'content-type':'application/json','x-executor-token':secret},body:JSON.stringify(body)});
+        res.writeHead(reply.status,{'content-type':'application/json'});return res.end(await reply.text());
+      }
       if (req.url === '/resources') {
         const body=await json(req);
         assert.match(body.scope,/^[a-zA-Z0-9_-]+$/);
@@ -74,7 +80,7 @@ export async function fixture(run, enabled = true, progress = null) {
         const reply=await fetch(realExecutor+req.url,{method:'POST',headers:{'content-type':'application/json','x-executor-token':secret},body:JSON.stringify(body)});
         res.writeHead(reply.status,{'content-type':'application/json'});return res.end(await reply.text());
       }
-      assert.match(req.url, /^\/(?:exec|read|list|write|file-state|move|process\/(?:start|status|write|kill)|patch|export|snapshots(?:[/?][a-zA-Z0-9/_?=&%-]*)?)$/);
+      assert.match(req.url, /^\/(?:exec|read|list|write|file-state|delete|move|process\/(?:start|status|write|kill)|patch|export|snapshots(?:[/?][a-zA-Z0-9/_?=&%-]*)?)$/);
       const body = req.method === 'GET' ? undefined : await json(req);
       const scope=new URL(req.url,'http://localhost').searchParams.get('scope');
       if(progress.workbench&&body?.scope?.startsWith(alice.user_id+'/.worktrees/')){
@@ -91,7 +97,7 @@ export async function fixture(run, enabled = true, progress = null) {
       if (req.url === '/exec' || req.url === '/process/start') assert.ok(progress.commands.has(body.command), 'only fixed fixture commands');
       await progress.beforeTool?.(req.url, body);
       const reply = await fetch(realExecutor + req.url, {
-        method: req.method, headers: { 'content-type': 'application/json', 'x-executor-token': secret },
+        method: req.method, headers: { 'content-type': 'application/json', 'x-executor-token': secret, 'x-wency-operation':req.headers['x-wency-operation']||'' },
         body: JSON.stringify(body),
       });
       const value = await reply.text();
@@ -189,7 +195,7 @@ export async function fixture(run, enabled = true, progress = null) {
     if (progress?.realExecutor) {
       const addr = address + ':' + await port();
       realExecutor = 'http://' + addr;
-      await start(join(admin, '../backend-rs/target/debug/executor'), [], root, {
+      await start(process.env.WENCY_TEST_EXECUTOR || join(admin, '../backend-rs/target/debug/executor'), [], root, {
         ...browserEnv, ADDR: addr, EXECUTOR_TOKEN: secret, WORKSPACE_DIR:progress.backupWorkspace?join(root,'data','workspace'):join(root, 'workspaces'),
         FILES_DIR: join(root, 'data', 'files'), SNAPSHOTS_DIR: join(root, 'snapshots'),
         SNAPSHOTS_ENABLED: '1', SNAPSHOTS_MAX_FILE_MB: '1', SNAPSHOTS_MAX_COUNT: '500',

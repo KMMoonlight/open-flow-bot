@@ -219,6 +219,7 @@ impl Config {
 
     pub fn build(data_dir: PathBuf) -> Result<Self> {
         crate::services::model_budget::Policy::read()?;
+        crate::services::task_budget::Limits::read()?;
         let chat_standard = std::env::var("WENCY_CHAT_PRESET").as_deref() == Ok("standard");
         std::fs::create_dir_all(&data_dir)
             .with_context(|| format!("create data dir {}", data_dir.display()))?;
@@ -440,7 +441,7 @@ impl Config {
             execution_records_user_ids: env_list("EXECUTION_RECORDS_USER_IDS"),
             turn_pause_enabled: env_bool_default("TURN_PAUSE_ENABLED", chat_standard),
             turn_pause_user_ids: env_list("TURN_PAUSE_USER_IDS"),
-            side_questions_enabled: env_bool("SIDE_QUESTIONS_ENABLED"),
+            side_questions_enabled: env_bool_default("SIDE_QUESTIONS_ENABLED", chat_standard),
             side_questions_user_ids: env_list("SIDE_QUESTIONS_USER_IDS"),
             task_review_enabled: env_bool_default("TASK_REVIEW_ENABLED", chat_standard),
             task_review_user_ids: env_list("TASK_REVIEW_USER_IDS"),

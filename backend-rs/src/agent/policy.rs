@@ -625,9 +625,9 @@ pub(crate) fn operation_risk(tool: &str, args: &Value) -> OperationRisk {
         {
             High("将在可能含有凭证或私钥的文件中搜索内容。")
         }
-        "ask_user" | "list_dir" | "glob" | "grep" | "session_search" | "web_search"
-        | "web_extract" | "skills_list" | "skill_view" | "subagent_status" | "tool_search"
-        | "tool_describe" => Low,
+        "ask_user" | "list_dir" | "glob" | "grep" | "read_tool_result" | "session_search"
+        | "web_search" | "web_extract" | "skills_list" | "skill_view" | "subagent_status"
+        | "tool_search" | "tool_describe" => Low,
         "manage_catalog" if action == "install" => match args["_wency_effect"]["kind"].as_str() {
             Some("unavailable") => Low,
             _ => High(
@@ -662,7 +662,7 @@ pub(crate) fn operation_risk(tool: &str, args: &Value) -> OperationRisk {
         "move_file" if args["_wency_effect"]["kind"] == "new" => Medium,
         "read_file" | "view_image" => Low,
         "make_dir" | "write_file" | "patch" | "send_file" | "vision_analyze" | "image_generate"
-        | "video_analyze" | "video_generate" | "subagent" => Medium,
+        | "video_analyze" | "video_generate" | "subagent" | "bot_message" => Medium,
         "delete_file" => High("将从工作区删除指定文件或整个目录。"),
         "move_file" => High("移动文件或目录可能覆盖目标位置的已有文件。"),
         "execute_code" => High("将执行可调用工作区工具的 Python 代码。"),

@@ -40,7 +40,7 @@ export function summarize(config, rows) {
   const failed = rows.flatMap((r,i) => r.verdict === 'pass' && !r.errors ? [] : [{
     id: r.id, category: cause(r), verdict: r.verdict, errors: r.errors ?? null,
     evidence: 'rows['+i+']', reproduce: config.mode === 'live' ?
-      '核对已保存的模型和费用配置，授权后单独复核 '+r.id : 'node eval/run.mjs --limit '+(i+1),
+      '核对已保存的模型和费用配置，授权后单独复核 '+r.id : 'node eval/run.mjs '+(config.protocol===2?'--harness ':'')+'--limit '+(i+1),
   }]);
   return {
     complete, planned: config.ids.length, attempted: rows.length, unattempted: config.ids.length-rows.length,
@@ -50,7 +50,13 @@ export function summarize(config, rows) {
     cost_usd: known ? sum('cost_usd') : null,
     cost_per_success_usd: known && passed && complete ? sum('cost_usd')/passed : null,
     waiting_approval: rows.filter(r => r.verdict === 'waiting_approval').length,
-    corrections: 0, recoveries: 0, approvals_given: 0, human_wait_ms: 0, failed,
+    corrections: 0, recoveries: sum('recoveries'), approvals_given: 0, human_wait_ms: 0, failed,
+    ...(config.protocol===2?{
+      false_completions:sum('false_completion'),duplicate_effects:sum('duplicate_effects'),
+      repeated_calls:sum('repeated_calls'),interventions:sum('interventions'),plan_confirmations:sum('plan_confirmations'),
+      mean_ms:times.length?sum('ms')/times.length:null, injected_faults:sum('faults'),
+      recovery_rate:sum('faults')?sum('recoveries')/sum('faults'):null,
+    }:{}),
   };
 }
 

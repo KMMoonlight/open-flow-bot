@@ -1,3 +1,4 @@
+import { localizedLabels, tr } from "@/i18n";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { ArrowLeft, Check, Download, History, RefreshCw, RotateCcw, Save } from "lucide-react";
@@ -10,11 +11,11 @@ import type { RecoveryHistory } from "@/api-types/RecoveryHistory";
 import type { RecoveryReceipt } from "@/api-types/RecoveryReceipt";
 import type { SnapshotDiff } from "@/types";
 
-const states: Record<string, string> = {
+const states: Record<string, string> = localizedLabels({
   prepared: "已保存保护副本", applying: "恢复中", restored: "已恢复并核对",
   interrupted: "待核对结果", failed: "待核对结果", conflict: "工作区已更新",
-};
-const notes: Record<string, string> = {
+});
+const notes: Record<string, string> = localizedLabels({
   busy: "工作区有任务在进行，结束后可刷新预览。",
   protected: "本次涉及受保护的路径，可查看差异和下载文件。",
   coverage: "此快照提供文件核对和下载，完整快照支持恢复。",
@@ -22,10 +23,10 @@ const notes: Record<string, string> = {
   capacity: "调高快照保留数量或存储额度后，可继续保存保护副本。",
   identical: "工作区与目标快照一致。",
   unavailable: "已列出快照内容，工作区就绪后可刷新预览。",
-};
-const actions: Record<string, string> = {
+});
+const actions: Record<string, string> = localizedLabels({
   overwrite: "覆盖", remove: "移除", restore: "还原", unchanged: "保留", snapshot: "快照",
-};
+});
 function Version({ id }: { id: string }) {
   return <code title={id} className="text-xs">{id.slice(0, 10)}</code>;
 }
@@ -33,18 +34,18 @@ function Version({ id }: { id: string }) {
 function Backup({ item }: { item: RecoveryReceipt }) {
   return <Link className="inline-flex items-center gap-1 text-primary-active underline underline-offset-4"
     to={`/snapshots?restore=${item.backup_id}`}>
-    保护副本 <Version id={item.backup_id} />
+    {tr("保护副本 ")}<Version id={item.backup_id} />
   </Link>;
 }
 
 export function RecoveryLog({ items }: RecoveryHistory) {
   if (!items.length) return null;
   return <details className="my-5 text-xs text-ink-secondary">
-    <summary className="cursor-pointer py-2 font-medium">恢复记录 · {items.length}</summary>
+    <summary className="cursor-pointer py-2 font-medium">{tr("恢复记录 · {0}", items.length)}</summary>
     {items.map(item => <div key={item.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-hairline py-3">
       <span>{formatDate(item.finished_at ?? item.created_at)}</span>
       <span>{states[item.status]}</span>
-      <Link to={`/snapshots?restore=${item.target_id}`}>目标 <Version id={item.target_id} /></Link>
+      <Link to={`/snapshots?restore=${item.target_id}`}>{tr("目标 ")}<Version id={item.target_id} /></Link>
       <Backup item={item} />
     </div>)}
   </details>;
@@ -54,8 +55,8 @@ function DiffContent({ base, token }: { base: string; token: string }) {
   const diff = useAsync(signal => api.get<SnapshotDiff>(base + "/diff", token, undefined, signal), [base, token]);
   if (diff.error) return <ErrorBanner message={diff.error} onRetry={diff.reload} />;
   return <pre className="max-h-80 overflow-auto rounded-lg bg-canvas p-3 text-[12px] leading-relaxed whitespace-pre-wrap break-all">
-    {diff.data ? diff.data.diff || diff.data.stat || "已核对已跟踪文件" : "正在读取差异…"}
-    {diff.data?.truncated && "\n已显示部分差异"}
+    {diff.data ? diff.data.diff || diff.data.stat || tr("已核对已跟踪文件") : tr("正在读取差异…")}
+    {diff.data?.truncated && tr("\n已显示部分差异")}
   </pre>;
 }
 
@@ -70,7 +71,7 @@ function Changes({ data, base, token }: { data: RecoveryPlan; base: string; toke
     try {
       await downloadFile(`${base}/files/${file.download_index}/download`, token, file.path.split("/").pop()!);
     } catch {
-      setError("请刷新预览后重新下载文件。");
+      setError(tr("请刷新预览后重新下载文件。"));
     }
   }
   function list(files: RecoveryFile[]) {
@@ -81,26 +82,26 @@ function Changes({ data, base, token }: { data: RecoveryPlan; base: string; toke
         </Badge>
         <div className="min-w-0 flex-1">
           <code className="break-all whitespace-pre-wrap">{f.path}</code>
-          {f.untracked && <span className="ml-2 inline-block text-ink-muted">未跟踪</span>}
+          {f.untracked && <span className="ml-2 inline-block text-ink-muted">{tr("未跟踪")}</span>}
         </div>
         {f.download_index !== null && <button type="button" className="btn btn-ghost h-8 shrink-0 gap-1 px-2"
-          aria-label={`下载 ${f.path}`} onClick={() => void download(f)}><Download size={16} strokeWidth={1.5} />下载</button>}
+          aria-label={tr("下载 {0}", f.path)} onClick={() => void download(f)}><Download size={16} strokeWidth={1.5} />{tr("下载")}</button>}
       </li>)}
     </ul>;
   }
   return <>
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <h2 className="font-semibold">文件范围 · {data.total} 项</h2>
-      <Button variant="ghost" onClick={() => setDiff(!diff)} aria-expanded={diff}>{diff ? "收起差异" : "查看差异"}</Button>
+      <h2 className="font-semibold">{tr("文件范围 · {0} 项", data.total)}</h2>
+      <Button variant="ghost" onClick={() => setDiff(!diff)} aria-expanded={diff}>{diff ? tr("收起差异") : tr("查看差异")}</Button>
     </div>
     {diff && <DiffContent base={base} token={token} />}
     {error && <ErrorBanner message={error} />}
     {list(changed)}
     {!!unchanged.length && <details onToggle={e => setExpanded(e.currentTarget.open)}>
-      <summary className="cursor-pointer py-2 text-xs">内容一致 · {unchanged.length} 项</summary>
+      <summary className="cursor-pointer py-2 text-xs">{tr("内容一致 · {0} 项", unchanged.length)}</summary>
       {expanded && list(unchanged)}
     </details>}
-    {data.files.length < data.total && <p className="text-xs">已列出 {data.files.length} 项，可继续查看差异。</p>}
+    {data.files.length < data.total && <p className="text-xs">{tr("已列出 {0} 项，可继续查看差异。", data.files.length)}</p>}
   </>;
 }
 
@@ -122,7 +123,7 @@ export function Recovery({ target, label, token, onChange }: {
     const timer = window.setTimeout(() => {
       if (lock.current) return;
       setReceipt(null);
-      setError("已刷新文件范围，请重新保存保护副本。");
+      setError(tr("已刷新文件范围，请重新保存保护副本。"));
       reload();
     }, Math.max(0, Date.parse(receipt.expires_at) - Date.now()));
     return () => window.clearTimeout(timer);
@@ -157,42 +158,42 @@ export function Recovery({ target, label, token, onChange }: {
     }
   }
 
-  return <section aria-label="恢复预览" className="mx-auto max-w-3xl space-y-4 text-sm text-ink-secondary">
+  return <section aria-label={tr("恢复预览")} className="mx-auto max-w-3xl space-y-4 text-sm text-ink-secondary">
     <div className="flex items-center justify-between">
-      <Link to="/snapshots" className="inline-flex items-center gap-2"><ArrowLeft size={16} strokeWidth={1.5} />工作区快照</Link>
-      <Button variant="ghost" icon={RefreshCw} onClick={refresh} disabled={pending || info.loading}>刷新预览</Button>
+      <Link to="/snapshots" className="inline-flex items-center gap-2"><ArrowLeft size={16} strokeWidth={1.5} />{tr("工作区快照")}</Link>
+      <Button variant="ghost" icon={RefreshCw} onClick={refresh} disabled={pending || info.loading}>{tr("刷新预览")}</Button>
     </div>
     <header className="space-y-2">
-      <h1 className="text-xl font-semibold text-ink">恢复预览</h1>
-      <p className="break-all">完整工作区 · {label} <Version id={target} /></p>
-      <p className="text-xs text-ink-muted">恢复工作区内的快照文件，保留对话、外部操作记录和忽略项。</p>
+      <h1 className="text-xl font-semibold text-ink">{tr("恢复预览")}</h1>
+      <p className="break-all">{tr("完整工作区 · ")}{label} <Version id={target} /></p>
+      <p className="text-xs text-ink-muted">{tr("恢复工作区内的快照文件，保留对话、外部操作记录和忽略项。")}</p>
     </header>
     {(error || info.error) && <ErrorBanner message={(error || info.error)!} onRetry={refresh} />}
     {done && <Card className="flex flex-wrap items-center gap-3 p-4">
       {receipt.status === "restored" ? <Check size={18} strokeWidth={1.5} /> : <History size={18} strokeWidth={1.5} />}
-      <strong role="status">{states[receipt.status]} · {receipt.changes} 项</strong>
+      <strong role="status">{tr("{0} · {1} 项", states[receipt.status], receipt.changes)}</strong>
       <Backup item={receipt} />
     </Card>}
-    {info.loading && <p role="status">正在核对完整工作区…</p>}
+    {info.loading && <p role="status">{tr("正在核对完整工作区…")}</p>}
     {data && !info.loading && !info.error && <>
       <Card className="space-y-2 p-4">
         <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
           {["overwrite", "restore", "remove", "untracked"].map(value => {
             const count = data.files.filter(f => value === "untracked" ? f.untracked : f.action === value).length;
-            return count > 0 && <span key={value}>{value === "untracked" ? "未跟踪" : actions[value]} {count}</span>;
+            return count > 0 && <span key={value}>{value === "untracked" ? tr("未跟踪") : actions[value]} {count}</span>;
           })}
-          {data.ignored > 0 && <span>保留忽略项 {data.ignored}</span>}
+          {data.ignored > 0 && <span>{tr("保留忽略项 {0}", data.ignored)}</span>}
         </div>
         <Changes key={data.version} data={data} token={token} base={base} />
       </Card>
       {!done && <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
         {prepared ? <div role="status" className="space-y-2">
-          <p>已保存并核对 <Backup item={receipt} /></p>
-          <p>本次恢复 {receipt.changes} 项 · 确认有效至 {formatDate(receipt.expires_at)}</p>
-        </div> : !data.can_prepare && <p>{notes[data.blocked ?? ""] ?? "可查看差异和下载快照文件。"}</p>}
+          <p>{tr("已保存并核对 ")}<Backup item={receipt} /></p>
+          <p>{tr("本次恢复 {0} 项 · 确认有效至 {1}", receipt.changes, formatDate(receipt.expires_at))}</p>
+        </div> : !data.can_prepare && <p>{notes[data.blocked ?? ""] ?? tr("可查看差异和下载快照文件。")}</p>}
         {data.can_prepare && <Button icon={prepared ? RotateCcw : Save} variant="primary"
           loading={pending} onClick={() => void submit()}>
-          {prepared ? "确认恢复完整工作区" : "保存保护副本"}
+          {prepared ? tr("确认恢复完整工作区") : tr("保存保护副本")}
         </Button>}
       </div>}
     </>}

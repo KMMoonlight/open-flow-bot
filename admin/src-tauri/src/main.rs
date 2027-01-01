@@ -1,4 +1,5 @@
 mod host;
+mod updates;
 
 use security_framework::os::macos::code_signing::{Flags, SecCode, SecRequirement};
 use security_framework::passwords::{
@@ -145,8 +146,65 @@ async fn write_session(
 }
 
 #[tauri::command]
+async fn open_saved_file(app: AppHandle, path: std::path::PathBuf, mode: String) -> Result<(), ()> {
+    use tauri_plugin_fs::FsExt;
+    if !path.is_absolute()
+        || !app.fs_scope().is_allowed(&path)
+        || !path.is_file()
+        || path.is_symlink()
+    {
+        return Err(());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        if mode == "reveal" {
+            return tauri_plugin_opener::reveal_item_in_dir(path).map_err(|_| ());
+        }
+        if mode == "text" {
+            return tauri_plugin_opener::open_path(path, Some("TextEdit")).map_err(|_| ());
+        }
+        let extension = path
+            .extension()
+            .and_then(|value| value.to_str())
+            .ok_or(())?;
+        let formats = [
+            "txt", "md", "markdown", "csv", "tsv", "pdf", "docx", "xlsx", "pptx", "png", "jpg",
+            "jpeg", "gif", "webp", "avif", "bmp", "mp3", "m4a", "wav", "mp4", "mov", "json",
+        ];
+        if mode != "open"
+            || !formats
+                .iter()
+                .any(|item| extension.eq_ignore_ascii_case(item))
+        {
+            return Err(());
+        }
+        tauri_plugin_opener::open_path(path, None::<&str>).map_err(|_| ())
+    })
+    .await
+    .map_err(|_| ())?
+}
+
+#[tauri::command]
 fn show_workspace(app: AppHandle) {
     show(&app);
+}
+
+struct TrayActions {
+    open: MenuItem<tauri::Wry>,
+    quit: MenuItem<tauri::Wry>,
+}
+
+fn tray_labels(locale: &str) -> (&'static str, &'static str) {
+    match locale {
+        "en-US" => ("Show OpenFlow", "Quit OpenFlow"),
+        _ => ("打开 OpenFlow", "退出 OpenFlow"),
+    }
+}
+
+#[tauri::command]
+fn set_tray_locale(actions: tauri::State<'_, TrayActions>, locale: &str) -> Result<(), ()> {
+    let (open, quit) = tray_labels(locale);
+    actions.open.set_text(open).map_err(|_| ())?;
+    actions.quit.set_text(quit).map_err(|_| ())
 }
 
 fn show(app: &AppHandle) {
@@ -168,6 +226,7 @@ fn main() {
     }
     tauri::Builder::default()
         .manage(host::Session::default())
+        .manage(updates::Updates::default())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_http::init())
@@ -182,12 +241,26 @@ fn main() {
             host::workspace_close,
             host::workspace_project,
             host::workspace_request,
+            updates::check_update,
+            updates::download_update,
+            updates::install_update,
+            updates::cancel_update_download,
             prepare_server,
             read_session,
             show_workspace,
+            set_tray_locale,
+            open_saved_file,
             write_session
         ])
         .setup(|app| {
+            let (open_label, quit_label) = tray_labels("zh-CN");
+            let open = MenuItem::with_id(app, "open", open_label, true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", quit_label, true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&open, &quit])?;
+            app.manage(TrayActions { open, quit });
+            if updates::await_restart(&app.package_info().version).is_err() {
+                std::process::exit(1);
+            }
             WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
                 .on_navigation(|url| {
                     (url.scheme() == "tauri" && url.host_str() == Some("localhost"))
@@ -196,9 +269,6 @@ fn main() {
                 })
                 .on_new_window(|_, _| NewWindowResponse::Deny)
                 .build()?;
-            let open = MenuItem::with_id(app, "open", "打开 OpenFlow", true, None::<&str>)?;
-            let quit = MenuItem::with_id(app, "quit", "退出 OpenFlow", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open, &quit])?;
             TrayIconBuilder::new()
                 .icon(app.default_window_icon().unwrap().clone())
                 .tooltip("OpenFlow")
@@ -220,8 +290,14 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("OpenFlow 启动失败")
         .run(|app, event| {
+            if let RunEvent::ExitRequested { ref api, .. } = event {
+                if app.state::<updates::Updates>().installing() {
+                    api.prevent_exit();
+                }
+            }
             if let RunEvent::Exit = event {
                 app.state::<host::Session>().close(None);
+                app.state::<updates::Updates>().finish_restart();
             }
             if let RunEvent::Reopen { .. } = event {
                 show(app);
@@ -232,6 +308,13 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tray_locale_uses_the_same_default_as_the_workspace() {
+        assert_eq!(tray_labels("en-US"), ("Show OpenFlow", "Quit OpenFlow"));
+        assert_eq!(tray_labels("zh-CN"), ("打开 OpenFlow", "退出 OpenFlow"));
+        assert_eq!(tray_labels("unknown"), tray_labels("zh-CN"));
+    }
 
     #[test]
     fn session_service_isolates_local_rebuilds() {

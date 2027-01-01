@@ -1160,7 +1160,7 @@ async function runAction(session, action, body, target) {
   }
 }
 
-async function handleAction(body) {
+async function handleAction(body, signal) {
   const action = requireString(body.action, 'action');
   const sessionId = requireString(body.session, 'session');
   if (sessionId.length > 200) throw badRequest('session is too long');
@@ -1223,6 +1223,7 @@ async function handleAction(body) {
   }
 
   return enqueue(session, async () => {
+    signal?.throwIfAborted();
     if (session.hold || (session.private && session.task!==body.task)) throw badRequest('browser is paused');
     if (session.owner && session.owner!==body.owner) throw notFound('browser session unavailable');
     session.owner=body.owner; session.task=body.task;
@@ -1248,7 +1249,12 @@ async function handleAction(body) {
     const preview = action === 'inspect_effect';
     let target;
     let result;
+    const abort=()=>{
+      if(sessions.get(sessionId)===session && session.task===body.task && session.owner===body.owner && !session.hold) void closeSession(sessionId).catch(()=>{});
+    };
+    signal?.addEventListener('abort',abort,{once:true});
     try {
+      signal?.throwIfAborted();
       if (preview || body.checked_target) {
         const inspected = await inspectEffect(activePage(session), preview ? body.operation : action, body, ACTION_TIMEOUT_MS);
         target = inspected.handle;
@@ -1258,8 +1264,10 @@ async function handleAction(body) {
         }
       }
       session.returnSite=null;
+      signal?.throwIfAborted();
       result = await runAction(session, action, body, target);
     } finally {
+      signal?.removeEventListener('abort',abort);
       await target?.dispose();
     }
     if (session.place && (session.place.until<=Date.now() || (session.pages.length && handoff.site(activePage(session))!==session.place.site))) throw badRequest('check the selected site and login');
@@ -1328,7 +1336,10 @@ const server = http.createServer(async (req, res) => {
   }
   try {
     const body = await readJson(req, MAX_BODY_BYTES);
-    const result = await handleAction(body);
+    const controller=new AbortController();
+    res.once('close',()=>{if(!res.writableEnded)controller.abort();});
+    if(res.destroyed)return;
+    const result = await handleAction(body, controller.signal);
     return send(res, 200, result);
   } catch (error) {
     const status = Number(error.status) || 500;

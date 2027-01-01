@@ -103,13 +103,9 @@ await fixture(
     await pc.waitForURL((u) => u.pathname === "/skills");
     await pc.keyboard.press("Control+k");
     const find = field(pc, "搜索工作空间");
-    await find.fill("榆木书桌");
-    const source = pc
-      .locator(".ws-lookup-source")
-      .filter({ hasText: /交货日相差/ })
-      .first();
-    assert.equal(await source.getAttribute("href"), chat + "?turn=" + sent[0].turn_id);
-    await source.click();
+    await find.fill(intro);
+    const results = pc.getByRole("listbox", { name: "搜索结果" });
+    await results.getByRole("option").filter({ hasText: intro }).click();
     await pc.waitForURL((u) => u.pathname === chat && !u.search);
     await pc
       .locator(".ws-message-bot")
@@ -122,7 +118,7 @@ await fixture(
     assert.equal(await field(pc, "消息内容").inputValue(), local);
     assert.equal(await materials(pc).count(), 0);
     console.log(
-      "PASS Journey 2 one explicit submission with both files, no sign-off, search by result, original position and next draft"
+      "PASS Journey 2 one explicit submission with both files, no sign-off, search by conversation title, original position and next draft"
     );
     await mobile.setViewportSize({ width: 320, height: 640 });
     await mobile.goto(new URL(chat, mobile.url()).href);
@@ -168,7 +164,7 @@ await fixture(
       await withinScreen(submit, false);
       await withinScreen(requestBox, false);
       const response = mobile.waitForResponse((r) => r.url().endsWith("/cancel") && r.request().method() === "POST");
-      await mobile.getByLabel("对话选项", { exact: true }).click();
+      await button(mobile, "添加与工具").click();
       const stop = button(mobile, "停止任务");
       await withinScreen(stop, false);
       await stop.click();

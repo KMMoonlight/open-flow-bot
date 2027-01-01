@@ -7,13 +7,21 @@
 | 用户工作空间 | `/`，登录页 `/login` | 和助手对话、处理任务、文件和个人服务连接 |
 | 管理后台 | `/admin/`，登录页 `/admin/login` | 查看全站用量趋势，管理用户、配额和模型 |
 
-两个应用使用各自的 HTML、入口脚本、路由和导航。构建后分别输出 `dist/index.html` 与 `dist/admin/index.html`，共享资源放在 `dist/assets/`。
+完整部署使用 `npm run build` 构建两个应用，分别输出 `dist/index.html` 与 `dist/admin/index.html`，共享资源放在 `dist/assets/`。独立网关使用 `npm run build -- --mode gateway`，只输出 `dist/admin/index.html` 和后台资源。两种构建共用输出目录，预览网关时使用 `npm run preview -- --mode gateway`。网关的根地址和旧工作空间链接直接进入后台，个人助手和共享群聊由桌面客户端提供。
 
 两个入口共用[电脑端访问检查](src/renderDesktop.tsx)。手机和平板浏览器暂时只显示「请在电脑上打开 OpenFlow」。页面保留原网址，跳过登录、账号请求和 Service Worker 注册。设备识别使用浏览器提供的标识与 iPadOS 多点触控信息，电脑缩窄窗口仍可使用工作空间。此限制只作用于 Web 界面，API 继续沿用现有认证与授权。
 
+## 界面语言
+
+工作空间「设置 → 偏好设置 → 界面语言」、登录页、桌面连接页和管理后台侧栏均可切换简体中文或 English。默认简体中文。选择立即生效，保存在当前客户端的 `localStorage`（`wency.locale`），同源标签页同步。存储不可用时仍可在当前页面切换。语言选择独立于账号偏好和助手的回复语言。
+
+新增界面和无障碍文案时，使用 [tr](src/i18n/index.ts) 并在 [英文词典](src/i18n/en.json) 中补齐译文。以完整中文句子为键，例如 `tr("给{0}发消息", name)`。插值按编号匹配，英文可调整顺序或用 `{0:user|users}` 表示单复数。静态枚举使用 `localizedLabels`，缓存的派生文案通过 `useTranslation()` 跟踪语言变化。用户内容和服务端原始输出保留原文。
+
+在本目录运行 `npm test -- src/i18n/index.test.ts` 检查词典、插值和格式。准备好本地调试版 API 后，运行 `npm run build` 和 `WEB_TEST_PREVIEW=1 npm run test:i18n` 核对电脑端切换、草稿、通知和布局。桌面端还会同步 macOS 菜单栏的打开与退出文案。使用独立桌面构建时，将 `WENCY_TEST_DESKTOP_DIST` 设为桌面产物目录的绝对路径再运行 `npm run test:desktop`。
+
 ## macOS 桌面版
 
-打开 DMG，把 OpenFlow 拖入「应用程序」。首次启动填写服务器根地址，例如 `https://openflow.example.com`。只填域名时自动使用 HTTPS，可指定端口。本机开发可用 `http://127.0.0.1:8080` 或 `http://localhost:8080`。连接成功后登录现有账号。要换服务器，先在「设置」里点「退出登录」，再在登录页点「更换服务器」。断线后可重新连接或返回登录。
+打开 DMG，把 OpenFlow 拖入「应用程序」。首次启动填写服务器根地址，例如 `https://openflow.example.com`。只填域名时自动使用 HTTPS，可指定端口。本机开发可用 `http://127.0.0.1:8080` 或 `http://localhost:8080`。连接成功后登录现有账号。要换服务器，先在「设置」里点「退出登录」并确认，再在登录页点「更换服务器」。断线后可重新连接或返回登录。
 
 关闭窗口会保留菜单栏图标，点图标或 Dock 可以重新打开。按 ⌘Q 完全退出。接入网关或已切换账号时，Agent 在 Mac 上运行。关闭窗口后仍可执行，完全退出后本机任务和计划停止，其他在线成员仍可在共享群中收发消息。连接完整部署的未切换账号仍在服务器执行。「偏好设置 → 任务通知」可开启桌面提醒，应用运行时按服务器和账号记录选择。对话导出和文件下载由系统询问保存位置。后台入口与外部链接在默认浏览器中打开，浏览器使用自己的登录状态。
 
@@ -32,17 +40,33 @@ RUSTUP_TOOLCHAIN=1.100.1 CI=true npm run desktop:build
 
 本机浏览器工具另需安装在 `/Applications/Google Chrome.app` 的 Chrome，以及位于 `/opt/homebrew/bin/node` 或 `/usr/local/bin/node` 的 Node.js。缺少依赖时仍可使用私聊和文件工具。普通聊天默认使用助手工作区。在对话的「添加与工具 → 工作文件夹」临时授权，或从「查看助手详情 → 工作文件夹」长期授权。支持多个文件夹，按助手切换、移除和切回默认。可选只读副本、长期可修改副本或直接读写。直接读写需确认具体路径，前台操作成功后自动写回新增和修改。
 
-从侧栏「MCP」打开市场和已安装列表。内置 CSV 统计与世界时间由包内 Host 通过 stdio 启动，无需下载运行时。远端服务走 HTTP。使用「添加服务」粘贴 JSON、通过链接连接或手动填写。自定义命令运行在离线沙箱内，需要提前准备依赖。
+从侧栏「MCP」查看和管理当前账号已添加的服务。使用「添加服务」粘贴 JSON、通过链接连接或手动填写。远端服务走 HTTP。自定义命令运行在离线沙箱内，需要提前准备依赖。
 
 签名包自检使用 `"src-tauri/target/release/bundle/macos/OpenFlow.app/Contents/MacOS/open-flow-bot" --check-local-runtime`。构建本机 Rust 的 `admin`、`api`、`desktop-host` 后，使用 `WENCY_FEATURE_CHECK=1 WENCY_UI_CHECK=1 node scripts/check-local-runtime.mjs` 和 `node scripts/check-shared-teams.mjs` 复验本机执行与多人通信。详见[试点、回退与验证记录](../docs/tauri-local-agent-rollout.md)。
 
+### 桌面版更新
+
+登录后，OpenFlow 在进入工作空间时和运行期间每 6 小时检查一次 [GitHub Releases](https://github.com/KMMoonlight/wency-bot/releases)。有适配本机的新版时，点击侧栏账号行上方的版本提示，或从「设置 → 偏好设置 → 桌面版更新」手动检查、查看更新说明和下载。侧栏的关闭按钮只隐藏本机当前这条版本提示。检查和下载直接访问 GitHub，无需提供 GitHub 凭证，也不发送工作空间登录信息。仓库私有或尚未发布正式版时，设置显示「GitHub 暂无可访问的公开正式版」。
+
+选择保存位置后可切回对话，侧栏持续显示进度。取消、下载中断或校验失败时保留原文件，可在原处重试。校验通过后，点侧栏的「已下载」回到设置。等本机任务完成，点「安装并重启」即可更新并重新打开 OpenFlow。重启会中断仍在运行的本机任务。macOS 可能要求确认打开新版。
+
+安装时会重新核对下载文件的大小和 SHA-256，只读挂载副本，检查应用标识、版本和代码签名。正式签名的客户端还要求新版满足当前应用的签名要求。新版进程在指定位置启动并确认版本后，旧版关闭本机服务，再由新版打开工作区。如果新版启动确认失败，应用会尝试换回旧版并提示重试。
+
+一键安装入口从桌面版 0.1.1 开始提供。旧客户端首次升级、从磁盘映像运行或安装目录缺少写入权限时，可选「在访达中显示」，按 ⌘Q 退出，打开 DMG 并将新版拖入「应用程序」替换旧版。已下载的 DMG 保留在选择的保存位置。
+
+**发布新版**
+
+1. 在 `src-tauri/tauri.conf.json` 将 `version` 改为更高的三段式版本号，例如 `0.1.2`。同步 `src-tauri/Cargo.toml` 和 `src-tauri/Cargo.lock` 中桌面包的版本。按上文构建、签名和公证，核对应用版本。保留新版启动时与旧版的交接流程。
+2. 在项目的公开 GitHub 仓库新建 Release，使用对应标签，例如 `v0.1.2` 或 `0.1.2`。附上更新说明和 DMG，上传完成后发布为 Latest 正式版。Apple 芯片包可直接使用 `OpenFlow_0.1.2_aarch64.dmg`，也可沿用 `OpenFlow-0.1.2-macOS-arm64.dmg`。Intel 对应 `x64` 或 `x86_64`，通用包对应 `universal`。优先匹配特定架构，单包上限 512 MiB。
+3. 核对 [最新正式版接口](https://api.github.com/repos/KMMoonlight/wency-bot/releases/latest) 返回的标签和安装包文件名。客户端使用 GitHub 返回的 `size` 和 `digest`（SHA-256）校验下载。用较早且已具备一键安装功能的客户端检查、下载并点「安装并重启」，核对重启后版本、工作区和更新提示。
+
 ## 用户工作空间
 
-前端开发和验收必须遵守 [open flow bot 前端设计与交互规范](../DESIGN.md) 与[项目规则](../AGENTS.md)。布局沿用 [DS-Bot](https://github.com/Fei2411/DS-Bot) 的侧栏和单列对话结构。点侧栏助手名称回到进行中或最近的对话，点右侧「＋」与该助手开始新对话。鼠标悬停或键盘聚焦助手行时显示「＋」。在对话中点标题可打开操作菜单，点助手可查看详情。
+前端开发和验收必须遵守 [open flow bot 前端设计与交互规范](../DESIGN.md) 与[项目规则](../AGENTS.md)。布局沿用 [DS-Bot](https://github.com/Fei2411/DS-Bot) 的侧栏和单列对话结构。点侧栏助手名称回到进行中或最近的对话，点右侧「＋」与该助手开始新对话。鼠标悬停或键盘聚焦助手行时显示「＋」。单聊顶栏居中显示助手头像和名称，点击可查看助手详情。点击侧栏放大镜、按 `⌘K / Ctrl+K` 或 `⇧⌘P / Ctrl+Shift+P` 打开同一个搜索弹窗。搜索框固定在窗口中上方，结果向下展开。输入会话标题、助手名或群名，点击结果或用方向键和 Enter 打开。按 Escape 返回原处。也可从「设置 → 历史对话」按标题查找对话。
 
-点侧栏底部账号行进入「设置」。「工作空间」包含偏好设置、历史对话和按能力显示的服务与凭证。外观主题在偏好设置顶部选择，立即生效。「个人账号」包含账号与安全、登录设备。更换头像和修改密码都在「账号与安全」中操作。
+点侧栏底部账号行进入「设置」。「工作空间」包含偏好设置、历史对话、事件触发和按能力显示的服务与凭证。开启开发者选项后还会显示工作区快照。外观主题在偏好设置顶部选择，立即生效。「个人账号」包含账号与安全、登录设备。更换头像和修改密码都在「账号与安全」中操作。
 
-新对话首次发送时创建。点「添加与工具」直接选择文件。在输入框右下角选择模型和思考程度，当前对话沿用选择。选「默认」恢复跟随助手。可在输入框粘贴文字、链接或图片。草稿仅在本机保留。桌面 Enter 发送，Shift+Enter 换行，触屏 Enter 换行。普通回复可直接阅读、复制和追问。「执行详情」可从回复直接打开。「更多」按权限提供分享与交接、文档投递。从侧栏进入技能、MCP 或定时任务，从助手详情进入记忆，开发模式下从对话菜单查看工作区快照。
+新对话首次发送时创建。点「添加与工具」直接选择文件。在输入框右下角选择模型和思考程度，当前对话沿用选择。选「默认」恢复跟随助手。可在输入框粘贴文字、链接或图片。草稿仅在本机保留。桌面 Enter 发送，Shift+Enter 换行，触屏 Enter 换行。普通回复可直接阅读、复制和追问。点回复末尾的文件名在右侧预览和下载。「更多」按权限提供分享与交接、文档投递。从侧栏进入技能、MCP 或定时任务，从助手详情进入记忆，开发模式下可从「设置 → 工作区快照」进入快照列表。
 
 消息与交互支持：
 
@@ -51,8 +75,8 @@ RUSTUP_TOOLCHAIN=1.100.1 CI=true npm run desktop:build
 - WebSocket 增量回复，断线自动重连并用 REST 补齐；连接不可用时继续轮询，重新联网或返回页面后同步。
 - 初次读取骨架、排队、发送、上传、生成、停止、失败与中断提示。发送失败保留草稿和附件，同一内容重试沿用请求标识。
 - [消息队列试用](../DEPLOY.md#conversation-queue)开启后，忙时可「排到后面」。输入框上方每行显示一条待发消息，开始执行后移出。点正文可编辑或替换附件，点「补充本轮」将符合条件的文字补充给当前任务。行末可撤回，更多操作可调序或暂停队列。网页关闭后由服务端继续派发。
-- [直接执行和执行记录试用](../DEPLOY.md#task-progress)开启后，沿用原输入框。执行中空输入显示暂停或停止，输入后原位显示发送。点击发送或桌面按 Enter 沿用「排队」或「补充本轮」偏好，⌘Enter（Windows 和 Linux 用 Ctrl+Enter）只为本条切换。补充本轮接受纯文本，从「添加与工具 → 补充记录」查看目标步骤与回执。运行时从「对话选项 → 执行详情」查看步骤、用量和子任务，完成后从对应回复直接查看。
-- [暂停、侧问和交付审阅](../DEPLOY.md#turn-review)可分别按账号开启。在输入框右侧暂停，发送「继续」恢复。侧问默认关闭，启用后点「侧问」查看本地摘要，发送后单独计量。任务结束后点「查看交付」，核对文件差异和验证记录，可确认结果或带着选定文件在新对话中要求修改。
+- [直接执行和执行记录试用](../DEPLOY.md#task-progress)开启后，沿用原输入框。执行中空输入显示暂停或停止，输入后原位显示发送。点击发送或桌面按 Enter 沿用「排队」或「补充本轮」偏好，⌘Enter（Windows 和 Linux 用 Ctrl+Enter）只为本条切换。补充本轮接受纯文本，从「添加与工具 → 补充记录」查看目标步骤与回执。运行时从「添加与工具 → 执行详情」查看步骤、用量和子任务，历史任务从顶部查看执行记录。
+- [暂停、侧问和交付审阅](../DEPLOY.md#turn-review)可分别按账号开启。在输入框右侧暂停，发送「继续」恢复。标准预设开启侧问，输入 `/btw 问题` 直接提问，发送后单独计量。新对话和单聊中输入 `/` 查看[键盘命令](../README.md#chat-commands)和技能。任务结束后点「查看交付」，核对文件差异和验证记录，可确认结果或带着选定文件在新对话中要求修改。
 - 对话内处理工具审批、单选/多选追问和多个问题，点击右上角通知直接定位相应卡片。
 - 「偏好设置 → 任务通知」按本机账号保存弹窗偏好，默认开启。仅提醒任务执行成功、任务执行失败、任务需要审批和助手追问。浏览器推送或桌面通知单独开启。
 - 历史分页、复制、导出与删除。阅读旧消息时保持滚动位置，通过「回到最新消息」返回底部。
@@ -65,11 +89,11 @@ RUSTUP_TOOLCHAIN=1.100.1 CI=true npm run desktop:build
 | 交付审阅 | `/conversations/:id?turn=:turnId&review=1` |
 | 我的助手 | `/bots` |
 | 定时任务 | `/jobs` 任务管理，`/jobs/runs` 执行记录 |
-| 事件触发 | `/webhooks`，在侧栏搜索「事件触发」进入 |
+| 事件触发 | `/webhooks`，从「设置 → 事件触发」进入 |
 | 技能 | `/skills` 浏览市场、从 GitHub 或本地安装，`/skills?tab=installed` 更新、启停和卸载，`/skills?tab=personal` 管理个人技能，有记录时在 `/skills?tab=templates` 查看技能版本、试跑和回退 |
 | 群文件 | `/teams/:id` 的协作群顶部。可按文件名搜索和筛选全部、本人发送与已固定的文件 |
-| 个人文件与版本 | 从原对话或搜索打开。保留 `/files?select=:id`、`/files?preview=:id` 和历史筛选链接 |
-| 搜索与原消息 | `/search`、`/search?scope=messages`、`/conversations/:id?message=:seq` |
+| 个人文件 | 从原对话打开，或在 `/files` 按文件名筛选。`/files?select=:id` 查看文件，`/files?preview=:id` 打开预览 |
+| 原消息 | `/conversations/:id?message=:seq` |
 | 文档投递 | `/files/deliveries` |
 | 协作与交接 | `/projects`、`/projects/:id`、`/projects/:id?exchange=:exchangeId` |
 | 服务与凭证 | `/connections`，可按 `type=services`、`credentials`、`reports` 或 `browser` 筛选 |
@@ -85,7 +109,7 @@ RUSTUP_TOOLCHAIN=1.100.1 CI=true npm run desktop:build
 
 技能市场仅展示 skills.sh 的榜单和搜索结果。可以从「技能 → 个人技能」新建技能，或在「技能版本」将已有版本复制为个人技能。任务板可选用当前账号已启用且权限齐全的版本预填步骤，提交前可调整分工和核验条件。
 
-旧的消息检索、技能库、文件检查、子任务和各类连接链接会跳转到对应的筛选或预览。`/mcp` 打开市场，`/mcp?tab=installed` 和原 `/connections?type=services` 均可管理已安装服务，`/secrets` 打开个人凭证。
+旧的消息检索、技能库、文件检查、子任务和各类连接链接会跳转到对应的筛选或预览。`/mcp` 和旧链接 `/mcp?tab=installed`、`/connections?type=services` 均可管理已添加的服务，`/secrets` 打开个人凭证。
 
 每个用户拥有独立的助手、对话、文件和凭证。保存 API Key、完整的 Header 令牌（如 `Bearer <token>`）、OAuth Client Secret / Refresh Token 后，可在服务连接中按名称选用。浏览器登录凭据按站点保存。
 
@@ -93,15 +117,15 @@ RUSTUP_TOOLCHAIN=1.100.1 CI=true npm run desktop:build
 
 | 页面 | 路径 | 能力 |
 | --- | --- | --- |
-| 总览 | `/admin/` | 全站用量趋势与用户 Token 排行。图表下方先列实例服务状态，完整部署另列数据库和执行器状态，网关另列推理、结算与共享群统计 |
+| 总览 | `/admin/` | 全站用量趋势与用户 Token 排行。图表下方先列实例服务状态，完整部署另列数据库和执行器状态，网关在同一行显示正在推理、待核对用量和共享群聊 |
 | 用户 | `/admin/users` | 列表显示累计 Token 用量、累计费用和当前文件占用。支持创建账号、管理角色、停用、启用与删除。在本人行修改密码，在其他用户行重置密码。在每行「配额」中设置该用户的并发与存储上限，留空沿用系统默认值，保存即生效。「请求限流」管理全站设备请求、配对和登录频率，保存并重启 API 后生效 |
 | 模型 | `/admin/models` | 顶部添加供应商，选中后在下方查看模型。悬停供应商名称可查看地址，悬停模型名称可查看模型 ID。铅笔编辑连接，自定义连接另有启停和删除。实心星标表示当前账号的默认模型，滑杆配置全站模型参数。供应商列表右上角的路由图标设置 OpenRouter 偏好，完整部署另有回退服务 |
 
-总览按 UTC 显示近 7 天或近 30 天的全站数据。点击指标切换趋势，悬停或聚焦后按左右方向键逐日查看。右侧始终列出同期 Token 用量最高的五个账号及其占比。统计口径见[接口说明](../docs/reference.md#admin-usage)。
+总览按 UTC 显示近 7 天或近 30 天的全站数据。网关选择「全部」可查看从最早保留的推理请求至今的总量、趋势和排行。点击指标切换趋势，悬停或聚焦后按左右方向键逐日查看。右侧始终列出同期 Token 用量最高的五个账号及其占比。统计口径见[接口说明](../docs/reference.md#admin-usage)。
 
 实例服务显示 `/v1/health` 返回的整体健康状态。出现「降级」时，可通过该接口查看各服务的检查结果。
 
-用户列表按服务器现存记录累计统计。用户列表和网关总览中的累计 Token 用量自动使用 K（千）、M（百万）、B（十亿）和 T（万亿），鼠标悬停可查看完整数字。完整部署显示估算费用，网关显示已结算费用。文件占用显示当前计入账号配额的文件大小。点击「刷新」可更新整张表。
+用户列表按服务器现存记录累计统计。用户列表和网关总览「全部」中的累计 Token 用量自动使用 K（千）、M（百万）、B（十亿）和 T（万亿），鼠标悬停可查看完整数字。完整部署显示估算费用，网关显示已结算费用。文件占用显示当前计入账号配额的文件大小。点击「刷新」可更新整张表。
 
 原 `/admin/config` 链接进入「模型」。原模型路由书签打开同一页的路由弹窗。原管理员账号链接进入「用户」。原备份、插件、审计日志和 API 文档链接返回总览。查询审计记录用 `GET /v1/audit`，接口定义见 `/v1/openapi.json`。完整部署可通过 API 查看插件和管理备份，恢复步骤见[部署说明](../DEPLOY.md#10-备份)。页面精简保留已有配置和数据，详见[配置范围](../docs/reference.md#配置键与覆盖层)。
 
@@ -165,7 +189,7 @@ WEB_TEST_PREVIEW=1 npm run test:web
 - 运行 `WEB_TEST_PREVIEW=1 WENCY_TEST_ADMIN_ONLY=1 npm run test:interface` 可单独复验管理端。将变量改为 `WENCY_TEST_ADMIN_ONLY=navigation` 可只检查双模式导航、图表与表单。1366 × 768 下检查两种部署的三个入口、旧书签、趋势与排行、模型路由、个人配额保存与恢复、账号隔离、限流说明、失败重试和保存期间编辑，以及本人修改密码、角色变更、撤权与用量隔离。
 - 用键盘和触屏切换同名助手与对话，回到原草稿。分别在开启与关闭执行详情时检查导航、提问和审批定位及任务弹窗。
 
-`test:web` 使用手机和平板浏览器标识检查两个入口的访问提示，另用电脑浏览器检查用户工作空间和三个后台页面的主标题和整页宽度。下文专项中的手机场景沿用电脑浏览器标识，模拟窄屏和触摸操作。`test:lookup` 检查文件分页、固定筛选、检索条件和返回位置。Web 与 API 请配套更新，文件查找与组合筛选分别使用 `/v1/files` 的 `q`、`id` 和 `/v1/lookup` 的 `pinned_only`，见[接口约定](../docs/reference.md)。
+`test:web` 使用手机和平板浏览器标识检查两个入口的访问提示，另用电脑浏览器检查用户工作空间和三个后台页面的主标题和整页宽度。下文专项中的手机场景沿用电脑浏览器标识，模拟窄屏和触摸操作。`WENCY_TEST_SEARCH_ONLY=1 npm run test:lookup` 验证搜索框位置、三类结果、快捷键、焦点恢复和旧搜索页移除。`npm run test:lookup` 还检查文件名筛选、分页、文件详情、项目权限和原消息定位。弹窗按会话标题请求 `/v1/lookup`，限定 `kind=chat`。文件列表使用 `/v1/files` 的 `q` 与 `id`，见[接口约定](../docs/reference.md)。
 
 用 `WEB_TEST_PREVIEW=1 WENCY_TEST_ADMIN_ONLY=1 npm run test:models` 可单独验证管理后台供应商操作、自动发现和手动填写模型、设置账号默认模型、调整与清除模型参数。再按影响范围选择 `test:models`、`test:materials`、`test:journey` 和以下专项。参见[当前界面验收记录](../docs/product-upgrade-v2-03-07-acceptance.md#interface)。
 
@@ -202,10 +226,11 @@ WEB_TEST_PREVIEW=1 npm run test:progress -- --rounds 20
 cargo build --locked --manifest-path ../backend-rs/Cargo.toml --bin api --bin executor
 npm run test:review -- --web-only
 npm run build
+WEB_TEST_PREVIEW=1 npm run test:review -- --commands-only
 WEB_TEST_PREVIEW=1 npm run test:review -- --rounds 20
 ```
 
-使用本机 Git、Python 3 标准库、临时 API 和执行器、脚本模型以及 Chromium。`--pause-only` 与 `--delivery-only` 分别复验 A5 或 B2，`--api-only` 与 `--web-only` 限定测试层次。`--rounds` 指定写入、暂停、侧问、重启、并发继续与后继派发的重复次数。新入口默认关闭，见[单账号试用](../DEPLOY.md#turn-review)和[复验记录](../docs/review-acceptance.md)。
+使用本机 Git、Python 3 标准库、临时 API 和执行器、脚本模型以及 Chromium。`--pause-only` 与 `--delivery-only` 分别复验 A5 或 B2，`--api-only` 与 `--web-only` 限定测试层次。`--rounds` 指定写入、暂停、侧问、重启、并发继续与后继派发的重复次数。`--commands-only` 在 1366 × 768 复验键盘命令、草稿切换、侧问和任务恢复。`--plan-only` 核对只读工具、修订、确认版本、执行进度及取消。配置见[单账号试用](../DEPLOY.md#turn-review)和[复验记录](../docs/review-acceptance.md)。
 
 ### 分支重做、完整恢复和 Bot 群聊专项验收
 

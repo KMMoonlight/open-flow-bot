@@ -1,3 +1,6 @@
+import { tr, translateLabel, useLocale } from "@/i18n";
+import { LanguagePicker } from "@/components/LanguagePicker";
+import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowRight } from "lucide-react";
 import { renderDesktop } from "@/renderDesktop";
@@ -10,6 +13,10 @@ import { desktop, setDesktop } from "./bridge";
 import { addressKey, normalizeAddress, openExternal, serverSession } from "./native";
 
 function Connect({ initialError }: { initialError: string }) {
+  const locale = useLocale();
+  useEffect(() => {
+    void invoke("set_tray_locale", { locale }).catch(() => {});
+  }, [locale]);
   const [editing, edit] = useState(!desktop);
   const [address, setAddress] = useState(() => localStorage.getItem(addressKey) ?? "");
   const [error, setError] = useState(initialError);
@@ -28,8 +35,8 @@ function Connect({ initialError }: { initialError: string }) {
   }, []);
   if (!editing && desktop) return <>
     {sessionError && <div role="alert" className="flex items-center justify-center gap-2 bg-warning-wash p-2 text-sm text-warning">
-      已退出登录，钥匙串中的凭证清理失败
-      <Button onClick={() => setSessionError(false)}>关闭</Button>
+      {tr("已退出登录，钥匙串中的凭证清理失败")}
+      <Button onClick={() => setSessionError(false)}>{tr("关闭")}</Button>
     </div>}
     <WorkspaceApp />
   </>;
@@ -58,25 +65,25 @@ function Connect({ initialError }: { initialError: string }) {
     }
   }
 
-  return <main className="grid min-h-dvh place-items-center bg-canvas px-4 py-6">
+  return <main data-tauri-drag-region className="grid min-h-dvh place-items-center bg-canvas px-4 py-6">
     <div ref={enterLogin} className="w-full max-w-[380px]">
-      <div className="mb-4"><OpenFlowLogo /></div>
+      <div className="mb-4 flex items-center justify-between"><OpenFlowLogo /><LanguagePicker /></div>
       <form className="card space-y-4 p-6" onSubmit={connect}>
-        <h1 className="text-page font-semibold text-ink">连接工作空间</h1>
+        <h1 className="text-page font-semibold text-ink">{tr("连接工作空间")}</h1>
         <label className="block">
-          <span className="label">服务器地址</span>
+          <span className="label">{tr("服务器地址")}</span>
           <Input ref={input} value={address} onChange={event => { setAddress(event.target.value); setError(""); }}
             readOnly={busy} inputMode="url" autoCapitalize="none" autoComplete="url" spellCheck={false}
             placeholder="https://openflow.example.com" autoFocus required
             aria-invalid={!!error} aria-describedby={error ? "connection-error" : undefined} />
         </label>
-        {error && <p role="alert" id="connection-error" className="text-sm text-danger">{error}</p>}
+        {error && <p role="alert" id="connection-error" className="text-sm text-danger">{translateLabel(error)}</p>}
         <div className="flex gap-2">
           {desktop && <Button type="button" disabled={busy} onClick={() => {
             setAddress(desktop!.server); setError(""); edit(false);
-          }}>取消</Button>}
+          }}>{tr("取消")}</Button>}
           <Button type="submit" variant="primary" loading={busy} disabled={!address.trim()} className="flex-1">
-            {busy ? "正在连接…" : "连接"}<ArrowRight size={16} strokeWidth={1.5} />
+            {busy ? tr("正在连接…") : tr("连接")}<ArrowRight size={16} strokeWidth={1.5} />
           </Button>
         </div>
       </form>
@@ -89,7 +96,8 @@ async function start() {
   const status = document.createElement("main");
   status.className = "grid min-h-dvh place-items-center bg-canvas text-sm text-ink-muted";
   status.setAttribute("role", "status");
-  status.textContent = "正在恢复工作空间…";
+  status.setAttribute("data-tauri-drag-region", "");
+  status.textContent = tr("正在恢复工作空间…");
   root.replaceChildren(status);
   let error = "";
   try {

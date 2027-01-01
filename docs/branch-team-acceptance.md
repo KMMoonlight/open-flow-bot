@@ -16,6 +16,19 @@
 | 回到这次恢复之前 | 工作区快照 → 恢复记录 → 保护副本 | 重新核对范围并确认，可取回操作前的文件 |
 | 让开发和审查分别给意见 | 侧栏「新建群聊」→ 选择成员和协调者 → 创建群聊 | 直接发送由协调者回复。点名两位后，分别显示成员名、模型和用量 |
 
+## 单聊内的助手自主讨论 · 2027-01-01
+
+[使用范围](reference.md#bot-discussion) · [讨论和汇总截图](acceptance/branch-team/discussion-desktop.png) · [专项脚本](../admin/scripts/check-discussion.mjs)
+
+沿用 [Claude Code 团队的定向消息与自动回传](https://code.claude.com/docs/en/agent-teams#context-and-communication)。这里沿用当前单聊的输入、停止和回复入口，把参与范围限定在同账号的一次讨论，按成员模型调用数控制用量，群内点名规则保持原样。
+
+本地使用 Rust API、临时 SQLite、模拟模型和 Chromium，电脑视口 1366 × 768。为隔离同期构建，用 `WENCY_TEST_API` 指向本次编译的 API 副本，`WEB_TEST_PREVIEW=1` 和 `WENCY_TEST_DIST` 指向独立的 Vite 生产构建。真实模型的分工质量、计费和目标部署环境待验证。
+
+- 在 `backend-rs/` 用 Rust 1.100.1 运行 `cargo test --lib --locked --offline agent::turn::discussion`，5 项通过。覆盖自然语言点名、英文边界、同名、长短名重叠、越权、重复投递及长讨论末尾的答复。
+- 在 `admin/` 运行 `npm test -- src/workspace/discussion.test.ts src/workspace/slashCommands.test.ts src/workspace/taskProgress.test.ts src/workspace/delegationDraft.test.ts src/workspace/teamTimeline.test.ts`，35 项通过。`npm run build` 和 `npm run lint` 通过。额外运行 `npm test -- src/i18n/index.test.ts` 时，4 项中 3 项通过。全局词典检查仍发现已有的文件核对提示英文译文含中文操作词。
+- `npm run test:discussion` 通过。先在开发助手的对话里说明周五发布、2000 位用户、首批 10%、错误率达到 2% 回滚，下一条只发“你和审查 Bot 讨论一下这个该怎么做”。检查主助手请求包含前文，审查只收到整理后的任务和本批讨论资料，没有接收到无关私聊。模拟审查模型给出首批 200 人、每人请求一次时失败 4 次即回滚的测算，开发收到成果并给出一份建议。调换主助手、主助手二次追问、成员互问、向主助手追问和回传均通过。
+- 同一脚本覆盖否定表达、缺少背景、模型未发出任务、找不到目标、跨账号和伪造收件人、重复提交、循环上限、停止、执行中撤权、空回复、用量与账号开关。浏览器从首页点击普通发送按钮和从已有对话回车发送均通过。检查输入焦点、中文组合输入、收件人提示、未联系成功后补充重试、刷新复看、中英文展开和页面宽度。
+
 ## 群聊顶栏和成员抽屉 · 2027-01-01
 
 在 1366 × 768 的 Chromium 中从群聊列表打开[附件核对群](acceptance/branch-team/team-header-dark.png)。群名右侧依次显示单人图标、数字 2、机器人图标、数字 1。图标和对应数字间隔 4px，两组间隔 12px。深浅主题下两组数量和群名同行居中，悬停和读屏可获取完整说明。首次点击可打开群文件，按 Escape 后焦点回到原按钮。打开和收起群内同事、返回列表再进入、刷新及个人群 64 字群名省略均通过。

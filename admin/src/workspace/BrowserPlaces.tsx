@@ -1,3 +1,4 @@
+import { tr } from "@/i18n";
 import { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
 import { Globe2 } from "lucide-react";
@@ -28,35 +29,35 @@ export function RetainPage({
   return (
     <div className="up-stack ws-browser-grant">
       <label>
-        使用范围
+        {tr("使用范围")}
         <select
           value={value.member ?? ""}
           onChange={(e) => onChange(e.target.value ? { member: e.target.value, hours: 8 } : {})}
         >
-          <option value="">当前对话 · 最长 24 小时</option>
+          <option value="">{tr("当前对话 · 最长 24 小时")}</option>
           {items.map((p) => (
             <option key={p.id} value={p.membership}>
-              项目 · {p.title}
+              {tr("项目 · {0}", p.title)}
             </option>
           ))}
         </select>
       </label>
       {value.member && (
         <>
-          <p>由我和当前助手使用。其他对话可单独选择此环境。</p>
+          <p>{tr("由我和当前助手使用。其他对话可单独选择此环境。")}</p>
           <Input
-            aria-label="站点账号备注"
-            placeholder="账号备注，如工作邮箱"
+            aria-label={tr("站点账号备注")}
+            placeholder={tr("账号备注，如工作邮箱")}
             maxLength={64}
             value={value.account ?? ""}
             onChange={(e) => onChange({ ...value, account: e.target.value })}
           />
           <label>
-            保留时间
+            {tr("保留时间")}
             <select value={value.hours ?? 8} onChange={(e) => onChange({ ...value, hours: Number(e.target.value) })}>
               {[1, 8, 24].map((hours) => (
                 <option key={hours} value={hours}>
-                  {hours} 小时
+                  {tr("{0} 小时", hours)}
                 </option>
               ))}
             </select>
@@ -123,12 +124,12 @@ export function BrowserPlacePicker({
     <details className="ws-browser-picker">
       <summary>
         <Globe2 size={16} strokeWidth={1.5} />
-        {chosen ? chosen.title : data.login ?? "独立浏览器"}
+        {chosen ? chosen.title : data.login ?? tr("独立浏览器")}
       </summary>
       <div className="up-stack">
         {!data.login && (
           <select
-            aria-label="此对话的浏览器环境"
+            aria-label={tr("此对话的浏览器环境")}
             disabled={locked || loading || busy}
             value={data.selected ?? ""}
             onChange={(e) =>
@@ -138,7 +139,7 @@ export function BrowserPlacePicker({
               )
             }
           >
-            <option value="">独立环境</option>
+            <option value="">{tr("独立环境")}</option>
             {data.items.map((r) => (
               <option key={r.id} value={r.id}>
                 {r.title} · {r.account} · {r.site}
@@ -146,14 +147,14 @@ export function BrowserPlacePicker({
             ))}
           </select>
         )}
-        {locked && <span>任务和队列完成后可切换环境</span>}
+        {locked && <span>{tr("任务和队列完成后可切换环境")}</span>}
         {chosen && (
           <span>
-            {chosen.bot} · {formatDate(chosen.expires_at)} 到期
+            {tr("{0} · {1} 到期", chosen.bot, formatDate(chosen.expires_at))}
           </span>
         )}
         <Link to="/connections?type=browser" className="up-link">
-          管理浏览器登录
+          {tr("管理浏览器登录")}
         </Link>
       </div>
     </details>
@@ -167,7 +168,7 @@ export function SavedPlaces() {
   if (!data?.items.length) return null;
   return (
     <section className="up-stack">
-      <h3>我的项目环境</h3>
+      <h3>{tr("我的项目环境")}</h3>
       {data.items.map((v) => (
         <div className="up-card up-stack" key={v.id}>
           <strong>
@@ -177,27 +178,27 @@ export function SavedPlaces() {
             <Link className="up-link" to={"/projects/" + v.project}>
               {v.title}
             </Link>{" "}
-            · 我的 {v.bot} · {v.chats} 段对话
+            {tr("· 我的 {0} · {1} 段对话", v.bot, v.chats)}
           </span>
-          <span>到期时间 {formatDate(v.expires_at)}</span>
+          <span>{tr("到期时间 {0}", formatDate(v.expires_at))}</span>
           {confirm === v.id ? (
             <div className="up-row">
-              <span>清除登录并结束 {v.chats} 段对话的授权，已完成的成果保留。</span>
+              <span>{tr("清除登录并结束 {0} 段对话的授权，已完成的成果保留。", v.chats)}</span>
               <Button onClick={() => change("revoke", v)} disabled={busy || loading}>
-                确认撤销授权
+                {tr("确认撤销授权")}
               </Button>
-              <Button onClick={() => select("")}>取消</Button>
+              <Button onClick={() => select("")}>{tr("取消")}</Button>
             </div>
           ) : (
             <div className="up-row">
               {data.enabled && v.expires_at < v.ceiling && (
                 <Button disabled={busy || loading} onClick={() => change("renew", v)}>
-                  续期至{" "}
+                  {tr("续期至")}{" "}
                   {formatDate(new Date(Math.min(Date.parse(v.expires_at) + 86400000, Date.parse(v.ceiling))).toISOString())}
                 </Button>
               )}
               <Button disabled={busy || loading} onClick={() => select(v.id)}>
-                撤销授权
+                {tr("撤销授权")}
               </Button>
             </div>
           )}

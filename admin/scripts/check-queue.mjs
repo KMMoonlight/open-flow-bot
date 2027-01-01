@@ -420,6 +420,11 @@ async function browserAcceptance({ conversation, page, request, hold, controlled
     assert.equal(await localDraftCount(),4);
     await tab.getByRole('link', { name: '设置', exact: true }).click();
     await button(tab,'退出登录').click();
+    const logout=tab.getByRole('dialog',{name:'退出登录？'});
+    await logout.waitFor();
+    assert.equal(await localDraftCount(),4);
+    await button(logout,'退出登录').click();
+    await tab.waitForURL('**/login');
     assert.equal(await localDraftCount(),0);
     await visit(a);
     assert.equal(await box(tab).inputValue(),'');
@@ -813,7 +818,7 @@ async function browserAcceptance({ conversation, page, request, hold, controlled
       assert.equal(saved.items[0].attachments[0].name,'手机验收.txt');
       await phone.unroute(endpoint);
     }
-    await phone.getByLabel('对话选项',{exact:true}).click();
+    await button(phone, '添加与工具').click();
     await button(phone,'停止任务').click();
     await phone.getByText('上一项已停止，队列已暂停').waitFor();
     t.release();

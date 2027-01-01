@@ -71,6 +71,9 @@ pub async fn post(
 ) -> ApiResult<TeamDispatch> {
     let owner = store::owner_of(&state.db, user, tid, false).await?;
     writable(state, &owner)?;
+    if super::chat_plans::starts(&post.text) {
+        return Err(ApiError::BadRequest("请在单聊中使用 /plan".into()));
+    }
     if matches!(post.text.split_whitespace().next(), Some("/side" | "/btw")) {
         return Err(ApiError::BadRequest("侧问仅限单聊".into()));
     }

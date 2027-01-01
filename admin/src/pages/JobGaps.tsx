@@ -1,3 +1,4 @@
+import { getLocale, tr } from "@/i18n";
 import { useNavigate } from "react-router-dom";
 import { api } from "@/api";
 import type { ConversationRoutines } from "@/api-types/ConversationRoutines";
@@ -18,23 +19,23 @@ export function JobGaps({ job, conversation }: { job: Job; conversation: string 
   const { run, busy, error } = useAction(list.reload);
   const gap = list.data?.gaps.find(item => item.job_id === job.id);
   if (!gap) return null;
-  const local = (date: string) => new Date(date).toLocaleString("zh-CN", {
+  const local = (date: string) => new Date(date).toLocaleString(getLocale(), {
     timeZone: job.timezone, dateStyle: "medium", timeStyle: "short", hour12: false,
   });
-  const range = `${local(gap.first_at)} 至 ${local(gap.through_at)}（${job.timezone}）`;
+  const range = tr("{0} 至 {1}（{2}）", local(gap.first_at), local(gap.through_at), job.timezone);
   return (
     <div className="mb-3 grid gap-2 text-[13px]">
-      <span>错过{gap.missed < 0 ? "多个时段" : ` ${gap.missed} 次`} · {range}</span>
+      <span>{tr("错过")}{gap.missed < 0 ? tr("多个时段") : tr(" {0} 次", gap.missed)} · {range}</span>
       <div className="flex flex-wrap gap-2">
         <Button type="button" variant="utility" size="sm" disabled={busy} onClick={() => {
           const store = draftStore(me!, "chat:" + conversation);
           const previous = store.read().text;
-          store.patch({ text: [previous, `补办「${job.name}」${range}\n${job.prompt}`].filter(Boolean).join("\n\n"), caret: undefined });
+          store.patch({ text: [previous, tr("补办「{0}」{1}\n{2}", job.name, range, job.prompt)].filter(Boolean).join("\n\n"), caret: undefined });
           navigate("/conversations/" + conversation);
-        }}>起草补办要求</Button>
+        }}>{tr("起草补办要求")}</Button>
         <Button type="button" variant="ghost" size="sm" disabled={busy}
           onClick={() => run(() => api.post(`/v1/jobs/${job.id}/gaps`, token!, { through_at: gap.through_at }))}>
-          已处理这段时间
+          {tr("已处理这段时间")}
         </Button>
       </div>
       {error && <ErrorBanner message={error} />}

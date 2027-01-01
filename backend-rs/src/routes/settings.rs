@@ -94,11 +94,10 @@ pub async fn update(
     let mut photo = None;
     if let Some(value) = body.values.get("user_avatar") {
         let value = value.as_str().ok_or("请选择可用的账号头像")?;
-        if matches!(
-            value,
-            "" | "face:1" | "face:2" | "face:3" | "face:4" | "face:5"
-        ) {
+        if value.is_empty() || avatar::is_preset(value) {
             normalized.push("user_avatar", value);
+        } else if value.starts_with("face:") {
+            return Err(ApiError::BadRequest("请重新选择内置头像".into()));
         } else {
             photo = Some(avatar::decode(value)?);
             normalized.push(

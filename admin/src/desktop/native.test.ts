@@ -112,6 +112,23 @@ describe("desktop workspace", () => {
     stop();
   });
 
+  it("opens or reveals the saved copy only after a successful write", async () => {
+    const client = await serverSession(origin, true);
+    const blob = new Blob(["report"]);
+    vi.mocked(save).mockResolvedValueOnce(null).mockResolvedValue("/tmp/selected.md");
+    await client.save(blob, "report.md", "open");
+    expect(invoke).not.toHaveBeenCalledWith("open_saved_file", expect.anything());
+    await client.save(blob, "report.md", "open");
+    await client.save(blob, "report.md", "reveal");
+    expect(invoke).toHaveBeenCalledWith("open_saved_file", { path: "/tmp/selected.md", mode: "open" });
+    expect(invoke).toHaveBeenCalledWith("open_saved_file", { path: "/tmp/selected.md", mode: "reveal" });
+    await client.save(blob, "report.md", "text");
+    expect(invoke).toHaveBeenCalledWith("open_saved_file", { path: "/tmp/selected.md", mode: "text" });
+    vi.mocked(writeFile).mockRejectedValueOnce(new Error("read only"));
+    await expect(client.save(blob, "report.md", "open")).rejects.toThrow("文件保存失败");
+    expect(vi.mocked(invoke).mock.calls.filter(([name]) => name === "open_saved_file")).toHaveLength(3);
+  });
+
   it("writes only to the selected destination and honors cancel", async () => {
     setDesktop(await serverSession(origin, true));
     vi.mocked(save).mockResolvedValueOnce(null).mockResolvedValueOnce("/tmp/example.txt");

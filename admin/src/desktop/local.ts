@@ -1,3 +1,4 @@
+import { tr } from "@/i18n";
 import { invoke } from "@tauri-apps/api/core";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
@@ -26,9 +27,9 @@ export class LocalWorkspace {
 
   project = async (botId: string, action: string, access: string, options: FolderOptions = {}) => {
     const session = this.id;
-    if (!session) throw Error("请重新登录");
+    if (!session) throw Error(tr("请重新登录"));
     const result = await invoke<FolderStatus & { error?: string }>("workspace_project", { session, action, access, botId, scope: options.scope, temporary: options.temporary });
-    if (session !== this.id) throw Error("账号已切换");
+    if (session !== this.id) throw Error(tr("账号已切换"));
     if (result.error) throw Error(result.error);
     return result;
   };
@@ -46,7 +47,7 @@ export class LocalWorkspace {
 
   private check(current: number, signal?: AbortSignal | null) {
     signal?.throwIfAborted();
-    if (current !== this.generation) throw Error("账号已切换");
+    if (current !== this.generation) throw Error(tr("账号已切换"));
   }
 
   private release() {
@@ -96,16 +97,16 @@ export class LocalWorkspace {
     if (!me.capabilities?.includes("desktop_gateway")) {
       if (this.id && this.token === token) {
         this.close();
-        throw Error("此账号使用本机工作区，请重新登录以确认运行方式");
+        throw Error(tr("此账号使用本机工作区，请重新登录以确认运行方式"));
       }
       if (localStorage.getItem(key) === "1") {
-        if (!Array.isArray(me.capabilities) || !me.device_id) throw Error("请检查服务器版本后重试");
+        if (!Array.isArray(me.capabilities) || !me.device_id) throw Error(tr("请检查服务器版本后重试"));
         const confirmed = await ask(
-          `服务器 ${server} 已将账号 ${me.user.id} 切换到服务器运行。继续后，新对话、附件和任务将交给服务器。本机工作区保留在这台电脑上。`,
-          { title: "切换工作区", okLabel: "在服务器运行", cancelLabel: "保留本机工作区" },
+          tr("服务器 {0} 已将账号 {1} 切换到服务器运行。继续后，新对话、附件和任务将交给服务器。本机工作区保留在这台电脑上。", server, me.user.id),
+          { title: tr("切换工作区"), okLabel: tr("在服务器运行"), cancelLabel: tr("保留本机工作区") },
         );
         this.check(current, signal);
-        if (!confirmed) throw Error("已保留本机工作区，请连接支持本机运行的网关");
+        if (!confirmed) throw Error(tr("已保留本机工作区，请连接支持本机运行的网关"));
         localStorage.removeItem(key);
       }
       if (this.token !== token) this.release();
@@ -122,7 +123,7 @@ export class LocalWorkspace {
     }
     this.check(current, signal);
     const local = await this.fetch(new URL(server + "/v1/me"), { headers: { authorization: "Bearer " + token }, signal });
-    if (!local.ok) throw Error("本机工作区连接失败，请重新登录");
+    if (!local.ok) throw Error(tr("本机工作区连接失败，请重新登录"));
     const profile = await local.json() as Me;
     this.check(current, signal);
     return Response.json({ ...profile, ...me, ...Object.fromEntries(Object.entries(profile).filter(([key]) => key.endsWith("_enabled") || key.startsWith("has_") || key === "busy_send_mode")), capabilities: [...new Set([...profile.capabilities, "desktop_gateway"])] });
@@ -130,13 +131,24 @@ export class LocalWorkspace {
 
   routes(url: URL, init: RequestInit) {
     if (serverRoute.test(url.pathname)) return false;
-    return !this.full || new Headers(init.headers).get("authorization") !== "Bearer " + this.token;
+    if (!this.token || new Headers(init.headers).get("authorization") !== "Bearer " + this.token) return true;
+    if (this.full || url.pathname.startsWith("/v1/avatars/")) return false;
+    if (url.pathname === "/v1/settings" && init.method === "PUT" && typeof init.body === "string") {
+      const body = JSON.parse(init.body);
+      if (typeof body?.values?.user_avatar === "string") {
+        if (Object.keys(body).length !== 1 || Object.keys(body.values).length !== 1) {
+          throw Error(tr("请单独保存账号头像"));
+        }
+        return false;
+      }
+    }
+    return true;
   }
 
   async fetch(url: URL, init: RequestInit) {
     const session = this.id;
     const req = new Request(url, init);
-    if (!session || req.headers.get("authorization") !== "Bearer " + this.token) throw Error("请重新登录本机工作区");
+    if (!session || req.headers.get("authorization") !== "Bearer " + this.token) throw Error(tr("请重新登录本机工作区"));
     const frame = {
       method: req.method,
       path: url.pathname + url.search,
@@ -146,7 +158,7 @@ export class LocalWorkspace {
     init.signal?.throwIfAborted();
     const result = await invoke<Reply>("workspace_request", { session, frame });
     init.signal?.throwIfAborted();
-    if (session !== this.id) throw Error("本机账号已切换");
+    if (session !== this.id) throw Error(tr("本机账号已切换"));
     if (result.error) throw Error(result.error);
     const data = result.data ? Uint8Array.from(atob(result.data), value => value.charCodeAt(0)) : null;
     return new Response(data, { headers: result.headers, status: result.status });

@@ -24,3 +24,14 @@ export function recentConversations(all: ConversationSummary[], active?: string,
   }
   return { items: Array.from(groups.values()), current };
 }
+
+export function unreadByBot(recent: ReturnType<typeof recentConversations>["items"]) {
+  const byBot = new Map<string, { count: number; conversationId: string }>();
+  for (const chat of recent) {
+    if (!chat.unreadCount) continue;
+    const existing = byBot.get(chat.bot_id);
+    if (existing) existing.count += chat.unreadCount;
+    else byBot.set(chat.bot_id, { count: chat.unreadCount, conversationId: chat.id });
+  }
+  return byBot;
+}

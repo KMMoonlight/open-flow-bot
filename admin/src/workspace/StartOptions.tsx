@@ -1,3 +1,4 @@
+import { tr } from "@/i18n";
 import { ArrowUpRight } from "lucide-react";
 import { api } from "@/api";
 import { useAsync } from "@/hooks";
@@ -15,19 +16,19 @@ export function StartOptions({ fileCount }: { fileCount: number }) {
   );
   return (
     <>
-      <h1>{fileCount ? "处理这些资料" : "开始一项工作"}</h1>
+      <h1>{fileCount ? tr("处理这些资料") : tr("开始一项工作")}</h1>
       {info.data && !info.data.ready ? (
         <p>
           {me?.user.role === "admin" ? (
             <a className="ws-primary-link" href="/admin/models">
-              连接模型后开始对话 <ArrowUpRight size={16} strokeWidth={1.5} />
+              {tr("连接模型后开始对话 ")}<ArrowUpRight size={16} strokeWidth={1.5} />
             </a>
           ) : (
-            "可先起草内容，联系管理员连接模型后发送"
+            tr("可先起草内容，联系管理员连接模型后发送")
           )}
         </p>
       ) : fileCount ? (
-        <p>已选 {fileCount} 份资料</p>
+        <p>{tr("已选 {0} 份资料", fileCount)}</p>
       ) : activeBot?.description ? (
         <p>{activeBot.description}</p>
       ) : null}

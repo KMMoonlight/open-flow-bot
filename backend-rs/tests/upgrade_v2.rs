@@ -2,6 +2,67 @@ use personal_agent_backend::db;
 use sqlx::sqlite::SqlitePoolOptions;
 
 #[tokio::test]
+async fn default_bot_name_upgrade_preserves_custom_names() {
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await
+        .unwrap();
+    let mut previous = sqlx::migrate!("./migrations");
+    previous.migrations.to_mut().retain(|m| m.version < 95);
+    previous.run(&pool).await.unwrap();
+    sqlx::raw_sql(
+        r#"
+        INSERT INTO users(id,name,created_at) VALUES
+            ('a','Alpha','1'),('b','Beta','1'),('c','Gamma','1'),('d','Delta','1'),('e','Echo','1');
+        INSERT INTO bots(id,user_id,name,created_at,updated_at,archived_at) VALUES
+            ('auto','a','Default','1','2',NULL),
+            ('second','a','Default','2','2',NULL),
+            ('renamed','b','我的助手','1','2',NULL),
+            ('manual','c','Default','1','1',NULL),
+            ('changed-back','d','Default','1','3',NULL),
+            ('archived','e','Default','1','2','2'),
+            ('replacement','e','Default','3','3',NULL);
+        INSERT INTO audit_log(action,target,detail_json,created_at) VALUES
+            ('bot.updated','auto','{"name":"Default"}','2'),
+            ('bot.created','manual','{"name":"Default"}','1'),
+            ('bot.updated','changed-back','{"name":"之前的名称"}','2'),
+            ('bot.updated','changed-back','{"name":"Default"}','3');
+        "#,
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+    for (id, name) in [
+        ("default", "默认助手"),
+        ("auto", "默认助手"),
+        ("archived", "默认助手"),
+        ("replacement", "默认助手"),
+        ("renamed", "我的助手"),
+        ("second", "Default"),
+        ("manual", "Default"),
+        ("changed-back", "Default"),
+    ] {
+        let bot = db::bots::get_bot(&pool, id).await.unwrap().unwrap();
+        assert_eq!(bot.name, name, "{id}");
+    }
+    let renamed = db::bots::ensure_default_bot(&pool, "b").await.unwrap();
+    assert_eq!(renamed, "renamed");
+    db::bots::archive_bot(&pool, "replacement").await.unwrap();
+    let new_id = db::bots::ensure_default_bot(&pool, "e").await.unwrap();
+    let new_bot = db::bots::get_bot(&pool, &new_id).await.unwrap().unwrap();
+    assert_eq!(new_bot.name, "默认助手");
+    sqlx::query("UPDATE bots SET name='Default' WHERE id='default'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+    let bot = db::bots::get_bot(&pool, "default").await.unwrap().unwrap();
+    assert_eq!(bot.name, "Default");
+}
+
+#[tokio::test]
 async fn ux06_to_18_preserve_a_previously_active_workspace() {
     let db = SqlitePoolOptions::new()
         .max_connections(1)

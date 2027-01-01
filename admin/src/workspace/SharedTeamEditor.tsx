@@ -1,3 +1,4 @@
+import { tr } from "@/i18n";
 import { useState, type FormEvent } from "react";
 import { api, ApiError, errorMessage } from "@/api";
 import { useAuth } from "@/auth";
@@ -53,35 +54,35 @@ export function PublishTeam({ data, token, user, done }: {
       setConfirm(false);
     }
   }
-  return <section className="ws-team-people" aria-label="群内同事">
-    <h2 className="text-section font-semibold">邀请同事加入共享群</h2>
-    <p>将新建共享群「{draft.body.name}」。原群的消息和文件保留在本机。新成员从接受邀请后开始查看消息。</p>
+  return <section className="ws-team-people" aria-label={tr("群内同事")}>
+    <h2 className="text-section font-semibold">{tr("邀请同事加入共享群")}</h2>
+    <p>{tr("将新建共享群「{0}」。原群的消息和文件保留在本机。新成员从接受邀请后开始查看消息。", draft.body.name)}</p>
     <div className="ws-team-people-list">
       {draft.body.members.map(m => <div className="ws-team-person-row" key={m.bot_id}>
-        <strong>{m.display_name}</strong><span>{m.role || "未设置公开分工"}</span>
+        <strong>{m.display_name}</strong><span>{m.role || tr("未设置公开分工")}</span>
       </div>)}
     </div>
-    <p className="text-meta text-ink-muted">以上助手名称、头像和分工会公开给群成员。由本机接收点名，模型用量计入你的账号。执行者点名需你批准。</p>
-    <p className="text-meta text-ink-muted">新群默认仅成员可读群文件。建群后可在「群设置」中为指定助手开启「阅读资料」。</p>
+    <p className="text-meta text-ink-muted">{tr("以上助手名称、头像和分工会公开给群成员。由本机接收点名，模型用量计入你的账号。执行者点名需你批准。")}</p>
+    <p className="text-meta text-ink-muted">{tr("新群默认仅成员可读群文件。建群后可在「群设置」中为指定助手开启「阅读资料」。")}</p>
     <form className="ws-team-invite-form" onSubmit={e => {
       e.preventDefault();
       if (unknown) void submit();
       else setConfirm(true);
     }}>
-      <Input aria-label="同事账号名" placeholder="输入同事账号名" required maxLength={120} value={username}
+      <Input aria-label={tr("同事账号名")} placeholder={tr("输入同事账号名")} required maxLength={120} value={username}
         disabled={unknown || busy} onChange={e => setUsername(e.target.value)} />
-      <Select aria-label="成员角色" value={role} disabled={unknown || busy} onChange={e => setRole(e.target.value)}>
-        <option value="executor">执行者</option><option value="observer">观察者</option>
+      <Select aria-label={tr("成员角色")} value={role} disabled={unknown || busy} onChange={e => setRole(e.target.value)}>
+        <option value="executor">{tr("执行者")}</option><option value="observer">{tr("观察者")}</option>
       </Select>
       <Button type="submit" variant="primary" disabled={!username.trim() || !draft.body.members.length} loading={busy}>
-        {unknown ? "核对邀请" : "邀请成员"}
+        {unknown ? tr("核对邀请") : tr("邀请成员")}
       </Button>
     </form>
-    {unknown && !busy && <p role="status">邀请结果待核对，重新提交会沿用原建群编号。</p>}
+    {unknown && !busy && <p role="status">{tr("邀请结果待核对，重新提交会沿用原建群编号。")}</p>}
     {issue && <ErrorBanner message={issue} />}
-    <ConfirmDialog open={confirm} title={"邀请「" + username.trim() + "」？"}
-      message={"新建共享群「" + draft.body.name + "」，对方将以" + (role === "observer" ? "观察者身份阅读加入后的消息。" : "执行者身份发消息、共享文件和点名助手。")}
-      confirmLabel="建群并邀请" loading={busy} onClose={() => setConfirm(false)} onConfirm={() => void submit()} />
+    <ConfirmDialog open={confirm} title={tr("邀请「{0}」？", username.trim())}
+      message={tr("新建共享群「") + draft.body.name + tr("」，对方将以") + (role === "observer" ? tr("观察者身份阅读加入后的消息。") : tr("执行者身份发消息、共享文件和点名助手。"))}
+      confirmLabel={tr("建群并邀请")} loading={busy} onClose={() => setConfirm(false)} onConfirm={() => void submit()} />
   </section>;
 }
 
@@ -143,42 +144,42 @@ export function SharedTeamEditor({ data, token, close, update }: {
       setBind(null);
     }
   }
-  return <form className="ws-team-edit" aria-label="共享群设置" onSubmit={save}>
-    <h2>共享群设置</h2>
+  return <form className="ws-team-edit" aria-label={tr("共享群设置")} onSubmit={save}>
+    <h2>{tr("共享群设置")}</h2>
     <fieldset disabled={busy || stale}>
-      <label>群名<Input required value={name} maxLength={64} onChange={e => setName(e.target.value)} /></label>
-      <label className="ws-team-toggle"><input type="checkbox" checked={files} onChange={e => setFiles(e.target.checked)} />允许指定助手阅读随消息选择的文件</label>
-      <label className="ws-team-toggle"><input type="checkbox" checked={auto} onChange={e => setAuto(e.target.checked)} />允许执行者直接点名助手，模型用量计入我的账号</label>
-      <div className="ws-team-edit-caption"><strong>群助手</strong><span>使用公开名称、分工和本次消息回复</span></div>
+      <label>{tr("群名")}<Input required value={name} maxLength={64} onChange={e => setName(e.target.value)} /></label>
+      <label className="ws-team-toggle"><input type="checkbox" checked={files} onChange={e => setFiles(e.target.checked)} />{tr("允许指定助手阅读随消息选择的文件")}</label>
+      <label className="ws-team-toggle"><input type="checkbox" checked={auto} onChange={e => setAuto(e.target.checked)} />{tr("允许执行者直接点名助手，模型用量计入我的账号")}</label>
+      <div className="ws-team-edit-caption"><strong>{tr("群助手")}</strong><span>{tr("使用公开名称、分工和本次消息回复")}</span></div>
       {members.map(m => {
         const target = data.bindings?.[m.bot_id];
         const here = target === me?.device_id && !!target;
         const local = bots.some(b => b.id === mapping[m.bot_id]) ? mapping[m.bot_id] : "";
         const edit = (patch: Partial<typeof m>) => setMembers(members.map(item => item.bot_id === m.bot_id ? { ...item, ...patch } : item));
         return <div className="ws-team-edit-member" key={m.bot_id}>
-          <label>公开名称<Input required value={m.display_name} maxLength={80} onChange={e => edit({ display_name: e.target.value })} /></label>
-          <span className="text-meta">{here ? "已绑定本机" : target ? "已绑定其他设备" : "等待绑定设备"}</span>
-          <label>公开分工<Input value={m.role} maxLength={240} onChange={e => edit({ role: e.target.value })} /></label>
-          <div>{files && <label className="ws-team-toggle"><input type="checkbox" checked={m.allow_files} onChange={e => edit({ allow_files: e.target.checked })} />阅读资料</label>}</div>
+          <label>{tr("公开名称")}<Input required value={m.display_name} maxLength={80} onChange={e => edit({ display_name: e.target.value })} /></label>
+          <span className="text-meta">{here ? tr("已绑定本机") : target ? tr("已绑定其他设备") : tr("等待绑定设备")}</span>
+          <label>{tr("公开分工")}<Input value={m.role} maxLength={240} onChange={e => edit({ role: e.target.value })} /></label>
+          <div>{files && <label className="ws-team-toggle"><input type="checkbox" checked={m.allow_files} onChange={e => edit({ allow_files: e.target.checked })} />{tr("阅读资料")}</label>}</div>
           {onDesktop() && <>
-            <label>本机助手<Select aria-label={"本机助手 " + label(m.display_name, m.bot_id)} value={local} onChange={e => setMapping({ ...mapping, [m.bot_id]: e.target.value })}>
-              <option value="">选择本机助手</option>
+            <label>{tr("本机助手")}<Select aria-label={tr("本机助手 ") + label(m.display_name, m.bot_id)} value={local} onChange={e => setMapping({ ...mapping, [m.bot_id]: e.target.value })}>
+              <option value="">{tr("选择本机助手")}</option>
               {bots.map(b => <option key={b.id} value={b.id}>{label(b.name, b.id)}</option>)}
             </Select></label>
             <div className="flex flex-wrap gap-2">
-              <Button type="button" size="sm" disabled={!local} onClick={() => setBind({ ...m, name: m.display_name, remove: false })}>绑定本机</Button>
-              {target && <Button type="button" size="sm" variant="ghost" onClick={() => setBind({ ...m, name: m.display_name, remove: true })}>解除绑定</Button>}
+              <Button type="button" size="sm" disabled={!local} onClick={() => setBind({ ...m, name: m.display_name, remove: false })}>{tr("绑定本机")}</Button>
+              {target && <Button type="button" size="sm" variant="ghost" onClick={() => setBind({ ...m, name: m.display_name, remove: true })}>{tr("解除绑定")}</Button>}
             </div>
           </>}
         </div>;
       })}
     </fieldset>
-    {stale && <p role="status">群设置已更新，请重新打开后核对。</p>}
+    {stale && <p role="status">{tr("群设置已更新，请重新打开后核对。")}</p>}
     {error && <ErrorBanner message={error} />}
-    <footer><Button type="button" variant="ghost" disabled={busy} onClick={close}>取消</Button>
-      <Button type="submit" variant="primary" disabled={stale || !name.trim()} loading={busy}>保存设置</Button></footer>
-    <ConfirmDialog open={!!bind} title={(bind?.remove ? "解除绑定" : "绑定本机") + "「" + bind?.name + "」？"}
-      message={bind?.remove ? "操作后停止在原设备领取新指派。" : "新指派由本机接收。原设备会停止领取，已发布的分工继续生效。"}
-      loading={busy} confirmLabel={bind?.remove ? "解除绑定" : "绑定本机"} onClose={() => setBind(null)} onConfirm={() => void rebind()} />
+    <footer><Button type="button" variant="ghost" disabled={busy} onClick={close}>{tr("取消")}</Button>
+      <Button type="submit" variant="primary" disabled={stale || !name.trim()} loading={busy}>{tr("保存设置")}</Button></footer>
+    <ConfirmDialog open={!!bind} title={bind?.remove ? tr("解除绑定「{0}」？", bind.name) : tr("绑定本机「{0}」？", bind?.name)}
+      message={bind?.remove ? tr("操作后停止在原设备领取新指派。") : tr("新指派由本机接收。原设备会停止领取，已发布的分工继续生效。")}
+      loading={busy} confirmLabel={bind?.remove ? tr("解除绑定") : tr("绑定本机")} onClose={() => setBind(null)} onConfirm={() => void rebind()} />
   </form>;
 }

@@ -19,6 +19,8 @@ pub struct SkillUpsert {
     pub description: String,
     pub content: String,
     pub pinned: Option<bool>,
+    #[serde(default)]
+    pub create_only: bool,
 }
 
 #[derive(Deserialize)]
@@ -113,7 +115,13 @@ pub async fn upsert(
 ) -> ApiResult<(axum::http::StatusCode, Json<SkillDetail>)> {
     let store = SkillStore::new(state.config.skills_dir_for_user(&device.user_id));
     let skill = store
-        .upsert(&body.name, &body.description, &body.content, body.pinned)
+        .store(
+            &body.name,
+            &body.description,
+            &body.content,
+            body.pinned,
+            body.create_only,
+        )
         .map_err(ApiError::BadRequest)?;
     let _ = audit::record(
         &state.db,

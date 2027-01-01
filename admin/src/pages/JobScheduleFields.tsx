@@ -1,3 +1,4 @@
+import { tr } from "@/i18n";
 import { useId } from "react";
 import { Tabs } from "@/components/primitives";
 import { Field, Input, Select } from "@/components/ui";
@@ -34,7 +35,7 @@ export function JobScheduleFields({ value, zone, onChange, error }: {
     <div className="@container grid gap-3 sm:col-span-2">
       <div>
         <div className="flex items-center justify-between">
-          <span className="label mb-0">执行周期</span>
+          <span className="label mb-0">{tr("执行周期")}</span>
           <button
             type="button"
             className="min-h-8 text-action font-medium text-ink-muted hover:text-ink"
@@ -42,12 +43,12 @@ export function JobScheduleFields({ value, zone, onChange, error }: {
             aria-expanded={advanced}
             aria-controls={panel}
           >
-            {advanced ? "返回常规设置" : "高级设置"}
+            {advanced ? tr("返回常规设置") : tr("高级设置")}
           </button>
         </div>
         {!advanced && (
           <Tabs
-            ariaLabel="执行周期"
+            ariaLabel={tr("执行周期")}
             items={frequencies}
             value={frequency}
             onChange={frequency => change({ frequency })}
@@ -59,30 +60,30 @@ export function JobScheduleFields({ value, zone, onChange, error }: {
         ? "sm:grid-cols-[1fr_1.5fr_1.1fr]" : "sm:grid-cols-2"}`}>
         {advanced ? (
           <div>
-            <Field label="Cron 表达式" error={error?.field === "cron" ? error.message : undefined}>
+            <Field label={tr("Cron 表达式")} error={error?.field === "cron" ? error.message : undefined}>
               <Input name="cron" value={value.cron} className="font-mono" placeholder="0 0 9 * * MON-FRI"
                 onChange={e => change({ cron: e.target.value })} required aria-describedby={panel + "-hint"} />
             </Field>
-            <p id={panel + "-hint"} className="mt-1 text-meta text-ink-muted">秒 分 时 日 月 星期，可选年份</p>
+            <p id={panel + "-hint"} className="mt-1 text-meta text-ink-muted">{tr("秒 分 时 日 月 星期，可选年份")}</p>
           </div>
         ) : (
           <>
             {once && (
-              <Field label="执行方式">
+              <Field label={tr("执行方式")}>
                 <Select value={delayed ? "delay" : "date"} onChange={e => change({ delayed: e.target.value === "delay" })}>
-                  <option value="date">指定日期和时间</option>
-                  <option value="delay">启用后延迟执行</option>
+                  <option value="date">{tr("指定日期和时间")}</option>
+                  <option value="delay">{tr("启用后延迟执行")}</option>
                 </Select>
               </Field>
             )}
             {duration && (
               <div className="grid grid-cols-2 gap-3">
-                <Field label={once ? "延迟时长" : "间隔时长"}>
+                <Field label={once ? tr("延迟时长") : tr("间隔时长")}>
                   <Input type="number" inputMode="numeric" min={unit === "s" ? 10 : 1}
                     max={Math.floor(315360000 / seconds[unit])} required
                     value={value.amount} onChange={e => change({ amount: e.target.value })} />
                 </Field>
-                <Field label="时间单位">
+                <Field label={tr("时间单位")}>
                   <Select value={unit} onChange={e => change({ unit: e.target.value as JobSchedule["unit"] })}>
                     {Object.entries(units).map(([key, label]) => <option value={key} key={key}>{label}</option>)}
                   </Select>
@@ -90,14 +91,14 @@ export function JobScheduleFields({ value, zone, onChange, error }: {
               </div>
             )}
             {once && !delayed && (
-              <Field label="执行时间" error={error?.field === "onceAt" ? error.message : undefined}>
+              <Field label={tr("执行时间")} error={error?.field === "onceAt" ? error.message : undefined}>
                 <Input type="datetime-local" name="onceAt" required value={value.onceAt}
                   onChange={e => change({ onceAt: e.target.value })} />
               </Field>
             )}
             {frequency === "weekly" && (
               <div className="sm:col-span-2">
-                <div role="group" aria-label="执行日" className="grid grid-cols-5 gap-1 @min-[332px]:grid-cols-7">
+                <div role="group" aria-label={tr("执行日")} className="grid grid-cols-5 gap-1 @min-[332px]:grid-cols-7">
                   {weekdays.map((day, index) => (
                     <button key={day} type="button" aria-pressed={days.includes(day)}
                       name={index === 0 ? "weekdays" : undefined}
@@ -116,23 +117,23 @@ export function JobScheduleFields({ value, zone, onChange, error }: {
             {!once && !duration && (
               <div className={frequency === "monthly" ? "grid grid-cols-[3fr_4fr] gap-x-3 gap-y-1" : ""}>
                 {frequency === "monthly" && (
-                  <Field label="每月日期">
+                  <Field label={tr("每月日期")}>
                     <Select value={value.monthDay} onChange={e => change({ monthDay: e.target.value })}>
-                      {Array.from({ length: 31 }, (_, i) => <option value={i + 1} key={i}>{i + 1} 日</option>)}
+                      {Array.from({ length: 31 }, (_, i) => <option value={i + 1} key={i}>{tr("{0} 日", i + 1)}</option>)}
                     </Select>
                   </Field>
                 )}
-                <Field label="执行时间">
+                <Field label={tr("执行时间")}>
                   <Input type="time" required value={value.time} onChange={e => change({ time: e.target.value })} />
                 </Field>
                 {frequency === "monthly" && Number(value.monthDay) > 28 && (
-                  <span className="col-span-2 text-meta text-ink-muted">仅在有 {value.monthDay} 日的月份执行</span>
+                  <span className="col-span-2 text-meta text-ink-muted">{tr("仅在有 {0} 日的月份执行", value.monthDay)}</span>
                 )}
               </div>
             )}
           </>
         )}
-        <Field label="时区" error={error?.field === "zone" ? error.message : undefined}>
+        <Field label={tr("时区")} error={error?.field === "zone" ? error.message : undefined}>
           <Input name="zone" list={zones} value={zone} onChange={e => onChange(value, e.target.value)} required />
         </Field>
       </div>

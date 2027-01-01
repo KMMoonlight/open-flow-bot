@@ -1,14 +1,15 @@
+import { localizedLabels } from "@/i18n";
 import { useSyncExternalStore } from "react";
 import type { ActivityItem } from "@/api-types/ActivityItem";
 import { desktop } from "@/desktop/bridge";
 import { conversationApprovalPath } from "./approvalText";
 
-const titles = {
+const titles = localizedLabels({
   success: "任务执行成功",
   failure: "任务执行失败",
   approval: "任务需要审批",
   question: "助手追问",
-};
+});
 
 export type TaskNotice = {
   id: string;
@@ -48,7 +49,7 @@ export function taskNoticeTracker(history: boolean) {
       if (latest === undefined || atLatest.has(item.id) || !item.conversation || !item.turn) continue;
       const kind = noticeKind(item);
       if (kind) incoming.push({
-        id: item.id, conversation: item.conversation, kind, title: titles[kind], path: noticePath(item, history),
+        id: item.id, conversation: item.conversation, kind, get title() { return titles[kind]; }, path: noticePath(item, history),
       });
     }
     if (newest !== latest) atLatest.clear();

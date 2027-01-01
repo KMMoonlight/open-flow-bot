@@ -164,11 +164,11 @@ async function ui(ctx){
  await visible(phone,'浏览器推送');
  const worker=browser.serviceWorkers()[0];
  const preview=await worker.evaluate(async()=>{
-    let shown;
-    self.registration.showNotification=async(title,opts)=>{shown={title,...opts};};
+    const shown=Promise.withResolvers();
+    self.registration.showNotification=async(title,opts)=>{shown.resolve({title,...opts});};
     const push=new self.PushEvent('push',{data:'test-private-value'});
     self.dispatchEvent(push);
-    return shown;
+    return shown.promise;
  });
  assert.equal(preview.body,'有新的任务动态');
  assert.ok(!JSON.stringify(preview).includes('test-private'));

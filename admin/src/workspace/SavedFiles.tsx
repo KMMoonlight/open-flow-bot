@@ -1,3 +1,4 @@
+import { tr } from "@/i18n";
 import { useState } from "react";
 import { Check, Search, X } from "lucide-react";
 import { FilePages, useFilePage } from "./FileList";
@@ -16,25 +17,25 @@ export function SavedFiles({ current, add, close }: { current: DraftFile[]; add:
   const files = useFilePage(token!, query, page);
   const list = files.rows;
   return (
-    <section className="ws-saved-files" aria-label="从我的文件添加">
+    <section className="ws-saved-files" aria-label={tr("从我的文件添加")}>
       <div>
         <Search size={16} strokeWidth={1.5} />
         <input
-          aria-label="查找已上传文件"
+          aria-label={tr("查找已上传文件")}
           autoFocus
           value={query}
-          placeholder="搜索我的文件"
+          placeholder={tr("搜索我的文件")}
           onChange={e => { setQuery(e.target.value); go(0); }}
           onKeyDown={(e) => {
             if (e.key === "Enter") e.preventDefault();
           }}
         />
-        <button type="button" onClick={close} aria-label="收起我的文件">
+        <button type="button" onClick={close} aria-label={tr("收起我的文件")}>
           <X size={16} strokeWidth={1.5} />
         </button>
       </div>
       {files.loading ? (
-        <p role="status">正在读取文件…</p>
+        <p role="status">{tr("正在读取文件…")}</p>
       ) : files.error ? (
         <ErrorBanner message={files.error} onRetry={files.reload} />
       ) : (
@@ -60,7 +61,7 @@ export function SavedFiles({ current, add, close }: { current: DraftFile[]; add:
               </button>
             );
           })}
-          {!list.length && <p>{query ? "换个文件名试试" : "可从本机选择文件"}</p>}
+          {!list.length && <p>{query ? tr("换个文件名试试") : tr("可从本机选择文件")}</p>}
         </div>
       )}
       {!files.loading && !files.error && <FilePages page={page} more={files.more} go={go} />}
@@ -73,7 +74,7 @@ export function SavedFiles({ current, add, close }: { current: DraftFile[]; add:
           close();
         }}
       >
-        添加所选{picked.length ? `（${picked.length}）` : ""}
+        {tr("添加所选{0}", picked.length ? `（${picked.length}）` : "")}
       </button>
     </section>
   );

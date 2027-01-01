@@ -1,3 +1,4 @@
+import { localizedLabels, tr } from "@/i18n";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { CircleAlert } from "lucide-react";
@@ -9,13 +10,12 @@ import type { Job, JobRun } from "@/types";
 import { statusNames } from "@/workspace/executionText";
 import { outputText } from "@/workspace/messageText";
 
-const labels: Record<string, string> = {
-  ...statusNames,
+const labels: Record<string, string> = localizedLabels({
   running: "运行中",
   cancelled: "已停止",
   rejected: "已拒绝",
   skipped: "已跳过",
-};
+});
 
 function FailureReason({ job }: { job: Job }) {
   const { token } = useAuth();
@@ -23,17 +23,17 @@ function FailureReason({ job }: { job: Job }) {
     signal => api.get<JobRun[]>(`/v1/jobs/${job.id}/runs`, token!, undefined, signal),
     [job.id, job.last_run_at, token],
   );
-  if (runs.loading) return "正在读取运行记录…";
-  if (runs.error) return "读取失败，请重新查看或打开运行记录。";
+  if (runs.loading) return tr("正在读取运行记录…");
+  if (runs.error) return tr("读取失败，请重新查看或打开运行记录。");
   const latest = runs.data?.[0];
-  if (!latest) return "暂无运行记录";
+  if (!latest) return tr("暂无运行记录");
   const expected = job.last_status === "retrying" ? "failed" : job.last_status;
   if (latest.job_id !== job.id || latest.status !== expected ||
     (job.last_run_at && latest.started_at < job.last_run_at) || latest.started_at > job.updated_at) {
-    return "运行记录已更新，请查看最新记录。";
+    return tr("运行记录已更新，请查看最新记录。");
   }
   const output = job.command && latest.output?.trim().split("\n").at(-1);
-  return outputText(latest.error?.trim() || output || "本次运行未提供失败原因。");
+  return outputText(latest.error?.trim() || output || tr("本次运行未提供失败原因。"));
 }
 
 export function JobIssue({ name, label, inline = false, children }: {
@@ -94,7 +94,7 @@ export function JobIssue({ name, label, inline = false, children }: {
         type="button"
         ref={button}
         className="btn btn-ghost gap-1! px-1! text-[13px]! font-normal! text-danger!"
-        aria-label={`${name} · ${label}，查看原因`}
+        aria-label={tr("{0} · {1}，查看原因", name, label)}
         aria-describedby={anchor ? id : undefined}
         aria-expanded={open}
         onFocus={event => { if (!hint && event.currentTarget.matches(":focus-visible")) show(); }}
@@ -132,8 +132,9 @@ export function JobIssue({ name, label, inline = false, children }: {
 }
 
 export function JobRunStatus({ status, job, inline }: { status: string | null; job?: Job; inline?: boolean }) {
-  if (!status) return <span className="text-ink-muted">未运行</span>;
-  const label = labels[status === "retrying" ? "failed" : status] ?? "状态未知";
+  if (!status) return <span className="text-ink-muted">{tr("未运行")}</span>;
+  const key = status === "retrying" ? "failed" : status;
+  const label = labels[key] ?? statusNames[key] ?? tr("状态未知");
   if (status === "running" || status === "queued") return <Badge tone="blue">{label}</Badge>;
   if (status === "waiting_approval") return <Badge tone="orange">{label}</Badge>;
   if (status === "failed" || status === "retrying" || status === "interrupted" || status === "rejected") {

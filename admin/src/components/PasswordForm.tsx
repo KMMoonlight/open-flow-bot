@@ -1,3 +1,4 @@
+import { tr } from "@/i18n";
 import { useRef, useState, type FormEvent } from "react";
 import { useAuth } from "@/auth";
 import { api, errorMessage } from "@/api";
@@ -30,11 +31,11 @@ export function PasswordForm({ onClose }: { onClose?: () => void }) {
       setCurrent("");
       setPassword("");
       setConfirm("");
-      toast.push("密码已更新");
+      toast.push(tr("密码已更新"));
       onClose?.();
     } catch (caught) {
       const message = errorMessage(caught);
-      setError(message === "current password is wrong" ? "当前密码有误，请重新输入" : message);
+      setError(message === "current password is wrong" ? tr("当前密码有误，请重新输入") : message);
     } finally {
       setBusy(false);
     }
@@ -42,26 +43,26 @@ export function PasswordForm({ onClose }: { onClose?: () => void }) {
 
   const form = (
     <form onSubmit={save} className="space-y-3">
-      <Field label="当前密码">
+      <Field label={tr("当前密码")}>
         <Input data-autofocus={onClose ? "" : undefined} type="password" disabled={busy} autoComplete="current-password"
           value={current} onChange={event => setCurrent(event.target.value)} required />
       </Field>
-      <Field label="新密码">
+      <Field label={tr("新密码")}>
         <Input type="password" disabled={busy} autoComplete="new-password" value={password} minLength={8} maxLength={200}
           onChange={event => { setMismatch(false); setPassword(event.target.value); }} required />
       </Field>
-      <Field label="确认新密码" error={mismatch ? "请再次输入相同的密码" : undefined}>
+      <Field label={tr("确认新密码")} error={mismatch ? tr("请再次输入相同的密码") : undefined}>
         <Input ref={confirmRef} type="password" disabled={busy} autoComplete="new-password" value={confirm}
           onChange={event => { setMismatch(false); setConfirm(event.target.value); }} required />
       </Field>
       {error ? <ErrorBanner message={error} /> : null}
-      <Button type="submit" variant="primary" loading={busy}>更新密码</Button>
+      <Button type="submit" variant="primary" loading={busy}>{tr("更新密码")}</Button>
     </form>
   );
 
   if (!onClose) return form;
   return (
-    <Modal open width="max-w-md" title={`修改 ${me?.user.name} 的密码`} onClose={() => { if (!busy) onClose(); }}>
+    <Modal open width="max-w-md" title={tr("修改 {0} 的密码", me?.user.name)} onClose={() => { if (!busy) onClose(); }}>
       {form}
     </Modal>
   );

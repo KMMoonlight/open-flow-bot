@@ -1,3 +1,4 @@
+import { tr } from "@/i18n";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "@/api";
@@ -21,13 +22,13 @@ function OriginalMessages({ item, token, bot, onReply }: { item: ExecutionSummar
   const messages = [...earlier, ...matches];
   const results = toolHistory(messages);
   return <div className="ws-chat-scroll">
-    <div className="ws-chat-column ws-message-flow" aria-label="历史任务原消息" role="region">
+    <div className="ws-chat-column ws-message-flow" aria-label={tr("历史任务原消息")} role="region">
       {messages.map(message => <MessageView key={message.id} message={message} results={results} bot={bot} botName={item.bot} token={token} active={false} onReply={onReply} />)}
-      {page.loading && <p role="status">正在定位原消息…</p>}
+      {page.loading && <p role="status">{tr("正在定位原消息…")}</p>}
       {page.error && <ErrorBanner message={page.error} onRetry={page.reload} />}
-      {!messages.length && !page.loading && !page.error && <p>已保留任务摘要，可展开查看执行详情。</p>}
+      {!messages.length && !page.loading && !page.error && <p>{tr("已保留任务摘要，可展开查看执行详情。")}</p>}
       {page.data?.has_more && matches.length > 0 && loaded.at(-1)?.turn_id === item.id &&
-        <Button onClick={() => setEarlier(messages)}>继续读取本次消息</Button>}
+        <Button onClick={() => setEarlier(messages)}>{tr("继续读取本次消息")}</Button>}
     </div>
   </div>;
 }
@@ -48,10 +49,10 @@ export function ConversationExecution({ token, id, turn, bot, archive = false, c
   return <>
     <div className="ws-exec-dock">
       {archive && <nav>
-        {item?.status === "completed" ? <button className="ws-exec-more" type="button" onClick={() => setOpen(true)}>执行详情</button> : <span>历史任务</span>}
-        <Link to={`/conversations/${id}`} replace>返回最新对话</Link></nav>}
+        {item?.status === "completed" ? <button className="ws-exec-more" type="button" onClick={() => setOpen(true)}>{tr("执行详情")}</button> : <span>{tr("历史任务")}</span>}
+        <Link to={`/conversations/${id}`} replace>{tr("返回最新对话")}</Link></nav>}
       {info.error && <ErrorBanner message={info.error} onRetry={info.reload} />}
-      {archive && !item && info.loading && <p role="status">正在定位原对话…</p>}
+      {archive && !item && info.loading && <p role="status">{tr("正在定位原对话…")}</p>}
       {item && item.status !== "completed" ? <ExecutionCard item={item} expand={() => setOpen(true)} onPending={archive ? undefined : pending} controls={controls} /> : controls}
     </div>
     {archive && item && <OriginalMessages key={item.id} item={item} token={token} bot={bot} onReply={onReply} />}

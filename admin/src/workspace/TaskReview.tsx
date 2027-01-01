@@ -1,3 +1,4 @@
+import { tr } from "@/i18n";
 import { BranchAction } from "./BranchAction";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, Navigate } from "react-router-dom";
@@ -17,43 +18,43 @@ import { useApprovalClock, useProgressRefresh } from "./useProgressRefresh";
 import "./review.css";
 
 function Version({ id }: { id: string | null }) {
-  return id ? <code title={id}>{id.slice(0, 9)}</code> : <>记录缺失</>;
+  return id ? <code title={id}>{id.slice(0, 9)}</code> : <>{tr("记录缺失")}</>;
 }
 
 function Checks({ data }: { data: Review }) {
-  return <section className="ws-checks" aria-label="验证记录">
+  return <section className="ws-checks" aria-label={tr("验证记录")}>
     <div className="ws-review-line">
       <h2 data-verification={data.verification}>
-        {data.current === null && data.checks.length > 0 && "结束时 · "}{verificationNames[data.verification]}
+        {data.current === null && data.checks.length > 0 && tr("结束时 · ")}{verificationNames[data.verification]}
       </h2>
-      <span>{data.shared ? "共享工作区 · 期间变化" : data.workspace_subdir}</span>
-      {data.partial && <span className="ws-incomplete">部分记录</span>}
+      <span>{data.shared ? tr("共享工作区 · 期间变化") : data.workspace_subdir}</span>
+      {data.partial && <span className="ws-incomplete">{tr("部分记录")}</span>}
       {(data.baseline || data.end) && (
         <details className="ws-version-range">
-          <summary>版本信息</summary>
-          <span>基准 <Version id={data.baseline} /> → 结束 <Version id={data.end} /></span>
+          <summary>{tr("版本信息")}</summary>
+          <span>{tr("基准 ")}<Version id={data.baseline} />{tr(" → 结束 ")}<Version id={data.end} /></span>
         </details>
       )}
     </div>
     <div className="ws-review-range">
-      {data.started_at && <span>{stamp(data.started_at)} 至 {stamp(data.finished_at,
+      {data.started_at && <span>{tr("{0} 至 ", stamp(data.started_at))}{stamp(data.finished_at,
         data.started_at.slice(0, 10) !== data.finished_at?.slice(0, 10))}</span>}
-      {data.current === false && <span className="ws-incomplete">工作区已更新，当前展示结束版本</span>}
+      {data.current === false && <span className="ws-incomplete">{tr("工作区已更新，当前展示结束版本")}</span>}
       {(!data.base_available || !data.end_available) && <span className="ws-incomplete">
-        {!data.base_available && !data.end_available ? "快照记录缺失" : data.base_available ? "缺少结束快照" : "缺少基准快照"}
+        {!data.base_available && !data.end_available ? tr("快照记录缺失") : data.base_available ? tr("缺少结束快照") : tr("缺少基准快照")}
       </span>}
-      {data.end_available && data.current === null && <span>工作区状态待确认</span>}
+      {data.end_available && data.current === null && <span>{tr("工作区状态待确认")}</span>}
     </div>
     {data.checks.length > 0 && <ol>
       {data.checks.map((check, i) => <li key={i}>
         <div className="ws-review-line"><Terminal size={16} strokeWidth={1.5} /><code>{check.command}</code>
-          <span title={check.exit_code !== null ? "退出码 "+check.exit_code : undefined} data-verification={check.status}>{check.summary}</span>
-          {check.exit_code !== null && check.exit_code !== 0 && <span>退出码 {check.exit_code}</span>}
+          <span title={check.exit_code !== null ? tr("退出码 ")+check.exit_code : undefined} data-verification={check.status}>{check.summary}</span>
+          {check.exit_code !== null && check.exit_code !== 0 && <span>{tr("退出码 {0}", check.exit_code)}</span>}
         </div>
         <div className="ws-check-version">
           <span>{check.version && data.version
-            ? check.version === data.version ? "与最终内容一致" : "检测后文件已有更新"
-            : "已记录检测结果"}</span>
+            ? check.version === data.version ? tr("与最终内容一致") : tr("检测后文件已有更新")
+            : tr("已记录检测结果")}</span>
           <span title={stamp(check.started_at)}>{stamp(check.started_at, false)}{stamp(check.started_at, false) !== stamp(check.ended_at, false) && " – "+stamp(check.ended_at, false)}</span>
         </div>
       </li>)}
@@ -130,7 +131,7 @@ function ReviewBody({ data, token, base, refresh, update, inline = false, stale 
     return <section>
       <h3>{title} · {items.length}</h3>
       {items.map(f => <div key={f.key} className="ws-change" data-kind={f.kind} data-selected={f.key === file?.key}>
-        {change && <label><input type="checkbox" aria-label={`选择${f.kind === "attachment" ? "附件 " : "文件 "}${f.path}`}
+        {change && <label><input type="checkbox" aria-label={tr("选择{0}{1}", f.kind === "attachment" ? tr("附件 ") : tr("文件 "), f.path)}
           disabled={!f.can_select || !!pending} checked={selected.includes(f.key)}
           onChange={event => setSelected(event.target.checked ? [...selected, f.key] : selected.filter(k => k !== f.key))} /></label>}
         <button type="button" aria-pressed={f.key === file?.key} onClick={() => setKey(f.key)}>
@@ -145,22 +146,22 @@ function ReviewBody({ data, token, base, refresh, update, inline = false, stale 
   const decision = (
     <div className="ws-review-line ws-decision">
       {data.decision ? <strong role="status">{decisionNames[data.decision]}</strong> :
-        data.withdrawn_at ? <strong role="status">已撤回验收</strong> :
-        data.invalidated_at ? <strong role="status">交付内容已更新</strong> :
-        !textDelivery && (!inline || change) && <h2>{change ? "选择文件并填写修改要求" : "交付文件"}</h2>}
+        data.withdrawn_at ? <strong role="status">{tr("已撤回验收")}</strong> :
+        data.invalidated_at ? <strong role="status">{tr("交付内容已更新")}</strong> :
+        !textDelivery && (!inline || change) && <h2>{change ? tr("选择文件并填写修改要求") : tr("交付文件")}</h2>}
       {data.decided_at && <span>{stamp(data.decided_at)}</span>}
       {skills && data.decision==="accepted" && <Link to="/skills" state={{skill:{
-        description:"复用已验收交付的检查步骤",
-        content:["## 输入","确认本次原件和交付范围，保留原件。","## 步骤",
+        description:tr("复用已验收交付的检查步骤"),
+        content:[tr("## 输入"),tr("确认本次原件和交付范围，保留原件。"),tr("## 步骤"),
           ...Array.from(new Set(data.files.filter(f=>f.kind!=="unchanged").map(f=>
-            "按本次要求生成 "+(f.path.match(/\.([a-zA-Z0-9]{1,8})$/)?.[1].toUpperCase() || "")+" 文件"))),
-          "## 核验", ...(data.checks.length ? ["对本次版本复验 "+data.checks.length+" 项检查，逐项列明证据。"] : []),
-          "逐项列出本次交付和检查结果。"].join("\n")
-      }}}>存为技能</Link>}
-      {data.parent && <Link to={taskLink(data.parent, true)}>原交付<ArrowUpRight size={16} strokeWidth={1.5} /></Link>}
-      {data.revision && <Link to={taskLink(data.revision)}>查看修改任务<ArrowUpRight size={16} strokeWidth={1.5} /></Link>}
+            tr("按本次要求生成 ")+(f.path.match(/\.([a-zA-Z0-9]{1,8})$/)?.[1].toUpperCase() || "")+tr(" 文件")))),
+          tr("## 核验"), ...(data.checks.length ? [tr("对本次版本复验 ")+data.checks.length+tr(" 项检查，逐项列明证据。")] : []),
+          tr("逐项列出本次交付和检查结果。")].join("\n")
+      }}}>{tr("存为技能")}</Link>}
+      {data.parent && <Link to={taskLink(data.parent, true)}>{tr("原交付")}<ArrowUpRight size={16} strokeWidth={1.5} /></Link>}
+      {data.revision && <Link to={taskLink(data.revision)}>{tr("查看修改任务")}<ArrowUpRight size={16} strokeWidth={1.5} /></Link>}
       {(data.pending || canRevise || data.can_decide) && !data.decision && !change && !data.withdrawn_at && !data.invalidated_at && (!data.requested_at || data.pending) && <div>
-        {data.pending && <Button type="button" variant="ghost" disabled={disabled} loading={pending === "withdraw"} onClick={() => void decide("withdraw")}>撤回验收</Button>}
+        {data.pending && <Button type="button" variant="ghost" disabled={disabled} loading={pending === "withdraw"} onClick={() => void decide("withdraw")}>{tr("撤回验收")}</Button>}
         <Button type="button" icon={MessageSquarePlus} disabled={!canRevise || disabled}
           onClick={() => {
             if (onEdit && (textDelivery || data.files.filter(f=>f.can_select && f.kind!=="unchanged").length===1)) {
@@ -170,64 +171,64 @@ function ReviewBody({ data, token, base, refresh, update, inline = false, stale 
             }
             if (inline && data.files.length === 1 && file?.can_select && !textDelivery) setSelected([file.key]);
             setEditing(true);
-          }}>要求修改</Button>
+          }}>{tr("要求修改")}</Button>
         <Button type="button" variant={data.verification === "passed" || textDelivery || (inline && !data.checks.length) ? "primary" : "utility"}
           icon={Check} loading={pending === "accept"} disabled={!data.can_decide || disabled}
-          onClick={() => void decide("accept")}>{data.pending ? "通过这版" : "确认结果"}</Button>
+          onClick={() => void decide("accept")}>{data.pending ? tr("通过这版") : tr("确认结果")}</Button>
       </div>}
     </div>
   );
   return <>
-    {data.signoff_version && <div className="ws-signoff-label" title={`版本 ${data.signoff_version}`}>
-      <strong>{data.pending ? "由我验收" : "交付记录"}</strong>
+    {data.signoff_version && <div className="ws-signoff-label" title={tr("版本 {0}", data.signoff_version)}>
+      <strong>{data.pending ? tr("由我验收") : tr("交付记录")}</strong>
       {data.finished_at && <span>{stamp(data.finished_at)}</span>}
     </div>}
     {!inline && data.delivery_text && <div className="ws-delivery-text">{data.delivery_text}</div>}
     {data.checks.length>0 ? <Checks data={data} /> : !inline && data.files.length>0 &&
       <div className="ws-review-range">
-        {data.version && <span>文件版本 <Version id={data.version}/></span>}
-        {data.current===false && <span>工作区已更新，当前展示结束版本</span>}
-        {data.partial && <span>部分内容已保留</span>}
+        {data.version && <span>{tr("文件版本 ")}<Version id={data.version}/></span>}
+        {data.current===false && <span>{tr("工作区已更新，当前展示结束版本")}</span>}
+        {data.partial && <span>{tr("部分内容已保留")}</span>}
       </div>}
-    {!online && <p role="status">联网后可继续处理</p>}
+    {!online && <p role="status">{tr("联网后可继续处理")}</p>}
     {problem && <ErrorBanner message={problem} />}
     {!inline && decision}
     {data.files.length ? <div className="ws-review-files" data-single={single}>
       {!change && !single && <button type="button" className="ws-change-toggle" aria-expanded={listOpen}
         aria-controls="ws-review-file-list" onClick={() => setListOpen(!listOpen)}>
         <span>{[
-          files.length ? `${data.shared ? "期间变化" : "工作目录"} ${files.length}` : "",
-          outputs.length ? `附件 ${outputs.length}` : "",
-          originals.length ? `原件未改 ${originals.length}` : "",
+          files.length ? `${data.shared ? tr("期间变化") : tr("工作目录")} ${files.length}` : "",
+          outputs.length ? tr("附件 {0}", outputs.length) : "",
+          originals.length ? tr("原件未改 {0}", originals.length) : "",
         ].filter(Boolean).join(" · ")}</span><ChevronDown size={16} strokeWidth={1.5} />
       </button>}
       {!single && <div id="ws-review-file-list" className="ws-changes" data-open={change || listOpen}>
-        {group(data.shared ? "期间变化" : "工作目录", files)}
-        {group("对话附件", outputs)}
-        {group("核对原件", originals)}
+        {group(data.shared ? tr("期间变化") : tr("工作目录"), files)}
+        {group(tr("对话附件"), outputs)}
+        {group(tr("核对原件"), originals)}
       </div>}
       {file && <div className="up-stack">
         <ReviewPreview key={file.key} turn={data.turn_id} file={file} token={token} base={base} refresh={refresh}
           revise={file.can_select && canRevise && !pending ? (mark,sha256)=>{
             if (onEdit) return onEdit({ key:file.key, location:mark, source:data,sha256 });
             setSelected(v=>v.includes(file.key)?v:[...v,file.key]);
-            setFeedback(v=>v+"请修改 "+file.path+"（"+mark+"，版本 "+(sha256 ?? data.version ?? data.turn_id).slice(0,12)+"），");
+            setFeedback(v=>v+tr("请修改 {0}（{1}，版本 {2}），", file.path, mark, (sha256 ?? data.version ?? data.turn_id).slice(0,12)));
             setEditing(true);
           }:undefined}/>
       </div>}
-    </div> : !data.delivery_text && <p className="ws-review-notice">本次结果保存在对话中。</p>}
+    </div> : !data.delivery_text && <p className="ws-review-notice">{tr("本次结果保存在对话中。")}</p>}
     {inline && decision}
     {change && <form className="ws-revise" onSubmit={submit}>
-      <textarea ref={field} aria-label="修改要求" placeholder="描述要调整的内容…" value={feedback} rows={3}
+      <textarea ref={field} aria-label={tr("修改要求")} placeholder={tr("描述要调整的内容…")} value={feedback} rows={3}
         readOnly={!!pending} onChange={e => setFeedback(e.target.value)} />
       <div className="ws-review-line">
-        <span>{textDelivery ? "引用这版原文" : `已选 ${chosen.length} 个文件`} · 将在新对话中继续{data.pending && "，新版交给你验收"}</span>
-        {sizeIssue && <span>支持 1 至 16 个文件，合计 16 MB 以内</span>}
-        {selected.length !== chosen.length && <span>请重新选择可用文件</span>}
-        {length > 4000 && <span>支持 4000 字以内的修改要求</span>}
+        <span>{textDelivery ? tr("引用这版原文") : tr("已选 {0} 个文件", chosen.length)}{tr(" · 将在新对话中继续")}{data.pending && tr("，新版交给你验收")}</span>
+        {sizeIssue && <span>{tr("支持 1 至 16 个文件，合计 16 MB 以内")}</span>}
+        {selected.length !== chosen.length && <span>{tr("请重新选择可用文件")}</span>}
+        {length > 4000 && <span>{tr("支持 4000 字以内的修改要求")}</span>}
         <div>
-          <Button type="button" variant="ghost" disabled={!!pending} onClick={() => setEditing(false)}>取消</Button>
-          <Button type="submit" variant="primary" disabled={!canSend || disabled} loading={pending === "revise"}>发送修改要求</Button>
+          <Button type="button" variant="ghost" disabled={!!pending} onClick={() => setEditing(false)}>{tr("取消")}</Button>
+          <Button type="submit" variant="primary" disabled={!canSend || disabled} loading={pending === "revise"}>{tr("发送修改要求")}</Button>
         </div>
       </div>
     </form>}
@@ -238,9 +239,9 @@ export function InlineReview({ turn, token, refresh, onEdit }: { turn:string; to
   const base = `/v1/turns/${encodeURIComponent(turn)}/review`;
   const result = useAsync(signal => api.get<Review>(base,token,undefined,signal),[base,token],"executions");
   useProgressRefresh(result.reload, result.loading, 0);
-  return <section className="ws-review ws-inline-review" aria-label="本次验收">
+  return <section className="ws-review ws-inline-review" aria-label={tr("本次验收")}>
     {result.error && <ErrorBanner message={result.error} onRetry={result.reload} />}
-    {result.loading && !result.data && <p role="status">正在读取交付版本…</p>}
+    {result.loading && !result.data && <p role="status">{tr("正在读取交付版本…")}</p>}
     {result.data && <ReviewBody data={result.data} base={base} token={token} inline stale={!!result.error} onEdit={onEdit}
       refresh={result.reload} update={data=>{result.setData(data);refresh();}} />}
   </section>;
@@ -255,7 +256,7 @@ export function TaskReview({ id, turn, token }: { id: string; turn: string; toke
     if (!summary) return null;
     try {
       const value = await api.get<Review>(base, token, undefined, signal);
-      if (value.turn_id !== turn) throw new Error("请从原对话重新打开交付。");
+      if (value.turn_id !== turn) throw new Error(tr("请从原对话重新打开交付。"));
       return value;
     } catch (error) {
       if (error instanceof ApiError && error.status === 403) void auth.refresh().catch(() => {});
@@ -270,10 +271,10 @@ export function TaskReview({ id, turn, token }: { id: string; turn: string; toke
     return <Navigate replace to={back} />;
   }
   return <div className="ws-review" data-read-turn={result.data ? turn : undefined}>
-    <article aria-label="交付审阅">
+    <article aria-label={tr("交付审阅")}>
       <nav>
-        <Link to={summary ? back : `/conversations/${id}`} replace><ArrowLeft size={16} strokeWidth={1.5} />返回对话</Link>
-        <button type="button" aria-label="刷新交付记录" onClick={() => { info.reload(); result.reload(); }}><RefreshCw size={16} strokeWidth={1.5} /></button>
+        <Link to={summary ? back : `/conversations/${id}`} replace><ArrowLeft size={16} strokeWidth={1.5} />{tr("返回对话")}</Link>
+        <button type="button" aria-label={tr("刷新交付记录")} onClick={() => { info.reload(); result.reload(); }}><RefreshCw size={16} strokeWidth={1.5} /></button>
       </nav>
       {info.error && <ErrorBanner message={info.error} onRetry={info.reload} />}
       {summary && <h1>{summary.goal}</h1>}
@@ -281,13 +282,13 @@ export function TaskReview({ id, turn, token }: { id: string; turn: string; toke
         {auth.me?.branch_redo_enabled && summary.origin === "interactive" && summary.first_message_seq &&
           <BranchAction token={token} id={id} seq={summary.first_message_seq} />}
         {auth.me?.snapshot_restore_enabled && result.data?.shared && result.data.base_available && result.data.baseline &&
-          <Link to={`/snapshots?restore=${result.data.baseline}`}>预览恢复到开始前</Link>}
+          <Link to={`/snapshots?restore=${result.data.baseline}`}>{tr("预览恢复到开始前")}</Link>}
         {auth.me?.snapshot_restore_enabled && result.data?.shared && result.data.end_available && result.data.end &&
-          <Link to={`/snapshots?restore=${result.data.end}`}>预览恢复到结束时</Link>}
+          <Link to={`/snapshots?restore=${result.data.end}`}>{tr("预览恢复到结束时")}</Link>}
       </div>}
       {result.error && <ErrorBanner message={result.error} onRetry={result.reload} />}
-      {(info.loading || result.loading) && !result.data && <p role="status">正在读取交付记录…</p>}
-      {ordinary && <Link to={back} replace>查看原回复</Link>}
+      {(info.loading || result.loading) && !result.data && <p role="status">{tr("正在读取交付记录…")}</p>}
+      {ordinary && <Link to={back} replace>{tr("查看原回复")}</Link>}
       {result.data && !ordinary && <ReviewBody data={result.data} base={base} token={token} stale={!!result.error || !!info.error}
         refresh={result.reload} update={result.setData} />}
     </article>

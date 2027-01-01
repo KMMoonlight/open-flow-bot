@@ -1,13 +1,17 @@
-import { defineConfig, type Plugin } from "vite";
+import { defineConfig, type Connect, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { fileURLToPath, URL } from "node:url";
 
-function adminEntry(): Plugin {
-  const middleware = (req: { url?: string; headers: { accept?: string } }, _res: unknown, next: () => void) => {
+function adminEntry(gateway: boolean): Plugin {
+  const middleware: Connect.NextHandleFunction = (req, res, next) => {
     const pathname = req.url?.split("?")[0] ?? "";
-    if ((pathname === "/admin" || pathname.startsWith("/admin/")) && req.headers.accept?.includes("text/html")) {
+    if (!req.headers.accept?.includes("text/html")) return next();
+    if (pathname === "/admin" || pathname.startsWith("/admin/")) {
       req.url = "/admin/index.html";
+    } else if (gateway && !pathname.startsWith("/v1/") && pathname !== "/openapi.json" && !pathname.startsWith("/assets/")) {
+      res.writeHead(302, { Location: "/admin/" });
+      return res.end();
     }
     next();
   };
@@ -20,6 +24,7 @@ function adminEntry(): Plugin {
 
 export default defineConfig(({ mode }) => {
   const desktop = mode === "desktop";
+  const gateway = mode === "gateway";
   const entry: Plugin = {
     name: "desktop-entry",
     transformIndexHtml: {
@@ -30,14 +35,14 @@ export default defineConfig(({ mode }) => {
     },
   };
   return {
-    plugins: [desktop ? entry : adminEntry(), react(), tailwindcss()],
+    plugins: [desktop ? entry : adminEntry(gateway), react(), tailwindcss()],
     resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
     build: {
       outDir: desktop ? "dist-desktop" : "dist",
-      copyPublicDir: !desktop,
+      copyPublicDir: !desktop && !gateway,
       rolldownOptions: {
         input: {
-          workspace: fileURLToPath(new URL("./index.html", import.meta.url)),
+          ...(!gateway && { workspace: fileURLToPath(new URL("./index.html", import.meta.url)) }),
           ...(!desktop && { admin: fileURLToPath(new URL("./admin/index.html", import.meta.url)) }),
         },
       },

@@ -37,6 +37,35 @@ beforeEach(() => {
 });
 
 describe("desktop runtime session", () => {
+  it("saves account avatars and reads photos on the gateway while preferences stay local", async () => {
+    const client = await serverSession(server, false);
+    vi.mocked(nativeFetch).mockResolvedValueOnce(profile());
+    await client.fetch(server + "/v1/me", authorized("a"));
+    client.storeToken("a");
+    const settings = server + "/v1/settings";
+    const put = (values: Record<string, string>) => ({
+      ...authorized("a"), method: "PUT", body: JSON.stringify({ values }),
+    });
+    for (const value of ["face:3", "data:image/png;base64,AA==", ""]) {
+      const init = put({ user_avatar: value });
+      vi.mocked(nativeFetch).mockResolvedValueOnce(Response.json({ user_avatar: value }));
+      await client.fetch(settings, init);
+      expect(nativeFetch).toHaveBeenLastCalledWith(new URL(settings), expect.objectContaining(init));
+    }
+    const photo = server + "/v1/avatars/photo%3A123";
+    vi.mocked(nativeFetch).mockResolvedValueOnce(new Response("image"));
+    expect(await (await client.fetch(photo, authorized("a"))).text()).toBe("image");
+    await client.fetch(settings, authorized("a"));
+    await client.fetch(settings, put({ busy_send_mode: "queue" }));
+    await expect(client.fetch(settings, put({ user_avatar: "face:3", system_prompt: "private" }))).rejects.toThrow("单独保存");
+    await expect(client.fetch(settings, { ...put({ user_avatar: "face:3" }), ...authorized("other") })).rejects.toThrow("登录");
+    await expect(client.fetch(photo, authorized("other"))).rejects.toThrow("登录");
+    expect(nativeFetch).toHaveBeenCalledTimes(5);
+    expect(invoke).toHaveBeenLastCalledWith("workspace_request", expect.objectContaining({
+      frame: expect.objectContaining({ path: "/v1/settings" }),
+    }));
+  });
+
   it("keeps MCP and folder authorizations in the signed-in local workspace", async () => {
     const client = await serverSession(server, false);
     setDesktop(client);

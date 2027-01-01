@@ -38,6 +38,7 @@ jobs:
           cargo build --locked --bin api --bin executor
           node --test ../eval/metrics.test.mjs
           node ../eval/run.mjs
+          node ../eval/run.mjs --harness
       - name: API recovery after crash and shutdown
         run: node ../eval/run.mjs --stability 2
         timeout-minutes: 2

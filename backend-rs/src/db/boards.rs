@@ -392,6 +392,14 @@ pub async fn temporary_team(
     .fetch_optional(&mut *conn)
     .await?
     .ok_or_else(missing)?;
+    if crate::services::chat_plans::pending(conn, chat)
+        .await?
+        .is_some()
+    {
+        return Err(ApiError::Conflict(
+            "请在确认执行或取消计划后安排协作".into(),
+        ));
+    }
     let id = format!("chat-{}", uuid::Uuid::new_v4().simple());
     let time = super::now_iso();
     sqlx::query("INSERT INTO bot_teams(id,user_id,name,coordinator_id,allow_files,created_at,updated_at,chat_id)

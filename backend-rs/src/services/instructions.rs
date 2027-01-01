@@ -67,6 +67,9 @@ pub(crate) async fn stage(
         let receipt = store::receipt(&mut *tx, user, turn_id, client).await?;
         return Ok((receipt, None));
     }
+    if super::chat_plans::starts(&input.text) {
+        return Err(ApiError::Conflict("当前任务结束后可开始规划".into()));
+    }
     if !state.config.instructions_for(user) {
         return Err(ApiError::Forbidden(
             "管理员启用直接执行后即可补充本次要求".into(),

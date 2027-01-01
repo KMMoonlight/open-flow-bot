@@ -1,4 +1,7 @@
-import { lazy, useMemo, useState, type FormEvent } from "react";
+import { tr } from "@/i18n";
+import { lazy, useMemo, useState } from "react";
+import { SkillEditor } from "./SkillEditor";
+import type { SkillForm } from "./skillDocument";
 import { SkillMarketPanel, ImportDialog, type ImportTarget } from "./SkillMarket";
 import {
   Archive,
@@ -23,23 +26,13 @@ import {
   ConfirmDialog,
   EmptyState,
   ErrorBanner,
-  Field,
-  Input,
   LoadingRows,
   Modal,
-  Textarea,
   useToast,
 } from "@/components/ui";
 import type { CuratorResponse, Skill, SkillSummary } from "@/types";
 
 const SkillLibraryPage = lazy(() => import("@/workspace/SkillLibrary").then(m => ({default:m.SkillLibraryPage})));
-
-interface SkillForm {
-  name: string;
-  description: string;
-  content: string;
-  pinned: boolean;
-}
 
 const emptyForm: SkillForm = {
   name: "",
@@ -61,14 +54,13 @@ export function SkillsPage() {
   const [target,setTarget]=useState<ImportTarget>();
   const [marketRevision,refreshMarket]=useState(0);
   const toast = useToast();
-  const [editingName, setEditingName] = useState<string | null>(null);
-  const [creating, setCreating] = useState(Boolean(seed));
+  const [editor, setEditor] = useState<{ initial: SkillForm; editing: boolean } | null>(
+    seed ? { initial: { ...emptyForm, ...seed }, editing: false } : null
+  );
   const [viewing, setViewing] = useState<Skill | null>(null);
-  const [form, setForm] = useState<SkillForm>({ ...emptyForm, ...seed });
-  const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<SkillSummary | null>(null);
-  useDocumentTitle("技能");
+  useDocumentTitle(tr("技能"));
 
   const needsPersonal = Boolean(personal || versions || seed);
   const skills = useAsync(
@@ -87,55 +79,15 @@ export function SkillsPage() {
   }, [curator.data]);
 
   async function loadForEdit(name: string) {
-    setFormError(null);
     setBusy(true);
     try {
       const skill = await api.get<Skill>(
         `/v1/skills/${encodeURIComponent(name)}`,
         token,
       );
-      setForm({
-        name: skill.name,
-        description: skill.description,
-        content: skill.content,
-        pinned: skill.pinned,
-      });
-      setEditingName(name);
+      setEditor({ initial: skill, editing: true });
     } catch (caught) {
       toast.push(errorMessage(caught), "error");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function save(event: FormEvent) {
-    event.preventDefault();
-    setFormError(null);
-    if (!form.name.trim() || !form.content.trim()) {
-      setFormError("请填写名称和内容");
-      return;
-    }
-    if (!editingName && (!skills.data || skills.data.some(s => s.name === form.name.trim()))) {
-      setFormError(skills.data ? "该名称已有技能，请换个名称" : "请在技能列表加载后重试");
-      return;
-    }
-    setBusy(true);
-    try {
-      await api.post("/v1/skills", token, {
-        name: form.name.trim(),
-        description: form.description,
-        content: form.content,
-        pinned: form.pinned,
-      });
-      toast.push(editingName ? "技能已更新" : "技能已创建");
-      if (versions || seed) navigate({tab:"personal"}, { replace: true, state: null });
-      setEditingName(null);
-      setCreating(false);
-      setForm(emptyForm);
-      skills.reload();
-      curator.reload();
-    } catch (caught) {
-      setFormError(errorMessage(caught));
     } finally {
       setBusy(false);
     }
@@ -144,7 +96,7 @@ export function SkillsPage() {
   async function archive(skill: SkillSummary) {
     try {
       await api.post(`/v1/skills/${encodeURIComponent(skill.name)}/archive`, token);
-      toast.push("技能已归档");
+      toast.push(tr("技能已归档"));
       skills.reload();
       curator.reload();
     } catch (caught) {
@@ -157,7 +109,7 @@ export function SkillsPage() {
     setBusy(true);
     try {
       await api.delete(`/v1/skills/${encodeURIComponent(deleteTarget.name)}`, token);
-      toast.push("技能已删除");
+      toast.push(tr("技能已删除"));
       setDeleteTarget(null);
       skills.reload();
       curator.reload();
@@ -169,39 +121,36 @@ export function SkillsPage() {
   }
 
   function openCreate() {
-    setForm(emptyForm);
-    setFormError(null);
-    setCreating(true);
+    setEditor({ initial: emptyForm, editing: false });
   }
 
   return (
     <div className="animate-fade-up">
       <PageHeader
-        title="技能"
+        title={tr("技能")}
         actions={personal || versions ?
-          <Button variant="primary" icon={Plus} onClick={openCreate}>新建技能</Button> :
+          <Button variant="primary" icon={Plus} onClick={openCreate}>{tr("新建技能")}</Button> :
           <>
-            <Button icon={GitBranch} onClick={()=>setTarget({source:""})}>从 GitHub 安装</Button>
-            <Button icon={Upload} onClick={()=>setTarget({source:"local"})}>从本地安装</Button>
+            <Button icon={GitBranch} onClick={()=>setTarget({source:""})}>{tr("从 GitHub 安装")}</Button>
+            <Button icon={Upload} onClick={()=>setTarget({source:"local"})}>{tr("从本地安装")}</Button>
           </>
         }
       />
-      <nav aria-label="技能管理" className="ui-tabs-underline skill-tabs mb-4">
-        <Link to="/skills" aria-current={!versions && !personal && !installed ? "page" : undefined}>技能市场</Link>
-        <Link to="/skills?tab=installed" aria-current={installed ? "page" : undefined}>已安装</Link>
-        <Link to="/skills?tab=personal" aria-current={personal ? "page" : undefined}>个人技能</Link>
-        {library && <Link to="/skills?tab=templates" aria-current={versions ? "page" : undefined}>技能版本</Link>}
+      <nav aria-label={tr("技能管理")} className="ui-tabs-underline skill-tabs mb-4">
+        <Link to="/skills" aria-current={!versions && !personal && !installed ? "page" : undefined}>{tr("技能市场")}</Link>
+        <Link to="/skills?tab=installed" aria-current={installed ? "page" : undefined}>{tr("已安装")}</Link>
+        <Link to="/skills?tab=personal" aria-current={personal ? "page" : undefined}>{tr("个人技能")}</Link>
+        {library && <Link to="/skills?tab=templates" aria-current={versions ? "page" : undefined}>{tr("技能版本")}</Link>}
       </nav>
+      {personal && <p className="mb-4 text-action text-ink-muted">{tr("在对话中也能创建技能，试试说「帮我把上面的流程整理成一个技能」。")}</p>}
       {target && <ImportDialog target={target} close={()=>setTarget(undefined)} done={item=>{
         setTarget(undefined);
-        toast.push("已安装 "+item.package.name);
+        toast.push(tr("已安装 ")+item.package.name);
         refreshMarket(n=>n+1);
         navigate({tab:"installed"});
       }}/>}
       {versions ? <SkillLibraryPage onCopy={m => {
-        setForm({ ...emptyForm, name:m.name, description:m.description, content:m.content.replace(/^---\n[\s\S]*?\n---\n/, "").trim() });
-        setFormError(null);
-        setCreating(true);
+        setEditor({ initial: { ...emptyForm, name:m.name, description:m.description, content:m.content.replace(/^---\n[\s\S]*?\n---\n/, "").trim() }, editing: false });
       }}/> : !personal ? <SkillMarketPanel installed={installed} key={String(installed)+marketRevision}/> : skills.error ? (
         <ErrorBanner message={skills.error} onRetry={skills.reload} />
       ) : skills.loading ? (
@@ -212,10 +161,10 @@ export function SkillsPage() {
         <Card>
           <EmptyState
             icon={Puzzle}
-            title="添加第一个技能"
+            title={tr("添加第一个技能")}
             action={
               <Button variant="primary" icon={Plus} onClick={openCreate}>
-                新建技能
+                {tr("新建技能")}
               </Button>
             }
           />
@@ -226,10 +175,10 @@ export function SkillsPage() {
             <table className="table-shell mobile-cards">
               <thead>
                 <tr>
-                  <th>技能</th>
-                  <th className="hidden md:table-cell">使用</th>
-                  <th className="hidden lg:table-cell">更新时间</th>
-                  <th className="w-[170px] text-right">操作</th>
+                  <th>{tr("技能")}</th>
+                  <th className="hidden md:table-cell">{tr("使用")}</th>
+                  <th className="hidden lg:table-cell">{tr("更新时间")}</th>
+                  <th className="w-[170px] text-right">{tr("操作")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -238,16 +187,16 @@ export function SkillsPage() {
                   const suggested = stats?.suggested_action;
                   return (
                     <tr key={skill.name}>
-                      <td data-label="技能" className="ws-skill-title">
+                      <td data-label={tr("技能")} className="ws-skill-title">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="font-medium text-ink">{skill.name}</span>
                           {skill.pinned ? (
                             <Pin size={16} strokeWidth={1.5} className="text-ink-faint" />
                           ) : null}
                           {suggested === "review" ? (
-                            <Badge tone="orange">待核对</Badge>
+                            <Badge tone="orange">{tr("待核对")}</Badge>
                           ) : suggested === "archive" ? (
-                            <Badge tone="red">建议归档</Badge>
+                            <Badge tone="red">{tr("建议归档")}</Badge>
                           ) : null}
                         </div>
                         {skill.description ? (
@@ -256,10 +205,10 @@ export function SkillsPage() {
                           </div>
                         ) : null}
                       </td>
-                      <td data-label="使用" className="hidden whitespace-nowrap text-[12px] text-ink-muted md:table-cell">
+                      <td data-label={tr("使用")} className="hidden whitespace-nowrap text-[12px] text-ink-muted md:table-cell">
                         {stats ? (
                           <>
-                            {stats.use_count} 次
+                            {tr("{0} 次", stats.use_count)}
                             {stats.last_used_at ? (
                               <span className="text-ink-faint">
                                 {" "}
@@ -271,10 +220,10 @@ export function SkillsPage() {
                           "—"
                         )}
                       </td>
-                      <td data-label="更新时间" className="hidden whitespace-nowrap text-[12px] text-ink-faint lg:table-cell">
+                      <td data-label={tr("更新时间")} className="hidden whitespace-nowrap text-[12px] text-ink-faint lg:table-cell">
                         {formatDate(skill.updated_at)}
                       </td>
-                      <td data-label="操作">
+                      <td data-label={tr("操作")}>
                         <div className="flex items-center justify-end gap-1">
                           <button
                             type="button"
@@ -292,13 +241,13 @@ export function SkillsPage() {
                             className="btn btn-ghost h-8 gap-2 px-2 text-[13px]"
                           >
                             <Eye size={16} strokeWidth={1.5} />
-                            查看
+                            {tr("查看")}
                           </button>
                           <button
                             type="button"
                             onClick={() => loadForEdit(skill.name)}
                             className="btn btn-ghost h-8 w-8 p-0"
-                            title="编辑"
+                            title={tr("编辑")}
                           >
                             <Pencil size={16} strokeWidth={1.5} />
                           </button>
@@ -306,7 +255,7 @@ export function SkillsPage() {
                             type="button"
                             onClick={() => archive(skill)}
                             className="btn btn-ghost h-8 w-8 p-0"
-                            title="归档"
+                            title={tr("归档")}
                           >
                             <Archive size={16} strokeWidth={1.5} />
                           </button>
@@ -314,7 +263,7 @@ export function SkillsPage() {
                             type="button"
                             onClick={() => setDeleteTarget(skill)}
                             className="btn btn-ghost h-8 w-8 p-0 text-ink-faint"
-                            title="删除"
+                            title={tr("删除")}
                           >
                             <Trash2 size={16} strokeWidth={1.5} />
                           </button>
@@ -329,96 +278,39 @@ export function SkillsPage() {
         </Card>
       )}
 
-      <Modal
-        open={creating || Boolean(editingName)}
-        onClose={() => {
-          setCreating(false);
+      {editor && <SkillEditor
+        {...editor}
+        existing={skills.data ?? []}
+        token={token}
+        close={() => {
+          setEditor(null);
           if (seed) navigate({}, {replace:true,state:null});
-          setEditingName(null);
         }}
-        title={editingName ? "编辑技能" : "新建技能"}
-        width="max-w-3xl"
-        footer={
-          <>
-            <Button
-              variant="ghost"
-              onClick={() => {
-                setCreating(false);
-                if (seed) navigate({}, {replace:true,state:null});
-                setEditingName(null);
-              }}
-              disabled={busy}
-            >
-              取消
-            </Button>
-            <Button variant="primary" onClick={save} loading={busy} type="submit">
-              {editingName ? "保存更改" : "创建技能"}
-            </Button>
-          </>
-        }
-      >
-        <form onSubmit={save} className="space-y-3">
-          <Field label="名称">
-            <Input
-              value={form.name}
-              onChange={(event) => setForm({ ...form, name: event.target.value })}
-              placeholder="research-digest"
-              disabled={Boolean(editingName)}
-              data-autofocus={!editingName || undefined}
-              required
-            />
-          </Field>
-          <Field label="描述">
-            <Input
-              value={form.description}
-              onChange={(event) =>
-                setForm({ ...form, description: event.target.value })
-              }
-              placeholder="何时使用这个技能，以及它能做什么"
-            />
-          </Field>
-          <Field label="SKILL.md 内容">
-            <Textarea
-              value={form.content}
-              onChange={(event) =>
-                setForm({ ...form, content: event.target.value })
-              }
-              placeholder={"# Research digest\n\n1. 搜索最近更新…\n2. 汇总为要点…"}
-              className="h-[clamp(140px,28dvh,252px)] font-mono text-[13px]"
-              required
-            />
-          </Field>
-          <label className="flex items-center gap-2 text-[12px] text-ink-muted">
-            <input
-              type="checkbox"
-              checked={form.pinned}
-              onChange={(event) =>
-                setForm({ ...form, pinned: event.target.checked })
-              }
-              className="accent-[var(--color-primary)]"
-            />
-            固定此技能
-          </label>
-          {formError ? <ErrorBanner message={formError} /> : null}
-        </form>
-      </Modal>
+        saved={() => {
+          toast.push(editor.editing ? tr("技能已更新") : tr("技能已创建"));
+          setEditor(null);
+          if (versions || seed) navigate({tab:"personal"}, { replace: true, state: null });
+          skills.reload();
+          curator.reload();
+        }}
+      />}
 
       <Modal
         open={Boolean(viewing)}
         onClose={() => setViewing(null)}
-        title={viewing?.name ?? "技能"}
+        title={viewing?.name ?? tr("技能")}
         width="max-w-3xl"
         footer={
           <Button variant="utility" onClick={() => setViewing(null)}>
-            关闭
+            {tr("关闭")}
           </Button>
         }
       >
         <div className="mb-2 flex flex-wrap items-center gap-2">
-          {viewing?.pinned ? <Badge tone="blue">已固定</Badge> : null}
+          {viewing?.pinned ? <Badge tone="blue">{tr("已固定")}</Badge> : null}
           {viewing?.updated_at ? (
             <span className="text-[12px] text-ink-faint">
-              更新于 {formatDate(viewing.updated_at)}
+              {tr("更新于 {0}", formatDate(viewing.updated_at))}
             </span>
           ) : null}
         </div>
@@ -431,14 +323,14 @@ export function SkillsPage() {
         open={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}
         onConfirm={remove}
-        title="删除技能？"
+        title={tr("删除技能？")}
         message={
           <>
-            技能 <strong className="font-semibold text-ink">{deleteTarget?.name}</strong>{" "}
-            的 SKILL.md 会被永久删除。
+            {tr("技能 ")}<strong className="font-semibold text-ink">{deleteTarget?.name}</strong>{" "}
+            {tr("的 SKILL.md 会被永久删除。")}
           </>
         }
-        confirmLabel="删除"
+        confirmLabel={tr("删除")}
         danger
         loading={busy}
       />

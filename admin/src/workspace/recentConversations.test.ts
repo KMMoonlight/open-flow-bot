@@ -1,11 +1,29 @@
 import { describe, expect, it } from "vitest";
-import { recentConversations } from "./recentConversations";
+import { recentConversations, unreadByBot } from "./recentConversations";
 
 const chat = (id: string, revision_of?: string, bot_id="bot") => ({
   id, title:"修改交付结果", bot_id, created_at:"", updated_at:"", last_message:"", revision_of,
 });
 
 describe("recent conversation navigation",()=>{
+  it("sums each assistant's unread replies once and opens its newest unread conversation", () => {
+    const all = [
+      {...chat("pinned"), pinned_at:"2027-01-01", updated_at:"2026-12-28"},
+      {...chat("read"), updated_at:"2027-01-01"},
+      {...chat("revision","source"), updated_at:"2026-12-31"},
+      {...chat("source"), updated_at:"2026-12-27"},
+      chat("other", undefined, "bot-2"),
+    ];
+    const unread = new Map([["pinned",99],["source",2],["revision",1],["other",3]]);
+    const grouped = () => unreadByBot(recentConversations(all, undefined, unread, "recent").items);
+    expect(grouped().get("bot")).toEqual({count:102, conversationId:"source"});
+    expect(grouped().get("bot-2")).toEqual({count:3, conversationId:"other"});
+    unread.delete("revision");
+    unread.delete("source");
+    expect(grouped().get("bot")).toEqual({count:99, conversationId:"pinned"});
+    unread.clear();
+    expect(grouped().size).toBe(0);
+  });
   it("keeps pinned revisions reachable without changing which conversation the assistant resumes",()=>{
     const all = [
       {...chat("second","first"), pinned_at:"2026-12-31", updated_at:"2026-12-27"},

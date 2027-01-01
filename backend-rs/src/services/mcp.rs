@@ -742,6 +742,22 @@ async fn initialize(
     Ok(session)
 }
 
+struct Cancellation(Option<reqwest::RequestBuilder>);
+impl Drop for Cancellation {
+    fn drop(&mut self) {
+        if let Some(request) = self.0.take()
+            && let Ok(handle) = tokio::runtime::Handle::try_current()
+        {
+            handle.spawn(async move {
+                let _ = request
+                    .timeout(std::time::Duration::from_secs(2))
+                    .send()
+                    .await;
+            });
+        }
+    }
+}
+
 async fn rpc(
     client: &Client,
     url: &str,
@@ -754,9 +770,21 @@ async fn rpc(
     if let Some((header, value)) = auth {
         request = request.header(header.as_str(), value.as_str());
     }
+    let id = if method == "tools/call" {
+        crate::agent::turn::execute::REQUEST_ID
+            .try_with(|key| u64::from_str_radix(key.get(..12).unwrap_or_default(), 16).unwrap_or(2))
+            .unwrap_or(2)
+    } else {
+        2
+    };
+    let mut cancellation = Cancellation(if method == "tools/call" {
+        request.try_clone().map(|r|session.headers(r).json(&json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":id,"reason":"caller stopped waiting"}})))
+    } else {
+        None
+    });
     let request = session.headers(request).json(&json!({
         "jsonrpc": "2.0",
-        "id": 2,
+        "id": id,
         "method": method,
         "params": params,
     }));
@@ -764,6 +792,9 @@ async fn rpc(
         .send()
         .await
         .map_err(|error| McpRequestError::Message(format!("mcp {method} failed: {error}")))?;
+    if !response.status().is_success() {
+        cancellation.0 = None;
+    }
     if response.status() == reqwest::StatusCode::UNAUTHORIZED {
         return Err(McpRequestError::Unauthorized);
     }
@@ -775,7 +806,8 @@ async fn rpc(
             body.chars().take(500).collect::<String>()
         )));
     }
-    let value = response_json(response, 2).await?;
+    let value = response_json(response, id).await?;
+    cancellation.0 = None;
     if let Some(error) = value.get("error") {
         return Err(McpRequestError::Message(format!(
             "mcp {method} error: {error}"
@@ -860,6 +892,61 @@ fn sanitize(value: &str) -> String {
 #[cfg(test)]
 mod effect_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn interrupted_http_call_notifies_its_own_session() {
+        use axum::{Json, Router, routing::post};
+        let (tx, mut rx) = tokio::sync::mpsc::channel(2);
+        let router = Router::new().route(
+            "/",
+            post(
+                move |headers: axum::http::HeaderMap, Json(body): Json<Value>| {
+                    let tx = tx.clone();
+                    async move {
+                        assert_eq!(headers["mcp-session-id"], "test");
+                        tx.send(body.clone()).await.unwrap();
+                        if body["method"] == "tools/call" {
+                            std::future::pending::<()>().await;
+                        }
+                        Json(json!({}))
+                    }
+                },
+            ),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let task = tokio::spawn(async move {
+            let session = HttpSession {
+                id: Some("test".into()),
+                version: None,
+            };
+            let _ = rpc(
+                &Client::new(),
+                &url,
+                "tools/call",
+                json!({}),
+                &session,
+                None,
+            )
+            .await;
+        });
+        let receive = |rx: &mut tokio::sync::mpsc::Receiver<Value>| rx.try_recv();
+        let first = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(receive(&mut rx).is_err());
+        task.abort();
+        let _ = task.await;
+        let notice = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(notice["method"], "notifications/cancelled");
+        assert_eq!(notice["params"]["requestId"], first["id"]);
+        server.abort();
+    }
 
     #[test]
     fn hints_need_matching_trust_and_can_escalate() {

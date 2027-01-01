@@ -53,6 +53,7 @@ impl Policy {
     }
 }
 struct AccountProvider {
+    task: Option<super::task_budget::Task>,
     db: SqlitePool,
     config: Arc<crate::config::Config>,
     user: String,
@@ -65,6 +66,7 @@ pub(crate) fn for_user(
     inner: Arc<dyn Provider>,
 ) -> Arc<dyn Provider> {
     Arc::new(AccountProvider {
+        task: super::task_budget::current(),
         db: db.clone(),
         config: config.clone(),
         user: user.into(),
@@ -108,15 +110,23 @@ impl Provider for AccountProvider {
         tx: mpsc::Sender<ProviderEvent>,
     ) -> anyhow::Result<()> {
         let policy = Policy::read()?;
-        if policy.daily == 0 {
+        let task = self.task.as_ref();
+        let timeout = task.map(|t| t.remaining()).transpose()?;
+        let priced = task.filter(|t| t.priced());
+        if policy.daily == 0 && priced.is_none() {
             anyhow::ensure!(
                 store::active(&self.db, &self.user).await?,
                 "账号任务已暂停。"
             );
-            return self
+            let call = self
                 .inner
-                .stream_with_options(messages, tools, model, options, tx)
-                .await;
+                .stream_with_options(messages, tools, model, options, tx);
+            return match timeout {
+                Some(time) => tokio::time::timeout(time, call)
+                    .await
+                    .map_err(|_| anyhow::anyhow!("任务已达到执行时限"))?,
+                None => call.await,
+            };
         }
         let output = options
             .max_output_tokens
@@ -126,7 +136,19 @@ impl Provider for AccountProvider {
         options.max_output_tokens = Some(output);
         let amount = policy.cost(input_bound(&messages, &tools)?, output.into());
         let id = uuid::Uuid::new_v4().simple().to_string();
-        if !store::reserve(&self.db, &self.user, &id, amount, policy.daily).await? {
+        if let Some(task) = priced {
+            anyhow::ensure!(
+                store::active(&self.db, &self.user).await?,
+                "账号任务已暂停。"
+            );
+            task.reserve(amount).await?;
+        }
+        if policy.daily > 0
+            && !store::reserve(&self.db, &self.user, &id, amount, policy.daily).await?
+        {
+            if let Some(task) = priced {
+                task.settle(amount, 0).await?;
+            }
             super::alerts::Alert::Cost
                 .set(&self.db, Some(&self.config), &self.user, "account", true)
                 .await;
@@ -140,9 +162,11 @@ impl Provider for AccountProvider {
             .await;
             anyhow::bail!("本次请求所需额度超过今日余额，可缩短上下文或在 UTC 零点后继续。");
         }
-        super::alerts::Alert::Cost
-            .set(&self.db, Some(&self.config), &self.user, "account", false)
-            .await;
+        if policy.daily > 0 {
+            super::alerts::Alert::Cost
+                .set(&self.db, Some(&self.config), &self.user, "account", false)
+                .await;
+        }
         let (sender, mut rx) = mpsc::channel(32);
         let call = self
             .inner
@@ -168,9 +192,20 @@ impl Provider for AccountProvider {
             }
             cost
         };
-        let (result, cost) = tokio::join!(call, collect);
-        if let (Ok(()), Some(actual)) = (&result, cost) {
-            store::settle(&self.db, &self.user, &id, actual).await?;
+        let run = async { tokio::join!(call, collect) };
+        let (result, cost) = match timeout {
+            Some(time) => tokio::time::timeout(time, run)
+                .await
+                .map_err(|_| anyhow::anyhow!("任务已达到执行时限"))?,
+            None => run.await,
+        };
+        if let Some(actual) = cost {
+            if let Some(task) = priced {
+                task.settle(amount, actual).await?;
+            }
+            if policy.daily > 0 && result.is_ok() {
+                store::settle(&self.db, &self.user, &id, actual).await?;
+            }
         }
         result
     }

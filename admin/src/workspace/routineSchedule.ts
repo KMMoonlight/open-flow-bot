@@ -1,10 +1,15 @@
-const weekdays = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
+import { tr } from "@/i18n";
+const weekdays = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"] as const;
 const cronDays = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"];
 export const periods = ["*", "MON-FRI", ...cronDays, "monthly"];
+export function weekdayLabel(day: string) {
+  return tr(weekdays[cronDays.indexOf(day)]);
+}
+
 export function period(value: string) {
-  if (value === "monthly") return "每月";
-  if (value === "MON-FRI") return "周一到周五";
-  return value === "*" ? "每天" : "每" + weekdays[cronDays.indexOf(value)];
+  if (value === "monthly") return tr("每月");
+  if (value === "MON-FRI") return tr("周一到周五");
+  return value === "*" ? tr("每天") : tr("每") + weekdayLabel(value);
 }
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -25,7 +30,8 @@ export function rule(expression: string): Timing | null {
 
 export function scheduleLabel(s: string) {
   const v = rule(s);
-  return v ? period(v.when) + (v.day ? v.day + "日" : "") + " " + v.at : s;
+  if (!v) return s;
+  return v.day ? tr("每月{0}日 {1}", v.day, v.at) : period(v.when) + " " + v.at;
 }
 
 export function expression({ when, at, day }: Timing) {

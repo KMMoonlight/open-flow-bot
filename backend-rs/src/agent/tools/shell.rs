@@ -30,6 +30,17 @@ impl ToolRegistry {
             .and_then(Value::as_u64)
             .unwrap_or(60)
             .clamp(1, 300);
+        let check = crate::agent::turn::execute::REQUEST_ID
+            .try_with(Clone::clone)
+            .ok()
+            .filter(|_| crate::services::review::evidence::test_command(command).is_some());
+        let before = if check.is_some() {
+            self.executor()
+                .tree_version(&context.executor_scope())
+                .await
+        } else {
+            None
+        };
         let proof =
             crate::services::review::evidence::before_command(&self.context, context, command, cwd)
                 .await;
@@ -42,6 +53,23 @@ impl ToolRegistry {
                 guard.clean_output(&mut output);
                 output
             });
+        if let Some(id) = check {
+            let count = crate::services::review::evidence::reported_tests(result.as_ref().ok());
+            let after = if before.is_some()
+                && count.is_some_and(|n| n > 0)
+                && result
+                    .as_ref()
+                    .is_ok_and(|v| v["exit_code"] == 0 && v["timed_out"] != true)
+            {
+                self.executor()
+                    .tree_version(&context.executor_scope())
+                    .await
+            } else {
+                None
+            };
+            sqlx::query("UPDATE tool_runs SET test_tree=?,evidence=? WHERE request_id=? AND status='started'")
+                .bind(after.filter(|s|Some(s)==before.as_ref())).bind(count.map(|n|format!("{n} 项测试"))).bind(id).execute(&self.context.db).await.map_err(|e|e.to_string())?;
+        }
         if let Some(check) = proof {
             crate::services::review::evidence::after_command(
                 &self.context,
@@ -53,8 +81,10 @@ impl ToolRegistry {
         let result = result?;
         Ok(json!({
             "exit_code": result.get("exit_code"),
-            "stdout": result.get("stdout").and_then(Value::as_str).unwrap_or_default().chars().take(20_000).collect::<String>(),
-            "stderr": result.get("stderr").and_then(Value::as_str).unwrap_or_default().chars().take(8_000).collect::<String>(),
+            "stdout": result["stdout"].as_str().unwrap_or_default(),
+            "stderr": result["stderr"].as_str().unwrap_or_default(),
+            "truncated": result["truncated"]==true,
+            "timed_out": result["timed_out"]==true,
         }))
     }
 
@@ -199,6 +229,10 @@ impl ToolRegistry {
             .clamp(1, 300);
         let token = format!("exec-{}", uuid::Uuid::new_v4().simple());
         let bridge = ExecuteCodeBridge {
+            task: crate::services::task_budget::current(),
+            parent: crate::agent::turn::execute::REQUEST_ID
+                .try_with(Clone::clone)
+                .ok(),
             registry: self.clone(),
             context: context.clone(),
             token: token.clone(),
@@ -332,6 +366,68 @@ fn truncate_process_output(value: &mut Value) {
             }
         }
     }
+}
+
+async fn nested(
+    bridge: &ExecuteCodeBridge,
+    parent: &str,
+    name: &str,
+    args: &Value,
+    count: usize,
+    task: &crate::services::task_budget::Task,
+) -> anyhow::Result<String> {
+    use crate::agent::turn::execute;
+    use sha2::{Digest, Sha256};
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    let c = &bridge.context;
+    let db = &bridge.registry.context.db;
+    let call = crate::agent::types::ToolCall {
+        id: id.clone(),
+        name: name.into(),
+        arguments: args.clone(),
+        raw_arguments: args.to_string(),
+    };
+    let read = execute::independent(&call);
+    let claimed=sqlx::query("INSERT INTO tool_runs(request_id,turn_id,step,ordinal,call_json,target,read_only,status,plan_step,parent_request,attempts)
+        SELECT ?,p.turn_id,p.step,-1-(p.ordinal*10000+?),?,?,?,'started',p.plan_step,p.request_id,1 FROM tool_runs p JOIN turns t ON t.id=p.turn_id
+        WHERE p.request_id=? AND p.turn_id=? AND p.status='started' AND t.status='running' AND t.cancel_requested=0 AND NOT EXISTS(SELECT 1 FROM tool_runs WHERE parent_request=p.request_id AND status='unknown')")
+        .bind(&id).bind(count as i64).bind(sqlx::types::Json(&call)).bind(execute::target(&call)).bind(read).bind(parent).bind(&c.turn_id).execute(db).await?.rows_affected();
+    anyhow::ensure!(claimed == 1, "上级任务已停止或操作结果待核对");
+    let start = std::time::Instant::now();
+    let run=async{
+        task.check(&c.turn_id).await?;
+        task.tool(name).await?;
+        let limit=task.remaining()?;
+        let result=tokio::select!{
+            value=execute::REQUEST_ID.scope(id.clone(),bridge.registry.execute_bridge_tool(name,args,c))=>value,
+            _=execute::cancelled(db,&c.turn_id)=>{bridge.registry.executor().cancel_operation(&id).await;anyhow::bail!("操作已停止")},
+            _=tokio::time::sleep(limit)=>{bridge.registry.executor().cancel_operation(&id).await;anyhow::bail!("任务执行超时")},
+        };
+        Ok::<_,anyhow::Error>(result)
+    }.await;
+    let result = run.unwrap_or_else(|e| json!({"error":e.to_string()}).to_string());
+    let (failed, evidence) = execute::receipt(&call, &result);
+    let status = if !failed {
+        "ok"
+    } else if !read && (execute::uncertain(&result) || result.contains("操作已停止")) {
+        "unknown"
+    } else {
+        "error"
+    };
+    let data = serde_json::from_str::<Value>(&result).unwrap_or_default();
+    let version = data["version"].as_str();
+    let fingerprint = format!(
+        "{:x}",
+        Sha256::digest(json!([name, args, result]).to_string())
+    );
+    let mut tx = db.begin().await?;
+    sqlx::query("UPDATE tool_runs SET status=?,duration_ms=?,result=?,evidence=? || coalesce(' · ' || evidence,''),file_version=?,fingerprint=? WHERE request_id=?")
+        .bind(status).bind(start.elapsed().as_millis() as i64).bind(&result).bind(evidence).bind(version).bind(fingerprint).bind(&id).execute(&mut *tx).await?;
+    if !failed && let Some(v) = version {
+        crate::agent::turn::changes::record(&mut tx, &c.turn_id, &call, v).await?;
+    }
+    tx.commit().await?;
+    Ok(result)
 }
 
 async fn execute_code_bridge(
@@ -527,10 +623,23 @@ async fn execute_code_bridge(
             );
         }
     }
-    let result = bridge
-        .registry
-        .execute_bridge_tool(name, &arguments, &bridge.context)
-        .await;
+    let result = if let (Some(parent), Some(task)) = (&bridge.parent, &bridge.task) {
+        match crate::services::task_budget::CURRENT
+            .scope(
+                task.clone(),
+                nested(&bridge, parent, name, &arguments, count, task),
+            )
+            .await
+        {
+            Ok(result) => result,
+            Err(error) => json!({"error":error.to_string()}).to_string(),
+        }
+    } else {
+        bridge
+            .registry
+            .execute_bridge_tool(name, &arguments, &bridge.context)
+            .await
+    };
     let is_error = serde_json::from_str::<Value>(&result)
         .map(|value| value.get("error").is_some())
         .unwrap_or(false);

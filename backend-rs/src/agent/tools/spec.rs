@@ -32,6 +32,12 @@ pub(super) const TOOL_SPECS: &[ToolSpec] = &[
         bridge: false,
     },
     ToolSpec {
+        name: "read_tool_result",
+        schema: include_str!("schema/read_tool_result.json"),
+        exposure: Exposure::Always,
+        bridge: false,
+    },
+    ToolSpec {
         name: "read_file",
         schema: include_str!("schema/read_file.json"),
         exposure: Exposure::Always,
@@ -274,9 +280,10 @@ mod tests {
             for action in actions {
                 let expected = match (spec.name, action) {
                     (
-                        "ask_user" | "list_dir" | "glob" | "grep" | "session_search" | "web_search"
-                        | "web_extract" | "skills_list" | "skill_view" | "subagent_status"
-                        | "tool_search" | "tool_describe" | "read_file" | "view_image",
+                        "ask_user" | "list_dir" | "glob" | "grep" | "read_tool_result"
+                        | "session_search" | "web_search" | "web_extract" | "skills_list"
+                        | "skill_view" | "subagent_status" | "tool_search" | "tool_describe"
+                        | "read_file" | "view_image",
                         "",
                     )
                     | ("manage_catalog", "search")

@@ -33,6 +33,7 @@ pub(crate) fn turn_scope(turn: &TurnRow) -> String {
 
 pub async fn recover_turns(db: &SqlitePool) -> Result<u64> {
     let now = now_iso();
+    super::turn::recovery::recover(db).await?;
     crate::db::turns::cancel_pending_approvals_for_live_turns(db).await?;
     let recovered = crate::db::turns::recover_interrupted(db).await?;
     sqlx::query(

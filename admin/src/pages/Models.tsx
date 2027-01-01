@@ -1,3 +1,4 @@
+import { tr } from "@/i18n";
 import { ProviderManager } from "@/components/ProviderManager";
 import { animateList } from "@/components/listMotion";
 import { useMemo, useRef, useState } from "react";
@@ -58,15 +59,15 @@ function rowKey(provider: string, model: string): string {
 type Flag = boolean | null;
 
 function capability(value?: Flag) {
-  return value == null ? "未声明" : value ? "支持" : "无";
+  return value == null ? tr("未声明") : value ? tr("支持") : tr("无");
 }
 
 function tokens(value?: number | null) {
-  return value ? value.toLocaleString("en-US") : "未声明";
+  return value ? value.toLocaleString("en-US") : tr("未声明");
 }
 
 function specification(value: string) {
-  return value === "未声明" ? <span className="text-ink-muted" title={value} aria-label={value}>—</span> : value;
+  return value === tr("未声明") ? <span className="text-ink-muted" title={value} aria-label={value}>—</span> : value;
 }
 
 function CapabilityField({ label, declared, value, change }: {
@@ -79,9 +80,9 @@ function CapabilityField({ label, declared, value, change }: {
     <Field label={label}>
       <Select value={declared === false || (value === true && declared) ? "" : String(value ?? "")} disabled={declared === false}
         onChange={event => change(event.target.value === "" ? null : event.target.value === "true")}>
-        <option value="">自动 · {capability(declared)}</option>
-        {declared == null && <option value="true">支持</option>}
-        <option value="false">{declared ? "关闭" : "无"}</option>
+        <option value="">{tr("自动 · ")}{capability(declared)}</option>
+        {declared == null && <option value="true">{tr("支持")}</option>}
+        <option value="false">{declared ? tr("关闭") : tr("无")}</option>
       </Select>
     </Field>
   );
@@ -89,14 +90,14 @@ function CapabilityField({ label, declared, value, change }: {
 
 function effortSummary(row: ModelRow) {
   const info = row.effective ?? row.source;
-  if (info?.efforts?.length) return info.efforts.map(level => effortLabels[level]).join("、");
-  if (info?.supports_reasoning === false) return "无";
-  if (info?.supports_reasoning_effort === false) return "固定";
-  return info?.supports_reasoning_effort ? "可调" : "未声明";
+  if (info?.efforts?.length) return info.efforts.map(level => effortLabels[level]).join(tr("、"));
+  if (info?.supports_reasoning === false) return tr("无");
+  if (info?.supports_reasoning_effort === false) return tr("固定");
+  return info?.supports_reasoning_effort ? tr("可调") : tr("未声明");
 }
 
 export function ModelsPage() {
-  useDocumentTitle("模型");
+  useDocumentTitle(tr("模型"));
   const token = useAuth().token!;
   const toast = useToast();
   const forceRefresh = useRef(false);
@@ -188,7 +189,7 @@ export function ModelsPage() {
       settings.setData(updated);
       setDraft(null);
       models.reload();
-      toast.push("当前账号的默认模型已更新");
+      toast.push(tr("当前账号的默认模型已更新"));
     } catch (caught) {
       if (draft) setError(errorMessage(caught));
       else toast.push(errorMessage(caught), "error");
@@ -225,7 +226,7 @@ export function ModelsPage() {
         contextWindow < 1_000 ||
         contextWindow > 4_000_000)
     ) {
-      setProfileError("上下文长度需在 1,000 到 4,000,000 之间");
+      setProfileError(tr("上下文长度需在 1,000 到 4,000,000 之间"));
       return;
     }
     const rawOutput = editOutput.trim();
@@ -236,19 +237,19 @@ export function ModelsPage() {
         maxOutputTokens < 1 ||
         maxOutputTokens > 1_000_000)
     ) {
-      setProfileError("最大输出需在 1 到 1,000,000 之间");
+      setProfileError(tr("最大输出需在 1 到 1,000,000 之间"));
       return;
     }
     if (contextWindow && source?.context_window && contextWindow > source.context_window) {
-      setProfileError("上下文长度上限为 " + tokens(source.context_window));
+      setProfileError(tr("上下文长度上限为 ") + tokens(source.context_window));
       return;
     }
     if (maxOutputTokens && source?.max_output_tokens && maxOutputTokens > source.max_output_tokens) {
-      setProfileError("最大输出上限为 " + tokens(source.max_output_tokens));
+      setProfileError(tr("最大输出上限为 ") + tokens(source.max_output_tokens));
       return;
     }
     if (canSetLevels && levels?.length === 1 && levels[0] === "none") {
-      setProfileError("请选择思考档位，或将推理能力设为无");
+      setProfileError(tr("请选择思考档位，或将推理能力设为无"));
       return;
     }
     setProfileBusy(true);
@@ -272,7 +273,7 @@ export function ModelsPage() {
       profiles.setData({ profiles: updated.profiles ?? [] });
       models.reload();
       setEditing(null);
-      toast.push("模型设置已保存");
+      toast.push(tr("模型设置已保存"));
     } catch (caught) {
       setProfileError(errorMessage(caught));
     } finally {
@@ -293,7 +294,7 @@ export function ModelsPage() {
       profiles.setData({ profiles: updated.profiles ?? [] });
       models.reload();
       setEditing(null);
-      toast.push("模型设置已清除");
+      toast.push(tr("模型设置已清除"));
     } catch (caught) {
       setProfileError(errorMessage(caught));
     } finally {
@@ -313,23 +314,23 @@ export function ModelsPage() {
           const manual = active && !loading && !loadError && !discovered.has(provider);
           return (
             <Card className="overflow-hidden">
-              <CardHeader className="py-2" title={<span aria-live="polite">模型列表 · {label}</span>} action={
-                manual && <IconButton icon={Plus} label={`手动指定 ${label} 的账号默认模型`}
+              <CardHeader className="py-2" title={<span aria-live="polite">{tr("模型列表 · {0}", label)}</span>} action={
+                manual && <IconButton icon={Plus} label={tr("手动指定 {0} 的账号默认模型", label)}
                   onClick={() => { setError(null); setDraft({ provider, label, model: "" }); }} />
               } />
               {loading && !models.data ? <LoadingRows rows={2} columns={5} /> : (
                 <div className="overflow-x-auto">
-                  <table className="table-shell table-fixed [&_td]:py-2" aria-label={`${label} 的模型列表`}>
+                  <table className="table-shell table-fixed [&_td]:py-2" aria-label={tr("{0} 的模型列表", label)}>
                     <thead>
                       <tr>
-                        <th>模型</th>
-                        <th className="w-28">上下文</th>
-                        <th className="w-28">最大输出</th>
-                        <th className="w-20">推理</th>
-                        <th className="w-44">思考强度</th>
-                        <th className="w-20">图片</th>
-                        <th className="w-20">工具</th>
-                        <th className="w-28 text-right">操作</th>
+                        <th>{tr("模型")}</th>
+                        <th className="w-28">{tr("上下文")}</th>
+                        <th className="w-28">{tr("最大输出")}</th>
+                        <th className="w-20">{tr("推理")}</th>
+                        <th className="w-44">{tr("思考强度")}</th>
+                        <th className="w-20">{tr("图片")}</th>
+                        <th className="w-20">{tr("工具")}</th>
+                        <th className="w-28 text-right">{tr("操作")}</th>
                       </tr>
                     </thead>
                     <tbody key={provider} ref={animateList}>
@@ -342,7 +343,7 @@ export function ModelsPage() {
                             <td>
                               <div className="flex items-center gap-2">
                                 <span className="truncate font-medium text-ink" title={modelTitle(row.model, name)}>{name}</span>
-                                {!available && <Badge tone="orange">{current ? "默认模型待连接" : "待连接"}</Badge>}
+                                {!available && <Badge tone="orange">{current ? tr("默认模型待连接") : tr("待连接")}</Badge>}
                               </div>
                             </td>
                             <td>{specification(tokens(row.effective?.context_window ?? row.profile?.context_window ?? row.source?.context_window))}</td>
@@ -354,10 +355,10 @@ export function ModelsPage() {
                             <td>
                               <div className="flex items-center justify-end gap-1">
                                 {available && <IconButton icon={Star} disabled={current || loading || busy || !!loadError}
-                                  label={current ? `${row.model} 是我的默认模型` : `将 ${row.model} 设为我的默认模型`}
+                                  label={current ? tr("{0} 是我的默认模型", row.model) : tr("将 {0} 设为我的默认模型", row.model)}
                                   className={current ? "text-primary disabled:cursor-default disabled:opacity-100 [&_svg]:fill-current" : undefined}
                                   onClick={() => void apply(provider, row.model)} />}
-                                <IconButton icon={Settings2} label={`配置模型 ${row.model}`} onClick={() => editProfile(row)}
+                                <IconButton icon={Settings2} label={tr("配置模型 {0}", row.model)} onClick={() => editProfile(row)}
                                   disabled={loading || !!loadError} />
                               </div>
                             </td>
@@ -366,7 +367,7 @@ export function ModelsPage() {
                       })}
                       {!rows.length && !loadError && (
                         <tr><td colSpan={8} className="text-center text-ink-muted">
-                          {loading ? "正在获取模型…" : !active ? "启用供应商后可查看模型。" : "暂未获取到模型，可刷新重试或手动指定模型。"}
+                          {loading ? tr("正在获取模型…") : !active ? tr("启用供应商后可查看模型。") : tr("暂未获取到模型，可刷新重试或手动指定模型。")}
                         </td></tr>
                       )}
                     </tbody>
@@ -379,13 +380,13 @@ export function ModelsPage() {
       </ProviderManager>
 
       {draft && (
-        <Modal open title={`手动指定 ${draft.label} 的账号默认模型`} width="max-w-md"
+        <Modal open title={tr("手动指定 {0} 的账号默认模型", draft.label)} width="max-w-md"
           onClose={() => { if (!busy) setDraft(null); }} footer={<>
-            <Button variant="utility" onClick={() => setDraft(null)} disabled={busy}>取消</Button>
+            <Button variant="utility" onClick={() => setDraft(null)} disabled={busy}>{tr("取消")}</Button>
             <Button variant="primary" loading={busy} disabled={!draft.model.trim()}
-              onClick={() => void apply(draft.provider, draft.model)}>设为我的默认模型</Button>
+              onClick={() => void apply(draft.provider, draft.model)}>{tr("设为我的默认模型")}</Button>
           </>}>
-          <Field label="模型 ID" error={error ?? undefined}>
+          <Field label={tr("模型 ID")} error={error ?? undefined}>
             <Input data-autofocus value={draft.model} disabled={busy}
               onChange={event => { setDraft({ ...draft, model: event.target.value }); setError(null); }} />
           </Field>
@@ -397,7 +398,7 @@ export function ModelsPage() {
         onClose={() => {
           if (!profileBusy) setEditing(null);
         }}
-        title="模型设置"
+        title={tr("模型设置")}
         width="max-w-lg"
         footer={
           <>
@@ -409,7 +410,7 @@ export function ModelsPage() {
                 disabled={profileBusy}
                 className="mr-auto text-danger"
               >
-                清除
+                {tr("清除")}
               </Button>
             ) : null}
             <Button
@@ -417,7 +418,7 @@ export function ModelsPage() {
               onClick={() => setEditing(null)}
               disabled={profileBusy}
             >
-              取消
+              {tr("取消")}
             </Button>
             <Button
               variant="primary"
@@ -425,7 +426,7 @@ export function ModelsPage() {
               onClick={saveProfile}
               loading={profileBusy}
             >
-              保存
+              {tr("保存")}
             </Button>
           </>
         }
@@ -439,24 +440,24 @@ export function ModelsPage() {
               <span className="code max-w-full">{editing.model}</span>
               <span className="break-all">{editing.provider}</span>
             </div>
-            <p className="text-[13px] text-ink-muted">模型能力和参数对所有用户生效。</p>
+            <p className="text-[13px] text-ink-muted">{tr("模型能力和参数对所有用户生效。")}</p>
             <fieldset className="grid min-w-0 gap-3" disabled={profileBusy}>
               <div className="grid grid-cols-2 gap-3">
-                <Field label="上下文长度">
+                <Field label={tr("上下文长度")}>
                   <Input data-autofocus type="number" min={1000} max={source?.context_window ?? 4_000_000}
-                    value={editContext} placeholder={"自动 · " + tokens(source?.context_window ?? (!editing.profile?.context_window ? editing.effective?.context_window : null))}
+                    value={editContext} placeholder={tr("自动 · ") + tokens(source?.context_window ?? (!editing.profile?.context_window ? editing.effective?.context_window : null))}
                     onChange={event => setEditContext(event.target.value)} />
                 </Field>
-                <Field label="最大输出">
+                <Field label={tr("最大输出")}>
                   <Input type="number" min={1} max={source?.max_output_tokens ?? 1_000_000}
-                    value={editOutput} placeholder={"自动 · " + tokens(source?.max_output_tokens)}
+                    value={editOutput} placeholder={tr("自动 · ") + tokens(source?.max_output_tokens)}
                     onChange={event => setEditOutput(event.target.value)} />
                 </Field>
-                <CapabilityField label="图片输入" declared={source?.supports_images} value={editImages} change={setEditImages} />
-                <CapabilityField label="工具调用" declared={source?.supports_tools} value={editTools} change={setEditTools} />
+                <CapabilityField label={tr("图片输入")} declared={source?.supports_images} value={editImages} change={setEditImages} />
+                <CapabilityField label={tr("工具调用")} declared={source?.supports_tools} value={editTools} change={setEditTools} />
               </div>
               {source?.supports_reasoning == null ? (
-                <CapabilityField label="推理能力" value={reasoning} change={value => {
+                <CapabilityField label={tr("推理能力")} value={reasoning} change={value => {
                   setReasoning(value);
                   if (value === false) {
                     setEditReasoning("");
@@ -465,24 +466,24 @@ export function ModelsPage() {
                 }} />
               ) : (
                 <div className="flex items-center justify-between gap-3 text-[13px]">
-                  <span>推理能力</span><span>{capability(source.supports_reasoning)}</span>
+                  <span>{tr("推理能力")}</span><span>{capability(source.supports_reasoning)}</span>
                 </div>
               )}
               {canSetLevels ? (
                 <div className="space-y-2">
-                  <Field label="思考强度">
+                  <Field label={tr("思考强度")}>
                     <Select value={levels == null ? "auto" : levels.length ? "custom" : "fixed"}
                       onChange={event => {
                         setEditReasoning("");
                         setLevels(event.target.value === "auto" ? null : event.target.value === "fixed" ? [] : ["low","medium","high"]);
                       }}>
-                      <option value="auto">{source?.supports_reasoning_effort ? "可调 · 档位未声明" : "自动 · 未声明"}</option>
-                      {source?.supports_reasoning_effort !== true && <option value="fixed">固定</option>}
-                      <option value="custom">指定档位</option>
+                      <option value="auto">{source?.supports_reasoning_effort ? tr("可调 · 档位未声明") : tr("自动 · 未声明")}</option>
+                      {source?.supports_reasoning_effort !== true && <option value="fixed">{tr("固定")}</option>}
+                      <option value="custom">{tr("指定档位")}</option>
                     </Select>
                   </Field>
                   {!!levels?.length && (
-                    <div role="group" aria-label="可选档位" className="flex flex-wrap gap-3">
+                    <div role="group" aria-label={tr("可选档位")} className="flex flex-wrap gap-3">
                       {Object.entries(effortLabels).map(([key, label]) => (
                         <label key={key} className="flex items-center gap-1 text-[13px]">
                           <input type="checkbox" checked={levels.includes(key)} onChange={event => {
@@ -497,13 +498,13 @@ export function ModelsPage() {
                 </div>
               ) : (
                 <div className="flex items-center justify-between gap-3 text-[13px]">
-                  <span>思考强度</span><span>{reasoning === false ? "无" : effortSummary(editing)}</span>
+                  <span>{tr("思考强度")}</span><span>{reasoning === false ? tr("无") : effortSummary(editing)}</span>
                 </div>
               )}
               {efforts.length > 0 && (
-                <Field label="默认思考程度">
+                <Field label={tr("默认思考程度")}>
                   <Select value={editReasoning} onChange={event => setEditReasoning(event.target.value)}>
-                    <option value="">默认</option>
+                    <option value="">{tr("默认")}</option>
                     {efforts.map(level => <option key={level} value={level}>{effortLabels[level]}</option>)}
                   </Select>
                 </Field>

@@ -24,7 +24,7 @@ function form(source, files = {}, options = {}) {
   for (const [name, body] of Object.entries(files)) data.append("file", new Blob([body]), name);
   return data;
 }
-let tool, output, prompts;
+let tool, output, prompts, modelRequest;
 const engine = {
   features: ["skill_versions"],
   releaseAll() {},
@@ -35,7 +35,7 @@ const engine = {
           NO_PROXY: "localhost,127.0.0.1",
         }
       : {},
-  async onRequest(messages, res) {
+  async onRequest(messages, res, payload) {
     const index = messages.findLastIndex((m) => m.role === "user");
     const result = messages.slice(index + 1).find((m) => m.role === "tool");
     if (result || !tool) {
@@ -43,6 +43,7 @@ const engine = {
       complete(res, "已处理");
       return true;
     }
+    modelRequest = payload;
     prompts = messages
       .filter((m) => m.role === "system")
       .map((m) => m.content)
@@ -142,7 +143,7 @@ async function apiTest({ request, bob, restart, dev, conversation, upload }) {
     tool = { name, arguments: JSON.stringify(args) };
     output = null;
     const turn = await request(chat + "/turns", {
-      text: "帮我安装这个技能",
+      text: name === "skill_manage" ? "帮我把上面的流程整理为一个技能" : "帮我安装这个技能",
       attachments,
       client_msg_id: randomUUID(),
     });
@@ -175,6 +176,19 @@ async function apiTest({ request, bob, restart, dev, conversation, upload }) {
     return output;
   }
   const args = (id) => ({ action: "install", items: [{ kind: "skill", id }] });
+  const draft = { action: "create", name: "check-notes", description: "核对纪要", content: "逐项核对" };
+  assert.match(await run("skill_manage", { ...draft, content: " " }), /技能正文/);
+  await request("/skills/check-notes", undefined, { status: 404 });
+  await access(false);
+  assert.match(await run("skill_manage", draft), /disabled for this bot/);
+  assert.ok(!modelRequest.tools.some((t) => t.function.name === "skill_manage"));
+  await request("/skills/check-notes", undefined, { status: 404 });
+  await access(true);
+  assert.match(await run("skill_manage", draft), /"created":\s*true/);
+  assert.match(await run("skill_manage", { ...draft, content: "覆盖" }), /同名技能/);
+  assert.equal((await request("/skills/check-notes")).content, draft.content);
+  await request("/skills/check-notes", undefined, { method: "DELETE" });
+  console.log("PASS personal skill validation, revoked tool, restoration and duplicate protection");
   const local = await run("manage_catalog", { action: "search", kind: "skill" });
   assert.match(local, /team-note/);
   assert.doesNotMatch(local, /wency-csv|wency-records|wency-project|jupyter-notebook|openai\/skills/);
@@ -481,6 +495,136 @@ async function githubUI(ctx) {
   console.log("PASS browser public GitHub repository, folder choice, install, update check and uninstall");
 }
 
+async function personalUI(ctx) {
+  const tab = await ctx.page("/skills?tab=installed", false, false, ctx.alice, desktop);
+  await tab.getByRole("link", { name: "个人技能" }).click();
+  const dialog = tab.getByRole("dialog");
+  const create = button(tab, "新建技能").first();
+  const save = button(dialog, "创建技能");
+  const name = dialog.getByRole("textbox", { name: "名称", exact: true });
+  const description = dialog.getByRole("textbox", { name: "描述", exact: true });
+  const body = dialog.getByRole("textbox", { name: "技能正文", exact: true });
+  const focused = (field) => field.and(tab.locator(":focus")).waitFor();
+  const requests = [];
+  tab.on("request", (r) => {
+    if (r.method() === "POST" && r.url().endsWith("/v1/skills")) requests.push(r.postDataJSON());
+  });
+  await create.click();
+  await focused(name);
+  await save.click();
+  await focused(name);
+  await name.pressSequentially("manual-note");
+  await focused(name);
+  await name.press("Tab");
+  await focused(description);
+  const ime = await tab.context().newCDPSession(tab);
+  await ime.send("Input.imeSetComposition", { text: "整理会议", selectionStart: 4, selectionEnd: 4 });
+  await ime.send("Input.insertText", { text: "整理会议" });
+  await ime.detach();
+  await body.fill("核对日期和负责人。");
+  await capture(ctx, tab, "personal-skill-manual", '[role="dialog"]');
+  await save.click();
+  await visible(tab, "manual-note");
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].create_only, true);
+  assert.equal((await ctx.request("/skills/manual-note")).description, "整理会议");
+  await create.click();
+  await name.fill("draft");
+  await body.fill("草稿内容");
+  const load = button(dialog, "从文件加载");
+  async function choose(data) {
+    const selecting = tab.waitForEvent("filechooser");
+    await load.click();
+    await (await selecting).setFiles({ name: "整理流程.txt", mimeType: "text/plain", buffer: Buffer.from(data) });
+  }
+  await choose("只有正文");
+  await dialog.getByRole("alert").filter({ hasText: "description" }).waitFor();
+  await focused(load);
+  assert.equal(await name.inputValue(), "draft");
+  assert.equal(await body.inputValue(), "草稿内容");
+  await choose("\uFEFF" + doc("manual-note").replaceAll("\n", "\r\n"));
+  await visible(dialog, "整理流程.txt");
+  await focused(name);
+  assert.equal(await description.inputValue(), "测试整理 会议决定");
+  assert.equal(await body.inputValue(), "# 读取记录 1");
+  assert.equal(requests.length, 1);
+  await save.click();
+  await visible(dialog, "该名称已有技能，请换个名称");
+  assert.equal(requests.length, 1);
+  await focused(name);
+  assert.equal((await ctx.request("/skills/manual-note")).content, "核对日期和负责人。");
+  await name.fill("file-note");
+  await body.fill("# 整理会议\n\n1. 核对与会人员。\n2. 汇总会议决定和负责人。");
+  await dialog.getByRole("checkbox").check();
+  await capture(ctx, tab, "personal-skill-file", '[role="dialog"]');
+  await save.click();
+  await visible(tab, "file-note");
+  await tab.reload();
+  const row = tab.getByRole("row").filter({ hasText: "file-note" });
+  await row.getByTitle("编辑").click();
+  assert.equal(await name.isDisabled(), true);
+  assert.equal(await dialog.getByRole("checkbox").isChecked(), true);
+  await description.fill("会议: 决定 #1");
+  await button(dialog, "保存更改").click();
+  await visible(row, "会议: 决定 #1");
+  assert.equal(requests.length, 3);
+  const saved = await ctx.request("/skills/file-note");
+  assert.match(saved.content, /汇总会议决定和负责人/);
+  const raw = await readFile(saved.path, "utf8");
+  assert.match(raw, /allowed-tools: read_file write_file/);
+  assert.equal(raw.match(/^name:/gm).length, 1);
+  await create.click();
+  await body.focus();
+  await body.evaluate((el, text) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", text);
+    el.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
+  }, doc("paste-note"));
+  assert.equal(await name.inputValue(), "paste-note");
+  await save.click();
+  await visible(tab, "paste-note");
+  await create.click();
+  await focused(name);
+  await tab.keyboard.press("Escape");
+  await focused(create);
+  assert.equal(requests.length, 4);
+  assert.deepEqual(await ctx.request("/skills?personal=true", undefined, ctx.bob), []);
+  await tab.close();
+  console.log("PASS 1366x768 personal skills, IME, validation, draft recovery, file, duplicate, edit, paste and focus");
+}
+
+async function personalChat(ctx) {
+  const chat = await ctx.conversation("从对话整理技能");
+  const tab = await ctx.page(chat, false, true, ctx.alice, desktop);
+  const input = tab.getByRole("textbox", { name: "消息内容" });
+  const steps = "整理周报时，先汇总完成项，再核对阻塞项的负责人。";
+  await input.fill(steps);
+  await button(tab, "发送").click();
+  await visible(tab, "已处理");
+  const request = "帮我把上面这些总结成一个skill";
+  const skill = { action: "create", name: "weekly-check", description: "整理周报并检查阻塞项", content: "1. 汇总完成项。\n2. 核对阻塞项的负责人。" };
+  tool = { name: "skill_manage", arguments: JSON.stringify(skill) };
+  await input.fill(request);
+  await button(tab, "发送").click();
+  await until(async () => (await ctx.request("/skills?personal=true")).some((s) => s.name === skill.name), "chat created personal skill");
+  assert.ok(modelRequest.messages.some((m) => m.role === "user" && m.content.includes(steps)));
+  assert.ok(modelRequest.messages.some((m) => m.role === "user" && m.content.includes(request)));
+  const schema = modelRequest.tools.find((t) => t.function.name === "skill_manage");
+  assert.match(schema.function.description, /preceding conversation/);
+  await tab.getByText("已处理", { exact: true }).nth(1).waitFor();
+  assert.match(output, /"created":\s*true/);
+  await input.fill("/weekly-check");
+  await visible(tab, "/weekly-check");
+  await tab.getByRole("option", { name: /weekly-check/ }).click();
+  assert.match(await input.inputValue(), /使用技能「weekly-check」/);
+  await tab.goto(new URL("/skills?tab=personal", tab.url()).href);
+  await button(tab.getByRole("row").filter({ hasText: "weekly-check" }), "查看").click();
+  assert.equal(await tab.getByRole("dialog").locator("pre").textContent(), skill.content);
+  await ctx.request("/skills/weekly-check", undefined, { ...ctx.bob, status: 404 });
+  await tab.close();
+  console.log("PASS chat history, skill tool guidance, real creation, immediate slash menu, personal list and account isolation");
+}
+
 async function chatUI(ctx) {
   await ctx.request(
     "/bots/" + ctx.dev.id + "/settings",
@@ -527,8 +671,10 @@ await fixture(
     if (!options["web-only"]) await apiTest(ctx);
     if (!options["api-only"]) {
       if (process.env.SKILL_TEST_SH) await directoryUI(ctx);
-      await ui(ctx);
+      await personalUI(ctx);
       await chatUI(ctx);
+      await personalChat(ctx);
+      await ui(ctx);
       if (process.env.SKILL_TEST_GITHUB) await githubUI(ctx);
     }
   },

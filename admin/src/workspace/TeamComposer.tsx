@@ -1,3 +1,4 @@
+import { tr } from "@/i18n";
 import { useImperativeHandle, useRef, useState, type Ref, type FormEvent, type KeyboardEvent } from "react";
 import { ArrowUp, AtSign, Loader2, Paperclip, X } from "lucide-react";
 import { api, errorMessage, uploadFile } from "@/api";
@@ -9,7 +10,7 @@ import { useTeamOutbox } from "./teamOutbox";
 import { prepareTeamFile, teamAttachments, type DraftTeamFile } from "./teamFileClient";
 import type { memberLabeler } from "./teamTimeline";
 import { BotAvatar, UserAvatar } from "./BotAvatar";
-import { sideCommandPattern } from "./delivery";
+import { slashCommand } from "./slashCommands";
 
 export type TeamComposerHandle = {
   attach: (file: DraftTeamFile) => string | null;
@@ -41,7 +42,7 @@ export function TeamComposer({ ref, token, data, quotes, unquote, refresh, sent,
   const members = data.members.filter(m => m.enabled && m.available);
   const colleagues = data.membership_id ? data.people.flatMap(p =>
     p.user_id && p.user_id !== me?.user.id && p.status === "active"
-      ? [{ bot_id: p.user_id, display_name: p.name, avatar: p.avatar, role: "同事", human: true }] : []) : [];
+      ? [{ bot_id: p.user_id, display_name: p.name, avatar: p.avatar, role: tr("同事"), human: true }] : []) : [];
   const available = [
     ...members.filter(m => !mentions.includes(m.bot_id)).map(m => ({ ...m, human: false })),
     ...colleagues.filter(p => !people.includes(p.bot_id)),
@@ -55,23 +56,24 @@ export function TeamComposer({ ref, token, data, quotes, unquote, refresh, sent,
   const allowFiles = ready && (targets.length ? data.team.allow_files && targets.every(m => m?.allow_files) : shared);
   const privateSelection = shared && files.some(file => file.base64 === undefined && !file.id.startsWith("tf-"));
   const filePermission = data.can_manage
-    ? "可在「群设置」中允许助手阅读群文件，并勾选该助手的「阅读资料」。"
-    : "请群主在「群设置」中为该助手开启文件阅读。";
+    ? tr("可在「群设置」中允许助手阅读群文件，并勾选该助手的「阅读资料」。")
+    : tr("请群主在「群设置」中为该助手开启文件阅读。");
   const canMentionWithFiles = data.team.allow_files && members.some(m => m.allow_files);
-  const issue = !ready ? "请选择当前群成员，或在群设置中指定协调者。" :
-    privateSelection ? "群聊已开启协作。请移除原附件，重新选择要共享的文件。" :
+  const issue = !ready ? tr("请选择当前群成员，或在群设置中指定协调者。") :
+    privateSelection ? tr("群聊已开启协作。请移除原附件，重新选择要共享的文件。") :
     files.length && !allowFiles ? shared
-      ? "移除未授权的点名或附件后可发送。" + filePermission
-      : "请选择已开启文件阅读的助手，或移除本条附件。" : null;
-  const sideCommand = sideCommandPattern.test(text.trim());
-  const blocked = (!text.trim() && !(shared && files.length)) || sideCommand || !!issue || sending || uploading;
+      ? tr("移除未授权的点名或附件后可发送。") + filePermission
+      : tr("请选择已开启文件阅读的助手，或移除本条附件。") : null;
+  const command = slashCommand(text)?.name;
+  const commandHint = command === "btw" ? tr("侧问仅限单聊") : command === "plan" ? tr("请在单聊中使用 /plan") : null;
+  const blocked = (!text.trim() && !(shared && files.length)) || !!commandHint || !!issue || sending || uploading;
   const current = selectable[index] ?? selectable[0];
   useImperativeHandle(ref, () => ({
     attach(file) {
-      if (lock.current || uploading) return "当前消息正在处理，请稍后再添加文件。";
-      if (!allowFiles) return "请先移除未开启文件阅读的助手。";
-      if (files.some(f => f.id === file.id)) return "这个文件已在消息中。";
-      if (files.length >= 4) return "每条消息最多添加 4 个文件。";
+      if (lock.current || uploading) return tr("当前消息正在处理，请稍后再添加文件。");
+      if (!allowFiles) return tr("请先移除未开启文件阅读的助手。");
+      if (files.some(f => f.id === file.id)) return tr("这个文件已在消息中。");
+      if (files.length >= 4) return tr("每条消息最多添加 4 个文件。");
       setFiles([...files, file]);
       setError(null);
       requestAnimationFrame(() => field.current?.focus());
@@ -120,7 +122,7 @@ export function TeamComposer({ ref, token, data, quotes, unquote, refresh, sent,
   async function upload(file: File) {
     if (!allowFiles || uploading || sending || files.length >= 4) return;
     if (file.size > 128 * 1024 || !/\.(txt|md|csv|json)$/i.test(file.name)) {
-      setError("请选择 128 KB 以内的 TXT、MD、CSV 或 JSON 文件。");
+      setError(tr("请选择 128 KB 以内的 TXT、MD、CSV 或 JSON 文件。"));
       return;
     }
     setError(null);
@@ -175,21 +177,21 @@ export function TeamComposer({ ref, token, data, quotes, unquote, refresh, sent,
     setPeople(draft.person_mentions);
     setFiles(draft.files);
     restoreQuotes(draft.quote_ids);
-    setError(draft.quote_ids.some(id => !data.messages.some(m => m.id === id)) ? "请重新选择可见的引用后发送。" : null);
+    setError(draft.quote_ids.some(id => !data.messages.some(m => m.id === id)) ? tr("请重新选择可见的引用后发送。") : null);
     field.current?.focus();
   }
   return <div className="ws-composer-dock ws-team-dock">
     <div className="ws-composer-wrap">
       {outbox.first && <div className="ws-team-pending" role="status">
-        <span>待发送 · {outbox.count} 条</span>
-        <span className="min-w-0 flex-1 truncate">{outbox.first.text || outbox.first.files.map(f => f.name).join("、")}</span>
+        <span>{tr("待发送 · {0} 条", outbox.count)}</span>
+        <span className="min-w-0 flex-1 truncate">{outbox.first.text || outbox.first.files.map(f => f.name).join(tr("、"))}</span>
         {outbox.problem && (outbox.editable
-          ? <button type="button" disabled={!!(text || mentions.length || people.length || files.length || quotes.length)} onClick={editPending}>修改待发消息</button>
-          : <button type="button" onClick={outbox.retry}>重试</button>)}
+          ? <button type="button" disabled={!!(text || mentions.length || people.length || files.length || quotes.length)} onClick={editPending}>{tr("修改待发消息")}</button>
+          : <button type="button" onClick={outbox.retry}>{tr("重试")}</button>)}
       </div>}
       {outbox.problem && <ErrorBanner message={outbox.problem} />}
       {(issue || error) && <ErrorBanner message={(issue || error)!} />}
-      {picker !== null && !!selectable.length && <div ref={choices} role="group" aria-label="选择成员" className="ws-team-picker">
+      {picker !== null && !!selectable.length && <div ref={choices} role="group" aria-label={tr("选择成员")} className="ws-team-picker">
         {selectable.map((member, i) =>
           <button key={String(member.human) + member.bot_id} type="button" data-active={current === member}
             onMouseEnter={() => setIndex(i)} onClick={() => add(member.bot_id, member.human)}>
@@ -202,35 +204,35 @@ export function TeamComposer({ ref, token, data, quotes, unquote, refresh, sent,
       <form className="ws-composer" onSubmit={send}>
         {(mentions.length + people.length + quotes.length + files.length > 0) && <div className="ws-attachments">
           {mentions.map(id => {
-            const label = memberName(data.members.find(m => m.bot_id === id)?.display_name ?? "成员", id);
+            const label = memberName(data.members.find(m => m.bot_id === id)?.display_name ?? tr("成员"), id);
             return <button key={id} type="button" className="ws-team-chip" disabled={sending}
-              aria-label={`移除点名 ${label}`} onClick={() => setMentions(mentions.filter(m => m !== id))}>
+              aria-label={tr("移除点名 {0}", label)} onClick={() => setMentions(mentions.filter(m => m !== id))}>
               <span>@{label}</span><X size={16} strokeWidth={1.5} /></button>;
           })}
           {people.map(id => {
-            const label = colleagues.find(p => p.bot_id === id)?.display_name ?? "已离群成员";
+            const label = colleagues.find(p => p.bot_id === id)?.display_name ?? tr("已离群成员");
             return <button key={"person-" + id} type="button" className="ws-team-chip" disabled={sending}
-              aria-label={"移除点名 " + label} onClick={() => setPeople(people.filter(m => m !== id))}>
-              <span>@{label} · 同事</span><X size={16} strokeWidth={1.5} /></button>;
+              aria-label={tr("移除点名 ") + label} onClick={() => setPeople(people.filter(m => m !== id))}>
+              <span>{tr("@{0} · 同事", label)}</span><X size={16} strokeWidth={1.5} /></button>;
           })}
           {quotes.map(q => <button key={q.id} type="button" className="ws-team-chip" disabled={sending}
-            aria-label="移除引用" onClick={() => unquote(q.id)}><span>引用 · {q.content.slice(0, 50)}</span><X size={16} strokeWidth={1.5} /></button>)}
+            aria-label={tr("移除引用")} onClick={() => unquote(q.id)}><span>{tr("引用 · {0}", q.content.slice(0, 50))}</span><X size={16} strokeWidth={1.5} /></button>)}
           {files.map(f => <button key={f.id} type="button" disabled={sending} className="ws-team-chip"
-            aria-label={`移除 ${f.name}`} onClick={() => setFiles(files.filter(item => f.id !== item.id))}>
+            aria-label={tr("移除 {0}", f.name)} onClick={() => setFiles(files.filter(item => f.id !== item.id))}>
             <Paperclip size={16} strokeWidth={1.5} /><span>{f.name}</span><X size={16} strokeWidth={1.5} /></button>)}
         </div>}
         <div className="ws-composer-row">
-          <button type="button" className="ws-add-file" aria-label="点名成员" title="点名成员" aria-expanded={!!picker && !!current}
+          <button type="button" className="ws-add-file" aria-label={tr("点名成员")} title={tr("点名成员")} aria-expanded={!!picker && !!current}
             disabled={sending || !available.length} onClick={() => picker && current ? setPicker(null) : open(-1)}>
             <AtSign size={18} strokeWidth={1.5} /></button>
           {allowFiles && <>
-            <input type="file" hidden aria-label="添加群资料" ref={input} accept=".txt,.md,.csv,.json"
+            <input type="file" hidden aria-label={tr("添加群资料")} ref={input} accept=".txt,.md,.csv,.json"
               onChange={e => { const file = e.target.files?.[0]; e.target.value = ""; if (file) void upload(file); }} />
-            <button type="button" className="ws-add-file" aria-label="选择文件" title="选择文件" disabled={sending || uploading || files.length >= 4}
+            <button type="button" className="ws-add-file" aria-label={tr("选择文件")} title={tr("选择文件")} disabled={sending || uploading || files.length >= 4}
               onClick={() => input.current?.click()}>{uploading ? <Loader2 className="animate-spin" size={16} strokeWidth={1.5} /> : <Paperclip size={16} strokeWidth={1.5} />}</button>
           </>}
-          <textarea aria-label="群消息" value={text} ref={field} rows={1} readOnly={sending} maxLength={8000}
-            onKeyDown={key} placeholder="发消息，@ 成员" onChange={e => {
+          <textarea aria-label={tr("群消息")} value={text} ref={field} rows={1} readOnly={sending} maxLength={8000}
+            onKeyDown={key} placeholder={tr("发消息，@ 成员")} onChange={e => {
               const { value, selectionStart } = e.target;
               setText(value);
               e.target.style.height = "auto";
@@ -248,7 +250,7 @@ export function TeamComposer({ ref, token, data, quotes, unquote, refresh, sent,
               else setPicker(null);
             }} />
           <div className="ws-composer-end">
-            <button className="ws-send" type="submit" disabled={blocked} aria-label="发送群消息">
+            <button className="ws-send" type="submit" disabled={blocked} aria-label={tr("发送群消息")}>
               {sending ? <Loader2 size={16} strokeWidth={1.5} className="animate-spin" /> : <ArrowUp size={18} strokeWidth={1.5} />}
             </button>
           </div>
@@ -256,13 +258,13 @@ export function TeamComposer({ ref, token, data, quotes, unquote, refresh, sent,
       </form>
       {shared && ready && !issue && mentions.length > 0 && !allowFiles && <p className="ws-team-hint">{filePermission}</p>}
       {shared && files.length > 0 && !issue && <p className="ws-team-hint">
-        {mentions.length ? "发送后群成员可见，点名的助手可读取所选文件。"
-          : canMentionWithFiles ? "发送后群成员可见。点名已授权的助手可让它处理所选文件。"
-          : "本次文件仅群成员可读。"}
+        {mentions.length ? tr("发送后群成员可见，点名的助手可读取所选文件。")
+          : canMentionWithFiles ? tr("发送后群成员可见。点名已授权的助手可让它处理所选文件。")
+          : tr("本次文件仅群成员可读。")}
       </p>}
-      {sideCommand ? <p className="ws-team-hint" role="status">侧问仅限单聊</p> :
+      {commandHint ? <p className="ws-team-hint" role="status">{commandHint}</p> :
         !issue && mentions.length > 0 && !data.can_manage && !data.team.auto_approve_executors && (
-        <p className="ws-team-hint">发送后等待群主批准执行</p>
+        <p className="ws-team-hint">{tr("发送后等待群主批准执行")}</p>
       )}
     </div>
   </div>;

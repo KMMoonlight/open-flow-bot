@@ -7,9 +7,44 @@ import { button, capture, field, fixture, gate, until, visible } from './upgrade
 const short = { width: 320, height: 620 };
 const desktop = { width: 1366, height: 768 };
 
+async function confirmLogout(tab, trigger, loginPath) {
+  const dialog = tab.getByRole('dialog', { name: '退出登录？', exact: true });
+  const cancel = button(dialog, '取消');
+  const state = () => tab.evaluate(() => ({
+    url: location.href,
+    signedIn: Boolean(localStorage.getItem('wency.console.token')),
+    drafts: Object.keys(localStorage).filter(key => key.startsWith('wency.draft.v2:')).map(key => localStorage.getItem(key)),
+  }));
+  const before = await state();
+  assert.ok(before.signedIn);
+  if (loginPath === '/login') assert.ok(before.drafts.some(value => value.includes('未发送的草稿')));
+  await trigger.click();
+  await cancel.and(tab.locator(':focus')).waitFor();
+  assert.deepEqual(await state(), before);
+  assert.ok(await dialog.evaluate(el => {
+    const rect = el.getBoundingClientRect();
+    return rect.width <= 360 && rect.top >= 0 && rect.bottom <= innerHeight && el.scrollWidth <= el.clientWidth;
+  }));
+  await cancel.click();
+  await trigger.and(tab.locator(':focus')).waitFor();
+  assert.deepEqual(await state(), before);
+  await trigger.press('Enter');
+  await cancel.and(tab.locator(':focus')).waitFor();
+  await tab.keyboard.press('Escape');
+  await trigger.and(tab.locator(':focus')).waitFor();
+  assert.deepEqual(await state(), before);
+  await trigger.click();
+  await button(dialog, '退出登录').click();
+  await tab.waitForURL(url => url.pathname === loginPath);
+  assert.deepEqual(await state(), { url: new URL(loginPath, before.url).href, signedIn: false, drafts: [] });
+}
+
 async function settingsNavigation(ctx) {
   const path = await ctx.conversation('季度计划');
-  const tab = await ctx.page(path, false, true, ctx.alice, { width: 1366, height: 768 });
+  const deviceName = 'OpenFlow Desktop · macOS';
+  const { code } = await ctx.request('/pair/codes', {});
+  const device = await ctx.request('/pair', { code, device_name: deviceName, platform: 'web' });
+  const tab = await ctx.page(path, false, true, device, desktop);
   const side = tab.locator('.ws-sidebar');
   const settings = side.getByRole('link', { name: '设置', exact: true });
   const nav = tab.getByRole('navigation', { name: '设置分类' });
@@ -32,7 +67,7 @@ async function settingsNavigation(ctx) {
   await settings.press('Enter');
   await heading('偏好设置');
   await visible(tab, '读取偏好失败');
-  assert.deepEqual(await nav.getByRole('group', { name: '工作空间' }).getByRole('link').allTextContents(), ['偏好设置', '历史对话']);
+  assert.deepEqual(await nav.getByRole('group', { name: '工作空间' }).getByRole('link').allTextContents(), ['偏好设置', '历史对话', '事件触发']);
   assert.deepEqual(await nav.getByRole('group', { name: '个人账号' }).getByRole('link').allTextContents(), ['账号与安全', '登录设备']);
   await button(theme, '深色').click();
   assert.equal(await tab.locator('html').getAttribute('data-theme'), 'dark');
@@ -52,30 +87,76 @@ async function settingsNavigation(ctx) {
   await tab.locator('html[data-theme="light"]').waitFor();
   assert.ok(await button(tab, '保存偏好').isDisabled());
   await capture(ctx, tab, 'ui-settings-nav');
+  assert.equal(await link('工作区快照').count(), 0);
   await developer.click();
+  await link('工作区快照').waitFor();
   await link('服务与凭证').click();
   await heading('服务与凭证');
   await link('偏好设置').click();
   await developer.click();
   await link('服务与凭证').waitFor({ state: 'detached' });
+  await link('工作区快照').waitFor({ state: 'detached' });
   await link('账号与安全').click();
   await heading('账号与安全');
   const avatar = button(tab, '更换头像');
   const face = tab.getByRole('radio', { name: '人物 3' });
+  const presets = tab.getByRole('radiogroup', { name: '内置头像' });
+  const lastFace = presets.getByRole('radio', { name: '人物 24', exact: true });
+  const sidebarFace = side.locator('.ws-side-footer .ui-avatar-user svg');
   await avatar.click();
   await face.check();
   await tab.keyboard.press('Escape');
   await until(() => avatar.evaluate(el => el === document.activeElement), 'avatar focus');
   assert.deepEqual(writes, []);
   await avatar.press('Enter');
-  await face.check();
+  await lastFace.waitFor();
+  const portraits = await presets.locator('.ui-avatar-user svg').evaluateAll(icons => icons.map(icon => icon.outerHTML));
+  assert.equal(portraits.length, 24);
+  assert.equal(new Set(portraits).size, portraits.length);
+  const matchesLastFace = locator => locator.evaluate((icon, markup) => {
+    const template = document.createElement('template');
+    template.innerHTML = markup;
+    return icon.isEqualNode(template.content.firstElementChild);
+  }, portraits.at(-1));
+  await presets.getByRole('radio', { name: '人物 23' }).check();
+  await tab.keyboard.press('ArrowRight');
+  assert.ok(await lastFace.isChecked());
+  assert.ok(await matchesLastFace(tab.locator('.account-avatar-preview svg')));
+  await until(() => tab.getByRole('dialog').evaluate(el => getComputedStyle(el).transform === 'none'), 'avatar dialog entrance');
+  await capture(ctx, tab, 'account-avatar-picker', '.account-avatar-editor');
+  await tab.route('**/v1/settings', route => route.fulfill({ status: 503, json: { detail: '头像保存失败' } }), { times: 1 });
+  await button(tab, '保存头像').click();
+  await visible(tab, '头像保存失败');
+  assert.ok(await lastFace.isChecked());
+  assert.equal((await ctx.request('/me')).user.avatar, '');
   await button(tab, '保存头像').click();
   await visible(tab, '头像已更新');
-  assert.deepEqual(writes, [{ user_avatar: 'face:3' }]);
-  assert.equal((await ctx.request('/me')).user.avatar, 'face:3');
+  assert.deepEqual(writes, [{ user_avatar: 'face:24' }, { user_avatar: 'face:24' }]);
+  assert.ok(await matchesLastFace(sidebarFace));
+  assert.equal((await ctx.request('/me', undefined, await ctx.otherDevice())).user.avatar, 'face:24');
+  await tab.reload();
+  await heading('账号与安全');
+  assert.ok(await matchesLastFace(sidebarFace));
+  await avatar.click();
+  await until(() => lastFace.evaluate(el => el.checked && document.activeElement === el), 'saved avatar focus');
+  await button(tab, '保存头像').click();
+  await presets.waitFor({ state: 'hidden' });
+  assert.equal(writes.length, 2);
   await link('登录设备').press('Enter');
   await heading('登录设备');
   await visible(tab, '当前设备');
+  const current = tab.getByRole('row').filter({ hasText: '当前设备' });
+  await capture(ctx, tab, 'ui-login-devices', '.ws-settings-panel .overflow-x-auto');
+  for (const text of [deviceName, 'web']) {
+    const singleLine = await current.getByText(text, { exact: true }).evaluate(el =>
+      el.getBoundingClientRect().height <= Math.ceil(parseFloat(getComputedStyle(el).lineHeight)));
+    assert.ok(singleLine, `登录设备中的 ${text} 应完整显示在一行`);
+  }
+  const revoke = button(current, '撤销');
+  await revoke.click();
+  await tab.getByRole('dialog', { name: '撤销设备？' }).waitFor();
+  await tab.keyboard.press('Escape');
+  await until(() => revoke.evaluate(el => el === document.activeElement), 'revoke focus');
   await link('历史对话').click();
   await heading('历史对话');
   const query = field(tab, '搜索标题或最近消息');
@@ -88,9 +169,7 @@ async function settingsNavigation(ctx) {
   await tab.waitForURL('**' + path);
   assert.equal(await field(tab, '消息内容').inputValue(), '未发送的草稿');
   await settings.click();
-  await button(nav, '退出登录').click();
-  await tab.waitForURL('**/login');
-  assert.equal(await tab.evaluate(() => localStorage.getItem('wency.console.token')), null);
+  await confirmLogout(tab, button(nav, '退出登录'), '/login');
   await tab.close();
   console.log('设置分类、加载重试、主题、开发者选项、头像、设备、历史对话、草稿与退出登录通过');
 }
@@ -444,27 +523,23 @@ async function navigation(ctx, mobile) {
   const resume = bots.getByRole('button').filter({ hasText: '开发' });
   const newChat = bots.getByRole('link', { name: '与「开发」开始新对话', exact: true });
   const draft = '只属于开发的未发送草稿';
-  await visible(tab.locator('header'), title);
+  await visible(heading, '开发');
+  assert.equal(await tab.locator('.ws-topbar').innerText(), '开发');
+  assert.equal(await tab.getByLabel('对话选项').count(), 0);
   assert.equal(await assistant.count(), 1);
   await visible(assistant, '开发');
-  if (mobile) await checkTargets(assistant, button(tab, '打开菜单'), button(tab, '添加与工具'), tab.getByLabel('对话选项'));
-  await visit(tab.getByLabel('对话选项'));
-  const menu = tab.locator('details.ws-chat-menu');
-  await visible(menu, '删除对话');
-  await tab.keyboard.press('Escape');
-  assert.ok(await menu.evaluate(el => !el.open && el.querySelector('summary') === document.activeElement));
-  await visit(tab.getByLabel('对话选项'));
+  if (mobile) await checkTargets(assistant, button(tab, '打开菜单'), button(tab, '添加与工具'));
   await visit(message);
-  assert.ok(await menu.evaluate(el => !el.open));
   await message.fill(draft);
   await tab.keyboard.press('Control+k');
-  const quick = field(side, '搜索工作空间');
+  const quick = field(tab.getByRole('dialog', { name: '搜索工作空间' }), '搜索工作空间');
   await quick.waitFor();
   if (mobile) await checkTargets(quick);
   await until(() => quick.evaluate(el => el === document.activeElement), 'focus search');
   await quick.press('Escape');
   await quick.waitFor({ state: 'hidden' });
-  assert.ok(await button(side, '搜索工作空间').evaluate(el => el === document.activeElement));
+  await message.and(tab.locator(':focus')).waitFor();
+  if (mobile) await open();
   const nav = side.getByRole('navigation', { name: '常用功能' });
   assert.deepEqual(await nav.getByRole('link').evaluateAll(items => items.map(el => el.getAttribute('href'))), ['/skills', '/mcp', '/jobs']);
   assert.equal(await tab.getByRole('link', { name: '新对话', exact: true }).count(), 0);
@@ -475,8 +550,7 @@ async function navigation(ctx, mobile) {
   await tab.waitForURL('**/conversations/' + review.id);
   await close();
   await visible(assistant, '审查');
-  await heading.filter({ hasText: title }).waitFor();
-  assert.equal(await heading.innerText(), title);
+  assert.equal(await heading.innerText(), '审查');
   assert.equal(await assistant.locator('.ws-avatar').count(), 1);
   assert.equal(await message.inputValue(), '');
   await open();
@@ -512,6 +586,77 @@ async function navigation(ctx, mobile) {
   await tab.close();
 }
 
+async function assistantList(ctx) {
+  await ctx.request('/settings', { values: { model_provider: 'openai', model: 'review-chat' } }, { method: 'PUT' });
+  const tab = await ctx.page('/settings', false, false, ctx.alice, desktop);
+  await tab.route('**/v1/model-choices?bot_id=*', async route => {
+    const response = await route.fetch();
+    const menu = await response.json();
+    for (const option of menu.options) {
+      if (option.model === 'review-chat') option.name = '审阅模型';
+    }
+    await route.fulfill({ response, json: menu });
+  });
+  await tab.getByRole('link', { name: '管理助手', exact: true }).click();
+  const list = tab.getByRole('list', { name: '助手列表' });
+  const rows = list.getByRole('listitem');
+  const review = rows.filter({ has: tab.getByRole('heading', { name: '审查', exact: true }) });
+  const archived = tab.getByRole('checkbox', { name: '显示已归档' });
+  await visible(review, '审阅模型');
+  await visible(rows.filter({ hasText: '开发' }), 'queue-fixture');
+  assert.doesNotMatch(await list.innerText(), /跟随账号偏好/);
+  assert.ok(await rows.evaluateAll(items => items.length >= 2 && items.every((el, i) =>
+    el.offsetWidth === el.parentElement.clientWidth && el.scrollWidth <= el.clientWidth &&
+    (!i || el.offsetTop >= items[i - 1].offsetTop + items[i - 1].offsetHeight)
+  )));
+  const search = field(tab, '搜索助手');
+  for (const term of ['审阅模型', 'review-chat']) {
+    await search.fill(term);
+    assert.equal(await rows.count(), 1);
+    assert.ok(await review.isVisible());
+  }
+  await search.fill('审查');
+  assert.equal(await rows.count(), 1);
+  await button(review, '编辑 审查').press('Enter');
+  await field(tab.getByRole('dialog'), '名称').waitFor();
+  await tab.keyboard.press('Escape');
+  await until(() => button(review, '编辑 审查').evaluate(el => document.activeElement === el), '助手编辑焦点恢复');
+  assert.equal(await search.inputValue(), '审查');
+  await button(review, '归档 审查').click();
+  await button(tab.getByRole('dialog'), '归档').click();
+  await archived.waitFor();
+  assert.equal(await review.count(), 0);
+  await tab.reload();
+  await archived.check();
+  await visible(review, '已归档');
+  assert.equal(await review.getByRole('link').count(), 0);
+  await button(review, '恢复 审查').click();
+  await review.getByRole('link', { name: '与「审查」开始对话' }).click();
+  const chip = button(tab, '选择模型');
+  const menu = tab.getByRole('region', { name: '选择模型' });
+  const details = tab.getByRole('complementary', { name: '助手详情' });
+  await visible(chip, '审阅模型');
+  await button(tab, '查看助手详情').click();
+  await visible(details, '审阅模型');
+  assert.equal(await details.getByText('审阅模型').getAttribute('title'), '审阅模型 · openai / review-chat');
+  assert.doesNotMatch(await details.innerText(), /跟随账号偏好/);
+  for (const [choice, expected] of [['queue-fixture openai', 'queue-fixture'], ['默认', '审阅模型']]) {
+    await chip.click();
+    await button(menu, choice).click();
+    await visible(chip, expected);
+    await visible(details, expected);
+  }
+  await tab.getByRole('link', { name: '管理助手', exact: true }).click();
+  await visible(review, '审阅模型');
+  await ctx.request('/settings', { values: { model: 'review-next' } }, { method: 'PUT' });
+  await tab.reload();
+  await visible(review, 'review-next');
+  await visible(rows.filter({ hasText: '开发' }), 'queue-fixture');
+  assert.equal(await archived.count(), 0);
+  await tab.close();
+  console.log('助手列表布局、模型名称与 ID 搜索、偏好更新、详情模型切换与恢复默认、编辑取消、归档和刷新恢复通过');
+}
+
 async function lists(ctx) {
   const { restart, page, alice, dev } = ctx;
   await restart(true, { executions: false });
@@ -536,12 +681,12 @@ async function lists(ctx) {
   await tab.goto(new URL('/bots', tab.url()).href);
   const editor = editors[1];
   const label = '校对 · ' + editor.id.slice(-6);
-  const card = main.getByRole('article').filter({ hasText: label });
-  await checkTargets(card.getByRole('link', { name: '开始对话' }), button(card, '编辑 ' + label));
-  await button(card, '归档 ' + label).tap();
+  const row = main.getByRole('listitem').filter({ hasText: label });
+  await checkTargets(row.getByRole('link', { name: '开始对话' }), button(row, '编辑 ' + label));
+  await button(row, '归档 ' + label).tap();
   await visible(tab.getByRole('dialog'), label);
   await button(tab.getByRole('dialog'), '取消').tap();
-  await card.getByRole('link', { name: '开始对话' }).tap();
+  await row.getByRole('link', { name: '开始对话' }).tap();
   await tab.waitForURL(url => url.searchParams.get('bot') === editor.id);
   await visible(button(tab, '查看助手详情'), label);
   await button(tab, '打开菜单').tap();
@@ -553,7 +698,7 @@ async function lists(ctx) {
   }
   await button(tab, '搜索工作空间').tap();
   await field(tab, '搜索工作空间').fill('校对');
-  for (const b of editors) await visible(tab.locator('.ws-drawer .ws-lookup'), '校对 · ' + b.id.slice(-6));
+  for (const b of editors) await visible(tab.getByRole('listbox', { name: '搜索结果' }), '校对 · ' + b.id.slice(-6));
   assert.equal((await ctx.request('/bots')).filter(b => b.name === '校对').length, 2);
   await tab.close();
 }
@@ -600,10 +745,7 @@ async function usageCharts(ctx, tab, gateway) {
   await button(metrics, 'Token 用量 ' + tokens.toLocaleString('zh-CN')).waitFor();
   assert.equal(await metrics.getByRole('button').count(), gateway ? 4 : 5);
   assert.equal(await tab.getByRole('listitem').first().getByText('Alpha', { exact: true }).count(), 1);
-  if (gateway) {
-    const total = tab.getByText('1.25B tokens', { exact: true });
-    assert.equal(await total.getAttribute('title'), '1,254,189,500 tokens');
-  }
+  assert.equal(await button(period, '全部').count(), gateway ? 1 : 0);
   await capture(ctx, tab, 'admin-overview-' + mode, 'main');
   assert.ok(await tab.evaluate(() => document.documentElement.scrollHeight <= innerHeight));
   await slider.press('Home');
@@ -631,6 +773,41 @@ async function usageCharts(ctx, tab, gateway) {
   await button(tab, '刷新').click();
   assert.ok((await refreshed).ok());
   assert.equal(await button(period, '近 30 天').getAttribute('aria-pressed'), 'true');
+  if (!gateway) return;
+  const summary = await ctx.request('/gateway/summary', undefined, ctx.owner);
+  await button(period, '全部').click();
+  await metrics.getByRole('button', { name: /^Token 用量/ }).click();
+  const total = button(metrics, 'Token 用量 ' + summary.tokens.toLocaleString('zh-CN'));
+  await total.waitFor();
+  assert.equal(await total.getAttribute('title'), '1,254,189,500');
+  await visible(total, '1.25B');
+  await button(metrics, '推理请求 ' + summary.requests).waitFor();
+  await button(metrics, '活跃用户 3').waitFor();
+  await button(metrics, '已结算费用 ' + (summary.amount_micros / 1e6).toLocaleString('en-US', {
+    style: 'currency', currency: 'USD', maximumFractionDigits: 6,
+  })).waitFor();
+  await visible(tab.getByRole('listitem').first(), 'Beta');
+  assert.equal(await slider.getAttribute('aria-valuemax'), '41');
+  await slider.press('Home');
+  assert.match(await slider.getAttribute('aria-valuetext'), /Token 用量 1,250,000,000$/);
+  await capture(ctx, tab, 'admin-all-gateway', 'main');
+  await tab.route('**/v1/gateway/summary', route => route.fulfill({ status: 503, json: { detail: '网关状态暂时无法加载' } }), { times: 1 });
+  await button(tab, '刷新').click();
+  await visible(tab, '网关状态暂时无法加载');
+  await button(tab, '重试').click();
+  await visible(tab, '正在推理');
+  assert.equal(await button(period, '全部').getAttribute('aria-pressed'), 'true');
+  await total.waitFor();
+  await button(period, '近 7 天').click();
+  await button(metrics, 'Token 用量 ' + tokens.toLocaleString('zh-CN')).waitFor();
+  await tab.route('**/v1/admin/usage?all=true', route => route.fulfill({ json: {
+    daily: [{ date: '2027-01-01', tokens: 0, requests: 0, turns: 0, active_users: 0, cost_usd: 0 }],
+    active_users: 0, top_users: [],
+  } }), { times: 1 });
+  await button(period, '全部').click();
+  await visible(tab, '这段时间暂无 Token 用量');
+  assert.equal(await slider.getAttribute('aria-valuemax'), '1');
+  assert.ok(await slider.locator('path').evaluateAll(paths => paths.every(p => !/NaN|Infinity/.test(p.getAttribute('d')))));
 }
 
 async function individualQuota(ctx, tab, gateway) {
@@ -746,7 +923,16 @@ async function adminModes(ctx) {
     const overview = async () => {
       await check('总览', gateway ? '网关总览' : '总览');
       await visible(service('实例服务'), '正常');
-      if (gateway) await visible(tab, '累计推理');
+      if (gateway) {
+        const state = tab.getByRole('region', { name: '网关状态' });
+        await visible(state, '正在推理');
+        await visible(state, '待核对用量');
+        await visible(state, '共享群聊');
+        const cells = state.locator(':scope > div');
+        assert.equal(await cells.count(), 4);
+        assert.equal(await cells.evaluateAll(items => new Set(items.map(item => item.getBoundingClientRect().top)).size), 1);
+        assert.equal(await tab.getByText(/累计推理|累计用量|累计已结算/).count(), 0);
+      }
       assert.deepEqual(await services.locator(':scope > div').allTextContents(),
         gateway ? ['实例服务正常'] : ['实例服务正常', '数据库正常', '执行器正常']);
       assert.equal(await tab.getByText(/当前账号用量|实例运行时间|对话准备情况|浏览器服务|运行正常|服务降级/).count(), 0);
@@ -972,6 +1158,7 @@ async function adminModes(ctx) {
     assert.ok(fields.find(field => field.key === 'OPENAI_API_KEY').overridden);
     assert.deepEqual(requests.filter(path => /^\/v1\/(audit|backups|plugins|openapi\.json|config\/restart)/.test(path)), []);
     if (gateway) assert.deepEqual(requests.filter(path => /^\/v1\/(workspace|metrics|heartbeat)/.test(path)), []);
+    await confirmLogout(tab, button(sidebar, '退出登录'), '/admin/login');
     await tab.close();
     await ctx.request('/config', { values: { API_RATE_WINDOW_SECONDS: null } }, { ...ctx.owner, method: 'PUT' });
     console.log(mode, '总览图表、用户累计用量和文件去重、列表刷新重试、个人配额读写与恢复、后台导航、旧链接、模型路由和用户限流失败重试通过');
@@ -980,6 +1167,8 @@ async function adminModes(ctx) {
 
 let mode = 'full';
 await fixture(async ctx => {
+  if (process.env.WENCY_TEST_BOTS_ONLY) return assistantList(ctx);
+  if (process.env.WENCY_TEST_CHAT_ONLY) return navigation(ctx, false);
   if (process.env.WENCY_TEST_ADMIN_ONLY) {
     if (process.env.WENCY_TEST_ADMIN_ONLY !== 'navigation') {
       await password(ctx);
@@ -1005,6 +1194,7 @@ await fixture(async ctx => {
   console.log('偏好范围、审批策略、修改密码、角色确认、权限与用量分区通过');
   await navigation(ctx, false);
   await navigation(ctx, true);
+  await assistantList(ctx);
   await lists(ctx);
   console.log('桌面与触屏同名助手和同名对话切换、草稿恢复、键盘焦点、导航范围和筛选恢复通过');
   await adminModes(ctx);

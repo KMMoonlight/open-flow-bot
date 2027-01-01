@@ -11,16 +11,18 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { configuration, summarize } from './metrics.mjs';
+import { scenarios, configureHarness, scriptedStep, scoreHarness } from "./harness.mjs";
 import { cases } from './cases.mjs';
 
-const { values: { live, limit: requestedLimit, stability } } = parseArgs({ options: {
-  stability: { type: 'string' },
+const { values: { live, limit: requestedLimit, stability, harness } } = parseArgs({ options: {
+  stability: { type: 'string' }, harness: { type: 'boolean' },
   live: { type: 'boolean', default: false }, limit: { type: 'string' },
 } });
-const limit = Number(requestedLimit ?? cases.length);
-if (!Number.isInteger(limit) || limit < 1 || limit > cases.length) throw Error('Invalid --limit');
-if (stability !== undefined && (live || !Number.isSafeInteger(+stability) || +stability < 1 || requestedLimit !== undefined)) {
-  throw Error('--stability requires a positive cycle count and cannot be combined with --live or --limit');
+const suite=harness?scenarios:cases;
+const limit = Number(requestedLimit ?? suite.length);
+if (!Number.isInteger(limit) || limit < 1 || limit > suite.length) throw Error('Invalid --limit');
+if (stability !== undefined && (harness || live || !Number.isSafeInteger(+stability) || +stability < 1 || requestedLimit !== undefined)) {
+  throw Error('--stability requires a positive cycle count and cannot be combined with --live, --harness or --limit');
 }
 const provider = live ? process.env.MODEL_PROVIDER : 'openai';
 if (!['openai', 'anthropic', 'gemini'].includes(provider)) {
@@ -39,6 +41,8 @@ const prices = live && rates.some(Boolean) ? rates.map(value => {
   return +value;
 }) : null;
 const config = configuration({ mode, provider, model, limit, prices, endpoint: process.env[prefix + '_BASE_URL'] });
+if(harness)configureHarness(config,limit);
+let db;
 const scratch = await mkdtemp(join(tmpdir(), 'wency-eval-'));
 const children = new Set();
 const servers = [];
@@ -64,7 +68,7 @@ async function start(name, env, health) {
   await once(reserve, 'listening');
   const addr = `127.0.0.1:${reserve.address().port}`;
   await new Promise(resolve => reserve.close(resolve));
-  const bin = fileURLToPath(new URL(`../backend-rs/target/debug/${name}`, import.meta.url));
+  const bin = process.env.EVAL_BIN_DIR ? join(process.env.EVAL_BIN_DIR,name) : fileURLToPath(new URL(`../backend-rs/target/debug/${name}`, import.meta.url));
   const child = spawn(bin, [], { cwd: scratch, stdio: 'ignore', env: {
     PATH: process.env.PATH, HOME: scratch, ADDR: addr, FILES_DIR: join(scratch, 'files'),
     EXECUTOR_TOKEN: token, SNAPSHOTS_ENABLED: '0', ...env,
@@ -93,14 +97,15 @@ async function scripted(req, res) {
     return;
   }
   const task = active.task;
-  const call = step === 0 ? ['read_file', { path: 'input.txt' }]
+  const response=harness?scriptedStep(task,messages,step):null;
+  const call = harness ? response.call : step === 0 ? ['read_file', { path: 'input.txt' }]
     : step === 1 && task.type === 'patch' ? ['patch', { path: 'input.txt', ...task.change }]
     : step === 1 && task.type === 'write' ? ['write_file', { path: 'result.txt', content: task.output }]
     : null;
   const delta = call ? { tool_calls: [{
     index: 0, id: 'call_' + step, type: 'function',
     function: { name: call[0], arguments: JSON.stringify(call[1]) },
-  }] } : { content: task.answer ?? '已完成' };
+  }] } : { content: response?.text ?? task.answer ?? '已完成' };
   const choices = [{ index: 0, delta, finish_reason: call ? 'tool_calls' : 'stop' }];
   res.writeHead(200, { 'content-type': 'text/event-stream' });
   res.end(`data: ${JSON.stringify({ choices })}\n\ndata: [DONE]\n\n`);
@@ -110,18 +115,24 @@ function fileOnly(executor) {
   return async (req, res) => {
     if (req.url === '/health') return res.end('{"status":"ok"}');
     if (!active || req.headers['x-executor-token'] !== token || req.method !== 'POST'
-        || !Object.hasOwn(tools, req.url)) return res.writeHead(403).end();
+        || (req.url!=='/file-state' && !Object.hasOwn(tools, req.url))) return res.writeHead(403).end();
     const body = await json(req);
-    const allowed = req.url === '/read' ? ['input.txt', 'result.txt']
+    const files=['input.txt','result.txt',...(active.task.parts??[]).map((_,i)=>'part'+(i+1)+'.txt')];
+    if(req.url==='/file-state' && body.tree)return res.writeHead(403).end();
+    const allowed = ['/read','/file-state'].includes(req.url) ? files
       : active.task.type === 'patch' && req.url === '/patch' ? ['input.txt']
       : active.task.type === 'write' && req.url === '/write' ? ['result.txt'] : [];
     if (body.scope !== auth.user_id || !allowed.includes(body.path)) return res.writeHead(403).end();
+    if(active.task.id==='recovery' && !active.injected && req.url==='/read'){
+      active.injected=true;
+      return res.writeHead(503,{'content-type':'application/json','retry-after':'1'}).end('{"error":"temporarily unavailable"}');
+    }
     const result = await fetch(executor + req.url, {
       method: 'POST', headers: { 'content-type': 'application/json', 'x-executor-token': token },
       body: JSON.stringify(body),
     });
     const data = await result.text();
-    if (result.ok) active.success.push([tools[req.url], body.path]);
+    if (result.ok && tools[req.url]) active.success.push([tools[req.url], body.path]);
     res.writeHead(result.status, { 'content-type': 'application/json' }).end(data);
   };
 }
@@ -172,14 +183,20 @@ async function run(task, bot, fault, restart) {
   await mkdir(dir, { recursive: true });
   if ((await readdir(dir)).length) throw Error('Dirty evaluation workspace');
   await writeFile(join(dir, 'input.txt'), task.input);
+  for(const [i,part] of (task.parts??[]).entries())await writeFile(join(dir,'part'+(i+1)+'.txt'),part);
   const conv = await api('/conversations', { bot_id: bot.id, title: task.id });
   const base = `/conversations/${conv.id}`;
   active = { task, success: [], fault };
   const start = performance.now();
   let turn = await api(base + '/turns', {
-    text: '先单独调用 read_file 读取工作区的 input.txt。' + task.instruction,
+    text: (task.id==='approved-plan'?'/plan ':'先单独调用 read_file 读取工作区的 input.txt。') + task.instruction,
     client_msg_id: randomUUID(),
   });
+  if(task.id==='approved-plan' && turn.status==='completed' && turn.plan?.steps.length===2){
+    assert.equal(active.success.some(([name])=>name!=='read_file'),false);
+    active.confirmed=true;
+    turn=await api(base+'/turns',{text:'执行',plan_revision:turn.id,client_msg_id:randomUUID()});
+  }
   if (fault === 'restart') {
     const before = await waitForTurn(turn.id, true);
     assert.equal(before.status, 'running');
@@ -213,9 +230,10 @@ async function run(task, bot, fault, restart) {
     assert.equal(messages.some(m => m.is_draft), false);
   }
   const verdict = turn.status === 'completed' ? await grade(task, dir, messages) : turn.status;
+  const extra=harness?await scoreHarness({active,turn,dir,verdict,messages,db,conv,prices}):{};
   active = null;
   await rm(dir, { recursive: true });
-  return { id: task.id, type: task.type, verdict, ms, tools: results.length, errors, ...turn.usage, cost_usd: prices ? (turn.usage?.cost_usd ?? null) : null };
+  return { id: task.id, type: task.type, verdict, ms, tools: results.length, errors, ...turn.usage, cost_usd: prices ? (turn.usage?.cost_usd ?? null) : null, ...extra };
 }
 
 function report(rows) {
@@ -248,7 +266,7 @@ try {
   auth = await api('/auth/login', { username, password });
   const bot = await api('/bots', { name: 'Evaluation' });
   await api(`/bots/${bot.id}/settings`, {
-    allowed_tools: Object.values(tools), max_steps: config.max_steps, model_provider: provider, model,
+    allowed_tools: config.tools, ...(harness?{approval_enabled:false,approval_mode:"off"}:{}), max_steps: config.max_steps, model_provider: provider, model,
     ...(prices && { input_cost_per_million: prices[0], output_cost_per_million: prices[1] }),
   }, 'PUT');
   if (stability) {
@@ -277,8 +295,12 @@ try {
       gateway_failures_handled: +stability, recovered: +stability, followups_passed: +stability,
       elapsed_ms: Math.round(performance.now() - start) }));
   } else {
+    if(harness){
+      const {DatabaseSync}=await import('node:sqlite');
+      db=new DatabaseSync(join(scratch,'data','db','agent.db'),{readOnly:true});
+    }
     const rows = [];
-    for (const task of cases.slice(0, limit)) {
+    for (const task of suite.slice(0, limit)) {
       try {
         rows.push(await run(task, bot));
       } catch (err) {
@@ -290,6 +312,7 @@ try {
     report(rows);
   }
 } finally {
+  db?.close();
   for (const server of servers) {
     server.close();
     server.closeAllConnections();

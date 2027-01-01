@@ -10,6 +10,8 @@ use crate::state::AppState;
 #[derive(serde::Deserialize)]
 pub struct UsageQuery {
     days: Option<u8>,
+    #[serde(default)]
+    all: bool,
 }
 
 pub async fn admin_usage(
@@ -17,11 +19,21 @@ pub async fn admin_usage(
     _admin: Admin,
     Query(query): Query<UsageQuery>,
 ) -> ApiResult<Json<AdminUsage>> {
+    let today = chrono::Utc::now().date_naive();
+    if query.all {
+        if !state.config.gateway_only || query.days.is_some() {
+            return Err(ApiError::BadRequest(
+                "全部用量仅限网关，请单独使用 all=true".into(),
+            ));
+        }
+        return Ok(Json(
+            crate::db::metrics::gateway_usage_all(&state.db, today).await?,
+        ));
+    }
     let days = query.days.unwrap_or(7);
     if !matches!(days, 7 | 30) {
         return Err(ApiError::BadRequest("请选择近 7 天或近 30 天".into()));
     }
-    let today = chrono::Utc::now().date_naive();
     let usage =
         crate::db::metrics::admin_usage(&state.db, state.config.gateway_only, today, days).await?;
     Ok(Json(usage))

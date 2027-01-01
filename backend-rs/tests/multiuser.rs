@@ -347,7 +347,12 @@ async fn avatar_choices_are_scoped_and_can_be_reset() {
     assert_eq!(before["user"]["avatar"], "");
     for (value, status, expected) in [
         ("face:3", StatusCode::OK, "face:3"),
-        ("face:6", StatusCode::BAD_REQUEST, "face:3"),
+        ("face:6", StatusCode::OK, "face:6"),
+        ("face:24", StatusCode::OK, "face:24"),
+        ("face:25", StatusCode::BAD_REQUEST, "face:24"),
+        ("face:0", StatusCode::BAD_REQUEST, "face:24"),
+        ("face:01", StatusCode::BAD_REQUEST, "face:24"),
+        ("face:+1", StatusCode::BAD_REQUEST, "face:24"),
         ("", StatusCode::OK, ""),
     ] {
         let (actual, _) = call(

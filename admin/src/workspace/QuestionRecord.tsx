@@ -1,3 +1,4 @@
+import { tr } from "@/i18n";
 import { approvalLabel, clarification, questionRecord } from "./approvalText";
 import { api } from "@/api";
 import type { Approval, Message, MessagesPage, Turn } from "@/types";
@@ -5,7 +6,7 @@ import { callsOf } from "./toolHistory";
 
 export async function findEarlierQuestion(token: string, chat: string, turn: string, id: string,
   messages: Message[], hasMore: boolean, signal: AbortSignal) {
-  const missing = "原提问已移除或访问权限已变化";
+  const missing = tr("原提问已移除或访问权限已变化");
   if (![turn, id].every(value => /^[a-zA-Z0-9_-]{1,128}$/.test(value))) throw new Error(missing);
   const action = await api.get<Approval>("/v1/approvals/" + id, token, undefined, signal);
   if (action.turn_id !== turn || action.tool !== "ask_user") throw new Error(missing);
@@ -39,7 +40,7 @@ export function QuestionRecord({ id, status, action, output }: {
 }) {
   const entries = questionRecord(action, output);
   return <section className="ws-approval-record rounded-xl border border-hairline bg-surface p-3"
-    data-approval-id={id} tabIndex={-1} aria-label="提问记录">
+    data-approval-id={id} tabIndex={-1} aria-label={tr("提问记录")}>
     <span className="ws-call-state" role="status">{approvalLabel(status, true)}</span>
     {entries.map(({ question, answer }, index) => <div key={index} className="whitespace-pre-wrap">
       <p className="text-sm font-medium text-ink">{question}</p>

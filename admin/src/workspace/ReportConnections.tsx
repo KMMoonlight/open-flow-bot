@@ -1,3 +1,4 @@
+import { tr } from "@/i18n";
 import { useBotNames } from "./useBotNames";
 import { useState } from "react";
 import { Link } from "react-router-dom";
@@ -34,16 +35,16 @@ export function ReportConnections() {
   const documents=dav||me?.capabilities.includes("document_history");
   return <div className="up-page">
     <header className="up-row up-spread">
-      <h2>{!documents ? "投递连接" : "文档连接"}</h2>
+      <h2>{!documents ? tr("投递连接") : tr("文档连接")}</h2>
       <div className="up-row">
-        {documents&&<Link className="up-link" to="/files/deliveries">文档投递<ArrowRight size={16} strokeWidth={1.5}/></Link>}
+        {documents&&<Link className="up-link" to="/files/deliveries">{tr("文档投递")}<ArrowRight size={16} strokeWidth={1.5}/></Link>}
       </div>
     </header>
     <div className="up-row">
-      {dav&&<Button onClick={()=>edit()}>连接 WebDAV</Button>}
+      {dav&&<Button onClick={()=>edit()}>{tr("连接 WebDAV")}</Button>}
     </div>
     {form&&<div className="up-card">
-      <label className="up-field">可用助手
+      <label className="up-field">{tr("可用助手")}
         <Select disabled={!!form.row} value={bot} onChange={e=>setBot(e.target.value)}>
           {bots.data?.filter(b=>!b.archived_at).map(b=><option key={b.id} value={b.id}>{botNames.get(b.id)}</option>)}
         </Select>
@@ -54,16 +55,16 @@ export function ReportConnections() {
     {(error || center.error || bots.error) && <ErrorBanner message={(error || center.error || bots.error)!} />}
     {center.data?.links.filter(l => l.kind === "webdav" || l.active).map(l => <article key={l.id} className="up-card">
       <div className="up-row up-spread"><strong>{l.scope}</strong>
-        <span className="up-tag" data-state={l.active ? "ready" : "paused"}>{l.kind==="webdav"?"WebDAV":l.kind === "github" ? "GitHub · 只读" : "历史连接"}</span>
+        <span className="up-tag" data-state={l.active ? "ready" : "paused"}>{l.kind==="webdav"?"WebDAV":l.kind === "github" ? tr("GitHub · 只读") : tr("历史连接")}</span>
       </div>
-      <div>{l.account} · {botNames.get(l.bot_id) ?? bots.data?.find(b=>b.id===l.bot_id)?.name ?? "助手"}</div>
+      <div>{l.account} · {botNames.get(l.bot_id) ?? bots.data?.find(b=>b.id===l.bot_id)?.name ?? tr("助手")}</div>
       <div className="up-meta">{l.result} · {formatDate(l.checked_at)}</div>
       <div className="up-row">
         {l.kind==="webdav" && dav && <>
-          {l.active && <Button disabled={busy} onClick={() => change("test",l)}>测试连接</Button>}
-          <Button disabled={busy} onClick={() => edit(l)}>重新授权</Button>
+          {l.active && <Button disabled={busy} onClick={() => change("test",l)}>{tr("测试连接")}</Button>}
+          <Button disabled={busy} onClick={() => edit(l)}>{tr("重新授权")}</Button>
         </>}
-        {l.active && <Button disabled={busy} onClick={() => change("disconnect",l)}>断开连接</Button>}
+        {l.active && <Button disabled={busy} onClick={() => change("disconnect",l)}>{tr("断开连接")}</Button>}
       </div>
     </article>)}
   </div>;

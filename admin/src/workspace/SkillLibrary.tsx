@@ -1,3 +1,4 @@
+import { localizedLabels, tr } from "@/i18n";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { ArrowLeft, Download, RefreshCw } from "lucide-react";
@@ -14,13 +15,13 @@ import { useWorkspace } from "./WorkspaceContext";
 import { useAction } from "./useAction";
 
 const path = "/v1/skill-library";
-const toolLabel: Record<string,string> = {skill_view:"查看技能", read_file:"读取文件",write_file:"写入文件"};
-const tools = (names: string[]) => names.map(name=>toolLabel[name] ?? name).join("、");
+const toolLabel: Record<string,string> = localizedLabels({skill_view:"查看技能", read_file:"读取文件",write_file:"写入文件"});
+const tools = (names: string[]) => names.map(name=>toolLabel[name] ?? name).join(tr("、"));
 function Specs({ m }: { m: SkillManifest }) {
   return <div className="up-stack">
     <p>{m.description}</p>
-    <small>输入 · {m.input}<br/>产物示例 · {m.example}<br/>核验 · {m.check}</small>
-    <details className="up-detail"><summary>查看 SKILL.md</summary><pre className="up-code">{m.content}</pre></details>
+    <small>{tr("输入 · {0}", m.input)}<br/>{tr("产物示例 · {0}", m.example)}<br/>{tr("核验 · {0}", m.check)}</small>
+    <details className="up-detail"><summary>{tr("查看 SKILL.md")}</summary><pre className="up-code">{m.content}</pre></details>
   </div>;
 }
 
@@ -31,10 +32,10 @@ function SkillForm({ m, busy, submit }: {
   const [save,setSave]=useState(m.save);
   const [target,setTarget]=useState(String(m.target ?? ""));
   return <form className="up-form" onSubmit={e=>{e.preventDefault();submit(save,target?Number(target):null);}}>
-    {m.multiple && <label className="up-field">目标行数
-      <Input type="number" min="1" max="5000" placeholder="根据原件核对" value={target} onChange={e=>setTarget(e.target.value)} /></label>}
-    <label className="up-check"><input type="checkbox" checked={save} onChange={e=>setSave(e.target.checked)} />助手在工作区保存副本</label>
-    <div><Button variant="primary" type="submit" disabled={busy || (save===m.save && target===String(m.target??""))}>保存新版本</Button></div>
+    {m.multiple && <label className="up-field">{tr("目标行数")}
+      <Input type="number" min="1" max="5000" placeholder={tr("根据原件核对")} value={target} onChange={e=>setTarget(e.target.value)} /></label>}
+    <label className="up-check"><input type="checkbox" checked={save} onChange={e=>setSave(e.target.checked)} />{tr("助手在工作区保存副本")}</label>
+    <div><Button variant="primary" type="submit" disabled={busy || (save===m.save && target===String(m.target??""))}>{tr("保存新版本")}</Button></div>
   </form>;
 }
 
@@ -55,16 +56,16 @@ function SkillRunner({ id, pinned, m, reload }: { id:string; pinned:number; m:Sk
     void run(()=>saveBlob(blob,out.name));
   }
   return <div className="up-stack up-divider">
-    <h2>使用 v{pinned} 处理文件</h2>
+    <h2>{tr("使用 v{0} 处理文件", pinned)}</h2>
     <label className="up-field">{m.input}
-      <input className="input" aria-label="选择输入文件" disabled={busy} type="file" multiple={multiple}
+      <input className="input" aria-label={tr("选择输入文件")} disabled={busy} type="file" multiple={multiple}
         accept={m.accept} onChange={e=>{setFiles(Array.from(e.target.files??[]));setResult(undefined);}} /></label>
-    <div><Button loading={busy} disabled={files.length<(multiple?2:1)||files.length>8} onClick={()=>run(process)}>生成并核验</Button></div>
+    <div><Button loading={busy} disabled={files.length<(multiple?2:1)||files.length>8} onClick={()=>run(process)}>{tr("生成并核验")}</Button></div>
     {error && <ErrorBanner message={error}/>}
     {result && <div className="up-stack">
       <p role="status">{result.result}</p>
       <pre className="up-code">{result.body.slice(0,4096)}{result.body.length>4096?"…":""}</pre>
-      <div><Button icon={Download} onClick={()=>download(result)}>下载 {result.name}</Button></div>
+      <div><Button icon={Download} onClick={()=>download(result)}>{tr("下载 {0}", result.name)}</Button></div>
     </div>}
   </div>;
 }
@@ -101,41 +102,41 @@ function Installed({ entry, enabled, reload, bot, onCopy }:{
   return <div className="up-card">
     <div className="up-row up-spread"><h2>{m.title} · {bot}</h2>
       <span className="up-tag" data-state={enabled&&entry.enabled?"ready":"paused"}>
-        {entry.enabled&&enabled?"已锁定 v"+entry.pinned:entry.pinned?"已停用":"草稿"}</span>
+        {entry.enabled&&enabled?tr("已锁定 v")+entry.pinned:entry.pinned?tr("已停用"):tr("草稿")}</span>
     </div>
     <div className="up-row up-spread">
-      <Select value={r.version} aria-label="查看版本" onChange={e=>{select(Number(e.target.value));confirm("");}}>
-        {entry.versions.map(v=><option key={v.version} value={v.version}>v{v.version} · {v.tested_at?"试跑通过":"待试跑"} · {formatDate(v.manifest.created_at)}</option>)}
+      <Select value={r.version} aria-label={tr("查看版本")} onChange={e=>{select(Number(e.target.value));confirm("");}}>
+        {entry.versions.map(v=><option key={v.version} value={v.version}>v{v.version} · {v.tested_at?tr("试跑通过"):tr("待试跑")} · {formatDate(v.manifest.created_at)}</option>)}
       </Select>
-      {entry.enabled && <Button disabled={busy} onClick={()=>change("disable")}>停用技能</Button>}
+      {entry.enabled && <Button disabled={busy} onClick={()=>change("disable")}>{tr("停用技能")}</Button>}
     </div>
     <Specs m={m}/>
-    {enabled && <div><Button onClick={()=>onCopy(m)}>复制为个人技能</Button></div>}
-    {pinned && pinned!==r && <><strong>与 v{pinned.version} 的差异</strong><Changes from={pinned.manifest} to={m}/></>}
-    {added.length>0 && <span>新增权限 · {tools(added)}</span>}
-    {r.tested_at && <small>试跑通过 · {r.test_result} · {formatDate(r.tested_at)}</small>}
+    {enabled && <div><Button onClick={()=>onCopy(m)}>{tr("复制为个人技能")}</Button></div>}
+    {pinned && pinned!==r && <><strong>{tr("与 v{0} 的差异", pinned.version)}</strong><Changes from={pinned.manifest} to={m}/></>}
+    {added.length>0 && <span>{tr("新增权限 · {0}", tools(added))}</span>}
+    {r.tested_at && <small>{tr("试跑通过 · ")}{r.test_result} · {formatDate(r.tested_at)}</small>}
     {error && <ErrorBanner message={error}/>}
     {enabled && (r.missing.length>0 ?
       <div className="up-stack up-divider">
-        <strong>待启用 · {tools(r.missing)}</strong>
-        {r.missing.includes("Bot")?<Link className="up-link" to="/bots">管理助手</Link>:
-          <div><Button disabled={busy} onClick={()=>change("repair",{grant:r.missing})}>为 {bot} 的全部任务启用{tools(r.missing)}</Button></div>}
+        <strong>{tr("待启用 · {0}", tools(r.missing))}</strong>
+        {r.missing.includes("Bot")?<Link className="up-link" to="/bots">{tr("管理助手")}</Link>:
+          <div><Button disabled={busy} onClick={()=>change("repair",{grant:r.missing})}>{tr("为 {0} 的全部任务启用{1}", bot, tools(r.missing))}</Button></div>}
       </div> : !active && <div className="up-stack">
-        <div><Button disabled={busy} variant={r.tested_at?"secondary":"primary"} onClick={()=>change("test")}>{r.tested_at?"重新试跑":"在干净目录试跑"}</Button></div>
+        <div><Button disabled={busy} variant={r.tested_at?"secondary":"primary"} onClick={()=>change("test")}>{r.tested_at?tr("重新试跑"):tr("在干净目录试跑")}</Button></div>
         {r.tested_at && <>
           <label className="up-check"><input type="checkbox" checked={consent===key} onChange={e=>confirm(e.target.checked?key:"")}/>
-            同意 {bot} 使用{tools(m.tools)}</label>
+            {tr("同意 {0} 使用{1}", bot, tools(m.tools))}</label>
           <div><Button variant="primary" disabled={busy||consent!==key} onClick={()=>change("activate",{grant:m.tools})}>
-            {r.version<(entry.pinned??0)?"恢复":"启用并锁定"} v{r.version}</Button></div>
+            {r.version<(entry.pinned??0)?tr("恢复"):tr("启用并锁定")} v{r.version}</Button></div>
         </>}
       </div>)}
     {active && r.missing.length===0 && <SkillRunner key={"run-"+r.version} id={entry.id} m={m} pinned={r.version} reload={reload}/>}
-    {enabled && <details className="up-detail up-divider" key={"edit-"+r.version}><summary>创建新版本</summary>
+    {enabled && <details className="up-detail up-divider" key={"edit-"+r.version}><summary>{tr("创建新版本")}</summary>
       <SkillForm m={m} busy={busy} submit={(save,target)=>change("update",{save,target})}/>
     </details>}
-    {entry.history.length>0 && <details className="up-detail"><summary>使用记录</summary>
+    {entry.history.length>0 && <details className="up-detail"><summary>{tr("使用记录")}</summary>
       <div className="up-stack">{entry.history.map(h=><div key={h.id} className="up-row">
-        <span className="up-tag">v{h.version}</span><span>{h.turn_id?"任务 "+h.turn_id.slice(-8):h.name}</span>
+        <span className="up-tag">v{h.version}</span><span>{h.turn_id?tr("任务 ")+h.turn_id.slice(-8):h.name}</span>
         <small>{formatDate(h.used_at)} · {h.digest.slice(0,10)}</small>
       </div>)}</div>
     </details>}
@@ -149,11 +150,11 @@ export function SkillLibraryPage({ onCopy }: { onCopy:(manifest:SkillManifest)=>
   const list=useAsync(signal=>api.get<SkillLibrary>(path,token!,undefined,signal),[token]);
   const entries=list.data?.entries??[];
   const current=entries.find(e=>e.id===params.get("id"));
-  const name=(id:string)=>botNames.get(id)??"已归档助手";
+  const name=(id:string)=>botNames.get(id)??tr("已归档助手");
   return <div className="up-page">
     <div className="up-row up-spread">
-      {current ? <Link className="up-link" to="/skills?tab=templates"><ArrowLeft size={16} strokeWidth={1.5}/>技能版本</Link> : <h2>我的版本</h2>}
-      <button className="ws-icon" aria-label="刷新技能" onClick={list.reload}><RefreshCw size={16} strokeWidth={1.5}/></button>
+      {current ? <Link className="up-link" to="/skills?tab=templates"><ArrowLeft size={16} strokeWidth={1.5}/>{tr("技能版本")}</Link> : <h2>{tr("我的版本")}</h2>}
+      <button className="ws-icon" aria-label={tr("刷新技能")} onClick={list.reload}><RefreshCw size={16} strokeWidth={1.5}/></button>
     </div>
     {list.error && <ErrorBanner message={list.error} onRetry={list.reload}/>}
     {list.loading && !list.data && <LoadingRows rows={3}/>}
@@ -163,10 +164,10 @@ export function SkillLibraryPage({ onCopy }: { onCopy:(manifest:SkillManifest)=>
       <Link className="up-card" key={e.id} to={"?tab=templates&id="+e.id}>
         <div className="up-row up-spread">
           <strong>{e.versions[0].manifest.title} · {name(e.bot_id)}</strong>
-          <span className="up-tag">{e.enabled&&list.data?.enabled?"已锁定 v"+e.pinned:e.pinned?"已停用":"草稿"}</span>
+          <span className="up-tag">{e.enabled&&list.data?.enabled?tr("已锁定 v")+e.pinned:e.pinned?tr("已停用"):tr("草稿")}</span>
         </div>
-        <small>{e.versions.length} 个版本 · {formatDate(e.versions[0].manifest.created_at)}</small>
+        <small>{tr("{0} 个版本 · {1}", e.versions.length, formatDate(e.versions[0].manifest.created_at))}</small>
       </Link>
-    )) : <p role="status">还没有技能版本</p>)}
+    )) : <p role="status">{tr("还没有技能版本")}</p>)}
   </div>;
 }

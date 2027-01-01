@@ -1,3 +1,4 @@
+import { getLocale, localizedLabels, tr } from "@/i18n";
 import { useBotNames } from "./useBotNames";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
@@ -20,7 +21,7 @@ const spec = (key: string, owner: string, goal: string, extra?: Partial<BoardSpe
   key,
   owner,
   goal,
-  condition: "给出结论、依据和待确认项",
+  condition: tr("给出结论、依据和待确认项"),
   kind: "read",
   depends: [],
   files: [],
@@ -31,7 +32,7 @@ const spec = (key: string, owner: string, goal: string, extra?: Partial<BoardSpe
   ...extra,
 });
 const toggle = (items: string[], k: string) => (items.includes(k) ? items.filter((v) => v !== k) : [...items, k]);
-const summaryGoal = "汇总为一份主结果，说明来源、分歧和剩余问题";
+const summaryGoal = () => tr("汇总为一份主结果，说明来源、分歧和剩余问题");
 type Inputs = {
   bots: Bot[];
   named: Assignment[];
@@ -49,7 +50,7 @@ function suggest(source: string, named: Assignment[], bots: Bot[], bot: string, 
 }
 export function Plan({ bots, named, bot, source, files, close, chat, create }: Inputs) {
   const { me } = useAuth();
-  const [goal, setGoal] = useState(source.replace(/^\s*\/team\s*/, ""));
+  const [goal, setGoal] = useState(source);
   const [parts, setParts] = useState(() => suggest(source, named, bots, bot, files));
   const [budget, setBudget] = useState(64000);
   const [parallel, setParallel] = useState(me?.capabilities.includes("board_parallel") ? 2 : 1);
@@ -62,10 +63,10 @@ export function Plan({ bots, named, bot, source, files, close, chat, create }: I
   const update = (key: string, edit: Partial<BoardSpec>) =>
     setParts(parts.map((t) => (t.key === key ? { ...t, ...edit } : t)));
   const botNames = useBotNames(bots);
-  const owner = (id: string) => botNames.get(id) ?? "当前助手";
+  const owner = (id: string) => botNames.get(id) ?? tr("当前助手");
   const submit = () =>
     run(async () => {
-      const summary = spec("summary", bot, summaryGoal, { depends: parts.map((t) => t.key) });
+      const summary = spec("summary", bot, summaryGoal(), { depends: parts.map((t) => t.key) });
       const plan = {
         client_id: client,
         revision: 1,
@@ -93,7 +94,7 @@ export function Plan({ bots, named, bot, source, files, close, chat, create }: I
       ref={planRegion}
       tabIndex={-1}
       className="ws-delegation ws-delegate-plan up-stack"
-      aria-label="安排协作"
+      aria-label={tr("安排协作")}
       onKeyDown={(e) => {
         if (e.key === "Escape" && !e.nativeEvent.isComposing && !busy) {
           e.stopPropagation();
@@ -102,22 +103,22 @@ export function Plan({ bots, named, bot, source, files, close, chat, create }: I
       }}
     >
       <div className="up-row up-spread">
-        <strong>安排协作</strong>
+        <strong>{tr("安排协作")}</strong>
         <button type="button" disabled={busy} onClick={close}>
-          返回输入框
+          {tr("返回输入框")}
         </button>
       </div>
       <label className="up-field">
-        共同目标
+        {tr("共同目标")}
         <Textarea rows={2} value={goal} onChange={(e) => setGoal(e.target.value)} />
       </label>
-      {goal.length > 300 && <small>用 300 字以内概括目标，细节可填在各项分工中。</small>}
+      {goal.length > 300 && <small>{tr("用 300 字以内概括目标，细节可填在各项分工中。")}</small>}
       {parts.map((p, i) => (
         <div className="up-stack ws-delegate-part" key={p.key}>
           <div className="up-row">
-            <strong>分工 {i + 1}</strong>
+            <strong>{tr("分工 {0}", i + 1)}</strong>
             <Select
-              aria-label={"负责人 " + (i + 1)}
+              aria-label={tr("负责人 ") + (i + 1)}
               value={p.owner}
               onChange={(e) => update(p.key, { owner: e.target.value })}
             >
@@ -128,14 +129,14 @@ export function Plan({ bots, named, bot, source, files, close, chat, create }: I
               ))}
             </Select>
             <Select
-              aria-label={"方式 " + (i + 1)}
+              aria-label={tr("方式 ") + (i + 1)}
               value={p.kind}
               onChange={(e) =>
-                update(p.key, { kind: e.target.value, path: e.target.value === "write" ? "成果" + (i + 1) + ".md" : null })
+                update(p.key, { kind: e.target.value, path: e.target.value === "write" ? tr("成果") + (i + 1) + ".md" : null })
               }
             >
-              <option value="read">只读分析</option>
-              <option value="write">交付文件</option>
+              <option value="read">{tr("只读分析")}</option>
+              <option value="write">{tr("交付文件")}</option>
             </Select>
             {parts.length > 1 && (
               <button
@@ -148,31 +149,31 @@ export function Plan({ bots, named, bot, source, files, close, chat, create }: I
                   )
                 }
               >
-                移除
+                {tr("移除")}
               </button>
             )}
           </div>
           <Input
-            aria-label={"任务 " + (i + 1)}
+            aria-label={tr("任务 ") + (i + 1)}
             value={p.goal}
             maxLength={2000}
             onChange={(e) => update(p.key, { goal: e.target.value })}
           />
           {p.path !== null && (
             <label className="up-field">
-              隔离文件 · 确认后生成
+              {tr("隔离文件 · 确认后生成")}
               <Input value={p.path} onChange={(e) => update(p.key, { path: e.target.value })} />
             </label>
           )}
           <details open={!!p.depends.length || !!files.length}>
-            <summary>交付要求、资料与前置步骤</summary>
+            <summary>{tr("交付要求、资料与前置步骤")}</summary>
             <label className="up-field">
-              交付要求
+              {tr("交付要求")}
               <Input value={p.condition} maxLength={500} onChange={(e) => update(p.key, { condition: e.target.value })} />
             </label>
             {i > 0 && (
               <div className="up-row">
-                <span>{p.depends.length ? "等前置结果" : "独立进行"}</span>
+                <span>{p.depends.length ? tr("等前置结果") : tr("独立进行")}</span>
                 {parts.slice(0, i).map((a, n) => (
                   <label key={a.key}>
                     <input
@@ -180,14 +181,14 @@ export function Plan({ bots, named, bot, source, files, close, chat, create }: I
                       checked={p.depends.includes(a.key)}
                       onChange={() => update(p.key, { depends: toggle(p.depends, a.key) })}
                     />{" "}
-                    分工 {n + 1} · {owner(a.owner)}
+                    {tr("分工 {0} · {1}", n + 1, owner(a.owner))}
                   </label>
                 ))}
               </div>
             )}
             {!!files.length && (
               <div className="up-row">
-                <span>资料 · 每人最多 4 个 128 KB 以内的文本文件</span>
+                <span>{tr("资料 · 每人最多 4 个 128 KB 以内的文本文件")}</span>
                 {files.map((f, j) => {
                   const checked = p.files.includes(f.id);
                   const source = distinctFileLabel(f, j, files);
@@ -216,14 +217,14 @@ export function Plan({ bots, named, bot, source, files, close, chat, create }: I
           disabled={parts.length >= 7}
           onClick={() => setParts([...parts, spec(crypto.randomUUID(), bot, "")])}
         >
-          添加分工
+          {tr("添加分工")}
         </button>
       </div>
       <details>
-        <summary>并发、重试与预算 · 最多 {budget.toLocaleString()} tokens</summary>
+        <summary>{tr("并发、重试与预算 · 最多 {0} tokens", budget.toLocaleString(getLocale()))}</summary>
         <div className="up-grid">
           <label className="up-field">
-            并行名额
+            {tr("并行名额")}
             <Input
               type="number"
               min={1}
@@ -234,23 +235,23 @@ export function Plan({ bots, named, bot, source, files, close, chat, create }: I
             />
           </label>
           <label className="up-field">
-            每项可重做次数
+            {tr("每项可重做次数")}
             <Input type="number" min={0} max={3} value={retries} onChange={(e) => setRetries(+e.target.value)} />
           </label>
           <label className="up-field">
-            总预算（tokens）
+            {tr("总预算（tokens）")}
             <Input type="number" min={1} max={2000000} value={budget} onChange={(e) => setBudget(+e.target.value)} />
           </label>
         </div>
       </details>
       {error && <ErrorBanner message={error} />}
       <div className="up-row ws-delegate-actions">
-        {parts.length > 7 && <span role="status">已识别 {parts.length} 项分工，请选出本次执行的 7 项。</span>}
+        {parts.length > 7 && <span role="status">{tr("已识别 {0} 项分工，请选出本次执行的 7 项。", parts.length)}</span>}
         {!!unassigned.length && (
-          <span role="status">还有 {unassigned.length} 份资料待分配，可在对应分工中勾选或添加分工。</span>
+          <span role="status">{tr("还有 {0} 份资料待分配，可在对应分工中勾选或添加分工。", unassigned.length)}</span>
         )}
         <Button type="button" variant="primary" disabled={!valid} loading={busy} onClick={submit}>
-          开始协作
+          {tr("开始协作")}
         </Button>
       </div>
     </section>
@@ -263,7 +264,7 @@ function downstream(b: TaskBoard, key: string) {
     for (const t of b.tasks) if (t.spec.depends.some((k) => keys.has(k))) keys.add(t.spec.key);
   return keys;
 }
-const states: Record<string, string> = {
+const states: Record<string, string> = localizedLabels({
   queued: "已委派",
   running: "正在执行",
   blocked: "等前置结果",
@@ -276,7 +277,7 @@ const states: Record<string, string> = {
   interrupted: "已中断",
   superseded: "已更新",
   completed: "已完成",
-};
+});
 export function Progress({ chat, board, refresh }: { chat: string; board: string; refresh: () => void }) {
   const { me, token } = useAuth();
   const resource = useAsync(
@@ -319,7 +320,7 @@ export function Progress({ chat, board, refresh }: { chat: string; board: string
       const members = [...new Set(b.tasks.map((t) => t.spec.owner))].map((bot_id) => ({
         bot_id,
         allow_files: false,
-        role: bot_id === b.coordinator ? "协调" : "协作",
+        role: bot_id === b.coordinator ? tr("协调") : tr("协作"),
       }));
       setSaved(
         await api.post<BotTeam>("/v1/teams", token!, { name, coordinator_id: b.coordinator, members, allow_files: false })
@@ -330,34 +331,34 @@ export function Progress({ chat, board, refresh }: { chat: string; board: string
   const files = b.tasks.filter((t) => t.spec.kind === "write" && t.state === "review");
   const title = complete
     ? files.length
-      ? "文件已生成"
-      : "只读分析已汇总"
+      ? tr("文件已生成")
+      : tr("只读分析已汇总")
     : b.state === "cancelled"
-    ? "协作已停止"
+    ? tr("协作已停止")
     : b.state === "stopping"
-    ? "正在停止协作"
+    ? tr("正在停止协作")
     : b.tasks.some((t) => ["approval", "held", "budget"].includes(t.state))
-    ? "协作 · 等你决定"
+    ? tr("协作 · 等你决定")
     : b.state === "paused"
-    ? "协作已暂停"
-    : "协作中";
+    ? tr("协作已暂停")
+    : tr("协作中");
   const download = (id: string, filename: string) =>
     run(() => downloadFile("/v1/boards/" + b.id + "/files/" + id, token!, filename));
   const rows = b.tasks.map((t, index) => {
     const { spec: s, runs } = t,
       latest = runs.at(-1);
-    const label = s.key === "summary" ? "汇总" : t.owner_name;
-    const adjust = t.state === "failed" ? "调整并重试" : "改要求";
+    const label = s.key === "summary" ? tr("汇总") : t.owner_name;
+    const adjust = t.state === "failed" ? tr("调整并重试") : tr("改要求");
     return (
       <div key={s.key} className="ws-delegate-part up-stack">
         <div className="up-row">
           <strong>{label}</strong>
-          <span>{t.state === "review" ? (s.kind === "write" ? "文件已生成" : "已完成") : states[t.state]}</span>
+          <span>{t.state === "review" ? (s.kind === "write" ? tr("文件已生成") : tr("已完成")) : states[t.state]}</span>
           {writable && runs.length <= s.retries && !["cancelled", "stopping"].includes(b.state) && (
             <button
               type="button"
               className="up-link"
-              aria-label={adjust + " · " + (s.key === "summary" ? "汇总" : "分工 " + (index + 1) + " · " + label)}
+              aria-label={adjust + " · " + (s.key === "summary" ? tr("汇总") : tr("分工 ") + (index + 1) + " · " + label)}
               onClick={() => {
                 edit(s.key);
                 reason("");
@@ -368,48 +369,48 @@ export function Progress({ chat, board, refresh }: { chat: string; board: string
           )}
         </div>
         <span>{s.goal}</span>
-        {t.feedback && <span>本次调整 · {t.feedback}</span>}
+        {t.feedback && <span>{tr("本次调整 · {0}", t.feedback)}</span>}
         {s.depends.length > 0 && (
           <small>
-            依据 ·{" "}
+            {tr("依据 ·")}{" "}
             {s.depends
               .map((k) => {
                 const task = b.tasks.find((x) => x.spec.key === k)!;
                 const i = task.runs.findIndex((r) => latest?.versions.includes(r.id));
-                return task.owner_name + (i >= 0 ? ` 第 ${i + 1} 版` : "");
+                return task.owner_name + (i >= 0 ? tr(" 第 {0} 版", i + 1) : "");
               })
-              .join("、")}
+              .join(tr("、"))}
           </small>
         )}
-        {t.sources.length > 0 && <small>资料 · {t.sources.map((v) => v.name).join("、")}</small>}
+        {t.sources.length > 0 && <small>{tr("资料 · {0}", t.sources.map((v) => v.name).join(tr("、")))}</small>}
         {t.reason && t.state !== "blocked" && <span>{t.reason}</span>}
         {writable && t.state === "approval" && (
           <div className="up-row">
-            <span>仅在本次协作生成 {s.path}</span>
+            <span>{tr("仅在本次协作生成 ")}{s.path}</span>
             <Button type="button" disabled={busy} onClick={() => action("approve", s.key)}>
-              允许生成
+              {tr("允许生成")}
             </Button>
           </div>
         )}
         {writable && t.state === "held" && (
           <Button type="button" disabled={busy} onClick={() => action("resume", s.key)}>
-            继续这一步
+            {tr("继续这一步")}
           </Button>
         )}
         {!!runs.length && (
           <details>
-            <summary>查看过程 · {runs.length} 次</summary>
-            <p>交付要求 · {s.condition}</p>
+            <summary>{tr("查看过程 · {0} 次", runs.length)}</summary>
+            <p>{tr("交付要求 · {0}", s.condition)}</p>
             {runs.map((r, i) => (
               <div key={r.id} className="up-stack">
                 <small>
-                  第 {i + 1} 版 · {states[r.state]} · {r.model} · {r.estimated ? "约 " : ""}
+                  {tr("第 {0} 版 · {1} · {2} · ", i + 1, states[r.state], r.model)}{r.estimated ? tr("约 ") : ""}
                   {r.tokens} tokens {r.cost_usd != null ? " · $" + r.cost_usd.toFixed(6) : ""}
                 </small>
                 {r.summary && <div className="up-body">{r.summary}</div>}
                 {r.output && (
                   <button type="button" className="up-link" onClick={() => download(r.id, r.output!)}>
-                    下载 {r.output}
+                    {tr("下载 {0}", r.output)}
                   </button>
                 )}
               </div>
@@ -420,14 +421,14 @@ export function Progress({ chat, board, refresh }: { chat: string; board: string
     );
   });
   return (
-    <section id={"delegation-" + board} aria-label="协作进度" className="ws-delegation up-stack">
+    <section id={"delegation-" + board} aria-label={tr("协作进度")} className="ws-delegation up-stack">
       <div className="up-row up-spread">
         <strong>
           {title} · {b.coordinator_name}
         </strong>
         {!complete && b.state !== "cancelled" && (
           <button type="button" disabled={busy} onClick={() => action("cancel")}>
-            停止协作
+            {tr("停止协作")}
           </button>
         )}
       </div>
@@ -435,27 +436,27 @@ export function Progress({ chat, board, refresh }: { chat: string; board: string
         const r = t.runs.at(-1)!;
         return (
           <button key={r.id} type="button" className="up-link" onClick={() => download(r.id, r.output!)}>
-            下载 {r.output} · 第 {t.runs.length} 版
+            {tr("下载 ")}{r.output}{tr(" · 第 {0} 版", t.runs.length)}
           </button>
         );
       })}
       {complete ? (
         <details>
-          <summary>来源与各自过程 · {b.tasks.length - 1} 项分工</summary>
+          <summary>{tr("来源与各自过程 · {0} 项分工", b.tasks.length - 1)}</summary>
           {rows}
           {writable &&
             (saved ? (
               <Link className="up-link" to={"/teams/" + saved.id}>
-                查看「{saved.name}」
+                {tr("查看「{0}」", saved.name)}
               </Link>
             ) : (
               <details>
-                <summary>保存为常用团队</summary>
-                <span>保存成员和分工，资料权限在群内另行选择。</span>
+                <summary>{tr("保存为常用团队")}</summary>
+                <span>{tr("保存成员和分工，资料权限在群内另行选择。")}</span>
                 <div className="up-row">
-                  <Input aria-label="团队名称" maxLength={64} value={name} onChange={(e) => setName(e.target.value)} />
+                  <Input aria-label={tr("团队名称")} maxLength={64} value={name} onChange={(e) => setName(e.target.value)} />
                   <Button type="button" disabled={busy || !name.trim()} onClick={save}>
-                    保存团队
+                    {tr("保存团队")}
                   </Button>
                 </div>
               </details>
@@ -467,38 +468,38 @@ export function Progress({ chat, board, refresh }: { chat: string; board: string
       {active && (
         <div className="up-stack">
           <label className="up-field">
-            给{active.owner_name}的新要求
+            {tr("给{0}的新要求", active.owner_name)}
             <Textarea rows={2} value={feedback} maxLength={500} onChange={(e) => reason(e.target.value)} />
           </label>
           <span>
-            重新安排 ·{" "}
+            {tr("重新安排 ·")}{" "}
             {b.tasks
               .filter((t) => affected.has(t.spec.key))
-              .map((t) => (t.spec.key === "summary" ? "汇总" : t.owner_name) + (t.state === "review" ? "（已完成）" : ""))
-              .join("、")}
+              .map((t) => (t.spec.key === "summary" ? tr("汇总") : t.owner_name) + (t.state === "review" ? tr("（已完成）") : ""))
+              .join(tr("、"))}
           </span>
           {b.tasks.some((t) => !affected.has(t.spec.key)) && (
             <span>
-              保留 ·{" "}
+              {tr("保留 ·")}{" "}
               {b.tasks
                 .filter((t) => !affected.has(t.spec.key))
                 .map((t) => t.owner_name)
-                .join("、")}
+                .join(tr("、"))}
             </span>
           )}
           <div className="up-row">
             <Button type="button" loading={busy} disabled={!feedback.trim()} onClick={() => action("revise", key)}>
-              应用新要求
+              {tr("应用新要求")}
             </Button>
             <button type="button" onClick={() => edit("")}>
-              取消
+              {tr("取消")}
             </button>
           </div>
         </div>
       )}
       {writable && b.tasks.some((t) => t.state === "budget") && b.budget < 2000000 && (
         <Button type="button" disabled={busy} onClick={() => action("budget")}>
-          预算提高到 {Math.min(2000000, b.budget * 2)} tokens 并继续
+          {tr("预算提高到 {0} tokens 并继续", Math.min(2000000, b.budget * 2))}
         </Button>
       )}
       {(error || resource.error) && <ErrorBanner message={error || resource.error!} onRetry={resource.reload} />}
