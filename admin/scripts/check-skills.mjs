@@ -86,7 +86,8 @@ async function verify(ctx, ui) {
  const savedSkill=await ctx.request('/skills/wency-csv');
  assert.match(savedSkill.content,/按项目分组/);
  assert.doesNotMatch(savedSkill.content,/metadata:|^---/);
- await pc.getByRole('link',{name:'技能版本',exact:true}).click();
+ await pc.getByRole('row').getByText('wency-csv',{exact:true}).waitFor();
+ await pc.getByRole('navigation',{name:'技能管理'}).getByRole('link',{name:'技能版本',exact:true}).click();
  await selected.click();
  await button(pc,'复制为个人技能').click();
  await button(copy,'创建技能').click();

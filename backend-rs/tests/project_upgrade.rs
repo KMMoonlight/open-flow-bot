@@ -186,7 +186,7 @@ async fn account_export_links_versions_without_console_or_device_secrets() {
              VALUES('main-device','default','private-sub-marker','r1','Asia/Shanghai');
            INSERT INTO model_charges VALUES('one','default','d',2,1),('two','default','d',3,0),('other','member','d',7,1);"#,
     ).execute(&pool).await.unwrap();
-    let entries = db::library::list(&mut *pool.acquire().await.unwrap(), "default")
+    let entries = db::library::list(&mut pool.acquire().await.unwrap(), "default")
         .await
         .unwrap();
     assert_eq!(entries.len(), 1);
