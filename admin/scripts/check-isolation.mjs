@@ -199,16 +199,19 @@ async function accounts(ctx,info){
 }
 
 async function restore(ctx,file,marker){
- const {root,request,owner,alice}=ctx;
+ const {root,alice}=ctx;
  const data=join(root,'data'), dest=join(root,'restored');
  const sub=join(data,'workspace',alice.user_id);
  await symlink(join(data,'db','agent.db'),join(sub,'test-link'));
- const backup=await request('/backups',{},owner);
- assert.equal(backup.integrity,'ok');assert.ok(backup.path.startsWith(await realpath(data)));
- assert.equal((await request('/backups/'+backup.path.split('/').pop()+'/verify',null,owner)).integrity,'ok');
- await mkdir(dest);
  const binary=fileURLToPath(new URL('../../backend-rs/target/debug/admin',import.meta.url));
- execFileSync(binary,['restore',backup.path],{cwd:dest,encoding:'utf8',env:{
+ const created=execFileSync(binary,['backup'],{cwd:data,encoding:'utf8',env:{
+    PATH:process.env.PATH,HOME:data,DATA_DIR:data,SNAPSHOTS_DIR:join(data,'snapshots'),
+ }});
+ const backupPath=created.match(/backup written to (.+)/)?.[1]?.trim();
+ assert.ok(backupPath && backupPath.startsWith(await realpath(data)));
+ assert.match(created,/integrity: ok/);
+ await mkdir(dest);
+ execFileSync(binary,['restore',backupPath],{cwd:dest,encoding:'utf8',env:{
     PATH:process.env.PATH,HOME:dest,DATA_DIR:dest,SNAPSHOTS_DIR:join(dest,'snapshots'),ADMIN_RESTORE_CONFIRM:'1',
  }});
  const restored=new DatabaseSync(join(dest,'db','agent.db'),{readOnly:true});

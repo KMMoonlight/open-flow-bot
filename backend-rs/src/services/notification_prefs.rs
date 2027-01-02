@@ -1,13 +1,12 @@
-use chrono::{DateTime, TimeZone, Utc};
+use chrono::{DateTime, Utc};
 use chrono_tz::Tz;
 use serde_json::{Value, json};
 use sqlx::SqlitePool;
 
-use crate::services::settings::{raw_user_settings, setting_truthy};
+use crate::services::settings::raw_user_settings;
 
 #[derive(Debug, Clone)]
 pub struct Prefs {
-    pub push_enabled: bool,
     pub muted: Vec<String>,
     pub quiet_start: Option<(u32, u32)>,
     pub quiet_end: Option<(u32, u32)>,
@@ -18,7 +17,6 @@ pub struct Prefs {
 impl Default for Prefs {
     fn default() -> Self {
         Self {
-            push_enabled: true,
             muted: Vec::new(),
             quiet_start: None,
             quiet_end: None,
@@ -30,7 +28,6 @@ impl Default for Prefs {
 
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
 pub struct NotificationPrefsView {
-    pub push_enabled: bool,
     pub muted_types: Vec<String>,
     pub quiet_hours_start: Option<String>,
     pub quiet_hours_end: Option<String>,
@@ -67,7 +64,6 @@ impl Prefs {
 
     pub fn view(&self) -> NotificationPrefsView {
         NotificationPrefsView {
-            push_enabled: self.push_enabled,
             muted_types: self.muted.clone(),
             quiet_hours_start: self.quiet_start.map(|(h, m)| format!("{h:02}:{m:02}")),
             quiet_hours_end: self.quiet_end.map(|(h, m)| format!("{h:02}:{m:02}")),
@@ -78,7 +74,6 @@ impl Prefs {
 
     pub fn to_json(&self) -> Value {
         json!({
-            "push_enabled": self.push_enabled,
             "muted_types": self.muted,
             "quiet_hours_start": self.quiet_start.map(|(h, m)| format!("{h:02}:{m:02}")),
             "quiet_hours_end": self.quiet_end.map(|(h, m)| format!("{h:02}:{m:02}")),
@@ -95,9 +90,6 @@ pub async fn load(db: &SqlitePool, user_id: &str) -> Result<Prefs, sqlx::Error> 
 
 pub fn from_settings(raw: &std::collections::HashMap<String, String>) -> Prefs {
     let mut prefs = Prefs::default();
-    if let Some(value) = raw.get("notify_push_enabled") {
-        prefs.push_enabled = setting_truthy(value) || value.trim().is_empty();
-    }
     if let Some(value) = raw.get("notify_muted_types") {
         prefs.muted = parse_list(value);
     }
@@ -148,44 +140,10 @@ fn parse_clock(value: &str) -> Option<(u32, u32)> {
     (hour < 24 && minute < 60).then_some((hour, minute))
 }
 
-pub async fn push_allowed(db: &SqlitePool, user_id: &str, kind: &str) -> bool {
-    let Ok(prefs) = load(db, user_id).await else {
-        return true;
-    };
-    if !prefs.push_enabled || prefs.is_muted(kind) {
-        return false;
-    }
-    let now = Utc::now();
-    if prefs.in_quiet_hours(now) {
-        return false;
-    }
-    if prefs.daily_limit <= 0 {
-        return true;
-    }
-    let start = day_start(prefs.timezone, now);
-    let count: i64 = crate::db::notifications::count_since(db, user_id, &start)
-        .await
-        .unwrap_or(0);
-    count <= prefs.daily_limit
-}
-
-fn day_start(tz: Tz, now: DateTime<Utc>) -> String {
-    let local = now.with_timezone(&tz);
-    let midnight = local
-        .date_naive()
-        .and_hms_opt(0, 0, 0)
-        .unwrap_or_else(|| local.naive_local());
-    match tz.from_local_datetime(&midnight) {
-        chrono::LocalResult::Single(value) => value
-            .with_timezone(&Utc)
-            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-        _ => now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::TimeZone;
     use std::collections::HashMap;
 
     fn settings(pairs: &[(&str, &str)]) -> HashMap<String, String> {

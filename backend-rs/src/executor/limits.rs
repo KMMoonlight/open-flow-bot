@@ -322,7 +322,6 @@ pub(super) async fn control(
         let mut live = ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
         match action {
             "suspend" | "stop" => {
-                super::workbench::stop_previews(scope);
                 if action == "suspend" {
                     std::fs::write(&roots.marker, b"1").map_err(ApiError::internal)?;
                 }

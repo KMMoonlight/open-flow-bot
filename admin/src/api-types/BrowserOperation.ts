@@ -1,1 +1,0 @@
-export type BrowserOperation = { operation: string, ticket: string | null, site: string | null, remember: boolean | null, member: string | null, account: string | null, hours: number | null, key: string | null, text: string | null, x: number | null, y: number | null, };

@@ -8,14 +8,8 @@ const engine = {
   review: true,
   redo: true,
   features: [
-    "web_push",
     "camera_capture",
-    "webdav_documents",
     "memory_control",
-    "team_boards",
-    "board_parallel",
-    "project_sharing",
-    "project_sessions",
   ],
   apiEnv: () => ({ TURN_PAUSE_ENABLED: "1", SIDE_QUESTIONS_ENABLED: "1" }),
   releaseAll() {
@@ -115,7 +109,7 @@ await fixture(
       .first()
       .waitFor();
     assert.equal(await field(pc, "消息内容").inputValue(), local);
-    await button(pc, "更多成果操作").last().click();
+    await hidden(button(pc, "更多成果操作"));
     for (const name of ["再做一次", "引用回复", "继续修改", "保存为技能", "记住偏好"]) await hidden(button(pc, name));
     assert.equal(await field(pc, "消息内容").inputValue(), local);
     assert.equal(await materials(pc).count(), 0);
@@ -123,25 +117,16 @@ await fixture(
       "PASS Journey 2 one explicit submission with both files, no sign-off, search by conversation title, original position and next draft"
     );
     await mobile.goto(new URL(chat, mobile.url()).href);
-    await button(mobile, "更多成果操作").last().click();
-    const panel = mobile.getByRole("region", { name: "成果操作" });
-    for (const action of ["分享与交接", "收起"])
-      await withinScreen(button(panel, action));
-    await hidden(button(panel, "创建计划"));
-    await hidden(button(panel, "发送文档"));
-    await capture(ctx, mobile, "ux12-actions", ".ws-result-actions");
-    await button(panel, "收起").click();
+    await field(mobile, "消息内容").waitFor();
+    await hidden(button(mobile, "更多成果操作"));
     await field(mobile, "消息内容").fill("@开发 比较成本，@审查 核对依据");
-    await button(mobile, "安排协作").click();
-    const plan = mobile.getByRole("region", { name: "安排协作" });
-    await withinScreen(button(plan, "开始协作"));
-    await button(plan, "返回输入框").click();
+    await hidden(button(mobile, "安排协作"));
     assert.equal(await field(mobile, "消息内容").inputValue(), "@开发 比较成本，@审查 核对依据");
     await noDecision(ctx);
     assert.equal(received.length, 1);
     assert.equal((await request(chat + "/messages")).messages.filter((m) => m.role === "user").length, 1);
     console.log(
-      "PASS Journey 3 desktop result actions scoped by account, return from collaboration, original input and single model call"
+      "PASS Journey 3 retired actions absent, original input and single model call"
     );
     const requestBox = field(mobile, "消息内容");
     await requestBox.fill("帮我整理交期");

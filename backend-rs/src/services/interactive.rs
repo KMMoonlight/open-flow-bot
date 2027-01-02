@@ -41,14 +41,11 @@ pub(crate) async fn prepare(
         }
         files.push(file);
     }
-    let scope = db::workbench::bound(&state.db, user, conversation)
+    let scope = db::history::bound_worktree(&state.db, user, conversation)
         .await?
         .map(|tree| format!("{user}/{tree}"))
         .unwrap_or_else(|| user.to_owned());
-    let mut targets = if input.text.contains('@')
-        && state.config.teams_for(user)
-        && state.config.permits("team_boards", user)
-    {
+    let mut targets = if input.text.contains('@') && state.config.teams_for(user) {
         let bots = db::bots::active_names(&state.db, user).await?;
         super::context_refs::references(&input.text, &bots)
     } else {
@@ -324,7 +321,7 @@ pub(crate) async fn submit(
             Err(QueueError::CapacityBudget) => {
                 tx.rollback().await?;
                 super::alerts::Alert::Tokens
-                    .set(&state.db, Some(&state.config), user, &ctx.bot_id, true)
+                    .set(&state.db, user, &ctx.bot_id, true)
                     .await;
                 return Err(QueueError::CapacityBudget);
             }

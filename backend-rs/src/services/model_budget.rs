@@ -55,20 +55,13 @@ impl Policy {
 struct AccountProvider {
     task: Option<super::task_budget::Task>,
     db: SqlitePool,
-    config: Arc<crate::config::Config>,
     user: String,
     inner: Arc<dyn Provider>,
 }
-pub(crate) fn for_user(
-    db: &SqlitePool,
-    config: &Arc<crate::config::Config>,
-    user: &str,
-    inner: Arc<dyn Provider>,
-) -> Arc<dyn Provider> {
+pub(crate) fn for_user(db: &SqlitePool, user: &str, inner: Arc<dyn Provider>) -> Arc<dyn Provider> {
     Arc::new(AccountProvider {
         task: super::task_budget::current(),
         db: db.clone(),
-        config: config.clone(),
         user: user.into(),
         inner,
     })
@@ -150,7 +143,7 @@ impl Provider for AccountProvider {
                 task.settle(amount, 0).await?;
             }
             super::alerts::Alert::Cost
-                .set(&self.db, Some(&self.config), &self.user, "account", true)
+                .set(&self.db, &self.user, "account", true)
                 .await;
             let _ = super::audit::record(
                 &self.db,
@@ -164,7 +157,7 @@ impl Provider for AccountProvider {
         }
         if policy.daily > 0 {
             super::alerts::Alert::Cost
-                .set(&self.db, Some(&self.config), &self.user, "account", false)
+                .set(&self.db, &self.user, "account", false)
                 .await;
         }
         let (sender, mut rx) = mpsc::channel(32);

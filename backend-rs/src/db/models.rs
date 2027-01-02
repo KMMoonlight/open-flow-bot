@@ -120,13 +120,6 @@ pub(crate) struct MessageSlice {
     pub reasoning_json: Option<String>,
 }
 
-#[derive(Clone, Debug, FromRow)]
-pub(crate) struct EventCursor {
-    pub conversation_id: Option<String>,
-    pub turn_id: Option<String>,
-    pub message_seq: Option<i64>,
-}
-
 #[derive(Debug, sqlx::FromRow, serde::Serialize)]
 pub struct ConversationRow {
     pub id: String,
@@ -139,8 +132,8 @@ pub struct ConversationRow {
     pub archived_at: Option<String>,
 }
 
-pub const DEVICE_COLUMNS: &str = "id, user_id, name, platform, token_hash, push_token, \
-push_provider, created_at, last_seen_at, revoked_at, ws_ack_seq";
+pub const DEVICE_COLUMNS: &str =
+    "id, user_id, name, platform, token_hash, created_at, last_seen_at, revoked_at, ws_ack_seq";
 
 #[derive(Debug, sqlx::FromRow)]
 pub struct DeviceRow {
@@ -149,8 +142,6 @@ pub struct DeviceRow {
     pub name: String,
     pub platform: String,
     pub token_hash: String,
-    pub push_token: Option<String>,
-    pub push_provider: Option<String>,
     pub created_at: String,
     pub last_seen_at: Option<String>,
     pub revoked_at: Option<String>,

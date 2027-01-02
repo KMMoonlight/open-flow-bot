@@ -19,7 +19,6 @@ import { useAsync } from "@/hooks";
 import type { Bot, ConversationSummary } from "@/types";
 import type { BotTeam } from "@/api-types/BotTeam";
 import type { ExecutionPage } from "@/api-types/ExecutionPage";
-import type { ProjectSummary } from "@/api-types/ProjectSummary";
 import { TaskPopups } from "./TaskPopups";
 import { activityChanged, useActivity } from "./activity";
 import { teamSources } from "./sharedTeams";
@@ -38,7 +37,6 @@ type WorkspaceState = {
   teams: BotTeam[];
   directoryLoading: boolean;
   directoryError: string | null;
-  projects: ProjectSummary[];
   conversations: ConversationSummary[];
   activeBot?: Bot;
   recentChats: ReturnType<typeof recentConversations>;
@@ -59,10 +57,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const trackExecutions = !!me?.execution_records_enabled;
   const gateway = !!me?.capabilities?.includes("desktop_gateway");
   const teamsEnabled = !!(me?.bot_teams_enabled || me?.has_bot_teams);
-  const projectsEnabled = !!me?.capabilities?.some(
-    (c) => c === "project_sharing" || c === "project_history",
-  );
-  const { feed: activity, popups, dismiss } = useActivity(token!, !!me?.capabilities?.includes("web_push"), trackExecutions, me!.user.id);
+  const { feed: activity, popups, dismiss } = useActivity(token!, trackExecutions, me!.user.id);
   const toast = useToast();
   const location = useLocation();
   const navigate = useNavigate();
@@ -96,17 +91,6 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const teams = useAsync(
     (signal) => teamsEnabled ? teamSources(token!, signal, gateway) : Promise.resolve({ groups: [], error: null }),
     [token, teamsEnabled, gateway],
-  );
-  const projects = useAsync<ProjectSummary[]>(
-    async (signal) => {
-      if (!projectsEnabled) return [];
-      try {
-        return await api.get<ProjectSummary[]>("/v1/projects", token!, undefined, signal);
-      } catch {
-        return [];
-      }
-    },
-    [token, projectsEnabled],
   );
   const params = new URLSearchParams(location.search);
   const botNames = useBotNames(bots.data);
@@ -190,22 +174,17 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
   const reloadBots = bots.reload;
   const reloadTeams = teams.reload;
-  const reloadProjects = projects.reload;
   const reloadConversations = conversations.reload;
   const reloadActive = activeFeed.reload;
   useEffect(() => {
     if (teamsEnabled && location.pathname.startsWith("/teams")) reloadTeams();
   }, [teamsEnabled, location.pathname, reloadTeams]);
-  useEffect(() => {
-    if (projectsEnabled && location.pathname.startsWith("/projects")) reloadProjects();
-  }, [projectsEnabled, location.pathname, reloadProjects]);
   const refresh = useCallback(() => {
     reloadBots();
     if (teamsEnabled) reloadTeams();
-    if (projectsEnabled) reloadProjects();
     reloadConversations();
     if (trackExecutions) reloadActive();
-  }, [reloadBots, reloadTeams, reloadProjects, reloadConversations, reloadActive, teamsEnabled, projectsEnabled, trackExecutions]);
+  }, [reloadBots, reloadTeams, reloadConversations, reloadActive, teamsEnabled, trackExecutions]);
   useEffect(() => {
     const visible = () => {
       if (!document.hidden) refresh();
@@ -222,7 +201,6 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       teams: teams.data?.groups ?? [],
       directoryLoading: bots.loading || teams.loading,
       directoryError: bots.error ?? teams.error ?? teams.data?.error ?? null,
-      projects: projects.data ?? [],
       conversations: conversations.data ?? [],
       botPresence,
       summaryOnly,
@@ -254,7 +232,6 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       teams.data,
       teams.loading,
       teams.error,
-      projects.data,
       conversations.data,
       conversations.loading,
       conversations.error,

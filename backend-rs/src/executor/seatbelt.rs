@@ -102,24 +102,3 @@ pub fn env(
         cmd.env(k, v);
     }
 }
-
-pub fn cli(args: &mut [String]) -> Result<(), String> {
-    let Some(raw) = std::env::var_os("DEV_CLI_BINARY").filter(|v| !v.is_empty()) else {
-        return Ok(());
-    };
-    let bin = std::path::PathBuf::from(raw)
-        .canonicalize()
-        .map_err(|e| e.to_string())?;
-    if !bin.is_file() || !bin.starts_with("/Applications") {
-        return Err("expected installed CLI under /Applications".into());
-    }
-    let index = args
-        .iter()
-        .position(|s| s == "-p")
-        .ok_or("sandbox profile missing")?;
-    let name = serde_json::to_string(&bin.to_string_lossy()).map_err(|e| e.to_string())?;
-    args[index + 1].push_str(&format!(
-        "\n(allow file-read* file-map-executable (literal {name}))"
-    ));
-    Ok(())
-}

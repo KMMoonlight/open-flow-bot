@@ -6,7 +6,6 @@ import {
   Users,
   ArrowUpRight,
   Clock3,
-  FolderKanban,
   Blocks,
   Cable,
   Menu,
@@ -52,7 +51,6 @@ function Navigation({ onNavigate: leave, onSearch }: { onNavigate?: () => void; 
   const {
     bots,
     teams,
-    projects,
     botNames,
     botPresence,
     conversations,
@@ -68,14 +66,10 @@ function Navigation({ onNavigate: leave, onSearch }: { onNavigate?: () => void; 
   const [moreBots, setMoreBots] = useState(false);
   const inSkills = location.pathname.startsWith("/skills");
   const inJobs = location.pathname.startsWith("/jobs");
-  const inProjects = location.pathname.startsWith("/projects");
   const inTeams = location.pathname.startsWith("/teams");
   const createTeam = me?.bot_teams_enabled;
   const teamsEnabled = !!(me?.bot_teams_enabled || me?.has_bot_teams);
-  const projectsEnabled = !!me?.capabilities?.some(
-    (c) => c === "project_sharing" || c === "project_history",
-  );
-  const settings = settingsGroups(devMode, me?.capabilities).flatMap(group => group.links);
+  const settings = settingsGroups(devMode).flatMap(group => group.links);
   const inSettings = settings.some(item => item.to === location.pathname) || location.pathname.startsWith("/settings/");
   const sortedBots = bots
     .map((bot) => {
@@ -91,7 +85,6 @@ function Navigation({ onNavigate: leave, onSearch }: { onNavigate?: () => void; 
   const collapsedBots = sortedBots.filter((bot, index) => index < 6 || botUnread.has(bot.id) || botPresence.has(bot.id));
   const visibleBots = moreBots ? sortedBots : collapsedBots;
   const visibleTeams: ListedTeam[] = teams.slice(0, 6);
-  const visibleProjects = projects.slice(0, 5);
 
   return (
     <div ref={leave ? undefined : enterNavigation} className="ws-navigation">
@@ -157,7 +150,6 @@ function Navigation({ onNavigate: leave, onSearch }: { onNavigate?: () => void; 
                 : bot.description || tr("开始新对话");
             const isBotActive =
               !inTeams &&
-              !inProjects &&
               !inSkills &&
               !inJobs &&
               activeBot?.id === bot.id &&
@@ -213,11 +205,11 @@ function Navigation({ onNavigate: leave, onSearch }: { onNavigate?: () => void; 
             {moreBots ? tr("收起") : tr("其他助手 · {0}", bots.length - collapsedBots.length)}
           </button>
         )}
-        {(teamsEnabled || projectsEnabled) && (
+        {teamsEnabled && (
           <>
             <div className="ws-section-label ws-recent-label">
-              <Link to={teamsEnabled ? "/teams" : "/projects"} onClick={leave}>
-                {teamsEnabled ? tr("全部群聊") : tr("全部协作项目")}
+              <Link to="/teams" onClick={leave}>
+                {tr("全部群聊")}
               </Link>
               {createTeam && (
                 <Link to="/teams?new=1" onClick={leave}>
@@ -226,8 +218,7 @@ function Navigation({ onNavigate: leave, onSearch }: { onNavigate?: () => void; 
               )}
             </div>
             <nav ref={animateList} aria-label={tr("群聊")} className="ws-channel-list">
-              {teamsEnabled &&
-                visibleTeams.map((team) => (
+              {visibleTeams.map((team) => (
                   <NavLink
                     key={team.id}
                     to={team.my_status === "invited" ? "/teams" : `/teams/${team.id}`}
@@ -246,35 +237,6 @@ function Navigation({ onNavigate: leave, onSearch }: { onNavigate?: () => void; 
                     ) : null}
                   </NavLink>
                 ))}
-              {projectsEnabled &&
-                visibleProjects.map((project) => (
-                  <NavLink
-                    key={project.id}
-                    to={`/projects/${project.id}`}
-                    onClick={leave}
-                    title={project.title}
-                    className={({ isActive }) => `ws-channel-row ${isActive ? "is-active" : ""}`}
-                  >
-                    <FolderKanban size={15} strokeWidth={1.5} />
-                    <span>{project.title}</span>
-                  </NavLink>
-                ))}
-              {projectsEnabled && visibleProjects.length === 0 && !teamsEnabled && (
-                <NavLink
-                  to="/projects"
-                  end
-                  onClick={leave}
-                  className={({ isActive }) => `ws-channel-row ws-channel-muted ${isActive ? "is-active" : ""}`}
-                >
-                  <FolderKanban size={15} strokeWidth={1.5} />
-                  <span>{tr("协作项目")}</span>
-                </NavLink>
-              )}
-              {projectsEnabled && projects.length > 5 && (
-                <Link to="/projects" onClick={leave} className="ws-side-empty">
-                  {tr("全部协作项目 · {0}", projects.length)}
-                </Link>
-              )}
             </nav>
           </>
         )}

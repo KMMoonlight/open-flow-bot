@@ -9,23 +9,10 @@ impl ToolRegistry {
     pub(super) async fn skills_list(&self, context: &ToolCallContext) -> Result<Value, String> {
         let skills =
             SkillStore::new(self.context.config.skills_dir_for_user(&context.user_id)).list();
-        let mut entries: Vec<_> = skills
+        let entries: Vec<_> = skills
             .iter()
             .map(|skill| json!({"name": skill.name,"description": skill.description}))
             .collect();
-        let installed = crate::services::library::index(
-            &self.context.db,
-            &self.context.config,
-            &context.user_id,
-            &context.bot_id,
-        )
-        .await
-        .map_err(|e| e.to_string())?;
-        entries.extend(
-            installed
-                .into_iter()
-                .map(|(name, description)| json!({"name":name,"description":description})),
-        );
         Ok(json!({"skills":entries}))
     }
 
@@ -39,23 +26,6 @@ impl ToolRegistry {
             .get("name")
             .and_then(Value::as_str)
             .unwrap_or_default();
-        if name.starts_with("library/") {
-            if arguments
-                .get("path")
-                .and_then(Value::as_str)
-                .is_some_and(|p| !matches!(p, "" | "SKILL.md"))
-            {
-                return Err("请选择 SKILL.md".into());
-            }
-            return crate::services::library::view(
-                &self.context.db,
-                &self.context.config,
-                context,
-                name,
-            )
-            .await
-            .map_err(|e| e.to_string());
-        }
         let skill = skills
             .get(name)
             .ok_or_else(|| format!("skill not found: {name}"))?;

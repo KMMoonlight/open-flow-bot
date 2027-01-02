@@ -148,39 +148,6 @@ impl ExecutorClient {
         Ok(value)
     }
 
-    pub(crate) async fn workbench(
-        &self,
-        op: &crate::executor::workbench::Operation,
-    ) -> crate::error::ApiResult<Value> {
-        use crate::error::ApiError;
-        let unavailable =
-            || ApiError::ServiceUnavailable("正在等待工作区执行器，请稍后刷新。".into());
-        let res = self
-            .dispatch(
-                "/workbench",
-                Some(serde_json::to_vec(op).map_err(|_| unavailable())?),
-                Duration::from_secs(120),
-            )
-            .await
-            .map_err(|_| unavailable())?;
-        let status = res.status().as_u16();
-        let value = serde_json::from_slice::<Value>(res.body()).map_err(|_| unavailable())?;
-        let message = || {
-            value["detail"]
-                .as_str()
-                .unwrap_or("请核对工作区状态。")
-                .to_owned()
-        };
-        match status {
-            200 => Ok(value),
-            400 => Err(ApiError::BadRequest(message())),
-            409 => Err(ApiError::Conflict(message())),
-            404 => Err(ApiError::NotFound(message())),
-            429 => Err(ApiError::TooManyRequests(message())),
-            413 => Err(ApiError::PayloadTooLarge(message())),
-            _ => Err(unavailable()),
-        }
-    }
     pub async fn resources(&self, user: &str, action: &str) -> Result<Value, String> {
         self.post_with_timeout(
             "/resources",

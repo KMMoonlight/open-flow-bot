@@ -1,6 +1,6 @@
 mod actions;
 mod recall;
-mod sync;
+mod vectors;
 use crate::{
     auth::Device,
     config::Config,
@@ -69,7 +69,6 @@ pub struct ManagedMemory {
     pub replaces_id: Option<String>,
     pub history: Vec<MemoryOrigin>,
     pub scope: Vec<MemoryGrant>,
-    pub syncing: bool,
 }
 #[derive(Serialize, TS)]
 pub struct MemoryCenter {
@@ -78,8 +77,6 @@ pub struct MemoryCenter {
     pub revision: i64,
     pub inject: bool,
     pub available: bool,
-    pub pending_sync: usize,
-    pub external: bool,
 }
 #[derive(Deserialize, TS, Default)]
 #[serde(deny_unknown_fields)]
@@ -182,7 +179,6 @@ impl MemoryService {
         let (inject, revision) = store::prefs(&mut tx, u).await?;
         let mut entries = vec![];
         let now = now_iso();
-        let pending = store::pending(&mut tx, u).await?;
         for r in store::all(&mut tx, u, None).await? {
             let state = if r.pending {
                 "pending"
@@ -205,7 +201,6 @@ impl MemoryService {
                 replaces_id: r.replaces_id,
                 scope: store::grants(&mut tx, &r.row.id).await?,
                 history: store::changes(&mut tx, &r.row.id).await?,
-                syncing: pending.iter().any(|job| job.memory_id == r.row.id),
             });
         }
         let destinations = if self.config.teams_for(u) {
@@ -220,8 +215,6 @@ impl MemoryService {
             revision,
             inject,
             available: self.config.permits("memory_control", u),
-            pending_sync: pending.len(),
-            external: self.provider.enabled(),
         })
     }
     pub async fn edit(&self, d: &Device, e: MemoryEdit) -> ApiResult<MemoryReceipt> {
@@ -235,9 +228,6 @@ impl MemoryService {
             changed: 1,
         };
         match e.action.as_str() {
-            "sync" => {
-                result.changed = self.flush(u).await?;
-            }
             "reindex" => {
                 result.changed = self.reindex(u).await?;
             }

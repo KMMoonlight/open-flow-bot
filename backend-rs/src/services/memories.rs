@@ -5,7 +5,6 @@ use crate::agent::keys::{ApiKeyRing, send_with_keys};
 use crate::config::Config;
 use crate::db::now_iso;
 use crate::services::injection;
-use crate::services::memory_provider::MemoryProvider;
 
 pub(crate) fn temporary_request(content: &str) -> bool {
     static PRIVATE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
@@ -92,19 +91,12 @@ pub struct MemoryService {
     pub(super) db: SqlitePool,
     pub(super) config: std::sync::Arc<Config>,
     keys: ApiKeyRing,
-    pub(super) provider: MemoryProvider,
 }
 
 impl MemoryService {
     pub fn new(db: SqlitePool, config: std::sync::Arc<Config>) -> Self {
         let keys = ApiKeyRing::new(config.openai_keys());
-        let provider = MemoryProvider::new(config.clone());
-        Self {
-            db,
-            config,
-            keys,
-            provider,
-        }
+        Self { db, config, keys }
     }
 
     pub async fn add(
@@ -186,28 +178,6 @@ impl MemoryService {
         .map_err(|error| error.to_string())?;
         if !saved {
             return Err("此记忆已由用户更新或删除".into());
-        }
-        if self.provider.enabled() {
-            let provider = self.provider.clone();
-            let user_id = user_id.to_string();
-            let bot_id = bot_id.to_string();
-            let content = content.to_string();
-            let source = source.to_string();
-            let memory_id =
-                crate::db::memories::id_for_content(&self.db, &user_id, &bot_id, &content)
-                    .await
-                    .ok()
-                    .flatten()
-                    .unwrap_or_else(|| id.clone());
-            let id = memory_id;
-            tokio::spawn(async move {
-                if let Err(error) = provider
-                    .add(&user_id, &bot_id, &id, &content, &source)
-                    .await
-                {
-                    tracing::warn!(%error, "external memory write-through failed");
-                }
-            });
         }
         Ok(json!({"content": content, "source": source, "updated_at": now}))
     }
@@ -300,18 +270,6 @@ impl MemoryService {
         let row: MemoryRow = crate::db::memories::find(&self.db, id, user_id, bot_id)
             .await
             .map_err(|error| error.to_string())?;
-        if self.provider.enabled() {
-            let provider = self.provider.clone();
-            let user_id = user_id.to_string();
-            let bot_id = bot_id.to_string();
-            let id = row.id.clone();
-            let content = content.to_string();
-            tokio::spawn(async move {
-                if let Err(error) = provider.update(&user_id, &bot_id, &id, &content).await {
-                    tracing::warn!(%error, "external memory update failed");
-                }
-            });
-        }
         Ok(Some(MemoryResponse::new(&row, None)))
     }
 
@@ -362,18 +320,6 @@ impl MemoryService {
                 .await
                 .map_err(|error| error.to_string())?;
         let affected = ids.len() as u64;
-        if self.provider.enabled() {
-            for id in ids {
-                let provider = self.provider.clone();
-                let user_id = user_id.to_string();
-                let bot_id = bot_id.to_string();
-                tokio::spawn(async move {
-                    if let Err(error) = provider.delete(&user_id, &bot_id, &id).await {
-                        tracing::warn!(%error, "external memory delete failed");
-                    }
-                });
-            }
-        }
         Ok(affected)
     }
 
@@ -393,17 +339,6 @@ impl MemoryService {
         let deleted = crate::db::memories::delete_by_id(&self.db, id, user_id, bot_id)
             .await
             .map_err(|error| error.to_string())?;
-        if deleted && self.provider.enabled() {
-            let provider = self.provider.clone();
-            let user_id = user_id.to_string();
-            let bot_id = bot_id.to_string();
-            let id = id.to_string();
-            tokio::spawn(async move {
-                if let Err(error) = provider.delete(&user_id, &bot_id, &id).await {
-                    tracing::warn!(%error, "external memory delete failed");
-                }
-            });
-        }
         Ok(deleted)
     }
 
@@ -424,34 +359,6 @@ impl MemoryService {
         let mut results = self
             .search_local(user_id, bot_id, query, limit as i64)
             .await?;
-        if self.provider.enabled() {
-            match self.provider.search(user_id, bot_id, query, limit).await {
-                Ok(external) => {
-                    for content in external {
-                        if results.len() >= limit {
-                            break;
-                        }
-                        if results.iter().any(|hit| hit.content == content) {
-                            continue;
-                        }
-                        results.push(MemoryHit {
-                            id: None,
-                            content,
-                            source: "external".into(),
-                            source_conversation_id: None,
-                            has_embedding: false,
-                            embedding_model: None,
-                            score: None,
-                            created_at: None,
-                            updated_at: None,
-                        });
-                    }
-                }
-                Err(error) => {
-                    tracing::warn!(%error, "external memory search failed; using local memories");
-                }
-            }
-        }
         results.truncate(limit);
         Ok(results)
     }

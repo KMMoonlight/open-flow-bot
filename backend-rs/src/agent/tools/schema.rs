@@ -1,7 +1,5 @@
 use serde_json::Value;
 
-use crate::services::plugins;
-
 use super::ToolRegistry;
 use super::spec::{Exposure, TOOL_SPECS, ToolSpec};
 
@@ -21,7 +19,6 @@ impl ToolRegistry {
         if !deferred {
             schemas.extend(mcp_schemas);
         }
-        schemas.extend(plugins::tool_schemas());
         schemas
     }
 

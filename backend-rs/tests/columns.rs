@@ -109,7 +109,7 @@ async fn cli_export_columns_exist_in_the_schema() {
     }
 
     assert!(
-        checked >= 12,
+        checked >= 11,
         "只解析出 {checked} 条导出查询，抽取逻辑可能失效"
     );
     assert!(

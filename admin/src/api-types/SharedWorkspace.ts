@@ -1,1 +1,0 @@
-export type SharedWorkspace = { revision: number, enabled: boolean, budget: number, body: string, reference_name: string, reference_text: string, holder: string | null, expires_at: string | null, lease: string | null, mine: boolean, running: boolean, used: number, };

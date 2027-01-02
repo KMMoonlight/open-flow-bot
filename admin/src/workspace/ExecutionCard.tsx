@@ -1,7 +1,7 @@
 import { getLocale, tr } from "@/i18n";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Code2, ArrowUpRight, Clock3, Layers3 } from "lucide-react";
+import { ArrowUpRight, Clock3, Layers3 } from "lucide-react";
 import { api, ApiError } from "@/api";
 import type { ExecutionDetail } from "@/api-types/ExecutionDetail";
 import type { ExecutionSummary } from "@/api-types/ExecutionSummary";
@@ -110,8 +110,6 @@ export function ExecutionDialog({ info, close, inChat }: {
       <div className="ws-exec-actions">
         {me?.task_review_enabled && !live(item) && (item.has_changes || item.review_status || item.verification || data.files.some(f=>!f.input)) &&
           <Link className="ws-exec-more" onClick={close} to={taskLink({conversation_id:item.conversation_id,turn_id:item.id},true)}>{tr("查看交付")}</Link>}
-        {me?.capabilities?.includes("workbench") && <Link className="ws-exec-more" onClick={close}
-          to={`/conversations/${item.conversation_id}?turn=${item.id}&workbench=1`}><Code2 size={16} strokeWidth={1.5}/>{tr("工作台")}</Link>}
       </div>
       {item.incomplete && <p className="ws-incomplete">{tr("部分记录")}</p>}
       <dl className="ws-exec-facts">

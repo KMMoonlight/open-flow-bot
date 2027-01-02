@@ -76,7 +76,6 @@ pub async fn update(
         "always_allow_commands",
         "deny_commands",
         "scheduler_paused",
-        "notify_push_enabled",
         "notify_muted_types",
         "notify_quiet_hours_start",
         "notify_quiet_hours_end",
@@ -231,11 +230,6 @@ pub async fn update(
         &body,
         "scheduler_paused",
         "scheduler_paused must be a boolean",
-    )?;
-    normalized.flag(
-        &body,
-        "notify_push_enabled",
-        "notify_push_enabled must be a boolean",
     )?;
     normalized.list(
         &body,

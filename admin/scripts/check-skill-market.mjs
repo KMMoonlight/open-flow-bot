@@ -26,7 +26,6 @@ function form(source, files = {}, options = {}) {
 }
 let tool, output, prompts, modelRequest;
 const engine = {
-  features: ["skill_versions"],
   releaseAll() {},
   apiEnv: () =>
     process.env.SKILL_TEST_GITHUB || process.env.SKILL_TEST_SH
@@ -71,7 +70,7 @@ async function apiTest({ request, bob, restart, dev, conversation, upload }) {
     "notes/requirements.txt": "example",
   };
   assert.deepEqual(await list(), { catalog: [], installed: [] });
-  assert.deepEqual((await request("/skill-library")).templates, []);
+  assert.deepEqual((await request("/skill-library")).entries, []);
   for (const action of ["preview", "install"]) {
     await request(endpoint + "/" + action, form("market:wency-csv"), { status: 400 });
   }

@@ -2,7 +2,7 @@ import { tr, translateLabel } from "@/i18n";
 import { animateList } from "@/components/listMotion";
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { FolderOpen, Camera, ArrowUp, Cloud, Files, History, Loader2, Paperclip, Plus, X } from "lucide-react";
+import { FolderOpen, Camera, ArrowUp, Files, History, Loader2, Paperclip, Plus, X } from "lucide-react";
 import { invalidate } from "@/hooks";
 import { DesktopProject, FolderChip } from "./DesktopProject";
 import { desktop } from "@/desktop/bridge";
@@ -19,7 +19,6 @@ import type { Caret, DraftFile } from "./drafts";
 import { distinctFileLabel, preparingFile, type AddFiles } from "./materials";
 import "./composer.css";
 
-const DocumentImport=lazy(()=>import("./Documents").then(m=>({default:m.DocumentImport})));
 const SavedFiles=lazy(()=>import("./SavedFiles").then(m=>({default:m.SavedFiles})));
 
 export function Composer({ commands, planning, newChat, starting, botId, models, text, onChange, onSubmit, placeholder, label, submitting, blocked, working, taskAction, taskTools, uploading, attachments = [], onAttach, onRemove, queueing, queueNote, allowTyping, direct, onAlternateSubmit, resumeCommand, caret, onCaret, missing = [], context, separateAction, showInstructions }: {
@@ -92,12 +91,11 @@ export function Composer({ commands, planning, newChat, starting, botId, models,
     wasWorking.current = working;
   }, [localFolders, working]);
   const [library,setLibrary]=useState(false);
-  const [documents,showDocuments]=useState(false);
   const [cursorPos, setCursorPos] = useState(0);
   const [mentionIndex, setMentionIndex] = useState(0);
   const [mentionDismissed, setMentionDismissed] = useState<string | null>(null);
   useEffect(() => {
-    if (text || separateAction || locked || expanded || library || documents || models?.open) return;
+    if (text || separateAction || locked || expanded || library || models?.open) return;
     function shortcut(event: KeyboardEvent) {
       const input = field.current;
       if (event.key !== "/" || event.isComposing || event.keyCode === 229 || event.repeat ||
@@ -113,10 +111,10 @@ export function Composer({ commands, planning, newChat, starting, botId, models,
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [text, separateAction, locked, expanded, library, documents, models?.open, onChange]);
+  }, [text, separateAction, locked, expanded, library, models?.open, onChange]);
   const activeCursor = caret ? caret.end : Math.min(cursorPos, text.length);
   const restore = command?.name === "resume" && !command.argument && !!commands.resume;
-  const rawTrigger = !separateAction && !locked && !library && !documents && !(restore && /\s$/.test(text))
+  const rawTrigger = !separateAction && !locked && !library && !(restore && /\s$/.test(text))
     ? detectTrigger(text, activeCursor)
     : null;
   const triggerKey = rawTrigger ? `${rawTrigger.mode}:${rawTrigger.start}:${rawTrigger.query}` : null;
@@ -197,7 +195,7 @@ export function Composer({ commands, planning, newChat, starting, botId, models,
     });
   };
   const [intent,waitForReady]=useState<string|null>(null);
-  const changed=disabled||working||followUp||attachments.length||models?.open||library||documents||intent!==text;
+  const changed=disabled||working||followUp||attachments.length||models?.open||library||intent!==text;
   if(intent!==null&&changed)waitForReady(null);
   useEffect(()=>{
     if(intent===null)return;
@@ -275,7 +273,6 @@ export function Composer({ commands, planning, newChat, starting, botId, models,
     keyboard.current = detail === 0;
     setExpanded(next);
     setLibrary(false);
-    showDocuments(false);
     models?.toggle(false);
   };
   const closeLibrary=()=>{setLibrary(false);field.current?.focus();};
@@ -292,18 +289,16 @@ export function Composer({ commands, planning, newChat, starting, botId, models,
     <form className="ws-composer" data-drop={over || undefined} onKeyDown={e=>{
         if(e.key!=="Escape"||e.nativeEvent.isComposing)return;
         if (library) closeLibrary();
-        else if (documents) { showDocuments(false); field.current?.focus(); }
         else if (expanded) { close(); trigger.current?.focus(); }
         else return;
         e.stopPropagation();
       }}
       onSubmit={e=>{
-        if(library||documents||disabled){e.preventDefault();return;}
+        if(library||disabled){e.preventDefault();return;}
         if(command && !(submitTask && command.argument)){e.preventDefault();runCommand();return;}
         if(opening){e.preventDefault();waitForReady(text);return;}
         waitForReady(null);onSubmit(e);
       }}>
-      {documents && <Suspense fallback={<p role="status">{tr("正在查看连接…")}</p>}><DocumentImport add={add} close={()=>{showDocuments(false);field.current?.focus();}}/></Suspense>}
       {library && <Suspense fallback={<p role="status">{tr("正在读取文件…")}</p>}><SavedFiles current={attachments} add={add} close={closeLibrary}/></Suspense>}
       {over&&<div className="ws-drop-hint" role="status">{tr("松开以添加文件")}</div>}
       {models?.error && !models.open && <ErrorBanner message={models.error} onRetry={models.retry} />}
@@ -347,7 +342,6 @@ export function Composer({ commands, planning, newChat, starting, botId, models,
               <button type="button" disabled={locked || full} onClick={() => pick()} aria-label={tr("选择本机文件")}><Paperclip size={18} strokeWidth={1.5} />{tr("本机")}</button>
               {localFolders && <button type="button" disabled={locked} onClick={showFolders}><FolderOpen size={18} strokeWidth={1.5} />{tr("工作文件夹")}</button>}
               <button type="button" disabled={locked || full} onClick={() => setLibrary(true)}><Files size={18} strokeWidth={1.5} />{tr("我的文件")}</button>
-              {me?.capabilities.includes("webdav_documents") && <button type="button" disabled={full} onClick={() => showDocuments(true)}><Cloud size={18} strokeWidth={1.5} />{tr("云端文档")}</button>}
               {me?.capabilities.includes("camera_capture") && <>
                 <input type="file" aria-label={tr("照片附件")} hidden ref={photo} accept="image/*" capture="environment" onChange={event => {
                   const file = event.currentTarget.files?.[0];
@@ -410,7 +404,7 @@ export function Composer({ commands, planning, newChat, starting, botId, models,
           const alternate = event.metaKey || event.ctrlKey;
           if (!alternate && window.matchMedia("(pointer: coarse)").matches) return;
           event.preventDefault();
-          if (event.repeat || library || documents) return;
+          if (event.repeat || library) return;
           if (working && alternate && !resumeCommand && !command) {
             if (!opening && !submitting && !uploading && !missing.length && hasText) onAlternateSubmit?.();
             return;

@@ -37,11 +37,9 @@
 | POST | `/v1/teams/{team_id}/messages` | 用户发言、选择成员、引用及发送附件 |
 | GET | `/v1/teams/{team_id}/files` | 按成员权限筛选群文件 |
 | GET/PATCH/DELETE | `/v1/teams/{team_id}/files/{file_id}` | 下载、固定或撤回群内副本 |
-| GET/POST | `/v1/goals` | 目标列表/新建；`?bot_id=&status=` |
 | GET/POST | `/v1/memories` | Bot 记忆列表/新增；`?bot_id=` |
 | GET | `/v1/memories/search?q=` | 语义/子串记忆检索 |
 | DELETE | `/v1/memories/{id}` | 删除记忆 |
-| PATCH/DELETE | `/v1/goals/{id}` | 更新状态/目标、删除 |
 | GET/PATCH/DELETE | `/v1/bots/{id}` | Bot 详情/更新/归档；`POST /v1/bots/{id}/restore` 恢复 |
 | GET/PUT | `/v1/bots/{id}/settings` | Bot 级设置与工具 allowlist（覆盖用户级设置） |
 | GET/POST | `/v1/conversations` | 会话列表或新建。查询支持 `bot_id`、`limit`、`offset` 和 `summary_only=true`（简短脱敏标题，消息预览为空）。默认按更新时间倒序。`pinned_first=true` 时先按 `pinned_at` 倒序列出置顶对话，再按更新时间倒序列出其余对话，最后分页 |
@@ -93,7 +91,6 @@
 | GET/POST | `/v1/files` | 文件列表（`q` 按文件名匹配字面子串，`id` 精确定位本人文件，筛选后按 `limit`/`offset` 分页）/上传（multipart，≤50MB） |
 | GET/DELETE | `/v1/files/{id}` | 下载（支持 Range）/删除未附加文件 |
 | GET | `/v1/files/{id}/text` | 读取提取后的文档文本（分页） |
-| GET | `/v1/sync?since_seq=` | 断线增量同步 |
 | GET/PUT | `/v1/settings` | 账号头像 `user_avatar`、模型、审批、执行步数、每日 token 预算、成本单价、忙时发送偏好 `busy_send_mode` |
 | GET/POST | `/v1/model-choices` | GET 返回模型 ID `model`、显示名称 `name`、合并服务声明、型号匹配与管理员配置的模型能力、可选的 `efforts` 和初始 `effort`，`allow_manual` 表示账号服务未获取到列表时可手填助手模型。POST 的 `choice` 只传 `provider`、`model`、`effort`，设为 `null` 恢复跟随助手 |
 | GET | `/v1/secrets` | 凭证名称列表（不返回值） |
@@ -116,11 +113,10 @@
 | POST | `/v1/lifecycle-hooks/{id}/test` | 用样例事件试跑钩子（不创建 turn） |
 | GET/PUT/DELETE | `/v1/browser/credentials` | 浏览器登录凭证库：列表（不返回密码）/按 `site` 保存/删除；密码只用于 `browser` 的 `vault` 填表 |
 | GET/POST | `/v1/mcp/servers` | MCP HTTP/stdio server；`POST /v1/mcp/call` |
-| GET | `/v1/heartbeat` | 心跳 |
 
 ### 事件与恢复
 
-共享群通过网关 WebSocket 接收事件，个人会话通过本机管道接收事件。重放窗口为 200 条，客户端应先调用对应的列表或详情接口补齐缺失记录。个人历史同步使用本机 `/v1/sync`。
+共享群通过网关 WebSocket 接收事件，个人会话通过本机管道接收事件。重放窗口为 200 条，客户端应先调用对应的列表或详情接口补齐缺失记录。个人历史消息通过 `/v1/conversations/{id}/messages` 分页读取。
 
 在原对话单独发送“继续”、“接着说”或 `/resume`，当 `can_resume=true` 且中断的操作结果明确时，输入框调用原回合的 `/resume`。恢复指令不写入下一轮消息或待发队列。具体追问、附件及针对某一版本的修改照常发送。交互回合在用户消息和附件落库后排队，或在下一次模型请求前保存检查点。模型输出进入工具批次后，本机工作区按请求保存执行状态。连续的内置读取最多并行四个，写入、移动和其余有副作用的调用按原顺序落库。恢复时复用已经保存的结果，被打断的读取可以重新发起。服务重启后，只能恢复当前用户会话末尾、没有待审批或待确认工具结果、没有被取消且检查点仍与最后一条完整消息匹配的回合。缺失检查点的旧记录和后台任务不能使用此入口。
 
@@ -309,7 +305,7 @@ Mac 默认开启消息队列。空闲且待发列表为空时使用 `POST …/tu
 
 筛选可以重叠。`status` 取自回合，`action` 取自已观察到的状态、提问与工具活动，完成后的延迟事件保留原终态。普通完成回合的 `review_status` 为 `null`。阅读、下载、批注和点击通知各自保留本身的含义。`first_message_seq` 用于跨越最近 200 条消息的窗口定位原始任务，`/conversations/{conversation_id}?turn={id}` 可以直接打开。
 
-**按决定查询**　`GET /v1/executions/decisions` 返回 [DecisionPage](../admin/src/api-types/DecisionPage.ts)。`items` 按更新时间倒序，`total` 是匹配的决定数量。同一回合里一个提问和一次写入分别计算。任务板只按最终交付签收一次，独立写入、预算和人工恢复各有入口。该列表也涵盖需要本人处理的待发队列、协作指令、已请求的投递及待核对回执。`review_only=true` 筛选个人签收与任务板最终验收。内容、版本和权限以打开后的原资源为准。
+**按决定查询**　`GET /v1/executions/decisions` 返回 [DecisionPage](../admin/src/api-types/DecisionPage.ts)。`items` 按更新时间倒序，`total` 是匹配的决定数量。同一回合里一个提问和一次写入分别计算。该列表也涵盖需要本人处理的待发队列、签收和中断恢复。`review_only=true` 筛选个人签收。内容、版本和权限以打开后的原资源为准。
 
 **原处与历史**　消息的可选 `delivery` 标记关联交付状态，工具回复的 `approval` 指向对应的处理记录。读取通知记录时核对 `approval_status` 与 `review_status`。对话内审批、单项详情和管理概览按同一有效期与处理状态计算。Web 端提交审批时携带 `version`，过期或已有结果返回 `409`。历史客户端仍可按原有审批 ID 提交。详见[第二轮验收](product-upgrade-v2-acceptance.md)。
 
@@ -384,7 +380,7 @@ Content-Type: application/json
 
 也可以一次点名多位，例如“请和产品、审查讨论发布计划，产品列步骤，审查核对回滚条件，你帮我定一个方案”。请使用同一账号下有效助手的名称。同名时先把名称改得便于区分。没有点名其他助手时，系统不会把问题广播给其他助手。
 
-- 沿用 `BOT_TEAMS_ENABLED` 和 `BOT_TEAMS_USER_IDS`，可独立于任务板使用。账号、发起助手和接收助手的工具策略均须允许 `bot_message`。主模型需要支持工具调用，执行步数至少两步。只在交互单聊中开放，沿用原回合的执行记录、停止和用量统计。
+- 沿用 `BOT_TEAMS_ENABLED` 和 `BOT_TEAMS_USER_IDS`。账号、发起助手和接收助手的工具策略均须允许 `bot_message`。主模型需要支持工具调用，执行步数至少两步。只在交互单聊中开放，沿用原回合的执行记录、停止和用量统计。
 - 每批由当前助手发送 1 至 4 条消息，每条最多 4000 字。受邀助手以自己的角色、模型和预算完成文本工作，可向同批参与者或发起助手发送问题和分工请求。答复自动传回提问方，主助手收到该批结果并汇总。每回合最多两批，每批最多 6 次成员模型请求，单次输出上限 1536 tokens。重复请求、无效接收者和超出上限的消息会计入未送达数。
 - 成员共享本批讨论文本和发言身份。本机工作区只将接收者自己的角色指令交给它，不自动转发私聊历史、记忆或附件。成员在讨论中只生成文本，工具调用和审批由主对话管理。成员回复中的 `@` 只作为正文。群聊的点名和权限保持原有规则。
 - 「执行过程 → 助手讨论」显示消息和回执，展开原始记录可查每次的模型和用量。暂停时等当前成员返回，尚未投递的消息列入未送达数。继续后主助手可根据已有答复汇总或再次联系成员。停止后结束本轮，需要继续时可重新发起讨论。
@@ -440,39 +436,21 @@ Content-Type: application/json
 共享群使用 `/v1/shared-teams`。群主在 Mac 选择公开身份、绑定本机助手，并按需授权群资料。私人记录、原群附件和本机映射保留在 Mac。网关按成员身份、授权和租期核对共享请求，重复提交按请求标识处理。
 
 <a id="upgrade-api"></a>
-### 任务板、日常工作与协作项目
+### 本机技能记录、记忆与资源
 
 以下路径均相对 `/v1`，通过 Mac 工作区私有管道调用。本机工作区根据已登录账号的功能和权限检查请求。数据结构见[内部协议](../backend-rs/openapi.json)，类型同步命令见[接口类型与 OpenAPI 同步](refactor-batch-6.md#修改响应字段)。写操作以响应中最新的版本为准。收到 409 时重新读取，保留用户草稿，核对差异后由用户再次提交。
 
 | 入口 | 方法和参数 | 返回与约束 |
 | --- | --- | --- |
-| `/teams/{team_id}/boards` | GET、POST `NewBoard` | 当前账号群聊里的任务板、结论和任务模板。创建时核对依赖、写入目标、成员权限与总预算。 |
-| `/boards/{id}/actions` | POST `BoardChange` | `approve`、`resume`、`budget`、`retry`、`accept`、`cancel`、`remember`。按 `revision` 提交，确认和保存结论核对交付版本。 |
-| `/boards/{id}/files/{run}`、`/board-notes/{id}` | GET 运行产物，DELETE 指定结论 | 下载指定不可变版本。删除结论保留原运行。 |
-| `/turns/{turn_id}/browser` | POST，字段 `operation` | 用 `view` 和 `frame` 查看。暂停后 `take`，设备票据用于 `click`、`type`、`press` 和 `scroll`。`prepare` 核对交还站点，`release` 交还，任务另行继续。`leave` 释放设备控制，`clear` 清理。 |
-| `/browser/logins` | GET 列表，DELETE `/browser/logins/{conversation_id}` | 当前账号主动保存的登录范围和期限，清除按对话执行。 |
-| `/reports`、`/reports/connections` | GET 汇总，POST 连接 | WebDAV 文档目录支持 `connect`、`test`、`disconnect`。历史 GitHub 和模拟连接仅支持断开。周期任务统一使用 `/jobs`。 |
-| `/reports/drafts/{id}` | POST `DraftChange` | 文档支持 `edit`、`confirm`、`send`、`reconcile`、`cancel`。新 WebDAV 文件以 `open-flow-bot-` 开头。核对回执时，若新文件名返回 404，再按旧前缀 `Wency-` 只读核对同一版本。旧周报仅在投递结果未知时允许 `reconcile`，核对已有回执。 |
-| `/file-checks`、`/file-checks/download` | POST `CheckFile`，GET 同名查询字段 | `kind=upload` 对应本人上传 ID，`turn` 对应交付回合和文件键，`board` 对应任务板和运行 ID。下载携带检查返回的 `sha256`。 |
-| `/turns/{turn_id}/workbench` | GET 面板，POST `DevAction` | `read`、`fork`、`save`、`check`、`commit`、`merge`、`terminal`、`cli`、`preview`、`status`、`input`、`stop`。写入带版本，提交与合并还需 `confirm` 匹配版本。运行位置由执行器决定。 |
-| `/skill-library` | GET 本账号版本记录，兼容字段 `templates` 为空数组。POST `SkillDraft` 需指定已验收的 `turn_id` 或 `board_id` | `POST /skill-library/{skill_id}` 支持 `repair`、`update`、`test`、`activate`、`disable`。试跑和授权后选择版本，`POST /skill-library/{skill_id}/run` 校验锁定版本和输入范围。 |
-| `/memory-control` | GET 中心，POST `MemoryEdit` | `create`、`edit`、`confirm`、`remove`、`inject`、`sync`、`reindex`。`GET /memory-control/uses/{task_id}` 查询实际使用的版本与作用范围。 |
+| `/skill-library` | GET 本账号历史版本 | 有记录时 `/v1/me` 返回 `skill_history`。可查看原文和试跑记录，复制到个人技能后独立编辑。 |
+| `/memory-control` | GET 中心，POST `MemoryEdit` | `create`、`edit`、`confirm`、`remove`、`inject`、`reindex`。`GET /memory-control/uses/{task_id}` 查询实际使用的版本与作用范围。 |
 | `/users/{user_id}/resources` | GET | 本人或管理员查看账号执行器和模型配额。 |
 
-<a id="project-api"></a>
-### 多人项目
-
-1. `GET /projects` 列出当前用户已加入的项目和待处理邀请。`POST /projects` 提交 `title` 和本人 `bot_id`。`GET /projects/{id}` 返回成员、当前队列、最近 60 条历史及复核与交接记录。带 `before` 请求更早的序号。待接受的用户仅能读取邀请摘要。
-2. `POST /projects/{id}` 的 `ProjectAction` 同时携带 `membership`、`revision` 和 `action`。负责人用 `invite` 指定 `invitee` 账号名和 `observer` 或 `executor` 角色。对方选择 `accept` 或 `decline`。`role`、`remove` 使用成员 ID，`leave` 退出项目。重邀会生成新 ID。
-3. `POST /projects/{id}/preview` 接收 `file_name` 与 `file_text`。检查预览后用 `publish` 提交原 `selection` 和 `digest`。正文上限 16000 字，支持 UTF-8 TXT、Markdown、CSV。`GET /projects/{id}/artifacts/{item}` 每次鉴权后返回共享副本。
-4. `message` 只发言。`submit` 进入待执行队列，`text` 最多 4000 字，可用 `related` 指定一份已发布的摘录、文件或结果。`edit`、`run` 和 `cancel` 传 `item` 与 `version`。项目同时最多一条运行、合计 32 条待处理请求。结果附申请成员与审批成员，状态与用量持久化。
-5. 使用 `POST /projects/{id}/exchanges/preview` 预览复核或交接，确认后向 `/projects/{id}/exchanges` 提交预览摘要。新建支持 `review` 和 `handoff`。旧分享及回执仍按当前权限查看。
-6. `GET /projects/{id}/changes?membership=…&revision=…` 最多长轮询 12 秒，只返回项目编号与版本。订阅每次检查都重新验证设备与成员身份。发生变化重新读取项目，401、403 或 404 时清空本地视图并结束订阅。历史页面与下载均以当前授权为准。
-
+历史项目、任务板、周报及文档数据保留在原库中。账号导出保留本人的项目贡献、任务板记录与周报数据。多人协作使用网关共享群 `/v1/shared-teams`。原任务的审批、文件、测试结果与修改操作仍从对话打开。
 
 ## 配置键与覆盖层
 
-[配置注册表](../backend-rs/src/config_center.rs)用 `apply_one` 应用覆盖，用 `field_value` 读取显示值。103 个键在这两处各有一个分支。网关使用 `gateway_key` 限定管理范围。42 个键由配置接口返回字段说明，包括供应商连接、OpenRouter 路由和请求限流。其他设置由 Mac 自己管理或供内部测试使用。
+[配置注册表](../backend-rs/src/config_center.rs)用 `apply_one` 应用覆盖，用 `field_value` 读取显示值。42 个键在这两处各有一个分支。网关使用 `gateway_key` 限定管理范围。42 个键由配置接口返回字段说明，包括供应商连接、OpenRouter 路由和请求限流。其他设置由 Mac 自己管理或供内部测试使用。
 
 管理员通过 `PUT /v1/config` 保存允许的覆盖值，传入 `null` 恢复环境值。网关启动时只加载支持的字段，写入其他键会返回 400。需要重启的改动按后台提示操作。
 
@@ -511,7 +489,7 @@ curl -sS -X PUT https://agent.example.com/v1/settings \
 
 **生效范围**　同名创建技能会保留原技能并返回重名提示，更新要单独发起。创建技能不运行脚本，也不授予连接权限。文件写入前比较目标内容，移动前检查源和目标，待办清空前在事务中核对条目。浏览器根据实际控件、表单、按键和来源判断，下载入口也检查它会点击的控件。执行前复查目标，发生变化时停止使用旧授权。工具参数里伪造的分级和快照会被替换。
 
-**外部工具**　桌面沙箱内置的 CSV 统计和时区换算按只读处理。系统核对本机执行环境、服务命令、启动参数和工具身份。同名外部服务仍按其可信声明分级，敏感参数优先触发审批。部署方可在可信插件清单的工具条目设置 `effect` 为 `read_only` 或 `reversible`。HTTP MCP 服务由 API 进程的环境变量 `WENCY_MCP_TOOL_EFFECTS` 指定，格式为 JSON 数组，例如 `[{"user_id":"u1","server_id":"s1","url":"https://example.org/mcp","tool":"lookup","effect":"read_only"}]`。修改环境变量后重启 API。账号、已启用的服务、地址和原始工具名需要全部匹配。仅有服务自报的 `readOnlyHint` 不会降低风险，明确的破坏性标记、风险参数或插件高风险命令优先。未配置、声明冲突和未识别的工具保留高风险。`tool_call` 展开后逐项检查。
+**外部工具**　桌面沙箱内置的 CSV 统计和时区换算按只读处理。系统核对本机执行环境、服务命令、启动参数和工具身份。同名外部服务仍按其可信声明分级，敏感参数优先触发审批。HTTP MCP 服务由 API 进程的环境变量 `WENCY_MCP_TOOL_EFFECTS` 指定，格式为 JSON 数组，例如 `[{"user_id":"u1","server_id":"s1","url":"https://example.org/mcp","tool":"lookup","effect":"read_only"}]`。修改环境变量后重启 API。账号、已启用的服务、地址和原始工具名需要全部匹配。仅有服务自报的 `readOnlyHint` 不会降低风险，明确的破坏性标记或风险参数优先。未配置、声明冲突和未识别的工具保留高风险。`tool_call` 展开后逐项检查。
 
 **识别边界**　文件规则覆盖显式凭证路径，例如 `.env`、私钥、`.ssh`、`.aws`，示例配置 `.env.example` 等除外。命令判断依据已识别的命令和参数，页面判断依据当前控件及表单，二者都不能完整推断任意脚本或网站内部行为。对普通文档、提示词或技能正文中提到的操作，在实际调用时再分级。
 
@@ -616,22 +594,11 @@ DELETE /v1/memories/{id}
 - 可用 `POST /v1/search/index?limit=50` 分批补索引历史消息
 - 旧 `MEMORY.md` 仍然会注入上下文，兼容已有数据
 - 上下文超过阈值时优先用模型生成摘要，失败回退到原来的截取式摘要
-- `MEMORY_PROVIDER=http`（或 `rest` / `external`）时同时使用外部长期记忆服务；`MEMORY_PROVIDER_URL` 是服务根地址，`MEMORY_PROVIDER_KEY` 作为 `Authorization: Bearer` 发送，超时由 `MEMORY_PROVIDER_TIMEOUT_SECONDS` 控制。本地 SQLite 记忆始终是权威来源，服务需要实现三个 JSON 端点：
-  - `POST {base}/search`，body `{"user_id":"...","bot_id":"...","query":"...","limit":N}`，返回数组，或 `{"results":[...]}` / `{"memories":[...]}`，每项为字符串或至少包含 `content` 的对象；
-  - `POST {base}/memories`，body `{"id":"<本地记忆 id>","user_id":"...","bot_id":"...","content":"...","source":"...","timestamp":"..."}`，用于新增/upsert（不支持 update/delete 的服务可按 `id` 覆盖）；
-  - `POST {base}/memories/update` 和 `POST {base}/memories/delete`，body 同上（delete 只带 `id`/`user_id`/`bot_id`/`timestamp`），用于记忆编辑和删除的镜像。
-  写穿是后台 best-effort：网络错误、429 和 5xx 会退避重试最多 3 次，最终失败只记录警告；本地记忆、turn 和工具结果不受影响。外部结果会先经过与本地记忆相同的注入/凭证筛查，再以 `source: "external"` 与本地结果合并去重；写入同样先筛查。
+- 记忆使用本地 SQLite 存储。配置嵌入模型后，索引和召回使用本地保存的向量。
 
 ### Goals
 
-```bash
-GET    /v1/goals?bot_id=&status=
-POST   /v1/goals                  {"conversation_id":"...","objective":"...","status":"active"}
-PATCH  /v1/goals/{id}             {"objective":"...","status":"completed"}
-DELETE /v1/goals/{id}
-```
-
-状态：`active` / `paused` / `completed` / `cancelled`。当前会话的 active goals 变化时以一次性 note 附在当轮 user message 上（不修改 system prompt，避免击穿 prompt 前缀缓存）。
+通过当前会话的 `goal` 工具创建、列出、更新或删除目标。状态包括 `active` / `paused` / `completed` / `cancelled`。当前会话的 active goals 变化时以一次性 note 附在当轮 user message 上（不修改 system prompt，避免击穿 prompt 前缀缓存）。
 
 ### Bot API
 
@@ -667,7 +634,7 @@ PUT /v1/bots/{id}/settings
 
 ## 本机工具扩展
 
-生命周期钩子和工具扩展在本机运行。每插件最多 16 个钩子、32 个工具，最多加载 32 个插件，全局插件工具最多 128 个。所有调用仍需通过参数预检和[操作风险检查](#助手操作风险分级)。
+生命周期钩子和 MCP 工具扩展在本机运行。所有调用仍需通过参数预检和[操作风险检查](#助手操作风险分级)。
 
 ## 工作区快照
 
@@ -806,7 +773,7 @@ description: 根据会议记录整理决定和待办事项。
 <a id="skill-market"></a>
 ## 技能市场和安装包
 
-侧栏「技能」的市场只显示 [skills.sh](https://skills.sh) 榜单。输入至少两个字符搜索，清空后回到榜单。外部服务中断时可在原处重试，也可使用已安装的技能、个人技能和本地导入。账号有版本记录时显示「技能版本」。`SKILL_VERSIONS_ENABLED` 控制已验收交付生成草稿和版本试跑、启用、更新。
+侧栏「技能」的市场只显示 [skills.sh](https://skills.sh) 榜单。输入至少两个字符搜索，清空后回到榜单。外部服务中断时可在原处重试，也可使用已安装的技能、个人技能和本地导入。账号有版本记录时显示「技能版本」。历史版本只读，可复制为个人技能，原记录保留。
 
 - 点击 skills.sh 结果标题查看原页面，点击「安装」直接添加。本机工作区读取 skills.sh 公开网页使用的榜单和搜索接口，首页缓存 5 分钟。榜单逐页加载，关键词搜索取前 100 条，保留来源为公开 GitHub 仓库且标识符合 open flow bot 命名规则的条目。安装从 `codeload.github.com` 读取默认分支，在仓库中按 SKILL.md 的 name 精确匹配。遇到同名目录时，改用 GitHub 目录链接指定目标。
 - 从 GitHub 安装可粘贴 `https://github.com/openai/skills`，在目录中选择 `skills/.curated/pdf`，或直接粘贴 [技能目录](https://github.com/openai/skills/tree/main/skills/.curated/pdf) 或对应的 SKILL.md 文件页。仓库根地址取默认分支，目录和文件链接使用地址中的单段分支、标签或提交号。私有仓库、名称含斜杠的分支或压缩后超过 32 MB 的仓库可改选本地技能文件夹。

@@ -110,8 +110,6 @@ impl Scheduler {
 
     pub async fn retention(&self) -> anyhow::Result<()> {
         let now = Utc::now();
-        crate::db::handoff::expire(&self.db).await?;
-        crate::db::expire_legacy_drafts(&self.db).await?;
         let mut total = 0u64;
         let rules = [
             (
@@ -528,13 +526,7 @@ impl Scheduler {
                 && crate::db::job_runs::last_two_failed(&self.db, &job.id).await?;
             if repeated || final_status == "completed" {
                 super::alerts::Alert::Job
-                    .set(
-                        &self.db,
-                        Some(&self.config),
-                        &job.user_id,
-                        &job.id,
-                        repeated,
-                    )
+                    .set(&self.db, &job.user_id, &job.id, repeated)
                     .await;
             }
         }

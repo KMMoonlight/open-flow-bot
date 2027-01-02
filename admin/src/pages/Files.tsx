@@ -4,7 +4,6 @@ import { FilePages, useFilePage } from "@/workspace/FileList";
 import { useDevMode } from "@/devMode";
 import { useListParams } from "@/useListParams";
 import { Link } from "react-router-dom";
-import { checkable, FilePreview } from "@/workspace/FileCheck";
 import { useRef, useState } from "react";
 import {
   Download,
@@ -60,8 +59,7 @@ function fileTypeLabel(mime: string, name: string): string {
 
 export function FilesPage() {
   const { devMode } = useDevMode();
-  const { token: authToken,me } = useAuth();
-  const inspect = me?.capabilities?.includes("file_review") && document.documentElement.dataset.app === "workspace";
+  const { token: authToken } = useAuth();
   const token = authToken!;
   const toast = useToast();
   useDocumentTitle(tr("文件"));
@@ -69,26 +67,18 @@ export function FilesPage() {
 
   const { params, set, term, page: index, go, update: setParams } = useListParams();
   const selected = params.get("select");
-  const inspecting = params.get("preview");
   function closePreview() {
     setPreview(null);
-    if (inspecting) {
-      const next = new URLSearchParams(params);
-      next.delete("preview");
-      next.delete("sha");
-      setParams(next,{replace:true});
-    }
   }
-  const documents = me?.capabilities.some(k => ["webdav_documents", "document_history"].includes(k));
   const page = selected ? 0 : index;
   const files = useFilePage(token, term, page, selected);
   const rows = files.rows;
-  const inspectedFile = rows.find(row => row.id === inspecting && (!params.has("sha") || params.get("sha")===row.sha256));
 
   const [uploading, setUploading] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<StoredFile | null>(null);
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState<FileTextPayload | null>(null);
+  const inspectedFile = preview && rows.find(row => row.id === preview.file_id);
   const [previewing, setPreviewing] = useState(false);
 
   async function onPick(event: React.ChangeEvent<HTMLInputElement>) {
@@ -140,14 +130,7 @@ export function FilesPage() {
     }
   }
 
-  async function openPreview(file: StoredFile, textOnly = false) {
-    if (!textOnly && inspect && checkable(file.name)) {
-      const next = new URLSearchParams(params);
-      next.set("preview",file.id);
-      next.set("sha",file.sha256);
-      setParams(next);
-      return;
-    }
+  async function openPreview(file: StoredFile) {
     setPreviewing(true);
     try {
       const payload = await api.get<FileTextPayload>(
@@ -177,7 +160,6 @@ export function FilesPage() {
         title={tr("文件")}
         actions={
           <>
-            {documents && <Link className="app-link mr-1 text-action" to="/files/deliveries">{tr("文档投递")}</Link>}
             <Button variant="utility" icon={RefreshCw} aria-label={tr("刷新")} title={tr("刷新")}
               onClick={files.reload} loading={files.loading} />
             <Button
@@ -297,9 +279,9 @@ export function FilesPage() {
 
       {!files.loading && !files.error && <FilePages page={page} more={files.more} go={go} />}
       <Modal
-        open={Boolean(preview || inspecting)}
+        open={Boolean(preview)}
         onClose={closePreview}
-        title={preview?.name || inspectedFile?.name || tr("文件预览")}
+        title={preview?.name || tr("文件预览")}
         width="max-w-3xl"
         footer={
           <Button variant="primary" onClick={closePreview}>
@@ -307,12 +289,7 @@ export function FilesPage() {
           </Button>
         }
       >
-        {inspecting && inspectedFile && <Button className="mb-3" loading={previewing}
-          onClick={() => preview ? setPreview(null) : void openPreview(inspectedFile,true)}>
-          {preview ? tr("返回文件预览") : tr("查看提取的文本")}
-        </Button>}
-        {inspecting && preview?.file_id !== inspecting ? <FilePreview key={inspecting} name={inspectedFile?.name ?? ""}
-          source={{kind:"upload",id:inspecting,key:null,sha256:params.get("sha")}} /> : preview ? (
+        {preview ? (
           <div className="space-y-2">
             {preview.truncated && <p className="text-meta text-ink-muted" role="status">{tr("下载查看完整文件。")}</p>}
             {(devMode || !preview.mime.startsWith("text/")) && <details className="up-detail">

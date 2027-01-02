@@ -33,14 +33,6 @@ function applyLocale(next: Locale) {
       ? tr("OpenFlow 管理后台") : tr("OpenFlow：和你的助手一起完成任务");
   }
   listeners.forEach(listener => listener());
-  if (typeof window !== "undefined" && window.isSecureContext && "serviceWorker" in navigator && "caches" in window) {
-    void cacheNotification().catch(() => {});
-  }
-}
-
-async function cacheNotification() {
-  const cache = await window.caches.open("openflow-ui");
-  await cache.put("/notification-text", new Response(tr("有新的任务动态")));
 }
 
 function sync(event: StorageEvent) {

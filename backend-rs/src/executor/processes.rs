@@ -30,7 +30,6 @@ struct ProcessEntry {
     stdout: RingBuffer,
     stderr: RingBuffer,
     stdin: Option<ChildStdin>,
-    codex: Option<super::workbench::codex::Stream>,
 }
 
 #[derive(Default)]
@@ -72,18 +71,6 @@ impl ProcessRegistry {
         cwd: &Path,
         seconds: Option<u64>,
     ) -> Result<Value, String> {
-        self.launch(config, scope, command, cwd, seconds, None)
-            .await
-    }
-    pub(super) async fn launch(
-        &self,
-        config: &ExecutorConfig,
-        scope: &str,
-        command: &str,
-        cwd: &Path,
-        seconds: Option<u64>,
-        agent: Option<&super::workbench::codex::Launch<'_>>,
-    ) -> Result<Value, String> {
         if command.trim().is_empty() {
             return Err("command is required".into());
         }
@@ -113,20 +100,8 @@ impl ProcessRegistry {
                 }
             }
         }
-        let mut sandbox = sandbox_args(config, scope, command);
-        if config.sandbox_mode == super::SandboxMode::Seatbelt
-            && seconds.is_some()
-            && std::env::var("DEV_CLI_COMMAND").is_ok_and(|preset| preset.trim() == command)
-            && let Some(args) = sandbox.as_mut()
-        {
-            super::seatbelt::cli(args)?;
-        }
-        let mut schema = None;
-        let mut process = if let Some(cli) = agent {
-            let (command, file) = cli.command(sandbox.as_deref())?;
-            schema = file;
-            command
-        } else if let Some(args) = &sandbox {
+        let sandbox = sandbox_args(config, scope, command);
+        let mut process = if let Some(args) = &sandbox {
             let mut process = Command::new(super::seatbelt::BIN);
             process.args(args);
             process
@@ -159,24 +134,13 @@ impl ProcessRegistry {
                 process.env(key, proxy);
             }
         }
-        if let Some(cli) = agent {
-            cli.env(&mut process);
-        }
         let (mut child, lease) = super::limits::spawn(config, scope, &mut process)
             .await
             .map_err(|e| e.to_string())?;
         let pid = child.id();
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
-        let mut stdin = child.stdin.take();
-        if let Some(cli) = agent
-            && let Some(mut pipe) = stdin.take()
-        {
-            let input = cli.prompt.as_bytes().to_vec();
-            tokio::spawn(async move {
-                let _ = pipe.write_all(&input).await;
-            });
-        }
+        let stdin = child.stdin.take();
         let id = uuid::Uuid::new_v4().simple().to_string();
         let entry = Arc::new(Mutex::new(ProcessEntry {
             id: id.clone(),
@@ -190,7 +154,6 @@ impl ProcessRegistry {
             stdout: RingBuffer::default(),
             stderr: RingBuffer::default(),
             stdin,
-            codex: agent.map(|_| Default::default()),
         }));
         self.entries.lock().await.insert(id.clone(), entry.clone());
 
@@ -203,7 +166,6 @@ impl ProcessRegistry {
             drain(stderr, stderr_entry, false).await;
         });
         tokio::spawn(async move {
-            let _schema_guard = schema;
             let (status, reason) = if let Some(seconds) = seconds {
                 match tokio::time::timeout(std::time::Duration::from_secs(seconds), child.wait())
                     .await
@@ -317,17 +279,6 @@ impl ProcessRegistry {
         }
     }
 
-    pub(super) async fn running_in(&self, scope: &str) -> bool {
-        let entries: Vec<_> = self.entries.lock().await.values().cloned().collect();
-        for entry in entries {
-            let entry = entry.lock().await;
-            if entry.scope == scope && entry.status == "running" {
-                return true;
-            }
-        }
-        false
-    }
-
     pub(super) async fn has_running(&self, scope: &str) -> bool {
         let entries: Vec<_> = self.entries.lock().await.values().cloned().collect();
         for entry in entries {
@@ -397,11 +348,7 @@ async fn drain<R: AsyncRead + Unpin>(
             Ok(n) => {
                 let mut entry = entry.lock().await;
                 if stdout {
-                    if let Some(stream) = entry.codex.as_mut() {
-                        stream.push(&buffer[..n])
-                    } else {
-                        entry.stdout.push(&buffer[..n]);
-                    }
+                    entry.stdout.push(&buffer[..n]);
                 } else {
                     entry.stderr.push(&buffer[..n]);
                 }
@@ -424,9 +371,6 @@ fn entry_json(entry: &ProcessEntry, include_output: bool) -> Value {
         "stderr_truncated": entry.stderr.truncated,
     });
     if include_output {
-        if let Some(stream) = entry.codex.as_ref() {
-            value["codex"] = stream.receipt();
-        }
         value["stdout"] = Value::String(entry.stdout.text());
         value["stderr"] = Value::String(entry.stderr.text());
     }

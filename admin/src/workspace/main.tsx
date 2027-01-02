@@ -7,9 +7,4 @@ renderDesktop(
     <link rel="manifest" href="/manifest.webmanifest" />
     <WorkspaceApp />
   </>,
-  () => {
-    if (window.isSecureContext && "serviceWorker" in navigator) {
-      void navigator.serviceWorker.register("/worker.js", { scope: "/", updateViaCache: "none" }).catch(() => {});
-    }
-  },
 );

@@ -1,13 +1,10 @@
-use crate::{config::Config, db};
-use serde_json::json;
+use crate::db;
 use sqlx::SqlitePool;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Alert {
     Job,
-    Connection,
     Mcp,
-    Delivery,
     Tokens,
     Cost,
 }
@@ -20,20 +17,10 @@ impl Alert {
                 "计划连续运行失败",
                 "请查看最近两次运行记录，修正计划后可手动运行一次。",
             ),
-            Self::Connection => (
-                "alert.connection",
-                "服务授权需要更新",
-                "请在服务与凭证中核对账号和访问权限。",
-            ),
             Self::Mcp => (
                 "alert.mcp",
                 "服务连接异常",
                 "请核对服务地址和凭证，更新后刷新工具。",
-            ),
-            Self::Delivery => (
-                "alert.delivery",
-                "投递需要核对",
-                "原稿已保留。先核对目标回执，确认未送达后再试。",
             ),
             Self::Tokens => (
                 "alert.budget",
@@ -48,35 +35,9 @@ impl Alert {
         }
     }
 
-    pub(crate) async fn set(
-        self,
-        pool: &SqlitePool,
-        config: Option<&Config>,
-        user: &str,
-        target: &str,
-        active: bool,
-    ) {
-        let (kind, title, body) = self.content();
-        let result = self.change(pool, user, target, active).await;
-        match result {
-            Ok(Some(id)) => {
-                if let Some(config) = config {
-                    let (config, pool, user) = (config.clone(), pool.clone(), user.to_string());
-                    let deep_link = match self {
-                        Self::Job => format!("/jobs?runs={target}"),
-                        Self::Connection | Self::Mcp => "/connections".to_owned(),
-                        Self::Delivery => "/files/deliveries".to_owned(),
-                        Self::Tokens | Self::Cost => "/settings".to_owned(),
-                    };
-                    tokio::spawn(async move {
-                        let data = json!({"notification_id":id,"title":title,"body":body,"deep_link":deep_link});
-                        super::push::notify_event_if_allowed(&config, &pool, &user, kind, data)
-                            .await;
-                    });
-                }
-            }
-            Err(error) => tracing::warn!(%error,kind,"could not update account notification"),
-            _ => {}
+    pub(crate) async fn set(self, pool: &SqlitePool, user: &str, target: &str, active: bool) {
+        if let Err(error) = self.change(pool, user, target, active).await {
+            tracing::warn!(%error,kind=self.content().0,"could not update account notification");
         }
     }
 
@@ -98,22 +59,10 @@ impl Alert {
     }
 }
 
-pub(crate) async fn recover_deliveries(
-    db: &SqlitePool,
-    config: &Config,
-) -> Result<(), sqlx::Error> {
-    let rows = db::reports::uncertain_deliveries(db).await?;
-    for (user, id) in rows {
-        Alert::Delivery
-            .set(db, Some(config), &user, &id, true)
-            .await;
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Config;
     #[tokio::test]
     async fn alerts_merge_until_recovery_and_respect_mute() {
         let dir = tempfile::TempDir::new().unwrap();
@@ -158,11 +107,11 @@ mod tests {
         let activity = db::activity::unread(&db, "default", &[]).await.unwrap();
         assert_eq!(activity.len(), 1);
         assert_eq!(activity[0].id, reopened);
-        db::settings::set(&db, "default", "notify_muted_types", "alert.delivery")
+        db::settings::set(&db, "default", "notify_muted_types", "alert.mcp")
             .await
             .unwrap();
         assert!(
-            Alert::Delivery
+            Alert::Mcp
                 .change(&db, "default", "doc", true)
                 .await
                 .unwrap()

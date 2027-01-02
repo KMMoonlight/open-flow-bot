@@ -1,7 +1,4 @@
-use personal_agent_backend::{
-    config::Config,
-    db::{self, projects},
-};
+use personal_agent_backend::{config::Config, db};
 use serde_json::Value;
 use sqlx::SqlitePool;
 use std::{path::Path, process::Command};
@@ -65,7 +62,12 @@ fn export(tmp: &Path, user: &str) -> Value {
 async fn populated_c1_database_keeps_private_scopes_and_persists_after_restart() {
     let (tmp, cfg, pool) = migrate_from_c1().await;
     assert!(db::teams::has_history(&pool, "default").await.unwrap());
-    assert!(!projects::history(&pool, "default").await.unwrap());
+    assert!(
+        db::history::project_contributions(&pool, "default")
+            .await
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(count(&pool,"SELECT count(*) FROM memories WHERE id='old-memory' AND revision=1 AND confirmed_at IS NULL AND pending=0").await,1);
     assert_eq!(count(&pool, "SELECT count(*) FROM memory_grants").await, 0);
     assert_eq!(
@@ -133,7 +135,7 @@ async fn revocation_export_and_membership_deletion_keep_authorship() {
         assert!(!out.to_string().contains(s));
     }
     assert!(
-        projects::for_export(&pool, "observer")
+        db::history::project_contributions(&pool, "observer")
             .await
             .unwrap()
             .is_empty()
@@ -184,6 +186,13 @@ async fn account_export_links_versions_without_console_or_device_secrets() {
              VALUES('main-device','default','private-sub-marker','r1','Asia/Shanghai');
            INSERT INTO model_charges VALUES('one','default','d',2,1),('two','default','d',3,0),('other','member','d',7,1);"#,
     ).execute(&pool).await.unwrap();
+    let entries = db::library::list(&mut *pool.acquire().await.unwrap(), "default")
+        .await
+        .unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].versions[0].manifest.title, "CSV");
+    assert!(entries[0].versions[0].manifest.content.is_empty());
+    assert_eq!(entries[0].history[0].digest, "v1");
     let out = export(tmp.path(), "default");
     let info = &out["account_activity"];
     let rows = out["memories"].as_array().unwrap();
@@ -242,6 +251,7 @@ async fn upgrading_approval_scope_keeps_claimed_and_uncertain_delivery_keys() {
     let states = ["draft", "confirmed", "sending", "uncertain", "sent"];
     for state in states {
         let body = serde_json::json!({"state":state,"revision":4,"target":"team","body":"fixture",
+            "chat":{"conversation":"chat","seq":1,"turn":"turn","bot":"default","title":"doc"},
             "delivery_key":"original","approved_version":3,"confirmed_by":"device","confirmed_at":"time"});
         sqlx::query("INSERT INTO weekly_records VALUES('default','draft',?,?,'t')")
             .bind(state)

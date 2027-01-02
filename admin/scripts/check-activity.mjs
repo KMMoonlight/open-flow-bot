@@ -3,10 +3,8 @@ import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { fixture, until, button, field, capture, visible } from "./upgrade-fixture.mjs";
-let server, pendingJob;
-const pushes = [];
+let pendingJob;
 const provider = {
-  features: ["web_push"],
   releaseAll() {},
   async onRequest(messages, res) {
     const index = messages.findLastIndex(item => item.role === "user");
@@ -20,18 +18,6 @@ const provider = {
     const delta = {tool_calls:[{index:0,id:randomUUID(),type:"function",function:{name:"cronjob",arguments:JSON.stringify(args)}}]};
     res.writeHead(200,{"content-type":"text/event-stream"});
     res.end("data: "+JSON.stringify({choices:[{index:0,delta,finish_reason:"tool_calls"}]})+"\n\ndata: [DONE]\n\n");
-    return true;
-  },
-  apiEnv({ mock }) {
-    server = mock;
-    return { WEB_PUSH_TEST_ORIGIN: mock, WEB_PUSH_SUBJECT: "mailto:qa@example.org" };
-  },
-  async http(req, res) {
-    if (!req.url.startsWith("/push-test/")) return false;
-    let payload = "";
-    for await (const part of req) payload += part;
-    pushes.push(payload);
-    res.writeHead(201).end();
     return true;
   },
 };
@@ -52,16 +38,11 @@ await fixture(
       );
       return { t, item };
     };
-    await request(
-      "/web-push",
-      { action: "enable", endpoint: server + "/push-test/" + randomUUID(), timezone: "UTC" },
-      phone
-    );
+    await request("/web-push", {}, { ...phone, status: 404 });
     const original = await conversation("应收小计");
     const first = await send(original, "核对小计");
     const chat = original.split("/").at(-1);
     const counts = async () => (await fresh()).conversation_unread;
-    assert.equal((await fresh({ received: at() }, phone)).target, null);
     assert.deepEqual((await fresh({ seen: [first.item.id] }, bob)).conversation_unread, []);
     assert.deepEqual(await counts(), [{ conversation: chat, count: 1 }]);
     const next = await send(original, "继续整理");
@@ -88,45 +69,11 @@ await fixture(
     await row.getByLabel("2 条未读").waitFor();
     assert.equal(await row.count(), 1);
     await capture(ctx, handset, "ux06-summary", ".ws-conversation-item");
-    assert.deepEqual(pushes, []);
-    const device = (await request("/me", undefined, phone)).device_id;
-    const db = new DatabaseSync(join(ctx.root, "data/db/agent.db"));
-    try {
-      const legacy = db.prepare("INSERT INTO push_notices SELECT device_id,?,revision,unixepoch() FROM web_subscriptions WHERE device_id=?");
-      for (const item of [first.item, next.item]) assert.equal(legacy.run(item.id, device).changes, 1);
-    } finally {
-      db.close();
-    }
-    assert.equal((await fresh({ received: at() }, phone)).target, null);
-    assert.equal((await fresh({ received: at() })).target, null);
-    const worker = await handset
-      .context()
-      .waitForEvent("serviceworker", { timeout: 500 })
-      .catch(() => handset.context().serviceWorkers()[0]);
-    assert.ok(worker);
     await fresh({ seen: [next.item.id] });
     assert.deepEqual(await counts(), [{ conversation: chat, count: 1 }]);
     await row.getByLabel("1 条未读").waitFor({ timeout: 11000 });
     await unreadLink(handset, 1).waitFor();
-    const destination = await worker.evaluate(async () => {
-      let url = "";
-      self.clients.matchAll = async () => [];
-      self.clients.openWindow = async (path) => {
-        url = path;
-      };
-      const event = new Event("notificationclick");
-      let done;
-      Object.assign(event, {
-        notification: { timestamp: Date.now(), close() {} },
-        waitUntil: (v) => {
-          done = v;
-        },
-      });
-      self.dispatchEvent(event);
-      await done;
-      return url;
-    });
-    assert.match(destination, /^\/notifications\/open\/\d+$/);
+    const destination = original + "?turn=" + first.t.id;
     const base = new URL(handset.url()).origin;
     await handset.goto(base + destination);
     await handset.waitForURL("**" + original + "?turn=" + first.t.id);
@@ -139,7 +86,7 @@ await fixture(
     await field(handset, "消息内容").waitFor();
     await handset.goto("about:blank");
     console.log(
-      "PASS UX06.1 legacy push click, current device, one conversation badge, one exact historical answer and back to latest"
+      "PASS UX06.1 conversation link, current device, one conversation badge, one exact historical answer and back to latest"
     );
 
     const focus = await conversation("另外一份计划");
@@ -173,7 +120,6 @@ await fixture(
     assert.equal(await desktop.locator(".ws-hub-link .ws-unread-dot, .ws-bot-row .ws-unread-dot").count(), 0);
     assert.equal(await field(desktop, "消息内容").inputValue(), "保留这一份");
     assert.ok(await field(desktop, "消息内容").evaluate((el) => el === document.activeElement));
-    assert.deepEqual(pushes, []);
     assert.equal((await fresh({ decisions: true })).decisions, 0);
     await capture(ctx, desktop, "ux06-away");
     await handset.addInitScript((path) => {
@@ -208,9 +154,8 @@ await fixture(
     await unread.waitFor({ state: "hidden", timeout: 11000 });
     assert.deepEqual(await counts(), []);
     assert.equal(await field(desktop, "消息内容").inputValue(), "保留这一份");
-    assert.deepEqual(pushes, []);
     console.log(
-      "PASS UX06.2 blur and covered replies keep unread, focused draft survives updates, one unread mark, one popup without duplicate system push, cross-device visible receipt"
+      "PASS UX06.2 blur and covered replies keep unread, focused draft survives updates, one unread mark, one popup, cross-device visible receipt"
     );
 
     await handset.goto("about:blank");
@@ -227,7 +172,6 @@ await fixture(
     assert.doesNotMatch(await assistantList(desktop).innerText(), /运行中|待确认|待回答/);
     assert.equal(await assistantList(desktop).getByRole("img", { name: "运行中" }).count(), 0);
     assert.equal(new URL(desktop.url()).searchParams.get("approval"),q.item.approval);
-    await until(() => pushes.length === 1, "urgent decision keeps notification policy");
     await until(async () => !(await fresh()).items.some((i) => i.id === q.item.id), "saw the question on the phone", 12000);
     assert.equal((await fresh({ decisions: true })).decisions, 1);
     const approval = await request("/approvals/" + q.item.approval);
@@ -327,11 +271,11 @@ await fixture(
     await ctx.restart(true, { executions: false });
     await fresh({ seen: (await fresh()).items.map((i) => i.id) });
     await request("/notifications/" + first.item.id + "/unread", {});
-    const target = (await fresh({ received: at() }, phone)).target;
+    const target = (await fresh({}, phone)).items.find(item => item.id === first.item.id);
     assert.equal(target.turn, first.t.id);
     assert.ok(Number.isSafeInteger(target.message_seq) && target.message_seq > 0);
     const path = original + "?message=" + target.message_seq;
-    const basic = await page("/notifications/open/" + at(), false, false, phone, viewport);
+    const basic = await page(path, false, false, phone, viewport);
     await basic.waitForURL("**" + path);
     await visible(basic, "完成 核对小计");
     assert.equal(await field(basic, "消息内容").count(), 0);
@@ -340,7 +284,7 @@ await fixture(
     await visible(basic, "完成 继续整理");
     await field(basic, "消息内容").waitFor();
     console.log(
-      "PASS UX06.4 exact earlier answer from a legacy push after restart with history disabled, read across devices and back to latest"
+      "PASS UX06.4 exact earlier answer by message link after restart with history disabled, read across devices and back to latest"
     );
     const latest = url => url.pathname === "/v1" + original + "/messages" &&
       url.searchParams.get("before_seq") === String(Number.MAX_SAFE_INTEGER);
@@ -360,8 +304,7 @@ await fixture(
     console.log("PASS UX06.4 question receipt opens inline beyond the latest page with execution records disabled");
     await request(original, null, { method: "DELETE" });
     await request("/notifications/" + first.item.id + "/unread", {});
-    const lost = (await fresh({ received: at() }, phone)).target;
-    assert.equal(lost?.conversation ?? null, null);
+    assert.ok(!(await fresh({}, phone)).items.some(item => item.conversation === chat));
     assert.deepEqual(await counts(), []);
     await basic.goto(base + "/notifications/open/" + at());
     await basic.waitForURL("**/conversations");

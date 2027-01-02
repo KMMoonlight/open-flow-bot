@@ -202,8 +202,6 @@ export function DevicesPage() {
                         <td data-label={tr("状态")} className="whitespace-nowrap">
                           {device.revoked_at ? (
                             <Badge tone="red">{tr("已撤销")}</Badge>
-                          ) : device.has_push ? (
-                            <Badge tone="green">{tr("已开启推送")}</Badge>
                           ) : (
                             <span className="text-[13px] text-ink-muted">{tr("活跃")}</span>
                           )}

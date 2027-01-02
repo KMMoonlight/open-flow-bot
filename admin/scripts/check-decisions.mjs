@@ -11,7 +11,7 @@ const brief = "把会议安排浓缩成一句话";
 const versions = [];
 let barrier;
 const engine = {
-  realExecutor:true, review:true, features:["workbench"], commands:new Set(),
+  realExecutor:true, review:true, commands:new Set(),
   afterTool(){}, releaseAll(){barrier?.release();},
   async onRequest(messages,res) {
     const last=messages.findLastIndex(m=>m.role==="user");

@@ -34,12 +34,9 @@ pub async fn get(
     State(state): State<AppState>,
     _admin: Admin,
 ) -> ApiResult<Json<config_center::ConfigDescription>> {
-    let mut overrides = config_center::load_overrides(&state.db, &state.secrets)
+    let overrides = config_center::load_overrides(&state.db, &state.secrets)
         .await
         .map_err(ApiError::Internal)?;
-    if state.is_gateway() {
-        overrides.retain(|key, _| config_center::gateway_key(key));
-    }
     let config = Config::build_with(state.config.data_dir.clone(), &overrides)
         .map_err(|error| ApiError::Internal(error.to_string()))?;
     let pending = state
@@ -47,11 +44,7 @@ pub async fn get(
         .load(std::sync::atomic::Ordering::Relaxed);
     let description =
         config_center::describe(&config, &overrides, pending, state.secrets.enabled());
-    Ok(Json(if state.is_gateway() {
-        description.gateway()
-    } else {
-        description
-    }))
+    Ok(Json(description))
 }
 
 pub async fn update(
@@ -74,12 +67,9 @@ pub async fn update(
     let changed = config_center::save_overrides(&state.db, &state.secrets, &body.values)
         .await
         .map_err(ApiError::BadRequest)?;
-    let mut overrides = config_center::load_overrides(&state.db, &state.secrets)
+    let overrides = config_center::load_overrides(&state.db, &state.secrets)
         .await
         .map_err(ApiError::Internal)?;
-    if state.is_gateway() {
-        overrides.retain(|key, _| config_center::gateway_key(key));
-    }
     let config = Config::build_with(state.config.data_dir.clone(), &overrides)
         .map_err(|error| ApiError::Internal(error.to_string()))?;
 
@@ -107,11 +97,7 @@ pub async fn update(
         .load(std::sync::atomic::Ordering::Relaxed);
     let description =
         config_center::describe(&config, &overrides, pending, state.secrets.enabled());
-    Ok(Json(if state.is_gateway() {
-        description.gateway()
-    } else {
-        description
-    }))
+    Ok(Json(description))
 }
 
 pub async fn restart(

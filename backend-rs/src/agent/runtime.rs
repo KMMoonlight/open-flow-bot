@@ -10,7 +10,6 @@ use crate::config::Config;
 use crate::db::models::TurnRow;
 use crate::db::now_iso;
 use crate::events::EventBus;
-use crate::services::otel::OtelExporter;
 
 use super::providers::ProviderRouter;
 use super::tools::ToolRegistry;
@@ -80,7 +79,6 @@ pub struct AgentRuntime {
     pub config: Arc<Config>,
     pub bus: EventBus,
     pub providers: Arc<ProviderRouter>,
-    pub otel: OtelExporter,
     pub registry: Arc<ToolRegistry>,
     pub(crate) memory_snapshots: tokio::sync::Mutex<HashMap<String, MemorySnapshot>>,
     pub(crate) skill_snapshots: tokio::sync::Mutex<HashMap<String, MemorySnapshot>>,
@@ -94,7 +92,6 @@ impl AgentRuntime {
         config: Arc<Config>,
         bus: EventBus,
         providers: Arc<ProviderRouter>,
-        otel: OtelExporter,
         registry: Arc<ToolRegistry>,
     ) -> Arc<Self> {
         Self::with_queue(
@@ -102,7 +99,6 @@ impl AgentRuntime {
             config,
             bus,
             providers,
-            otel,
             registry,
             Arc::new(InProcessQueue),
         )
@@ -113,7 +109,6 @@ impl AgentRuntime {
         config: Arc<Config>,
         bus: EventBus,
         providers: Arc<ProviderRouter>,
-        otel: OtelExporter,
         registry: Arc<ToolRegistry>,
         queue: Arc<dyn TurnQueue>,
     ) -> Arc<Self> {
@@ -122,7 +117,6 @@ impl AgentRuntime {
             config,
             bus,
             providers,
-            otel,
             registry,
             memory_snapshots: tokio::sync::Mutex::new(HashMap::new()),
             skill_snapshots: tokio::sync::Mutex::new(HashMap::new()),
@@ -160,7 +154,7 @@ impl AgentRuntime {
 }
 
 pub(crate) fn is_unattended_origin(origin: &str) -> bool {
-    matches!(origin, "job" | "webhook" | "heartbeat" | "openai_api")
+    matches!(origin, "job" | "heartbeat")
 }
 
 pub(crate) fn edited_paths(call: &ToolCall) -> Vec<String> {
@@ -517,11 +511,9 @@ mod tests {
     }
 
     #[test]
-    fn unattended_origins_include_jobs_webhooks_and_heartbeats() {
+    fn unattended_origins_include_jobs_and_heartbeats() {
         assert!(is_unattended_origin("job"));
-        assert!(is_unattended_origin("webhook"));
         assert!(is_unattended_origin("heartbeat"));
-        assert!(is_unattended_origin("openai_api"));
         assert!(!is_unattended_origin("interactive"));
         assert!(!is_unattended_origin("subagent"));
     }
@@ -549,7 +541,6 @@ mod tests {
             config.clone(),
             crate::events::EventBus::new(),
             crate::agent::providers::ProviderRouter::new(&config),
-            crate::services::otel::OtelExporter::new(&config),
             Arc::new(crate::agent::tools::ToolRegistry::new(
                 crate::agent::tools::ToolContext {
                     config: config.clone(),

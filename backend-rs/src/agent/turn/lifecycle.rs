@@ -17,8 +17,6 @@ use crate::services::compression;
 use crate::services::hooks;
 use crate::services::memories::MemoryService;
 use crate::services::notifications;
-use crate::services::otel::{self, OtelExporter};
-use crate::services::push;
 use crate::services::redact;
 use crate::services::settings::{self, raw_user_settings};
 use crate::services::tokens;
@@ -358,7 +356,6 @@ impl AgentRuntime {
             )
             .await;
         let started = Instant::now();
-        let otel_start = otel::now_ns();
         let pre_blocked = if pre_blocked.is_none()
             && turn.origin == "interactive"
             && call.name == "memory"
@@ -617,31 +614,6 @@ impl AgentRuntime {
             || serde_json::from_str::<Value>(&result)
                 .map(|value| !value["error"].is_null())
                 .unwrap_or(false);
-        let span_id = OtelExporter::new_span_id();
-        let attributes = json!({
-            "turn.id": turn.id,
-            "conversation.id": turn.conversation_id,
-            "bot.id": turn.bot_id,
-            "tool.name": call.name,
-            "tool.status": if is_error { "error" } else { "ok" },
-            "duration_ms": duration_ms,
-        });
-        let otel = self.otel.clone();
-        let trace_id = turn.id.clone();
-        let parent_span_id = turn.id.get(..16).unwrap_or(&turn.id).to_string();
-        tokio::spawn(async move {
-            otel.record_span(crate::services::otel::SpanRecord {
-                trace_id: &trace_id,
-                span_id: &span_id,
-                parent_span_id: Some(&parent_span_id),
-                name: "tool",
-                start_ns: otel_start,
-                end_ns: otel::now_ns(),
-                attributes,
-                error: is_error,
-            })
-            .await;
-        });
         ToolExecution {
             call: call.clone(),
             result,
@@ -817,13 +789,6 @@ impl AgentRuntime {
                 "allow_skip": clarification_shape.as_ref().map(|shape| shape.allow_skip),
                 "timeout_seconds": clarification_shape.as_ref().map(|shape| shape.timeout_seconds),
                 "deep_link": format!("/approvals/{approval_id}"),
-            });
-            let config = self.config.clone();
-            let db = self.db.clone();
-            let user_id = turn.user_id.clone();
-            let notified = payload.clone();
-            tokio::spawn(async move {
-                push::notify_approval(&config, &db, &user_id, notified).await;
             });
             self.emit(turn, "approval.requested", payload.clone())
                 .await?;
@@ -1103,7 +1068,7 @@ impl AgentRuntime {
         if crate::db::turns::mark_failed(&self.db, &turn.id, message).await? == 0 {
             return Ok(());
         }
-        let notice = notifications::create_unless_muted(
+        let _ = notifications::create_unless_muted(
             &self.db,
             &turn.user_id,
             Some(&turn.bot_id),
@@ -1118,24 +1083,6 @@ impl AgentRuntime {
             }),
         )
         .await;
-        let config = self.config.clone();
-        let db = self.db.clone();
-        let user_id = turn.user_id.clone();
-        let push_payload = json!({
-            "notification_id":notice.as_ref().ok().and_then(Option::as_ref).map(|row|&row.id),
-            "turn_id": turn.id,
-            "conversation_id": turn.conversation_id,
-            "bot_id": turn.bot_id,
-            "error": message,
-            "deep_link": format!("/conversations/{}", turn.conversation_id),
-        });
-        tokio::spawn(async move {
-            if matches!(notice, Ok(None)) {
-                return;
-            }
-            push::notify_event_if_allowed(&config, &db, &user_id, "turn.failed", push_payload)
-                .await;
-        });
         let _ = audit::record_scoped(
             &self.db,
             None,
@@ -1156,7 +1103,7 @@ impl AgentRuntime {
         if crate::db::turns::mark_completed(&self.db, &turn.id).await? == 0 {
             return Ok(());
         }
-        let notice = notifications::create_unless_muted(
+        let _ = notifications::create_unless_muted(
             &self.db,
             &turn.user_id,
             Some(&turn.bot_id),
@@ -1171,23 +1118,6 @@ impl AgentRuntime {
             }),
         )
         .await;
-        let config = self.config.clone();
-        let db = self.db.clone();
-        let user_id = turn.user_id.clone();
-        let push_payload = json!({
-            "notification_id":notice.as_ref().ok().and_then(Option::as_ref).map(|row|&row.id),
-            "turn_id": turn.id,
-            "conversation_id": turn.conversation_id,
-            "bot_id": turn.bot_id,
-            "deep_link": format!("/conversations/{}", turn.conversation_id),
-        });
-        tokio::spawn(async move {
-            if matches!(notice, Ok(None)) {
-                return;
-            }
-            push::notify_event_if_allowed(&config, &db, &user_id, "turn.completed", push_payload)
-                .await;
-        });
         let _ = audit::record_scoped(
             &self.db,
             None,

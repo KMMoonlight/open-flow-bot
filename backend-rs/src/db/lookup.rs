@@ -1,4 +1,4 @@
-use super::{now_iso, projects};
+use super::now_iso;
 use crate::{
     auth::Device,
     error::{ApiError, ApiResult},
@@ -19,7 +19,6 @@ pub struct LookupHit {
     pub turn: Option<String>,
     pub conversation: Option<String>,
     pub seq: Option<i64>,
-    pub project: Option<String>,
     pub bot: Option<String>,
     pub file: Option<String>,
     pub pinned: bool,
@@ -30,7 +29,6 @@ pub struct LookupHit {
 pub struct LookupPage {
     pub items: Vec<LookupHit>,
     pub more: bool,
-    pub projects: Vec<projects::ProjectSummary>,
 }
 #[derive(Deserialize, Default)]
 #[serde(default)]
@@ -39,7 +37,6 @@ pub struct Filters {
     pub kind: String,
     pub pinned_only: bool,
     pub since: String,
-    pub project: String,
     pub offset: u32,
     pub limit: Option<u32>,
 }
@@ -54,7 +51,7 @@ pub async fn lookup(s: &AppState, d: &Device, f: Filters, key: &str) -> ApiResul
     if q.chars().count() > 240
         || !matches!(
             f.kind.as_str(),
-            "" | "chat" | "task" | "result" | "file" | "project" | "bot" | "saved"
+            "" | "chat" | "task" | "result" | "file" | "bot" | "saved"
         )
         || (!f.since.is_empty() && chrono::NaiveDate::parse_from_str(&f.since, "%Y-%m-%d").is_err())
     {
@@ -63,16 +60,11 @@ pub async fn lookup(s: &AppState, d: &Device, f: Filters, key: &str) -> ApiResul
         ));
     }
     let limit = f.limit.unwrap_or(30).clamp(1, 60);
-    let mut projects = projects::list(&s.db, &s.config, d).await?;
-    projects.retain(|p| p.status == "active");
-    let memberships: Vec<_> = projects.iter().map(|p| p.membership.as_str()).collect();
     let mut items = sqlx::query_as::<_, LookupHit>(include_str!("lookup.sql"))
         .bind(&d.user_id)
         .bind(q)
-        .bind(f.project)
         .bind(f.kind)
         .bind(f.since)
-        .bind(sqlx::types::Json(memberships))
         .bind(s.config.review_for(&d.user_id))
         .bind(key)
         .bind(limit + 1)
@@ -82,11 +74,7 @@ pub async fn lookup(s: &AppState, d: &Device, f: Filters, key: &str) -> ApiResul
         .await?;
     let more = items.len() > limit as usize;
     items.truncate(limit as usize);
-    Ok(LookupPage {
-        items,
-        more,
-        projects,
-    })
+    Ok(LookupPage { items, more })
 }
 
 pub async fn save(s: &AppState, d: &Device, b: SavedStatus) -> ApiResult<SavedStatus> {

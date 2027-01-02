@@ -132,7 +132,7 @@ impl AgentRuntime {
         let Some(input) = review_input(&requests, call, &reads, &guard) else {
             return SmartVerdict::Ask;
         };
-        let provider = model_budget::for_user(&self.db, &self.config, &turn.user_id, provider);
+        let provider = model_budget::for_user(&self.db, &turn.user_id, provider);
         let messages = vec![Message::system(REVIEW), Message::user(input)];
         self.emit_hook(turn, "pre_auxiliary_call", json!({
             "purpose":"smart_approval", "provider":inputs.provider, "model":inputs.model,

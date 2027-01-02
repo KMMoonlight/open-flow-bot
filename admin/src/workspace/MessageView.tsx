@@ -6,8 +6,7 @@ import { BotAvatar, UserAvatar } from "./BotAvatar";
 import { useLayoutEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { ResultActions } from "./ResultActions";
-import { ChevronDown, MoreHorizontal, Copy, FileText, PencilLine, Wrench } from "lucide-react";
+import { ChevronDown, Copy, FileText, PencilLine, Wrench } from "lucide-react";
 import { decisionNames, taskLink } from "./reviewText";
 import { DiscussionRecord } from "./DiscussionRecord";
 import { statusNames, toolName } from "./executionText";
@@ -77,12 +76,9 @@ export function MessageView({ message:original, bot, botName, token, results, ac
 }) {
   const { me } = useAuth();
   const [version, setVersion] = useState<string|null>(null);
-  const [actions,setActions]=useState<string>();
-  const more = useRef<HTMLButtonElement>(null);
   const sent = original.role === "assistant" && original.turn_id ? results.sent.get(original.turn_id) : null;
   const source = sent ? { ...original, attachments: sent.target === original ? sent.files : [] } : original;
   const {message, selected, versions, current, last} = versionMessage(source, version);
-  const sourceKey=message.turn_id??(message.id.startsWith("collaboration-answer-")?message.id:null);
   const index=selected ? versions.indexOf(selected)+1 : 0;
   const inline = message.delivery==="pending" && renderReview?.(message,index+1);
   const toast = useToast();
@@ -138,15 +134,6 @@ export function MessageView({ message:original, bot, botName, token, results, ac
     ? taskLink({ conversation_id:message.conversation_id, turn_id:turn }, true) : null;
   const fileDetails = outputs.length>0;
   const showChanges = !!review && message.delivery==="files" && !fileDetails;
-  const exportable = !!sourceKey && !active && !message.is_draft;
-  const share = exportable && !!content && !!me?.capabilities?.includes("project_sharing");
-  const documents = exportable && !!turn && !!me?.capabilities?.includes("report_delivery") && me.capabilities.includes("webdav_documents");
-  const hasOptions = share || documents;
-  const actionKey = sourceKey ?? message.id;
-  const close = () => {
-    setActions(undefined);
-    more.current?.focus({ preventScroll: true });
-  };
   const picking=!!versions.length;
   const link = last?.status==="completed" && selected ? selected : last;
   const feedback = feedbackSummary(last?.status!=="completed" ? last?.feedback : selected?.feedback);
@@ -207,16 +194,12 @@ export function MessageView({ message:original, bot, botName, token, results, ac
           <Link className="ws-delivery-link" to={review}>
             {decisionNames[message.delivery] ?? tr("查看交付")}
           </Link>}
-        {(content || hasOptions) && <div className="ws-message-actions" role="group" aria-label={tr("回复操作")}>
-          {content && <button type="button" onClick={() => void copy()} aria-label={tr("复制回复")} title={tr("复制回复")}><Copy size={16} strokeWidth={1.5} />{tr("复制")}</button>}
+        {content && <div className="ws-message-actions" role="group" aria-label={tr("回复操作")}>
+          <button type="button" onClick={() => void copy()} aria-label={tr("复制回复")} title={tr("复制回复")}><Copy size={16} strokeWidth={1.5} />{tr("复制")}</button>
           {onReply && picking && selected !== current && content && !inline && !fileDetails && <button type="button" onClick={() => onReply(message)} aria-label={tr("继续修改")} title={tr("继续修改")}>
             <PencilLine size={16} strokeWidth={1.5} />{tr("修改")}</button>}
-          {content && <Speak text={content}/>}
-          {hasOptions && <button ref={more} type="button" aria-label={tr("更多成果操作")} aria-expanded={actions === actionKey}
-            onClick={() => setActions(actions === actionKey ? undefined : actionKey)}><MoreHorizontal size={16} strokeWidth={1.5} />{tr("更多")}</button>}
+          <Speak text={content}/>
         </div>}
-        {hasOptions && actions === actionKey && <ResultActions key={actionKey}
-          message={message} edition={picking ? index + 1 : undefined} share={share} documents={documents} close={close} />}
         {inline}
       </>}
     </div>

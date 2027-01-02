@@ -1,1 +1,0 @@
-export type ProjectItem = { id: string, seq: number, member: string, name: string, kind: string, state: string, revision: number, title: string, text: string, related: string | null, approval: string | null, approved_by: string | null, receipt: string | null, created_at: string, updated_at: string, };

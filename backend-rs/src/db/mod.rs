@@ -15,10 +15,8 @@ pub mod account_limits;
 pub mod activity;
 pub mod approvals;
 pub mod audit;
-pub mod boards;
 pub mod bots;
 pub mod branches;
-pub mod browser_places;
 pub mod config_overrides;
 pub mod conversation_summaries;
 pub mod conversations;
@@ -27,8 +25,8 @@ pub mod events;
 pub(crate) mod executions;
 pub mod files;
 pub mod goals;
-pub mod handoff;
 pub mod heartbeats;
+pub mod history;
 pub mod hooks;
 pub mod instructions;
 pub mod job_runs;
@@ -45,12 +43,10 @@ pub mod model_profiles;
 pub mod models;
 pub mod notifications;
 pub mod pairing;
-pub mod projects;
 pub mod provider_connections;
 pub mod provider_oauth;
 pub mod queue;
 pub mod recovery;
-pub mod reports;
 pub mod reviews;
 pub mod search;
 pub mod secrets;
@@ -63,19 +59,9 @@ pub mod teams;
 pub mod todos;
 pub mod turns;
 pub mod users;
-pub mod web_push;
-pub mod workbench;
 
 pub fn now_iso() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
-}
-
-pub async fn expire_legacy_drafts(db: &SqlitePool) -> Result<(), sqlx::Error> {
-    sqlx::query("DELETE FROM draft_transfers WHERE expires_at<=?")
-        .bind(now_iso())
-        .execute(db)
-        .await?;
-    Ok(())
 }
 
 pub async fn connect(config: &Config) -> Result<SqlitePool> {

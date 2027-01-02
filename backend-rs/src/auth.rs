@@ -15,8 +15,6 @@ pub struct Device {
     pub name: String,
     pub platform: String,
     pub token_hash: String,
-    pub push_token: Option<String>,
-    pub push_provider: Option<String>,
     pub created_at: String,
     pub last_seen_at: Option<String>,
     pub revoked_at: Option<String>,

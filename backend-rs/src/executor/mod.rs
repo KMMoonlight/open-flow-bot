@@ -8,7 +8,6 @@ pub mod runner;
 pub mod search;
 mod seatbelt;
 pub mod snapshots;
-pub mod workbench;
 pub mod worktrees;
 
 use std::path::PathBuf;

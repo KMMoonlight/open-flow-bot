@@ -48,7 +48,7 @@ pub fn router() -> Router<AppState> {
                 .delete(files::withdraw)
                 .patch(files::pin),
         )
-        .route_layer(axum::middleware::map_response(super::projects::private));
+        .route_layer(axum::middleware::map_response(private));
     Router::new().nest("/v1/shared-teams", rooms)
 }
 
@@ -444,4 +444,13 @@ async fn invalidate(db: &mut SqliteConnection, room: &str, reason: &str) -> ApiR
     sqlx::query("UPDATE shared_assignments SET status='blocked',reason=?,finished_at=? WHERE team_id=? AND status IN ('running','queued')")
         .bind(reason).bind(now_iso()).bind(room).execute(db).await?;
     Ok(())
+}
+
+async fn private(mut response: axum::response::Response) -> axum::response::Response {
+    use axum::http::{HeaderValue, header};
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, no-store"),
+    );
+    response
 }

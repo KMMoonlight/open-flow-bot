@@ -14,7 +14,6 @@ use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use crate::config::Config;
 
 const DATA_DIRS: [&str; 4] = ["files", "workspace", "memory", "skills"];
-const PLUGINS_DIR: &str = "plugins";
 const MAGIC: &[u8; 8] = b"WBAK0001";
 const CHUNK_BYTES: usize = 1024 * 1024;
 const MANIFEST: &str = "manifest.json";
@@ -28,7 +27,7 @@ pub struct BackupSummary {
     pub removed: Vec<PathBuf>,
 }
 
-#[derive(Debug, serde::Serialize, ts_rs::TS)]
+#[derive(Debug)]
 pub struct BackupEntry {
     pub name: String,
     pub path: String,
@@ -36,31 +35,6 @@ pub struct BackupEntry {
     pub bytes: u64,
     pub created_at: Option<String>,
     pub integrity: Option<String>,
-}
-
-#[derive(Debug, serde::Serialize, ts_rs::TS)]
-pub struct BackupCreated {
-    pub path: String,
-    pub encrypted: bool,
-    pub bytes: u64,
-    pub integrity: String,
-    pub pruned: Vec<String>,
-}
-
-impl BackupSummary {
-    pub fn to_json(&self) -> BackupCreated {
-        BackupCreated {
-            path: self.path.to_string_lossy().to_string(),
-            encrypted: self.encrypted,
-            bytes: self.bytes,
-            integrity: self.integrity.clone(),
-            pruned: self
-                .removed
-                .iter()
-                .map(|path| path.to_string_lossy().to_string())
-                .collect(),
-        }
-    }
 }
 
 pub fn root_dir(config: &Config) -> PathBuf {
@@ -180,10 +154,6 @@ pub async fn create(
             config.data_dir.join(name)
         };
         copy_dir(&source, &dir.join(name))?;
-    }
-    let plugins = config.data_dir.join(PLUGINS_DIR);
-    if plugins.exists() {
-        copy_dir(&plugins, &dir.join(PLUGINS_DIR))?;
     }
     let snapshots = snapshots_dir();
     if snapshots.exists() {
@@ -398,12 +368,6 @@ pub async fn restore_into(
         copy_dir(&materialized.join(name), &dest)?;
     }
     crate::db::account_limits::rebase_files(&target_db, config).await?;
-    if materialized.join(PLUGINS_DIR).exists() {
-        copy_dir(
-            &materialized.join(PLUGINS_DIR),
-            &config.data_dir.join(PLUGINS_DIR),
-        )?;
-    }
     let snapshots = snapshots_dir();
     if materialized.join("snapshots").exists() {
         copy_dir(&materialized.join("snapshots"), &snapshots)?;
@@ -576,13 +540,4 @@ fn read_full(file: &mut std::fs::File, buffer: &mut [u8]) -> std::io::Result<usi
         }
     }
     Ok(filled)
-}
-
-pub fn resolve(root: &Path, name: &str) -> PathBuf {
-    let candidate = PathBuf::from(name);
-    if candidate.is_absolute() {
-        candidate
-    } else {
-        root.join(name)
-    }
 }

@@ -1,5 +1,5 @@
 use super::{ToolCallContext, ToolRegistry, spec::TOOL_SPECS};
-use crate::services::{memories::MemoryService, plugins, secrets::SecretStore};
+use crate::services::{memories::MemoryService, secrets::SecretStore};
 use serde_json::Value;
 
 pub(crate) const SEARCH_UNAVAILABLE: &str = "Search is unavailable. Use web_extract on known public sources or the browser if offered. If no sources are accessible, report that limitation. Do not inspect environment variables, credentials or service configuration.";
@@ -201,16 +201,15 @@ impl ToolRegistry {
         }
         let schema = if let Some(spec) = TOOL_SPECS.iter().find(|s| s.name == name) {
             spec.value()
-        } else {
-            let schemas = if name.starts_with("mcp__") {
-                self.context.mcp.schemas(&ctx.user_id)
-            } else {
-                plugins::tool_schemas()
-            };
-            schemas
+        } else if name.starts_with("mcp__") {
+            self.context
+                .mcp
+                .schemas(&ctx.user_id)
                 .into_iter()
                 .find(|schema| schema["function"]["name"] == name)
                 .ok_or_else(|| format!("unknown or unavailable tool: {name}"))?
+        } else {
+            return Err(format!("unknown or unavailable tool: {name}"));
         };
         let mut supplied = args.clone();
         if let Some(fields) = supplied.as_object_mut() {
@@ -484,12 +483,6 @@ mod tests {
         assert!(
             registry
                 .validate_call("read_tool_result", &json!({"ref":0}), &ctx)
-                .await
-                .is_err()
-        );
-        assert!(
-            registry
-                .validate_call("plugin__missing", &json!({}), &ctx)
                 .await
                 .is_err()
         );

@@ -79,22 +79,6 @@ await fixture(async ctx => {
   assert.deepEqual(writes, []);
   await page.getByRole("textbox", { name: "System prompt" }).waitFor();
   await inspect(page, ctx, "preferences");
-  if (process.env.WEB_TEST_PREVIEW) {
-    await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
-    const worker = page.context().serviceWorkers()[0];
-    const notification = await worker.evaluate(async () => {
-      const previous = self.registration.showNotification;
-      const shown = Promise.withResolvers();
-      try {
-        self.registration.showNotification = async (_, options) => shown.resolve(options.body);
-        self.dispatchEvent(new self.PushEvent("push", { data: "private" }));
-        return await shown.promise;
-      } finally {
-        self.registration.showNotification = previous;
-      }
-    });
-    assert.equal(notification, "New task activity");
-  }
   await page.getByRole("link", { name: "Account & security" }).click();
   await page.getByRole("heading", { name: "Account & security" }).waitFor();
   await inspect(page, ctx, "account");

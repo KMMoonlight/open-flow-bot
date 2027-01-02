@@ -8,7 +8,6 @@ import { useDocumentTitle } from "@/hooks";
 import { ErrorBanner } from "@/components/ui";
 import { enterWelcome } from "@/components/motion";
 import { BotAvatar, botName } from "./BotAvatar";
-import { useDelegation } from "./useDelegation";
 import { Composer } from "./Composer";
 import { useNewConversation } from "./useNewConversation";
 import { useWorkspace } from "./WorkspaceContext";
@@ -30,10 +29,9 @@ function Home() {
     setError(null);
     void prepareFiles(store,token!,files,source,replace);
   };
-  const delegation=useDelegation({store,text,files:attachments,bot:activeBot?.id,available:!busy&&!loading&&!workspaceError&&!uploading&&!missing.length});
   function start(event: FormEvent) {
     event.preventDefault();
-    if (busy || uploading || loading || workspaceError || missing.length || delegation.open) return;
+    if (busy || uploading || loading || workspaceError || missing.length) return;
     void create();
   }
 
@@ -46,12 +44,11 @@ function Home() {
     </div>
     <div className="ws-composer-dock">
       {(error || workspaceError) && <div className="ws-composer-error"><ErrorBanner message={error || workspaceError!} onRetry={workspaceError ? refresh : undefined} /></div>}
-      {delegation.panel}
-      {!delegation.open&&<Composer newChat botId={activeBot?.id} models={models} text={text} onChange={setText} onSubmit={start}
+      <Composer newChat botId={activeBot?.id} models={models} text={text} onChange={setText} onSubmit={start}
         commands={{ start: create }} placeholder={tr("给{0}发消息", botName(activeBot, botNames))} label={tr("任务内容")}
         caret={draft.caret} onCaret={caret => store.patch({ caret })} missing={missing}
         submitting={busy} starting={loading} blocked={!!workspaceError} uploading={uploading} attachments={attachments}
-        onAttach={attach} onRemove={ids => store.patch({ files: store.read().files?.filter(file => !ids.includes(file.id)) })} />}
+        onAttach={attach} onRemove={ids => store.patch({ files: store.read().files?.filter(file => !ids.includes(file.id)) })} />
     </div>
   </div>;
 }

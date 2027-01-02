@@ -198,23 +198,6 @@ impl ToolRegistry {
                         entries.push(json!({"kind":"skill","id":m.source,"title":m.name,"installs":m.installs}));
                     }
                 }
-                if kind == "all" || kind == "plugin" {
-                    for plugin in crate::services::plugins::infos() {
-                        let name = plugin.name.as_str();
-                        let description = plugin.description.as_str();
-                        if query.is_empty()
-                            || name.to_ascii_lowercase().contains(&query)
-                            || description.to_ascii_lowercase().contains(&query)
-                        {
-                            entries.push(json!({
-                                "kind": "plugin",
-                                "id": name,
-                                "title": name,
-                                "description": description,
-                            }));
-                        }
-                    }
-                }
                 if kind == "all" || kind == "skill" {
                     let skills =
                         SkillStore::new(self.context.config.skills_dir_for_user(&context.user_id))

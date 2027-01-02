@@ -1,7 +1,7 @@
 import { tr } from "@/i18n";
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { Check, Code, Copy, Download, ExternalLink, Eye, FileCheck2, Files, FileText, FolderOpen, GitCompare, Loader2, MoreHorizontal } from "lucide-react";
+import { Check, Code, Copy, Download, ExternalLink, Eye, Files, FileText, FolderOpen, GitCompare, Loader2, MoreHorizontal } from "lucide-react";
 import { api, downloadFile, fileBlob } from "@/api";
 import { useAuth } from "@/auth";
 import { useAsync, useDocumentTitle } from "@/hooks";
@@ -9,16 +9,14 @@ import { desktop, windowDragRegion } from "@/desktop/bridge";
 import { ErrorBanner, useToast } from "@/components/ui";
 import { enterMenu } from "@/components/motion";
 import type { Attachment, FileText as ExtractedText } from "@/types";
-import type { CheckFile } from "@/api-types/CheckFile";
 import type { TaskReview } from "@/api-types/TaskReview";
-import { FileMarkdown, FilePreview, Inspector } from "./FileCheck";
-import { FileContents, ReviewPreview } from "./ReviewPreview";
+import { FileMarkdown, FileContents, ReviewPreview } from "./ReviewPreview";
 import { reasonNames } from "./reviewText";
 import { codeFile } from "./reviewTargets";
 import { useAction } from "./useAction";
 import "./review.css";
 
-const viewIcons = { preview: Eye, source: Code, diff: GitCompare, inspect: FileCheck2 };
+const viewIcons = { preview: Eye, source: Code, diff: GitCompare };
 type Mode = keyof typeof viewIcons;
 type View = { value: Mode; label: string };
 type PreviewProps = {
@@ -170,7 +168,6 @@ function FileActions({ path, token, name, link, views, mode, onChange, allFiles 
 }
 
 export default function OutputPreview({ token, turn, fileKey, name, attachment, known, refresh, review, standalone, listedCount }: PreviewProps) {
-  const { me } = useAuth();
   const base = "/v1/turns/" + encodeURIComponent(turn ?? "") + "/review";
   const query = useAsync(signal => !known && turn ? api.get<TaskReview>(base, token, undefined, signal) : Promise.resolve(null),
     [base, token, !!known]);
@@ -193,10 +190,6 @@ export default function OutputPreview({ token, turn, fileKey, name, attachment, 
   if (available) views.push({ value: "preview", label: tr("预览") });
   if (available && markdown && (file?.can_preview ?? true)) views.push({ value: "source", label: tr("源码") });
   if (file?.can_diff) views.push({ value: "diff", label: tr("查看差异") });
-  const source: CheckFile | undefined = turn ? { kind: "turn", id: turn, key: fileKey, sha256: null } :
-    attachment && { kind: "upload", id: attachment.id, key: null, sha256: attachment.sha256 };
-  const inspect = source && available && me?.capabilities?.includes("file_review") && /\.(csv|md)$/i.test(label);
-  if (inspect) views.push({ value: "inspect", label: tr("检查文件") });
   const allFiles = review && listedCount !== undefined && data && data.files.length > listedCount
     ? { url: review, count: data.files.length } : undefined;
   const Heading = standalone ? "h1" : "h2";
@@ -210,14 +203,12 @@ export default function OutputPreview({ token, turn, fileKey, name, attachment, 
     <div className="ws-review ws-output-preview" key={diff ? "diff" : "file"}>
       {query.error ? <ErrorBanner message={query.error} onRetry={reload} /> :
         turn && !data ? <p className="ws-review-notice" role="status">{tr("正在打开这一版…")}</p> :
-        inspect && mode === "inspect" ? <div className="up-page"><Inspector compact source={source} /></div> :
         media && path && !diff ? <Media kind={media} path={path} token={token} name={label} /> :
         turn && file && (available || diff) ?
-          <ReviewPreview key={String(diff)} turn={turn} file={file} base={base} token={token} refresh={reload}
+          <ReviewPreview key={String(diff)} file={file} base={base} token={token} refresh={reload}
             initialDiff={diff} markdown={markdown && mode === "preview"} compact /> :
-        attachment && !file && source ? <FilePreview name={attachment.name} source={source} compact>
-          <AttachmentText token={token} file={attachment} markdown={markdown && mode === "preview"} />
-        </FilePreview> :
+        attachment && !file ?
+          <AttachmentText token={token} file={attachment} markdown={markdown && mode === "preview"} /> :
         <div className="ws-review-notice" role="status">
           {file?.reason && reasonNames[file.reason] || tr("这一版已失效")}
           <button type="button" className="up-link" onClick={reload}>{tr("重新读取")}</button>

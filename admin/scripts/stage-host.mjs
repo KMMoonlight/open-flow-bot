@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { copyFileSync, cpSync, mkdirSync } from "node:fs";
+import { copyFileSync, cpSync, mkdirSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -12,7 +12,8 @@ const dir = resolve(root, process.env.CARGO_TARGET_DIR || "target");
 const out = fileURLToPath(new URL("../src-tauri/binaries/", import.meta.url));
 execFileSync("cargo", ["build", "--locked", "--bin", "desktop-host", "--target", target, ...(release ? ["--release"] : [])], { cwd: root, stdio: "inherit" });
 mkdirSync(out, { recursive: true });
-for (const file of ["package.json", "server.js", "handoff.js", "effects.js", "node_modules/playwright", "node_modules/playwright-core"]) {
+rmSync(resolve(out, "browser", "handoff.js"), { force: true });
+for (const file of ["package.json", "server.js", "effects.js", "node_modules/playwright", "node_modules/playwright-core"]) {
   cpSync(resolve(browser, file), resolve(out, "browser", file), { recursive: true, filter: path => !/\.(exe|dll|node)$/.test(path) });
 }
 copyFileSync(resolve(dir, target, release ? "release" : "debug", "desktop-host"), resolve(out, "desktop-host-" + target));

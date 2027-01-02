@@ -369,7 +369,6 @@ pub(crate) async fn claim_step(
 
 const RESUMABLE: &str = "id = ? AND user_id = ? AND origin = 'interactive' AND status IN ('paused','interrupted') AND status=?
          AND cancel_requested = 0 AND pending_calls_json = ?
-         AND NOT EXISTS (SELECT 1 FROM browser_holds WHERE turn_id=turns.id AND phase='held')
          AND NOT EXISTS (SELECT 1 FROM turns newer WHERE newer.conversation_id = turns.conversation_id AND newer.rowid > turns.rowid)
          AND NOT EXISTS (SELECT 1 FROM approvals WHERE turn_id = turns.id AND status = 'pending')
          AND ? = (SELECT MAX(seq) FROM messages WHERE conversation_id = turns.conversation_id AND draft_content IS NULL

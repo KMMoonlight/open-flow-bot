@@ -1,1 +1,0 @@
-export type BrowserView = { role: string, site: string | null, ticket: string | null, until: number | null, image: string | null, at: string | null, width: number | null, height: number | null, count: number | null, remembered: boolean, page: string | null, account: string | null, expires_at: string | null, };

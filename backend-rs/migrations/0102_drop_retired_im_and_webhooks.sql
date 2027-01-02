@@ -1,0 +1,13 @@
+DROP TABLE IF EXISTS webhook_deliveries;
+DROP TABLE IF EXISTS webhook_nonces;
+DROP TABLE IF EXISTS webhooks;
+DROP TRIGGER IF EXISTS draft_transfer_clear;
+DROP TRIGGER IF EXISTS draft_transfer_device;
+DROP TRIGGER IF EXISTS draft_transfer_chat;
+DROP TRIGGER IF EXISTS draft_transfer_bot;
+DROP TABLE IF EXISTS draft_transfers;
+DELETE FROM secrets WHERE user_id LIKE 'draft-transfer:%';
+DROP INDEX IF EXISTS weekly_due;
+DROP INDEX IF EXISTS weekly_window;
+ALTER TABLE devices DROP COLUMN push_token;
+ALTER TABLE devices DROP COLUMN push_provider;

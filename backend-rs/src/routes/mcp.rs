@@ -351,13 +351,7 @@ pub async fn update(
     crate::db::mcp::update(&state.db, &server_id, &device.user_id, &server, &now_iso()).await?;
     if !enabled {
         crate::services::alerts::Alert::Mcp
-            .set(
-                &state.db,
-                Some(&state.config),
-                &device.user_id,
-                &server_id,
-                false,
-            )
+            .set(&state.db, &device.user_id, &server_id, false)
             .await;
     }
     state.mcp.forget_token(&server_id).await;
@@ -387,13 +381,7 @@ pub async fn delete(
         return Err(ApiError::NotFound("MCP server not found".into()));
     }
     crate::services::alerts::Alert::Mcp
-        .set(
-            &state.db,
-            Some(&state.config),
-            &device.user_id,
-            &server_id,
-            false,
-        )
+        .set(&state.db, &device.user_id, &server_id, false)
         .await;
     state.mcp.forget_token(&server_id).await;
     state

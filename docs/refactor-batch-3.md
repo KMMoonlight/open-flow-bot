@@ -9,10 +9,10 @@
 | 相对 `backend-rs/src/` 的路径 | 调用数 |
 | --- | ---: |
 | `routes/` | 76 |
-| `services/` | 50 |
+| `services/` | 49 |
 | `agent/` | 79 |
-| `bin/admin.rs` | 16 |
-| `db/` | 801 |
+| `bin/admin.rs` | 15 |
+| `db/` | 614 |
 | `auth.rs` 和 `config_center.rs` | 0 |
 
 - 迁移中的[独立共享群协议](../backend-rs/src/routes/shared_teams.rs)在路由模块内维护成员关系、消息和指派的事务。[网关概览](../backend-rs/src/routes/gateway.rs)统计推理用量和群消息数量。现有群聊的[群文件](../backend-rs/src/db/teams/files.rs)查询在数据库层。

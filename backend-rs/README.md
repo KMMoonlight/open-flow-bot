@@ -28,7 +28,7 @@ src/
   bin/admin.rs        配对/设备/用户数据管理、备份恢复
   agent/              provider、runtime、工具循环、审批策略
   routes/             网关路由与本机工作区处理函数
-  services/           jobs、MCP、记忆、推送、文档解析、保留清理等
+  services/           jobs、MCP、记忆、任务通知、文档解析、保留清理等
   services/settings/  用户设置的类型化视图（四层合并 + ApprovalMode）
   executor/           shell/文件/MCP/浏览器代理、路径守卫、快照
   config.rs           环境变量

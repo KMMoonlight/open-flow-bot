@@ -8,6 +8,14 @@ use crate::services::secrets::SecretStore;
 use super::*;
 use super::{ToolCallContext, ToolRegistry};
 
+pub(super) fn bind_session(ctx: &ToolCallContext, payload: &mut Value) {
+    payload["owner"] = json!(crate::auth::hash_token(&format!(
+        "{}/{}",
+        ctx.user_id, ctx.conversation_id
+    )));
+    payload["task"] = json!(ctx.turn_id);
+}
+
 impl ToolRegistry {
     pub(super) async fn browser(
         &self,
@@ -29,25 +37,11 @@ impl ToolRegistry {
             return self.browser_vault(arguments, context, session).await;
         }
         let mut payload = self.browser_payload(action, arguments, session).await?;
-        crate::services::handoff::bind(&self.context, context, &mut payload).await?;
-        let place = payload["environment"]["id"].as_str().map(str::to_owned);
+        bind_session(context, &mut payload);
         if let Some(effect) = arguments.get("_wency_effect") {
             payload["checked_target"] = effect.clone();
         }
         let result = self.context.executor.browser(payload).await?;
-        if let Some(id) = place {
-            let active = crate::db::browser_places::current(
-                &self.context.db,
-                &self.context.config,
-                &context.user_id,
-                session,
-            )
-            .await
-            .map_err(|_| "browser authorization unavailable")?;
-            if active.is_none_or(|r| r.id != id) {
-                return Err("browser authorization expired".into());
-            }
-        }
         if action == "screenshot" {
             let encoded = result
                 .get("png_base64")
@@ -424,7 +418,7 @@ impl ToolRegistry {
                 if let Some(selector) = password_selector {
                     payload["password_selector"] = json!(selector);
                 }
-                crate::services::handoff::bind(&self.context,context,&mut payload).await?;
+                bind_session(context, &mut payload);
                 self.context.executor.browser(payload).await
             }
             "save" => Err(

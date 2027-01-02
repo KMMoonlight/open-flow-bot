@@ -18,7 +18,6 @@
 .up-row, .up-check { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; min-width: 0; }
 .up-row > * { min-width: 0; max-width: 100%; }
 .up-spread { justify-content: space-between; }
-.up-grow { flex: 1 1 180px; }
 .up-page small, .up-meta { font-size: 12px; line-height: 1.6; color: var(--color-ink-muted); }
 .up-link { display: inline-flex; align-items: center; gap: 8px; color: var(--color-primary-active); font-size: 13px; min-height: 32px; cursor: pointer; }
 .up-link:hover { text-decoration: underline; }
@@ -28,10 +27,8 @@
 .up-tag:is([data-state=changes],[data-state=budget],[data-state=paused],[data-state=uncertain]) { background: var(--color-warning-wash); color: var(--color-warning); }
 .up-check { font-size: 13px; cursor: pointer; min-height: 34px; flex-wrap: nowrap; }
 .up-check input { width: 16px; height: 16px; flex: none; accent-color: var(--color-primary); }
-.up-field { display: grid; gap: 4px; min-width: 0; grid-template-columns: minmax(0,1fr); font-size: 13px; }
 .up-page :is(input,select,textarea) { max-width: 100%; min-width: 0; }
 .up-page :is(input,select,textarea):disabled { opacity: .7; }
-.up-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px,100%),1fr)); gap: 12px; align-items: start; min-width: 0; }
 .up-detail summary { color: var(--color-ink-muted); font-size: 13px; cursor: pointer; padding: 4px 0; }
 .up-detail[open] > summary { margin-bottom: 8px; }
 .up-divider { padding-top: 12px; border-top: 1px solid var(--up-line); }
@@ -48,33 +45,7 @@
   .up-page .up-detail summary { padding-block: 12px; }
   .up-page :is(input:not([type="checkbox"], [type="radio"]), select, textarea) { font-size: 16px; }
   .up-page button.btn, .up-link { min-height: 44px; }
-  .up-page .up-inspector button.btn, .up-page .up-inspector .up-sheet button,
-  .up-page .up-inspector summary { min-height: 44px; min-width: 44px; }
 }
-
-.up-sheet { max-width: 100%; min-width: 0; overflow: auto; max-height: 420px; }
-.up-sheet table { width: 100%; font-size: 13px; }
-.up-sheet :is(th,td) { border-bottom: 1px solid var(--up-line); text-align: start; padding: 8px 12px; max-width: 360px; min-width: 100px; }
-.up-sheet th { position: sticky; top: 0; background: var(--color-surface); }
-.up-sheet tfoot { background: var(--color-canvas); }
-.up-sheet td button { text-align: start; width: 100%; display: block; cursor: pointer; min-height: 28px; }
-.up-sheet td button:is(:hover,[aria-pressed=true]) { background: var(--color-primary-wash); }
-.up-paper { position: relative; border: 1px solid var(--up-line); }
-.up-paper img { max-width: 100%; display: block; margin: 0 auto; }
-.up-regions { position: absolute; inset: 0; display: grid; grid-template: repeat(3,1fr)/repeat(3,1fr); }
-.up-regions button { cursor: crosshair; }
-.up-regions button:is(:hover,[aria-pressed=true]) { background: color-mix(in srgb,var(--color-primary) 10%,transparent); box-shadow: inset 0 0 0 2px var(--color-primary); }
-.up-frame { width: 100%; height: 400px; background: var(--color-surface); border: 1px solid var(--up-line); }
-
-.ws-side.up-browser { flex-basis: min(48vw,760px); padding-bottom: 24px; }
-.up-browser .up-viewport { max-height: min(50dvh, 800px); min-width: 0; overflow: auto; border: 1px solid var(--ws-border); }
-.up-browser .up-live { display: block; max-width: none; padding: 0; cursor: crosshair; }
-.up-browser .up-live img { display: block; width: 100%; }
-.up-browser .up-live:focus-visible { outline-offset: -3px; }
-.up-browser .up-live:disabled { cursor: default; }
-.up-browser input { min-width: 0; max-width: 100%; }
-.ws-side.up-browser form button { width: auto; min-width: 58px; min-height: 38px; border-radius: 8px; }
-@media (max-width: 1023px) { .ws-side.up-browser { flex: 1; width: 100%; } }
 
 .ws-composer-row:has([aria-label="拍照"]) .ws-add-file { flex:none; }
 .up-page .ws-pending-action { margin: 0; width:100%; }
@@ -83,24 +54,3 @@
   .ws-team-dock .ws-composer-row:has([aria-label="拍照"]) textarea { width: 100%; flex-basis: 100%; order: -1; padding: 8px; }
   .ws-team-dock .ws-composer-row:has([aria-label="拍照"]) .ws-send:last-child { margin-left: auto; }
 }
-
-.project-modes { display: inline-flex; gap: 2px; padding: 3px; border: 1px solid var(--up-line); border-radius: 10px; background: var(--ws-sidebar); }
-.project-modes button { min-height: 32px; padding: 0 12px; font-size: 13px; cursor: pointer; color: var(--color-ink-muted); border-radius: 7px; font-weight: 500; }
-.project-modes button:hover { color: var(--color-ink); }
-.project-modes button[aria-pressed=true] { background: var(--color-surface); color: var(--color-ink); box-shadow: var(--ws-shadow); }
-.project-entry { border-top: 1px solid var(--up-line); padding: 16px 0 2px; gap: 8px; }
-.project-entry strong { font-size: 14px; }
-.project-text { max-height: 360px; overflow: auto; }
-@media (max-width: 639px) { .project-modes button { min-height: 36px; } }
-
-.up-stack + .ws-browser-empty { display:none; }
-.ws-browser-grant,.ws-browser-picker{overflow-wrap:anywhere;min-width:0}
-.ws-browser-picker{margin: 8px 0;font-size:12px;color:var(--color-ink-muted)}
-.ws-browser-picker summary{cursor:pointer;display:flex;align-items:center;gap: 8px;width:fit-content;max-width:100%}
-.ws-browser-picker summary svg{flex-shrink:0}
-.ws-browser-picker summary::after{content:"⌄"}
-.ws-browser-picker[open] summary::after{content:"⌃"}
-.ws-browser-picker .up-stack{padding: 8px 0;gap: 8px}
-.ws-browser-picker button{white-space:normal;overflow-wrap:anywhere;text-align:left}
-:is(.ws-browser-grant,.ws-browser-picker) select{max-width:100%;width:100%;padding: 8px;border:1px solid var(--color-hairline);border-radius:8px;background:var(--color-surface);color:var(--color-ink)}
-@media (max-width: 639px), (pointer: coarse) { .ws-browser-picker summary { min-height: 44px; } .ws-browser-picker select, .ws-browser-grant select { min-height: 44px; } }

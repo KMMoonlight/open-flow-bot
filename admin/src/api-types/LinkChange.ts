@@ -1,1 +1,0 @@
-export type LinkChange = { account: string | null, action: string, id: string | null, revision: number | null, bot_id: string | null, kind: string | null, scope: string | null, token: string | null, };

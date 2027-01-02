@@ -74,7 +74,6 @@ const notFound = (message) => new HttpError(404, message);
 
 let browser = null;
 const sessions = new Map();
-const handoff = require('./handoff');
 const dnsCache = new Map();
 const DNS_CACHE_MS = 60_000;
 
@@ -415,7 +414,6 @@ async function guardRoute(route, session) {
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
       return route.abort();
     }
-    if (session.place && (parsed.origin!==session.place.site || Date.now()>=session.place.until)) return route.abort();
     await assertPublicUrl(raw);
     return route.continue();
   } catch {
@@ -425,7 +423,6 @@ async function guardRoute(route, session) {
 
 function attachDiagnostics(session, page) {
   const record = (type, text) => {
-    if (session.private) return;
     if (session.consoleLogs.length >= 1000) session.consoleLogs.shift();
     session.consoleLogs.push({
       type,
@@ -450,7 +447,6 @@ function attachDiagnostics(session, page) {
 
 function attachDialogHandler(session, page) {
   page.on('dialog', (dialog) => {
-    if (session.private) { dialog.dismiss().catch(() => {}); return; }
     try {
       if (session.dialogs.length >= 100) session.dialogs.shift();
       session.dialogs.push({
@@ -487,7 +483,7 @@ async function createSession(id) {
     let oldestId = null;
     let oldestAt = Infinity;
     for (const [key, session] of sessions) {
-      if (!session.hold && session.lastUsed < oldestAt) {
+      if (session.lastUsed < oldestAt) {
         oldestAt = session.lastUsed;
         oldestId = key;
       }
@@ -520,7 +516,6 @@ async function createSession(id) {
     dialogOnce: null,
   };
   if (context.routeWebSocket) await context.routeWebSocket('**/*', ws => {
-    if (session.place && (new URL(ws.url()).origin.replace(/^wss:/,'https:')!==session.place.site || Date.now()>=session.place.until)) return ws.close();
     ws.connectToServer();
   });
   const page = await newPage(session);
@@ -1094,20 +1089,6 @@ async function handleAction(body, signal) {
 
   const current = sessions.get(sessionId);
   if (current?.owner && current.owner !== body.owner) throw notFound('browser session unavailable');
-  if (action === 'user_handoff') {
-    if (!current) return { role:'missing' };
-    if (body.operation === 'clear') {
-      if (body.if_place && current.place?.id!==body.if_place) return { role:'missing' };
-      if (current.owner !== body.owner || (body.task && body.task!==current.task)) return { role:'missing' };
-      await closeSession(sessionId);
-      return { role:'closed' };
-    }
-    return enqueue(current, async () => {
-      try { return await handoff.control(current, activePage(current), body); }
-      catch { return { role:'unavailable' }; }
-    });
-  }
-  if (current?.hold && current.task===body.task) throw badRequest('browser is paused');
   if (action === 'close') {
     return { closed: await closeSession(sessionId) };
   }
@@ -1142,7 +1123,6 @@ async function handleAction(body, signal) {
   let session;
   if (action === 'open') {
     await assertPublicUrl(requireString(body.url, 'url'));
-    if (current && ((current.private && current.task!==body.task) || current.place?.id!==body.environment?.id)) await closeSession(sessionId);
     session = sessions.get(sessionId) || (await createSession(sessionId));
   } else {
     session = sessions.get(sessionId);
@@ -1151,33 +1131,13 @@ async function handleAction(body, signal) {
 
   return enqueue(session, async () => {
     signal?.throwIfAborted();
-    if (session.hold || (session.private && session.task!==body.task)) throw badRequest('browser is paused');
     if (session.owner && session.owner!==body.owner) throw notFound('browser session unavailable');
     session.owner=body.owner; session.task=body.task;
-    if (session.place && session.place.id!==body.environment?.id) throw badRequest('browser authorization changed');
-    if (body.environment) {
-      const {id,site,until}=body.environment;
-      const expiry=Date.parse(until);
-      if (!id||!site?.startsWith('https://')||!(expiry>Date.now())||
-          (!session.place && (action!=='open'||!body.saved?.cookies?.length||body.saved.site!==site))||
-          (body.url && new URL(body.url).origin!==site)) throw badRequest('check the selected site and login');
-      session.place={id, site, until:expiry};
-    }
-    if (action==='open' && body.saved && !session.private && body.saved.site===new URL(body.url).origin && Array.isArray(body.saved.cookies)) {
-      const url=new URL(body.url);
-      const cookies=body.saved.cookies.filter(c=>url.protocol==='https:'&&c.secure&&c.httpOnly&&c.domain===url.hostname);
-      if (cookies.length) {
-        session.private=true;
-        await session.context.addCookies(cookies).catch(()=>{throw badRequest('login has expired');});
-      }
-    }
-    if (session.private && ['exec','cdp','console','dialog'].includes(action)) throw badRequest('use browser navigation after handoff');
-    if (session.returnSite && session.returnSite!==handoff.site(activePage(session))) throw badRequest('browser site changed');
     const preview = action === 'inspect_effect';
     let target;
     let result;
     const abort=()=>{
-      if(sessions.get(sessionId)===session && session.task===body.task && session.owner===body.owner && !session.hold) void closeSession(sessionId).catch(()=>{});
+      if(sessions.get(sessionId)===session && session.task===body.task && session.owner===body.owner) void closeSession(sessionId).catch(()=>{});
     };
     signal?.addEventListener('abort',abort,{once:true});
     try {
@@ -1190,14 +1150,12 @@ async function handleAction(body, signal) {
           throw badRequest('网页控件已变化，请重新核对。');
         }
       }
-      session.returnSite=null;
       signal?.throwIfAborted();
       result = await runAction(session, action, body, target);
     } finally {
       signal?.removeEventListener('abort',abort);
       await target?.dispose();
     }
-    if (session.place && (session.place.until<=Date.now() || (session.pages.length && handoff.site(activePage(session))!==session.place.site))) throw badRequest('check the selected site and login');
     return result;
   });
 }

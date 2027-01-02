@@ -119,26 +119,6 @@ pub async fn revoke_all_in(
     Ok(result.rows_affected())
 }
 
-pub async fn set_push_token(
-    pool: &SqlitePool,
-    device_id: &str,
-    user_id: &str,
-    token: &str,
-    provider: &str,
-) -> Result<bool, sqlx::Error> {
-    let result = sqlx::query(
-        "UPDATE devices SET push_token = ?, push_provider = ? \
-         WHERE id = ? AND user_id = ? AND revoked_at IS NULL",
-    )
-    .bind(token)
-    .bind(provider)
-    .bind(device_id)
-    .bind(user_id)
-    .execute(pool)
-    .await?;
-    Ok(result.rows_affected() == 1)
-}
-
 pub async fn set_ws_ack(
     pool: &SqlitePool,
     device_id: &str,

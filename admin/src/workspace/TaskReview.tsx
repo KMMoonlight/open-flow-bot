@@ -65,7 +65,6 @@ function ReviewBody({ data, token, base, refresh, update, inline = false, stale 
   inline?: boolean; stale?: boolean;
   data: Review; token: string; base: string; refresh: () => void; update: (result: Review) => void;
 }) {
-  const skills=useAuth().me?.capabilities?.includes("skill_versions");
   const [key, setKey] = useState<string | null>(null);
   const [listOpen, setListOpen] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -148,14 +147,6 @@ function ReviewBody({ data, token, base, refresh, update, inline = false, stale 
         data.invalidated_at ? <strong role="status">{tr("交付内容已更新")}</strong> :
         data.files.length > 0 && !textDelivery && (!inline || change) && <h2>{change ? tr("修改要求") : tr("交付文件")}</h2>}
       {data.decided_at && <span>{stamp(data.decided_at)}</span>}
-      {skills && data.decision==="accepted" && <Link to="/skills" state={{skill:{
-        description:tr("复用已验收交付的检查步骤"),
-        content:[tr("## 输入"),tr("确认本次原件和交付范围，保留原件。"),tr("## 步骤"),
-          ...Array.from(new Set(data.files.filter(f=>f.kind!=="unchanged").map(f=>
-            tr("按本次要求生成 ")+(f.path.match(/\.([a-zA-Z0-9]{1,8})$/)?.[1].toUpperCase() || "")+tr(" 文件")))),
-          tr("## 核验"), ...(data.checks.length ? [tr("对本次版本复验 ")+data.checks.length+tr(" 项检查，逐项列明证据。")] : []),
-          tr("逐项列出本次交付和检查结果。")].join("\n")
-      }}}>{tr("存为技能")}</Link>}
       {data.parent && <Link to={taskLink(data.parent, true)}>{tr("原交付")}<ArrowUpRight size={16} strokeWidth={1.5} /></Link>}
       {data.revision && <Link to={taskLink(data.revision)}>{tr("查看修改任务")}<ArrowUpRight size={16} strokeWidth={1.5} /></Link>}
       {(data.pending || canRevise || data.can_decide) && !data.decision && !change && !data.withdrawn_at && !data.invalidated_at && (!data.requested_at || data.pending) && <div>
@@ -209,11 +200,11 @@ function ReviewBody({ data, token, base, refresh, update, inline = false, stale 
         {group(tr("核对原件"), originals)}
       </div>}
       {file && <div className="up-stack">
-        <ReviewPreview key={file.key} turn={data.turn_id} file={file} token={token} base={base} refresh={refresh}
-          revise={file.can_select && canRevise && !pending ? (mark,sha256)=>{
-            if (onEdit) return onEdit({ key:file.key, location:mark, source:data,sha256 });
+        <ReviewPreview key={file.key} file={file} token={token} base={base} refresh={refresh}
+          revise={file.can_select && canRevise && !pending ? mark=>{
+            if (onEdit) return onEdit({ key:file.key, location:mark, source:data });
             setSelected(v=>v.includes(file.key)?v:[...v,file.key]);
-            setFeedback(v=>v+tr("请修改 {0}（{1}，版本 {2}），", file.path, mark, (sha256 ?? data.version ?? data.turn_id).slice(0,12)));
+            setFeedback(v=>v+tr("请修改 {0}（{1}，版本 {2}），", file.path, mark, (data.version ?? data.turn_id).slice(0,12)));
             setEditing(true);
           }:undefined}/>
       </div>}

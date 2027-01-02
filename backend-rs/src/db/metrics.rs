@@ -130,21 +130,6 @@ pub struct UserCounts {
     pub total_cost_usd: f64,
 }
 
-#[derive(Debug, Default)]
-pub struct GlobalCounts {
-    pub users: i64,
-    pub devices_active: i64,
-    pub conversations: i64,
-    pub messages: i64,
-    pub turns: i64,
-    pub running_turns: i64,
-    pub approvals_pending: i64,
-    pub jobs_enabled: i64,
-    pub audit_events: i64,
-    pub total_tokens: i64,
-    pub total_cost_usd: f64,
-}
-
 pub async fn user_counts(pool: &SqlitePool, user_id: &str) -> Result<UserCounts, sqlx::Error> {
     let devices_active: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM devices WHERE revoked_at IS NULL AND user_id = ?")
@@ -198,45 +183,6 @@ pub async fn user_counts(pool: &SqlitePool, user_id: &str) -> Result<UserCounts,
     })
 }
 
-pub async fn global_counts(pool: &SqlitePool) -> Result<GlobalCounts, sqlx::Error> {
-    let users: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE disabled_at IS NULL")
-        .fetch_one(pool)
-        .await?;
-    let devices_active: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM devices WHERE revoked_at IS NULL")
-            .fetch_one(pool)
-            .await?;
-    let conversations: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM conversations")
-        .fetch_one(pool)
-        .await?;
-    let approvals_pending: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM actionable_approvals")
-        .fetch_one(pool)
-        .await?;
-    let jobs_enabled: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM jobs WHERE enabled = 1")
-        .fetch_one(pool)
-        .await?;
-    let audit_events: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM audit_log")
-        .fetch_one(pool)
-        .await?;
-    let messages = super::messages::count_all(pool).await?;
-    let turns = super::turns::count_all(pool).await?;
-    let running_turns = super::turns::count_running(pool).await?;
-    let (total_tokens, total_cost_usd) = super::turns::totals_all(pool).await?;
-    Ok(GlobalCounts {
-        users,
-        devices_active,
-        conversations,
-        messages,
-        turns,
-        running_turns,
-        approvals_pending,
-        jobs_enabled,
-        audit_events,
-        total_tokens,
-        total_cost_usd,
-    })
-}
-
 pub async fn ping(pool: &SqlitePool) -> bool {
     sqlx::query_scalar::<_, i64>("SELECT 1")
         .fetch_one(pool)
@@ -256,7 +202,6 @@ mod tests {
         let config = Config::build(dir.path().to_path_buf()).unwrap();
         let pool = db::connect(&config).await.unwrap();
 
-        let before = global_counts(&pool).await.unwrap().users;
         sqlx::query(
             "INSERT INTO users(id, name, role, created_at) VALUES('u-1', 'one', 'user', '2024-01-01T00:00:00Z')",
         )
@@ -273,9 +218,6 @@ mod tests {
         let mine = user_counts(&pool, "u-1").await.unwrap();
         assert_eq!(mine.devices_active, 0);
         assert_eq!(mine.conversations, 0);
-
-        let global = global_counts(&pool).await.unwrap();
-        assert_eq!(global.users, before + 1);
         assert!(ping(&pool).await);
     }
 }

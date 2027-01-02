@@ -12,7 +12,6 @@ pub struct Config {
     pub sandbox: Option<(axum::Router, String)>,
     pub data_dir: PathBuf,
     pub files_dir: PathBuf,
-    pub plugins_dir: PathBuf,
     pub database_url: String,
     pub execute_code_bridge_host: String,
     pub model_provider: String,
@@ -71,14 +70,9 @@ pub struct Config {
     pub provider_retries: usize,
     pub secrets_key: Option<String>,
     pub secrets_key_previous: Option<String>,
-    pub otel_endpoint: Option<String>,
     pub embedding_model: String,
     pub message_embeddings_enabled: bool,
     pub auto_memory: bool,
-    pub memory_provider: String,
-    pub memory_provider_url: Option<String>,
-    pub memory_provider_key: Option<String>,
-    pub memory_provider_timeout_seconds: u64,
     pub memory_snapshot_seconds: u64,
     pub skill_snapshot_seconds: u64,
     pub max_subagent_depth: usize,
@@ -133,8 +127,6 @@ pub struct Config {
     pub allow_private_urls: bool,
     pub web_blocklist: Vec<String>,
     pub public_base_url: Option<String>,
-    pub push_webhook_url: Option<String>,
-    pub web_push_subject: Option<String>,
     pub backup_enabled: bool,
     pub backup_interval_hours: u64,
     pub backup_keep: usize,
@@ -235,11 +227,6 @@ impl Config {
             .unwrap_or_else(|_| data_dir.join("files"));
         std::fs::create_dir_all(&files_dir)?;
         let files_dir = std::fs::canonicalize(&files_dir).unwrap_or(files_dir);
-        let plugins_dir = std::env::var("PLUGINS_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| data_dir.join("plugins"));
-        std::fs::create_dir_all(&plugins_dir)?;
-        let plugins_dir = std::fs::canonicalize(&plugins_dir).unwrap_or(plugins_dir);
         let openai_key_pool = key_list(std::env::var("OPENAI_API_KEYS").ok());
         let openai_api_key = std::env::var("OPENAI_API_KEY")
             .ok()
@@ -292,7 +279,6 @@ impl Config {
             sandbox: None,
             data_dir,
             files_dir,
-            plugins_dir,
             database_url,
             execute_code_bridge_host: env_or("EXECUTE_CODE_BRIDGE_HOST", "127.0.0.1"),
             model_provider: env_or("MODEL_PROVIDER", ""),
@@ -379,19 +365,9 @@ impl Config {
             secrets_key_previous: std::env::var("SECRETS_KEY_PREVIOUS")
                 .ok()
                 .filter(|value| !value.trim().is_empty()),
-            otel_endpoint: std::env::var("OTEL_EXPORTER_OTLP_ENDPOINT")
-                .ok()
-                .filter(|value| !value.trim().is_empty()),
             embedding_model: env_or("EMBEDDING_MODEL", "text-embedding-3-small"),
             message_embeddings_enabled: env_bool_default("MESSAGE_EMBEDDINGS_ENABLED", false),
             auto_memory: env_bool_default("AUTO_MEMORY", true),
-            memory_provider: env_or("MEMORY_PROVIDER", "builtin")
-                .trim()
-                .to_ascii_lowercase(),
-            memory_provider_url: env_optional("MEMORY_PROVIDER_URL"),
-            memory_provider_key: env_optional("MEMORY_PROVIDER_KEY"),
-            memory_provider_timeout_seconds: env_u64("MEMORY_PROVIDER_TIMEOUT_SECONDS", 10)
-                .clamp(1, 60),
             memory_snapshot_seconds: env_u64("MEMORY_SNAPSHOT_SECONDS", 1_800).min(86_400),
             skill_snapshot_seconds: env_u64("SKILL_SNAPSHOT_SECONDS", 1_800).min(86_400),
             max_subagent_depth: env_u64("MAX_SUBAGENT_DEPTH", 2).clamp(0, 10) as usize,
@@ -444,36 +420,14 @@ impl Config {
             snapshot_restore_user_ids: env_list("SNAPSHOT_RESTORE_USER_IDS"),
             bot_teams_enabled: env_bool_default("BOT_TEAMS_ENABLED", true),
             bot_teams_user_ids: env_list("BOT_TEAMS_USER_IDS"),
-            capabilities: [
-                "team_boards",
-                "board_parallel",
-                "board_rework",
-                "browser_handoff",
-                "browser_places",
-                "webdav_documents",
-                "report_delivery",
-                "file_review",
-                "workbench",
-                "workbench_write",
-                "dev_preview",
-                "dev_terminal",
-                "dev_cli",
-                "dev_codex",
-                "skill_versions",
-                "memory_control",
-                "voice_playback",
-                "camera_capture",
-                "web_push",
-                "project_sharing",
-                "project_sessions",
-            ]
-            .into_iter()
-            .filter_map(|key| {
-                let prefix = key.to_ascii_uppercase();
-                env_bool(&format!("{prefix}_ENABLED"))
-                    .then(|| (key.to_string(), env_list(&format!("{prefix}_USER_IDS"))))
-            })
-            .collect(),
+            capabilities: ["memory_control", "voice_playback", "camera_capture"]
+                .into_iter()
+                .filter_map(|key| {
+                    let prefix = key.to_ascii_uppercase();
+                    env_bool(&format!("{prefix}_ENABLED"))
+                        .then(|| (key.to_string(), env_list(&format!("{prefix}_USER_IDS"))))
+                })
+                .collect(),
             max_concurrent_turns_per_user: env_u64("MAX_CONCURRENT_TURNS_PER_USER", 4).max(1)
                 as usize,
             turn_inline: env_bool("TURN_INLINE"),
@@ -483,10 +437,6 @@ impl Config {
             allow_private_urls: env_bool("ALLOW_PRIVATE_URLS"),
             web_blocklist: env_list("WEB_BLOCKLIST"),
             public_base_url: std::env::var("PUBLIC_BASE_URL")
-                .ok()
-                .filter(|s| !s.is_empty()),
-            web_push_subject: env_optional("WEB_PUSH_SUBJECT"),
-            push_webhook_url: std::env::var("PUSH_WEBHOOK_URL")
                 .ok()
                 .filter(|s| !s.is_empty()),
             backup_enabled: env_bool_default("BACKUP_ENABLED", true),
@@ -507,10 +457,6 @@ impl Config {
 
     pub fn files_dir(&self) -> PathBuf {
         self.files_dir.clone()
-    }
-
-    pub fn plugins_dir(&self) -> PathBuf {
-        self.plugins_dir.clone()
     }
 
     pub fn openai_keys(&self) -> Vec<String> {

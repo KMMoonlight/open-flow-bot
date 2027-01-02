@@ -88,7 +88,6 @@ impl ToolRegistry {
             (name, _) if name.starts_with("mcp__") => {
                 self.context.mcp.effect(&ctx.user_id, name).await
             }
-            (name, _) if name.starts_with("plugin__") => crate::services::plugins::effect(name),
             _ => return,
         };
         args["_wency_effect"] = snapshot.unwrap_or_else(|| json!({"kind":"unknown"}));
@@ -193,7 +192,7 @@ impl ToolRegistry {
         payload["action"] = json!("inspect_effect");
         payload["operation"] = json!(action);
         payload.as_object_mut().unwrap().remove("text");
-        crate::services::handoff::bind(&self.context, ctx, &mut payload).await?;
+        super::browser::bind_session(ctx, &mut payload);
         let effect = self.executor().browser(payload).await?;
         let kind = effect["kind"].as_str().ok_or("missing browser effect")?;
         let version = effect["version"].as_str().ok_or("missing browser target")?;

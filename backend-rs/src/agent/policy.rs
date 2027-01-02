@@ -265,7 +265,6 @@ pub fn approval_allow_key(tool_name: &str, arguments: &Value) -> Option<String> 
             Some(format!("move_file:{from}->{to}"))
         }
         name if name.starts_with("mcp__") => Some(name.to_string()),
-        name if name.starts_with("plugin__") => Some(name.to_string()),
         "execute_code" => None,
         "browser" if arguments.get("_wency_effect").is_some() => None,
         "browser" => {
@@ -712,22 +711,13 @@ pub(crate) fn operation_risk(tool: &str, args: &Value) -> OperationRisk {
             High("将启用 MCP 连接并授予助手新的工具权限。")
         }
         "manage_connections" => Low,
-        name if (name.starts_with("plugin__") || name.starts_with("mcp__"))
-            && external_sensitive(args) =>
-        {
+        name if name.starts_with("mcp__") && external_sensitive(args) => {
             High("外部工具的参数涉及写入、发送、删除、脚本或敏感信息。")
         }
-        name if (name.starts_with("plugin__") || name.starts_with("mcp__"))
-            && args["_wency_effect"]["kind"] == "read_only" =>
-        {
-            Low
-        }
-        name if (name.starts_with("plugin__") || name.starts_with("mcp__"))
-            && args["_wency_effect"]["kind"] == "reversible" =>
-        {
+        name if name.starts_with("mcp__") && args["_wency_effect"]["kind"] == "read_only" => Low,
+        name if name.starts_with("mcp__") && args["_wency_effect"]["kind"] == "reversible" => {
             Medium
         }
-        name if name.starts_with("plugin__") => High("插件可运行命令或向外部服务发送请求。"),
         name if name.starts_with("mcp__") => {
             High("将向 MCP 服务发送参数，服务端可能更改外部数据。")
         }
@@ -891,7 +881,7 @@ mod tests {
             ),
             ("skill_manage", json!({"action":"update"}), "high"),
             (
-                "plugin__calendar__list",
+                "mcp__calendar__list",
                 json!({"_wency_effect":{"kind":"read_only"}}),
                 "low",
             ),
@@ -1037,33 +1027,6 @@ mod tests {
             &[key],
         );
         assert!(!required);
-    }
-
-    #[test]
-    fn plugin_tools_always_require_approval() {
-        let arguments = json!({"verbose": true});
-        let (required, reason) = requires_approval(
-            "plugin__audit__status",
-            &arguments,
-            true,
-            ApprovalMode::Dangerous,
-            false,
-            &[],
-        );
-        assert!(required);
-        assert!(reason.unwrap().contains("插件"));
-        let key = approval_allow_key("plugin__audit__status", &arguments).unwrap();
-        assert_eq!(key, "plugin__audit__status");
-        let (required, _) = requires_approval(
-            "plugin__audit__status",
-            &arguments,
-            true,
-            ApprovalMode::Dangerous,
-            false,
-            &[key],
-        );
-        assert!(!required);
-        assert!(smart_approval_blocker("plugin__audit__status", &arguments).is_some());
     }
 
     #[test]

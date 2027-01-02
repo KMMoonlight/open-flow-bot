@@ -316,12 +316,8 @@ async fn run_comparison(
     )
     .await?;
     options.max_output_tokens = Some(cap);
-    let provider = super::model_budget::for_user(
-        &s.db,
-        &s.config,
-        user,
-        s.runtime.providers.get(&choice.provider),
-    );
+    let provider =
+        super::model_budget::for_user(&s.db, user, s.runtime.providers.get(&choice.provider));
     let (tx, mut rx) = tokio::sync::mpsc::channel(32);
     let call = provider.stream_with_options(
         snapshot.messages,

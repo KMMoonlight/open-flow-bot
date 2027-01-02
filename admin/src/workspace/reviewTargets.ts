@@ -4,7 +4,7 @@ import type { EditTarget } from "./drafts";
 import type { TaskReview } from "@/api-types/TaskReview";
 import type { Message } from "@/types";
 
-export type EditChoice = { key:string; location?:string; source?:TaskReview; sha256?:string; edition?:number };
+export type EditChoice = { key:string; location?:string; source?:TaskReview; edition?:number };
 
 export function versionMessage(original: Message, turn: string | null) {
   const trail = original.revisions ?? [];

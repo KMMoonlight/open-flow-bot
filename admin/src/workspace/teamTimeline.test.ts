@@ -9,7 +9,7 @@ function page(first: number, last: number, state: string): TeamPage {
       revision: 1, created_at: "", updated_at: "", my_role: "owner", my_status: "active",
       owner_name: "Alpha", shared: false, people_count: 1, pending_approvals: 0,
     },
-    members: [], people: [], active: state === "running", has_boards: false, has_more: first > 1,
+    members: [], people: [], active: state === "running", has_more: first > 1,
     can_send: true, can_manage: true,
     messages: Array.from({ length: last - first + 1 }, (_, i) => ({
       id: String(first + i), seq: first + i, role: "user", author_id: null, display_name: null,

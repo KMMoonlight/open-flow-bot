@@ -1,8 +1,6 @@
 pub mod approvals;
 pub mod audit;
 pub mod auth;
-pub mod backups;
-pub mod boards;
 pub mod bots;
 pub mod browser_credentials;
 pub mod compress;
@@ -11,13 +9,10 @@ pub mod conversations;
 pub mod executions;
 pub mod files;
 mod gateway;
-pub mod goals;
-pub mod handoff;
 pub mod health;
 pub mod heartbeats;
 pub mod hooks;
 pub mod inference;
-pub mod inspections;
 pub mod instructions;
 pub mod jobs;
 pub mod library;
@@ -31,12 +26,8 @@ pub mod model_profiles;
 pub mod models;
 pub mod notifications;
 pub mod openapi;
-pub mod plugins;
-pub mod projects;
 pub mod providers;
-pub mod push;
 pub mod queue;
-pub mod reports;
 pub mod review;
 pub mod routines;
 pub mod search;
@@ -49,17 +40,14 @@ pub mod skills;
 pub mod snapshots;
 pub mod start;
 pub mod subagents;
-pub mod sync;
 pub mod teams;
 pub mod turns;
 pub mod users;
-pub mod web_push;
-pub mod workbench;
 pub mod ws;
 
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
-use axum::routing::{delete, get, patch, post, put};
+use axum::routing::{get, patch, post, put};
 use tower_http::trace::TraceLayer;
 
 use crate::state::AppState;
@@ -68,35 +56,6 @@ pub use gateway::app;
 
 pub fn workspace(state: AppState) -> Router {
     Router::new()
-        .route("/v1/projects", get(projects::list).post(projects::create))
-        .route(
-            "/v1/projects/{id}",
-            get(projects::room).post(projects::change),
-        )
-        .route(
-            "/v1/projects/{id}/exchanges/preview",
-            post(projects::share_preview),
-        )
-        .route("/v1/projects/{id}/exchanges", post(projects::share))
-        .route(
-            "/v1/projects/{id}/exchanges/{exchange}",
-            get(projects::exchange).post(projects::respond),
-        )
-        .route(
-            "/v1/projects/{id}/exchanges/{exchange}/versions/{edition}",
-            get(projects::edition),
-        )
-        .route(
-            "/v1/projects/{id}/session",
-            get(projects::session).post(projects::edit_session),
-        )
-        .route("/v1/projects/{id}/changes", get(projects::changes))
-        .route("/v1/projects/{id}/preview", post(projects::preview))
-        .route(
-            "/v1/projects/{id}/artifacts/{item}",
-            get(projects::download),
-        )
-        .route_layer(axum::middleware::map_response(projects::private))
         .route("/v1/health", get(health::health))
         .route("/v1/ready", get(health::ready))
         .route("/v1/openapi.json", get(openapi::spec))
@@ -109,11 +68,6 @@ pub fn workspace(state: AppState) -> Router {
         .route("/v1/pair/codes", post(auth::create_code))
         .route("/v1/me", get(auth::me))
         .route(
-            "/v1/turns/{turn_id}/workbench",
-            get(workbench::panel).post(workbench::action),
-        )
-        .route("/v1/web-push", get(web_push::view).post(web_push::change))
-        .route(
             "/v1/memory-control",
             get(memory_control::center).post(memory_control::edit),
         )
@@ -121,29 +75,7 @@ pub fn workspace(state: AppState) -> Router {
             "/v1/memory-control/uses/{task_id}",
             get(memory_control::uses),
         )
-        .route(
-            "/v1/skill-library",
-            get(library::list).post(library::create),
-        )
-        .route("/v1/skill-library/{skill_id}", post(library::change))
-        .route("/v1/skill-library/{skill_id}/run", post(library::run))
-        .route("/v1/turns/{turn_id}/browser", post(handoff::control))
-        .route(
-            "/v1/browser/environments",
-            get(handoff::environments).post(handoff::change),
-        )
-        .route("/v1/browser/logins", get(handoff::list))
-        .route(
-            "/v1/browser/logins/{conversation_id}",
-            delete(handoff::forget),
-        )
-        .route("/v1/file-checks", post(inspections::check))
-        .route("/v1/file-checks/download", get(inspections::download))
-        .route("/v1/documents/read", post(reports::read_document))
-        .route("/v1/documents/drafts", post(reports::new_document))
-        .route("/v1/reports", get(reports::center))
-        .route("/v1/reports/connections", post(reports::connection))
-        .route("/v1/reports/drafts/{id}", post(reports::draft))
+        .route("/v1/skill-library", get(library::list))
         .route("/v1/model-choices/effects", get(model_choices::effects))
         .route(
             "/v1/model-choices",
@@ -151,21 +83,6 @@ pub fn workspace(state: AppState) -> Router {
         )
         .route("/v1/models", get(models::models))
         .route("/v1/bots", get(bots::list).post(bots::create))
-        .route(
-            "/v1/teams/{team_id}/boards",
-            get(boards::list).post(boards::create),
-        )
-        .route(
-            "/v1/conversations/{conversation_id}/delegations",
-            post(boards::delegate),
-        )
-        .route(
-            "/v1/conversations/{conversation_id}/delegations/{id}",
-            get(boards::delegation),
-        )
-        .route("/v1/boards/{id}/actions", post(boards::change))
-        .route("/v1/boards/{id}/files/{run}", get(boards::file))
-        .route("/v1/board-notes/{id}", delete(boards::forget))
         .route("/v1/teams", get(teams::list).post(teams::create))
         .route("/v1/teams/{team_id}", get(teams::get).put(teams::update))
         .route("/v1/teams/{team_id}/messages", post(teams::send))
@@ -178,16 +95,11 @@ pub fn workspace(state: AppState) -> Router {
         )
         .route("/v1/teams/{team_id}/people", post(teams::people))
         .route("/v1/teams/{team_id}/approvals", post(teams::approve))
-        .route("/v1/goals", get(goals::list).post(goals::create))
         .route("/v1/memories", get(memories::list).post(memories::add))
         .route("/v1/memories/search", get(memories::search))
         .route(
             "/v1/memories/{memory_id}",
             patch(memories::update).delete(memories::delete),
-        )
-        .route(
-            "/v1/goals/{goal_id}",
-            patch(goals::update).delete(goals::delete),
         )
         .route(
             "/v1/bots/{bot_id}",
@@ -216,7 +128,6 @@ pub fn workspace(state: AppState) -> Router {
             get(hooks::deliveries),
         )
         .route("/v1/lifecycle-hooks/{hook_id}/test", post(hooks::test))
-        .route("/v1/plugins", get(plugins::list))
         .route(
             "/v1/subagents",
             get(subagents::list).post(subagents::create),
@@ -271,8 +182,6 @@ pub fn workspace(state: AppState) -> Router {
         .route("/v1/files/{file_id}/text", get(files::text))
         .route("/v1/admin/usage", get(metrics::admin_usage))
         .route("/v1/metrics", get(metrics::metrics))
-        .route("/v1/metrics/prometheus", get(metrics::prometheus))
-        .route("/v1/heartbeat", get(metrics::heartbeat))
         .route("/v1/lookup", get(lookup::search).post(lookup::save))
         .route("/v1/search", get(search::search))
         .route("/v1/search/index", post(search::index))
@@ -332,7 +241,6 @@ pub fn workspace(state: AppState) -> Router {
             get(snapshots::download),
         )
         .route("/v1/snapshots/{snapshot_id}/diff", get(snapshots::diff))
-        .route("/v1/sync", get(sync::sync))
         .route("/v1/audit", get(audit::list))
         .route("/v1/users", get(users::list).post(users::create))
         .route("/v1/users/{user_id}/resources", get(users::resources))
@@ -340,8 +248,6 @@ pub fn workspace(state: AppState) -> Router {
             "/v1/users/{user_id}",
             patch(users::update).delete(users::delete),
         )
-        .route("/v1/backups", get(backups::list).post(backups::create))
-        .route("/v1/backups/{name}/verify", get(backups::verify))
         .route("/v1/notifications", get(notifications::list))
         .route("/v1/notifications/activity", post(notifications::activity))
         .route("/v1/workspace/start", get(start::start))
@@ -368,7 +274,6 @@ pub fn workspace(state: AppState) -> Router {
             "/v1/approvals/{approval_id}/decision",
             post(approvals::decide),
         )
-        .route("/v1/devices/{device_id}/push", put(push::register))
         .route("/v1/devices", get(auth::list_devices))
         .route(
             "/v1/devices/{device_id}",

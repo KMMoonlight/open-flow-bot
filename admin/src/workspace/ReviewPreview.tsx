@@ -1,5 +1,6 @@
 import { getLocale, tr } from "@/i18n";
-import { FileMarkdown, FilePreview } from "./FileCheck";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { useMemo, useState } from "react";
 import { Download, GitCompare, FileText, Maximize2 } from "lucide-react";
 import { api, downloadFile, errorMessage } from "@/api";
@@ -9,6 +10,11 @@ import { Button, ErrorBanner, Modal } from "@/components/ui";
 import { useAsync } from "@/hooks";
 import { csvPreview, reasonNames } from "./reviewText";
 import { cellName, sourceLines, lineRange } from "./reviewTargets";
+
+export function FileMarkdown({ text }: { text: string }) {
+  return <div className="transcript-md ws-file-markdown"><ReactMarkdown remarkPlugins={[remarkGfm]}
+    components={{ img: ({ alt }) => <span>{alt}</span>, a: ({ children }) => <span>{children}</span> }}>{text}</ReactMarkdown></div>;
+}
 
 export function FileContents({ name, data, diff, revise }: { name: string; data: ReviewText; diff: boolean; revise?: (mark:string)=>void }) {
   const [cell,setCell] = useState("");
@@ -68,18 +74,7 @@ export function FileContents({ name, data, diff, revise }: { name: string; data:
   </>;
 }
 
-export function ReviewPreview({ turn, ...props }: {
-  turn: string; file: ReviewFile; base: string; token: string; refresh: () => void;
-  revise?: (mark:string, sha256?:string)=>void; initialDiff?: boolean; compact?: boolean; markdown?: boolean;
-}) {
-  const { file, revise, compact, initialDiff } = props;
-  const contents = <ReviewContents {...props}/>;
-  if (!file.can_download || initialDiff) return contents;
-  return <FilePreview name={file.path} source={{ kind:"turn", id:turn, key:file.key, sha256:null }}
-    revise={revise} compact={compact}>{contents}</FilePreview>;
-}
-
-function ReviewContents({ file, base, token, refresh, revise, initialDiff = false, compact = false, markdown }: {
+export function ReviewPreview({ file, base, token, refresh, revise, initialDiff = false, compact = false, markdown }: {
   file: ReviewFile; base: string; token: string; refresh: () => void;
   revise?: (mark:string)=>void; initialDiff?: boolean; compact?: boolean; markdown?: boolean;
 }) {

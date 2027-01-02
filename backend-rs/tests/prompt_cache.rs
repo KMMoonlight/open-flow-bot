@@ -246,19 +246,18 @@ async fn goal_changes_use_a_one_time_note_without_touching_the_system_prefix() {
         "no"
     );
 
-    let (status, goal) = call(
-        &state,
-        &token,
-        "POST",
-        "/v1/goals",
-        Some(json!({
-            "conversation_id": conversation.clone(),
-            "objective": "alpha-goal-objective"
-        })),
+    personal_agent_backend::db::goals::create(
+        &state.db,
+        "goal-alpha",
+        "default",
+        "default",
+        &conversation,
+        "alpha-goal-objective",
+        "active",
+        "2026-01-01T00:00:00Z",
     )
-    .await;
-    assert_eq!(status, StatusCode::CREATED);
-    assert_eq!(goal["status"], "active");
+    .await
+    .unwrap();
 
     assert_eq!(
         ask(

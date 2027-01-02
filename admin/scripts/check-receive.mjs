@@ -3,7 +3,6 @@ import { fixture, until, button, field, capture } from "./upgrade-fixture.mjs";
 const target = "/drafts/transfers";
 const requests = [];
 const engine = {
-  features: ["web_push"],
   releaseAll() {},
   async onRequest(messages) {
     requests.push(messages);
@@ -78,9 +77,12 @@ await fixture(
     await loginThroughForm(session);
     await session.waitForURL(new URL(chat, home).href);
     await field(session, "消息内容").waitFor();
-    const push = await page("/notifications/open/1", false, false, { token: null });
-    await loginThroughForm(push);
-    await push.waitForURL(home + "conversations");
+    const link = await page("/notifications/open/1", false, false, { token: null });
+    const login = link.waitForResponse(r => r.url().endsWith("/v1/auth/login"));
+    await loginThroughForm(link);
+    assert.equal((await login).status(), 200);
+    await link.waitForURL(home + "conversations");
+    await link.getByRole("heading", { name: "历史对话", exact: true }).waitFor();
     assert.equal(requests.length, 1);
     console.log("PASS UX17.3 login ignores retired share links and preserves chat and notification links");
   },

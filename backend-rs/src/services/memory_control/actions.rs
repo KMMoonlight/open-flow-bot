@@ -97,9 +97,6 @@ impl MemoryService {
             item.replaces_revision = Some(old.revision);
         }
         store::save(&mut tx, &item, &[], None).await?;
-        if self.provider.enabled() && !item.pending {
-            store::enqueue(&mut tx, &item.row, "add").await?
-        }
         tx.commit().await?;
         if !item.pending {
             self.schedule(&item);
@@ -125,16 +122,6 @@ impl MemoryService {
         let b = m.row.bot_id.clone();
         if e.action == "remove" {
             store::suppress(&mut tx, &m.row).await?;
-            if !m.pending
-                && (self.provider.enabled()
-                    || store::has_mirror(&mut tx, id).await?
-                    || store::pending(&mut tx, user)
-                        .await?
-                        .iter()
-                        .any(|j| j.memory_id == id))
-            {
-                store::enqueue(&mut tx, &m.row, "delete").await?;
-            }
             store::remove(&mut tx, &m.row).await?;
             audit::record_scoped(
                 &mut *tx,
@@ -148,7 +135,6 @@ impl MemoryService {
             .await?;
             self.clear_legacy(&m.row)?;
             tx.commit().await?;
-            self.sync_later(user);
             return Ok(m.row);
         }
         let input = text(e.content.as_deref().unwrap_or(&m.row.content))?;
@@ -192,7 +178,6 @@ impl MemoryService {
             m.row.embedding_json = None;
             m.row.embedding_model = None;
         }
-        let just_added = m.pending;
         m.row.source = if pending {
             "confirmed"
         } else if changed {
@@ -212,9 +197,6 @@ impl MemoryService {
         m.valid_from = start;
         m.expires_at = end;
         store::save(&mut tx, &m, &grants, device).await?;
-        if self.provider.enabled() || store::has_mirror(&mut tx, &m.row.id).await? {
-            store::enqueue(&mut tx, &m.row, if just_added { "add" } else { "update" }).await?;
-        }
         audit::record_scoped(
             &mut *tx,
             device,

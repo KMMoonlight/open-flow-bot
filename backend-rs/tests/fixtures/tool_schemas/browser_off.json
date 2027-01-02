@@ -715,7 +715,7 @@
   },
   {
     "function": {
-      "description": "Search personal skills, enabled installations and plugins locally. For public skills.sh discovery use kind skills.sh with a short public query or omit the query to browse. When the user asks to install a skill, use install with one skill item. Use a skills.sh skill URL from search or the user, a public GitHub repository/tree/SKILL.md URL, or file:<file_id> from an attached SKILL.md or ZIP. Local skill names are not install sources. If several directories match, ask which to install then supply path. Never run bundled scripts or install dependencies as part of installation. Report the actual outcome.",
+      "description": "Search personal skills and enabled installations locally. For public skills.sh discovery use kind skills.sh with a short public query or omit the query to browse. When the user asks to install a skill, use install with one skill item. Use a skills.sh skill URL from search or the user, a public GitHub repository/tree/SKILL.md URL, or file:<file_id> from an attached SKILL.md or ZIP. Local skill names are not install sources. If several directories match, ask which to install then supply path. Never run bundled scripts or install dependencies as part of installation. Report the actual outcome.",
       "name": "manage_catalog",
       "parameters": {
         "additionalProperties": false,
@@ -756,7 +756,6 @@
             "enum": [
               "all",
               "skills.sh",
-              "plugin",
               "skill"
             ],
             "type": "string"

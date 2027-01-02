@@ -57,8 +57,6 @@ async fn main() -> anyhow::Result<()> {
     ));
     let state = build_state(config).await?;
     {
-        state.memories.start_sync();
-        tokio::spawn(routes::workbench::watch(state.clone()));
         tokio::spawn(
             personal_agent_backend::services::users::retry_execution_sync(
                 state.db.clone(),

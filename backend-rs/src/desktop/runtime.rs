@@ -81,7 +81,6 @@ impl Workspace {
             }
         }
         state.restore_work().await?;
-        state.memories.start_sync();
         if state.config.scheduler_enabled {
             state.scheduler.start().await;
         }
@@ -157,18 +156,12 @@ impl Workspace {
                 family,
                 "me" | "approvals"
                     | "avatars"
-                    | "board-notes"
-                    | "boards"
                     | "bots"
                     | "browser"
                     | "conversations"
-                    | "documents"
                     | "drafts"
                     | "executions"
-                    | "file-checks"
                     | "files"
-                    | "goals"
-                    | "heartbeat"
                     | "job-runs"
                     | "jobs"
                     | "lifecycle-hooks"
@@ -179,8 +172,6 @@ impl Workspace {
                     | "model-choices"
                     | "models"
                     | "notifications"
-                    | "projects"
-                    | "reports"
                     | "routines"
                     | "search"
                     | "secrets"
@@ -190,7 +181,6 @@ impl Workspace {
                     | "skills"
                     | "snapshots"
                     | "subagents"
-                    | "sync"
                     | "teams"
                     | "turns"
                     | "workspace"

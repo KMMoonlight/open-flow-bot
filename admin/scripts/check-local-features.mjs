@@ -112,11 +112,22 @@ async function delegate(request) {
   assert.ok((await request("subagents")).some((item) => item.id === run.id && item.status === "completed"));
 }
 
-async function plan(request) {
+async function plan(request, _root, reopen) {
   const chat = await request("conversations", { title: "本机计划" });
   const path = "conversations/" + chat.id;
-  const goal = await request("goals", { conversation_id: chat.id, objective: "核对订单并汇总" });
+  const goalTool = async (args) => {
+    const turn = await request(path + "/turns", input("/direct-call goal " + JSON.stringify(args)));
+    await terminal(request, turn);
+    const { messages } = await request(path + "/messages");
+    const result = messages.find(m => m.role === "tool" && m.turn_id === turn.id);
+    assert.ok(result?.content, "目标工具没有返回结果");
+    return JSON.parse(result.content);
+  };
+  const { goal } = await goalTool({ action: "create", objective: "核对订单并汇总" });
+  assert.equal(goal.conversation_id, chat.id);
+  assert.equal(goal.objective, "核对订单并汇总");
   assert.equal(goal.status, "active");
+  request = await reopen();
   const inspect = await request(path + "/turns", input("/note-contains " + goal.objective));
   await terminal(request, inspect);
   const initial = await request(path + "/messages");
@@ -131,12 +142,10 @@ async function plan(request) {
   const { messages } = await request(path + "/messages");
   const result = messages.find((m) => m.role === "tool" && m.turn_id === list.id);
   assert.ok(result?.content.includes(task), JSON.stringify(result));
-  await mutate(request, "PATCH", "goals/" + goal.id, { status: "completed" });
-  assert.ok(
-    (await request("goals?status=completed")).some(
-      (item) => item.id === goal.id && item.conversation_id === chat.id
-    )
-  );
+  const updated = await goalTool({ action: "update", goal_id: goal.id, status: "completed" });
+  assert.equal(updated.goal.conversation_id, chat.id);
+  const { goals } = await goalTool({ action: "list" });
+  assert.ok(goals.some(item => item.id === goal.id && item.status === "completed" && item.objective === goal.objective));
 }
 
 async function pauseResume(request) {
@@ -263,20 +272,23 @@ export async function catalog(request) {
   }
 }
 
-export async function checkFeatures(request, root) {
+export async function checkFeatures(request, root, reopen) {
   const failures = [];
   for (const [label, check] of [
     ["本机记忆写入、修改和关键词检索", localMemory],
     ["本机技能与定时任务执行记录", skillAndSchedule],
     ["本机后台子助手和结果", delegate],
-    ["本机目标与任务清单", plan],
+    ["本机目标重启恢复与任务清单", plan],
     ["本机暂停与继续", pauseResume],
     ["终止、审批失效、排队与消息去重", cancelAndQueue],
     ["本机 MCP stdio 发现、调用和读取边界", mcp],
     ["内置 MCP 安装、发现、实际调用、停用与卸载", catalog],
   ]) {
     try {
-      await check(request, root);
+      await check(request, root, async () => {
+        request = await reopen();
+        return request;
+      });
       console.log("通过", label);
     } catch (error) {
       failures.push(new Error(label, { cause: error }));

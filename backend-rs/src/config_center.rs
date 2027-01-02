@@ -134,11 +134,6 @@ const SORT: &[(&str, &str)] = &[
     ("throughput", "吞吐"),
 ];
 const DATA_COLLECTION: &[(&str, &str)] = &[("allow", "允许"), ("deny", "拒绝")];
-const MEMORY_BACKEND: &[(&str, &str)] = &[("builtin", "内置 SQLite"), ("http", "外部 HTTP")];
-const IMAGE_BACKEND: &[(&str, &str)] = &[("openai", "OpenAI"), ("fal", "fal.ai")];
-const VIDEO_BACKEND: &[(&str, &str)] =
-    &[("auto", "自动"), ("generic", "通用 HTTP"), ("xai", "xAI")];
-
 const OPENAI_FIELDS: &[FieldSpec] = &[
     FieldSpec::secret("OPENAI_API_KEY", "API Key", "openai")
         .hot()
@@ -249,10 +244,6 @@ const AZURE_FIELDS: &[FieldSpec] = &[
 ];
 
 const ROUTING_FIELDS: &[FieldSpec] = &[
-    FieldSpec::text("MODEL_FALLBACK", "回退 Provider", "routing")
-        .hot()
-        .advanced()
-        .placeholder("anthropic, openai"),
     FieldSpec::enumeration("PROVIDER_ROUTING_SORT", "排序", "routing", SORT)
         .hot()
         .advanced(),
@@ -285,113 +276,7 @@ const ROUTING_FIELDS: &[FieldSpec] = &[
         .advanced(),
 ];
 
-const AUX_FIELDS: &[FieldSpec] = &[
-    FieldSpec::text("VISION_PROVIDER", "视觉 Provider", "aux").advanced(),
-    FieldSpec::text("VISION_MODEL", "视觉模型", "aux").advanced(),
-    FieldSpec::text("VISION_FALLBACK_PROVIDER", "视觉回退 Provider", "aux").advanced(),
-    FieldSpec::text("VISION_FALLBACK_MODEL", "视觉回退模型", "aux").advanced(),
-    FieldSpec::text("COMPRESSION_PROVIDER", "压缩 Provider", "aux").advanced(),
-    FieldSpec::text("COMPRESSION_MODEL", "压缩模型", "aux").advanced(),
-    FieldSpec::text("COMPRESSION_FALLBACK_PROVIDER", "压缩回退 Provider", "aux").advanced(),
-    FieldSpec::text("COMPRESSION_FALLBACK_MODEL", "压缩回退模型", "aux").advanced(),
-    FieldSpec::text("EMBEDDING_MODEL", "Embedding 模型", "aux").advanced(),
-    FieldSpec::boolean("MESSAGE_EMBEDDINGS_ENABLED", "索引消息向量", "aux").advanced(),
-];
-
-const MEDIA_FIELDS: &[FieldSpec] = &[
-    FieldSpec::enumeration("IMAGE_PROVIDER", "图像后端", "media", IMAGE_BACKEND).advanced(),
-    FieldSpec::text("OPENAI_IMAGE_MODEL", "OpenAI 图像模型", "media").advanced(),
-    FieldSpec::secret("FAL_KEY", "fal.ai Key", "media").advanced(),
-    FieldSpec::text("FAL_IMAGE_MODEL", "fal.ai 模型", "media").advanced(),
-    FieldSpec::text("FAL_BASE_URL", "fal.ai Base URL", "media").advanced(),
-    FieldSpec::enumeration("VIDEO_PROVIDER", "视频后端", "media", VIDEO_BACKEND).advanced(),
-    FieldSpec::text("VIDEO_GENERATION_URL", "视频生成 URL", "media").advanced(),
-    FieldSpec::secret("VIDEO_GENERATION_API_KEY", "视频生成 Key", "media").advanced(),
-    FieldSpec::text("VIDEO_GENERATION_MODEL", "视频生成模型", "media").advanced(),
-    FieldSpec::secret("XAI_API_KEY", "xAI Key", "media").advanced(),
-    FieldSpec::text("XAI_VIDEO_MODEL", "xAI 视频模型", "media").advanced(),
-    FieldSpec::text("XAI_BASE_URL", "xAI Base URL", "media").advanced(),
-];
-
-const AGENT_FIELDS: &[FieldSpec] = &[
-    FieldSpec::enumeration("MEMORY_PROVIDER", "长期记忆后端", "agent", MEMORY_BACKEND),
-    FieldSpec::text("MEMORY_PROVIDER_URL", "外部记忆 URL", "agent").advanced(),
-    FieldSpec::secret("MEMORY_PROVIDER_KEY", "外部记忆 Key", "agent").advanced(),
-    FieldSpec::int(
-        "MEMORY_PROVIDER_TIMEOUT_SECONDS",
-        "外部记忆超时（秒）",
-        "agent",
-        1.0,
-        60.0,
-    )
-    .advanced(),
-    FieldSpec::int(
-        "MEMORY_SNAPSHOT_SECONDS",
-        "记忆快照冻结（秒）",
-        "agent",
-        0.0,
-        86_400.0,
-    )
-    .advanced(),
-    FieldSpec::int(
-        "SKILL_SNAPSHOT_SECONDS",
-        "技能快照冻结（秒）",
-        "agent",
-        0.0,
-        86_400.0,
-    )
-    .advanced(),
-    FieldSpec::int("MAX_SUBAGENT_DEPTH", "子任务最大深度", "agent", 0.0, 10.0).advanced(),
-    FieldSpec::int(
-        "MAX_SUBAGENT_RUNS_PER_TURN",
-        "单轮子任务上限",
-        "agent",
-        1.0,
-        50.0,
-    )
-    .advanced(),
-    FieldSpec::boolean(
-        "SUBAGENT_WORKTREE_ISOLATION",
-        "子任务 Worktree 隔离",
-        "agent",
-    )
-    .advanced(),
-    FieldSpec::int(
-        "SUBAGENT_WORKTREE_CLEANUP_DAYS",
-        "Worktree 保留天数",
-        "agent",
-        0.0,
-        3_650.0,
-    )
-    .advanced(),
-    FieldSpec::boolean("TOOL_SEARCH_ENABLED", "工具检索", "agent"),
-    FieldSpec::boolean("BROWSER_ENABLED", "启用浏览器", "agent"),
-];
-
-const SECURITY_FIELDS: &[FieldSpec] = &[
-    FieldSpec::boolean("APPROVE_ALL_SHELL", "高风险 Shell 命令逐次审批", "security"),
-    FieldSpec::boolean("ALLOW_PRIVATE_URLS", "允许访问内网地址", "security").advanced(),
-    FieldSpec::list("WEB_BLOCKLIST", "域名黑名单", "security").advanced(),
-];
-
 const SCHEDULER_FIELDS: &[FieldSpec] = &[
-    FieldSpec::boolean("SCHEDULER_ENABLED", "启用调度器", "scheduler"),
-    FieldSpec::int(
-        "SCHEDULER_INTERVAL_SECONDS",
-        "调度间隔（秒）",
-        "scheduler",
-        1.0,
-        3_600.0,
-    )
-    .advanced(),
-    FieldSpec::int(
-        "MAX_CONCURRENT_JOBS",
-        "并发任务上限",
-        "scheduler",
-        1.0,
-        16.0,
-    )
-    .advanced(),
     FieldSpec::boolean("RATE_LIMIT_ENABLED", "启用限流", "scheduler"),
     FieldSpec::int(
         "PAIR_RATE_LIMIT",
@@ -425,106 +310,6 @@ const SCHEDULER_FIELDS: &[FieldSpec] = &[
         86_400.0,
     )
     .advanced(),
-    FieldSpec::int(
-        "MAX_CONCURRENT_TURNS_PER_USER",
-        "单用户并发轮次",
-        "scheduler",
-        1.0,
-        64.0,
-    )
-    .advanced(),
-];
-
-const NETWORK_FIELDS: &[FieldSpec] = &[
-    FieldSpec::text("SEARXNG_URL", "SearXNG URL", "network").advanced(),
-    FieldSpec::text("PUBLIC_BASE_URL", "公开访问地址", "network"),
-    FieldSpec::text("PUSH_WEBHOOK_URL", "推送 Webhook URL", "network").advanced(),
-    FieldSpec::text("OTEL_EXPORTER_OTLP_ENDPOINT", "OTLP 端点", "network").advanced(),
-    FieldSpec::text("EXECUTE_CODE_BRIDGE_HOST", "代码桥接主机", "network")
-        .advanced()
-        .placeholder("127.0.0.1"),
-];
-
-const RETENTION_FIELDS: &[FieldSpec] = &[
-    FieldSpec::int(
-        "USER_STORAGE_QUOTA_BYTES",
-        "单用户存储配额（字节）",
-        "retention",
-        0.0,
-        1_000_000_000_000_000.0,
-    )
-    .advanced(),
-    FieldSpec::int(
-        "EVENT_RETENTION_DAYS",
-        "事件保留天数",
-        "retention",
-        0.0,
-        36_500.0,
-    ),
-    FieldSpec::int(
-        "JOB_RUN_RETENTION_DAYS",
-        "任务运行保留天数",
-        "retention",
-        0.0,
-        36_500.0,
-    )
-    .advanced(),
-    FieldSpec::int(
-        "SUBAGENT_RUN_RETENTION_DAYS",
-        "子任务运行保留天数",
-        "retention",
-        0.0,
-        36_500.0,
-    )
-    .advanced(),
-    FieldSpec::int(
-        "NOTIFICATION_RETENTION_DAYS",
-        "通知保留天数",
-        "retention",
-        0.0,
-        36_500.0,
-    )
-    .advanced(),
-    FieldSpec::int(
-        "WEBHOOK_DELIVERY_RETENTION_DAYS",
-        "Webhook 记录保留天数",
-        "retention",
-        0.0,
-        36_500.0,
-    )
-    .advanced(),
-    FieldSpec::int(
-        "SNAPSHOT_RETENTION_DAYS",
-        "快照保留天数",
-        "retention",
-        0.0,
-        36_500.0,
-    )
-    .advanced(),
-];
-
-const RUNTIME_FIELDS: &[FieldSpec] = &[
-    FieldSpec::int("PROVIDER_RETRIES", "Provider 重试次数", "runtime", 1.0, 5.0),
-    FieldSpec::boolean("TURN_INLINE", "同步执行轮次", "runtime").advanced(),
-];
-
-const BACKUP_FIELDS: &[FieldSpec] = &[
-    FieldSpec::boolean("BACKUP_ENABLED", "定时备份", "backup"),
-    FieldSpec::int(
-        "BACKUP_INTERVAL_HOURS",
-        "备份间隔（小时）",
-        "backup",
-        1.0,
-        168.0,
-    )
-    .hot(),
-    FieldSpec::int("BACKUP_KEEP", "保留份数", "backup", 1.0, 60.0),
-    FieldSpec::text("BACKUP_DIR", "备份目录", "backup")
-        .advanced()
-        .placeholder("留空则使用 data/backups"),
-    FieldSpec::secret("BACKUP_ENCRYPTION_KEY", "加密密钥", "backup")
-        .advanced()
-        .placeholder("base64 的 32 字节密钥；留空则明文备份"),
 ];
 
 static GROUP_OPENAI: GroupSpec = GroupSpec {
@@ -562,52 +347,11 @@ static GROUP_ROUTING: GroupSpec = GroupSpec {
     label: "模型路由",
     fields: ROUTING_FIELDS,
 };
-static GROUP_AUX: GroupSpec = GroupSpec {
-    id: "aux",
-    label: "辅助模型",
-    fields: AUX_FIELDS,
-};
-static GROUP_MEDIA: GroupSpec = GroupSpec {
-    id: "media",
-    label: "图像与视频",
-    fields: MEDIA_FIELDS,
-};
-static GROUP_AGENT: GroupSpec = GroupSpec {
-    id: "agent",
-    label: "Agent 与记忆",
-    fields: AGENT_FIELDS,
-};
-static GROUP_SECURITY: GroupSpec = GroupSpec {
-    id: "security",
-    label: "安全",
-    fields: SECURITY_FIELDS,
-};
 static GROUP_SCHEDULER: GroupSpec = GroupSpec {
     id: "scheduler",
-    label: "调度与限流",
+    label: "限流",
     fields: SCHEDULER_FIELDS,
 };
-static GROUP_NETWORK: GroupSpec = GroupSpec {
-    id: "network",
-    label: "网络与集成",
-    fields: NETWORK_FIELDS,
-};
-static GROUP_RETENTION: GroupSpec = GroupSpec {
-    id: "retention",
-    label: "数据留存",
-    fields: RETENTION_FIELDS,
-};
-static GROUP_RUNTIME: GroupSpec = GroupSpec {
-    id: "runtime",
-    label: "运行环境",
-    fields: RUNTIME_FIELDS,
-};
-static GROUP_BACKUP: GroupSpec = GroupSpec {
-    id: "backup",
-    label: "备份与恢复",
-    fields: BACKUP_FIELDS,
-};
-
 const SECTIONS: &[SectionSpec] = &[
     SectionSpec {
         id: "providers",
@@ -620,76 +364,17 @@ const SECTIONS: &[SectionSpec] = &[
             &GROUP_BEDROCK,
             &GROUP_AZURE,
             &GROUP_ROUTING,
-            &GROUP_AUX,
-            &GROUP_MEDIA,
         ],
     },
     SectionSpec {
-        id: "agent",
-        label: "Agent",
-        groups: &[&GROUP_AGENT, &GROUP_SECURITY],
-    },
-    SectionSpec {
         id: "scheduler",
-        label: "调度",
+        label: "限流",
         groups: &[&GROUP_SCHEDULER],
-    },
-    SectionSpec {
-        id: "network",
-        label: "网络",
-        groups: &[&GROUP_NETWORK],
-    },
-    SectionSpec {
-        id: "retention",
-        label: "留存",
-        groups: &[&GROUP_RETENTION],
-    },
-    SectionSpec {
-        id: "runtime",
-        label: "运行",
-        groups: &[&GROUP_RUNTIME],
-    },
-    SectionSpec {
-        id: "backup",
-        label: "备份",
-        groups: &[&GROUP_BACKUP],
     },
 ];
 
 pub fn gateway_key(key: &str) -> bool {
-    matches!(
-        key,
-        "RATE_LIMIT_ENABLED"
-            | "PAIR_RATE_LIMIT"
-            | "PAIR_RATE_WINDOW_SECONDS"
-            | "API_RATE_LIMIT"
-            | "API_RATE_WINDOW_SECONDS"
-    ) || (key != "MODEL_FALLBACK"
-        && [
-            OPENAI_FIELDS,
-            RESPONSES_FIELDS,
-            ANTHROPIC_FIELDS,
-            GEMINI_FIELDS,
-            BEDROCK_FIELDS,
-            AZURE_FIELDS,
-            ROUTING_FIELDS,
-        ]
-        .iter()
-        .any(|group| group.iter().any(|field| field.key == key)))
-}
-
-impl ConfigDescription {
-    pub fn gateway(mut self) -> Self {
-        self.sections.retain_mut(|section| {
-            section.groups.retain_mut(|group| {
-                group.fields.retain(|field| gateway_key(&field.key));
-                group.hot = group.fields.iter().all(|field| field.hot);
-                !group.fields.is_empty()
-            });
-            !section.groups.is_empty()
-        });
-        self
-    }
+    spec(key).is_some()
 }
 
 fn spec(key: &str) -> Option<&'static FieldSpec> {
@@ -884,10 +569,6 @@ fn apply_one(config: &mut Config, key: &str, value: &str) {
                 config.azure_openai_api_version = value;
             }
         }
-        "MODEL_FALLBACK" => config.model_fallback = nonempty(value),
-        "PROVIDER_RETRIES" => {
-            config.provider_retries = int_or(value, 2).clamp(1, 5) as usize;
-        }
         "PROVIDER_ROUTING_SORT" => {
             let value = nonempty(value)
                 .map(|value| value.to_ascii_lowercase())
@@ -929,100 +610,6 @@ fn apply_one(config: &mut Config, key: &str, value: &str) {
                 .filter(Value::is_object);
             set_routing(config, "models", value);
         }
-        "VISION_PROVIDER" => config.vision_provider = nonempty(value),
-        "VISION_MODEL" => config.vision_model = nonempty(value),
-        "VISION_FALLBACK_PROVIDER" => config.vision_fallback_provider = nonempty(value),
-        "VISION_FALLBACK_MODEL" => config.vision_fallback_model = nonempty(value),
-        "COMPRESSION_PROVIDER" => config.compression_provider = nonempty(value),
-        "COMPRESSION_MODEL" => config.compression_model = nonempty(value),
-        "COMPRESSION_FALLBACK_PROVIDER" => config.compression_fallback_provider = nonempty(value),
-        "COMPRESSION_FALLBACK_MODEL" => config.compression_fallback_model = nonempty(value),
-        "EMBEDDING_MODEL" => {
-            if let Some(value) = nonempty(value) {
-                config.embedding_model = value;
-            }
-        }
-        "MESSAGE_EMBEDDINGS_ENABLED" => config.message_embeddings_enabled = truthy(value),
-        "IMAGE_PROVIDER" => {
-            if let Some(value) = nonempty(value) {
-                config.image_provider = value.to_ascii_lowercase();
-            }
-        }
-        "OPENAI_IMAGE_MODEL" => {
-            if let Some(value) = nonempty(value) {
-                config.openai_image_model = value;
-            }
-        }
-        "FAL_KEY" => config.fal_key = nonempty(value),
-        "FAL_IMAGE_MODEL" => {
-            if let Some(value) = nonempty(value) {
-                config.fal_image_model = value;
-            }
-        }
-        "FAL_BASE_URL" => {
-            if let Some(value) = nonempty(value) {
-                config.fal_base_url = value;
-            }
-        }
-        "VIDEO_PROVIDER" => {
-            if let Some(value) = nonempty(value) {
-                config.video_provider = value.to_ascii_lowercase();
-            }
-        }
-        "VIDEO_GENERATION_URL" => config.video_generation_url = nonempty(value),
-        "VIDEO_GENERATION_API_KEY" => config.video_generation_api_key = nonempty(value),
-        "VIDEO_GENERATION_MODEL" => {
-            if let Some(value) = nonempty(value) {
-                config.video_generation_model = value;
-            }
-        }
-        "XAI_API_KEY" => config.xai_api_key = nonempty(value),
-        "XAI_VIDEO_MODEL" => {
-            if let Some(value) = nonempty(value) {
-                config.xai_video_model = value;
-            }
-        }
-        "XAI_BASE_URL" => {
-            if let Some(value) = nonempty(value) {
-                config.xai_base_url = value;
-            }
-        }
-        "MEMORY_PROVIDER" => {
-            if let Some(value) = nonempty(value) {
-                config.memory_provider = value.to_ascii_lowercase();
-            }
-        }
-        "MEMORY_PROVIDER_URL" => config.memory_provider_url = nonempty(value),
-        "MEMORY_PROVIDER_KEY" => config.memory_provider_key = nonempty(value),
-        "MEMORY_PROVIDER_TIMEOUT_SECONDS" => {
-            config.memory_provider_timeout_seconds = int_or(value, 10).clamp(1, 60) as u64
-        }
-        "MEMORY_SNAPSHOT_SECONDS" => {
-            config.memory_snapshot_seconds = int_or(value, 1_800).clamp(0, 86_400) as u64
-        }
-        "SKILL_SNAPSHOT_SECONDS" => {
-            config.skill_snapshot_seconds = int_or(value, 1_800).clamp(0, 86_400) as u64
-        }
-        "MAX_SUBAGENT_DEPTH" => config.max_subagent_depth = int_or(value, 2).clamp(0, 10) as usize,
-        "MAX_SUBAGENT_RUNS_PER_TURN" => {
-            config.max_subagent_runs_per_turn = int_or(value, 10).clamp(1, 50) as usize
-        }
-        "SUBAGENT_WORKTREE_ISOLATION" => config.subagent_worktree_isolation = truthy(value),
-        "SUBAGENT_WORKTREE_CLEANUP_DAYS" => {
-            config.subagent_worktree_cleanup_days = int_or(value, 7).max(0)
-        }
-        "TOOL_SEARCH_ENABLED" => config.tool_search_enabled = truthy(value),
-        "BROWSER_ENABLED" => config.browser_enabled = truthy(value),
-        "APPROVE_ALL_SHELL" => config.approve_all_shell = truthy(value),
-        "ALLOW_PRIVATE_URLS" => config.allow_private_urls = truthy(value),
-        "WEB_BLOCKLIST" => config.web_blocklist = list_value(value),
-        "SCHEDULER_ENABLED" => config.scheduler_enabled = truthy(value),
-        "SCHEDULER_INTERVAL_SECONDS" => {
-            config.scheduler_interval_seconds = int_or(value, 15).clamp(1, 3_600) as u64
-        }
-        "MAX_CONCURRENT_JOBS" => {
-            config.max_concurrent_jobs = int_or(value, 2).clamp(1, 16) as usize
-        }
         "RATE_LIMIT_ENABLED" => config.rate_limit_enabled = truthy(value),
         "PAIR_RATE_LIMIT" => config.pair_rate_limit = int_or(value, 5).max(0) as usize,
         "PAIR_RATE_WINDOW_SECONDS" => {
@@ -1032,42 +619,6 @@ fn apply_one(config: &mut Config, key: &str, value: &str) {
         "API_RATE_WINDOW_SECONDS" => {
             config.api_rate_window_seconds = int_or(value, 60).clamp(1, 86_400) as u64
         }
-        "MAX_CONCURRENT_TURNS_PER_USER" => {
-            config.max_concurrent_turns_per_user = int_or(value, 4).max(1) as usize
-        }
-        "USER_STORAGE_QUOTA_BYTES" => config.user_storage_quota_bytes = int_or(value, 0).max(0),
-        "EVENT_RETENTION_DAYS" => config.event_retention_days = int_or(value, 90).max(0),
-        "JOB_RUN_RETENTION_DAYS" => config.job_run_retention_days = int_or(value, 90).max(0),
-        "SUBAGENT_RUN_RETENTION_DAYS" => {
-            config.subagent_run_retention_days = int_or(value, 90).max(0)
-        }
-        "NOTIFICATION_RETENTION_DAYS" => {
-            config.notification_retention_days = int_or(value, 30).max(0)
-        }
-        "WEBHOOK_DELIVERY_RETENTION_DAYS" => {
-            config.webhook_delivery_retention_days = int_or(value, 30).max(0)
-        }
-        "SNAPSHOT_RETENTION_DAYS" => config.snapshot_retention_days = int_or(value, 0).max(0),
-        "SEARXNG_URL" => config.searxng_url = nonempty(value),
-        "PUBLIC_BASE_URL" => config.public_base_url = nonempty(value),
-        "PUSH_WEBHOOK_URL" => config.push_webhook_url = nonempty(value),
-        "OTEL_EXPORTER_OTLP_ENDPOINT" => config.otel_endpoint = nonempty(value),
-        "EXECUTE_CODE_BRIDGE_HOST" => {
-            if let Some(value) = nonempty(value) {
-                config.execute_code_bridge_host = value;
-            }
-        }
-        "TURN_INLINE" => config.turn_inline = truthy(value),
-        "BACKUP_ENABLED" => config.backup_enabled = truthy(value),
-        "BACKUP_INTERVAL_HOURS" => {
-            config.backup_interval_hours =
-                int_or(value, config.backup_interval_hours as i64).clamp(1, 168) as u64
-        }
-        "BACKUP_KEEP" => {
-            config.backup_keep = int_or(value, config.backup_keep as i64).clamp(1, 60) as usize
-        }
-        "BACKUP_DIR" => config.backup_dir = nonempty(value),
-        "BACKUP_ENCRYPTION_KEY" => config.backup_encryption_key = nonempty(value),
         _ => {}
     }
 }
@@ -1158,8 +709,6 @@ pub fn field_value(config: &Config, key: &str) -> FieldValue {
         "AZURE_OPENAI_BASE_URL" => text(config.azure_openai_base_url.clone().unwrap_or_default()),
         "AZURE_OPENAI_MODEL" => text(config.azure_openai_model.clone()),
         "AZURE_OPENAI_API_VERSION" => text(config.azure_openai_api_version.clone()),
-        "MODEL_FALLBACK" => text(config.model_fallback.clone().unwrap_or_default()),
-        "PROVIDER_RETRIES" => text(config.provider_retries.to_string()),
         "PROVIDER_ROUTING_SORT" => text(routing_text(config, "sort")),
         "PROVIDER_ROUTING_ONLY" => text(routing_list(config, "only").join(", ")),
         "PROVIDER_ROUTING_IGNORE" => text(routing_list(config, "ignore").join(", ")),
@@ -1176,86 +725,11 @@ pub fn field_value(config: &Config, key: &str) -> FieldValue {
                 .map(Value::to_string)
                 .unwrap_or_default(),
         ),
-        "VISION_PROVIDER" => text(config.vision_provider.clone().unwrap_or_default()),
-        "VISION_MODEL" => text(config.vision_model.clone().unwrap_or_default()),
-        "VISION_FALLBACK_PROVIDER" => {
-            text(config.vision_fallback_provider.clone().unwrap_or_default())
-        }
-        "VISION_FALLBACK_MODEL" => text(config.vision_fallback_model.clone().unwrap_or_default()),
-        "COMPRESSION_PROVIDER" => text(config.compression_provider.clone().unwrap_or_default()),
-        "COMPRESSION_MODEL" => text(config.compression_model.clone().unwrap_or_default()),
-        "COMPRESSION_FALLBACK_PROVIDER" => text(
-            config
-                .compression_fallback_provider
-                .clone()
-                .unwrap_or_default(),
-        ),
-        "COMPRESSION_FALLBACK_MODEL" => text(
-            config
-                .compression_fallback_model
-                .clone()
-                .unwrap_or_default(),
-        ),
-        "EMBEDDING_MODEL" => text(config.embedding_model.clone()),
-        "MESSAGE_EMBEDDINGS_ENABLED" => text(config.message_embeddings_enabled.to_string()),
-        "IMAGE_PROVIDER" => text(config.image_provider.clone()),
-        "OPENAI_IMAGE_MODEL" => text(config.openai_image_model.clone()),
-        "FAL_KEY" => FieldValue::Secret(config.fal_key.is_some()),
-        "FAL_IMAGE_MODEL" => text(config.fal_image_model.clone()),
-        "FAL_BASE_URL" => text(config.fal_base_url.clone()),
-        "VIDEO_PROVIDER" => text(config.video_provider.clone()),
-        "VIDEO_GENERATION_URL" => text(config.video_generation_url.clone().unwrap_or_default()),
-        "VIDEO_GENERATION_API_KEY" => FieldValue::Secret(config.video_generation_api_key.is_some()),
-        "VIDEO_GENERATION_MODEL" => text(config.video_generation_model.clone()),
-        "XAI_API_KEY" => FieldValue::Secret(config.xai_api_key.is_some()),
-        "XAI_VIDEO_MODEL" => text(config.xai_video_model.clone()),
-        "XAI_BASE_URL" => text(config.xai_base_url.clone()),
-        "MEMORY_PROVIDER" => text(config.memory_provider.clone()),
-        "MEMORY_PROVIDER_URL" => text(config.memory_provider_url.clone().unwrap_or_default()),
-        "MEMORY_PROVIDER_KEY" => FieldValue::Secret(config.memory_provider_key.is_some()),
-        "MEMORY_PROVIDER_TIMEOUT_SECONDS" => {
-            text(config.memory_provider_timeout_seconds.to_string())
-        }
-        "MEMORY_SNAPSHOT_SECONDS" => text(config.memory_snapshot_seconds.to_string()),
-        "SKILL_SNAPSHOT_SECONDS" => text(config.skill_snapshot_seconds.to_string()),
-        "MAX_SUBAGENT_DEPTH" => text(config.max_subagent_depth.to_string()),
-        "MAX_SUBAGENT_RUNS_PER_TURN" => text(config.max_subagent_runs_per_turn.to_string()),
-        "SUBAGENT_WORKTREE_ISOLATION" => text(config.subagent_worktree_isolation.to_string()),
-        "SUBAGENT_WORKTREE_CLEANUP_DAYS" => text(config.subagent_worktree_cleanup_days.to_string()),
-        "TOOL_SEARCH_ENABLED" => text(config.tool_search_enabled.to_string()),
-        "BROWSER_ENABLED" => text(config.browser_enabled.to_string()),
-        "APPROVE_ALL_SHELL" => text(config.approve_all_shell.to_string()),
-        "ALLOW_PRIVATE_URLS" => text(config.allow_private_urls.to_string()),
-        "WEB_BLOCKLIST" => text(config.web_blocklist.join(", ")),
-        "SCHEDULER_ENABLED" => text(config.scheduler_enabled.to_string()),
-        "SCHEDULER_INTERVAL_SECONDS" => text(config.scheduler_interval_seconds.to_string()),
-        "MAX_CONCURRENT_JOBS" => text(config.max_concurrent_jobs.to_string()),
         "RATE_LIMIT_ENABLED" => text(config.rate_limit_enabled.to_string()),
         "PAIR_RATE_LIMIT" => text(config.pair_rate_limit.to_string()),
         "PAIR_RATE_WINDOW_SECONDS" => text(config.pair_rate_window_seconds.to_string()),
         "API_RATE_LIMIT" => text(config.api_rate_limit.to_string()),
         "API_RATE_WINDOW_SECONDS" => text(config.api_rate_window_seconds.to_string()),
-        "MAX_CONCURRENT_TURNS_PER_USER" => text(config.max_concurrent_turns_per_user.to_string()),
-        "USER_STORAGE_QUOTA_BYTES" => text(config.user_storage_quota_bytes.to_string()),
-        "EVENT_RETENTION_DAYS" => text(config.event_retention_days.to_string()),
-        "JOB_RUN_RETENTION_DAYS" => text(config.job_run_retention_days.to_string()),
-        "SUBAGENT_RUN_RETENTION_DAYS" => text(config.subagent_run_retention_days.to_string()),
-        "NOTIFICATION_RETENTION_DAYS" => text(config.notification_retention_days.to_string()),
-        "WEBHOOK_DELIVERY_RETENTION_DAYS" => {
-            text(config.webhook_delivery_retention_days.to_string())
-        }
-        "SNAPSHOT_RETENTION_DAYS" => text(config.snapshot_retention_days.to_string()),
-        "SEARXNG_URL" => text(config.searxng_url.clone().unwrap_or_default()),
-        "PUBLIC_BASE_URL" => text(config.public_base_url.clone().unwrap_or_default()),
-        "PUSH_WEBHOOK_URL" => text(config.push_webhook_url.clone().unwrap_or_default()),
-        "OTEL_EXPORTER_OTLP_ENDPOINT" => text(config.otel_endpoint.clone().unwrap_or_default()),
-        "EXECUTE_CODE_BRIDGE_HOST" => text(config.execute_code_bridge_host.clone()),
-        "TURN_INLINE" => text(config.turn_inline.to_string()),
-        "BACKUP_ENABLED" => text(config.backup_enabled.to_string()),
-        "BACKUP_INTERVAL_HOURS" => text(config.backup_interval_hours.to_string()),
-        "BACKUP_KEEP" => text(config.backup_keep.to_string()),
-        "BACKUP_DIR" => text(config.backup_dir.clone().unwrap_or_default()),
-        "BACKUP_ENCRYPTION_KEY" => FieldValue::Secret(config.backup_encryption_key.is_some()),
         _ => text(String::new()),
     }
 }
@@ -1407,6 +881,9 @@ pub async fn load_overrides(
         .map_err(|error| error.to_string())?;
     let mut overrides = HashMap::new();
     for (key, value, secret) in rows {
+        if !gateway_key(&key) {
+            continue;
+        }
         if secret == 0 {
             overrides.insert(key, value);
             continue;
@@ -1645,19 +1122,9 @@ mod tests {
 
     #[test]
     fn list_values_are_normalized() {
-        let field = spec("WEB_BLOCKLIST").unwrap();
+        let field = spec("PROVIDER_ROUTING_ONLY").unwrap();
         let normalized = normalize(field, &json!("a.com, b.com\nc.com")).unwrap();
         assert_eq!(normalized.as_deref(), Some("a.com,b.com,c.com"));
         assert!(normalize(field, &json!([])).unwrap().is_none());
-    }
-
-    #[test]
-    fn network_overrides_apply() {
-        let mut config = test_config();
-        apply_overrides(
-            &mut config,
-            &HashMap::from([("EXECUTE_CODE_BRIDGE_HOST".into(), "api".into())]),
-        );
-        assert_eq!(config.execute_code_bridge_host, "api");
     }
 }

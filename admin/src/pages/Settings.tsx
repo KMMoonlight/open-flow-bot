@@ -9,7 +9,7 @@ import { useAuth } from "@/auth";
 import { Tabs } from "@/components/primitives";
 import { useDevMode } from "@/devMode";
 import { useTheme } from "@/theme";
-import { NotificationSettings } from "@/workspace/WebPush";
+import { NotificationSettings } from "@/workspace/NotificationSettings";
 import { api, errorMessage } from "@/api";
 import { useAsync, useDocumentTitle } from "@/hooks";
 import {

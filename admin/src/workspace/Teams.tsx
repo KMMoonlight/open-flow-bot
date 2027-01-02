@@ -5,7 +5,6 @@ import {
   ArrowLeft,
   Bot,
   ChevronRight,
-  Columns3,
   FolderOpen,
   Paperclip,
   Plus,
@@ -603,8 +602,6 @@ function Room({ id, token }: { id: string; token: string }) {
       </div>
       {data?.team.shared && <Button icon={FolderOpen} size="sm" variant="ghost" aria-haspopup="dialog"
         onClick={() => setFiles({ initial: null })}>{tr("群文件")}</Button>}
-      {canManage && !remote && (data?.has_boards || me?.capabilities?.includes("team_boards")) &&
-        <Link className="ws-icon" aria-label={tr("任务板")} title={tr("任务板")} to={`/teams/${id}/boards`}><Columns3 size={16} strokeWidth={1.5} /></Link>}
       {data && (!gateway || remote || canManage) && <button
         className="ws-icon"
         aria-expanded={panel === "people"}

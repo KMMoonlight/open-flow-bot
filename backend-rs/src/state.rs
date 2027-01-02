@@ -15,7 +15,6 @@ use crate::events::EventBus;
 use crate::services::mcp::McpHub;
 use crate::services::memories::MemoryService;
 use crate::services::memory::MemoryStore;
-use crate::services::otel::OtelExporter;
 use crate::services::provider_oauth;
 use crate::services::rate_limit::RateLimiter;
 use crate::services::scheduler::Scheduler;
@@ -31,7 +30,6 @@ pub struct AppState {
     pub bus: EventBus,
     pub rate_limiter: Arc<RateLimiter>,
     pub secrets: SecretStore,
-    pub otel: OtelExporter,
     pub config_restart_pending: Arc<AtomicBool>,
     pub config_save_lock: Arc<tokio::sync::Mutex<()>>,
     pub version: &'static str,
@@ -42,7 +40,6 @@ pub struct WorkspaceServices {
     pub runtime: Arc<AgentRuntime>,
     pub scheduler: Arc<Scheduler>,
     pub executor: ExecutorClient,
-    pub(crate) browser_control: Arc<crate::services::handoff::LiveControl>,
     pub mcp: McpHub,
     pub memories: MemoryService,
 }
@@ -108,19 +105,11 @@ async fn initialize(
     let config = Arc::new(config);
     let db = db::connect(&config).await?;
     if local.is_some() {
-        crate::services::plugins::load(&config).await;
         let recovered = crate::agent::runtime::recover_turns(&db).await?;
         db::queue::pause_interrupted(&db).await?;
         db::side::recover(&db).await?;
         db::recovery::recover(&db).await?;
         db::teams::recover(&db).await?;
-        db::boards::recover(&db).await?;
-        db::reports::recover(&db).await?;
-        crate::services::alerts::recover_deliveries(&db, &config).await?;
-        db::projects::recover(&db, &config).await?;
-        db::projects::session::recover(&db).await?;
-        db::handoff::expire(&db).await?;
-        db::expire_legacy_drafts(&db).await?;
         db::instructions::expire_disabled(&db, &config).await?;
         if recovered > 0 {
             tracing::warn!(recovered, "marked unfinished turns as interrupted");
@@ -146,14 +135,12 @@ async fn initialize(
             "registered console provider connections"
         );
     }
-    let otel = OtelExporter::new(&config);
     if config.secrets_key.is_some() && !secrets.enabled() {
         tracing::warn!("SECRETS_KEY is invalid; secret vault is disabled");
     }
     let workspace = if let Some((executor, queue)) = local {
         let memory = MemoryStore::new(config.memory_path(), None);
-        let mcp =
-            McpHub::new(db.clone(), secrets.clone(), executor.clone()).with_config(config.clone());
+        let mcp = McpHub::new(db.clone(), secrets.clone(), executor.clone());
         let memories = MemoryService::new(db.clone(), config.clone());
         let skills = SkillStore::new(config.skills_dir());
         let registry = Arc::new(ToolRegistry::new(ToolContext {
@@ -169,7 +156,6 @@ async fn initialize(
             config.clone(),
             bus.clone(),
             providers.clone(),
-            otel.clone(),
             registry.clone(),
             queue,
         );
@@ -182,7 +168,6 @@ async fn initialize(
             runtime,
             scheduler,
             executor,
-            browser_control: Default::default(),
             mcp,
             memories,
         }))
@@ -204,7 +189,6 @@ async fn initialize(
         bus,
         rate_limiter,
         secrets,
-        otel,
         config_restart_pending: Arc::new(AtomicBool::new(false)),
         config_save_lock: Arc::new(tokio::sync::Mutex::new(())),
         version: env!("CARGO_PKG_VERSION"),

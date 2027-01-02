@@ -136,7 +136,6 @@ pub struct TeamPage {
     pub messages: Vec<TeamMessage>,
     pub assignments: Vec<TeamAssignment>,
     pub has_more: bool,
-    pub has_boards: bool,
     pub active: bool,
     pub can_send: bool,
     pub can_manage: bool,
@@ -462,20 +461,10 @@ pub async fn page(
     .bind(tid)
     .fetch_one(&mut *tx)
     .await?;
-    let has_boards = if acc.team.my_role == "owner" {
-        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM team_boards WHERE user_id=? AND team_id=?)")
-            .bind(owner)
-            .bind(tid)
-            .fetch_one(&mut *tx)
-            .await?
-    } else {
-        false
-    };
     let can_manage = acc.team.my_role == "owner";
     let can_send = acc.team.my_role == "owner" || acc.team.my_role == "executor";
     tx.commit().await?;
     Ok(TeamPage {
-        has_boards,
         team: acc.team,
         members,
         people,

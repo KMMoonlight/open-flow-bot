@@ -459,51 +459,6 @@ async fn deny_commands_blocks_matching_shell_calls() {
 }
 
 #[tokio::test]
-async fn sync_returns_messages_and_cursor() {
-    let (_dir, state) = test_state().await;
-    let token = pair(&state).await;
-    let app = routes::workspace(state);
-
-    let response = app
-        .clone()
-        .oneshot(request(
-            "POST",
-            "/v1/conversations",
-            Some(&token),
-            Some(serde_json::json!({})),
-        ))
-        .await
-        .unwrap();
-    let conversation_id = body_json(response).await["id"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    app.clone()
-        .oneshot(request(
-            "POST",
-            &format!("/v1/conversations/{conversation_id}/turns"),
-            Some(&token),
-            Some(serde_json::json!({"text": "/echo sync-me", "client_msg_id": "s1"})),
-        ))
-        .await
-        .unwrap();
-
-    let response = app
-        .oneshot(request("GET", "/v1/sync?since_seq=0", Some(&token), None))
-        .await
-        .unwrap();
-    let data = body_json(response).await;
-    assert!(data["last_seq"].as_i64().unwrap() > 0);
-    assert!(
-        data["messages"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|message| message["content"] == "sync-me")
-    );
-}
-
-#[tokio::test]
 async fn files_upload_download_and_range() {
     let (_dir, state) = test_state().await;
     let token = pair(&state).await;
@@ -969,20 +924,21 @@ async fn openapi_notifications_and_prometheus_are_available() {
         }));
     }
 
-    let response = app
-        .clone()
-        .oneshot(request("GET", "/v1/plugins", Some(&token), None))
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    assert!(body_json(response).await["plugins"].is_array());
-
-    let response = app
-        .clone()
-        .oneshot(request("GET", "/v1/metrics/prometheus", Some(&token), None))
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
+    for uri in [
+        "/v1/plugins",
+        "/v1/metrics/prometheus",
+        "/v1/heartbeat",
+        "/v1/sync",
+        "/v1/goals",
+        "/v1/backups",
+    ] {
+        let response = app
+            .clone()
+            .oneshot(request("GET", uri, Some(&token), None))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{uri}");
+    }
 
     let response = app
         .clone()
@@ -1144,65 +1100,6 @@ async fn secret_vault_roundtrip() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
-}
-
-#[tokio::test]
-async fn otel_exports_turn_spans() {
-    use std::sync::{Arc, Mutex};
-    let captured = Arc::new(Mutex::new(Vec::<Value>::new()));
-    let sink = captured.clone();
-    let otel_app = axum::Router::new().route(
-        "/v1/traces",
-        axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
-            let sink = sink.clone();
-            async move {
-                sink.lock().unwrap().push(body);
-                "ok"
-            }
-        }),
-    );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    tokio::spawn(async move {
-        axum::serve(listener, otel_app).await.unwrap();
-    });
-
-    let dir = TempDir::new().unwrap();
-    let mut config = Config::build(dir.path().to_path_buf()).unwrap();
-    config.turn_inline = true;
-    config.otel_endpoint = Some(format!("http://{addr}"));
-    let state = build_state(config).await.unwrap();
-    let token = pair(&state).await;
-    let app = routes::workspace(state);
-
-    let response = app
-        .clone()
-        .oneshot(request(
-            "POST",
-            "/v1/conversations",
-            Some(&token),
-            Some(serde_json::json!({})),
-        ))
-        .await
-        .unwrap();
-    let conversation_id = body_json(response).await["id"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    app.oneshot(request(
-        "POST",
-        &format!("/v1/conversations/{conversation_id}/turns"),
-        Some(&token),
-        Some(serde_json::json!({"text": "/echo trace-me", "client_msg_id": "otel-1"})),
-    ))
-    .await
-    .unwrap();
-
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-    let bodies = captured.lock().unwrap();
-    assert!(!bodies.is_empty());
-    let text = serde_json::to_string(&*bodies).unwrap();
-    assert!(text.contains("\"name\":\"turn\""));
 }
 
 #[tokio::test]
@@ -1388,81 +1285,6 @@ async fn conversation_lifecycle_rename_archive_branch_delete() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
-}
-
-#[tokio::test]
-async fn goals_crud_and_scope() {
-    let (_dir, state) = test_state().await;
-    let token = pair(&state).await;
-    let app = routes::workspace(state);
-
-    let response = app
-        .clone()
-        .oneshot(request(
-            "POST",
-            "/v1/conversations",
-            Some(&token),
-            Some(serde_json::json!({})),
-        ))
-        .await
-        .unwrap();
-    let conversation_id = body_json(response).await["id"]
-        .as_str()
-        .unwrap()
-        .to_string();
-
-    let response = app
-        .clone()
-        .oneshot(request(
-            "POST",
-            "/v1/goals",
-            Some(&token),
-            Some(serde_json::json!({
-                "conversation_id": conversation_id,
-                "objective": "Ship the backend"
-            })),
-        ))
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::CREATED);
-    let goal = body_json(response).await;
-    let goal_id = goal["id"].as_str().unwrap();
-    assert_eq!(goal["status"], "active");
-
-    let response = app
-        .clone()
-        .oneshot(request(
-            "GET",
-            "/v1/goals?status=active",
-            Some(&token),
-            None,
-        ))
-        .await
-        .unwrap();
-    assert_eq!(body_json(response).await.as_array().unwrap().len(), 1);
-
-    let response = app
-        .clone()
-        .oneshot(request(
-            "PATCH",
-            &format!("/v1/goals/{goal_id}"),
-            Some(&token),
-            Some(serde_json::json!({"status": "completed"})),
-        ))
-        .await
-        .unwrap();
-    assert_eq!(body_json(response).await["status"], "completed");
-
-    let response = app
-        .oneshot(request(
-            "GET",
-            "/v1/goals?status=active",
-            Some(&token),
-            None,
-        ))
-        .await
-        .unwrap();
-    assert!(body_json(response).await.as_array().unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -1773,63 +1595,6 @@ async fn non_admin_devices_cannot_manage_users() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
-}
-
-#[tokio::test]
-async fn backups_can_be_created_listed_and_verified() {
-    let (_dir, state) = test_state().await;
-    let token = pair(&state).await;
-    let app = routes::workspace(state.clone());
-
-    let response = app
-        .clone()
-        .oneshot(request("POST", "/v1/backups", Some(&token), None))
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    let created = body_json(response).await;
-    assert_eq!(created["integrity"], "ok");
-    assert!(created["bytes"].as_u64().unwrap() > 0);
-    let path = created["path"].as_str().unwrap().to_string();
-    let name = std::path::Path::new(&path)
-        .file_name()
-        .unwrap()
-        .to_string_lossy()
-        .to_string();
-
-    let response = app
-        .clone()
-        .oneshot(request("GET", "/v1/backups", Some(&token), None))
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    let listed = body_json(response).await;
-    assert_eq!(listed["backups"].as_array().unwrap().len(), 1);
-    assert_eq!(listed["enabled"], true);
-
-    let response = app
-        .clone()
-        .oneshot(request(
-            "GET",
-            &format!("/v1/backups/{name}/verify"),
-            Some(&token),
-            None,
-        ))
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(body_json(response).await["integrity"], "ok");
-
-    let response = app
-        .oneshot(request(
-            "GET",
-            "/v1/backups/nope/verify",
-            Some(&token),
-            None,
-        ))
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

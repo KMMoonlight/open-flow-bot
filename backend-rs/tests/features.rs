@@ -159,7 +159,6 @@ const BODY_LESS_ACTIONS: &[&str] = &[
     "/v1/devices/{device_id}/rotate",
     "/v1/subagents/{run_id}/cancel",
     "/v1/search/index",
-    "/v1/backups",
 ];
 
 #[test]

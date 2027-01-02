@@ -266,7 +266,6 @@ mod tests {
             "process",
             "cronjob",
             "mcp__fs__read_file",
-            "plugin__x",
             "complete_plan_step",
             "browser",
             "ask_user",

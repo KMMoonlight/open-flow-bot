@@ -38,16 +38,6 @@ mod tests {
     }
 
     #[test]
-    fn plugin_quotas_match_the_docs() {
-        assert_eq!(crate::services::plugins::MAX_HOOKS_PER_PLUGIN, 16);
-        assert_eq!(crate::services::plugins::MAX_TOOLS_PER_PLUGIN, 32);
-        assert_eq!(crate::services::plugins::MAX_PLUGINS, 32);
-        assert_eq!(crate::services::plugins::MAX_TOOLS_TOTAL, 128);
-        assert_doc_says(" 个钩子、32 个工具", 16);
-        assert_doc_says(" 个插件，全局插件工具最多 128 个", 32);
-    }
-
-    #[test]
     fn replay_window_matches_the_docs() {
         assert_eq!(crate::routes::ws::REPLAY_LIMIT, 200);
         assert_doc_says(

@@ -1,1 +1,0 @@
-export type BoardRun = { id: string, state: string, started: string, finished: string | null, model: string, tokens: number, estimated: boolean, cost_usd: number | null, versions: Array<string>, output: string | null, sha256: string | null, summary: string, };

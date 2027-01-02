@@ -60,13 +60,6 @@ export async function fixture(run, enabled = true, progress = null) {
         await progress.afterBrowser?.(body.action,reply.status,raw);
         res.writeHead(reply.status,{'content-type':'application/json'});return res.end(raw);
       }
-      if (progress.workbench && (req.url === '/workbench' || req.url === '/worktree')) {
-        const body=await json(req);
-        assert.ok([alice?.user_id,bob?.user_id].includes(body.scope.split('/')[0]));
-        if(body.action==='start'&&body.kind==='terminal')assert.ok(progress.commands.has(body.text),'approved fixture commands');
-        const reply=await fetch(realExecutor+req.url,{method:'POST',headers:{'content-type':'application/json','x-executor-token':secret},body:JSON.stringify(body)});
-        res.writeHead(reply.status,{'content-type':'application/json'});return res.end(await reply.text());
-      }
       if(req.url==='/cancel'){
         const body=await json(req);
         assert.match(body.request_id,/^[a-f0-9]{32}$/);
@@ -83,9 +76,7 @@ export async function fixture(run, enabled = true, progress = null) {
       assert.match(req.url, /^\/(?:exec|read|list|write|file-state|delete|move|process\/(?:start|status|write|kill)|patch|export|snapshots(?:[/?][a-zA-Z0-9/_?=&%-]*)?)$/);
       const body = req.method === 'GET' ? undefined : await json(req);
       const scope=new URL(req.url,'http://localhost').searchParams.get('scope');
-      if(progress.workbench&&body?.scope?.startsWith(alice.user_id+'/.worktrees/')){
-        assert.match(body.scope.split('/').pop(),/^dev-[a-f0-9]{32}$/);
-      }else if (progress.snapshotUser && req.url.startsWith('/snapshots') && (body?.scope??scope)===progress.snapshotUser) {
+      if (progress.snapshotUser && req.url.startsWith('/snapshots') && (body?.scope??scope)===progress.snapshotUser) {
         assert.ok(!body?.scope||!scope);
       }else if (req.url === '/snapshots/recovery' && ['preview','download'].includes(body?.action)
           && bob && body.scope === bob.user_id) {
@@ -188,7 +179,7 @@ export async function fixture(run, enabled = true, progress = null) {
       const browserToken=randomUUID();
       browserEnv={ BROWSER_URL:'http://127.0.0.1:'+browserPort, BROWSER_TOKEN:browserToken };
       await start(process.execPath,[join(admin,'../browser/fixture.cjs')],root,{
-        PORT:browserPort.toString(), BROWSER_TOKEN:browserToken, BROWSER_HANDOFF_IDLE_SECONDS:'6',
+        PORT:browserPort.toString(), BROWSER_TOKEN:browserToken,
         TEST_CHROMIUM_BINARY:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || chromium.executablePath(),
       },browserEnv.BROWSER_URL+'/health');
     }

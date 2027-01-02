@@ -99,7 +99,7 @@ async fn spec() -> Json<Value> {
                     | "inference"
                     | "shared-teams"
                     | "gateway"
-            ) && !name.ends_with("/push")
+            )
         });
         if let Some(choices) = paths
             .get_mut("/v1/model-choices")

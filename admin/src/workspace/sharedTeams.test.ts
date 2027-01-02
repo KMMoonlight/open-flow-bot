@@ -13,7 +13,7 @@ function page(seq: number, membership_id = "member"): RoomPage {
     members: [{ bot_id: "private-bot", display_name: "公开助手", role: "核对", avatar: "/private/path", enabled: true, available: true, allow_files: true }],
     messages: [{ id: "m" + seq, seq, role: "user", author_id: "u", display_name: "甲", content: "私有正文",
       mentions: [], files: [], quotes: [], created_at: "" }],
-    people: [], assignments: [], cursor: seq + 88, membership_id, has_more: seq > 1, has_boards: false,
+    people: [], assignments: [], cursor: seq + 88, membership_id, has_more: seq > 1,
     active: false, can_send: true, can_manage: true,
   };
 }

@@ -674,6 +674,7 @@ function seedUsage(ctx) {
   const db = new DatabaseSync(join(ctx.root, 'data', 'db', 'agent.db'));
   try {
     db.exec('PRAGMA busy_timeout=5000; BEGIN IMMEDIATE');
+    db.prepare("INSERT INTO config_overrides(key,value,secret,updated_at) VALUES('BACKUP_KEEP','12',0,?)").run(new Date().toISOString());
     const charge = db.prepare("INSERT INTO model_charges(id,user_id,day,amount_micros,settled) VALUES(?,?,?,?,1)");
     const record = db.prepare(`INSERT INTO inference_requests(user_id,request_id,device_id,request_hash,charge_id,
       model_id,provider,model,status,settlement,price_input,price_output,amount_micros,token_hold,input_tokens,output_tokens,created_at)
@@ -837,7 +838,8 @@ async function adminGateway(ctx) {
   seedUsage(ctx);
   await ctx.upload('用量样例.txt', 'a'.repeat(1536));
   await ctx.upload('用量副本.txt', 'a'.repeat(1536));
-  await ctx.request('/config', { values: { BACKUP_KEEP: '12', OPENAI_API_KEY: randomUUID() } }, { ...ctx.owner, method: 'PUT' });
+  await ctx.request('/config', { values: { BACKUP_KEEP: '15' } }, { ...ctx.owner, method: 'PUT', status: 400 });
+  await ctx.request('/config', { values: { OPENAI_API_KEY: randomUUID() } }, { ...ctx.owner, method: 'PUT' });
   useGateway = true;
   for (const theme of ['light', 'dark']) {
     const mode = 'gateway-' + theme;
@@ -1112,6 +1114,13 @@ async function adminGateway(ctx) {
     const config = await ctx.request('/config', undefined, ctx.owner);
     const fields = config.sections.flatMap(section => section.groups.flatMap(group => group.fields));
     assert.equal(fields.some(field => field.key === 'BACKUP_KEEP'), false);
+    await ctx.request('/config', { values: { BACKUP_KEEP: null } }, { ...ctx.owner, method: 'PUT', status: 400 });
+    const stored = new DatabaseSync(join(ctx.root, 'data', 'db', 'agent.db'), { readOnly: true });
+    try {
+      assert.equal(stored.prepare("SELECT value FROM config_overrides WHERE key='BACKUP_KEEP'").get().value, '12');
+    } finally {
+      stored.close();
+    }
     assert.ok(fields.find(field => field.key === 'OPENAI_API_KEY').overridden);
     assert.deepEqual(requests.filter(path => /^\/v1\/(audit|backups|plugins|openapi\.json|config\/restart)/.test(path)), []);
     assert.deepEqual(requests.filter(path => /^\/v1\/(workspace|metrics|heartbeat)/.test(path)), []);

@@ -344,7 +344,6 @@ type DeviceExportRow = (
     String,
     Option<String>,
     Option<String>,
-    Option<String>,
 );
 type McpExportRow = (String, String, Option<String>, Option<String>, i64);
 type AuditExportRow = (i64, String, Option<String>, Option<String>, String);
@@ -398,12 +397,6 @@ async fn export_user(pool: &sqlx::SqlitePool, user_id: &str, target: &Path) -> a
         .bind(user_id)
         .fetch_all(pool)
         .await?;
-    let webhooks: Vec<(String, String, Option<String>, i64, i64, String)> = sqlx::query_as(
-        "SELECT name, prompt_template, conversation_id, enabled, signature_required, created_at FROM webhooks WHERE user_id = ? ORDER BY created_at",
-    )
-    .bind(user_id)
-    .fetch_all(pool)
-    .await?;
     let mcp_servers: Vec<McpExportRow> = sqlx::query_as(
         "SELECT name, transport, command, url, enabled FROM mcp_servers WHERE user_id = ? ORDER BY created_at",
     )
@@ -417,7 +410,7 @@ async fn export_user(pool: &sqlx::SqlitePool, user_id: &str, target: &Path) -> a
             .await?;
     let devices: Vec<DeviceExportRow> =
         sqlx::query_as(
-            "SELECT id, name, platform, created_at, last_seen_at, revoked_at, push_provider FROM devices WHERE user_id = ? ORDER BY created_at",
+            "SELECT id, name, platform, created_at, last_seen_at, revoked_at FROM devices WHERE user_id = ? ORDER BY created_at",
         )
         .bind(user_id)
         .fetch_all(pool)
@@ -449,11 +442,11 @@ async fn export_user(pool: &sqlx::SqlitePool, user_id: &str, target: &Path) -> a
         "pending_inputs": db::queue::for_export(pool, user_id).await?,
         "turn_instructions": db::instructions::for_export(pool, user_id).await?,
         "side_questions": db::side::for_export(pool, user_id).await?,
-        "weekly_reports": db::reports::for_export(pool,user_id).await?,
-        "project_contributions": db::projects::for_export(pool,user_id).await?,
+        "weekly_reports": db::history::reports(pool,user_id).await?,
+        "project_contributions": db::history::project_contributions(pool,user_id).await?,
         "bot_teams": db::teams::export(pool,user_id).await?,
-        "team_boards": db::boards::list(&mut *pool.acquire().await?,user_id,None).await?,
-        "board_notes": db::boards::notes(&mut *pool.acquire().await?,user_id,None).await?,
+        "team_boards": db::history::boards(pool,user_id).await?,
+        "board_notes": db::history::board_notes(pool,user_id).await?,
         "conversation_forks": db::branches::export(pool,user_id).await?,
         "workspace_recoveries": db::recovery::history(pool,user_id,-1).await?,
         "task_reviews": db::reviews::for_export(pool,user_id).await?,
@@ -462,7 +455,6 @@ async fn export_user(pool: &sqlx::SqlitePool, user_id: &str, target: &Path) -> a
         "heartbeats": heartbeats,
         "goals": goals,
         "jobs": jobs,
-        "webhooks": webhooks,
         "mcp_servers": mcp_servers,
         "secrets": secret_names,
         "devices": devices,

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { fixture, until, field, button, capture } from "./upgrade-fixture.mjs";
 
-const features = ["project_sharing"];
+const features = [];
 const desktop = { width: 1366, height: 768 };
 const engine = {
   features,
@@ -217,29 +217,6 @@ await fixture(
     await button(tab, "下一页").waitFor();
     await tab.close();
     console.log("PASS UX09.2 file pagination, isolated filename filter, detail and return");
-    const p = (await request("/projects", { title: "审查", bot_id: ctx.dev.id })).id;
-    const act = async (action, values = {}, account = alice) => {
-      const { membership, revision } = (await request("/projects", null, account)).find((v) => v.id === p);
-      return request("/projects/" + p, { action, revision, membership, ...values }, account);
-    };
-    await act("invite", { role: "observer", invitee: "Beta" });
-    await act("accept", {}, bob);
-    await act("message", { text: "雪松项目成员专用" });
-    const match = (await lookup("雪松", { project: p }, bob)).items[0];
-    assert.equal(match.project, p);
-    await request("/lookup", { pinned: true, key: match.key }, bob);
-    const screen = await page("/conversations", false, false, bob, desktop);
-    await button(screen, "搜索工作空间").click();
-    const search = screen.getByRole("dialog", { name: "搜索工作空间" });
-    await field(search, "搜索工作空间").fill("雪松");
-    await search.getByText("没有匹配的会话、助手或群聊").waitFor();
-    assert.equal(await search.getByRole("option").count(), 0);
-    const membership = (await request("/projects", null, bob)).find((v) => v.id === p).membership;
-    await act("remove", { member: membership });
-    assert.equal((await lookup("", { kind: "saved" }, bob)).items.length, 0);
-    await request("/projects/" + p, null, { ...bob, status: 404 });
-    await screen.close();
-    console.log("PASS UX09.3 project content excluded, membership revocation hides pinned project data");
     await ctx.restart(true, { executions: false, features });
     const basic = await page(chat + "?message=" + answer.seq, false, false, alice, desktop);
     await basic

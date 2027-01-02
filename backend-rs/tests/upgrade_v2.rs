@@ -73,8 +73,8 @@ async fn ux06_to_18_preserve_a_previously_active_workspace() {
     before.migrations.to_mut().retain(|m| m.version <= 65);
     before.run(&db).await.unwrap();
     sqlx::raw_sql(r#"
-      INSERT INTO devices(id,user_id,name,platform,token_hash,created_at)
-        VALUES('phone','default','Phone','web','hash','t');
+      INSERT INTO devices(id,user_id,name,platform,token_hash,push_token,push_provider,created_at)
+        VALUES('phone','default','Phone','web','hash','https://notify.example.com/hook','webhook','t');
       INSERT INTO conversations(id,title,created_at,updated_at)
         VALUES('chat','My chat','t','t');
       INSERT INTO turns(id,conversation_id,status,created_at)
@@ -91,8 +91,13 @@ async fn ux06_to_18_preserve_a_previously_active_workspace() {
         VALUES('hook','Existing hook','test-hook','existing template',1,'t');
       INSERT INTO bot_teams(id,user_id,name,coordinator_id,created_at,updated_at)
         VALUES('team','default','My team','default','t','t');
+      INSERT INTO team_boards VALUES('board','default','team','original','hash',2,'completed','{"title":"Original board"}','t');
+      INSERT INTO browser_holds VALUES('first','default','https://example.org','held',1);
+      INSERT INTO weekly_inbox VALUES('default','key','weekly','inbox','previous copy','receipt','t');
       INSERT INTO weekly_records VALUES('default','draft','weekly',
-        '{"state":"uncertain","delivery_key":"confirmed-once","body":"previous draft"}','t');
+        '{"state":"uncertain","delivery_key":"confirmed-once","body":"previous draft"}','t'),
+        ('default','draft','webdav-doc',
+        '{"state":"uncertain","delivery_key":"confirmed-doc","body":"document draft","chat":{"conversation":"chat","seq":2,"turn":"first","bot":"default","title":"My chat"}}','t');
       INSERT INTO dev_sessions(id,user_id,turn_id,device_id,scope,kind,revision,status,stdout,created_at,expires_at)
         VALUES('old-cli','default','first','phone','default','cli','sha','exited','old receipt','t','t');
     "#).execute(&db).await.unwrap();
@@ -155,16 +160,49 @@ async fn ux06_to_18_preserve_a_previously_active_workspace() {
         .unwrap()
         .unwrap();
     assert!(!stored.data_json.contains("original question"));
-    assert_eq!(
-        db::reports::history(&db, "default").await.unwrap(),
-        (true, false)
+    let boards = db::history::boards(&db, "default").await.unwrap();
+    assert_eq!(boards[0].0["title"], "Original board");
+    assert!(db::history::boards(&db, "other").await.unwrap().is_empty());
+    let (phase, receipt): (String,String) = sqlx::query_as(
+        "SELECT phase,receipt FROM browser_holds,weekly_inbox WHERE turn_id='first' AND draft_id='weekly'")
+        .fetch_one(&db).await.unwrap();
+    assert_eq!(phase, "released");
+    assert_eq!(receipt, "receipt");
+    assert!(
+        db::history::reports(&db, "other").await.unwrap()["drafts"]
+            .as_array()
+            .unwrap()
+            .is_empty()
     );
+    let archive = db::history::reports(&db, "default").await.unwrap();
+    assert_eq!(archive["drafts"].as_array().unwrap().len(), 2);
+    assert!(
+        archive["drafts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["delivery_key"] == "confirmed-once" && d["body"] == "previous draft")
+    );
+    let retired_tables: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('webhooks','webhook_deliveries','webhook_nonces','draft_transfers')",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(retired_tables, 0);
+    let legacy_push: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pragma_table_info('devices') WHERE name IN ('push_token','push_provider')",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(legacy_push, 0);
     let kept: i64=sqlx::query_scalar(r#"
        SELECT (SELECT count(*) FROM messages WHERE content='original reply')
-        + (SELECT count(*) FROM webhooks WHERE enabled=1 AND event_name IS NULL AND prompt_template='existing template')
         + (SELECT count(*) FROM bot_teams WHERE chat_id IS NULL AND name='My team')
-        + (SELECT count(*) FROM weekly_records WHERE json_extract(body,'$.delivery_key')='confirmed-once'
+        + (SELECT count(*) FROM weekly_records WHERE id='webdav-doc' AND json_extract(body,'$.delivery_key')='confirmed-doc'
             AND json_extract(body,'$.state')='uncertain')
+        + (SELECT count(*) FROM weekly_records WHERE id='weekly')
         + (SELECT count(*) FROM queue_items q JOIN conversation_queues c USING(conversation_id)
             WHERE q.position=1 AND q.text='follow assistant' AND q.model_choice IS NULL AND c.revision=12)
     "#).fetch_one(&db).await.unwrap();
@@ -172,40 +210,21 @@ async fn ux06_to_18_preserve_a_previously_active_workspace() {
     let created: i64 = sqlx::query_scalar(
         "SELECT (SELECT count(*) FROM saved_results)+(SELECT count(*) FROM conversation_models)
          +(SELECT count(*) FROM project_exchanges)+(SELECT count(*) FROM project_sessions)
-         +(SELECT count(*) FROM browser_places)+(SELECT count(*) FROM draft_transfers)",
+         +(SELECT count(*) FROM browser_places)",
     )
     .fetch_one(&db)
     .await
     .unwrap();
     assert_eq!(created, 0);
-    assert!(
-        db::workbench::code_runs(&db, "default", "chat", "default")
-            .await
-            .unwrap()
-            .is_empty()
-    );
-    let sessions = db::workbench::recent(&db, "default", "first")
-        .await
-        .unwrap();
-    assert_eq!(sessions[0].stdout, "old receipt");
-    assert!(sessions[0].code.is_none());
-
-    sqlx::raw_sql(r#"
-      INSERT INTO active_views VALUES('phone','tab',unixepoch()+30);
-      INSERT INTO secrets(id,user_id,name,value_nonce,value_ciphertext,created_at,updated_at)
-        VALUES('key','draft-transfer:default','copy','n','encrypted','t','t');
-      INSERT INTO draft_transfers(id,user_id,sender,conversation_id,bot_id,chars,files,created_at,expires_at)
-        VALUES('copy','default','phone','chat','default',3,0,'t','z');
-      UPDATE devices SET revoked_at='later' WHERE id='phone';
-    "#).execute(&db).await.unwrap();
-    let leftover: i64 = sqlx::query_scalar(
-        "SELECT (SELECT count(*) FROM active_views)
-        +(SELECT count(*) FROM draft_transfers)+(SELECT count(*) FROM secrets WHERE id='key')",
+    let session: (String, Option<String>) = sqlx::query_as(
+        "SELECT stdout,code FROM dev_sessions WHERE user_id='default' AND id='old-cli'",
     )
     .fetch_one(&db)
     .await
     .unwrap();
-    assert_eq!(leftover, 0);
+    assert_eq!(session, ("old receipt".into(), None));
+    let ephemeral:i64=sqlx::query_scalar("SELECT count(*) FROM sqlite_master WHERE name IN ('active_views','board_decisions','clear_active_device')").fetch_one(&db).await.unwrap();
+    assert_eq!(ephemeral, 0);
     assert!(
         sqlx::query("PRAGMA foreign_key_check")
             .fetch_all(&db)
@@ -448,4 +467,49 @@ async fn user_quota_migration_preserves_users_and_removes_deleted_accounts_limit
             .unwrap(),
         50
     );
+}
+
+#[tokio::test]
+async fn upgrade_from_retired_inbox_schema_keeps_surviving_documents() {
+    use base64::{Engine, prelude::BASE64_STANDARD};
+    use personal_agent_backend::config::Config;
+    let temp = tempfile::tempdir().unwrap();
+    let mut config = Config::build(temp.path().to_path_buf()).unwrap();
+    config.database_url = format!("sqlite://{}/old.db?mode=rwc", temp.path().display());
+    let pool = sqlx::SqlitePool::connect(&config.database_url)
+        .await
+        .unwrap();
+    let mut previous = sqlx::migrate!("./migrations");
+    previous.migrations.to_mut().retain(|m| m.version <= 102);
+    previous.run(&pool).await.unwrap();
+    sqlx::raw_sql(
+        r#"DROP TABLE weekly_inbox;
+        INSERT INTO weekly_records VALUES('default','draft','document','{"body":"kept"}','t');"#,
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE _sqlx_migrations SET checksum=? WHERE version=102")
+        .bind(
+            BASE64_STANDARD
+                .decode("maCLyI+fOGDrK2mw4hahjesiUOiPnDL/OeEsoMapB+MJdKUo0z1+xzrNRterJv34")
+                .unwrap(),
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+    for _ in 0..2 {
+        let db = db::connect(&config).await.unwrap();
+        assert_eq!(
+            db::history::reports(&db, "default").await.unwrap()["drafts"][0]["body"],
+            "kept"
+        );
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM weekly_inbox")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+        assert_eq!(count, 0);
+        db.close().await;
+    }
 }

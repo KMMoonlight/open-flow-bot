@@ -161,13 +161,7 @@ impl TurnPlan {
                 crate::db::turns::tokens_since(&runtime.db, &turn.user_id, &day_start).await?;
             if used_today >= daily_token_budget {
                 crate::services::alerts::Alert::Tokens
-                    .set(
-                        &runtime.db,
-                        Some(&runtime.config),
-                        &turn.user_id,
-                        &turn.bot_id,
-                        true,
-                    )
+                    .set(&runtime.db, &turn.user_id, &turn.bot_id, true)
                     .await;
                 runtime.fail(turn, "daily token budget exceeded").await?;
                 return Ok(None);
@@ -175,13 +169,7 @@ impl TurnPlan {
         }
 
         crate::services::alerts::Alert::Tokens
-            .set(
-                &runtime.db,
-                Some(&runtime.config),
-                &turn.user_id,
-                &turn.bot_id,
-                false,
-            )
+            .set(&runtime.db, &turn.user_id, &turn.bot_id, false)
             .await;
         let memory_vector = runtime.memory_query_vector(turn).await;
         let context_files = runtime.load_context_files(&turn.user_id).await;

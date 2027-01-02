@@ -68,7 +68,7 @@ RUSTUP_TOOLCHAIN=1.100.1 CI=true npm run desktop:build
 
 点侧栏底部账号行进入「设置」。「工作空间」包含偏好设置、历史对话和按能力显示的服务与凭证。开启开发者选项后还会显示工作区快照。外观主题在偏好设置顶部选择，立即生效。「个人账号」包含账号与安全、登录设备。更换头像和修改密码都在「账号与安全」中操作。
 
-新对话首次发送时创建。点「添加与工具」直接选择文件。在输入框右下角选择模型和思考程度，当前对话沿用选择。选「默认」恢复跟随助手。可在输入框粘贴文字、链接或图片。草稿仅在本机保留。桌面 Enter 发送，Shift+Enter 换行，触屏 Enter 换行。普通回复可直接阅读、复制和追问。单击已发附件或回复文件，在右侧只读预览。点面板右上角的下载图标保存原件，在「文件操作」菜单切换预览、源码或差异。「更多」按权限提供分享与交接、文档投递。从侧栏进入技能、MCP 或定时任务，开发模式下可从「设置 → 工作区快照」进入快照列表。
+新对话首次发送时创建。点「添加与工具」直接选择文件。在输入框右下角选择模型和思考程度，当前对话沿用选择。选「默认」恢复跟随助手。可在输入框粘贴文字、链接或图片。草稿仅在本机保留。桌面 Enter 发送，Shift+Enter 换行，触屏 Enter 换行。普通回复可直接阅读、复制和追问。单击已发附件或回复文件，在右侧只读预览。点面板右上角的下载图标保存原件，在「文件操作」菜单切换预览、源码或差异。从侧栏进入技能、MCP 或定时任务，开发模式下可从「设置 → 工作区快照」进入快照列表。
 
 消息与交互支持：
 
@@ -80,7 +80,7 @@ RUSTUP_TOOLCHAIN=1.100.1 CI=true npm run desktop:build
 - 执行中空输入显示暂停或停止，输入后原位显示发送。点击发送或桌面按 Enter 沿用「排队」或「补充本轮」偏好，⌘Enter只为本条切换。补充本轮接受纯文本，从「添加与工具 → 补充记录」查看目标步骤与回执。运行时从「添加与工具 → 执行详情」查看步骤、用量和子任务，历史任务从顶部查看执行记录。
 - 在输入框右侧暂停，发送「继续」恢复。标准预设开启侧问，在单聊输入 `/btw` 或 `/side` 打开侧问栏。指令后附问题时直接提问，发送后单独计量。新对话和单聊中输入 `/` 查看[键盘命令](../README.md#chat-commands)和技能。任务结束后点「查看交付」，核对文件差异和验证记录，可确认结果或带着选定文件在新对话中要求修改。
 - 对话内处理工具审批、单选/多选追问和多个问题，点击右上角通知直接定位相应卡片。
-- 「偏好设置 → 任务通知」按本机账号保存弹窗偏好，默认开启。仅提醒任务执行成功、任务执行失败、任务需要审批和助手追问。浏览器推送或桌面通知单独开启。
+- 「偏好设置 → 任务通知」按本机账号保存弹窗偏好，默认开启。仅提醒任务执行成功、任务执行失败、任务需要审批和助手追问。macOS 桌面通知单独开启。
 - 历史分页、复制、导出与删除。阅读旧消息时保持滚动位置，通过「回到最新消息」返回底部。
 
 | 页面 | 路径 |
@@ -91,13 +91,11 @@ RUSTUP_TOOLCHAIN=1.100.1 CI=true npm run desktop:build
 | 交付审阅 | `/conversations/:id?turn=:turnId&review=1` |
 | 我的助手 | `/bots` |
 | 定时任务 | `/jobs` 任务管理，`/jobs/runs` 执行记录 |
-| 技能 | `/skills` 浏览市场、从 GitHub 或本地安装，`/skills?tab=installed` 更新、启停和卸载，`/skills?tab=personal` 管理个人技能，有记录时在 `/skills?tab=templates` 查看技能版本、试跑和回退 |
+| 技能 | `/skills` 浏览市场、从 GitHub 或本地安装，`/skills?tab=installed` 更新、启停和卸载，`/skills?tab=personal` 管理个人技能，有记录时在 `/skills?tab=templates` 查看并复制历史版本 |
 | 群文件 | `/teams/:id` 的协作群顶部。可按文件名搜索和筛选全部、本人发送与已固定的文件 |
 | 个人文件 | 从原对话打开，或在 `/files` 按文件名筛选。`/files?select=:id` 查看文件，`/files?preview=:id` 打开预览 |
 | 原消息 | `/conversations/:id?message=:seq` |
-| 文档投递 | `/files/deliveries` |
-| 协作与交接 | `/projects`、`/projects/:id`、`/projects/:id?exchange=:exchangeId` |
-| 服务与凭证 | `/connections`，可按 `type=services`、`credentials`、`reports` 或 `browser` 筛选 |
+| 服务与凭证 | `/connections`，可按 `type=services` 或 `credentials` 筛选 |
 | 追问与审批 | `/conversations/:id?turn=:turnId&approval=:approvalId`，兼容 `/approvals/:approvalId` |
 | 旧列表链接 | `/executions`、`/subagents`、`/notifications` 和 `/approvals` 回到历史对话，`/memories` 回到首页，`/webhooks` 回到偏好设置 |
 | 账号与安全 | `/account` |
@@ -106,7 +104,7 @@ RUSTUP_TOOLCHAIN=1.100.1 CI=true npm run desktop:build
 
 在「定时任务」中选定运行对话，可以勾选「仅在对话空闲时运行」。对话忙时任务等待，空闲后执行一次。在「执行记录」中按任务筛选，查看运行时间、状态、输出和失败原因。旧地址 `/goals` 和 `/jobs?trigger=event` 返回任务管理。
 
-技能市场仅展示 skills.sh 的榜单和搜索结果。可以从「技能 → 个人技能」新建技能，或在「技能版本」将已有版本复制为个人技能。任务板可选用当前账号已启用且权限齐全的版本预填步骤，提交前可调整分工和核验条件。
+技能市场仅展示 skills.sh 的榜单和搜索结果。可以从「技能 → 个人技能」新建技能，或在「技能版本」将已有版本复制为个人技能。
 
 旧的消息检索、技能库、文件检查、子任务和各类连接链接会跳转到对应的筛选或预览。`/mcp` 和旧链接 `/mcp?tab=installed`、`/connections?type=services` 均可管理已添加的服务，`/secrets` 打开个人凭证。
 
@@ -185,7 +183,7 @@ WEB_TEST_PREVIEW=1 npm run test:web
 - 运行 `WEB_TEST_PREVIEW=1 WENCY_TEST_ADMIN_ONLY=1 npm run test:interface` 可单独复验管理端。将变量改为 `WENCY_TEST_ADMIN_ONLY=navigation` 可只检查网关导航、图表与表单。1366 × 768 下检查浅色与深色下的三个入口、旧书签、趋势与排行、模型路由、个人配额保存与恢复、账号隔离、限流说明、失败重试和保存期间编辑，以及本人修改密码、角色变更、撤权与用量隔离。
 - 用键盘和鼠标切换同名助手与对话，回到原草稿。分别在开启与关闭执行详情时检查导航、提问和审批定位及任务弹窗。
 
-`test:web` 在开发服务器和生产预览中检查工作空间和管理后台的主标题与整页宽度。GitHub Actions 的界面验收只使用 1366 × 768 或更大的电脑视口。浏览器检查按导航、对话、文件交付、外部集成和工作空间分组，共用同一批前后端构建产物。`WENCY_TEST_SEARCH_ONLY=1 npm run test:lookup` 验证搜索框位置、三类结果、快捷键、焦点恢复和旧搜索页移除。`npm run test:lookup` 还检查文件名筛选、分页、文件详情、项目权限和原消息定位。弹窗按会话标题请求 `/v1/lookup`，限定 `kind=chat`。文件列表使用 `/v1/files` 的 `q` 与 `id`，见[接口约定](../docs/reference.md)。
+`test:web` 在开发服务器和生产预览中检查工作空间和管理后台的主标题与整页宽度。GitHub Actions 的界面验收只使用 1366 × 768 或更大的电脑视口。浏览器检查按导航、对话、文件交付、外部集成和工作空间分组，共用同一批前后端构建产物。`WENCY_TEST_SEARCH_ONLY=1 npm run test:lookup` 验证搜索框位置、三类结果、快捷键、焦点恢复和旧搜索页移除。`npm run test:lookup` 还检查文件名筛选、分页、文件详情和原消息定位。弹窗按会话标题请求 `/v1/lookup`，限定 `kind=chat`。文件列表使用 `/v1/files` 的 `q` 与 `id`，见[接口约定](../docs/reference.md)。
 
 用 `WEB_TEST_PREVIEW=1 WENCY_TEST_ADMIN_ONLY=1 npm run test:models` 可单独验证管理后台供应商操作、自动发现和手动填写模型、设置账号默认模型、调整与清除模型参数。再按影响范围选择 `test:models`、`test:materials`、`test:journey` 和以下专项。参见[当前界面验收记录](../docs/product-upgrade-v2-03-07-acceptance.md#interface)。
 
@@ -193,7 +191,7 @@ WEB_TEST_PREVIEW=1 npm run test:web
 
 在 `admin/` 执行 `WEB_TEST_PREVIEW=1 npm run test:job-history`，用 1366 × 768 的电脑视口验证任务管理和执行记录。脚本在临时账号下运行一次任务，检查单项记录、汇总筛选、翻页、详情开关、重试和旧链接。
 
-在测试构建执行 `WEB_TEST_PREVIEW=1 npm run test:automation`。脚本读取桌面 Host 的预设，在临时数据目录启动 API，使用本地模拟模型和执行器。核对六项预设、普通回复、计划的暂停及启用、一次审批、跨账号访问、撤权和旧计划、凭证脱敏、连续失败和预算恢复。在 1366 × 768 运行 `WEB_TEST_PREVIEW=1 npm run test:activity` 核对四类弹窗、开关、聚焦、旧链接和跨设备阅读状态。用 `WEB_TEST_PREVIEW=1 npm run test:progress -- --question-only` 检查收到追问、回答并继续本轮的流程。历史投递回执与旧链接兼容见 `WEB_TEST_PREVIEW=1 npm run test:reports`，文档授权恢复见 `WEB_TEST_PREVIEW=1 npm run test:documents`。
+在测试构建执行 `WEB_TEST_PREVIEW=1 npm run test:automation`。脚本读取桌面 Host 的预设，在临时数据目录启动 API，使用本地模拟模型和执行器。核对六项预设、普通回复、计划的暂停及启用、一次审批、跨账号访问、撤权和旧计划、凭证脱敏、连续失败和预算恢复。在 1366 × 768 运行 `WEB_TEST_PREVIEW=1 npm run test:activity` 核对四类弹窗、开关、聚焦、旧链接和跨设备阅读状态。用 `WEB_TEST_PREVIEW=1 npm run test:progress -- --question-only` 检查收到追问、回答并继续本轮的流程。
 
 ### 消息队列专项验收
 
@@ -265,26 +263,23 @@ nginx.conf                  管理后台入口与网关反向代理
 Mac 在钥匙串中保存登录信息，个人服务凭证在本机加密保存。模型供应商密钥由网关保管。网关校验账号和管理员权限。
 
 <a id="upgrade-qa"></a>
-### 任务板、自动化、文件与多人协作验收
+### 技能、记忆和协作验收
 
-从仓库根目录构建 `cargo build --locked --manifest-path backend-rs/Cargo.toml --bin api --examples --bin admin`。安装 `browser` 和 `admin` 的锁定依赖，在 `admin` 安装 Chromium 并运行 `npm run build`。使用 Node 22.13 或更高版本。下面的命令在 `admin` 执行，每组独立运行，截图写入 `test-results`。可用 `WENCY_TEST_API` 和 `WENCY_TEST_DIST` 指向独立构建的 API 可执行文件和前端产物绝对路径。技能市场专项默认使用本地数据，模拟搜索失败、换词、重试和翻页。设置 `SKILL_TEST_SH=1` 后会从 skills.sh 实际搜索、在隔离账号一键安装并验证更新检查和对话审批。设置 `SKILL_TEST_GITHUB=1` 可验证 GitHub 直接导入与对话安装。
+从仓库根目录构建 `cargo build --locked --manifest-path backend-rs/Cargo.toml --bin api --examples --bin admin`。安装 `browser` 和 `admin` 的锁定依赖，在 `admin` 安装 Chromium 并运行 `npm run build && npm run build:fixture`。使用 Node 22.13 或更高版本。下面的命令在 `admin` 执行，每组独立运行，截图写入 `test-results`。可用 `WENCY_TEST_API` 和 `WENCY_TEST_DIST` 指向独立构建的 API 可执行文件和前端产物绝对路径。技能市场专项默认使用本地数据，模拟搜索失败、换词、重试和翻页。设置 `SKILL_TEST_SH=1` 后会从 skills.sh 实际搜索、在隔离账号一键安装并验证更新检查和对话审批。设置 `SKILL_TEST_GITHUB=1` 可验证 GitHub 直接导入与对话安装。
 
 ```bash
 export WEB_TEST_PREVIEW=1
-npm run test:boards -- --rounds 3
-npm run test:reports -- --rounds 3
-npm run test:handoff
 npm run test:skills
 npm run test:skill-market
 npm run test:memory -- --rounds 2
 WENCY_TEST_MEMORY_ONLY=1 npm run test:routines
-npm run test:projects -- --rounds 2
+npm run test:discussion
+npm run test:team-files
+npm run test:shared-teams
 ```
 
-- D2 使用本机浏览器侧车和合成站点。`test:reports` 用临时账号验证普通计划照常执行、旧周报停用、旧链接跳转和回执核对。E3 使用真实 Service Worker 和模拟设备权限，E5 验证两个独立账号的电脑浏览器会话。
-- D5 用 `FILE_REVIEW_PYTHON` 指向带 `python-docx`、`python-pptx`、`openpyxl`、`reportlab`、`Pillow`、`pdfminer.six` 的 Python 3。路径中提供 LibreOffice 的 `soffice` 和 Poppler 的 `pdfinfo`、`pdftoppm`。Linux 另装 libseccomp2 与 DejaVu 字体。运行 `npm run test:files`，再用 `WEB_TEST_INSPECT=1 npm run test:review -- --web-only --delivery-only` 复验交付入口。安装 Tesseract 的英文和简体中文语言包后，`WEB_TEST_OCR=1 npm run test:files` 额外验证两页图像型 PDF 的文本和置信度。
-- E4 和 D6 分别运行 `npm run test:isolation`、`npm run test:workbench`。使用临时账号、Git 工作区和隔离子进程，在 macOS 上使用系统 sandbox-exec。命令行生命周期默认使用本地 Git 和标准输入。macOS 可用 `WENCY_TEST_CLI` 指定已安装的 Codex CLI 绝对路径，执行断网版本检查。
-- [逐项说明与证据](../docs/upgrade-acceptance.md)列出适用范围。共享项目和文件授权均由 API 核验，页面按 `/v1/me` 的能力清单呈现对应入口。
+- `test:skills` 检查历史版本的账号隔离、只读访问、复制、重名恢复与重启后的内容。个人技能和市场安装分别验证。
+- `test:isolation` 在 macOS 使用临时账号和系统 sandbox-exec 核对执行隔离。
 
 <a id="ux06-18-qa"></a>
 ### 第二轮 UX06–18 验收
@@ -301,14 +296,12 @@ npm ci
 npx playwright install chromium
 npm run lint && npm test && npm run build && npm run build:fixture
 export WEB_TEST_PREVIEW=1
-for suite in interface activity start materials lookup models documents routines delegation exchange session places receive journey
+for suite in interface activity start materials lookup models routines receive journey
 do
   npm run "test:$suite" || exit 1
 done
 ```
 
 - `journey` 同时启用多个日常入口，贯穿电脑端起草与发送、查看结果、搜索、复用、切换会话与停止。验证真实点击和请求次数。
-- `documents` 使用独立 Apache、`htpasswd` 和 `unzip`。macOS 使用系统 httpd。Ubuntu 安装 `apache2-bin apache2-utils unzip`。脚本在临时目录内启动专用 WebDAV 服务。
-- `places` 和 `handoff` 使用浏览器侧车、隔离 Chromium 和合成站点。`receive` 验证本机草稿、手动添加文件、旧链接与登录返回。
-- `code-threads` 单独运行。macOS 的 `WENCY_TEST_CLI` 指向已安装在 `/Applications` 内的实际 Codex 二进制。使用 `WEB_TEST_PREVIEW=1 TEST_CODE_SANDBOX=seatbelt npm run test:code-threads` 检查跨回合恢复、受限更改提议和工作树提交。使用临时 CLI 目录和本地模拟端点，核对 CLI 和 Git 的真实输出。
-- 旧版入口继续使用 `web`、`queue`、`progress`、`decisions`、`review`、`boards`、`reports`、`files`、`handoff`、`skills`、`memory`、`isolation`、`workbench`、`projects`、`branch-teams` 回归。文件检查与本机沙箱依赖见上节。
+- `receive` 验证本机草稿、手动添加文件、旧链接与登录返回。
+- `review` 验证原件、预览、差异、测试证据、签收和修改。使用 `npm run test:review -- --commands-only` 检查输入框命令。

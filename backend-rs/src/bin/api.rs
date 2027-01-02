@@ -34,10 +34,9 @@ async fn main() -> anyhow::Result<()> {
         config.secrets_key.as_deref(),
         config.secrets_key_previous.as_deref(),
     );
-    let mut overrides = config_center::load_overrides(&pool, &secrets)
+    let overrides = config_center::load_overrides(&pool, &secrets)
         .await
         .map_err(anyhow::Error::msg)?;
-    overrides.retain(|key, _| config_center::gateway_key(key));
     if !overrides.is_empty() {
         config = Config::build_with(config.data_dir.clone(), &overrides)?;
     }

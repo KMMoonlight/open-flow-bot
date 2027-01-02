@@ -198,12 +198,8 @@ impl AgentRuntime {
         let mut provider_usage: Option<(i64, i64)> = None;
         let provider_error: Option<String>;
         let (tx, mut rx) = mpsc::channel::<ProviderEvent>(64);
-        let provider_task = crate::services::model_budget::for_user(
-            &self.db,
-            &self.config,
-            &turn.user_id,
-            plan.provider.clone(),
-        );
+        let provider_task =
+            crate::services::model_budget::for_user(&self.db, &turn.user_id, plan.provider.clone());
         let mut messages_task = plan.messages.clone();
         let deepseek =
             plan.provider.protocol() == "chat" && crate::agent::reasoning::deepseek(&plan.model);

@@ -178,7 +178,7 @@
 .ws-home .ws-composer-dock { max-height:calc(100% - 50px); overflow-y:auto; }
 @media (max-width:639px) {
   .ws-app[data-short] .ws-home-scroll { padding-block: 0; }
-  .ws-app[data-short] .ws-home:has(.ws-extra-input[data-open=true],.ws-doc-import,.ws-saved-files,.ws-delegate-plan) .ws-home-scroll { display:none; }
+  .ws-app[data-short] .ws-home:has(.ws-extra-input[data-open=true],.ws-saved-files) .ws-home-scroll { display:none; }
   .ws-app[data-short] .ws-home .ws-composer-dock { max-height:100%; margin-top:auto; }
   .ws-app[data-short] .ws-chat .ws-composer-dock:has(.ws-extra-input[data-open=true]) { max-height:calc(100% - 84px); }
   .ws-app[data-short] .ws-composer-dock { padding-top: 2px; padding-bottom: max(4px, env(safe-area-inset-bottom)); }

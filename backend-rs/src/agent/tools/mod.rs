@@ -7,7 +7,6 @@ use sqlx::SqlitePool;
 use crate::config::Config;
 use crate::services::mcp::McpHub;
 use crate::services::memory::MemoryStore;
-use crate::services::plugins;
 use crate::services::skills::SkillStore;
 
 use crate::agent::executor_client::ExecutorClient;
@@ -203,7 +202,7 @@ impl ToolRegistry {
     ) -> String {
         let expected = arguments.get("_wency_effect");
         let external;
-        let arguments = if name.starts_with("mcp__") || name.starts_with("plugin__") {
+        let arguments = if name.starts_with("mcp__") {
             let mut cleaned = arguments.clone();
             if let Some(fields) = cleaned.as_object_mut() {
                 fields.remove("_wency_effect");
@@ -213,22 +212,6 @@ impl ToolRegistry {
         } else {
             arguments
         };
-        if name.starts_with("plugin__") {
-            return match plugins::execute_checked(
-                name,
-                arguments,
-                &self.context.config,
-                self.executor(),
-                &context.user_id,
-                &context.executor_scope(),
-                expected,
-            )
-            .await
-            {
-                Ok(value) => value.to_string(),
-                Err(error) => json!({"error": error}).to_string(),
-            };
-        }
         if name.starts_with("mcp__") {
             return match self
                 .context

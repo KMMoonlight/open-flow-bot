@@ -50,30 +50,20 @@ pub async fn decisions(
     query: DecisionQuery,
 ) -> ApiResult<DecisionPage> {
     enabled(state, &device.user_id)?;
-    let occupied = state.browser_control.occupied(device).await;
     let mut items = store::decisions(
         &state.db,
         &state.config,
         device,
         query.review_only,
-        &occupied,
         30,
         query.offset.max(0),
     )
     .await?;
     let total = if items.is_empty() && query.offset > 0 {
-        store::decisions(
-            &state.db,
-            &state.config,
-            device,
-            query.review_only,
-            &occupied,
-            1,
-            0,
-        )
-        .await?
-        .first()
-        .map_or(0, |i| i.total)
+        store::decisions(&state.db, &state.config, device, query.review_only, 1, 0)
+            .await?
+            .first()
+            .map_or(0, |i| i.total)
     } else {
         items.first().map_or(0, |i| i.total)
     };
@@ -297,10 +287,6 @@ pub async fn list(
         user,
         Selection {
             reviews: state.config.review_for(user),
-            handoff: state.config.browser_enabled
-                && state.config.pause_for(user)
-                && state.config.permits("browser_handoff", user),
-            occupied: state.browser_control.occupied(device).await,
             conversation,
             filter: query.filter,
             before: before.as_ref().map(|(s, i)| (s.as_str(), *i)),

@@ -23,7 +23,6 @@ pub fn app(state: ExecutorState) -> Router {
         .route("/health", get(health))
         .route("/exec", post(exec))
         .route("/resources", post(resources))
-        .route("/workbench", post(workbench))
         .route("/execute-code", post(execute_code))
         .route("/read", post(read_file))
         .route("/resolve", post(resolve_handler))
@@ -156,11 +155,7 @@ async fn project_access(
         parts.uri.path(),
         "/process/status" | "/process/list" | "/process/kill" | "/process/wait" | "/process/write"
     );
-    let workbench_control = parts.uri.path() == "/workbench"
-        && serde_json::from_slice::<super::workbench::Operation>(&data).is_ok_and(|op| {
-            !op.id.is_empty() && matches!(op.action.as_str(), "status" | "input" | "stop")
-        });
-    let _access = if process_control || workbench_control {
+    let _access = if process_control {
         None
     } else {
         Some(grants::ACCESS.write().await)
@@ -173,7 +168,6 @@ async fn project_access(
     }
     if !writable
         && !process_control
-        && !workbench_control
         && !matches!(
             parts.uri.path(),
             "/exec"
@@ -229,15 +223,6 @@ struct ResourceRequest {
     scope: String,
     action: String,
 }
-async fn workbench(
-    State(state): State<ExecutorState>,
-    headers: HeaderMap,
-    Json(body): Json<super::workbench::Operation>,
-) -> ApiResult<Json<Value>> {
-    check_token(&headers, &state)?;
-    super::workbench::apply(&state, body).await.map(Json)
-}
-
 async fn resources(
     State(state): State<ExecutorState>,
     headers: HeaderMap,

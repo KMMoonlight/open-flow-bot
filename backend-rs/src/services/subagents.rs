@@ -8,7 +8,7 @@ use tokio::sync::Mutex;
 use crate::agent::runtime::AgentRuntime;
 use crate::db::now_iso;
 use crate::db::status::TurnStatus;
-use crate::services::{hooks, json_schema, notifications, push};
+use crate::services::{hooks, json_schema, notifications};
 
 #[derive(Debug, Error)]
 pub enum SubagentError {
@@ -700,7 +700,6 @@ async fn drive_created(
     .await?;
     if notify {
         notify_completion(
-            runtime,
             db,
             &run_id,
             CompletionNotice {
@@ -755,12 +754,7 @@ pub struct CompletionNotice<'a> {
     pub error: Option<&'a str>,
 }
 
-async fn notify_completion(
-    runtime: &AgentRuntime,
-    db: &SqlitePool,
-    run_id: &str,
-    notice: CompletionNotice<'_>,
-) {
+async fn notify_completion(db: &SqlitePool, run_id: &str, notice: CompletionNotice<'_>) {
     let kind = if notice.status == "completed" {
         "subagent.completed"
     } else {
@@ -786,28 +780,16 @@ async fn notify_completion(
         "status": notice.status,
         "deep_link": format!("/conversations/{}", notice.child_conversation_id),
     });
-    let Ok(Some(notice_row)) = notifications::create_unless_muted(
+    let _ = notifications::create_unless_muted(
         db,
         notice.user_id,
         Some(notice.bot_id),
         kind,
         title,
         &body,
-        payload.clone(),
+        payload,
     )
-    .await
-    else {
-        return;
-    };
-    let mut payload = payload;
-    payload["notification_id"] = json!(notice_row.id);
-    let config = runtime.config.clone();
-    let db = db.clone();
-    let user_id = notice.user_id.to_string();
-    let kind = kind.to_string();
-    tokio::spawn(async move {
-        push::notify_event_if_allowed(&config, &db, &user_id, &kind, payload).await;
-    });
+    .await;
 }
 
 pub async fn run_status(

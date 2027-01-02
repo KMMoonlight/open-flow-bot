@@ -74,13 +74,7 @@ async fn pause(
     state.bus.publish_event(event);
     if reason == "budget" {
         crate::services::alerts::Alert::Tokens
-            .set(
-                &state.db,
-                Some(&state.config),
-                &ctx.user_id,
-                &ctx.bot_id,
-                true,
-            )
+            .set(&state.db, &ctx.user_id, &ctx.bot_id, true)
             .await;
     }
     Ok(())

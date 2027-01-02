@@ -5,25 +5,15 @@ import { join } from 'node:path';
 import { mkdir,writeFile,readFile } from 'node:fs/promises';
 import { fixture,until,complete,options,rounds,button,field,capture,visible,gate } from './upgrade-fixture.mjs';
 
-const path='/memory-control',friday='每周五提交',thursday='每周四提交',secret='测试偏好-FOREIGN-42';
-const sent=[],external=[],embeds=[],extractions=[],tools=[];
+const path='/memory-control',friday='每周五提交',thursday='每周四提交';
+const sent=[],embeds=[],extractions=[],tools=[];
 const fridayRequest='我的周报固定在每周五提交', correction='以后改成每周四提交周报';
 const preference='我习惯先看结论，再看数据', task='检查项目的构建方式', project='本项目使用 pnpm 构建';
 const explicit='项目的周报沿用周五的提交时间',afterSave=gate();
 const desktop={width:1366,height:768};
-let offline=false;
 const engine={features:['memory_control'],teams:true,releaseAll(){},beforeRead(){},
- apiEnv:({mock})=>({AUTO_MEMORY:undefined,MEMORY_PROVIDER:'http',MEMORY_PROVIDER_URL:mock+'/mirror',MEMORY_SNAPSHOT_SECONDS:'86400',EMBEDDING_MODEL:'memory-mock'}),
+ apiEnv:()=>({AUTO_MEMORY:undefined,MEMORY_SNAPSHOT_SECONDS:'86400',EMBEDDING_MODEL:'memory-mock'}),
  onEmbed:body=>embeds.push(body),
- async http(req,res){
-   if(!req.url.startsWith('/mirror/'))return false;
-   let payload='';for await(const c of req)payload+=c;
-   const data=JSON.parse(payload);external.push({url:req.url,...data});
-   const search=req.url.endsWith('/search');
-   res.writeHead(!search&&offline?403:200,{'content-type':'application/json'});
-   res.end(JSON.stringify(search?[friday,thursday,secret,'历史文件偏好']:{ok:!offline}));
-   return true;
- },
  async onRequest(messages,res,payload){
    if(messages[0]?.content.startsWith('You extract durable')){
      const evidence=JSON.parse(messages.at(-1).content);
@@ -98,12 +88,9 @@ async function api(ctx){
  assert.equal((await find(dev.id,thursday)).length,0);
  await edit(pending,{action:'confirm',confirm:false},{status:409});
  await edit(pending,{action:'confirm'},{...bob,status:404});
- await until(async()=>!(await center()).pending_sync,'mirror write ok');
- offline=true;
  await edit(pending,{action:'confirm'});
  const revised=await entry(id);
  assert.equal(revised.history.length,2);assert.equal(revised.revision,2);
- assert.equal(revised.syncing,true);
  await edit(v1,{content:friday},{status:409});
  assert.equal((await uses(first.id))[0].content,null);
  const second=await dispatch(c);
@@ -114,7 +101,7 @@ async function api(ctx){
  assert.equal((await find(beta.id,thursday,bob)).length,0);
  assert.ok(!JSON.stringify(await request(path,undefined,bob)).includes(thursday));
  assert.equal((await request('/jobs')).find(j=>j.id===job.id).prompt,'周五提醒');
- console.log('PASS E2.1 legacy cleanup, Friday → Thursday pending and confirmed, unchanged schedule, prompt cache and stale external search');
+ console.log('PASS E2.1 legacy cleanup, Friday → Thursday pending and confirmed, unchanged schedule, prompt cache and local search');
 
  const grant={bot_id:review.id,team_id:''};
  await edit(revised,{scope:[{bot_id:beta.id,team_id:''}]},{status:404});
@@ -157,22 +144,18 @@ async function api(ctx){
  await restart();
  assert.ok((await dispatch(c)).prompt.includes(thursday));
  await edit(await entry(id),{action:'remove'});
- assert.ok((await center()).pending_sync>0);
  await request(path,{action:'reindex'});
  await dispatch(c,'尝试重新提取');
  assert.equal((await center()).entries.length,0);
  assert.equal((await find(dev.id,friday)).length,0);
  await restart();
  assert.ok(!(await dispatch(c)).prompt.includes(thursday));
- offline=false;await request(path,{action:'sync'});
- assert.equal((await center()).pending_sync,0);
- assert.ok(external.some(r=>r.url==='/mirror/memories/delete'&&r.id===id));
  assert.equal((await find(dev.id,thursday)).length,0);
  const db=new DatabaseSync(join(root,'data/db/agent.db'),{readOnly:true});
  const rows=['memories','memory_uses','memory_outbox','memory_changes','memory_suppressions','audit_log'].map(t=>db.prepare('SELECT * FROM '+t).all());
  db.close();
  assert.doesNotMatch(JSON.stringify(rows),/每周四提交|每周五提交|历史文件偏好/);
- console.log('PASS E2.3 rollback, disabled injection, offline delete, old extraction suppression, reindex, restart, pending synchronization and redacted history');
+ console.log('PASS E2.3 rollback, disabled injection, local delete, old extraction suppression, reindex, restart, and redacted history');
 }
 
 async function ui(ctx){

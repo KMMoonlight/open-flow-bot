@@ -1,6 +1,5 @@
 use sqlx::SqlitePool;
 
-use super::models::EventCursor;
 use crate::events::Event;
 
 const EVENT_COLUMNS: &str =
@@ -130,22 +129,6 @@ pub async fn replay(
             },
         )
         .collect())
-}
-
-pub(crate) async fn cursors(
-    db: &SqlitePool,
-    user_id: &str,
-    since_seq: i64,
-    limit: i64,
-) -> Result<Vec<EventCursor>, sqlx::Error> {
-    sqlx::query_as(
-        "SELECT conversation_id, turn_id, message_seq FROM events WHERE id > ? AND user_id = ? ORDER BY id ASC LIMIT ?",
-    )
-    .bind(since_seq)
-    .bind(user_id)
-    .bind(limit)
-    .fetch_all(db)
-    .await
 }
 
 pub async fn delete_for_conversation<'e, E>(
@@ -289,27 +272,6 @@ mod tests {
             owner_for(&db, None, None).await.unwrap(),
             ("default".to_string(), "default".to_string())
         );
-    }
-
-    #[tokio::test]
-    async fn cursors_project_only_references() {
-        let db = pool().await;
-        write(
-            &db,
-            "user-1",
-            "bot-1",
-            "message.created",
-            Some("conv-1"),
-            Some(7),
-            &json!({"payload": "x".repeat(4096)}).to_string(),
-        )
-        .await;
-
-        let cursors = cursors(&db, "user-1", 0, 10).await.unwrap();
-        assert_eq!(cursors.len(), 1);
-        assert_eq!(cursors[0].conversation_id.as_deref(), Some("conv-1"));
-        assert_eq!(cursors[0].turn_id, None);
-        assert_eq!(cursors[0].message_seq, Some(7));
     }
 
     #[tokio::test]

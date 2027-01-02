@@ -13,8 +13,6 @@ use crate::db::now_iso;
 use crate::db::status::{ApprovalStatus, TurnStatus};
 use crate::events::record_event;
 use crate::services::memories::{MemoryService, cosine};
-use crate::services::memory_provider::MemoryProvider;
-use crate::services::otel::{self, OtelExporter};
 use crate::services::skills::SkillStore;
 use crate::services::task_budget::{self, CURRENT, Task};
 use crate::services::{chat_plans, hooks};
@@ -50,9 +48,6 @@ impl AgentRuntime {
         if !read_only {
             crate::services::review::evidence::start(self, &turn).await;
         }
-        let start = otel::now_ns();
-        let trace_id = turn.id.clone();
-        let span_id = OtelExporter::new_span_id();
         let turn_clone = turn.clone();
         let task = Task::open(&self.db, &turn.id).await?;
         let run = CURRENT.scope(task, self.run_loop(turn, progress, proposal));
@@ -61,27 +56,6 @@ impl AgentRuntime {
         } else {
             run.await
         };
-        let otel = self.otel.clone();
-        let failed = result.is_err();
-        let attributes = json!({
-            "turn.id": turn_clone.id,
-            "conversation.id": turn_clone.conversation_id,
-            "bot.id": turn_clone.bot_id,
-            "user.id": turn_clone.user_id,
-        });
-        tokio::spawn(async move {
-            otel.record_span(crate::services::otel::SpanRecord {
-                trace_id: &trace_id,
-                span_id: &span_id,
-                parent_span_id: None,
-                name: "turn",
-                start_ns: start,
-                end_ns: otel::now_ns(),
-                attributes,
-                error: failed,
-            })
-            .await;
-        });
         if !read_only {
             self.emit_session_end(&turn_clone).await;
         }
@@ -252,9 +226,6 @@ impl AgentRuntime {
         {
             return Ok(());
         }
-        let start = otel::now_ns();
-        let trace_id = turn.id.clone();
-        let span_id = OtelExporter::new_span_id();
         let turn_clone = turn.clone();
         let result = if declined {
             self.add_message(
@@ -270,28 +241,6 @@ impl AgentRuntime {
         } else {
             self.run_loop(turn, progress, proposal).await
         };
-        let otel = self.otel.clone();
-        let failed = result.is_err();
-        let attributes = json!({
-            "turn.id": turn_clone.id,
-            "conversation.id": turn_clone.conversation_id,
-            "bot.id": turn_clone.bot_id,
-            "user.id": turn_clone.user_id,
-            "resumed": true,
-        });
-        tokio::spawn(async move {
-            otel.record_span(crate::services::otel::SpanRecord {
-                trace_id: &trace_id,
-                span_id: &span_id,
-                parent_span_id: None,
-                name: "turn",
-                start_ns: start,
-                end_ns: otel::now_ns(),
-                attributes,
-                error: failed,
-            })
-            .await;
-        });
         self.emit_session_end(&turn_clone).await;
         result
     }
@@ -1129,14 +1078,8 @@ impl AgentRuntime {
 
     pub(crate) async fn skill_index_for_prompt(&self, turn: &TurnRow) -> String {
         let mut index = self.local_skill_index(turn).await;
-        let mut active =
+        let active =
             SkillStore::new(self.config.skills_dir_for_user(&turn.user_id)).installed_index();
-        if let Ok(list) =
-            crate::services::library::index(&self.db, &self.config, &turn.user_id, &turn.bot_id)
-                .await
-        {
-            active.extend(list);
-        }
         for (name, description) in active {
             if index.is_empty() {
                 index.push_str("## Available skills\n");
@@ -1188,35 +1131,6 @@ impl AgentRuntime {
         }
         if !db_memories.is_empty() {
             memory_parts.push(db_memories.join("\n"));
-        }
-        let provider = MemoryProvider::new(self.config.clone());
-        if provider.enabled() {
-            let query = crate::db::messages::last_user_content(&self.db, &turn.conversation_id)
-                .await
-                .ok()
-                .flatten()
-                .map(|content: String| content.chars().take(4_000).collect())
-                .filter(|content: &String| !content.trim().is_empty());
-            if let Some(query) = query {
-                match provider
-                    .search(&turn.user_id, &turn.bot_id, &query, 10)
-                    .await
-                {
-                    Ok(items) => {
-                        let external: Vec<String> = items
-                            .into_iter()
-                            .filter(|item| !db_memories.iter().any(|existing| existing == item))
-                            .filter(|item| !legacy_memory.contains(item))
-                            .collect();
-                        if !external.is_empty() {
-                            memory_parts.push(external.join("\n"));
-                        }
-                    }
-                    Err(error) => {
-                        tracing::warn!(%error, "external memory recall failed");
-                    }
-                }
-            }
         }
         let mut memory = memory_parts.join("\n");
         if memory.chars().count() > MAX_MEMORY_INJECTION_CHARS {
@@ -1292,7 +1206,6 @@ impl AgentRuntime {
         }
         let provider = crate::services::model_budget::for_user(
             &self.db,
-            &self.config,
             user,
             self.providers.get(provider_name),
         );

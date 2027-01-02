@@ -195,11 +195,6 @@ async fn conversations_and_sync_are_isolated_between_users() {
 
     let (_, bob_conversations) = call(&state, &bob, "GET", "/v1/conversations", None).await;
     assert!(bob_conversations.as_array().unwrap().is_empty());
-
-    let (_, bob_sync) = call(&state, &bob, "GET", "/v1/sync?since_seq=0", None).await;
-    assert!(bob_sync["conversations"].as_array().unwrap().is_empty());
-    assert!(bob_sync["messages"].as_array().unwrap().is_empty());
-    assert!(bob_sync["turns"].as_array().unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -268,8 +263,6 @@ async fn conversation_pinning_is_private_idempotent_and_precedes_pagination() {
     let (_, saved) = call(&state, &alice, "GET", &chat, None).await;
     assert_eq!(saved["title"], "今日行情");
     assert!(saved["pinned_at"].is_string());
-    let (_, sync) = call(&state, &alice, "GET", "/v1/sync", None).await;
-    assert_eq!(sync["conversations"][0]["pinned_at"], saved["pinned_at"]);
     let (_, newer) = call(&state, &alice, "POST", path, Some(json!({}))).await;
     sqlx::query("UPDATE conversations SET updated_at='2099-01-01T00:00:00.000Z' WHERE id=?")
         .bind(newer["id"].as_str().unwrap())
@@ -858,10 +851,6 @@ async fn queue_is_private_and_attachments_must_belong_to_the_sender() {
             .unwrap()
             .is_empty()
     );
-    let (status, sync) = call(&state, &bob, "GET", "/v1/sync?since_seq=0", None).await;
-    assert_eq!(status, StatusCode::OK);
-    assert!(!sync.to_string().contains(item));
-    assert!(!sync.to_string().contains("secret message"));
     let (_, snapshot) = call(&state, &alice, "GET", &path, None).await;
     assert_eq!(snapshot["revision"], 1);
     assert_eq!(snapshot["items"], first["items"]);

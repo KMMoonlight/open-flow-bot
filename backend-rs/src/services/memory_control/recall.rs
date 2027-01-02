@@ -74,14 +74,6 @@ impl MemoryService {
         q: &str,
         limit: usize,
     ) -> ApiResult<Vec<MemoryHit>> {
-        let external = if self.provider.enabled() && self.config.permits("memory_control", u) {
-            self.provider
-                .search(u, b, q, limit)
-                .await
-                .unwrap_or_default()
-        } else {
-            vec![]
-        };
         let mut hits = vec![];
         let needle = q.to_lowercase();
         for r in self.scoped(u, b).await? {
@@ -93,12 +85,6 @@ impl MemoryService {
                 hits.push(hit);
             }
         }
-        hits.sort_by_key(|hit| {
-            external
-                .iter()
-                .position(|s| s == &hit.content)
-                .unwrap_or(usize::MAX)
-        });
         hits.truncate(limit);
         Ok(hits)
     }

@@ -30,12 +30,8 @@ pub(crate) async fn ask(
             .unwrap_or(max_output)
             .min(max_output),
     );
-    let provider = super::model_budget::for_user(
-        &runtime.db,
-        &runtime.config,
-        user,
-        runtime.providers.get(provider),
-    );
+    let provider =
+        super::model_budget::for_user(&runtime.db, user, runtime.providers.get(provider));
     let (sender, mut rx) = mpsc::channel(16);
     let mut answer = String::new();
     let mut usage = None;

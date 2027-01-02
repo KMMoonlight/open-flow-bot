@@ -88,7 +88,6 @@ pub struct DeviceResponse {
     pub created_at: String,
     pub last_seen_at: Option<String>,
     pub revoked_at: Option<String>,
-    pub has_push: bool,
 }
 
 #[derive(Debug, serde::Serialize, ts_rs::TS)]
@@ -317,37 +316,11 @@ pub async fn me(State(state): State<AppState>, device: Device) -> ApiResult<Json
         vec!["gateway_only".into(), "desktop_gateway".into()]
     } else {
         let mut capabilities = state.config.capabilities_for(&user_id);
-        if crate::db::projects::history(&state.db, &user_id).await? {
-            capabilities.push("project_history".into());
-        }
-        if crate::db::workbench::history(&state.db, &user_id).await? {
-            capabilities.push("workbench_history".into());
-        }
-        if crate::db::web_push::active(&state.db, &user_id)
-            .await?
-            .iter()
-            .any(|row| row.device_id == device.id)
-        {
-            capabilities.push("push_history".into());
-        }
         if crate::db::memory_control::managed(&state.db, &user_id).await? {
             capabilities.push("memory_history".into());
         }
         if crate::db::library::has(&state.db, &user_id).await? {
             capabilities.push("skill_history".into());
-        }
-        if !state.secrets.enabled() {
-            capabilities.retain(|k| k != "browser_places");
-        }
-        if crate::db::handoff::history(&state.db, &user_id).await? {
-            capabilities.push("browser_history".into());
-        }
-        let (reports, documents) = crate::db::reports::history(&state.db, &user_id).await?;
-        if reports {
-            capabilities.push("report_history".into());
-        }
-        if documents {
-            capabilities.push("document_history".into());
         }
         capabilities
     };
@@ -400,7 +373,6 @@ pub async fn list_devices(
             created_at: row.created_at,
             last_seen_at: row.last_seen_at,
             revoked_at: row.revoked_at,
-            has_push: row.push_token.is_some(),
         })
         .collect();
     Ok(Json(items))

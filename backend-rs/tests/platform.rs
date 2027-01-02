@@ -68,12 +68,12 @@ async fn call(
 }
 
 #[tokio::test]
-async fn device_webhook_registration() {
+async fn device_push_webhook_endpoint_is_retired() {
     let (_dir, state, token) = setup().await;
     let (status, devices) = call(&state, Some(&token), "GET", "/v1/devices", None).await;
     assert_eq!(status, StatusCode::OK);
     let device_id = devices[0]["id"].as_str().unwrap();
-    let (status, result) = call(
+    let (status, _) = call(
         &state,
         Some(&token),
         "PUT",
@@ -81,140 +81,19 @@ async fn device_webhook_registration() {
         Some(json!({"token": "https://notify.example.com/wency", "provider": "webhook"})),
     )
     .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(result["registered"], true);
-    let stored: (Option<String>, Option<String>) =
-        sqlx::query_as("SELECT push_token, push_provider FROM devices WHERE id = ?")
-            .bind(device_id)
-            .fetch_one(&state.db)
-            .await
-            .unwrap();
-    assert_eq!(
-        stored.0.as_deref(),
-        Some("https://notify.example.com/wency")
-    );
-    assert_eq!(stored.1.as_deref(), Some("webhook"));
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]
-async fn native_push_registration_is_rejected() {
-    let (_dir, state, token) = setup().await;
-    let (_, devices) = call(&state, Some(&token), "GET", "/v1/devices", None).await;
-    let device_id = devices[0]["id"].as_str().unwrap();
-    for provider in ["apns", "fcm", "APNS", "FCM"] {
-        let (status, _) = call(
-            &state,
-            Some(&token),
-            "PUT",
-            &format!("/v1/devices/{device_id}/push"),
-            Some(json!({"token": "retired-token", "provider": provider})),
-        )
-        .await;
-        assert_eq!(status, StatusCode::BAD_REQUEST);
-    }
-    let (_, devices) = call(&state, Some(&token), "GET", "/v1/devices", None).await;
-    assert_eq!(devices[0]["has_push"], false);
-}
-
-#[tokio::test]
-async fn retirement_migration_clears_native_push_and_preserves_webhooks() {
-    let (_dir, state, _) = setup().await;
-    for provider in [Some("apns"), Some("FCM"), None, Some("webhook")] {
-        sqlx::query(
-            "UPDATE devices SET push_token = 'https://notify.example.com/wency', push_provider = ?",
-        )
-        .bind(provider)
-        .execute(&state.db)
-        .await
-        .unwrap();
-        sqlx::raw_sql(include_str!("../migrations/0044_retire_native_push.sql"))
-            .execute(&state.db)
-            .await
-            .unwrap();
-        let stored: (Option<String>, Option<String>) =
-            sqlx::query_as("SELECT push_token, push_provider FROM devices")
-                .fetch_one(&state.db)
-                .await
-                .unwrap();
-        if provider == Some("webhook") {
-            assert_eq!(
-                stored.0.as_deref(),
-                Some("https://notify.example.com/wency")
-            );
-            assert_eq!(stored.1.as_deref(), Some("webhook"));
-        } else {
-            assert_eq!(stored, (None, None));
-        }
-    }
-}
-
-#[tokio::test]
-async fn notifications_deliver_webhooks_without_forwarding_native_tokens() {
-    use axum::{Json, Router, extract::State, routing::post};
-    use personal_agent_backend::services::push;
-
-    let (_dir, state, _) = setup().await;
-    let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel::<Value>();
-    let app = Router::new()
-        .route(
-            "/",
-            post(
-                |State(sender): State<tokio::sync::mpsc::UnboundedSender<Value>>,
-                 Json(body): Json<Value>| async move {
-                    sender.send(body).unwrap();
-                    StatusCode::NO_CONTENT
-                },
-            ),
-        )
-        .with_state(sender);
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/", listener.local_addr().unwrap());
-    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let user_id: String = sqlx::query_scalar("SELECT user_id FROM devices")
-        .fetch_one(&state.db)
-        .await
-        .unwrap();
-    let mut config = state.config.as_ref().clone();
-    config.push_webhook_url = Some(url.clone());
-    let payload = json!({"deep_link": "/approvals"});
-
-    sqlx::query("UPDATE devices SET push_token = ?, push_provider = 'fcm'")
-        .bind(&url)
-        .execute(&state.db)
-        .await
-        .unwrap();
-    push::notify_approval(&config, &state.db, &user_id, payload.clone()).await;
-    let relay = receiver.try_recv().unwrap();
-    assert_eq!(relay["targets"], json!([]));
-    assert_eq!(relay["approval"], payload);
-    assert!(receiver.try_recv().is_err());
-
-    sqlx::query("UPDATE devices SET push_provider = 'webhook'")
-        .execute(&state.db)
-        .await
-        .unwrap();
-    push::notify_approval(&config, &state.db, &user_id, payload.clone()).await;
-    let direct = receiver.try_recv().unwrap();
-    assert!(direct["device_id"].is_string());
-    assert_eq!(direct["approval"], payload);
-    let relay = receiver.try_recv().unwrap();
-    assert_eq!(relay["targets"], json!([]));
-    assert_eq!(relay["type"], "approval.requested");
-    assert!(receiver.try_recv().is_err());
-    server.abort();
-}
-
-#[tokio::test]
-async fn metrics_and_heartbeat() {
+async fn metrics_and_retired_heartbeat() {
     let (_dir, state, token) = setup().await;
     let (status, metrics) = call(&state, Some(&token), "GET", "/v1/metrics", None).await;
     assert_eq!(status, StatusCode::OK);
     assert!(metrics["devices_active"].as_i64().unwrap() >= 1);
     assert!(metrics["uptime_seconds"].is_number());
 
-    let (status, heartbeat) = call(&state, Some(&token), "GET", "/v1/heartbeat", None).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(heartbeat["status"], "ok");
+    let (status, _) = call(&state, Some(&token), "GET", "/v1/heartbeat", None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

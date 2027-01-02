@@ -136,10 +136,6 @@ pub async fn delete_cascade(
         .bind(conversation_id)
         .execute(&mut *conn)
         .await?;
-    sqlx::query("UPDATE webhooks SET conversation_id = NULL WHERE conversation_id = ?")
-        .bind(conversation_id)
-        .execute(&mut *conn)
-        .await?;
     let deleted = sqlx::query("DELETE FROM conversations WHERE id = ? AND user_id = ?")
         .bind(conversation_id)
         .bind(user_id)

@@ -119,7 +119,7 @@ fn valid_event_pattern(pattern: &str) -> bool {
     !prefix.is_empty() && EVENTS.iter().any(|event| event.starts_with(prefix))
 }
 
-pub(super) fn matches_event(patterns: &[String], event: &str) -> bool {
+fn matches_event(patterns: &[String], event: &str) -> bool {
     patterns.iter().any(|pattern| {
         pattern == "*"
             || pattern == event
@@ -189,11 +189,10 @@ async fn matching_hooks(
         return Ok(Vec::new());
     }
     let hooks = crate::db::hooks::candidates(db, user_id, bot_id).await?;
-    let mut matched: Vec<HookRow> = hooks
+    let matched: Vec<HookRow> = hooks
         .into_iter()
         .filter(|hook| matches_event(&hook.event_patterns(), event))
         .collect();
-    matched.extend(super::plugins::hooks_for(event));
     Ok(matched)
 }
 
@@ -1190,7 +1189,7 @@ fn spawn_webhook(
     });
 }
 
-pub(crate) fn sign(secret: &str, timestamp: i64, body: &str) -> String {
+fn sign(secret: &str, timestamp: i64, body: &str) -> String {
     let mut mac =
         Hmac::<Sha256>::new_from_slice(secret.as_bytes()).expect("HMAC accepts keys of any length");
     mac.update(format!("{timestamp}.{body}").as_bytes());

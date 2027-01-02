@@ -131,7 +131,6 @@ pub struct McpHub {
     tokens: Arc<RwLock<HashMap<String, CachedToken>>>,
     token_lock: Arc<tokio::sync::Mutex<()>>,
     effects: Arc<Vec<EffectRule>>,
-    config: Option<Arc<crate::config::Config>>,
     secrets: SecretStore,
     executor: ExecutorClient,
 }
@@ -139,7 +138,6 @@ pub struct McpHub {
 impl McpHub {
     pub fn new(db: SqlitePool, secrets: SecretStore, executor: ExecutorClient) -> Self {
         Self {
-            config: None,
             effects: Arc::new(
                 std::env::var("WENCY_MCP_TOOL_EFFECTS")
                     .ok()
@@ -159,20 +157,9 @@ impl McpHub {
         }
     }
 
-    pub(crate) fn with_config(mut self, config: Arc<crate::config::Config>) -> Self {
-        self.config = Some(config);
-        self
-    }
-
     async fn alert(&self, server: &McpServerRow, active: bool) {
         super::alerts::Alert::Mcp
-            .set(
-                &self.db,
-                self.config.as_deref(),
-                &server.user_id,
-                &server.id,
-                active,
-            )
+            .set(&self.db, &server.user_id, &server.id, active)
             .await;
     }
 

@@ -189,7 +189,10 @@ try {
   }
   if(process.env.WENCY_FEATURE_CHECK) {
     const { checkFeatures }=await import("./check-local-features.mjs");
-    await checkFeatures(localRequest,root);
+    await checkFeatures(localRequest, root, async () => {
+      await close();
+      return open(login);
+    });
   }
   database.close();
 } finally {

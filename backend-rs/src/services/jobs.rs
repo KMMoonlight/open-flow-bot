@@ -235,7 +235,7 @@ pub(crate) async fn delete_checked_job(db: &SqlitePool, job: &JobRow) -> Result<
     let deleted = crate::db::jobs::delete(db, job).await?;
     if deleted {
         super::alerts::Alert::Job
-            .set(db, None, &job.user_id, &job.id, false)
+            .set(db, &job.user_id, &job.id, false)
             .await;
     }
     Ok(deleted)

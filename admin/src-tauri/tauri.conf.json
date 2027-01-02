@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "OpenFlow",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "identifier": "app.wency.desktop",
   "build": {
     "beforeDevCommand": "npm run desktop:web -- --host 127.0.0.1 --port 1420 --strictPort",

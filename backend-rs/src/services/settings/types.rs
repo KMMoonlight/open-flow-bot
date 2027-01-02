@@ -308,7 +308,6 @@ mod tests {
             raw(&[("deny_commands", r#"["rm -rf *"]"#)]),
             raw(&[("always_allow_commands", "broken json")]),
             raw(&[
-                ("notify_push_enabled", "false"),
                 ("notify_muted_types", r#"["job"]"#),
                 ("notify_quiet_hours_start", "22:00"),
                 ("notify_quiet_hours_end", "07:00"),

@@ -338,17 +338,11 @@ async function pauseApi(env,engine,helpers) {
 
 async function run() {
   const engine=model();
-  if(process.env.WEB_TEST_INSPECT){
-    engine.features=['file_review'];
-    engine.apiEnv=()=>({FILE_REVIEW_PYTHON:process.env.FILE_REVIEW_PYTHON||'python3'});
-  }
-  engine.features=[...(engine.features??[]),'skill_versions'];
   if(options['plan-only']) engine.teams=true;
   if(options['harness-only']) engine.apiEnv=()=>({TASK_TOOL_LIMITS:'{"shell":1}',TASK_REPEAT_LIMIT:'3',TASK_MAX_SECONDS:'300',TASK_MAX_MICRO_USD:'5000000',MODEL_INPUT_MICRO_USD_PER_KTOK:'1000',MODEL_OUTPUT_MICRO_USD_PER_KTOK:'2000'});
   if(options['commands-only']) {
     engine.apiEnv=()=>({WENCY_CHAT_PRESET:'standard',SIDE_QUESTIONS_ENABLED:undefined});
     engine.teams=true;
-    engine.features.push('team_boards');
   }
   engine.review=!!options['files-only'] || !!options['drawer-only'] || !!options['delivery-only'] || !!options['conversation-only'];
   await fixture(async env=>{
@@ -1120,9 +1114,7 @@ async function commandUi(env,engine,{start,configure,workspace}){
   await visible(tab,'另一轮');
   const phrase='请两位助手分别负责报告和复核';
   await chat.fill(phrase);
-  await button(tab,'安排协作').click();
-  await tab.getByRole('region',{name:'安排协作'}).waitFor();
-  await tab.keyboard.press('Escape');
+  assert.equal(await button(tab,'安排协作').count(),0);
   await focused(chat);
   assert.equal(await chat.inputValue(),phrase);
   const literals=['/team','/model','/stop','/pause','/history 之前的草稿'];
@@ -1139,7 +1131,7 @@ async function commandUi(env,engine,{start,configure,workspace}){
     await tab.locator('[data-reply-turn="'+turn.id+'"]').waitFor();
   }
   assert.deepEqual((await messages()).filter(m=>m.role==='user').map(m=>m.content),['检查报告','另一轮',...literals]);
-  console.log('PASS delegation button, Escape restores draft and five removed commands are sent verbatim');
+  console.log('PASS no board action, draft remains focused and five removed commands are sent verbatim');
 
   await request('/settings',{values:{busy_send_mode:'direct'}},{method:'PUT'});
   const gate=engine.gate();
@@ -1698,15 +1690,7 @@ async function deliveryApi(env,engine,helpers){
 
   const priorMain=engine.main.length;
   const accept=()=>request(review+'/accept',{});
-  const fromTask={kind:'project',save:false,turn_id:plain.turn.id,bot_id:env.dev.id};
-  await request('/skill-library',fromTask,{status:409});
   const decisions=await Promise.all([accept(),accept()]);
-  const savedSkill=await request('/skill-library',fromTask);
-  assert.match(savedSkill.versions[0].manifest.origin,/已验收任务/);
-  assert.doesNotMatch(JSON.stringify(savedSkill),/\.env|large\.bin|https?:|\/tmp\//);
-  assert.ok(!JSON.stringify(savedSkill).includes(plain.turn.id));
-  await request('/skill-library',fromTask,{...bob,status:404});
-  console.log('PASS E1.5 approved delivery → reviewed draft, no source files, paths or cross-user access');
   assert.ok(decisions.every(d=>d.decision==='accepted' && !d.can_decide));
   assert.equal(engine.main.length,priorMain);
   assert.equal((await request(plain.base+'/execution')).summary.review_status,'accepted');
@@ -1923,16 +1907,6 @@ async function drawerUi(env,engine,{start}) {
   await source.click();
   await drawer(tab).getByRole('cell',{name:'38',exact:true}).waitFor();
   await readOnly(drawer(tab));
-  if (process.env.WEB_TEST_INSPECT) {
-    await chooseView(tab,'检查文件');
-    const inspected=drawer(tab).getByRole('region',{name:'表格预览'});
-    await inspected.waitFor();
-    assert.deepEqual(await inspected.getByRole('columnheader').allTextContents(),['地区','金额']);
-    assert.equal(await inspected.getAttribute('aria-description'),'1 条数据 · 2 列');
-    await readOnly(drawer(tab));
-    await chooseView(tab,'预览');
-    await drawer(tab).getByRole('cell',{name:'38',exact:true}).waitFor();
-  }
   assert.doesNotMatch(await drawer(tab).innerText(),/条数据|文件信息|首行为表头/);
   assert.equal(downloads.length,0);
   const saved=tab.waitForEvent('download');
@@ -2148,16 +2122,7 @@ async function deliveryUi(env,engine,helpers) {
   await button(revise,'要求修改').click();
   await field(revise,'修改要求').fill('请按编号去重并重新验证');
   assert.ok(await button(revise,'发送修改要求').isDisabled());
-  if(process.env.WEB_TEST_INSPECT){
-    await button(revise,'检查文件').click();
-    await button(revise,'CSV 第 3 行，第 2 列').click();
-    await button(revise,'针对所选内容修改').click();
-    assert.match(await field(revise,'修改要求').inputValue(),/report\.csv.*第 3 行，第 2 列/);
-    assert.ok(await revise.getByRole('checkbox',{name:'选择文件 report.csv'}).isChecked());
-    await field(revise,'修改要求').fill('请按编号去重并重新验证');
-    await button(revise,'收起检查').click();
-    console.log('PASS F06: B2 scoped cell selection populates editable revision');
-  } else await revise.getByRole('checkbox',{name:'选择文件 report.csv'}).check();
+  await revise.getByRole('checkbox',{name:'选择文件 report.csv'}).check();
   await field(revise,'修改要求').scrollIntoViewIfNeeded();
   await capture(env,revise,'revision-desktop');
   engine.next([pass]);
@@ -2466,53 +2431,4 @@ async function conversationUi(env,engine,helpers) {
   await capture(env,tab,'ux03-stopped-desktop');
   await tab.close();
   console.log('PASS UX03.3 stopped task retains confirmed file, queue stays paused and sign-off is absent');
-  if (process.env.WEB_TEST_INSPECT) {
-    const doc=examplePdf();
-    engine.next([{calls:[write("季度简报.pdf",doc)]},{text:"季度简报已整理好。"}]);
-    const report=await start("制作季度简报");
-    await report.status("completed");
-    const otherTab=await desktopChat(env,report.path);
-    let inspected;
-    otherTab.on('response',response=>{
-      if (response.request().method()==='POST' && response.url().endsWith('/v1/file-checks')) inspected=response;
-    });
-    await openFile(otherTab,"季度简报.pdf");
-    await drawer(otherTab).getByRole('img',{name:'第 1 页预览'}).waitFor({timeout:15000});
-    await readOnly(drawer(otherTab));
-    const digest=createHash("sha256").update(doc).digest("hex");
-    assert.ok(inspected?.ok());
-    assert.equal((await inspected.json()).sha256,digest);
-    assert.equal(await drawer(otherTab).locator('.up-inspector header').count(),0);
-    await capture(env,otherTab,"ux04-document");
-    await otherTab.keyboard.press('Escape');
-    const reviewed=await request(report.base+'/review');
-    engine.next([{text:"已按要求调整标题。"}]);
-    await request(report.base+'/review/revise',{file_keys:[changed(reviewed,'季度简报.pdf').key],
-      feedback:'把标题改为下一季度',version:reviewed.signoff_version,client_msg_id:randomUUID()});
-    await visible(otherTab.locator('[data-reply-turn="'+report.turn.id+'"]'),"已按要求调整标题。");
-    await button(otherTab,"上一版").click();
-    assert.equal(await bytes(otherTab,"季度简报.pdf"),doc);
-    await otherTab.close();
-    console.log('PASS UX04.3 read-only PDF, verified document hash, earlier version download after a revision');
-  }
-}
-
-function examplePdf(){
-  const commands="BT /F1 21 Tf 158 209 Td (2026 Q1) Tj ET\n";
-  const items=[
-    "<< /Type /Catalog /Pages 2 0 R >>",
-    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 270 248] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
-    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-    "<< /Length "+commands.length+" >>\nstream\n"+commands+"endstream",
-  ];
-  let result="%PDF-1.4\n";
-  const offsets=items.map((item,i)=>{
-    const pos=result.length;
-    result+=(i+1)+" 0 obj\n"+item+"\nendobj\n";
-    return String(pos).padStart(10,"0")+" 00000 n \n";
-  });
-  const pos=result.length;
-  return result+"xref\n0 6\n0000000000 65535 f \n"+offsets.join("")+
-    "trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n"+pos+"\n%%EOF\n";
 }

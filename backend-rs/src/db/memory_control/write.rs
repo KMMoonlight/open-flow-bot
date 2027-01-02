@@ -1,5 +1,4 @@
 use super::*;
-use uuid::Uuid;
 pub async fn init(db: &mut SqliteConnection, u: &str) -> ApiResult<()> {
     sqlx::query("INSERT OR IGNORE INTO memory_controls(user_id) VALUES(?)")
         .bind(u)
@@ -129,58 +128,5 @@ pub async fn set_vector(
 ) -> ApiResult<()> {
     sqlx::query("UPDATE memories SET embedding_json=?, embedding_model=? WHERE id=? AND user_id=? AND revision=? AND pending=0")
         .bind(json).bind(model).bind(&row.id).bind(&row.user_id).bind(v).execute(pool).await?;
-    Ok(())
-}
-
-#[derive(FromRow)]
-pub struct PendingSync {
-    pub memory_id: String,
-    pub bot_id: String,
-    pub action: String,
-    pub receipt: String,
-}
-pub async fn enqueue(db: &mut SqliteConnection, row: &MemoryRow, action: &str) -> ApiResult<()> {
-    sqlx::query("UPDATE memories SET mirrored=? WHERE id=?")
-        .bind(action != "delete")
-        .bind(&row.id)
-        .execute(&mut *db)
-        .await?;
-    sqlx::query("INSERT INTO memory_outbox(memory_id,user_id,bot_id,action,receipt,pending_at) VALUES(?,?,?,?,?,?)
-      ON CONFLICT(memory_id) DO UPDATE SET action=excluded.action,receipt=excluded.receipt,pending_at=excluded.pending_at")
-        .bind(&row.id).bind(&row.user_id).bind(&row.bot_id).bind(action).bind(Uuid::new_v4().to_string()).bind(now_iso()).execute(db).await?;
-    Ok(())
-}
-pub async fn pending(db: &mut SqliteConnection, u: &str) -> ApiResult<Vec<PendingSync>> {
-    Ok(sqlx::query_as("SELECT memory_id,bot_id,action,receipt FROM memory_outbox WHERE user_id=? ORDER BY pending_at")
-        .bind(u).fetch_all(db).await?)
-}
-pub async fn settled(pool: &SqlitePool, receipt: &str) -> ApiResult<()> {
-    sqlx::query("DELETE FROM memory_outbox WHERE receipt=?")
-        .bind(receipt)
-        .execute(pool)
-        .await?;
-    Ok(())
-}
-pub async fn waiting_users(pool: &SqlitePool) -> ApiResult<Vec<String>> {
-    Ok(sqlx::query_scalar("SELECT DISTINCT o.user_id FROM memory_outbox o JOIN users u ON u.id=o.user_id WHERE u.disabled_at IS NULL")
-        .fetch_all(pool).await?)
-}
-
-pub async fn has_mirror(db: &mut SqliteConnection, id: &str) -> ApiResult<bool> {
-    Ok(
-        sqlx::query_scalar("SELECT mirrored FROM memories WHERE id=?")
-            .bind(id)
-            .fetch_one(db)
-            .await?,
-    )
-}
-pub async fn expire(pool: &SqlitePool) -> ApiResult<()> {
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let rows:Vec<MemoryRow>=sqlx::query_as("SELECT m.* FROM memories m JOIN memory_controls c ON c.user_id=m.user_id WHERE m.mirrored=1 AND m.expires_at<=?")
-        .bind(now_iso()).fetch_all(&mut *tx).await?;
-    for row in &rows {
-        enqueue(&mut tx, row, "delete").await?;
-    }
-    tx.commit().await?;
     Ok(())
 }

@@ -1,7 +1,7 @@
 import { desktop, notificationKey } from "@/desktop/bridge";
 import { taskNoticeTracker, isTaskNotice, useTaskPopups, type TaskNotice } from "./taskNotices";
 import { useCallback, useEffect, useState } from "react";
-import { api, request } from "@/api";
+import { api } from "@/api";
 import { invalidate } from "@/hooks";
 import type { ActivityFeed } from "@/api-types/ActivityFeed";
 import type { ActivityItem } from "@/api-types/ActivityItem";
@@ -54,7 +54,7 @@ export function visibleNotices(items: ActivityItem[], root: ParentNode = documen
   return visibleActivity(items, root).seen;
 }
 
-export function useActivity(token: string, push: boolean, history: boolean, user: string) {
+export function useActivity(token: string, history: boolean, user: string) {
   const { enabled } = useTaskPopups(user);
   const [popups, setPopups] = useState<TaskNotice[]>([]);
   const dismiss = useCallback((id: string) => setPopups(list => list.filter(item => item.id !== id)), []);
@@ -62,13 +62,11 @@ export function useActivity(token: string, push: boolean, history: boolean, user
   const [feed, setFeed] = useState<ActivityFeed | null>(null);
   useEffect(() => {
     if (!token) return;
-    const tab = crypto.randomUUID();
     const alerts = () => desktop && user && localStorage.getItem(notificationKey(user)) === "on";
     const incoming = taskNoticeTracker(history);
     let stopped = false,
       loading = false,
-      pending = false,
-      lease = 0;
+      pending = false;
     let stable = "",
       lastView = "",
       items: ActivityItem[] = [];
@@ -87,24 +85,17 @@ export function useActivity(token: string, push: boolean, history: boolean, user
         return;
       }
       loading = true;
-      const now = Date.now();
-      const beacon = push && foreground() && now - lease > 15000;
       const current = visibleActivity(items);
       try {
         const next = await api.post<ActivityFeed>(
           activityPath,
           token,
           {
-            ...(beacon ? { tab, visible: true } : {}),
             seen: current.seen,
             ...(current.viewing.length ? { viewing: current.viewing } : {}),
           },
           controller.signal
         );
-        if (beacon) {
-          if (!foreground() || stopped) release();
-          else lease = now;
-        }
         if (stopped) return;
         lastView = current.viewing.join(",");
         const fresh = incoming(next.items);
@@ -141,19 +132,11 @@ export function useActivity(token: string, push: boolean, history: boolean, user
         }
       }
     }
-    const release = () => {
-      lease = 0;
-      if (push)
-        void request(activityPath, { method: "POST", token, body: { tab, visible: false }, keepalive: true }).catch(
-          () => {}
-        );
-    };
     const wake = () => {
       void sync();
     };
     const visible = () => {
-      if (!foreground()) release();
-      else wake();
+      if (foreground()) wake();
     };
     const scroll = () => {
       if (!items.length) return;
@@ -169,10 +152,8 @@ export function useActivity(token: string, push: boolean, history: boolean, user
     document.addEventListener("visibilitychange", visible);
     document.addEventListener("scroll", scroll, true);
     window.addEventListener("focus", wake);
-    window.addEventListener("blur", release);
     window.addEventListener("online", wake);
     window.addEventListener("pageshow", wake);
-    window.addEventListener("pagehide", release);
     window.addEventListener("wency:activity", changed);
     window.addEventListener("wency:invalidate:executions", changed);
     return () => {
@@ -184,14 +165,11 @@ export function useActivity(token: string, push: boolean, history: boolean, user
       document.removeEventListener("visibilitychange", visible);
       document.removeEventListener("scroll", scroll, true);
       window.removeEventListener("focus", wake);
-      window.removeEventListener("blur", release);
       window.removeEventListener("online", wake);
       window.removeEventListener("pageshow", wake);
-      window.removeEventListener("pagehide", release);
       window.removeEventListener("wency:activity", changed);
       window.removeEventListener("wency:invalidate:executions", changed);
-      release();
     };
-  }, [token, push, history, user, enabled]);
+  }, [token, history, user, enabled]);
   return { feed, popups, dismiss };
 }

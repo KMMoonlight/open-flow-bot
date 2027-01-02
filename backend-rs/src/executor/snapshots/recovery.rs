@@ -535,9 +535,7 @@ pub(crate) async fn run(state: &ExecutorState, request: Operation) -> Result<Val
     } else {
         exclusive
     };
-    let busy = has_writer
-        || state.processes.has_running(scope).await
-        || crate::executor::workbench::busy(scope).await;
+    let busy = has_writer || state.processes.has_running(scope).await;
     if !preview {
         ensure!(!busy, "workspace busy");
     }

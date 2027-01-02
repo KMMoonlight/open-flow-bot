@@ -22,34 +22,16 @@ pub(crate) async fn decisions(
     config: &crate::config::Config,
     device: &crate::auth::Device,
     review_only: bool,
-    occupied: &[String],
     limit: i64,
     offset: i64,
 ) -> Result<Vec<DecisionItem>, sqlx::Error> {
     let user = &device.user_id;
-    let members = config
-        .capabilities
-        .get("project_sharing")
-        .map(Vec::as_slice)
-        .unwrap_or_default();
     sqlx::query_as(include_str!("decisions.sql"))
         .bind(user)
-        .bind(&device.id)
         .bind(review_only)
         .bind(config.review_for(user))
-        .bind(
-            config.browser_enabled
-                && config.pause_for(user)
-                && config.permits("browser_handoff", user),
-        )
-        .bind(config.teams_for(user) && config.permits("team_boards", user))
-        .bind(config.permits("project_sharing", user))
-        .bind(sqlx::types::Json(members))
         .bind(limit)
         .bind(offset)
-        .bind(sqlx::types::Json(occupied))
-        .bind(config.permits("webdav_documents", user))
-        .bind(config.permits("report_delivery", user))
         .fetch_all(pool)
         .await
 }
@@ -68,8 +50,6 @@ pub enum Filter {
 #[derive(Default)]
 pub struct Selection<'a> {
     pub reviews: bool,
-    pub handoff: bool,
-    pub occupied: Vec<String>,
     pub turn: Option<&'a str>,
     pub conversation: Option<&'a str>,
     pub filter: Filter,
@@ -127,9 +107,7 @@ pub async fn rows(
             if matches!(selection.filter, Filter::Attention) {
                 query.push(" OR EXISTS(SELECT 1 FROM actionable_approvals a WHERE a.turn_id=t.id AND a.user_id=t.user_id)
                     OR EXISTS(SELECT 1 FROM manual_recoveries m WHERE m.turn_id=t.id AND m.user_id=t.user_id
-                              AND (m.kind='resume' OR (").push_bind(selection.handoff)
-                    .push(" AND m.turn_id NOT IN (SELECT value FROM json_each(")
-                    .push_bind(sqlx::types::Json(selection.occupied)).push(")))))");
+                              AND m.kind='resume')");
             }
             query.push(")");
         }

@@ -123,9 +123,6 @@ pub struct ActivityRead {
     seen: Vec<String>,
     #[serde(default)]
     viewing: Vec<String>,
-    tab: Option<String>,
-    visible: Option<bool>,
-    received: Option<i64>,
     #[serde(default)]
     decisions: bool,
 }
@@ -135,7 +132,6 @@ pub struct ActivityFeed {
     pub items: Vec<crate::db::activity::ActivityItem>,
     pub conversation_unread: Vec<crate::db::notifications::ConversationUnread>,
     pub unread: i64,
-    pub target: Option<crate::db::activity::ActivityItem>,
     pub decisions: Option<i64>,
 }
 
@@ -148,50 +144,24 @@ pub async fn activity(
     if [&input.seen, &input.viewing]
         .iter()
         .any(|ids| ids.len() > 100 || ids.iter().any(|id| id.is_empty() || id.len() > 128))
-        || input.tab.is_some() != input.visible.is_some()
-        || input
-            .tab
-            .as_ref()
-            .is_some_and(|id| uuid::Uuid::parse_str(id).is_err())
     {
         return Err(ApiError::BadRequest("请核对阅读记录".into()));
     }
     let user = &device.user_id;
-    if let (Some(tab), Some(visible)) = (input.tab, input.visible)
-        && state.config.permits("web_push", user)
-    {
-        activity::visibility(&state.db, &device, &tab, visible).await?;
-    }
     if !input.seen.is_empty() {
         activity::acknowledge(&state.db, user, &input.seen).await?;
     }
-    let target = if let Some(received) = input.received
-        && state.config.permits("web_push", user)
-    {
-        activity::pushed(&state.db, &device, received).await?
-    } else {
-        None
-    };
     let items = activity::unread(&state.db, user, &input.viewing).await?;
     let conversation_unread =
         crate::db::notifications::conversation_unread(&state.db, user).await?;
     let unread = notifications::unread_count(&state.db, user).await?;
     let decisions = if input.decisions && state.config.executions_for(user) {
-        let occupied = state.browser_control.occupied(&device).await;
         Some(
-            crate::db::executions::decisions(
-                &state.db,
-                &state.config,
-                &device,
-                false,
-                &occupied,
-                1,
-                0,
-            )
-            .await?
-            .first()
-            .map(|x| x.total)
-            .unwrap_or_default(),
+            crate::db::executions::decisions(&state.db, &state.config, &device, false, 1, 0)
+                .await?
+                .first()
+                .map(|x| x.total)
+                .unwrap_or_default(),
         )
     } else {
         None
@@ -200,7 +170,6 @@ pub async fn activity(
         items,
         conversation_unread,
         unread,
-        target,
         decisions,
     }))
 }
